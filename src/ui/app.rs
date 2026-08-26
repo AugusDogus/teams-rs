@@ -172,7 +172,11 @@ impl AppRoot {
             my_name,
             focus_handle: cx.focus_handle(),
             dark: true,
-            view: AppView::Chat,
+            view: match std::env::var("TEAMS_VIEW").as_deref() {
+                Ok("teams") => AppView::Teams,
+                Ok("calendar") => AppView::Calendar,
+                _ => AppView::Chat,
+            },
             folders: Vec::new(),
             recent: Vec::new(),
             teams: Vec::new(),

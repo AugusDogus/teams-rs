@@ -11,19 +11,38 @@ browser stays running, and no local proxy server is involved.
 
 ## Status
 
-Working vertical slice, verified against the live service:
+Working client, verified against the live service:
 
 - Embedded WebKitGTK login; refresh token extracted from MSAL `localStorage`.
 - Token manager: one refresh token → per-resource access tokens, cached and
   auto-refreshed; the rotating refresh token is persisted across restarts.
-- Sidebar of all recent chats (1:1, group, meeting), newest first, with unread
-  markers and a last-message preview.
+- **Sidebar with folders**: Pinned, Favorites, and custom groups (e.g. "Larkspur",
+  "Groups", "Ask Larkspur") parsed from the conversation-folder hierarchy, plus a
+  Recent section. Collapsible sections, unread markers, initials avatars, and a
+  single-line message preview. Virtualized (`v_virtual_list`) for 800+ chats.
 - Real display names for 1:1 chats (batch profile lookup).
-- Message transcript for the selected chat.
-- Sending messages (Enter to send).
+- **Message transcript** with sender, timestamp, and auto-scroll to newest.
+- **Sending messages** (Enter to send).
+- **Teams & channels browsing** (Teams tab): joined teams and their channels;
+  selecting a channel opens its message transcript.
+- **Calendar** (Calendar tab): next 7 days as an agenda with times, location,
+  organizer, and an online-meeting badge.
+- **Search**: filter chats by name or preview.
+- **Real-time-ish updates via polling**: the open conversation refreshes every
+  3s and the sidebar every ~30s.
+- **Dark mode** by default, with a light/dark toggle.
+- **Scrollbars** on the sidebar and transcript.
 
-Not yet: real-time updates (Trouter/websocket), channels/teams browsing,
-attachments and images, rich message formatting, reactions, presence, search.
+Not yet: true push updates (Trouter/websocket — currently polled), attachments
+and inline images, rich message formatting (HTML is flattened to text),
+reactions, presence, threaded channel replies, server-side message search.
+
+### Optional launch env vars (dev)
+
+- `TEAMS_VIEW=chat|teams|calendar` — initial tab.
+- `TEAMS_OPEN=<conversationId>` — open a conversation on launch.
+- `WEBKIT_DISABLE_DMABUF_RENDERER` — set automatically for the login window;
+  override if your compositor needs different behavior.
 
 ## Architecture
 
@@ -39,7 +58,7 @@ src/
     client.rs        TeamsClient: updates (sidebar), messages, send, profiles
     models.rs        serde models for the middle-tier payloads
   ui/
-    app.rs           GPUI app: sidebar + transcript + compose box
+    app.rs           GPUI app: nav, folder sidebar, transcript, calendar, search
   util.rs            HTML-to-text and timestamp helpers
   bin/probe.rs       headless auth/API check (no GUI)
 ```
