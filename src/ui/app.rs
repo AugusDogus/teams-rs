@@ -726,18 +726,28 @@ impl AppRoot {
             .bg(t.sidebar)
             .border_r_1()
             .border_color(t.sidebar_border)
-            // Header: title + collapse toggle.
+            // Header: window controls (traffic lights) + draggable title + collapse.
             .child(
                 h_flex()
                     .h(px(44.))
                     .px(px(12.))
                     .items_center()
+                    .gap(px(8.))
+                    .child(window_controls(cx))
                     .child(
                         div()
+                            .id("sidebar-drag")
                             .flex_1()
-                            .text_size(px(15.))
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                |_, window, _| window.start_window_move(),
+                            )
                             .child("Chat"),
                     )
                     .child(
@@ -883,12 +893,19 @@ impl AppRoot {
             })
             .child(
                 div()
+                    .id("topbar-drag")
                     .flex_1()
                     .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
                     .truncate()
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                        window.start_window_move()
+                    })
                     .child(title),
             )
             .when(self.view == AppView::Calendar, |bar| {
@@ -1768,6 +1785,31 @@ fn avatar_colors(seed: &str) -> (Hsla, Hsla) {
         .fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
     let hue = (hash % 360) as f32 / 360.0;
     (hsla(hue, 0.5, 0.45, 1.0), hsla(0.0, 0.0, 1.0, 1.0))
+}
+
+/// macOS-style traffic-light window controls (close / minimize / zoom).
+fn window_controls(cx: &mut Context<AppRoot>) -> impl IntoElement {
+    let dot = |id: &'static str, color: u32| {
+        div()
+            .id(id)
+            .size(px(12.))
+            .rounded_full()
+            .bg(gpui::rgb(color))
+            .flex_shrink_0()
+            .cursor_pointer()
+    };
+    h_flex()
+        .gap(px(8.))
+        .items_center()
+        .child(
+            dot("wc-close", 0xFF5F57)
+                .on_click(cx.listener(|_, _, window, _| window.remove_window())),
+        )
+        .child(
+            dot("wc-min", 0xFEBC2E)
+                .on_click(cx.listener(|_, _, window, _| window.minimize_window())),
+        )
+        .child(dot("wc-zoom", 0x28C840).on_click(cx.listener(|_, _, window, _| window.zoom_window())))
 }
 
 /// Guess an image format from magic bytes; defaults to JPEG.

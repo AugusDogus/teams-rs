@@ -44,6 +44,12 @@ fn main() -> Result<()> {
 
         let window_options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(size(px(1100.), px(760.)), cx)),
+            // Client-side decorations: no OS titlebar, so we draw the rounded
+            // frame (via gpui-component Root) and our own window controls.
+            titlebar: None,
+            window_decorations: Some(gpui::WindowDecorations::Client),
+            window_min_size: Some(size(px(720.), px(480.))),
+            app_id: Some("teams-client".into()),
             ..Default::default()
         };
 
