@@ -20,7 +20,7 @@ use gpui_component::{
     VirtualListScrollHandle,
 };
 
-use crate::api::models::{CalendarEvent, Chat, Message, UpdatesResponse};
+use crate::api::models::{CalendarEvent, Chat, Message, Person, UpdatesResponse};
 use crate::api::TeamsClient;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::theme::{set_preference, Theme, ThemePreference};
@@ -126,6 +126,7 @@ pub struct AppRoot {
     search: Entity<InputState>,
     search_query: String,
     search_open: bool,
+    people_results: Vec<Person>,
     sidebar_collapsed: bool,
 
     sending: bool,
@@ -148,7 +149,8 @@ impl AppRoot {
 
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type a message, press Enter"));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search chats"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
 
         cx.subscribe(&input, |this, _input, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -159,6 +161,7 @@ impl AppRoot {
         cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.search_query = input.read(cx).value().to_string();
+                this.run_people_search(cx);
                 cx.notify();
             }
         })
@@ -221,6 +224,7 @@ impl AppRoot {
             search,
             search_query: String::new(),
             search_open: false,
+            people_results: Vec::new(),
             sidebar_collapsed: false,
             sending: false,
             pending_clear: false,
@@ -590,6 +594,63 @@ impl AppRoot {
         );
     }
 
+    fn open_search(&mut self, cx: &mut Context<Self>) {
+        self.search_open = true;
+        cx.notify();
+    }
+
+    fn close_search(&mut self, cx: &mut Context<Self>) {
+        self.search_open = false;
+        self.search_query.clear();
+        self.people_results.clear();
+        cx.notify();
+    }
+
+    fn run_people_search(&self, cx: &mut Context<Self>) {
+        let q = self.search_query.trim().to_string();
+        if q.len() < 2 {
+            return;
+        }
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.search_people(&q).await },
+            |this, result, cx| {
+                if let Ok(people) = result {
+                    this.people_results = people;
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// Open (or start) a 1:1 chat with a person by their object id.
+    fn open_person_chat(&mut self, person: &Person, cx: &mut Context<Self>) {
+        let id = one_on_one_thread_id(&self.my_id, &person.object_id);
+        // Ensure we have their avatar and a stable color for the new row.
+        if self.avatars_requested.insert(person.object_id.clone()) {
+            let client = self.client.clone();
+            let uid = person.object_id.clone();
+            self.spawn_api(
+                cx,
+                async move { client.fetch_avatar(&uid).await },
+                {
+                    let uid = person.object_id.clone();
+                    move |this, result, cx| {
+                        if let Ok(Some(bytes)) = result {
+                            let fmt = guess_image_format(&bytes);
+                            this.avatars
+                                .insert(uid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                            cx.notify();
+                        }
+                    }
+                },
+            );
+        }
+        self.close_search(cx);
+        self.select_conversation(id, person.display_name.clone(), cx);
+    }
+
     fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dark = !self.dark;
         let (mode, pref) = if self.dark {
@@ -619,23 +680,6 @@ impl AppRoot {
     /// Flatten the chat sidebar tree into virtualizable rows.
     fn sidebar_rows(&self) -> Vec<SideRow> {
         let mut rows = Vec::new();
-        let q = self.search_query.trim().to_lowercase();
-
-        if !q.is_empty() {
-            // Flat, header-less filtered list across chats and channels.
-            for c in self
-                .folders
-                .iter()
-                .flat_map(|f| f.chats.iter())
-                .chain(self.recent.iter())
-                .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
-            {
-                if c.title.to_lowercase().contains(&q) || c.preview.to_lowercase().contains(&q) {
-                    rows.push(SideRow::Conv(c.clone()));
-                }
-            }
-            return rows;
-        }
 
         for f in &self.folders {
             rows.push(SideRow::Section {
@@ -773,42 +817,25 @@ impl AppRoot {
             )
             // New / Search / Calendar action rows.
             .child(
-                v_flex().px(px(10.)).gap(px(1.)).child(
-                    action("act-new", IconName::Plus, "New chat").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.selected = None;
-                            this.messages.clear();
-                            this.view = AppView::Chat;
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(
-                    action("act-search", IconName::Search, "Search").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.search_open = !this.search_open;
-                            if !this.search_open {
-                                this.search_query.clear();
-                            }
-                            cx.notify();
-                        },
-                    )),
-                )
-                .when(self.search_open, |this| {
-                    this.child(
-                        div()
-                            .py(px(2.))
-                            .child(Input::new(&self.search).cleanable(true)),
+                v_flex()
+                    .px(px(10.))
+                    .gap(px(1.))
+                    .child(
+                        action("act-new", IconName::Plus, "New chat")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_search(cx))),
                     )
-                })
-                .child(
-                    action("act-calendar", IconName::Calendar, "Calendar").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.view = AppView::Calendar;
-                            cx.notify();
-                        },
-                    )),
-                ),
+                    .child(
+                        action("act-search", IconName::Search, "Search")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_search(cx))),
+                    )
+                    .child(
+                        action("act-calendar", IconName::Calendar, "Calendar").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.view = AppView::Calendar;
+                                cx.notify();
+                            }),
+                        ),
+                    ),
             )
             // Virtualized chat / teams list.
             .child(
@@ -825,6 +852,112 @@ impl AppRoot {
                 .child(Scrollbar::vertical(&self.sidebar_scroll)),
             )
             .child(self.render_sidebar_footer(cx))
+    }
+
+    /// Waku-style search / new-chat command palette overlay.
+    fn render_search_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let q = self.search_query.trim().to_lowercase();
+
+        let chat_matches: Vec<ChatVm> = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
+            .chain(self.teams.iter().flat_map(|tm| tm.channels.iter()))
+            .filter(|c| q.is_empty() || c.title.to_lowercase().contains(&q))
+            .take(8)
+            .cloned()
+            .collect();
+        let has_chats = !chat_matches.is_empty();
+
+        let mut results = v_flex().p(px(6.)).gap(px(1.));
+        if !chat_matches.is_empty() {
+            results = results.child(overlay_section_label("Chats", t));
+            for c in chat_matches {
+                let color_key = c.user_id.clone().unwrap_or_else(|| c.id.clone());
+                let avatar = self.avatar_el(&c.title, &color_key, c.user_id.as_deref(), 26., cx);
+                let (id, title) = (c.id.clone(), c.title.clone());
+                results = results.child(
+                    overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, &c.title, None, t)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_search(cx);
+                            this.select_conversation(id.clone(), title.clone(), cx);
+                        })),
+                );
+            }
+        }
+        if !self.people_results.is_empty() {
+            results = results.child(overlay_section_label("People", t));
+            for p in &self.people_results {
+                let avatar = self.avatar_el(&p.display_name, &p.object_id, Some(&p.object_id), 26., cx);
+                let person = p.clone();
+                results = results.child(
+                    overlay_row(
+                        SharedString::from(format!("sr-p-{}", p.object_id)),
+                        avatar,
+                        &p.display_name,
+                        p.email.as_deref(),
+                        t,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_person_chat(&person, cx))),
+                );
+            }
+        }
+        if !has_chats && self.people_results.is_empty() {
+            results = results.child(
+                div()
+                    .p(px(16.))
+                    .text_size(px(13.))
+                    .text_color(t.text_tertiary)
+                    .child(if q.is_empty() {
+                        "Type to search people and chats"
+                    } else {
+                        "No matches"
+                    }),
+            );
+        }
+
+        div()
+            .id("search-overlay")
+            .absolute()
+            .inset_0()
+            .bg(gpui::black().opacity(0.45))
+            .flex()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| this.close_search(cx)))
+            .child(
+                v_flex()
+                    .id("search-panel")
+                    .mt(px(90.))
+                    .w(px(560.))
+                    .max_h(px(460.))
+                    .bg(t.raised)
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .overflow_hidden()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        h_flex()
+                            .px(px(12.))
+                            .h(px(44.))
+                            .gap(px(8.))
+                            .items_center()
+                            .border_b_1()
+                            .border_color(t.border)
+                            .child(Icon::new(IconName::Search).size(px(16.)).text_color(t.text_tertiary))
+                            .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
+                    )
+                    .child(
+                        div()
+                            .id("search-results")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(results),
+                    ),
+            )
     }
 
     fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1430,6 +1563,7 @@ impl Render for AppRoot {
 
         div()
             .size_full()
+            .relative()
             .bg(t.canvas)
             .text_color(t.text)
             .child(
@@ -1438,6 +1572,7 @@ impl Render for AppRoot {
                     .when(!self.sidebar_collapsed, |r| r.child(self.render_sidebar(cx)))
                     .child(main),
             )
+            .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
     }
 }
 
@@ -1785,6 +1920,63 @@ fn avatar_colors(seed: &str) -> (Hsla, Hsla) {
         .fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
     let hue = (hash % 360) as f32 / 360.0;
     (hsla(hue, 0.5, 0.45, 1.0), hsla(0.0, 0.0, 1.0, 1.0))
+}
+
+/// The deterministic 1:1 thread id for two users (their org ids, sorted).
+fn one_on_one_thread_id(a: &str, b: &str) -> String {
+    let (x, y) = if a <= b { (a, b) } else { (b, a) };
+    format!("19:{x}_{y}@unq.gbl.spaces")
+}
+
+fn overlay_section_label(label: &'static str, t: Theme) -> impl IntoElement {
+    div()
+        .px(px(8.))
+        .pt(px(8.))
+        .pb(px(2.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.text_tertiary)
+        .child(label)
+}
+
+fn overlay_row(
+    id: SharedString,
+    avatar: AnyElement,
+    title: &str,
+    subtitle: Option<&str>,
+    t: Theme,
+) -> gpui::Stateful<gpui::Div> {
+    h_flex()
+        .id(id)
+        .h(px(40.))
+        .px(px(8.))
+        .gap(px(10.))
+        .rounded(px(7.))
+        .items_center()
+        .cursor_pointer()
+        .hover(|d| d.bg(t.sidebar_item_background))
+        .child(avatar)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.5))
+                        .text_color(t.text)
+                        .child(title.to_string()),
+                )
+                .when_some(subtitle, |d, s| {
+                    d.child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(t.text_tertiary)
+                            .child(s.to_string()),
+                    )
+                }),
+        )
 }
 
 /// macOS-style traffic-light window controls (close / minimize / zoom).

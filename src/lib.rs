@@ -22,4 +22,6 @@ pub mod consts {
     pub const RES_CSA: &str = "https://chatsvcagg.teams.microsoft.com/.default";
     /// OAuth resource for user/profile middle tier (`/api/mt`).
     pub const RES_MT: &str = "https://api.spaces.skype.com/.default";
+    /// OAuth resource for substrate search (people search).
+    pub const RES_SUBSTRATE: &str = "https://substrate.office.com/.default";
 }

@@ -146,6 +146,61 @@ impl TeamsClient {
             .collect())
     }
 
+    /// Search the directory for people by name (substrate suggestions).
+    pub async fn search_people(&self, query: &str) -> Result<Vec<crate::api::models::Person>> {
+        use crate::api::models::{Person, SuggestionsResponse};
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.tokens.token(consts::RES_SUBSTRATE).await?;
+        let body = json!({
+            "EntityRequests": [{
+                "Query": { "QueryString": query, "DisplayQueryString": query },
+                "EntityType": "People",
+                "Size": 12,
+                "Fields": ["Id", "DisplayName", "EmailAddresses", "GivenName", "Surname"],
+            }],
+            "Scenario": { "Name": "teams.newchat" },
+            "Cvid": uuid::Uuid::new_v4().to_string(),
+            "AppName": "Microsoft Teams",
+        });
+        let resp = self
+            .http
+            .post("https://substrate.office.com/search/api/v1/suggestions")
+            .bearer_auth(token)
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .context("people search request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading people search body")?;
+        if !status.is_success() {
+            bail!("people search returned {status}: {}", truncate(&text));
+        }
+        let parsed: SuggestionsResponse =
+            serde_json::from_str(&text).context("parsing people search response")?;
+        let mut seen = std::collections::HashSet::new();
+        let people = parsed
+            .groups
+            .into_iter()
+            .flat_map(|g| g.suggestions)
+            .filter_map(|s| {
+                let raw_id = s.id?;
+                let object_id = raw_id.split('@').next().unwrap_or(&raw_id).to_string();
+                if object_id.is_empty() || !seen.insert(object_id.clone()) {
+                    return None;
+                }
+                Some(Person {
+                    object_id,
+                    display_name: s.display_name.unwrap_or_else(|| "Unknown".into()),
+                    email: s.email_addresses.into_iter().next(),
+                })
+            })
+            .collect();
+        Ok(people)
+    }
+
     /// Fetch a user's profile picture bytes (JPEG), or `None` if they have none.
     pub async fn fetch_avatar(&self, user_id: &str) -> Result<Option<Vec<u8>>> {
         let token = self.tokens.token(consts::RES_MT).await?;

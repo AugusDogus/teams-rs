@@ -208,6 +208,39 @@ pub struct UserProfile {
     pub display_name: Option<String>,
 }
 
+// ---- People search: substrate suggestions ----
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SuggestionsResponse {
+    #[serde(default, rename = "Groups")]
+    pub groups: Vec<SuggestionGroup>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SuggestionGroup {
+    #[serde(default, rename = "Suggestions")]
+    pub suggestions: Vec<PersonSuggestion>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PersonSuggestion {
+    /// `<objectId>@<tenantId>`.
+    #[serde(default, rename = "Id")]
+    pub id: Option<String>,
+    #[serde(default, rename = "DisplayName")]
+    pub display_name: Option<String>,
+    #[serde(default, rename = "EmailAddresses")]
+    pub email_addresses: Vec<String>,
+}
+
+/// A resolved person from search.
+#[derive(Debug, Clone)]
+pub struct Person {
+    pub object_id: String,
+    pub display_name: String,
+    pub email: Option<String>,
+}
+
 impl Message {
     /// The sender's AAD object id, parsed from the `from` contact URL
     /// (`.../contacts/8:orgid:<id>`).
