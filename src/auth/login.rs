@@ -81,6 +81,14 @@ fn parse_payload(raw: &str) -> Result<Session> {
 /// Open the login window and block until the user signs in (returning the
 /// captured [`Session`]) or closes the window (returning an error).
 pub fn interactive_login() -> Result<Session> {
+    // WebKitGTK's DMABUF renderer crashes on some (nested/virtualized) Wayland
+    // compositors with "Error 71 (Protocol error)". Forcing it off makes the
+    // login window render reliably everywhere; it only costs a little GPU
+    // acceleration for this one-time window. Respect an explicit user override.
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     if gtk::init().is_err() {
         bail!("failed to initialize GTK for the login window (is a display available?)");
     }
