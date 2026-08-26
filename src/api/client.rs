@@ -46,7 +46,9 @@ impl TeamsClient {
     /// Uses a cold-boot sync token (epoch 0) to request the full list.
     pub async fn list_updates(&self) -> Result<UpdatesResponse> {
         let token = self.tokens.token(consts::RES_CSA).await?;
-        let sync = base64_std(r#"{"ColdBootTimeEpoch":0,"ChatServiceSyncToken":""}"#);
+        use base64::Engine as _;
+        let sync = base64::engine::general_purpose::STANDARD
+            .encode(r#"{"ColdBootTimeEpoch":0,"ChatServiceSyncToken":""}"#);
         let url = format!(
             "{}/api/csa/{}/api/v3/teams/users/me/updates\
              ?isPrefetch=false&enableMembershipSummary=true\
@@ -244,34 +246,6 @@ fn urlencode(s: &str) -> String {
     out
 }
 
-/// Standard base64 (no external dep needed for a short constant string).
-fn base64_std(input: &str) -> String {
-    const CHARS: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let bytes = input.as_bytes();
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | (b[2] as u32);
-        out.push(CHARS[((n >> 18) & 63) as usize] as char);
-        out.push(CHARS[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            CHARS[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            CHARS[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
 
 /// A random positive i64, used for the client message id.
 fn rand_i64() -> i64 {
