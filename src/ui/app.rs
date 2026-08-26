@@ -10,11 +10,12 @@ use std::rc::Rc;
 use gpui::{
     div, hsla, px, size, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     FontWeight, Hsla, InteractiveElement, IntoElement, ListSizingBehavior, ParentElement, Pixels,
-    Render, ScrollHandle, Size, StatefulInteractiveElement, Styled, Window,
+    Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
+use gpui_component::text::TextView;
 use gpui_component::{
     h_flex, v_flex, v_virtual_list, ActiveTheme as _, Selectable as _, Sizable as _, Theme,
     ThemeMode, VirtualListScrollHandle,
@@ -63,8 +64,9 @@ struct EventVm {
 }
 
 struct MessageVm {
+    id: String,
     sender: String,
-    text: String,
+    html: String,
     time: String,
     from_me: bool,
 }
@@ -873,8 +875,31 @@ fn render_message(msg: &MessageVm, cx: &App) -> AnyElement {
                         .child(msg.time.clone()),
                 ),
         )
-        .child(div().text_sm().child(msg.text.clone()))
+        .child(
+            div()
+                .text_sm()
+                .child(TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone())),
+        )
         .into_any_element()
+}
+
+/// Prepare Teams message HTML for the native HTML renderer. Authenticated inline
+/// images (AMS/asyncgw) can't be fetched without a token, so replace them with a
+/// small marker rather than showing a broken image.
+fn sanitize_message_html(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<img") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start..].find('>') {
+            out.push_str("🖼️ [image]");
+            rest = &rest[start + end + 1..];
+        } else {
+            rest = &rest[start + 4..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 // ---- view-model builders ----
@@ -1061,16 +1086,16 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 && matches!(m.messagetype.as_deref(), Some("RichText/Html") | Some("Text"))
         })
         .filter_map(|m| {
-            let text = html_to_text(m.content.as_deref().unwrap_or(""))
-                .trim()
-                .to_string();
-            if text.is_empty() {
+            let content = m.content.clone().unwrap_or_default();
+            // Skip messages whose visible text is empty (e.g. pure control markup).
+            if html_to_text(&content).trim().is_empty() {
                 return None;
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
             Some(MessageVm {
+                id: m.id.clone(),
                 sender: m.imdisplayname.clone().unwrap_or_else(|| "Unknown".into()),
-                text,
+                html: sanitize_message_html(&content),
                 time: m.composetime.as_deref().map(short_time).unwrap_or_default(),
                 from_me,
             })
