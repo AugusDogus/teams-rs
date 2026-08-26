@@ -1,0 +1,146 @@
+//! Interactive sign-in via an embedded WebKitGTK window.
+//!
+//! We load the Teams web app, let the user authenticate normally (password,
+//! MFA, conditional access all handled by Microsoft's own pages), and then read
+//! the MSAL refresh token straight out of the page's `localStorage`. That single
+//! refresh token is the master credential the rest of the app runs on.
+
+use anyhow::{bail, Context, Result};
+use gtk::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+use webkit2gtk::{
+    UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
+    UserScriptInjectionTime, WebView, WebViewExt,
+};
+
+use crate::auth::Session;
+
+/// Injected into every Teams page. Polls `localStorage` for the MSAL refresh
+/// token and, once found, publishes it via `document.title` (the simplest
+/// channel to read back from the GTK side).
+const INJECT_JS: &str = r#"
+(function(){
+  var done=false;
+  function scan(){
+    if(done) return;
+    try{
+      var rt=null, home=null, name=null;
+      for(var i=0;i<localStorage.length;i++){
+        var k=localStorage.key(i); var v=localStorage.getItem(k);
+        if(!v) continue;
+        if(v.indexOf('"credentialType":"RefreshToken"')>=0){
+          try{
+            var j=JSON.parse(v);
+            if(j.secret && (!rt || j.familyId==='1')){ rt=j.secret; home=j.homeAccountId||home; }
+          }catch(e){}
+        }
+        if(v.indexOf('"authorityType"')>=0 && v.indexOf('"localAccountId"')>=0){
+          try{
+            var a=JSON.parse(v);
+            if(a.name) name=a.name;
+            if(a.homeAccountId) home=a.homeAccountId;
+          }catch(e){}
+        }
+      }
+      if(rt && home){
+        done=true;
+        document.title='TEAMSAUTH:'+JSON.stringify({rt:rt,home:home,name:name});
+      }
+    }catch(e){}
+  }
+  setInterval(scan,1200); scan();
+})();
+"#;
+
+const LOGIN_URL: &str = "https://teams.cloud.microsoft/";
+
+#[derive(serde::Deserialize)]
+struct Payload {
+    rt: String,
+    home: String,
+    name: Option<String>,
+}
+
+fn parse_payload(raw: &str) -> Result<Session> {
+    let p: Payload = serde_json::from_str(raw).context("decoding auth payload from page")?;
+    // homeAccountId is "<objectId>.<tenantId>".
+    let (user_id, tenant_id) = p
+        .home
+        .split_once('.')
+        .map(|(u, t)| (u.to_string(), t.to_string()))
+        .unwrap_or_else(|| (p.home.clone(), "common".to_string()));
+    Ok(Session {
+        refresh_token: p.rt,
+        tenant_id,
+        user_id,
+        display_name: p.name,
+    })
+}
+
+/// Open the login window and block until the user signs in (returning the
+/// captured [`Session`]) or closes the window (returning an error).
+pub fn interactive_login() -> Result<Session> {
+    if gtk::init().is_err() {
+        bail!("failed to initialize GTK for the login window (is a display available?)");
+    }
+
+    let result: Rc<RefCell<Option<Session>>> = Rc::new(RefCell::new(None));
+
+    let ucm = UserContentManager::new();
+    let script = UserScript::new(
+        INJECT_JS,
+        UserContentInjectedFrames::AllFrames,
+        UserScriptInjectionTime::End,
+        &[],
+        &[],
+    );
+    ucm.add_script(&script);
+
+    let webview = WebView::builder().user_content_manager(&ucm).build();
+
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_title("Sign in to Microsoft Teams");
+    window.set_default_size(520, 720);
+    window.add(&webview);
+
+    {
+        let result = result.clone();
+        webview.connect_title_notify(move |wv| {
+            let Some(title) = wv.title() else { return };
+            let Some(payload) = title.as_str().strip_prefix("TEAMSAUTH:") else {
+                return;
+            };
+            if result.borrow().is_some() {
+                return;
+            }
+            match parse_payload(payload) {
+                Ok(session) => {
+                    *result.borrow_mut() = Some(session);
+                    gtk::main_quit();
+                }
+                Err(e) => log::warn!("ignoring malformed auth payload: {e:#}"),
+            }
+        });
+    }
+
+    window.connect_delete_event(|_, _| {
+        gtk::main_quit();
+        glib::Propagation::Proceed
+    });
+
+    webview.load_uri(LOGIN_URL);
+    window.show_all();
+    gtk::main();
+
+    // Tear the window down so we can hand control to GPUI cleanly.
+    unsafe {
+        window.destroy();
+    }
+
+    let session = result.borrow_mut().take();
+    match session {
+        Some(session) => Ok(session),
+        None => bail!("login window was closed before sign-in completed"),
+    }
+}
