@@ -1,0 +1,21 @@
+pub mod api;
+pub mod auth;
+
+/// Constants derived from the captured Teams web session.
+pub mod consts {
+    /// Public (SPA) client id used by the Teams web app.
+    pub const CLIENT_ID: &str = "5e3ce6c0-2b1f-4285-8d4b-75ee78787346";
+    /// Origin header required for SPA cross-origin token redemption.
+    pub const ORIGIN: &str = "https://teams.cloud.microsoft";
+    /// Base URL for all Teams middle-tier APIs.
+    pub const API_BASE: &str = "https://teams.cloud.microsoft";
+    /// Region segment in API paths.
+    pub const REGION: &str = "amer";
+
+    /// OAuth resource for the chat service (`/api/chatsvc`).
+    pub const RES_CHATSVC: &str = "https://ic3.teams.office.com/.default";
+    /// OAuth resource for the chat service aggregator (`/api/csa`, sidebar).
+    pub const RES_CSA: &str = "https://chatsvcagg.teams.microsoft.com/.default";
+    /// OAuth resource for user/profile middle tier (`/api/mt`).
+    pub const RES_MT: &str = "https://api.spaces.skype.com/.default";
+}

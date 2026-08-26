@@ -1,0 +1,200 @@
+use std::sync::Arc;
+
+use anyhow::{bail, Context, Result};
+use serde_json::json;
+
+use crate::api::models::{Message, MessagesResponse, UpdatesResponse};
+use crate::auth::TokenManager;
+use crate::consts;
+
+/// Thin async client over the Teams middle-tier REST APIs.
+#[derive(Clone)]
+pub struct TeamsClient {
+    http: reqwest::Client,
+    tokens: Arc<TokenManager>,
+}
+
+/// Percent-encode a conversation id for use as a path segment
+/// (`19:...@thread.v2` -> `19%3A...%40thread.v2`).
+fn encode_conv_id(id: &str) -> String {
+    let mut out = String::with_capacity(id.len() + 8);
+    for c in id.chars() {
+        match c {
+            ':' => out.push_str("%3A"),
+            '@' => out.push_str("%40"),
+            ' ' => out.push_str("%20"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+impl TeamsClient {
+    pub fn new(tokens: Arc<TokenManager>) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            tokens,
+        }
+    }
+
+    pub fn tokens(&self) -> &Arc<TokenManager> {
+        &self.tokens
+    }
+
+    /// Fetch the sidebar: recent chats, joined teams, and channels.
+    /// Uses a cold-boot sync token (epoch 0) to request the full list.
+    pub async fn list_updates(&self) -> Result<UpdatesResponse> {
+        let token = self.tokens.token(consts::RES_CSA).await?;
+        let sync = base64_std(r#"{"ColdBootTimeEpoch":0,"ChatServiceSyncToken":""}"#);
+        let url = format!(
+            "{}/api/csa/{}/api/v3/teams/users/me/updates\
+             ?isPrefetch=false&enableMembershipSummary=true\
+             &supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true\
+             &enableEngageCommunities=true",
+            consts::API_BASE,
+            consts::REGION
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .header("x-ms-region", consts::REGION)
+            .header("x-ms-migration", "True")
+            .header("x-ms-synctoken", sync)
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .context("updates request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading updates body")?;
+        if !status.is_success() {
+            bail!("updates request returned {status}: {}", truncate(&text));
+        }
+        serde_json::from_str(&text).context("parsing updates response")
+    }
+
+    /// Fetch recent messages for a conversation, newest last.
+    pub async fn get_messages(&self, conv_id: &str, page_size: u32) -> Result<Vec<Message>> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages\
+             ?view=msnp24Equivalent|supportsMessageProperties&pageSize={}&startTime=1",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+            page_size
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .context("messages request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading messages body")?;
+        if !status.is_success() {
+            bail!("messages request returned {status}: {}", truncate(&text));
+        }
+        let mut parsed: MessagesResponse =
+            serde_json::from_str(&text).context("parsing messages response")?;
+        // API returns newest first; present oldest first for a chat transcript.
+        parsed.messages.reverse();
+        Ok(parsed.messages)
+    }
+
+    /// Send an HTML message to a conversation. Returns on 201.
+    pub async fn send_message(&self, conv_id: &str, html: &str) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let user_id = self.tokens.user_id().await;
+        let display_name = self.tokens.display_name().await.unwrap_or_default();
+        let from = format!("8:orgid:{user_id}");
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let client_message_id = format!("{}", rand_i64());
+
+        let body = json!({
+            "id": "-1",
+            "type": "Message",
+            "conversationid": conv_id,
+            "content": html,
+            "messagetype": "RichText/Html",
+            "contenttype": "Text",
+            "clientmessageid": client_message_id,
+            "imdisplayname": display_name,
+            "from": from,
+            "composetime": now,
+            "originalarrivaltime": now,
+            "properties": {},
+        });
+
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+        );
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("send message request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("send message returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+}
+
+fn truncate(s: &str) -> String {
+    s.chars().take(300).collect()
+}
+
+/// Standard base64 (no external dep needed for a short constant string).
+fn base64_std(input: &str) -> String {
+    const CHARS: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = input.as_bytes();
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | (b[2] as u32);
+        out.push(CHARS[((n >> 18) & 63) as usize] as char);
+        out.push(CHARS[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            CHARS[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            CHARS[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// A random positive i64, used for the client message id.
+fn rand_i64() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    // Mix in the address of a stack local for a little extra entropy per call.
+    let salt = &nanos as *const _ as usize as u128;
+    ((nanos ^ salt.rotate_left(17)) & (i64::MAX as u128)) as i64
+}
