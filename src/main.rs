@@ -40,6 +40,7 @@ fn main() -> Result<()> {
     let app = gpui_platform::application().with_assets(Assets);
     app.run(move |cx| {
         gpui_component::init(cx);
+        teams_client::theme::init(cx);
 
         let window_options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(size(px(1100.), px(760.)), cx)),

@@ -7111,6 +7111,7 @@ name = "teams-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "chrono",
  "directories",
  "env_logger",

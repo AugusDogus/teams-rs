@@ -12,18 +12,18 @@ use gpui::{
     FontWeight, Hsla, InteractiveElement, IntoElement, ListSizingBehavior, ParentElement, Pixels,
     Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
 use gpui_component::{
-    h_flex, v_flex, v_virtual_list, ActiveTheme as _, Selectable as _, Sizable as _, Theme,
-    ThemeMode, VirtualListScrollHandle,
+    h_flex, v_flex, v_virtual_list, Icon, IconName, Theme as CpntTheme, ThemeMode,
+    VirtualListScrollHandle,
 };
 
 use crate::api::models::{CalendarEvent, Chat, Message, UpdatesResponse};
 use crate::api::TeamsClient;
 use crate::realtime::{run_trouter, TrouterEvent};
+use crate::theme::{set_preference, Theme, ThemePreference};
 use crate::util::{html_to_text, short_time};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,6 +120,8 @@ pub struct AppRoot {
     input: Entity<InputState>,
     search: Entity<InputState>,
     search_query: String,
+    search_open: bool,
+    sidebar_collapsed: bool,
 
     sending: bool,
     pending_clear: bool,
@@ -136,7 +138,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Theme::change(ThemeMode::Dark, Some(window), cx);
+        CpntTheme::change(ThemeMode::Dark, Some(window), cx);
+        set_preference(ThemePreference::Dark, cx);
 
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type a message, press Enter"));
@@ -210,6 +213,8 @@ impl AppRoot {
             input,
             search,
             search_query: String::new(),
+            search_open: false,
+            sidebar_collapsed: false,
             sending: false,
             pending_clear: false,
             status: Some("Loading…".into()),
@@ -511,6 +516,18 @@ impl AppRoot {
         );
     }
 
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dark = !self.dark;
+        let (mode, pref) = if self.dark {
+            (ThemeMode::Dark, ThemePreference::Dark)
+        } else {
+            (ThemeMode::Light, ThemePreference::Light)
+        };
+        CpntTheme::change(mode, Some(window), cx);
+        set_preference(pref, cx);
+        cx.notify();
+    }
+
     fn is_expanded(&self, key: &str) -> bool {
         self.expanded.get(key).copied().unwrap_or(true)
     }
@@ -583,97 +600,308 @@ impl AppRoot {
         rows
     }
 
-    fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let nav_button = |view: AppView, label: &'static str, cx: &mut Context<Self>| {
-            Button::new(label)
-                .label(label)
-                .ghost()
-                .small()
-                .selected(self.view == view)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.view = view;
-                    cx.notify();
-                }))
-        };
-        h_flex()
-            .w_full()
-            .px_3()
-            .py_2()
-            .gap_1()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(nav_button(AppView::Chat, "Chat", cx))
-            .child(nav_button(AppView::Calendar, "Calendar", cx))
-            .child(div().flex_1())
-            .child(
-                Button::new("theme")
-                    .label(if self.dark { "☾ Dark" } else { "☀ Light" })
-                    .ghost()
-                    .small()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.dark = !this.dark;
-                        let mode = if this.dark {
-                            ThemeMode::Dark
-                        } else {
-                            ThemeMode::Light
-                        };
-                        Theme::change(mode, Some(window), cx);
-                        cx.notify();
-                    })),
-            )
-    }
-
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
         self.side_rows = self.sidebar_rows();
         let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
             self.side_rows
                 .iter()
                 .map(|r| match r {
-                    SideRow::Section { .. } => size(px(288.), px(30.)),
-                    SideRow::Conv(_) => size(px(288.), px(58.)),
-                    SideRow::Team { .. } => size(px(288.), px(40.)),
-                    SideRow::Channel(_) => size(px(288.), px(34.)),
+                    SideRow::Section { .. } => size(px(280.), px(30.)),
+                    SideRow::Conv(_) => size(px(280.), px(52.)),
+                    SideRow::Team { .. } => size(px(280.), px(38.)),
+                    SideRow::Channel(_) => size(px(280.), px(32.)),
                 })
                 .collect(),
         );
 
-        v_flex()
-            .w(px(288.))
-            .h_full()
-            .flex_shrink_0()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .when(self.view == AppView::Chat, |this| {
-                this.child(
+        // Waku-style action row (icon + label), used for New / Search / Calendar.
+        let action = move |id: &'static str, ic: IconName, label: &'static str| {
+            div()
+                .id(id)
+                .h(px(32.))
+                .px(px(4.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .cursor_pointer()
+                .hover(|e| e.bg(t.sidebar_item_background))
+                .child(
                     div()
-                        .p_2()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .child(Input::new(&self.search).cleanable(true)),
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Icon::new(ic).size(px(15.)).text_color(t.text_secondary)),
                 )
-            })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(t.text_secondary)
+                        .child(label),
+                )
+        };
+
+        v_flex()
+            .w(px(280.))
+            .h_full()
+            .flex_none()
+            .bg(t.sidebar)
+            .border_r_1()
+            .border_color(t.sidebar_border)
+            // Header: title + collapse toggle.
+            .child(
+                h_flex()
+                    .h(px(44.))
+                    .px(px(12.))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            .child("Chat"),
+                    )
+                    .child(
+                        div()
+                            .id("collapse-sidebar")
+                            .size(px(26.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|e| e.bg(t.overlay))
+                            .child(
+                                Icon::new(IconName::PanelLeftClose)
+                                    .size(px(16.))
+                                    .text_color(t.text_tertiary),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar_collapsed = true;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            // New / Search / Calendar action rows.
+            .child(
+                v_flex().px(px(10.)).gap(px(1.)).child(
+                    action("act-new", IconName::Plus, "New chat").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.selected = None;
+                            this.messages.clear();
+                            this.view = AppView::Chat;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    action("act-search", IconName::Search, "Search").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.search_open = !this.search_open;
+                            if !this.search_open {
+                                this.search_query.clear();
+                            }
+                            cx.notify();
+                        },
+                    )),
+                )
+                .when(self.search_open, |this| {
+                    this.child(
+                        div()
+                            .py(px(2.))
+                            .child(Input::new(&self.search).cleanable(true)),
+                    )
+                })
+                .child(
+                    action("act-calendar", IconName::Calendar, "Calendar").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.view = AppView::Calendar;
+                            cx.notify();
+                        },
+                    )),
+                ),
+            )
+            // Virtualized chat / teams list.
             .child(
                 div().relative().flex_1().min_h_0().child(
-                    v_virtual_list(
-                        cx.entity(),
-                        "sidebar",
-                        sizes,
-                        move |this, range, window, cx| {
-                            range
-                                .map(|i| this.render_side_row(i, window, cx))
-                                .collect::<Vec<_>>()
-                        },
-                    )
-                    .size_full()
-                    .with_sizing_behavior(ListSizingBehavior::Auto)
-                    .track_scroll(&self.sidebar_scroll),
+                    div().px(px(10.)).size_full().child(
+                        v_virtual_list(cx.entity(), "sidebar", sizes, move |this, range, w, cx| {
+                            range.map(|i| this.render_side_row(i, w, cx)).collect::<Vec<_>>()
+                        })
+                        .size_full()
+                        .with_sizing_behavior(ListSizingBehavior::Auto)
+                        .track_scroll(&self.sidebar_scroll),
+                    ),
                 )
                 .child(Scrollbar::vertical(&self.sidebar_scroll)),
             )
+            .child(self.render_sidebar_footer(cx))
+    }
+
+    fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let (abg, afg) = avatar_colors(&self.my_name);
+        h_flex()
+            .h(px(44.))
+            .px(px(12.))
+            .items_center()
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(t.border)
+            .child(
+                div()
+                    .id("open-settings")
+                    .size(px(26.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|e| e.bg(t.overlay))
+                    .child(Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_theme(window, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .size(px(22.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(abg)
+                    .text_color(afg)
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(initials(&self.my_name)),
+            )
+    }
+
+    /// Main-pane top bar: current title on the left, actions on the right.
+    fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let title = match self.view {
+            AppView::Calendar => self.cal_title(),
+            AppView::Chat => self.selected_title.clone(),
+        };
+        h_flex()
+            .h(px(44.))
+            .px(px(16.))
+            .items_center()
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(t.border)
+            .when(self.sidebar_collapsed, |this| {
+                this.child(
+                    div()
+                        .id("expand-sidebar")
+                        .size(px(26.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|e| e.bg(t.overlay))
+                        .child(
+                            Icon::new(IconName::PanelLeftOpen)
+                                .size(px(16.))
+                                .text_color(t.text_tertiary),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sidebar_collapsed = false;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .child(title),
+            )
+            .when(self.view == AppView::Calendar, |bar| {
+                let pill = |id: &'static str, label: &'static str, selected: bool| {
+                    div()
+                        .id(id)
+                        .px(px(10.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.5))
+                        .cursor_pointer()
+                        .when(selected, |d| d.bg(t.sidebar_item_background).text_color(t.text))
+                        .when(!selected, |d| d.text_color(t.text_secondary))
+                        .hover(|d| d.bg(t.sidebar_item_background))
+                        .child(label)
+                };
+                bar.child(
+                    div()
+                        .id("cal-prev")
+                        .size(px(26.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay))
+                        .child(Icon::new(IconName::ChevronLeft).size(px(16.)).text_color(t.text_secondary))
+                        .on_click(cx.listener(|this, _, _, cx| this.cal_shift(false, cx))),
+                )
+                .child(pill("cal-today", "Today", false).on_click(cx.listener(|this, _, _, cx| {
+                    this.cal_anchor = chrono::Local::now().date_naive();
+                    this.load_calendar(cx);
+                    cx.notify();
+                })))
+                .child(
+                    div()
+                        .id("cal-next")
+                        .size(px(26.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay))
+                        .child(Icon::new(IconName::ChevronRight).size(px(16.)).text_color(t.text_secondary))
+                        .on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))),
+                )
+                .child(div().w(px(8.)))
+                .child(pill("cal-ww", "Work week", self.cal_view == CalView::WorkWeek).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.cal_view = CalView::WorkWeek;
+                        this.load_calendar(cx);
+                        cx.notify();
+                    }),
+                ))
+                .child(pill("cal-w", "Week", self.cal_view == CalView::Week).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.cal_view = CalView::Week;
+                        this.load_calendar(cx);
+                        cx.notify();
+                    },
+                )))
+                .child(pill("cal-m", "Month", self.cal_view == CalView::Month).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.cal_view = CalView::Month;
+                        this.load_calendar(cx);
+                        cx.notify();
+                    },
+                )))
+            })
     }
 
     fn render_side_row(&self, ix: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
         let Some(row) = self.side_rows.get(ix).cloned() else {
             return div().into_any_element();
         };
@@ -682,18 +910,26 @@ impl AppRoot {
                 let expanded = self.expanded_or(&key, key != "__teams");
                 div()
                     .id(SharedString::from(format!("h-{key}")))
-                    .h(px(30.))
-                    .px_3()
+                    .h(px(28.))
+                    .px(px(8.))
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap(px(4.))
                     .cursor_pointer()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cx.theme().muted_foreground)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_tertiary)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
-                    .child(if expanded { "▾" } else { "▸" })
-                    .child(label.to_uppercase())
+                    .child(
+                        Icon::new(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(px(12.))
+                        .text_color(t.text_ghost),
+                    )
+                    .child(label)
                     .into_any_element()
             }
             SideRow::Conv(chat) => self.render_conv_row(&chat, false, cx),
@@ -703,89 +939,112 @@ impl AppRoot {
                 let (bg, fg) = avatar_colors(&name);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
-                    .h(px(40.))
-                    .px_3()
-                    .gap_2()
+                    .h(px(36.))
+                    .px(px(6.))
+                    .gap(px(6.))
+                    .rounded(px(7.))
                     .items_center()
                     .cursor_pointer()
-                    .hover(|d| d.bg(cx.theme().accent.opacity(0.6)))
+                    .hover(|d| d.bg(t.sidebar_item_background))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)))
                     .child(
-                        div()
-                            .w_3()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(if expanded { "▾" } else { "▸" }),
+                        Icon::new(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(px(12.))
+                        .text_color(t.text_ghost),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
-                            .size_6()
-                            .rounded_md()
+                            .size(px(20.))
+                            .rounded(px(5.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .bg(bg)
                             .text_color(fg)
-                            .text_xs()
+                            .text_size(px(10.))
                             .font_weight(FontWeight::BOLD)
                             .child(initials(&name)),
                     )
-                    .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.))
+                            .text_color(t.text)
+                            .child(name),
+                    )
                     .into_any_element()
             }
         }
     }
 
     fn render_conv_row(&self, chat: &ChatVm, channel: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
         let is_sel = self.selected.as_deref() == Some(chat.id.as_str());
-        let (bg, fg) = avatar_colors(&chat.title);
         let id = chat.id.clone();
         let title = chat.title.clone();
 
         if channel {
-            // Compact, indented channel row: "# name".
+            let id2 = id.clone();
+            let title2 = title.clone();
             return h_flex()
                 .id(SharedString::from(format!("ch-{}", chat.id)))
-                .h(px(34.))
-                .pl_8()
-                .pr_3()
-                .gap_2()
+                .h(px(30.))
+                .pl(px(30.))
+                .pr(px(8.))
+                .gap(px(6.))
+                .rounded(px(7.))
                 .items_center()
                 .cursor_pointer()
-                .when(is_sel, |d| d.bg(cx.theme().accent))
-                .when(!is_sel, |d| d.hover(|d| d.bg(cx.theme().accent.opacity(0.6))))
+                .when(is_sel, |d| d.bg(t.sidebar_item_background))
+                .hover(|d| d.bg(t.sidebar_item_background))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_conversation(id.clone(), title.clone(), cx)
+                    this.select_conversation(id2.clone(), title2.clone(), cx)
                 }))
-                .child(div().text_color(cx.theme().muted_foreground).child("#"))
-                .child(div().flex_1().min_w_0().truncate().text_sm().child(chat.title.clone()))
+                .child(div().text_size(px(13.)).text_color(t.text_ghost).child("#"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(t.text_secondary)
+                        .child(chat.title.clone()),
+                )
                 .into_any_element();
         }
 
+        let (abg, afg) = avatar_colors(&chat.title);
         h_flex()
             .id(SharedString::from(format!("c-{}", chat.id)))
-            .h(px(58.))
-            .px_3()
-            .gap_2()
+            .h(px(50.))
+            .px(px(6.))
+            .gap(px(8.))
+            .rounded(px(7.))
             .items_center()
             .cursor_pointer()
-            .when(is_sel, |d| d.bg(cx.theme().accent))
-            .when(!is_sel, |d| d.hover(|d| d.bg(cx.theme().accent.opacity(0.6))))
+            .when(is_sel, |d| d.bg(t.sidebar_item_background))
+            .hover(|d| d.bg(t.sidebar_item_background))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_conversation(id.clone(), title.clone(), cx)
             }))
             .child(
                 div()
                     .flex_shrink_0()
-                    .size_8()
+                    .size(px(30.))
                     .rounded_full()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(bg)
-                    .text_color(fg)
-                    .text_xs()
+                    .bg(abg)
+                    .text_color(afg)
+                    .text_size(px(11.))
                     .font_weight(FontWeight::BOLD)
                     .child(initials(&chat.title)),
             )
@@ -793,19 +1052,20 @@ impl AppRoot {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_0p5()
+                    .gap(px(1.))
                     .child(
                         div()
                             .truncate()
-                            .text_sm()
-                            .when(chat.unread, |d| d.font_weight(FontWeight::BOLD))
+                            .text_size(px(13.5))
+                            .text_color(t.text)
+                            .when(chat.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(chat.title.clone()),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .text_size(px(12.5))
+                            .text_color(t.text_tertiary)
                             .child(chat.preview.clone()),
                     ),
             )
@@ -813,19 +1073,20 @@ impl AppRoot {
                 d.child(
                     div()
                         .flex_shrink_0()
-                        .size_2()
+                        .size(px(7.))
                         .rounded_full()
-                        .bg(cx.theme().primary),
+                        .bg(t.accent),
                 )
             })
             .into_any_element()
     }
 
     fn render_transcript(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
         let has_selection = self.selected.is_some();
         let sending = self.sending;
 
-        let mut list = v_flex().p_2().gap_1();
+        let mut list = v_flex().px(px(20.)).py(px(14.)).gap(px(12.));
         for msg in &self.messages {
             list = list.child(render_message(msg, cx));
         }
@@ -834,15 +1095,6 @@ impl AppRoot {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(
-                div()
-                    .px_5()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.selected_title.clone()),
-            )
             .child(
                 div().relative().flex_1().min_h_0().child(
                     div()
@@ -856,78 +1108,32 @@ impl AppRoot {
             )
             .when(has_selection, |this| {
                 this.child(
-                    div()
-                        .p_3()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .child(Input::new(&self.input).disabled(sending)),
+                    div().px(px(16.)).pt(px(4.)).pb(px(14.)).child(
+                        div()
+                            .rounded(px(12.))
+                            .border_1()
+                            .border_color(t.border_strong)
+                            .bg(t.composer)
+                            .px(px(12.))
+                            .py(px(6.))
+                            .child(Input::new(&self.input).appearance(false).disabled(sending)),
+                    ),
                 )
             })
     }
 
     fn render_calendar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (start, _end) = self.cal_range();
-        let title = self.cal_title();
-        let view_btn = |v: CalView, label: &'static str, cx: &mut Context<Self>| {
-            Button::new(label)
-                .label(label)
-                .ghost()
-                .small()
-                .selected(self.cal_view == v)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.cal_view = v;
-                    this.load_calendar(cx);
-                    cx.notify();
-                }))
-        };
-
-        let header = h_flex()
-            .px_5()
-            .py_3()
-            .gap_2()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(div().font_weight(FontWeight::BOLD).min_w(px(180.)).child(title))
-            .child(
-                Button::new("cal-prev")
-                    .label("‹")
-                    .ghost()
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| this.cal_shift(false, cx))),
-            )
-            .child(
-                Button::new("cal-today")
-                    .label("Today")
-                    .ghost()
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cal_anchor = chrono::Local::now().date_naive();
-                        this.load_calendar(cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("cal-next")
-                    .label("›")
-                    .ghost()
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))),
-            )
-            .child(div().flex_1())
-            .child(view_btn(CalView::WorkWeek, "Work week", cx))
-            .child(view_btn(CalView::Week, "Week", cx))
-            .child(view_btn(CalView::Month, "Month", cx));
-
         let body = match self.cal_view {
             CalView::Month => self.render_month_grid(start, cx).into_any_element(),
             CalView::WorkWeek => self.render_week_grid(start, 5, cx).into_any_element(),
             CalView::Week => self.render_week_grid(start, 7, cx).into_any_element(),
         };
-
-        v_flex().flex_1().h_full().child(header).child(
-            div().id("calendar").flex_1().min_h_0().overflow_y_scroll().child(body),
-        )
+        div()
+            .id("calendar")
+            .size_full()
+            .overflow_y_scroll()
+            .child(body)
     }
 
     fn cal_title(&self) -> String {
@@ -959,6 +1165,7 @@ impl AppRoot {
         days: i64,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let t = Theme::current(cx);
         let today = chrono::Local::now().date_naive();
         let mut cols = h_flex().h_full().items_start();
         for i in 0..days {
@@ -969,23 +1176,25 @@ impl AppRoot {
                 .min_w_0()
                 .h_full()
                 .border_r_1()
-                .border_color(cx.theme().border);
+                .border_color(t.border);
             col = col.child(
                 v_flex()
                     .py_2()
                     .items_center()
+                    .gap(px(1.))
                     .border_b_1()
-                    .border_color(cx.theme().border)
-                    .when(is_today, |d| d.bg(cx.theme().accent))
+                    .border_color(t.border)
+                    .when(is_today, |d| d.bg(t.sidebar_item_background))
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .text_size(px(11.))
+                            .text_color(t.text_tertiary)
                             .child(day.format("%a").to_string()),
                     )
                     .child(
                         div()
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_today { t.accent } else { t.text })
                             .child(day.format("%-d").to_string()),
                     ),
             );
@@ -1005,21 +1214,20 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         use chrono::Datelike;
+        let t = Theme::current(cx);
         let today = chrono::Local::now().date_naive();
         let month = self.cal_anchor.month();
         let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         let mut grid = v_flex().h_full();
         grid = grid.child(
-            h_flex().border_b_1().border_color(cx.theme().border).children(
-                weekdays.iter().map(|w| {
-                    div()
-                        .flex_1()
-                        .py_1()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(*w)
-                }),
-            ),
+            h_flex().border_b_1().border_color(t.border).children(weekdays.iter().map(|w| {
+                div()
+                    .flex_1()
+                    .py_1()
+                    .text_size(px(11.))
+                    .text_color(t.text_tertiary)
+                    .child(*w)
+            })),
         );
         for week in 0..6 {
             let mut row = h_flex().flex_1().min_h_0();
@@ -1034,13 +1242,14 @@ impl AppRoot {
                     .p_1()
                     .gap_0p5()
                     .border_1()
-                    .border_color(cx.theme().border)
+                    .border_color(t.border)
                     .when(!in_month, |d| d.opacity(0.45));
                 cell = cell.child(
                     div()
-                        .text_xs()
+                        .text_size(px(12.))
+                        .text_color(t.text_secondary)
                         .when(is_today, |d| {
-                            d.font_weight(FontWeight::BOLD).text_color(cx.theme().primary)
+                            d.font_weight(FontWeight::BOLD).text_color(t.accent)
                         })
                         .child(day.format("%-d").to_string()),
                 );
@@ -1049,18 +1258,19 @@ impl AppRoot {
                     cell = cell.child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_size(px(11.))
                             .px_1()
                             .rounded_sm()
-                            .bg(cx.theme().primary.opacity(0.25))
+                            .bg(t.sidebar_item_background)
+                            .text_color(t.text_secondary)
                             .child(e.subject.clone()),
                     );
                 }
                 if evs.len() > 3 {
                     cell = cell.child(
                         div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .text_size(px(11.))
+                            .text_color(t.text_tertiary)
                             .child(format!("+{} more", evs.len() - 3)),
                     );
                 }
@@ -1074,6 +1284,7 @@ impl AppRoot {
 
 /// A compact event card used inside week-view day columns.
 fn event_chip(e: &EventVm, cx: &App) -> AnyElement {
+    let t = Theme::current(cx);
     let time = e
         .start
         .map(|s| s.format("%-I:%M %p").to_string())
@@ -1086,23 +1297,25 @@ fn event_chip(e: &EventVm, cx: &App) -> AnyElement {
     v_flex()
         .p_1()
         .gap_0p5()
-        .rounded_sm()
-        .bg(cx.theme().primary.opacity(0.2))
+        .rounded(px(5.))
+        .bg(t.sidebar_item_background)
         .border_l_2()
-        .border_color(cx.theme().primary)
-        .child(div().text_xs().truncate().font_weight(FontWeight::BOLD).child(e.subject.clone()))
+        .border_color(t.accent)
         .child(
             div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(time),
+                .text_size(px(12.))
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child(e.subject.clone()),
         )
+        .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(time))
         .when(!subtitle.is_empty(), |d| {
             d.child(
                 div()
-                    .text_xs()
+                    .text_size(px(11.))
                     .truncate()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(t.text_tertiary)
                     .child(subtitle),
             )
         })
@@ -1134,89 +1347,77 @@ impl Render for AppRoot {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
 
+        let t = Theme::current(cx);
         let body = match self.view {
-            AppView::Calendar => div()
-                .flex_1()
-                .min_h_0()
-                .child(self.render_calendar(cx))
-                .into_any_element(),
-            _ => h_flex()
-                .flex_1()
-                .min_h_0()
-                .child(self.render_sidebar(cx))
-                .child(self.render_transcript(cx))
-                .into_any_element(),
+            AppView::Calendar => self.render_calendar(cx).into_any_element(),
+            AppView::Chat => self.render_transcript(cx).into_any_element(),
         };
+        let main = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(t.canvas)
+            .child(self.render_topbar(cx))
+            .child(div().flex_1().min_h_0().child(body));
 
-        v_flex()
+        div()
             .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(self.render_nav(cx))
-            .child(body)
+            .bg(t.canvas)
+            .text_color(t.text)
             .child(
-                div()
-                    .px_4()
-                    .py_1()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(self.footer_text()),
+                h_flex()
+                    .size_full()
+                    .when(!self.sidebar_collapsed, |r| r.child(self.render_sidebar(cx)))
+                    .child(main),
             )
     }
 }
 
-impl AppRoot {
-    /// Contextual footer text: a transient status if present, else a summary of
-    /// the current view.
-    fn footer_text(&self) -> String {
-        if let Some(status) = &self.status {
-            return status.clone();
-        }
-        match self.view {
-            AppView::Calendar => format!("{} events", self.events.len()),
-            AppView::Chat => {
-                let n = self.folders.iter().map(|f| f.chats.len()).sum::<usize>()
-                    + self.recent.len();
-                format!("{n} chats")
-            }
-        }
-    }
-}
-
 fn render_message(msg: &MessageVm, cx: &App) -> AnyElement {
+    let t = Theme::current(cx);
+    let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone());
+
+    if msg.from_me {
+        // Own messages: right-aligned rounded bubble.
+        return h_flex()
+            .w_full()
+            .justify_end()
+            .child(
+                v_flex()
+                    .max_w(px(560.))
+                    .items_end()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .rounded(px(12.))
+                            .bg(t.raised)
+                            .px(px(12.))
+                            .py(px(8.))
+                            .text_size(px(14.))
+                            .text_color(t.text)
+                            .child(body),
+                    )
+                    .child(div().text_size(px(11.)).text_color(t.text_ghost).child(msg.time.clone())),
+            )
+            .into_any_element();
+    }
+
     v_flex()
-        .px_3()
-        .py_1()
-        .gap_0p5()
+        .gap(px(3.))
         .child(
             h_flex()
-                .gap_2()
-                .items_center()
+                .gap(px(6.))
+                .items_baseline()
                 .child(
                     div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_sm()
-                        .text_color(if msg.from_me {
-                            cx.theme().primary
-                        } else {
-                            cx.theme().foreground
-                        })
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
                         .child(msg.sender.clone()),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(msg.time.clone()),
-                ),
+                .child(div().text_size(px(11.)).text_color(t.text_ghost).child(msg.time.clone())),
         )
-        .child(
-            div()
-                .text_sm()
-                .child(TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone())),
-        )
+        .child(div().text_size(px(14.)).text_color(t.text_secondary).child(body))
         .into_any_element()
 }
 

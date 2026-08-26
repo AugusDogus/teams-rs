@@ -1,6 +1,7 @@
 pub mod api;
 pub mod auth;
 pub mod realtime;
+pub mod theme;
 pub mod ui;
 pub mod util;
 
