@@ -130,6 +130,14 @@ and tenant id in files (kept out of the repo):
 cargo run --bin probe -- <refresh_token_file> <tenant_file> <user_object_id>
 ```
 
+## Design & license
+
+The visual design (graphite palette, sidebar with New/Search/Calendar action
+rows, collapse toggle, settings footer, message bubbles, composer) follows
+[Waku](https://github.com/egoist/waku). The color palette in `src/theme.rs` is
+vendored and adapted from Waku. Because Waku is **GPL-3.0-only**, this project is
+also licensed **GPL-3.0-only** (see `LICENSE`).
+
 ## Notes
 
 - `session.json` holds a live refresh token; treat it like a password.

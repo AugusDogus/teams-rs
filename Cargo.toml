@@ -3,6 +3,7 @@ name = "teams-client"
 version = "0.1.0"
 edition = "2021"
 default-run = "teams-client"
+license = "GPL-3.0-only"
 
 [dependencies]
 gpui = { git = "https://github.com/zed-industries/zed" }
