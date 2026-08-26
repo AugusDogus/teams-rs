@@ -6,7 +6,6 @@
 pub fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut chars = html.chars().peekable();
-    let mut in_tag = false;
     while let Some(c) = chars.next() {
         match c {
             '<' => {
@@ -21,12 +20,12 @@ pub fn html_to_text(html: &str) -> String {
                 }
                 let name = tag.trim_start_matches('/').trim();
                 let name = name.split_whitespace().next().unwrap_or("").to_lowercase();
-                if matches!(name.as_str(), "br" | "p" | "div" | "li") {
-                    if !out.ends_with('\n') && !out.is_empty() {
-                        out.push('\n');
-                    }
+                if matches!(name.as_str(), "br" | "p" | "div" | "li")
+                    && !out.ends_with('\n')
+                    && !out.is_empty()
+                {
+                    out.push('\n');
                 }
-                let _ = in_tag;
             }
             '&' => {
                 let mut ent = String::new();
