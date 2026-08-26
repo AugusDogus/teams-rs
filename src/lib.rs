@@ -1,5 +1,7 @@
 pub mod api;
 pub mod auth;
+pub mod ui;
+pub mod util;
 
 /// Constants derived from the captured Teams web session.
 pub mod consts {

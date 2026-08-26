@@ -1,33 +1,61 @@
-use gpui::*;
-use gpui_component::{v_flex, ActiveTheme as _, Root};
+use std::sync::Arc;
 
-struct Placeholder;
+use anyhow::Result;
+use gpui::{px, size, AppContext as _, WindowBounds, WindowOptions};
+use gpui_component::Root;
+use gpui_component_assets::Assets;
 
-impl Render for Placeholder {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .p_8()
-            .gap_4()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child("Teams client — scaffolding")
-    }
-}
+use teams_client::api::TeamsClient;
+use teams_client::auth::{interactive_login, Session, TokenManager};
+use teams_client::ui::AppRoot;
 
-fn main() {
+fn main() -> Result<()> {
     env_logger::init();
 
-    gpui_platform::application().run(move |cx| {
+    // 1. Obtain a session: resume a saved one, or sign in via the embedded
+    //    WebKit login window and persist the captured refresh token.
+    let session = match Session::load()? {
+        Some(session) => session,
+        None => {
+            let session = interactive_login()?;
+            session.save()?;
+            session
+        }
+    };
+    let my_id = session.user_id.clone();
+
+    // 2. A tokio runtime drives all network I/O; GPUI awaits results via channels.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let handle = runtime.handle().clone();
+    // Keep the runtime (and its worker threads) alive for the process lifetime.
+    std::mem::forget(runtime);
+
+    let tokens = Arc::new(TokenManager::new(session));
+    let client = Arc::new(TeamsClient::new(tokens));
+
+    // 3. Launch the GPUI client.
+    let app = gpui_platform::application().with_assets(Assets);
+    app.run(move |cx| {
         gpui_component::init(cx);
 
+        let window_options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(size(px(1100.), px(760.)), cx)),
+            ..Default::default()
+        };
+
         cx.spawn(async move |cx| {
-            cx.open_window(WindowOptions::default(), |window, cx| {
-                let view = cx.new(|_| Placeholder);
+            cx.open_window(window_options, |window, cx| {
+                let view = cx.new(|cx| {
+                    AppRoot::new(client.clone(), handle.clone(), my_id.clone(), window, cx)
+                });
                 cx.new(|cx| Root::new(view, window, cx))
             })
-            .expect("failed to open window");
+            .expect("failed to open the main window");
         })
         .detach();
     });
+
+    Ok(())
 }
