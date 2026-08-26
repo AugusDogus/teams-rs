@@ -112,8 +112,12 @@ pub struct Team {
     pub id: String,
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Hydrated channels (in a delta these are the changed ones).
     #[serde(default)]
     pub channels: Vec<Channel>,
+    /// In a delta response, lightweight stubs for the team's other channels.
+    #[serde(default)]
+    pub available_channels: Vec<Channel>,
     #[serde(default)]
     pub is_deleted: bool,
 }
@@ -128,6 +132,8 @@ pub struct Channel {
     pub parent_team_id: Option<String>,
     #[serde(default)]
     pub is_general: bool,
+    #[serde(default)]
+    pub is_member: bool,
     #[serde(default)]
     pub is_deleted: bool,
 }

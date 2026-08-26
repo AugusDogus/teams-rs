@@ -28,7 +28,6 @@ use crate::util::{html_to_text, short_time};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AppView {
     Chat,
-    Teams,
     Calendar,
 }
 
@@ -74,8 +73,14 @@ struct MessageVm {
 /// One rendered row of the (virtualized) sidebar list.
 #[derive(Clone)]
 enum SideRow {
-    Header { key: String, label: String },
+    /// Small-caps section divider (PINNED, Larkspur, RECENT, TEAMS AND CHANNELS…).
+    Section { key: String, label: String },
+    /// A chat or direct message.
     Conv(ChatVm),
+    /// An expandable team row.
+    Team { id: String, name: String },
+    /// A channel nested under a team.
+    Channel(ChatVm),
 }
 
 pub struct AppRoot {
@@ -175,7 +180,6 @@ impl AppRoot {
             focus_handle: cx.focus_handle(),
             dark: true,
             view: match std::env::var("TEAMS_VIEW").as_deref() {
-                Ok("teams") => AppView::Teams,
                 Ok("calendar") => AppView::Calendar,
                 _ => AppView::Chat,
             },
@@ -261,11 +265,7 @@ impl AppRoot {
                             }
                         }
                         if !silent {
-                            this.status = Some(format!(
-                                "{} chats",
-                                this.folders.iter().map(|f| f.chats.len()).sum::<usize>()
-                                    + this.recent.len()
-                            ));
+                            this.status = None;
                         }
                         this.resolve_profiles(cx);
                     }
@@ -396,7 +396,7 @@ impl AppRoot {
                             this.transcript_scroll.scroll_to_bottom();
                         }
                         if !silent {
-                            this.status = Some(format!("{} messages", this.messages.len()));
+                            this.status = None;
                         }
                     }
                     Err(e) => {
@@ -444,37 +444,29 @@ impl AppRoot {
         self.expanded.get(key).copied().unwrap_or(true)
     }
 
+    fn expanded_or(&self, key: &str, default: bool) -> bool {
+        self.expanded.get(key).copied().unwrap_or(default)
+    }
+
     fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
         let cur = self.is_expanded(key);
         self.expanded.insert(key.to_string(), !cur);
         cx.notify();
     }
 
-    /// Flatten the current view's tree into virtualizable rows.
+    /// Flatten the chat sidebar tree into virtualizable rows.
     fn sidebar_rows(&self) -> Vec<SideRow> {
         let mut rows = Vec::new();
         let q = self.search_query.trim().to_lowercase();
 
-        if self.view == AppView::Teams {
-            for t in &self.teams {
-                rows.push(SideRow::Header {
-                    key: t.id.clone(),
-                    label: t.name.clone(),
-                });
-                if self.is_expanded(&t.id) {
-                    rows.extend(t.channels.iter().cloned().map(SideRow::Conv));
-                }
-            }
-            return rows;
-        }
-
         if !q.is_empty() {
-            // Flat, header-less filtered list across every chat.
+            // Flat, header-less filtered list across chats and channels.
             for c in self
                 .folders
                 .iter()
                 .flat_map(|f| f.chats.iter())
                 .chain(self.recent.iter())
+                .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
             {
                 if c.title.to_lowercase().contains(&q) || c.preview.to_lowercase().contains(&q) {
                     rows.push(SideRow::Conv(c.clone()));
@@ -484,7 +476,7 @@ impl AppRoot {
         }
 
         for f in &self.folders {
-            rows.push(SideRow::Header {
+            rows.push(SideRow::Section {
                 key: f.id.clone(),
                 label: f.name.clone(),
             });
@@ -492,12 +484,30 @@ impl AppRoot {
                 rows.extend(f.chats.iter().cloned().map(SideRow::Conv));
             }
         }
-        rows.push(SideRow::Header {
+        rows.push(SideRow::Section {
             key: "__recent".into(),
             label: "Recent".into(),
         });
         if self.is_expanded("__recent") {
             rows.extend(self.recent.iter().cloned().map(SideRow::Conv));
+        }
+
+        if !self.teams.is_empty() {
+            rows.push(SideRow::Section {
+                key: "__teams".into(),
+                label: "Teams and channels".into(),
+            });
+            if self.expanded_or("__teams", false) {
+                for t in &self.teams {
+                    rows.push(SideRow::Team {
+                        id: t.id.clone(),
+                        name: t.name.clone(),
+                    });
+                    if self.expanded_or(&t.id, false) {
+                        rows.extend(t.channels.iter().cloned().map(SideRow::Channel));
+                    }
+                }
+            }
         }
         rows
     }
@@ -523,7 +533,6 @@ impl AppRoot {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(nav_button(AppView::Chat, "Chat", cx))
-            .child(nav_button(AppView::Teams, "Teams", cx))
             .child(nav_button(AppView::Calendar, "Calendar", cx))
             .child(div().flex_1())
             .child(
@@ -550,8 +559,10 @@ impl AppRoot {
             self.side_rows
                 .iter()
                 .map(|r| match r {
-                    SideRow::Header { .. } => size(px(288.), px(30.)),
+                    SideRow::Section { .. } => size(px(288.), px(30.)),
                     SideRow::Conv(_) => size(px(288.), px(58.)),
+                    SideRow::Team { .. } => size(px(288.), px(40.)),
+                    SideRow::Channel(_) => size(px(288.), px(34.)),
                 })
                 .collect(),
         );
@@ -596,10 +607,10 @@ impl AppRoot {
             return div().into_any_element();
         };
         match row {
-            SideRow::Header { key, label } => {
-                let expanded = self.is_expanded(&key);
+            SideRow::Section { key, label } => {
+                let expanded = self.expanded_or(&key, key != "__teams");
                 div()
-                    .id(gpui::SharedString::from(format!("h-{key}")))
+                    .id(SharedString::from(format!("h-{key}")))
                     .h(px(30.))
                     .px_3()
                     .flex()
@@ -614,30 +625,32 @@ impl AppRoot {
                     .child(label.to_uppercase())
                     .into_any_element()
             }
-            SideRow::Conv(chat) => {
-                let is_sel = self.selected.as_deref() == Some(chat.id.as_str());
-                let (bg, fg) = avatar_colors(&chat.title);
-                let id = chat.id.clone();
-                let title = chat.title.clone();
+            SideRow::Conv(chat) => self.render_conv_row(&chat, false, cx),
+            SideRow::Channel(chat) => self.render_conv_row(&chat, true, cx),
+            SideRow::Team { id, name } => {
+                let expanded = self.expanded_or(&id, false);
+                let (bg, fg) = avatar_colors(&name);
                 h_flex()
-                    .id(gpui::SharedString::from(format!("c-{}", chat.id)))
-                    .h(px(58.))
+                    .id(SharedString::from(format!("t-{id}")))
+                    .h(px(40.))
                     .px_3()
                     .gap_2()
                     .items_center()
                     .cursor_pointer()
-                    .when(is_sel, |d| d.bg(cx.theme().accent))
-                    .when(!is_sel, |d| {
-                        d.hover(|d| d.bg(cx.theme().accent.opacity(0.6)))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_conversation(id.clone(), title.clone(), cx)
-                    }))
+                    .hover(|d| d.bg(cx.theme().accent.opacity(0.6)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)))
+                    .child(
+                        div()
+                            .w_3()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(if expanded { "▾" } else { "▸" }),
+                    )
                     .child(
                         div()
                             .flex_shrink_0()
-                            .size_8()
-                            .rounded_full()
+                            .size_6()
+                            .rounded_md()
                             .flex()
                             .items_center()
                             .justify_center()
@@ -645,40 +658,96 @@ impl AppRoot {
                             .text_color(fg)
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
-                            .child(initials(&chat.title)),
+                            .child(initials(&name)),
                     )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_sm()
-                                    .when(chat.unread, |d| d.font_weight(FontWeight::BOLD))
-                                    .child(chat.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(chat.preview.clone()),
-                            ),
-                    )
-                    .when(chat.unread, |d| {
-                        d.child(
-                            div()
-                                .flex_shrink_0()
-                                .size_2()
-                                .rounded_full()
-                                .bg(cx.theme().primary),
-                        )
-                    })
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
                     .into_any_element()
             }
         }
+    }
+
+    fn render_conv_row(&self, chat: &ChatVm, channel: bool, cx: &mut Context<Self>) -> AnyElement {
+        let is_sel = self.selected.as_deref() == Some(chat.id.as_str());
+        let (bg, fg) = avatar_colors(&chat.title);
+        let id = chat.id.clone();
+        let title = chat.title.clone();
+
+        if channel {
+            // Compact, indented channel row: "# name".
+            return h_flex()
+                .id(SharedString::from(format!("ch-{}", chat.id)))
+                .h(px(34.))
+                .pl_8()
+                .pr_3()
+                .gap_2()
+                .items_center()
+                .cursor_pointer()
+                .when(is_sel, |d| d.bg(cx.theme().accent))
+                .when(!is_sel, |d| d.hover(|d| d.bg(cx.theme().accent.opacity(0.6))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.select_conversation(id.clone(), title.clone(), cx)
+                }))
+                .child(div().text_color(cx.theme().muted_foreground).child("#"))
+                .child(div().flex_1().min_w_0().truncate().text_sm().child(chat.title.clone()))
+                .into_any_element();
+        }
+
+        h_flex()
+            .id(SharedString::from(format!("c-{}", chat.id)))
+            .h(px(58.))
+            .px_3()
+            .gap_2()
+            .items_center()
+            .cursor_pointer()
+            .when(is_sel, |d| d.bg(cx.theme().accent))
+            .when(!is_sel, |d| d.hover(|d| d.bg(cx.theme().accent.opacity(0.6))))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_conversation(id.clone(), title.clone(), cx)
+            }))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size_8()
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(bg)
+                    .text_color(fg)
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .child(initials(&chat.title)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .when(chat.unread, |d| d.font_weight(FontWeight::BOLD))
+                            .child(chat.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(chat.preview.clone()),
+                    ),
+            )
+            .when(chat.unread, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .size_2()
+                        .rounded_full()
+                        .bg(cx.theme().primary),
+                )
+            })
+            .into_any_element()
     }
 
     fn render_transcript(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -843,8 +912,26 @@ impl Render for AppRoot {
                     .text_color(cx.theme().muted_foreground)
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .child(self.status.clone().unwrap_or_default()),
+                    .child(self.footer_text()),
             )
+    }
+}
+
+impl AppRoot {
+    /// Contextual footer text: a transient status if present, else a summary of
+    /// the current view.
+    fn footer_text(&self) -> String {
+        if let Some(status) = &self.status {
+            return status.clone();
+        }
+        match self.view {
+            AppView::Calendar => format!("{} events · next 7 days", self.events.len()),
+            AppView::Chat => {
+                let n = self.folders.iter().map(|f| f.chats.len()).sum::<usize>()
+                    + self.recent.len();
+                format!("{n} chats")
+            }
+        }
     }
 }
 
@@ -883,23 +970,36 @@ fn render_message(msg: &MessageVm, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Prepare Teams message HTML for the native HTML renderer. Authenticated inline
-/// images (AMS/asyncgw) can't be fetched without a token, so replace them with a
-/// small marker rather than showing a broken image.
+/// Prepare Teams message HTML for the native HTML renderer. Emoji images are
+/// replaced with their Unicode `alt`; other inline images (AMS/asyncgw) need an
+/// authenticated fetch, so they become a small marker rather than a broken image.
 fn sanitize_message_html(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(start) = rest.find("<img") {
         out.push_str(&rest[..start]);
-        if let Some(end) = rest[start..].find('>') {
-            out.push_str("🖼️ [image]");
-            rest = &rest[start + end + 1..];
-        } else {
+        let Some(end) = rest[start..].find('>') else {
             rest = &rest[start + 4..];
+            continue;
+        };
+        let tag = &rest[start..start + end + 1];
+        if tag.contains("schema.skype.com/Emoji") {
+            out.push_str(&attr(tag, "alt").unwrap_or_else(|| "🙂".into()));
+        } else {
+            out.push_str("🖼️ [image]");
         }
+        rest = &rest[start + end + 1..];
     }
     out.push_str(rest);
     out
+}
+
+/// Extract an HTML attribute value (double-quoted) from a tag string.
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let key = format!("{name}=\"");
+    let start = tag.find(&key)? + key.len();
+    let end = tag[start..].find('"')? + start;
+    Some(tag[start..end].to_string())
 }
 
 // ---- view-model builders ----
@@ -981,26 +1081,39 @@ fn build_sidebar(
     recent.sort_by(|a, b| b.0.cmp(&a.0));
     let recent = recent.into_iter().map(|(_, vm)| vm).collect();
 
-    // Teams and their channels.
+    // Teams and their channels. In a delta payload the full channel set is the
+    // union of hydrated `channels` and stub `availableChannels`; dedup by id and
+    // sort with General first, then alphabetically.
     let teams = updates
         .teams
         .iter()
         .filter(|t| !t.is_deleted)
-        .map(|t| TeamVm {
-            id: t.id.clone(),
-            name: t.display_name.clone().unwrap_or_else(|| "Team".into()),
-            channels: t
+        .map(|t| {
+            let mut seen = std::collections::HashSet::new();
+            let mut channels: Vec<ChatVm> = t
                 .channels
                 .iter()
+                .chain(t.available_channels.iter())
                 .filter(|c| !c.is_deleted)
+                .filter(|c| seen.insert(c.id.clone()))
                 .map(|c| ChatVm {
                     id: c.id.clone(),
                     title: c.display_name.clone().unwrap_or_else(|| "Channel".into()),
-                    preview: String::new(),
+                    preview: if c.is_general { "general".into() } else { String::new() },
                     unread: false,
                     other_mri: None,
                 })
-                .collect(),
+                .collect();
+            channels.sort_by(|a, b| {
+                let ga = a.preview == "general";
+                let gb = b.preview == "general";
+                gb.cmp(&ga).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            });
+            TeamVm {
+                id: t.id.clone(),
+                name: t.display_name.clone().unwrap_or_else(|| "Team".into()),
+                channels,
+            }
         })
         .collect();
 
