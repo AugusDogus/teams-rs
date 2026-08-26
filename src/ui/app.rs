@@ -39,6 +39,8 @@ struct ChatVm {
     preview: String,
     unread: bool,
     other_mri: Option<String>,
+    /// The person's AAD object id for 1:1 chats (used for avatar + stable color).
+    user_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -107,6 +109,9 @@ pub struct AppRoot {
     cal_view: CalView,
     cal_anchor: chrono::NaiveDate,
     expanded: HashMap<String, bool>,
+    /// Fetched profile pictures, keyed by user object id.
+    avatars: HashMap<String, Arc<gpui::Image>>,
+    avatars_requested: std::collections::HashSet<String>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
     side_rows: Vec<SideRow>,
 
@@ -203,6 +208,8 @@ impl AppRoot {
             cal_view: CalView::WorkWeek,
             cal_anchor: chrono::Local::now().date_naive(),
             expanded: HashMap::new(),
+            avatars: HashMap::new(),
+            avatars_requested: std::collections::HashSet::new(),
             side_rows: Vec::new(),
             selected: None,
             selected_title: "Select a chat".into(),
@@ -304,6 +311,7 @@ impl AppRoot {
                             this.status = None;
                         }
                         this.resolve_profiles(cx);
+                        this.fetch_avatars(cx);
                     }
                     Err(e) => this.status = Some(format!("Failed to load chats: {e}")),
                 }
@@ -422,6 +430,69 @@ impl AppRoot {
         );
     }
 
+    /// Fetch profile pictures for 1:1 chats (and self) that we haven't tried yet.
+    fn fetch_avatars(&mut self, cx: &mut Context<Self>) {
+        let mut ids: Vec<String> = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
+            .filter_map(|c| c.user_id.clone())
+            .collect();
+        ids.push(self.my_id.clone());
+
+        for uid in ids {
+            if !self.avatars_requested.insert(uid.clone()) {
+                continue;
+            }
+            let client = self.client.clone();
+            let fetch_id = uid.clone();
+            self.spawn_api(
+                cx,
+                async move { client.fetch_avatar(&fetch_id).await },
+                move |this, result, cx| {
+                    if let Ok(Some(bytes)) = result {
+                        let fmt = guess_image_format(&bytes);
+                        let image = Arc::new(gpui::Image::from_bytes(fmt, bytes));
+                        this.avatars.insert(uid, image);
+                        cx.notify();
+                    }
+                },
+            );
+        }
+    }
+
+    /// Render a round avatar: the real profile picture if fetched, else a
+    /// colored disc of initials. The color is keyed by `color_key` (a user id
+    /// where possible) so distinct people never collide.
+    fn avatar_el(
+        &self,
+        name: &str,
+        color_key: &str,
+        user_id: Option<&str>,
+        size: f32,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = div()
+            .flex_shrink_0()
+            .size(px(size))
+            .rounded_full()
+            .overflow_hidden();
+        if let Some(image) = user_id.and_then(|u| self.avatars.get(u)).cloned() {
+            return base.child(gpui::img(image).size_full()).into_any_element();
+        }
+        let (bg, fg) = avatar_colors(color_key);
+        base.flex()
+            .items_center()
+            .justify_center()
+            .bg(bg)
+            .text_color(fg)
+            .text_size(px((size * 0.4).max(9.)))
+            .font_weight(FontWeight::BOLD)
+            .child(initials(name))
+            .into_any_element()
+    }
+
     fn find_chat(&self, id: &str) -> Option<&ChatVm> {
         self.folders
             .iter()
@@ -432,7 +503,10 @@ impl AppRoot {
     }
 
     fn select_conversation(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        // Selecting a conversation always returns to the chat view.
+        self.view = AppView::Chat;
         if self.selected.as_deref() == Some(id.as_str()) {
+            cx.notify();
             return;
         }
         self.selected = Some(id);
@@ -745,7 +819,8 @@ impl AppRoot {
 
     fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let (abg, afg) = avatar_colors(&self.my_name);
+        let me = self.my_id.clone();
+        let avatar = self.avatar_el(&self.my_name, &me, Some(&me), 24., cx);
         h_flex()
             .h(px(44.))
             .px(px(12.))
@@ -767,19 +842,7 @@ impl AppRoot {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_theme(window, cx))),
             )
             .child(div().flex_1())
-            .child(
-                div()
-                    .size(px(22.))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(abg)
-                    .text_color(afg)
-                    .text_size(px(10.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(initials(&self.my_name)),
-            )
+            .child(avatar)
     }
 
     /// Main-pane top bar: current title on the left, actions on the right.
@@ -936,7 +999,7 @@ impl AppRoot {
             SideRow::Channel(chat) => self.render_conv_row(&chat, true, cx),
             SideRow::Team { id, name } => {
                 let expanded = self.expanded_or(&id, false);
-                let (bg, fg) = avatar_colors(&name);
+                let (bg, fg) = avatar_colors(&id);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
                     .h(px(36.))
@@ -1020,12 +1083,13 @@ impl AppRoot {
                 .into_any_element();
         }
 
-        let (abg, afg) = avatar_colors(&chat.title);
+        let color_key = chat.user_id.clone().unwrap_or_else(|| chat.id.clone());
+        let avatar = self.avatar_el(&chat.title, &color_key, chat.user_id.as_deref(), 32., cx);
         h_flex()
             .id(SharedString::from(format!("c-{}", chat.id)))
-            .h(px(50.))
-            .px(px(6.))
-            .gap(px(8.))
+            .h(px(52.))
+            .px(px(8.))
+            .gap(px(10.))
             .rounded(px(7.))
             .items_center()
             .cursor_pointer()
@@ -1034,20 +1098,7 @@ impl AppRoot {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_conversation(id.clone(), title.clone(), cx)
             }))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .size(px(30.))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(abg)
-                    .text_color(afg)
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(initials(&chat.title)),
-            )
+            .child(avatar)
             .child(
                 v_flex()
                     .flex_1()
@@ -1502,7 +1553,7 @@ fn build_sidebar(
             } else {
                 // Folder references a conversation not present in the chat list
                 // (e.g. the self "notes" chat). Synthesize a minimal entry.
-                chats.push(synthesize_chat(&item.conversation_id, my_name));
+                chats.push(synthesize_chat(&item.conversation_id, my_id, my_name));
             }
         }
         if chats.is_empty() {
@@ -1553,6 +1604,7 @@ fn build_sidebar(
                     preview: if c.is_general { "general".into() } else { String::new() },
                     unread: false,
                     other_mri: None,
+                    user_id: None,
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -1572,8 +1624,9 @@ fn build_sidebar(
 }
 
 /// Build a placeholder chat for a folder item with no entry in the chat list.
-fn synthesize_chat(conv_id: &str, my_name: &str) -> ChatVm {
-    let title = if conv_id == "48:notes" || conv_id.starts_with("48:") {
+fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
+    let is_self = conv_id == "48:notes" || conv_id.starts_with("48:");
+    let title = if is_self {
         if my_name.is_empty() {
             "You".to_string()
         } else {
@@ -1588,6 +1641,7 @@ fn synthesize_chat(conv_id: &str, my_name: &str) -> ChatVm {
         preview: String::new(),
         unread: false,
         other_mri: None,
+        user_id: is_self.then(|| my_id.to_string()),
     }
 }
 
@@ -1634,12 +1688,17 @@ fn build_chat_vm(my_mri: &str, c: &Chat) -> ChatVm {
             s
         })
         .unwrap_or_default();
+    let user_id = other_mri
+        .as_deref()
+        .and_then(|m| m.strip_prefix("8:orgid:"))
+        .map(|s| s.to_string());
     ChatVm {
         id: c.id.clone(),
         title,
         preview,
         unread: !c.is_read,
         other_mri,
+        user_id,
     }
 }
 
@@ -1700,9 +1759,26 @@ fn initials(title: &str) -> String {
     out
 }
 
-/// A stable (background, foreground) color pair derived from a name.
+/// A stable (background, foreground) color pair derived from a key (a user id
+/// where available, so two people with the same initials still differ).
 fn avatar_colors(seed: &str) -> (Hsla, Hsla) {
-    let hash = seed.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    // FNV-1a for a good spread across the hue circle.
+    let hash = seed
+        .bytes()
+        .fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
     let hue = (hash % 360) as f32 / 360.0;
-    (hsla(hue, 0.55, 0.45, 1.0), hsla(0.0, 0.0, 1.0, 1.0))
+    (hsla(hue, 0.5, 0.45, 1.0), hsla(0.0, 0.0, 1.0, 1.0))
+}
+
+/// Guess an image format from magic bytes; defaults to JPEG.
+fn guess_image_format(bytes: &[u8]) -> gpui::ImageFormat {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        gpui::ImageFormat::Png
+    } else if bytes.starts_with(&[b'G', b'I', b'F']) {
+        gpui::ImageFormat::Gif
+    } else if bytes.starts_with(&[0x52, 0x49, 0x46, 0x46]) {
+        gpui::ImageFormat::Webp
+    } else {
+        gpui::ImageFormat::Jpeg
+    }
 }

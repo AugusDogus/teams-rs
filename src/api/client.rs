@@ -146,6 +146,38 @@ impl TeamsClient {
             .collect())
     }
 
+    /// Fetch a user's profile picture bytes (JPEG), or `None` if they have none.
+    pub async fn fetch_avatar(&self, user_id: &str) -> Result<Option<Vec<u8>>> {
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let me = self.tokens.user_id().await;
+        let url = format!(
+            "{}/api/mt/{}/beta/users/{}/profilepicturev2/8:orgid:{}?displayname=&size=HR64x64",
+            consts::API_BASE,
+            consts::REGION,
+            me,
+            user_id,
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .send()
+            .await
+            .context("avatar request failed")?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            return Ok(None);
+        }
+        let bytes = resp.bytes().await.context("reading avatar bytes")?;
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(bytes.to_vec()))
+    }
+
     /// Fetch calendar events between two RFC-3339 instants.
     pub async fn list_calendar(
         &self,
