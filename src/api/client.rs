@@ -144,6 +144,40 @@ impl TeamsClient {
             .collect())
     }
 
+    /// Fetch calendar events between two RFC-3339 instants.
+    pub async fn list_calendar(
+        &self,
+        start: &str,
+        end: &str,
+    ) -> Result<Vec<crate::api::models::CalendarEvent>> {
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!(
+            "{}/api/mt/{}/v2.0/me/calendars/default/calendarView\
+             ?StartDate={}&EndDate={}&shouldDecryptData=true",
+            consts::API_BASE,
+            consts::REGION,
+            urlencode(start),
+            urlencode(end),
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .context("calendar request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading calendar body")?;
+        if !status.is_success() {
+            bail!("calendar request returned {status}: {}", truncate(&text));
+        }
+        let parsed: crate::api::models::CalendarResponse =
+            serde_json::from_str(&text).context("parsing calendar response")?;
+        Ok(parsed.value)
+    }
+
     /// Send an HTML message to a conversation. Returns on 201.
     pub async fn send_message(&self, conv_id: &str, html: &str) -> Result<()> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
@@ -194,6 +228,20 @@ impl TeamsClient {
 
 fn truncate(s: &str) -> String {
     s.chars().take(300).collect()
+}
+
+/// Minimal percent-encoding for query values (encodes `:` and `+` in ISO times).
+fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 /// Standard base64 (no external dep needed for a short constant string).

@@ -15,7 +15,42 @@ pub struct UpdatesResponse {
     #[serde(default)]
     pub channels: Vec<Channel>,
     #[serde(default)]
+    pub conversation_folders: ConversationFolders,
+    #[serde(default)]
     pub metadata: Metadata,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationFolders {
+    #[serde(default)]
+    pub conversation_folders: Vec<Folder>,
+    #[serde(default)]
+    pub conversation_folder_order: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub folder_type: Option<String>,
+    #[serde(default = "default_true")]
+    pub is_expanded: bool,
+    #[serde(default)]
+    pub conversation_folder_items: Vec<FolderItem>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderItem {
+    pub conversation_id: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -77,6 +112,10 @@ pub struct Team {
     pub id: String,
     #[serde(default)]
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub channels: Vec<Channel>,
+    #[serde(default)]
+    pub is_deleted: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -87,6 +126,37 @@ pub struct Channel {
     pub display_name: Option<String>,
     #[serde(default)]
     pub parent_team_id: Option<String>,
+    #[serde(default)]
+    pub is_general: bool,
+    #[serde(default)]
+    pub is_deleted: bool,
+}
+
+// ---- Calendar: /api/mt .../calendarView ----
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CalendarResponse {
+    #[serde(default)]
+    pub value: Vec<CalendarEvent>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarEvent {
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub start_time: Option<String>,
+    #[serde(default)]
+    pub end_time: Option<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub organizer_name: Option<String>,
+    #[serde(default)]
+    pub show_as: Option<String>,
+    #[serde(default)]
+    pub is_online_meeting: bool,
 }
 
 // ---- Messages: /api/chatsvc .../messages (lowercase) ----
