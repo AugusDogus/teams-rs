@@ -283,16 +283,6 @@ impl AppRoot {
                 match result {
                     Ok(updates) => {
                         let (folders, recent, teams) = build_sidebar(&my_id, &my_name, updates);
-                        log::info!(
-                            "sidebar: folders=[{}] recent={} teams={}",
-                            folders
-                                .iter()
-                                .map(|f| format!("{}({})", f.name, f.chats.len()))
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                            recent.len(),
-                            teams.len()
-                        );
                         this.folders = folders;
                         this.recent = recent;
                         this.teams = teams;

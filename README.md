@@ -27,15 +27,32 @@ Working client, verified against the live service:
   selecting a channel opens its message transcript.
 - **Calendar** (Calendar tab): next 7 days as an agenda with times, location,
   organizer, and an online-meeting badge.
-- **Search**: filter chats by name or preview.
-- **Real-time-ish updates via polling**: the open conversation refreshes every
-  3s and the sidebar every ~30s.
+- **Teams & channels** folded into the chat sidebar (matching the official app,
+  not a separate tab). Shows *all* channels per team (joined plus the rest, via
+  the delta's `availableChannels`), expandable per team.
+- **Rich messages**: bodies render as HTML (`TextView`) with links, @mentions,
+  formatting, blockquotes, and emoji (Unicode).
+- **Calendar** with Work-week / Week / Month grid views and prev/next/today
+  navigation; events show as time-ordered chips (month shows chips per day).
+- **Search**: filter chats and channels by name or preview.
+- **Real-time push via Trouter**: a WebSocket to `go.trouter.teams.microsoft.com`
+  (socket.io framing) authenticated with the ic3 token and registered with the
+  registrar; the open conversation refreshes the instant a message arrives.
+  Polling remains as a backstop.
 - **Dark mode** by default, with a light/dark toggle.
 - **Scrollbars** on the sidebar and transcript.
 
-Not yet: true push updates (Trouter/websocket — currently polled), attachments
-and inline images, rich message formatting (HTML is flattened to text),
-reactions, presence, threaded channel replies, server-side message search.
+Not yet: authenticated inline images (AMS/asyncgw images need a token to fetch,
+so they show a placeholder), attachments, reactions, presence, threaded channel
+replies, and server-side message search.
+
+### A note on gpui-component usage
+
+The client uses gpui-component broadly: `TextView` (HTML messages), `Button`,
+`Input`, `Scrollbar`, `VirtualListScrollHandle`/`v_virtual_list`, theming, and
+layout helpers. The sidebar is built on `v_virtual_list` rather than the
+`Sidebar` component specifically because it must virtualize 800+ chats; the
+`Sidebar` menu renders all items eagerly, which would not scale here.
 
 ### Optional launch env vars (dev)
 
