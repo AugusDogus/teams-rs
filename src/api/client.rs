@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
-use crate::api::models::{Message, MessagesResponse, UpdatesResponse};
+use crate::api::models::{FetchUsersResponse, Message, MessagesResponse, UpdatesResponse};
 use crate::auth::TokenManager;
 use crate::consts;
 
@@ -104,6 +105,43 @@ impl TeamsClient {
         // API returns newest first; present oldest first for a chat transcript.
         parsed.messages.reverse();
         Ok(parsed.messages)
+    }
+
+    /// Resolve display names for a batch of user MRIs (e.g. `8:orgid:<guid>`).
+    /// Returns a map from MRI to display name; MRIs with no profile are omitted.
+    pub async fn fetch_profiles(&self, mris: &[String]) -> Result<HashMap<String, String>> {
+        if mris.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!(
+            "{}/api/mt/{}/beta/users/fetch\
+             ?isMailAddress=false&enableGuest=true&skypeTeamsInfo=true\
+             &canBeSmtpAddress=false&includeIBBarredUsers=true&includeDisabledAccounts=true",
+            consts::API_BASE,
+            consts::REGION
+        );
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&mris)
+            .send()
+            .await
+            .context("profile fetch request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading profile fetch body")?;
+        if !status.is_success() {
+            bail!("profile fetch returned {status}: {}", truncate(&text));
+        }
+        let parsed: FetchUsersResponse =
+            serde_json::from_str(&text).context("parsing profile fetch response")?;
+        Ok(parsed
+            .value
+            .into_iter()
+            .filter_map(|u| Some((u.mri?, u.display_name?)))
+            .collect())
     }
 
     /// Send an HTML message to a conversation. Returns on 201.

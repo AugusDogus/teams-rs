@@ -22,6 +22,8 @@ struct ChatVm {
     preview: String,
     unread: bool,
     sort_key: String,
+    /// For 1:1 chats, the other participant's MRI, used to resolve a real name.
+    other_mri: Option<String>,
 }
 
 /// A rendered message in the transcript.
@@ -116,12 +118,45 @@ impl AppRoot {
             |this, result, cx| {
                 match result {
                     Ok(updates) => {
-                        this.chats = build_chat_list(updates.chats);
+                        this.chats = build_chat_list(&this.my_id, updates.chats);
                         this.status = Some(format!("{} chats", this.chats.len()));
+                        this.resolve_profiles(cx);
                     }
                     Err(e) => this.status = Some(format!("Failed to load chats: {e}")),
                 }
                 cx.notify();
+            },
+        );
+    }
+
+    /// Resolve real display names for 1:1 chats by batch-fetching profiles.
+    fn resolve_profiles(&mut self, cx: &mut Context<Self>) {
+        let mris: Vec<String> = {
+            let mut seen = std::collections::HashSet::new();
+            self.chats
+                .iter()
+                .filter_map(|c| c.other_mri.clone())
+                .filter(|m| seen.insert(m.clone()))
+                .collect()
+        };
+        if mris.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.fetch_profiles(&mris).await },
+            |this, result, cx| {
+                if let Ok(names) = result {
+                    for chat in this.chats.iter_mut() {
+                        if let Some(mri) = &chat.other_mri {
+                            if let Some(name) = names.get(mri) {
+                                chat.title = name.clone();
+                            }
+                        }
+                    }
+                    cx.notify();
+                }
             },
         );
     }
@@ -388,12 +423,21 @@ fn render_message(msg: &MessageVm, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn build_chat_list(chats: Vec<Chat>) -> Vec<ChatVm> {
+fn build_chat_list(my_id: &str, chats: Vec<Chat>) -> Vec<ChatVm> {
+    let my_mri = format!("8:orgid:{my_id}");
     let mut vms: Vec<ChatVm> = chats
         .into_iter()
         .filter(|c| !c.hidden)
         .map(|c| {
             let last = c.last_message.as_ref();
+            let other_mri = if c.is_one_on_one {
+                c.members
+                    .iter()
+                    .find(|m| m.mri != my_mri && !m.mri.is_empty())
+                    .map(|m| m.mri.clone())
+            } else {
+                None
+            };
             let sort_key = last
                 .and_then(|m| m.compose_time.clone())
                 .unwrap_or_default();
@@ -436,6 +480,7 @@ fn build_chat_list(chats: Vec<Chat>) -> Vec<ChatVm> {
                 preview,
                 unread: !c.is_read,
                 sort_key,
+                other_mri,
             }
         })
         .collect();

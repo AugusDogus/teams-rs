@@ -115,6 +115,23 @@ pub struct Message {
     pub kind: Option<String>,
 }
 
+// ---- Profiles: /api/mt .../users/fetch ----
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FetchUsersResponse {
+    #[serde(default)]
+    pub value: Vec<UserProfile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    #[serde(default)]
+    pub mri: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
 impl Message {
     /// The sender's AAD object id, parsed from the `from` contact URL
     /// (`.../contacts/8:orgid:<id>`).
