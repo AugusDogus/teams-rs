@@ -245,6 +245,15 @@ impl AppRoot {
                         this.folders = folders;
                         this.recent = recent;
                         this.teams = teams;
+                        // Optional: auto-open a conversation on first load (dev aid).
+                        if this.selected.is_none() {
+                            if let Ok(open) = std::env::var("TEAMS_OPEN") {
+                                if let Some(c) = this.find_chat(&open) {
+                                    let title = c.title.clone();
+                                    this.select_conversation(open, title, cx);
+                                }
+                            }
+                        }
                         if !silent {
                             this.status = Some(format!(
                                 "{} chats",
