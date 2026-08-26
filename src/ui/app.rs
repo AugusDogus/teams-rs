@@ -1,54 +1,114 @@
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    div, px, uniform_list, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
-    Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, ScrollStrategy,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window,
-};
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{h_flex, v_flex, ActiveTheme as _};
+use std::rc::Rc;
 
-use crate::api::models::{Chat, Message};
+use gpui::{
+    div, hsla, px, size, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    FontWeight, Hsla, InteractiveElement, IntoElement, ListSizingBehavior, ParentElement, Pixels,
+    Render, ScrollHandle, Size, StatefulInteractiveElement, Styled, Window,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::Scrollbar;
+use gpui_component::{
+    h_flex, v_flex, v_virtual_list, ActiveTheme as _, Selectable as _, Sizable as _, Theme,
+    ThemeMode, VirtualListScrollHandle,
+};
+
+use crate::api::models::{CalendarEvent, Chat, Message, UpdatesResponse};
 use crate::api::TeamsClient;
 use crate::util::{html_to_text, short_time};
 
-/// A chat row as shown in the sidebar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AppView {
+    Chat,
+    Teams,
+    Calendar,
+}
+
+#[derive(Clone)]
 struct ChatVm {
     id: String,
     title: String,
     preview: String,
     unread: bool,
-    sort_key: String,
-    /// For 1:1 chats, the other participant's MRI, used to resolve a real name.
     other_mri: Option<String>,
 }
 
-/// A rendered message in the transcript.
+#[derive(Clone)]
+struct FolderVm {
+    id: String,
+    name: String,
+    chats: Vec<ChatVm>,
+}
+
+#[derive(Clone)]
+struct TeamVm {
+    id: String,
+    name: String,
+    channels: Vec<ChatVm>,
+}
+
+struct EventVm {
+    subject: String,
+    time_range: String,
+    location: String,
+    organizer: String,
+    online: bool,
+}
+
 struct MessageVm {
     sender: String,
     text: String,
     time: String,
+    from_me: bool,
+}
+
+/// One rendered row of the (virtualized) sidebar list.
+#[derive(Clone)]
+enum SideRow {
+    Header { key: String, label: String },
+    Conv(ChatVm),
 }
 
 pub struct AppRoot {
     client: Arc<TeamsClient>,
     rt: tokio::runtime::Handle,
     my_id: String,
+    my_name: String,
     focus_handle: FocusHandle,
 
-    chats: Vec<ChatVm>,
-    selected: Option<usize>,
+    dark: bool,
+    view: AppView,
+
+    folders: Vec<FolderVm>,
+    recent: Vec<ChatVm>,
+    teams: Vec<TeamVm>,
+    events: Vec<EventVm>,
+    expanded: HashMap<String, bool>,
+    /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
+    side_rows: Vec<SideRow>,
+
+    selected: Option<String>,
+    selected_title: String,
     messages: Vec<MessageVm>,
-    chat_scroll: UniformListScrollHandle,
-    message_scroll: UniformListScrollHandle,
+    last_message_id: Option<String>,
+
+    sidebar_scroll: VirtualListScrollHandle,
+    transcript_scroll: ScrollHandle,
     input: Entity<InputState>,
+    search: Entity<InputState>,
+    search_query: String,
 
     sending: bool,
     pending_clear: bool,
     status: Option<String>,
+    poll_tick: u64,
 }
 
 impl AppRoot {
@@ -56,15 +116,51 @@ impl AppRoot {
         client: Arc<TeamsClient>,
         rt: tokio::runtime::Handle,
         my_id: String,
+        my_name: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Theme::change(ThemeMode::Dark, Some(window), cx);
+
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type a message, press Enter"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search chats"));
 
         cx.subscribe(&input, |this, _input, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.send_current_message(cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.search_query = input.read(cx).value().to_string();
+                cx.notify();
+            }
+        })
+        .detach();
+
+        // Real-time-ish updates: poll the open conversation every few seconds and
+        // refresh the sidebar periodically.
+        cx.spawn(async move |this, cx| {
+            let mut n = 0u64;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(3))
+                    .await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.selected.is_some() {
+                        this.load_messages(true, cx);
+                    }
+                    if n % 10 == 0 {
+                        this.load_updates(true, cx);
+                    }
+                    this.poll_tick = n;
+                });
+                if alive.is_err() {
+                    break;
+                }
+                n += 1;
             }
         })
         .detach();
@@ -73,22 +169,35 @@ impl AppRoot {
             client,
             rt,
             my_id,
+            my_name,
             focus_handle: cx.focus_handle(),
-            chats: Vec::new(),
+            dark: true,
+            view: AppView::Chat,
+            folders: Vec::new(),
+            recent: Vec::new(),
+            teams: Vec::new(),
+            events: Vec::new(),
+            expanded: HashMap::new(),
+            side_rows: Vec::new(),
             selected: None,
+            selected_title: "Select a chat".into(),
             messages: Vec::new(),
-            chat_scroll: UniformListScrollHandle::new(),
-            message_scroll: UniformListScrollHandle::new(),
+            last_message_id: None,
+            sidebar_scroll: VirtualListScrollHandle::new(),
+            transcript_scroll: ScrollHandle::new(),
             input,
+            search,
+            search_query: String::new(),
             sending: false,
             pending_clear: false,
-            status: Some("Loading chats…".into()),
+            status: Some("Loading…".into()),
+            poll_tick: 0,
         };
-        this.load_chats(cx);
+        this.load_updates(false, cx);
+        this.load_calendar(cx);
         this
     }
 
-    /// Run `fut` on the tokio runtime and deliver its result on the GPUI thread.
     fn spawn_api<T, Fut, Done>(&self, cx: &mut Context<Self>, fut: Fut, on_done: Done)
     where
         T: Send + 'static,
@@ -108,18 +217,41 @@ impl AppRoot {
         .detach();
     }
 
-    fn load_chats(&mut self, cx: &mut Context<Self>) {
-        self.status = Some("Loading chats…".into());
-        cx.notify();
+    fn load_updates(&mut self, silent: bool, cx: &mut Context<Self>) {
+        if !silent {
+            self.status = Some("Loading chats…".into());
+            cx.notify();
+        }
         let client = self.client.clone();
+        let my_id = self.my_id.clone();
+        let my_name = self.my_name.clone();
         self.spawn_api(
             cx,
             async move { client.list_updates().await },
-            |this, result, cx| {
+            move |this, result, cx| {
                 match result {
                     Ok(updates) => {
-                        this.chats = build_chat_list(&this.my_id, updates.chats);
-                        this.status = Some(format!("{} chats", this.chats.len()));
+                        let (folders, recent, teams) = build_sidebar(&my_id, &my_name, updates);
+                        log::info!(
+                            "sidebar: folders=[{}] recent={} teams={}",
+                            folders
+                                .iter()
+                                .map(|f| format!("{}({})", f.name, f.chats.len()))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            recent.len(),
+                            teams.len()
+                        );
+                        this.folders = folders;
+                        this.recent = recent;
+                        this.teams = teams;
+                        if !silent {
+                            this.status = Some(format!(
+                                "{} chats",
+                                this.folders.iter().map(|f| f.chats.len()).sum::<usize>()
+                                    + this.recent.len()
+                            ));
+                        }
                         this.resolve_profiles(cx);
                     }
                     Err(e) => this.status = Some(format!("Failed to load chats: {e}")),
@@ -129,16 +261,45 @@ impl AppRoot {
         );
     }
 
-    /// Resolve real display names for 1:1 chats by batch-fetching profiles.
+    fn load_calendar(&mut self, cx: &mut Context<Self>) {
+        let now = chrono::Local::now();
+        let start = now
+            .date_naive()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc()
+            .to_rfc3339();
+        let end = (now + chrono::Duration::days(7))
+            .date_naive()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc()
+            .to_rfc3339();
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.list_calendar(&start, &end).await },
+            |this, result, cx| {
+                if let Ok(events) = result {
+                    this.events = events.into_iter().map(build_event).collect();
+                    log::info!("calendar: {} events", this.events.len());
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// Collect distinct 1:1 MRIs across folders + recent and resolve real names.
     fn resolve_profiles(&mut self, cx: &mut Context<Self>) {
-        let mris: Vec<String> = {
-            let mut seen = std::collections::HashSet::new();
-            self.chats
-                .iter()
-                .filter_map(|c| c.other_mri.clone())
-                .filter(|m| seen.insert(m.clone()))
-                .collect()
-        };
+        let mut seen = std::collections::HashSet::new();
+        let mris: Vec<String> = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
+            .filter_map(|c| c.other_mri.clone())
+            .filter(|m| seen.insert(m.clone()))
+            .collect();
         if mris.is_empty() {
             return;
         }
@@ -148,11 +309,20 @@ impl AppRoot {
             async move { client.fetch_profiles(&mris).await },
             |this, result, cx| {
                 if let Ok(names) = result {
-                    for chat in this.chats.iter_mut() {
-                        if let Some(mri) = &chat.other_mri {
+                    let apply = |c: &mut ChatVm| {
+                        if let Some(mri) = &c.other_mri {
                             if let Some(name) = names.get(mri) {
-                                chat.title = name.clone();
+                                c.title = name.clone();
                             }
+                        }
+                    };
+                    for f in this.folders.iter_mut() {
+                        f.chats.iter_mut().for_each(apply);
+                    }
+                    this.recent.iter_mut().for_each(apply);
+                    if let Some(sel) = &this.selected {
+                        if let Some(c) = this.find_chat(sel) {
+                            this.selected_title = c.title.clone();
                         }
                     }
                     cx.notify();
@@ -161,39 +331,64 @@ impl AppRoot {
         );
     }
 
-    fn select_chat(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.selected == Some(index) {
+    fn find_chat(&self, id: &str) -> Option<&ChatVm> {
+        self.folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
+            .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
+            .find(|c| c.id == id)
+    }
+
+    fn select_conversation(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        if self.selected.as_deref() == Some(id.as_str()) {
             return;
         }
-        self.selected = Some(index);
+        self.selected = Some(id);
+        self.selected_title = title;
         self.messages.clear();
-        self.load_messages(cx);
+        self.last_message_id = None;
+        self.load_messages(false, cx);
         cx.notify();
     }
 
-    fn load_messages(&mut self, cx: &mut Context<Self>) {
-        let Some(index) = self.selected else { return };
-        let Some(chat) = self.chats.get(index) else {
+    fn load_messages(&mut self, silent: bool, cx: &mut Context<Self>) {
+        let Some(conv_id) = self.selected.clone() else {
             return;
         };
-        let conv_id = chat.id.clone();
+        let conv_for_check = conv_id.clone();
         let my_id = self.my_id.clone();
         let client = self.client.clone();
-        self.status = Some("Loading messages…".into());
-        cx.notify();
+        if !silent {
+            self.status = Some("Loading messages…".into());
+            cx.notify();
+        }
         self.spawn_api(
             cx,
             async move { client.get_messages(&conv_id, 50).await },
             move |this, result, cx| {
+                // Ignore results for a conversation the user already navigated away from.
+                if this.selected.as_deref() != Some(conv_for_check.as_str()) {
+                    return;
+                }
                 match result {
                     Ok(msgs) => {
                         this.messages = build_message_list(&my_id, msgs);
-                        this.status = Some(format!("{} messages", this.messages.len()));
-                        let last = this.messages.len().saturating_sub(1);
-                        this.message_scroll
-                            .scroll_to_item(last, ScrollStrategy::Bottom);
+                        let new_last = this.messages.last().map(|m| m.time.clone());
+                        let changed = new_last != this.last_message_id;
+                        this.last_message_id = new_last;
+                        if changed || !silent {
+                            this.transcript_scroll.scroll_to_bottom();
+                        }
+                        if !silent {
+                            this.status = Some(format!("{} messages", this.messages.len()));
+                        }
                     }
-                    Err(e) => this.status = Some(format!("Failed to load messages: {e}")),
+                    Err(e) => {
+                        if !silent {
+                            this.status = Some(format!("Failed to load messages: {e}"));
+                        }
+                    }
                 }
                 cx.notify();
             },
@@ -204,15 +399,13 @@ impl AppRoot {
         if self.sending {
             return;
         }
-        let Some(index) = self.selected else { return };
-        let Some(chat) = self.chats.get(index) else {
+        let Some(conv_id) = self.selected.clone() else {
             return;
         };
         let text = self.input.read(cx).value().trim().to_string();
         if text.is_empty() {
             return;
         }
-        let conv_id = chat.id.clone();
         let html = format!("<p>{}</p>", escape_html(&text));
         self.pending_clear = true;
         self.sending = true;
@@ -224,7 +417,7 @@ impl AppRoot {
             |this, result, cx| {
                 this.sending = false;
                 match result {
-                    Ok(()) => this.load_messages(cx),
+                    Ok(()) => this.load_messages(false, cx),
                     Err(e) => this.status = Some(format!("Send failed: {e}")),
                 }
                 cx.notify();
@@ -232,98 +425,255 @@ impl AppRoot {
         );
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.entity();
-        let count = self.chats.len();
+    fn is_expanded(&self, key: &str) -> bool {
+        self.expanded.get(key).copied().unwrap_or(true)
+    }
+
+    fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
+        let cur = self.is_expanded(key);
+        self.expanded.insert(key.to_string(), !cur);
+        cx.notify();
+    }
+
+    /// Flatten the current view's tree into virtualizable rows.
+    fn sidebar_rows(&self) -> Vec<SideRow> {
+        let mut rows = Vec::new();
+        let q = self.search_query.trim().to_lowercase();
+
+        if self.view == AppView::Teams {
+            for t in &self.teams {
+                rows.push(SideRow::Header {
+                    key: t.id.clone(),
+                    label: t.name.clone(),
+                });
+                if self.is_expanded(&t.id) {
+                    rows.extend(t.channels.iter().cloned().map(SideRow::Conv));
+                }
+            }
+            return rows;
+        }
+
+        if !q.is_empty() {
+            // Flat, header-less filtered list across every chat.
+            for c in self
+                .folders
+                .iter()
+                .flat_map(|f| f.chats.iter())
+                .chain(self.recent.iter())
+            {
+                if c.title.to_lowercase().contains(&q) || c.preview.to_lowercase().contains(&q) {
+                    rows.push(SideRow::Conv(c.clone()));
+                }
+            }
+            return rows;
+        }
+
+        for f in &self.folders {
+            rows.push(SideRow::Header {
+                key: f.id.clone(),
+                label: f.name.clone(),
+            });
+            if self.is_expanded(&f.id) {
+                rows.extend(f.chats.iter().cloned().map(SideRow::Conv));
+            }
+        }
+        rows.push(SideRow::Header {
+            key: "__recent".into(),
+            label: "Recent".into(),
+        });
+        if self.is_expanded("__recent") {
+            rows.extend(self.recent.iter().cloned().map(SideRow::Conv));
+        }
+        rows
+    }
+
+    fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let nav_button = |view: AppView, label: &'static str, cx: &mut Context<Self>| {
+            Button::new(label)
+                .label(label)
+                .ghost()
+                .small()
+                .selected(self.view == view)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.view = view;
+                    cx.notify();
+                }))
+        };
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_1()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(nav_button(AppView::Chat, "Chat", cx))
+            .child(nav_button(AppView::Teams, "Teams", cx))
+            .child(nav_button(AppView::Calendar, "Calendar", cx))
+            .child(div().flex_1())
+            .child(
+                Button::new("theme")
+                    .label(if self.dark { "☾ Dark" } else { "☀ Light" })
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dark = !this.dark;
+                        let mode = if this.dark {
+                            ThemeMode::Dark
+                        } else {
+                            ThemeMode::Light
+                        };
+                        Theme::change(mode, Some(window), cx);
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.side_rows = self.sidebar_rows();
+        let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
+            self.side_rows
+                .iter()
+                .map(|r| match r {
+                    SideRow::Header { .. } => size(px(288.), px(30.)),
+                    SideRow::Conv(_) => size(px(288.), px(58.)),
+                })
+                .collect(),
+        );
+
         v_flex()
-            .w(px(280.))
+            .w(px(288.))
             .h_full()
             .flex_shrink_0()
             .border_r_1()
             .border_color(cx.theme().border)
+            .when(self.view == AppView::Chat, |this| {
+                this.child(
+                    div()
+                        .p_2()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(Input::new(&self.search).cleanable(true)),
+                )
+            })
             .child(
-                div()
-                    .px_4()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .font_weight(FontWeight::BOLD)
-                    .child("Chats"),
-            )
-            .child(
-                uniform_list("chats", count, move |range, _window, cx| {
-                    let this = view.read(cx);
-                    let mut rows = Vec::with_capacity(range.len());
-                    for i in range {
-                        let Some(chat) = this.chats.get(i) else {
-                            continue;
-                        };
-                        let selected = this.selected == Some(i);
-                        let title = chat.title.clone();
-                        let preview = chat.preview.clone();
-                        let unread = chat.unread;
-                        let view = view.clone();
-                        rows.push(
-                            div()
-                                .id(i)
-                                .px_4()
-                                .py_2()
-                                .border_b_1()
-                                .border_color(cx.theme().border)
-                                .cursor_pointer()
-                                .when(selected, |d| d.bg(cx.theme().accent))
-                                .when(!selected, |d| d.hover(|d| d.bg(cx.theme().accent)))
-                                .on_click(move |_, _window, cx| {
-                                    view.update(cx, |this, cx| this.select_chat(i, cx));
-                                })
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .overflow_hidden()
-                                                .when(unread, |d| d.font_weight(FontWeight::BOLD))
-                                                .child(title),
-                                        )
-                                        .when(unread, |d| {
-                                            d.child(
-                                                div()
-                                                    .size_2()
-                                                    .rounded_full()
-                                                    .bg(cx.theme().primary),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .overflow_hidden()
-                                        .child(preview),
-                                )
-                                .into_any_element(),
-                        );
-                    }
-                    rows
-                })
-                .flex_1()
-                .track_scroll(&self.chat_scroll),
+                div().relative().flex_1().min_h_0().child(
+                    v_virtual_list(
+                        cx.entity(),
+                        "sidebar",
+                        sizes,
+                        move |this, range, window, cx| {
+                            range
+                                .map(|i| this.render_side_row(i, window, cx))
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                    .size_full()
+                    .with_sizing_behavior(ListSizingBehavior::Auto)
+                    .track_scroll(&self.sidebar_scroll),
+                )
+                .child(Scrollbar::vertical(&self.sidebar_scroll)),
             )
     }
 
+    fn render_side_row(&self, ix: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.side_rows.get(ix).cloned() else {
+            return div().into_any_element();
+        };
+        match row {
+            SideRow::Header { key, label } => {
+                let expanded = self.is_expanded(&key);
+                div()
+                    .id(gpui::SharedString::from(format!("h-{key}")))
+                    .h(px(30.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(cx.theme().muted_foreground)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
+                    .child(if expanded { "▾" } else { "▸" })
+                    .child(label.to_uppercase())
+                    .into_any_element()
+            }
+            SideRow::Conv(chat) => {
+                let is_sel = self.selected.as_deref() == Some(chat.id.as_str());
+                let (bg, fg) = avatar_colors(&chat.title);
+                let id = chat.id.clone();
+                let title = chat.title.clone();
+                h_flex()
+                    .id(gpui::SharedString::from(format!("c-{}", chat.id)))
+                    .h(px(58.))
+                    .px_3()
+                    .gap_2()
+                    .items_center()
+                    .cursor_pointer()
+                    .when(is_sel, |d| d.bg(cx.theme().accent))
+                    .when(!is_sel, |d| {
+                        d.hover(|d| d.bg(cx.theme().accent.opacity(0.6)))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_conversation(id.clone(), title.clone(), cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size_8()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(bg)
+                            .text_color(fg)
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .child(initials(&chat.title)),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm()
+                                    .when(chat.unread, |d| d.font_weight(FontWeight::BOLD))
+                                    .child(chat.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(chat.preview.clone()),
+                            ),
+                    )
+                    .when(chat.unread, |d| {
+                        d.child(
+                            div()
+                                .flex_shrink_0()
+                                .size_2()
+                                .rounded_full()
+                                .bg(cx.theme().primary),
+                        )
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+
     fn render_transcript(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.entity();
-        let count = self.messages.len();
-        let title = self
-            .selected
-            .and_then(|i| self.chats.get(i))
-            .map(|c| c.title.clone())
-            .unwrap_or_else(|| "Select a chat".into());
         let has_selection = self.selected.is_some();
         let sending = self.sending;
+
+        let mut list = v_flex().p_2().gap_1();
+        for msg in &self.messages {
+            list = list.child(render_message(msg, cx));
+        }
 
         v_flex()
             .flex_1()
@@ -336,21 +686,18 @@ impl AppRoot {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .font_weight(FontWeight::BOLD)
-                    .child(title),
+                    .child(self.selected_title.clone()),
             )
             .child(
-                uniform_list("messages", count, move |range, _window, cx| {
-                    let this = view.read(cx);
-                    let mut rows = Vec::with_capacity(range.len());
-                    for i in range {
-                        if let Some(msg) = this.messages.get(i) {
-                            rows.push(render_message(msg, cx));
-                        }
-                    }
-                    rows
-                })
-                .flex_1()
-                .track_scroll(&self.message_scroll),
+                div().relative().flex_1().min_h_0().child(
+                    div()
+                        .id("transcript")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.transcript_scroll)
+                        .child(list),
+                )
+                .child(Scrollbar::vertical(&self.transcript_scroll)),
             )
             .when(has_selection, |this| {
                 this.child(
@@ -361,6 +708,81 @@ impl AppRoot {
                         .child(Input::new(&self.input).disabled(sending)),
                 )
             })
+    }
+
+    fn render_calendar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = v_flex().p_4().gap_2();
+        if self.events.is_empty() {
+            list = list.child(div().text_color(cx.theme().muted_foreground).child("No events"));
+        }
+        for e in &self.events {
+            list = list.child(
+                v_flex()
+                    .p_3()
+                    .gap_1()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(e.subject.clone()),
+                            )
+                            .when(e.online, |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .bg(cx.theme().primary)
+                                        .text_color(cx.theme().primary_foreground)
+                                        .child("Teams"),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(e.time_range.clone()),
+                    )
+                    .when(!e.location.is_empty(), |d| {
+                        d.child(div().text_xs().child(e.location.clone()))
+                    })
+                    .when(!e.organizer.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("Organizer: {}", e.organizer)),
+                        )
+                    }),
+            );
+        }
+        div()
+            .flex_1()
+            .h_full()
+            .child(
+                div()
+                    .px_5()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .font_weight(FontWeight::BOLD)
+                    .child("Calendar — next 7 days"),
+            )
+            .child(
+                div()
+                    .id("calendar")
+                    .h_full()
+                    .overflow_y_scroll()
+                    .child(list),
+            )
     }
 }
 
@@ -378,17 +800,26 @@ impl Render for AppRoot {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
 
+        let body = match self.view {
+            AppView::Calendar => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_calendar(cx))
+                .into_any_element(),
+            _ => h_flex()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_sidebar(cx))
+                .child(self.render_transcript(cx))
+                .into_any_element(),
+        };
+
         v_flex()
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_sidebar(cx))
-                    .child(self.render_transcript(cx)),
-            )
+            .child(self.render_nav(cx))
+            .child(body)
             .child(
                 div()
                     .px_4()
@@ -404,14 +835,24 @@ impl Render for AppRoot {
 
 fn render_message(msg: &MessageVm, cx: &App) -> AnyElement {
     v_flex()
-        .px_5()
-        .py_2()
-        .gap_1()
+        .px_3()
+        .py_1()
+        .gap_0p5()
         .child(
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().font_weight(FontWeight::BOLD).text_sm().child(msg.sender.clone()))
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_sm()
+                        .text_color(if msg.from_me {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().foreground
+                        })
+                        .child(msg.sender.clone()),
+                )
                 .child(
                     div()
                         .text_xs()
@@ -423,73 +864,184 @@ fn render_message(msg: &MessageVm, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn build_chat_list(my_id: &str, chats: Vec<Chat>) -> Vec<ChatVm> {
+// ---- view-model builders ----
+
+fn build_sidebar(
+    my_id: &str,
+    my_name: &str,
+    updates: UpdatesResponse,
+) -> (Vec<FolderVm>, Vec<ChatVm>, Vec<TeamVm>) {
     let my_mri = format!("8:orgid:{my_id}");
-    let mut vms: Vec<ChatVm> = chats
-        .into_iter()
-        .filter(|c| !c.hidden)
-        .map(|c| {
-            let last = c.last_message.as_ref();
-            let other_mri = if c.is_one_on_one {
-                c.members
-                    .iter()
-                    .find(|m| m.mri != my_mri && !m.mri.is_empty())
-                    .map(|m| m.mri.clone())
+
+    // Index every chat (including hidden ones, since foldered/favorited chats are
+    // frequently marked hidden so they don't also appear under Recent).
+    let mut chat_by_id: HashMap<String, ChatVm> = HashMap::new();
+    for c in &updates.chats {
+        chat_by_id.insert(c.id.clone(), build_chat_vm(&my_mri, c));
+    }
+
+    // Assign chats to their folders in the given order.
+    let order = &updates.conversation_folders.conversation_folder_order;
+    let folder_by_id: HashMap<&str, &crate::api::models::Folder> = updates
+        .conversation_folders
+        .conversation_folders
+        .iter()
+        .map(|f| (f.id.as_str(), f))
+        .collect();
+
+    let mut foldered: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut folders = Vec::new();
+    // Only user-visible folder types with members.
+    let visible = |ft: Option<&str>| {
+        matches!(
+            ft,
+            Some("Favorites") | Some("UserCreated")
+        )
+    };
+    for fid in order {
+        let Some(folder) = folder_by_id.get(fid.as_str()) else {
+            continue;
+        };
+        if !visible(folder.folder_type.as_deref()) {
+            continue;
+        }
+        let mut chats = Vec::new();
+        for item in &folder.conversation_folder_items {
+            foldered.insert(item.conversation_id.clone());
+            if let Some(vm) = chat_by_id.get(&item.conversation_id) {
+                chats.push(vm.clone());
             } else {
-                None
-            };
-            let sort_key = last
+                // Folder references a conversation not present in the chat list
+                // (e.g. the self "notes" chat). Synthesize a minimal entry.
+                chats.push(synthesize_chat(&item.conversation_id, my_name));
+            }
+        }
+        if chats.is_empty() {
+            continue;
+        }
+        folders.push(FolderVm {
+            id: folder.id.clone(),
+            name: folder.name.clone().unwrap_or_else(|| "Folder".into()),
+            chats,
+        });
+    }
+
+    // Everything not in a folder becomes "Recent", newest first.
+    let mut recent: Vec<(String, ChatVm)> = updates
+        .chats
+        .iter()
+        .filter(|c| !c.hidden && !foldered.contains(&c.id))
+        .filter_map(|c| {
+            let key = c
+                .last_message
+                .as_ref()
                 .and_then(|m| m.compose_time.clone())
                 .unwrap_or_default();
-            let title = c
-                .title
-                .clone()
-                .filter(|t| !t.is_empty())
-                .or_else(|| {
-                    last.and_then(|m| {
-                        if !c.is_last_message_from_me {
-                            m.im_display_name.clone()
-                        } else {
-                            None
-                        }
-                    })
-                })
-                .unwrap_or_else(|| {
-                    if c.is_one_on_one {
-                        "Direct chat".into()
-                    } else {
-                        "Group chat".into()
-                    }
-                });
-            let preview = last
-                .and_then(|m| m.content.as_deref())
-                .map(html_to_text)
-                .map(|t| {
-                    let one_line = t.replace('\n', " ");
-                    let prefix = if c.is_last_message_from_me { "You: " } else { "" };
-                    let mut s = format!("{prefix}{one_line}");
-                    if s.chars().count() > 60 {
-                        s = s.chars().take(60).collect::<String>() + "…";
-                    }
-                    s
-                })
-                .unwrap_or_default();
-            ChatVm {
-                id: c.id,
-                title,
-                preview,
-                unread: !c.is_read,
-                sort_key,
-                other_mri,
-            }
+            chat_by_id.get(&c.id).map(|vm| (key, vm.clone()))
         })
         .collect();
-    vms.sort_by(|a, b| b.sort_key.cmp(&a.sort_key));
-    vms
+    recent.sort_by(|a, b| b.0.cmp(&a.0));
+    let recent = recent.into_iter().map(|(_, vm)| vm).collect();
+
+    // Teams and their channels.
+    let teams = updates
+        .teams
+        .iter()
+        .filter(|t| !t.is_deleted)
+        .map(|t| TeamVm {
+            id: t.id.clone(),
+            name: t.display_name.clone().unwrap_or_else(|| "Team".into()),
+            channels: t
+                .channels
+                .iter()
+                .filter(|c| !c.is_deleted)
+                .map(|c| ChatVm {
+                    id: c.id.clone(),
+                    title: c.display_name.clone().unwrap_or_else(|| "Channel".into()),
+                    preview: String::new(),
+                    unread: false,
+                    other_mri: None,
+                })
+                .collect(),
+        })
+        .collect();
+
+    (folders, recent, teams)
+}
+
+/// Build a placeholder chat for a folder item with no entry in the chat list.
+fn synthesize_chat(conv_id: &str, my_name: &str) -> ChatVm {
+    let title = if conv_id == "48:notes" || conv_id.starts_with("48:") {
+        if my_name.is_empty() {
+            "You".to_string()
+        } else {
+            format!("{my_name} (You)")
+        }
+    } else {
+        "Chat".to_string()
+    };
+    ChatVm {
+        id: conv_id.to_string(),
+        title,
+        preview: String::new(),
+        unread: false,
+        other_mri: None,
+    }
+}
+
+fn build_chat_vm(my_mri: &str, c: &Chat) -> ChatVm {
+    let last = c.last_message.as_ref();
+    let other_mri = if c.is_one_on_one {
+        c.members
+            .iter()
+            .find(|m| m.mri != my_mri && !m.mri.is_empty())
+            .map(|m| m.mri.clone())
+    } else {
+        None
+    };
+    let title = c
+        .title
+        .clone()
+        .filter(|t| !t.is_empty())
+        .or_else(|| {
+            last.and_then(|m| {
+                if !c.is_last_message_from_me {
+                    m.im_display_name.clone()
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap_or_else(|| {
+            if c.is_one_on_one {
+                "Direct chat".into()
+            } else {
+                "Group chat".into()
+            }
+        });
+    let preview = last
+        .and_then(|m| m.content.as_deref())
+        .map(html_to_text)
+        .map(|t| {
+            let one_line = t.replace('\n', " ");
+            let prefix = if c.is_last_message_from_me { "You: " } else { "" };
+            let mut s = format!("{prefix}{one_line}");
+            if s.chars().count() > 80 {
+                s = s.chars().take(80).collect::<String>() + "…";
+            }
+            s
+        })
+        .unwrap_or_default();
+    ChatVm {
+        id: c.id.clone(),
+        title,
+        preview,
+        unread: !c.is_read,
+        other_mri,
+    }
 }
 
 fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
-    let _ = my_id;
     msgs.into_iter()
         .filter(|m| {
             matches!(m.kind.as_deref(), Some("Message"))
@@ -502,17 +1054,63 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
             if text.is_empty() {
                 return None;
             }
+            let from_me = m.from_user_id().as_deref() == Some(my_id);
             Some(MessageVm {
                 sender: m.imdisplayname.clone().unwrap_or_else(|| "Unknown".into()),
                 text,
                 time: m.composetime.as_deref().map(short_time).unwrap_or_default(),
+                from_me,
             })
         })
         .collect()
+}
+
+fn build_event(e: CalendarEvent) -> EventVm {
+    let fmt = |iso: &Option<String>| {
+        iso.as_deref()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&chrono::Local))
+    };
+    let time_range = match (fmt(&e.start_time), fmt(&e.end_time)) {
+        (Some(s), Some(en)) => format!(
+            "{} – {}",
+            s.format("%a %b %-d, %-I:%M %p"),
+            en.format("%-I:%M %p")
+        ),
+        (Some(s), None) => s.format("%a %b %-d, %-I:%M %p").to_string(),
+        _ => e.start_time.clone().unwrap_or_default(),
+    };
+    EventVm {
+        subject: e.subject.unwrap_or_else(|| "(no subject)".into()),
+        time_range,
+        location: e.location.unwrap_or_default(),
+        organizer: e.organizer_name.unwrap_or_default(),
+        online: e.is_online_meeting,
+    }
 }
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+fn initials(title: &str) -> String {
+    let mut out = String::new();
+    for word in title.split_whitespace().take(2) {
+        if let Some(c) = word.chars().next() {
+            out.push(c.to_ascii_uppercase());
+        }
+    }
+    if out.is_empty() {
+        out.push('#');
+    }
+    out
+}
+
+/// A stable (background, foreground) color pair derived from a name.
+fn avatar_colors(seed: &str) -> (Hsla, Hsla) {
+    let hash = seed.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let hue = (hash % 360) as f32 / 360.0;
+    (hsla(hue, 0.55, 0.45, 1.0), hsla(0.0, 0.0, 1.0, 1.0))
 }
