@@ -56,10 +56,16 @@ struct TeamVm {
 
 struct EventVm {
     subject: String,
-    time_range: String,
     location: String,
-    organizer: String,
     online: bool,
+    start: Option<chrono::DateTime<chrono::Local>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CalView {
+    WorkWeek,
+    Week,
+    Month,
 }
 
 struct MessageVm {
@@ -97,6 +103,8 @@ pub struct AppRoot {
     recent: Vec<ChatVm>,
     teams: Vec<TeamVm>,
     events: Vec<EventVm>,
+    cal_view: CalView,
+    cal_anchor: chrono::NaiveDate,
     expanded: HashMap<String, bool>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
     side_rows: Vec<SideRow>,
@@ -187,6 +195,8 @@ impl AppRoot {
             recent: Vec::new(),
             teams: Vec::new(),
             events: Vec::new(),
+            cal_view: CalView::WorkWeek,
+            cal_anchor: chrono::Local::now().date_naive(),
             expanded: HashMap::new(),
             side_rows: Vec::new(),
             selected: None,
@@ -276,32 +286,72 @@ impl AppRoot {
         );
     }
 
+    /// The inclusive-start / exclusive-end dates of the currently visible period.
+    fn cal_range(&self) -> (chrono::NaiveDate, chrono::NaiveDate) {
+        use chrono::{Datelike, Duration};
+        let a = self.cal_anchor;
+        match self.cal_view {
+            CalView::WorkWeek => {
+                let monday = a - Duration::days(a.weekday().num_days_from_monday() as i64);
+                (monday, monday + Duration::days(5))
+            }
+            CalView::Week => {
+                let sunday = a - Duration::days(a.weekday().num_days_from_sunday() as i64);
+                (sunday, sunday + Duration::days(7))
+            }
+            CalView::Month => {
+                let first = a.with_day(1).unwrap();
+                // Grid starts on the Sunday on/before the 1st and spans 6 weeks.
+                let grid_start =
+                    first - Duration::days(first.weekday().num_days_from_sunday() as i64);
+                (grid_start, grid_start + Duration::days(42))
+            }
+        }
+    }
+
     fn load_calendar(&mut self, cx: &mut Context<Self>) {
-        let now = chrono::Local::now();
-        let start = now
-            .date_naive()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
-            .to_rfc3339();
-        let end = (now + chrono::Duration::days(7))
-            .date_naive()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
-            .to_rfc3339();
+        let (start_d, end_d) = self.cal_range();
+        let start = start_d.and_hms_opt(0, 0, 0).unwrap().and_utc().to_rfc3339();
+        let end = end_d.and_hms_opt(0, 0, 0).unwrap().and_utc().to_rfc3339();
         let client = self.client.clone();
         self.spawn_api(
             cx,
             async move { client.list_calendar(&start, &end).await },
             |this, result, cx| {
                 if let Ok(events) = result {
-                    this.events = events.into_iter().map(build_event).collect();
-                    log::info!("calendar: {} events", this.events.len());
+                    let mut events: Vec<EventVm> = events.into_iter().map(build_event).collect();
+                    events.sort_by_key(|e| e.start);
+                    this.events = events;
                     cx.notify();
                 }
             },
         );
+    }
+
+    fn cal_shift(&mut self, forward: bool, cx: &mut Context<Self>) {
+        use chrono::{Datelike, Duration};
+        let delta = match self.cal_view {
+            CalView::WorkWeek | CalView::Week => Duration::days(7),
+            CalView::Month => {
+                // Jump roughly a month by moving to the 15th ± ~30 days.
+                let mid = self.cal_anchor.with_day(15).unwrap_or(self.cal_anchor);
+                self.cal_anchor = if forward {
+                    (mid + Duration::days(31)).with_day(15).unwrap()
+                } else {
+                    (mid - Duration::days(31)).with_day(15).unwrap()
+                };
+                self.load_calendar(cx);
+                cx.notify();
+                return;
+            }
+        };
+        self.cal_anchor = if forward {
+            self.cal_anchor + delta
+        } else {
+            self.cal_anchor - delta
+        };
+        self.load_calendar(cx);
+        cx.notify();
     }
 
     /// Collect distinct 1:1 MRIs across folders + recent and resolve real names.
@@ -795,78 +845,257 @@ impl AppRoot {
     }
 
     fn render_calendar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = v_flex().p_4().gap_2();
-        if self.events.is_empty() {
-            list = list.child(div().text_color(cx.theme().muted_foreground).child("No events"));
+        let (start, _end) = self.cal_range();
+        let title = self.cal_title();
+        let view_btn = |v: CalView, label: &'static str, cx: &mut Context<Self>| {
+            Button::new(label)
+                .label(label)
+                .ghost()
+                .small()
+                .selected(self.cal_view == v)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.cal_view = v;
+                    this.load_calendar(cx);
+                    cx.notify();
+                }))
+        };
+
+        let header = h_flex()
+            .px_5()
+            .py_3()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(div().font_weight(FontWeight::BOLD).min_w(px(180.)).child(title))
+            .child(
+                Button::new("cal-prev")
+                    .label("‹")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.cal_shift(false, cx))),
+            )
+            .child(
+                Button::new("cal-today")
+                    .label("Today")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cal_anchor = chrono::Local::now().date_naive();
+                        this.load_calendar(cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("cal-next")
+                    .label("›")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))),
+            )
+            .child(div().flex_1())
+            .child(view_btn(CalView::WorkWeek, "Work week", cx))
+            .child(view_btn(CalView::Week, "Week", cx))
+            .child(view_btn(CalView::Month, "Month", cx));
+
+        let body = match self.cal_view {
+            CalView::Month => self.render_month_grid(start, cx).into_any_element(),
+            CalView::WorkWeek => self.render_week_grid(start, 5, cx).into_any_element(),
+            CalView::Week => self.render_week_grid(start, 7, cx).into_any_element(),
+        };
+
+        v_flex().flex_1().h_full().child(header).child(
+            div().id("calendar").flex_1().min_h_0().overflow_y_scroll().child(body),
+        )
+    }
+
+    fn cal_title(&self) -> String {
+        let (start, _) = self.cal_range();
+        match self.cal_view {
+            CalView::Month => self.cal_anchor.format("%B %Y").to_string(),
+            CalView::WorkWeek => {
+                let end = start + chrono::Duration::days(4);
+                format!("{} – {}", start.format("%b %-d"), end.format("%b %-d, %Y"))
+            }
+            CalView::Week => {
+                let end = start + chrono::Duration::days(6);
+                format!("{} – {}", start.format("%b %-d"), end.format("%b %-d, %Y"))
+            }
         }
-        for e in &self.events {
-            list = list.child(
+    }
+
+    fn events_on(&self, day: chrono::NaiveDate) -> Vec<&EventVm> {
+        self.events
+            .iter()
+            .filter(|e| e.start.map(|s| s.date_naive() == day).unwrap_or(false))
+            .collect::<Vec<_>>()
+            .tap_sort()
+    }
+
+    fn render_week_grid(
+        &self,
+        start: chrono::NaiveDate,
+        days: i64,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let today = chrono::Local::now().date_naive();
+        let mut cols = h_flex().h_full().items_start();
+        for i in 0..days {
+            let day = start + chrono::Duration::days(i);
+            let is_today = day == today;
+            let mut col = v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .border_r_1()
+                .border_color(cx.theme().border);
+            col = col.child(
                 v_flex()
-                    .p_3()
-                    .gap_1()
-                    .rounded(cx.theme().radius)
-                    .border_1()
+                    .py_2()
+                    .items_center()
+                    .border_b_1()
                     .border_color(cx.theme().border)
-                    .bg(cx.theme().secondary)
+                    .when(is_today, |d| d.bg(cx.theme().accent))
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(e.subject.clone()),
-                            )
-                            .when(e.online, |d| {
-                                d.child(
-                                    div()
-                                        .text_xs()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(cx.theme().primary)
-                                        .text_color(cx.theme().primary_foreground)
-                                        .child("Teams"),
-                                )
-                            }),
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(day.format("%a").to_string()),
                     )
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(e.time_range.clone()),
-                    )
-                    .when(!e.location.is_empty(), |d| {
-                        d.child(div().text_xs().child(e.location.clone()))
-                    })
-                    .when(!e.organizer.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!("Organizer: {}", e.organizer)),
-                        )
-                    }),
+                            .font_weight(FontWeight::BOLD)
+                            .child(day.format("%-d").to_string()),
+                    ),
             );
+            let mut list = v_flex().p_1().gap_1();
+            for e in self.events_on(day) {
+                list = list.child(event_chip(e, cx));
+            }
+            col = col.child(list);
+            cols = cols.child(col);
         }
-        div()
-            .flex_1()
-            .h_full()
-            .child(
-                div()
-                    .px_5()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .font_weight(FontWeight::BOLD)
-                    .child("Calendar — next 7 days"),
-            )
-            .child(
-                div()
-                    .id("calendar")
+        cols
+    }
+
+    fn render_month_grid(
+        &self,
+        grid_start: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        use chrono::Datelike;
+        let today = chrono::Local::now().date_naive();
+        let month = self.cal_anchor.month();
+        let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        let mut grid = v_flex().h_full();
+        grid = grid.child(
+            h_flex().border_b_1().border_color(cx.theme().border).children(
+                weekdays.iter().map(|w| {
+                    div()
+                        .flex_1()
+                        .py_1()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(*w)
+                }),
+            ),
+        );
+        for week in 0..6 {
+            let mut row = h_flex().flex_1().min_h_0();
+            for dow in 0..7 {
+                let day = grid_start + chrono::Duration::days(week * 7 + dow);
+                let in_month = day.month() == month;
+                let is_today = day == today;
+                let mut cell = v_flex()
+                    .flex_1()
+                    .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
-                    .child(list),
+                    .p_1()
+                    .gap_0p5()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .when(!in_month, |d| d.opacity(0.45));
+                cell = cell.child(
+                    div()
+                        .text_xs()
+                        .when(is_today, |d| {
+                            d.font_weight(FontWeight::BOLD).text_color(cx.theme().primary)
+                        })
+                        .child(day.format("%-d").to_string()),
+                );
+                let evs = self.events_on(day);
+                for e in evs.iter().take(3) {
+                    cell = cell.child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .px_1()
+                            .rounded_sm()
+                            .bg(cx.theme().primary.opacity(0.25))
+                            .child(e.subject.clone()),
+                    );
+                }
+                if evs.len() > 3 {
+                    cell = cell.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("+{} more", evs.len() - 3)),
+                    );
+                }
+                row = row.child(cell);
+            }
+            grid = grid.child(row);
+        }
+        grid
+    }
+}
+
+/// A compact event card used inside week-view day columns.
+fn event_chip(e: &EventVm, cx: &App) -> AnyElement {
+    let time = e
+        .start
+        .map(|s| s.format("%-I:%M %p").to_string())
+        .unwrap_or_default();
+    let subtitle = if e.online {
+        "Microsoft Teams".to_string()
+    } else {
+        e.location.clone()
+    };
+    v_flex()
+        .p_1()
+        .gap_0p5()
+        .rounded_sm()
+        .bg(cx.theme().primary.opacity(0.2))
+        .border_l_2()
+        .border_color(cx.theme().primary)
+        .child(div().text_xs().truncate().font_weight(FontWeight::BOLD).child(e.subject.clone()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(time),
+        )
+        .when(!subtitle.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .truncate()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(subtitle),
             )
+        })
+        .into_any_element()
+}
+
+/// Helper to sort a borrowed event list by start time.
+trait TapSort {
+    fn tap_sort(self) -> Self;
+}
+impl TapSort for Vec<&EventVm> {
+    fn tap_sort(mut self) -> Self {
+        self.sort_by_key(|e| e.start);
+        self
     }
 }
 
@@ -925,7 +1154,7 @@ impl AppRoot {
             return status.clone();
         }
         match self.view {
-            AppView::Calendar => format!("{} events · next 7 days", self.events.len()),
+            AppView::Calendar => format!("{} events", self.events.len()),
             AppView::Chat => {
                 let n = self.folders.iter().map(|f| f.chats.len()).sum::<usize>()
                     + self.recent.len();
@@ -1222,21 +1451,11 @@ fn build_event(e: CalendarEvent) -> EventVm {
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
             .map(|dt| dt.with_timezone(&chrono::Local))
     };
-    let time_range = match (fmt(&e.start_time), fmt(&e.end_time)) {
-        (Some(s), Some(en)) => format!(
-            "{} – {}",
-            s.format("%a %b %-d, %-I:%M %p"),
-            en.format("%-I:%M %p")
-        ),
-        (Some(s), None) => s.format("%a %b %-d, %-I:%M %p").to_string(),
-        _ => e.start_time.clone().unwrap_or_default(),
-    };
     EventVm {
         subject: e.subject.unwrap_or_else(|| "(no subject)".into()),
-        time_range,
         location: e.location.unwrap_or_default(),
-        organizer: e.organizer_name.unwrap_or_default(),
         online: e.is_online_meeting,
+        start: fmt(&e.start_time),
     }
 }
 
