@@ -23,6 +23,7 @@ use gpui_component::{
 
 use crate::api::models::{CalendarEvent, Chat, Message, UpdatesResponse};
 use crate::api::TeamsClient;
+use crate::realtime::{run_trouter, TrouterEvent};
 use crate::util::{html_to_text, short_time};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -164,7 +165,8 @@ impl AppRoot {
                     .timer(Duration::from_secs(3))
                     .await;
                 let alive = this.update(cx, |this, cx| {
-                    if this.selected.is_some() {
+                    // Trouter push handles immediacy; poll as a periodic backstop.
+                    if this.selected.is_some() && n % 5 == 0 {
                         this.load_messages(true, cx);
                     }
                     if n % 10 == 0 {
@@ -213,9 +215,38 @@ impl AppRoot {
             status: Some("Loading…".into()),
             poll_tick: 0,
         };
+        this.start_realtime(cx);
         this.load_updates(false, cx);
         this.load_calendar(cx);
         this
+    }
+
+    /// Start the Trouter push client and drain its events on the UI thread.
+    /// Real-time updates augment polling; if the socket fails, polling covers it.
+    fn start_realtime(&mut self, cx: &mut Context<Self>) {
+        use futures::StreamExt as _;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<TrouterEvent>();
+        let tokens = self.client.tokens().clone();
+        let epid = uuid::Uuid::new_v4().to_string();
+        self.rt.spawn(run_trouter(tokens, epid, tx));
+        cx.spawn(async move |this, cx| {
+            while let Some(ev) = rx.next().await {
+                if this
+                    .update(cx, |this, cx| this.on_trouter_event(ev, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn on_trouter_event(&mut self, ev: TrouterEvent, cx: &mut Context<Self>) {
+        // Refresh the open conversation immediately when it gets a new message.
+        if self.selected.as_deref() == Some(ev.conversation_id.as_str()) {
+            self.load_messages(true, cx);
+        }
     }
 
     fn spawn_api<T, Fut, Done>(&self, cx: &mut Context<Self>, fut: Fut, on_done: Done)

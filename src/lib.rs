@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod realtime;
 pub mod ui;
 pub mod util;
 
