@@ -1,0 +1,124 @@
+# AGENTS.md
+
+Guidance for agents working on **teams-client**, a native Linux Microsoft Teams
+client built with GPUI. Read this before making changes; it captures the
+non-obvious workflow and environment quirks that will otherwise waste your time.
+
+## What this is
+
+A native GPUI desktop app that talks directly to the Teams middle-tier REST/WS
+APIs (same ones the web client uses). Auth is a captured MSAL refresh token that
+mints per-resource access tokens. Design language follows
+[Waku](https://github.com/egoist/waku) (GPL-3.0), so **this project is GPL-3.0**.
+
+- `README.md` — user-facing overview + API surface.
+- `API_NOTES.md` — exact endpoints, auth audiences, request/response shapes.
+
+## Build & run
+
+```sh
+cargo build            # nightly toolchain is pinned in rust-toolchain.toml
+cargo run              # opens the real window on your session
+```
+
+- **Nightly is required** (`rust-toolchain.toml` pins `nightly-2026-08-05`) —
+  gpui uses unstable features. Don't "fix" this by downgrading.
+- `gpui` and `gpui-component` are git deps pinned via `Cargo.lock`. They must
+  resolve to the **same** zed commit or you get two incompatible `gpui` copies
+  and baffling trait errors. If you touch these, keep the pins aligned and
+  declare the `gpui` source the same way `gpui-component` does (see git history:
+  "Scaffold GPUI app").
+
+## Seeing the app (screenshots) — the important part
+
+You usually can't just "look" at the window here. The session is GNOME/Wayland
+on NVIDIA: GNOME denies both its screenshot D-Bus API and the freedesktop portal
+non-interactively, ImageMagick's X grabber is policy-blocked, XWayland is
+rootless (grabs come back empty), and gpui's `render_to_image` is test-only.
+
+The working path is a throwaway **Xvfb** (a real framebuffer NVIDIA Vulkan still
+presents to) grabbed with **ffmpeg**. Use the script:
+
+```sh
+scripts/shot.sh out.png [wait_secs]                 # default 13s wait
+TEAMS_OPEN='19:...@unq.gbl.spaces' scripts/shot.sh out.png   # open a chat first
+TEAMS_VIEW=calendar scripts/shot.sh out.png         # start on a view
+```
+
+Then `Read` the PNG. Requires `Xvfb` and `ffmpeg` (both installed). The script
+runs the app on `:99`, waits for it to auth/load, grabs one frame, and exits.
+It reuses a running Xvfb, so repeat shots are fast.
+
+To get useful conversation ids for `TEAMS_OPEN`, read them from a live
+`updates` response or the sidebar log.
+
+## Shell gotcha that will bite you
+
+**The interactive Bash tool's shell has broken job control** — a `cmd &` or
+`nohup cmd &` frequently fails to launch and returns a confusing exit 1, and
+`pgrep -f teams-client` matches your *own* command line (false "alive"). Two
+consequences:
+
+- Put any backgrounding **inside a script file** (like `scripts/shot.sh`), where
+  `&` works normally. Don't background long-lived processes from the tool shell.
+- To launch something long-lived from the tool, use the tool's own
+  `run_in_background` and read its task output file — don't rely on `&`.
+- Redirects to `/tmp` from backgrounded tool-shell commands sometimes don't
+  materialize; prefer the script-file approach.
+
+## Verifying changes
+
+1. `cargo build` — must be warning-clean (the codebase is kept warning-free).
+2. `scripts/shot.sh` — visually confirm UI changes; **don't ship UI edits blind.**
+3. For API/auth changes, the `probe` binary exercises the read paths headlessly:
+   ```sh
+   cargo run --bin probe -- <refresh_token_file> <tenant_file> <user_object_id>
+   ```
+4. For live checks you can also curl endpoints directly (see `API_NOTES.md`);
+   remember refresh tokens **rotate** on every use — persist the newest.
+
+The signed-in session lives at `~/.config/teams-client/session.json` (holds a
+live refresh token — treat as a secret). Delete it to force re-login.
+
+## Architecture
+
+```
+src/
+  main.rs          entry: load session or run login, start tokio + GPUI
+  lib.rs           crate root + shared constants (client id, resources, region)
+  theme.rs         vendored Waku palette (Theme::current(cx) for colors)
+  auth/
+    login.rs       embedded WebKitGTK sign-in; reads MSAL refresh token
+    tokens.rs      TokenManager: refresh_token -> per-resource access tokens
+    session.rs     persisted session
+  api/
+    client.rs      TeamsClient: updates (sidebar), messages, send, profiles, calendar
+    models.rs      serde models (CSA=camelCase, chatsvc=lowercase — mind the casing)
+  realtime/
+    trouter.rs     WebSocket push (socket.io 0.9); refreshes open chat on new message
+  ui/
+    app.rs         the whole GPUI UI (sidebar, transcript, composer, calendar)
+  util.rs          HTML->text + timestamp helpers
+  bin/probe.rs     headless auth/API check
+```
+
+## Conventions & constraints
+
+- **Colors come from `theme.rs`** (`Theme::current(cx)`), the vendored Waku
+  palette — not from `cx.theme()` (gpui-component's). gpui-component is still set
+  to dark so *its* widgets (Input, Scrollbar, TextView, Icon) render dark, but
+  chrome you write should use the Waku `Theme`.
+- **Why gpui-component is still here:** it provides HTML message rendering
+  (`TextView::html`), virtualization for 800+ chats (`v_virtual_list`), and icon
+  assets — things Waku's code doesn't give us on our gpui. The sidebar must stay
+  virtualized; don't swap it for a component that renders all rows eagerly.
+- **Real-time = Trouter push + polling backstop.** Push handles immediacy; the
+  poller in `AppRoot::new` is the fallback (every 15s for the open chat, 30s for
+  the sidebar). Keep both.
+- Message HTML is Teams-flavored: `sanitize_message_html` maps emoji `<img>` to
+  Unicode and drops authenticated AMS images (they need a token to fetch).
+- Keep changes minimal and match existing style. No `unwrap`/`expect` on live
+  paths; errors as values where practical.
+- **Git:** never add AI/agent attribution to commits or PRs. Terse,
+  subject-first messages describing the code change. Don't commit the HAR
+  (`teams.cloud.microsoft.har`) or `session.json` — both are git-ignored.
