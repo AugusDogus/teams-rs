@@ -121,6 +121,23 @@ On first launch a sign-in window opens. Log in normally (password, MFA, etc.).
 Once MSAL stores its tokens the window closes and the client starts. The session
 is saved to `~/.config/teams-client/session.json`; delete that file to sign out.
 
+### Screenshots (agent-friendly)
+
+Capturing the running UI here is non-trivial: the app needs a GPU (Vulkan), but
+the desktop session is Wayland, which blocks headless screen grabs, and XWayland
+is rootless (nothing to grab). The reliable path is a throwaway **Xvfb** — a real
+framebuffer that NVIDIA Vulkan still presents to — grabbed with **ffmpeg**:
+
+```sh
+scripts/shot.sh out.png [wait_secs]
+# open a specific chat / view first:
+TEAMS_OPEN='19:...@unq.gbl.spaces' scripts/shot.sh out.png
+TEAMS_VIEW=calendar scripts/shot.sh out.png
+```
+
+Requires `Xvfb` and `ffmpeg`. The script launches the app on `:99`, waits for it
+to load, grabs one frame, and exits.
+
 ### Headless auth/API check
 
 `probe` exercises the auth + read paths without the GUI, given a refresh token
