@@ -86,10 +86,14 @@ impl GstCall {
                 "application/x-rtp,media=video,encoding-name=H264,clock-rate=90000,payload=102",
             )
             .context("video rtp caps")?;
+            // Audio-only by default: recvonly video channels get accepted but
+            // Teams' answer marks them rejected without mids, and
+            // `from_teams_answer` only templates the audio m-line, so extra video
+            // m-lines break `set-remote-description`. Video is future work.
             let n_video: usize = std::env::var("PROBE_VIDEO_CHANNELS")
                 .ok()
                 .and_then(|s| s.parse().ok())
-                .unwrap_or(4);
+                .unwrap_or(0);
             for _ in 0..n_video {
                 let _tr: gst_webrtc::WebRTCRTPTransceiver = webrtcbin.emit_by_name(
                     "add-transceiver",
@@ -111,8 +115,10 @@ impl GstCall {
                 let Some(pipeline) = pipeline_weak.upgrade() else {
                     return;
                 };
-                if let Err(e) = link_incoming_audio(&pipeline, pad) {
-                    log::warn!("failed to wire incoming audio: {e:#}");
+                log::info!("remote media pad {} arrived — wiring playback", pad.name());
+                match link_incoming_audio(&pipeline, pad) {
+                    Ok(()) => log::info!("incoming audio wired to speaker"),
+                    Err(e) => log::warn!("failed to wire incoming audio: {e:#}"),
                 }
             });
         }
@@ -239,6 +245,16 @@ impl GstCall {
     pub fn ice_connection_state(&self) -> gst_webrtc::WebRTCICEConnectionState {
         self.webrtcbin
             .property::<gst_webrtc::WebRTCICEConnectionState>("ice-connection-state")
+    }
+
+    /// Whether the ICE transport has come up (connected or completed) — i.e.
+    /// media can flow.
+    pub fn is_connected(&self) -> bool {
+        matches!(
+            self.ice_connection_state(),
+            gst_webrtc::WebRTCICEConnectionState::Connected
+                | gst_webrtc::WebRTCICEConnectionState::Completed
+        )
     }
 }
 

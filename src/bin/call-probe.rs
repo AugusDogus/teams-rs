@@ -122,10 +122,17 @@ async fn main() -> Result<()> {
 
     // 6. Real media offer via GStreamer webrtcbin → shape → join POST.
     println!("[5] building GStreamer media pipeline + offer…");
-    let call = tokio::task::spawn_blocking(|| {
-        // Silent tone: exercises the send path without a mic or blasting audio
-        // into a live meeting. The app will use a real `pipewiresrc`.
-        let call = GstCall::new(Some("audiotestsrc is-live=true wave=silence"))?;
+    // Real mic by default (`autoaudiosrc` picks the PipeWire/Pulse default input);
+    // set PROBE_MIC=silence to send a silent tone instead (headless testing
+    // without blasting audio into a live meeting).
+    let mic = match std::env::var("PROBE_MIC").as_deref() {
+        Ok("silence") => "audiotestsrc is-live=true wave=silence".to_string(),
+        Ok(other) if !other.is_empty() => other.to_string(),
+        _ => "autoaudiosrc".to_string(),
+    };
+    println!("    mic source: {mic}");
+    let call = tokio::task::spawn_blocking(move || {
+        let call = GstCall::new(Some(&mic))?;
         let offer = call.create_offer()?;
         anyhow::Ok((call, offer))
     })
@@ -173,8 +180,8 @@ async fn main() -> Result<()> {
         sdp_offer: shaped,
         media,
         modalities: vec!["Audio".into(), "ScreenViewer".into()],
-        from,
-        trouter_base,
+        from: from.clone(),
+        trouter_base: trouter_base.clone(),
         group_chat,
         meeting,
     });
@@ -197,6 +204,10 @@ async fn main() -> Result<()> {
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     println!("    join status: {status}");
+    if std::env::var("DUMP_JOIN").is_ok() {
+        std::fs::write("/tmp/join_response.json", &body).ok();
+        println!("    wrote /tmp/join_response.json");
+    }
     if let Ok(j) = serde_json::from_str::<serde_json::Value>(&body) {
         let mods: Vec<&str> = j
             .pointer("/activeModalities")
@@ -241,15 +252,88 @@ async fn main() -> Result<()> {
         }
     }
 
-    // 7. The answer SDP arrives over Trouter; feed it to the pipeline and watch
-    //    ICE come up. Needs the meeting to be live on another device.
-    println!("[7] waiting for the answer over Trouter (25s)…");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    // Register our endpoint with the conversation right after joining. The real
+    // client POSTs these immediately; without them the roster admits us as
+    // `active` then drops us back to `inactive` seconds later.
+    {
+        let ep_url = |action: &str| match controller.split_once('?') {
+            Some((base, q)) => format!("{base}/{action}?{q}"),
+            None => format!("{controller}/{action}"),
+        };
+        let state = calling_headers(
+            http.post(ep_url("updateEndpointState"))
+                .header("x-skypetoken", &auth.skype_token)
+                .header("Origin", consts::ORIGIN),
+            &chain_id,
+        )
+        .json(&json!({
+            "from": from,
+            "endpointState": {
+                "endpointStateSequenceNumber": 1,
+                "endpointProperties": {"preheatProperties": 0}
+            }
+        }))
+        .send()
+        .await;
+        println!("    updateEndpointState: {:?}", state.map(|r| r.status()));
+        let meta = calling_headers(
+            http.put(ep_url("updateEndpointMetadata"))
+                .header("x-skypetoken", &auth.skype_token)
+                .header("Origin", consts::ORIGIN),
+            &chain_id,
+        )
+        .json(&json!({
+            "participants": {"from": from},
+            "endpointMetadata": {"holographicCapabilities": 3}
+        }))
+        .send()
+        .await;
+        println!("    updateEndpointMetadata: {:?}", meta.map(|r| r.status()));
+    }
+
+    // 7. The answer SDP arrives over Trouter; feed it to the pipeline, watch ICE
+    //    come up, then hold the call open so audio can flow both ways. Needs the
+    //    meeting live on another device.
+    let hold_secs: u64 = std::env::var("PROBE_HOLD")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(60);
+    println!("[7] waiting for the answer over Trouter, then holding {hold_secs}s…");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25 + hold_secs);
     let mut answered = false;
+    let mut announced = false;
+    let mut acked = false;
     while tokio::time::Instant::now() < deadline {
+        if answered && !announced && call.is_connected() {
+            announced = true;
+            println!("\n    🎤 In the call — media connected. Talk now; you should hear the meeting.\n");
+        }
         let answer = tokio::select! {
             a = answer_rx.recv() => a,
-            f = frames_rx.recv() => f.and_then(|frame| { log_frame_url(&frame); extract_answer_sdp(&frame) }),
+            f = frames_rx.recv() => f.and_then(|frame| {
+                log_frame_url(&frame);
+                // Acknowledge the call acceptance (else the controller ends the
+                // call with 10056 "timed out waiting for acknowledgement").
+                if !acked {
+                    if let Some(url) = extract_ack_url(&frame) {
+                        acked = true;
+                        let http = http.clone();
+                        let token = auth.skype_token.clone();
+                        let chain = chain_id.clone();
+                        let payload = ack_body(&trouter_base);
+                        tokio::spawn(async move {
+                            match calling_headers(
+                                http.post(&url).header("x-skypetoken", token).header("Origin", consts::ORIGIN),
+                                &chain,
+                            ).json(&payload).send().await {
+                                Ok(r) => println!("    acceptance acknowledged: {}", r.status()),
+                                Err(e) => println!("    acceptance ack failed: {e}"),
+                            }
+                        });
+                    }
+                }
+                extract_answer_sdp(&frame)
+            }),
             _ = tokio::time::sleep(Duration::from_secs(2)) => {
                 if answered { println!("    ICE state: {:?}", call.ice_connection_state()); }
                 None
@@ -372,6 +456,44 @@ fn find_sdp_blob(v: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// Pull `callAcceptance.links.acknowledgement` from an acceptance frame. The
+/// call controller POSTs the acceptance, then waits for us to acknowledge it;
+/// without the ack it ends the call with `10056 "timed out waiting for
+/// acknowledgement"`.
+fn extract_ack_url(frame: &str) -> Option<String> {
+    let data = frame.splitn(4, ':').nth(3)?;
+    let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    if !outer.get("url").and_then(|u| u.as_str())?.contains("acceptance") {
+        return None;
+    }
+    let body = outer.get("body")?.as_str()?;
+    let inner = decode_event(body).map(|(_, v)| v)?;
+    inner
+        .pointer("/callAcceptance/links/acknowledgement")
+        .and_then(|v| v.as_str())
+        .map(String::from)
+}
+
+/// The acceptance-acknowledgement body: our Trouter callbacks for post-call
+/// operations (mirrors the web client's `callAcceptanceAcknowledgement`).
+fn ack_body(trouter_base: &str) -> serde_json::Value {
+    let base = trouter_base.trim_end_matches('/');
+    let link = |name: &str| format!("{base}/call/{name}/");
+    json!({
+        "callAcceptanceAcknowledgement": {
+            "links": {
+                "mediaRenegotiation": link("mediaRenegotiation"),
+                "transfer": link("transfer"),
+                "replacement": link("replacement"),
+                "balanceUpdate": link("balanceUpdate"),
+                "retargetCompletion": link("retargetCompletion"),
+                "controlVideoStreaming": link("controlVideoStreaming"),
+                "updateMediaDescriptions": link("updateMediaDescriptions")
+            }
+        }
+    })
+}
+
 /// Pull an SDP answer out of a Trouter frame that carries a conversationUpdate.
 /// The frame is `3:::{…,"url":"…","body":"<base64 gzip json>"}`; the body is
 /// gzip-compressed, so a raw text scan never sees the SDP.
@@ -457,6 +579,34 @@ fn log_frame_url(frame: &str) {
                         .and_then(decode_event)
                     {
                         println!("        {body}");
+                    }
+                }
+                if url.contains("rosterUpdate") {
+                    if let Some((_, body)) = v
+                        .get("body")
+                        .and_then(|b| b.as_str())
+                        .and_then(decode_event)
+                    {
+                        if let Some(parts) = body.pointer("/participants").and_then(|p| p.as_object()) {
+                            for (id, p) in parts {
+                                let name = p.pointer("/details/displayName").and_then(|n| n.as_str()).unwrap_or("");
+                                let state = p.get("state").and_then(|s| s.as_str()).unwrap_or("");
+                                let joined = p.pointer("/endpoints").and_then(|e| e.as_object())
+                                    .and_then(|e| e.values().next())
+                                    .and_then(|e| e.get("modalityJoined")).and_then(|m| m.as_str()).unwrap_or("");
+                                println!("        roster: {name} [{state}] joined={joined} {}", &id[..id.len().min(30)]);
+                            }
+                        }
+                    }
+                }
+                if std::env::var("DUMP_ACCEPT").is_ok() && url.contains("acceptance") {
+                    if let Some((_, body)) = v
+                        .get("body")
+                        .and_then(|b| b.as_str())
+                        .and_then(decode_event)
+                    {
+                        std::fs::write("/tmp/accept_frame.json", body.to_string()).ok();
+                        println!("        wrote /tmp/accept_frame.json");
                     }
                 }
             }
@@ -726,23 +876,45 @@ async fn epconv(
     chain_id: &str,
 ) -> Result<(String, Option<MeetingContext>)> {
     let base = trouter_base.trim_end_matches('/');
+    let clink = |name: &str| format!("{base}/conversation/{name}/");
     let mut body = json!({
         "conversationRequest": {
             "subject": null,
-            "roster": {"type":"Delta","rosterUpdate": format!("{base}/conversation/rosterUpdate/")},
+            "roster": {"type":"Delta","rosterUpdate": clink("rosterUpdate")},
             "properties": {
                 "allowConversationWithoutHost": true,
-                "enableGroupCallEventMessages": true
+                "enableGroupCallEventMessages": true,
+                "enableGroupCallUpgradeMessage": false,
+                "enableGroupCallMeetupGeneration": false
             },
+            // The full conversation callback set the real client registers; a
+            // partial set leaves the endpoint under-registered and the call
+            // modality can't resolve ownership.
             "links": {
-                "conversationEnd": format!("{base}/conversation/conversationEnd/"),
-                "conversationUpdate": format!("{base}/conversation/conversationUpdate/"),
-                "localParticipantUpdate": format!("{base}/conversation/localParticipantUpdate/")
+                "conversationEnd": clink("conversationEnd"),
+                "conversationUpdate": clink("conversationUpdate"),
+                "localParticipantUpdate": clink("localParticipantUpdate"),
+                "addParticipantSuccess": clink("addParticipantSuccess"),
+                "addParticipantFailure": clink("addParticipantFailure"),
+                "addModalitySuccess": clink("addModalitySuccess"),
+                "addModalityFailure": clink("addModalityFailure"),
+                "confirmUnmute": clink("confirmUnmute"),
+                "receiveMessage": clink("receiveMessage")
             }
         },
         "participants": {"from": from, "to": []},
         "meetingPreferences": {"shouldResurrect": std::env::var("PROBE_RESURRECT").unwrap_or_else(|_| "resurrect".into())},
-        "endpointMetadata": {"holographicCapabilities": 0}
+        // Match the real client's endpoint registration so the endpoint is fully
+        // capable when the meeting resolves the call's owner.
+        "endpointCapabilities": 73463,
+        "clientEndpointCapabilities": 63928042,
+        "endpointMetadata": {"holographicCapabilities": 3},
+        "endpointState": {
+            "endpointStateSequenceNumber": 0,
+            "endpointProperties": {
+                "additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}
+            }
+        }
     });
     match target {
         Target::Meeting { code, passcode, url } => {
@@ -772,6 +944,9 @@ async fn epconv(
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
         bail!("epconv returned {status}: {}", &text[..text.len().min(500)]);
+    }
+    if std::env::var("DUMP_JOIN").is_ok() {
+        std::fs::write("/tmp/epconv_response.json", &text).ok();
     }
     let parsed: serde_json::Value =
         serde_json::from_str(&text).context("parsing epconv response")?;
