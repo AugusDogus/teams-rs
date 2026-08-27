@@ -203,6 +203,17 @@ pub struct AppRoot {
     search_open: bool,
     /// AMS object id of the message image expanded in the lightbox overlay.
     lightbox: Option<String>,
+    /// Lightbox zoom factor: 1.0 = fit-to-window, up to 8x.
+    lightbox_zoom: f32,
+    /// Lightbox pan offset in px, applied relative to the centered position.
+    lightbox_pan: (f32, f32),
+    /// Last mouse position while dragging to pan the lightbox image.
+    lightbox_drag: Option<(f32, f32)>,
+    /// True once a lightbox drag actually moved (suppresses the click toggle).
+    lightbox_dragged: bool,
+    /// Intrinsic pixel dimensions of fetched message images, keyed by object
+    /// id (used to size the lightbox precisely for zooming).
+    msg_image_dims: HashMap<String, (f32, f32)>,
     people_results: Vec<Person>,
     message_hits: Vec<MessageHit>,
     recent_shown: usize,
@@ -315,6 +326,11 @@ impl AppRoot {
             search_query: String::new(),
             search_open: false,
             lightbox: None,
+            lightbox_zoom: 1.0,
+            lightbox_pan: (0., 0.),
+            lightbox_drag: None,
+            lightbox_dragged: false,
+            msg_image_dims: HashMap::new(),
             people_results: Vec::new(),
             message_hits: Vec::new(),
             recent_shown: RECENT_PAGE,
@@ -695,6 +711,9 @@ impl AppRoot {
             // AMS objects are immutable per id: a cached copy never goes stale,
             // so a disk hit skips the network entirely.
             if let Some(bytes) = store::load_image(&format!("msgimg-{oid}")) {
+                if let Some(dims) = image_dimensions(&bytes) {
+                    self.msg_image_dims.insert(oid.clone(), dims);
+                }
                 let fmt = guess_image_format(&bytes);
                 self.msg_images
                     .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
@@ -708,6 +727,9 @@ impl AppRoot {
                 move |this, result, cx| {
                     if let Ok(Some(bytes)) = result {
                         store::save_image(&format!("msgimg-{oid}"), &bytes);
+                        if let Some(dims) = image_dimensions(&bytes) {
+                            this.msg_image_dims.insert(oid.clone(), dims);
+                        }
                         let fmt = guess_image_format(&bytes);
                         this.msg_images
                             .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
@@ -2358,7 +2380,7 @@ impl Render for AppRoot {
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
-                d.child(self.render_lightbox(&oid, cx))
+                d.child(self.render_lightbox(&oid, window, cx))
             })
     }
 }
@@ -2585,6 +2607,8 @@ impl AppRoot {
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.lightbox = Some(oid1.clone());
+                                this.lightbox_zoom = 1.0;
+                                this.lightbox_pan = (0., 0.);
                                 cx.notify();
                             }))
                             .w(px(w))
@@ -2599,6 +2623,8 @@ impl AppRoot {
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.lightbox = Some(oid2.clone());
+                                this.lightbox_zoom = 1.0;
+                                this.lightbox_pan = (0., 0.);
                                 cx.notify();
                             }))
                             .mt(px(4.))
@@ -2626,10 +2652,19 @@ impl AppRoot {
             .collect()
     }
 
-    /// Full-window dimmed overlay showing one message image large. Click
-    /// anywhere to dismiss.
-    fn render_lightbox(&self, oid: &str, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Full-window dimmed overlay showing one message image at full available
+    /// resolution. Scroll wheel zooms (fit → 8x), dragging pans, clicking the
+    /// image toggles fit/2x, clicking the backdrop dismisses.
+    fn render_lightbox(&self, oid: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let image = self.msg_images.get(oid).cloned();
+        let viewport = window.viewport_size();
+        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
+        // Fit the intrinsic size into 92% of the window, then apply zoom.
+        let (iw, ih) = self.msg_image_dims.get(oid).copied().unwrap_or((1280., 960.));
+        let fit = (vw * 0.92 / iw).min(vh * 0.92 / ih).min(1.0);
+        let scale = fit * self.lightbox_zoom;
+        let (w, h) = (iw * scale, ih * scale);
+        let (pan_x, pan_y) = self.lightbox_pan;
         div()
             .id("lightbox")
             .absolute()
@@ -2637,18 +2672,69 @@ impl AppRoot {
             .flex()
             .items_center()
             .justify_center()
+            .overflow_hidden()
             .bg(gpui::hsla(0., 0., 0., 0.75))
             .occlude()
-            .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.lightbox = None;
                 cx.notify();
             }))
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+                let dy = f32::from(e.delta.pixel_delta(px(40.)).y);
+                let factor = (dy * 0.005).exp();
+                let zoom = (this.lightbox_zoom * factor).clamp(1.0, 8.0);
+                if zoom <= 1.0 + f32::EPSILON {
+                    this.lightbox_pan = (0., 0.);
+                }
+                this.lightbox_zoom = zoom;
+                cx.notify();
+            }))
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                if let Some((lx, ly)) = this.lightbox_drag {
+                    let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+                    if (x - lx).abs() + (y - ly).abs() > 1.0 {
+                        this.lightbox_dragged = true;
+                    }
+                    this.lightbox_pan.0 += x - lx;
+                    this.lightbox_pan.1 += y - ly;
+                    this.lightbox_drag = Some((x, y));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, _| this.lightbox_drag = None),
+            )
             .children(image.map(|image| {
-                gpui::img(image)
-                    .max_w(gpui::relative(0.92))
-                    .max_h(gpui::relative(0.92))
-                    .rounded(px(10.))
+                div()
+                    .id("lightbox-img")
+                    .relative()
+                    .left(px(pan_x))
+                    .top(px(pan_y))
+                    .w(px(w))
+                    .h(px(h))
+                    .flex_none()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, e: &gpui::MouseDownEvent, _, _| {
+                            this.lightbox_drag =
+                                Some((f32::from(e.position.x), f32::from(e.position.y)));
+                            this.lightbox_dragged = false;
+                        }),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        // A drag that ends here is a pan, not a toggle request.
+                        if !this.lightbox_dragged {
+                            this.lightbox_zoom = if this.lightbox_zoom > 1.0 { 1.0 } else { 2.0 };
+                            if this.lightbox_zoom <= 1.0 {
+                                this.lightbox_pan = (0., 0.);
+                            }
+                            cx.notify();
+                        }
+                    }))
+                    .child(gpui::img(image).size_full().rounded(px(6.)))
             }))
     }
 }
@@ -3293,6 +3379,16 @@ fn emoji_strip_to_gif(strip: &[u8], matte: [u8; 3]) -> Result<Vec<u8>> {
         }
     }
     Ok(out)
+}
+
+/// Read an image's intrinsic pixel dimensions from its header bytes.
+fn image_dimensions(bytes: &[u8]) -> Option<(f32, f32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+        .map(|(w, h)| (w as f32, h as f32))
 }
 
 /// Guess an image format from magic bytes; defaults to JPEG.
