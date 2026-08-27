@@ -34,6 +34,34 @@ use crate::util::{html_to_text, short_time};
 /// How many Recent chats to reveal per "Show more" click.
 const RECENT_PAGE: usize = 20;
 
+/// Sidebar width, and its Waku-style slide (200ms, ease-out-quint).
+const SIDEBAR_W: f32 = 280.0;
+const PANEL_SLIDE: Duration = Duration::from_millis(200);
+
+/// Eased width slide for the sidebar, ported from Waku's motion kit. Starting
+/// from the currently rendered width means a toggle mid-slide reverses from
+/// where the edge actually is.
+struct WidthTween {
+    from: f32,
+    started: std::time::Instant,
+}
+
+impl WidthTween {
+    fn new(from: f32) -> Self {
+        Self {
+            from,
+            started: std::time::Instant::now(),
+        }
+    }
+
+    /// Eased width on the way to `target`, or `None` once the slide is over.
+    fn width_toward(&self, target: f32) -> Option<f32> {
+        let progress = self.started.elapsed().as_secs_f32() / PANEL_SLIDE.as_secs_f32();
+        (progress < 1.0)
+            .then(|| self.from + (target - self.from) * gpui::ease_out_quint()(progress.max(0.0)))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AppView {
     Chat,
@@ -226,6 +254,9 @@ pub struct AppRoot {
     message_hits: Vec<MessageHit>,
     recent_shown: usize,
     sidebar_collapsed: bool,
+    /// Live sidebar slide, if the panel is animating open or closed.
+    sidebar_slide: Option<WidthTween>,
+    sidebar_rendered_width: f32,
     /// Set on titlebar mouse-down; the window move starts on the next
     /// mouse-move, so an in-place double-click still delivers click events.
     titlebar_move_armed: bool,
@@ -345,6 +376,8 @@ impl AppRoot {
             message_hits: Vec::new(),
             recent_shown: RECENT_PAGE,
             sidebar_collapsed: false,
+            sidebar_slide: None,
+            sidebar_rendered_width: SIDEBAR_W,
             titlebar_move_armed: false,
             sending: false,
             pending_clear: false,
@@ -1420,6 +1453,28 @@ impl AppRoot {
                     .gap(px(8.))
                     .child(
                         div()
+                            .id("collapse-sidebar")
+                            .size(px(26.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|e| e.bg(t.overlay))
+                            .child(
+                                Icon::new(IconName::PanelLeft)
+                                    .size(px(16.))
+                                    .text_color(t.text_tertiary),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar_slide =
+                                    Some(WidthTween::new(this.sidebar_rendered_width));
+                                this.sidebar_collapsed = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
                             .id("sidebar-drag")
                             .flex_1()
                             .h_full()
@@ -1448,26 +1503,7 @@ impl AppRoot {
                             }))
                             .child("Teams"),
                     )
-                    .child(
-                        div()
-                            .id("collapse-sidebar")
-                            .size(px(26.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|e| e.bg(t.overlay))
-                            .child(
-                                Icon::new(IconName::PanelLeftClose)
-                                    .size(px(16.))
-                                    .text_color(t.text_tertiary),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar_collapsed = true;
-                                cx.notify();
-                            })),
-                    ),
+                    
             )
             // New / Search / Calendar action rows.
             .child(
@@ -1707,11 +1743,13 @@ impl AppRoot {
                         .cursor_pointer()
                         .hover(|e| e.bg(t.overlay))
                         .child(
-                            Icon::new(IconName::PanelLeftOpen)
+                            Icon::new(IconName::PanelLeft)
                                 .size(px(16.))
                                 .text_color(t.text_tertiary),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
+                            this.sidebar_slide =
+                                Some(WidthTween::new(this.sidebar_rendered_width));
                             this.sidebar_collapsed = false;
                             cx.notify();
                         })),
@@ -2542,7 +2580,22 @@ impl Render for AppRoot {
             .child(self.render_topbar(window, cx))
             .child(div().flex_1().min_h_0().child(body));
 
-        div()
+        // Waku-style panel slide: ease the sidebar's rendered width toward its
+        // target; while a tween is live, keep frames coming.
+        let target = if self.sidebar_collapsed { 0.0 } else { SIDEBAR_W };
+        let width = match self.sidebar_slide.as_ref().and_then(|s| s.width_toward(target)) {
+            Some(w) => {
+                window.request_animation_frame();
+                w
+            }
+            None => {
+                self.sidebar_slide = None;
+                target
+            }
+        };
+        self.sidebar_rendered_width = width;
+
+        let content = div()
             .size_full()
             .relative()
             .bg(t.canvas)
@@ -2550,13 +2603,29 @@ impl Render for AppRoot {
             .child(
                 h_flex()
                     .size_full()
-                    .when(!self.sidebar_collapsed, |r| r.child(self.render_sidebar(cx)))
+                    .when(width > 0.5, |r| {
+                        r.child(
+                            div()
+                                .w(px(width))
+                                .h_full()
+                                .flex_none()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .w(px(SIDEBAR_W))
+                                        .h_full()
+                                        .flex_none()
+                                        .child(self.render_sidebar(cx)),
+                                ),
+                        )
+                    })
                     .child(main),
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
-            })
+            });
+        super::chrome::window_frame(content.into_any_element(), window, cx)
     }
 }
 
