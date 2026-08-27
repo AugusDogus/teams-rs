@@ -201,6 +201,8 @@ pub struct AppRoot {
     search: Entity<InputState>,
     search_query: String,
     search_open: bool,
+    /// AMS object id of the message image expanded in the lightbox overlay.
+    lightbox: Option<String>,
     people_results: Vec<Person>,
     message_hits: Vec<MessageHit>,
     recent_shown: usize,
@@ -312,6 +314,7 @@ impl AppRoot {
             search,
             search_query: String::new(),
             search_open: false,
+            lightbox: None,
             people_results: Vec::new(),
             message_hits: Vec::new(),
             recent_shown: RECENT_PAGE,
@@ -2354,6 +2357,9 @@ impl Render for AppRoot {
                     .child(main),
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
+            .when_some(self.lightbox.clone(), |d, oid| {
+                d.child(self.render_lightbox(&oid, cx))
+            })
     }
 }
 
@@ -2410,7 +2416,7 @@ impl AppRoot {
                                 .child(body)
                                 .into_any_element(),
                         })
-                        .children(self.render_msg_images(msg, &t))
+                        .children(self.render_msg_images(msg, &t, cx))
                         .when(!msg.reactions.is_empty(), |d| {
                             // Overlap the badge onto the bubble's bottom edge,
                             // like Teams, instead of floating detached below it.
@@ -2503,7 +2509,7 @@ impl AppRoot {
                             .child(body)
                             .into_any_element(),
                     })
-                    .children(self.render_msg_images(msg, &t))
+                    .children(self.render_msg_images(msg, &t, cx))
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(
                             div()
@@ -2554,7 +2560,12 @@ impl AppRoot {
     }
 
     /// Rendered inline images for a message (only those already fetched).
-    fn render_msg_images(&self, msg: &MessageVm, t: &Theme) -> Vec<AnyElement> {
+    fn render_msg_images(
+        &self,
+        msg: &MessageVm,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         msg.images
             .iter()
             .filter_map(|im| {
@@ -2565,21 +2576,38 @@ impl AppRoot {
                     let scale = (380. / w).min(320. / h).min(1.0);
                     (w * scale, h * scale)
                 });
+                let oid1 = im.id.clone();
+                let oid2 = im.id.clone();
                 match (self.msg_images.get(&im.id), fitted) {
                     (Some(image), Some((w, h))) => Some(
-                        gpui::img(image.clone())
+                        div()
+                            .id(SharedString::from(format!("img-{}", im.id)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.lightbox = Some(oid1.clone());
+                                cx.notify();
+                            }))
                             .w(px(w))
                             .h(px(h))
-                            .rounded(px(8.))
                             .mt(px(4.))
+                            .child(gpui::img(image.clone()).rounded(px(8.)).size_full())
                             .into_any_element(),
                     ),
                     (Some(image), None) => Some(
-                        gpui::img(image.clone())
-                            .max_w(px(380.))
-                            .max_h(px(320.))
-                            .rounded(px(8.))
+                        div()
+                            .id(SharedString::from(format!("img-{}", im.id)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.lightbox = Some(oid2.clone());
+                                cx.notify();
+                            }))
                             .mt(px(4.))
+                            .child(
+                                gpui::img(image.clone())
+                                    .max_w(px(380.))
+                                    .max_h(px(320.))
+                                    .rounded(px(8.)),
+                            )
                             .into_any_element(),
                     ),
                     (None, Some((w, h))) => Some(
@@ -2596,6 +2624,32 @@ impl AppRoot {
                 }
             })
             .collect()
+    }
+
+    /// Full-window dimmed overlay showing one message image large. Click
+    /// anywhere to dismiss.
+    fn render_lightbox(&self, oid: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let image = self.msg_images.get(oid).cloned();
+        div()
+            .id("lightbox")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::hsla(0., 0., 0., 0.75))
+            .occlude()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.lightbox = None;
+                cx.notify();
+            }))
+            .children(image.map(|image| {
+                gpui::img(image)
+                    .max_w(gpui::relative(0.92))
+                    .max_h(gpui::relative(0.92))
+                    .rounded(px(10.))
+            }))
     }
 }
 
