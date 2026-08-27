@@ -16,6 +16,7 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{
     h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _,
     Theme as CpntTheme, ThemeMode, VirtualListScrollHandle,
@@ -2062,15 +2063,39 @@ impl AppRoot {
             .min_w_0()
             .h_full()
             .child(
-                div().relative().flex_1().min_h_0().child(
-                    div()
-                        .id("transcript")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.transcript_scroll)
-                        .child(div().w_full().flex().justify_center().child(list)),
-                )
-                .child(Scrollbar::vertical(&self.transcript_scroll)),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("transcript")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.transcript_scroll)
+                            .child(div().w_full().flex().justify_center().child(list)),
+                    )
+                    .child(Scrollbar::vertical(&self.transcript_scroll))
+                    // Right-click → Copy for selected message text. The text is
+                    // captured when the menu opens: the later left-click on the
+                    // menu item clears the window selection before any action
+                    // could read it, so dispatching Copy would copy nothing.
+                    .context_menu(|menu, window, cx| {
+                        let text = gpui_base::TextSelection::selected_text(window, cx)
+                            .trim()
+                            .to_string();
+                        let enabled = !text.is_empty();
+                        let mut item = gpui_component::menu::PopupMenuItem::new("Copy")
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    text.clone(),
+                                ));
+                            });
+                        if !enabled {
+                            item = item.disabled(true);
+                        }
+                        menu.item(item)
+                    }),
             )
             .when(has_selection, |this| {
                 this.child(

@@ -7282,6 +7282,7 @@ dependencies = [
  "futures-util",
  "glib",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gpui-component-assets",
  "gpui_platform",
