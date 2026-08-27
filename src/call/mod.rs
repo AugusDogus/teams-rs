@@ -8,6 +8,8 @@
 pub mod gst;
 pub mod join;
 pub mod sdp;
+pub mod session;
 pub mod webrtc;
 
 pub use join::{JoinParams, JoinRequest};
+pub use session::{join_call, CallHandle, CallParticipant, CallState, Target};
