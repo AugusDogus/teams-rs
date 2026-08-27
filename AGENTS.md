@@ -122,3 +122,22 @@ src/
 - **Git:** never add AI/agent attribution to commits or PRs. Terse,
   subject-first messages describing the code change. Don't commit the HAR
   (`teams.cloud.microsoft.har`) or `session.json` — both are git-ignored.
+
+## Interactive control (click / type)
+
+`scripts/shot.sh` launches-grabs-kills for one-off shots. To actually *drive* the
+app (click rows, type, open menus), start a persistent session and use xdotool:
+
+```sh
+# 1. Start a long-lived Xvfb + app (launch via the harness run_in_background):
+scripts/session.sh
+# 2. Wait ~13s for auth/load, then drive it (ABSOLUTE screen coords — gpui
+#    ignores window-relative synthetic events but honors absolute ones):
+scripts/xdo.sh mousemove 200 308 click 1   # click a sidebar row
+scripts/xdo.sh type 'hello'; scripts/xdo.sh key Return
+scripts/grab.sh out.png                     # screenshot the running session
+```
+
+Framebuffer is 1280x820; the 1100x760 window is centered (~92,30 offset), so a
+sidebar row at screen y≈308 is Julian's row, etc. Read coords off a `grab.sh` PNG.
+Verified: hover highlights, clicks select chats, the composer accepts typing.
