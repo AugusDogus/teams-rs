@@ -17,8 +17,8 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
 use gpui_component::{
-    h_flex, v_flex, v_virtual_list, Icon, IconName, Theme as CpntTheme, ThemeMode,
-    VirtualListScrollHandle,
+    h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _,
+    Theme as CpntTheme, ThemeMode, VirtualListScrollHandle,
 };
 
 use crate::api::models::{
@@ -197,6 +197,9 @@ pub struct AppRoot {
     message_hits: Vec<MessageHit>,
     recent_shown: usize,
     sidebar_collapsed: bool,
+    /// Set on titlebar mouse-down; the window move starts on the next
+    /// mouse-move, so an in-place double-click still delivers click events.
+    titlebar_move_armed: bool,
 
     sending: bool,
     pending_clear: bool,
@@ -303,6 +306,7 @@ impl AppRoot {
             message_hits: Vec::new(),
             recent_shown: RECENT_PAGE,
             sidebar_collapsed: false,
+            titlebar_move_armed: false,
             sending: false,
             pending_clear: false,
             status: Some("Loading…".into()),
@@ -471,6 +475,7 @@ impl AppRoot {
                         }
                         this.resolve_profiles(cx);
                         this.fetch_avatars(cx);
+                        this.backfill_previews(cx);
                         this.persist_sidebar();
                     }
                     Err(e) => this.status = Some(format!("Failed to load chats: {e}")),
@@ -853,6 +858,46 @@ impl AppRoot {
         );
     }
 
+    /// Some chats come back from /updates without a hydrated lastMessage (the
+    /// "48:notes" self-chat, notably), leaving an empty preview line. Fetch
+    /// their newest message directly and fill the preview in.
+    fn backfill_previews(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .filter(|c| c.preview.is_empty())
+            .map(|c| c.id.clone())
+            .collect();
+        for chat_id in ids {
+            let client = self.client.clone();
+            let my_id = self.my_id.clone();
+            let fetch_id = chat_id.clone();
+            self.spawn_api(
+                cx,
+                async move { client.get_messages(&fetch_id, 5).await },
+                move |this, result, cx| {
+                    let Ok(msgs) = result else { return };
+                    let Some(last) = build_message_list(&my_id, msgs).pop() else {
+                        return;
+                    };
+                    let prefix = if last.from_me { "You: " } else { "" };
+                    let mut s = format!("{prefix}{}", html_to_text(&last.html).replace('\n', " "));
+                    if s.chars().count() > 80 {
+                        s = s.chars().take(80).collect::<String>() + "…";
+                    }
+                    for c in this.folders.iter_mut().flat_map(|f| f.chats.iter_mut()) {
+                        if c.id == chat_id {
+                            c.preview = s.clone();
+                        }
+                    }
+                    this.persist_sidebar();
+                    cx.notify();
+                },
+            );
+        }
+    }
+
     /// Fetch the other members' read positions for the open conversation and
     /// record the newest message any of them has read (for "Seen" indicators).
     fn load_read_receipts(&mut self, cx: &mut Context<Self>) {
@@ -1147,10 +1192,24 @@ impl AppRoot {
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text)
+                            .on_double_click(cx.listener(|_, _, window, cx| {
+                                window.zoom_window();
+                                cx.notify();
+                            }))
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
-                                |_, window, _| window.start_window_move(),
+                                cx.listener(|this, _, _, _| this.titlebar_move_armed = true),
                             )
+                            .on_mouse_up(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, _| this.titlebar_move_armed = false),
+                            )
+                            .on_mouse_move(cx.listener(|this, _, window, _| {
+                                if this.titlebar_move_armed {
+                                    this.titlebar_move_armed = false;
+                                    window.start_window_move();
+                                }
+                            }))
                             .child("Teams"),
                     )
                     .child(
@@ -1199,17 +1258,22 @@ impl AppRoot {
             )
             // Virtualized chat / teams list.
             .child(
-                div().relative().flex_1().min_h_0().child(
-                    div().px(px(10.)).size_full().child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        // The scrollbar overlays the list's viewport, so the
+                        // list must span the full sidebar width for the thumb
+                        // to hug the edge — rows carry the horizontal padding.
                         v_virtual_list(cx.entity(), "sidebar", sizes, move |this, range, w, cx| {
                             range.map(|i| this.render_side_row(i, w, cx)).collect::<Vec<_>>()
                         })
                         .size_full()
                         .with_sizing_behavior(ListSizingBehavior::Auto)
                         .track_scroll(&self.sidebar_scroll),
-                    ),
-                )
-                .child(Scrollbar::vertical(&self.sidebar_scroll)),
+                    )
+                    .child(Scrollbar::vertical(&self.sidebar_scroll)),
             )
             .child(self.render_sidebar_footer(cx))
     }
@@ -1382,7 +1446,7 @@ impl AppRoot {
     }
 
     /// Main-pane top bar: current title on the left, actions on the right.
-    fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let title = match self.view {
             AppView::Calendar => self.cal_title(),
@@ -1429,9 +1493,24 @@ impl AppRoot {
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
-                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                        window.start_window_move()
-                    })
+                    .on_double_click(cx.listener(|_, _, window, cx| {
+                        window.zoom_window();
+                        cx.notify();
+                    }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.titlebar_move_armed = true),
+                    )
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.titlebar_move_armed = false),
+                    )
+                    .on_mouse_move(cx.listener(|this, _, window, _| {
+                        if this.titlebar_move_armed {
+                            this.titlebar_move_armed = false;
+                            window.start_window_move();
+                        }
+                    }))
                     .child(title),
             )
             .when(self.view == AppView::Calendar, |bar| {
@@ -1506,7 +1585,7 @@ impl AppRoot {
                     },
                 )))
             })
-            .child(window_controls(cx))
+            .child(window_controls(window, cx))
     }
 
     fn render_side_row(&self, ix: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1514,7 +1593,9 @@ impl AppRoot {
         let Some(row) = self.side_rows.get(ix).cloned() else {
             return div().into_any_element();
         };
-        match row {
+        // Rows carry the sidebar's horizontal padding themselves so the
+        // virtual list (and its scrollbar) can span the full sidebar width.
+        let inner: AnyElement = match row {
             SideRow::Section { key, label } => {
                 let expanded = self.expanded_or(&key, true);
                 div()
@@ -1613,7 +1694,8 @@ impl AppRoot {
                     )
                     .into_any_element()
             }
-        }
+        };
+        div().size_full().px(px(10.)).child(inner).into_any_element()
     }
 
     fn render_conv_row(&self, chat: &ChatVm, channel: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -2182,7 +2264,7 @@ impl Render for AppRoot {
             .min_w_0()
             .h_full()
             .bg(t.canvas)
-            .child(self.render_topbar(cx))
+            .child(self.render_topbar(window, cx))
             .child(div().flex_1().min_h_0().child(body));
 
         div()
@@ -2974,39 +3056,52 @@ fn overlay_row(
         )
 }
 
-/// GNOME-style window controls (minimize / maximize / close), right-aligned in
-/// the topbar like Adwaita client-side decorations.
-fn window_controls(cx: &mut Context<AppRoot>) -> impl IntoElement {
+/// Window controls (minimize / maximize-or-restore / close), right-aligned like
+/// GNOME. Styled after Waku's: transparent at rest, subtle circular hover, soft
+/// red hover on close.
+fn window_controls(window: &Window, cx: &mut Context<AppRoot>) -> impl IntoElement {
     let t = Theme::current(cx);
-    let button = |id: &'static str, icon: IconName, fg: Hsla| {
+    let button = |id: &'static str, icon: IconName| {
         div()
             .id(id)
-            .size(px(24.))
+            .size(px(26.))
             .rounded_full()
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
-            .flex_shrink_0()
-            .cursor_pointer()
-            .bg(t.sidebar_item_background)
-            .child(Icon::new(icon).size(px(13.)).text_color(fg))
+            .child(Icon::new(icon).size(px(14.)).text_color(t.text_secondary))
+    };
+    let danger_soft = gpui::Hsla {
+        h: 0.99,
+        s: 0.75,
+        l: 0.45,
+        a: 0.35,
+    };
+    let max_icon = if window.is_maximized() {
+        IconName::WindowRestore
+    } else {
+        IconName::WindowMaximize
     };
     h_flex()
-        .gap(px(10.))
+        .gap(px(8.))
         .items_center()
         .child(
-            button("wc-min", IconName::WindowMinimize, t.text_secondary)
+            button("wc-min", IconName::WindowMinimize)
                 .hover(|d| d.bg(t.overlay))
                 .on_click(cx.listener(|_, _, window, _| window.minimize_window())),
         )
         .child(
-            button("wc-max", IconName::WindowMaximize, t.text_secondary)
+            button("wc-max", max_icon)
                 .hover(|d| d.bg(t.overlay))
-                .on_click(cx.listener(|_, _, window, _| window.zoom_window())),
+                .on_click(cx.listener(|_, _, window, cx| {
+                    window.zoom_window();
+                    cx.notify();
+                })),
         )
         .child(
-            button("wc-close", IconName::WindowClose, t.text_secondary)
-                .hover(|d| d.bg(gpui::rgb(0xC01C28)).text_color(gpui::white()))
+            button("wc-close", IconName::WindowClose)
+                .hover(move |d| d.bg(danger_soft))
                 .on_click(cx.listener(|_, _, window, _| window.remove_window())),
         )
 }
