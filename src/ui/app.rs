@@ -104,6 +104,8 @@ struct EventVm {
     start: Option<chrono::DateTime<chrono::Local>>,
     end: Option<chrono::DateTime<chrono::Local>>,
     all_day: bool,
+    /// Teams meeting join link, when the event is an online meeting.
+    join_url: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2505,6 +2507,7 @@ fn event_block(e: &EventVm, t: &Theme, top: f32, height: f32) -> AnyElement {
         e.location.clone()
     };
     let compact = height < 34.0;
+    let join = e.join_url.clone();
     v_flex()
         .absolute()
         .top(px(top))
@@ -2512,6 +2515,12 @@ fn event_block(e: &EventVm, t: &Theme, top: f32, height: f32) -> AnyElement {
         .right(px(3.))
         .h(px(height))
         .overflow_hidden()
+        .when(join.is_some(), |d| d.cursor_pointer())
+        .when_some(join, |d, url| {
+            d.on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
+                open_meeting_window(&url);
+            })
+        })
         .px_1()
         .py(px(1.))
         .rounded(px(5.))
@@ -2638,7 +2647,14 @@ impl AppRoot {
     ) -> AnyElement {
         let t = Theme::current(cx);
         let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone())
-            .selectable(true);
+            .selectable(true)
+            .on_link_click(|url, _, _, cx| {
+                if is_meeting_link(url) {
+                    open_meeting_window(url);
+                } else {
+                    cx.open_url(url);
+                }
+            });
         let receipt = is_last_own.then(|| self.is_seen(msg)).flatten();
         // Standalone emoji play their animated artwork bare (no bubble), like
         // Teams; until it loads, the static bubble below is the fallback.
@@ -3407,6 +3423,21 @@ fn standalone_emoji_el(msg_id: &str, key: &str, anim: Option<Arc<gpui::Image>>) 
     div().w(px(40.)).h(px(40.)).flex_none().child(inner).into_any_element()
 }
 
+/// True for links that should open the embedded meeting window instead of the
+/// system browser.
+fn is_meeting_link(url: &str) -> bool {
+    url.contains("teams.microsoft.com/l/meetup-join")
+        || url.contains("teams.microsoft.com/meet/")
+        || url.contains("teams.live.com/meet")
+}
+
+/// Join a Teams meeting. The native call stack (signaling + media) is not built
+/// yet, so for now this logs the intent; the link is recognized and routed here
+/// instead of leaking to the system browser. See docs/native-calling.md.
+fn open_meeting_window(url: &str) {
+    log::info!("meeting join requested (native calling not yet implemented): {url}");
+}
+
 /// Compact relative age like Waku's sidebar: "now", "5m", "2h", "3d", "4w".
 fn rel_time(iso: &str) -> Option<String> {
     let then = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
@@ -3534,6 +3565,7 @@ fn build_event(e: CalendarEvent) -> EventVm {
         start,
         end,
         all_day,
+        join_url: e.skype_teams_meeting_url.or(e.short_online_meeting_join_url),
     }
 }
 

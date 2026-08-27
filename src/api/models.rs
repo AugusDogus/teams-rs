@@ -163,6 +163,10 @@ pub struct CalendarEvent {
     pub show_as: Option<String>,
     #[serde(default)]
     pub is_online_meeting: bool,
+    #[serde(default)]
+    pub skype_teams_meeting_url: Option<String>,
+    #[serde(default)]
+    pub short_online_meeting_join_url: Option<String>,
 }
 
 // ---- Messages: /api/chatsvc .../messages (lowercase) ----
