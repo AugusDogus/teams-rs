@@ -161,6 +161,45 @@ impl TeamsClient {
             .collect())
     }
 
+    /// Exchange our AAD token for a Skype token (the `x-skypetoken` the calling
+    /// plane authenticates with) and the calling endpoint URLs. `POST
+    /// /api/authsvc/v1.0/authz` with an `api.spaces.skype.com` bearer, empty
+    /// body. See docs/native-calling.md.
+    pub async fn authorize_calling(&self) -> Result<crate::api::models::CallingAuth> {
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!("{}/api/authsvc/v1.0/authz", consts::API_BASE);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("Origin", consts::ORIGIN)
+            .header("Content-Length", "0")
+            .send()
+            .await
+            .context("authz (skype token) request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading authz body")?;
+        if !status.is_success() {
+            bail!("authz returned {status}: {}", truncate(&text));
+        }
+        let parsed: crate::api::models::AuthzResponse =
+            serde_json::from_str(&text).context("parsing authz response")?;
+        let skype_token = parsed
+            .tokens
+            .and_then(|t| t.skype_token)
+            .context("authz response had no skypeToken")?;
+        Ok(crate::api::models::CallingAuth {
+            skype_token,
+            call_controller_url: parsed
+                .region_gtms
+                .as_ref()
+                .and_then(|g| g.calling_call_controller_service_url.clone()),
+            call_store_url: parsed
+                .region_gtms
+                .and_then(|g| g.calling_call_store_url),
+        })
+    }
+
     /// Resolve display names for a batch of user MRIs (e.g. `8:orgid:<guid>`).
     /// Returns a map from MRI to display name; MRIs with no profile are omitted.
     pub async fn fetch_profiles(&self, mris: &[String]) -> Result<HashMap<String, String>> {

@@ -198,6 +198,38 @@ pub struct Message {
     pub properties: Option<serde_json::Value>,
 }
 
+// ---- Calling auth: /api/authsvc/v1.0/authz ----
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AuthzResponse {
+    #[serde(default)]
+    pub tokens: Option<AuthzTokens>,
+    #[serde(default, rename = "regionGtms")]
+    pub region_gtms: Option<RegionGtms>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AuthzTokens {
+    #[serde(default, rename = "skypeToken")]
+    pub skype_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RegionGtms {
+    #[serde(default, rename = "calling_callControllerServiceUrl")]
+    pub calling_call_controller_service_url: Option<String>,
+    #[serde(default, rename = "calling_callStoreUrl")]
+    pub calling_call_store_url: Option<String>,
+}
+
+/// The Skype token and calling endpoints the call plane needs.
+#[derive(Debug, Clone)]
+pub struct CallingAuth {
+    pub skype_token: String,
+    pub call_controller_url: Option<String>,
+    pub call_store_url: Option<String>,
+}
+
 // ---- Read receipts: /api/chatsvc .../threads/{id}/consumptionhorizons ----
 
 #[derive(Debug, Clone, Default, Deserialize)]
