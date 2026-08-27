@@ -13,6 +13,8 @@ pub mod consts {
     pub const CLIENT_ID: &str = "5e3ce6c0-2b1f-4285-8d4b-75ee78787346";
     /// Origin header required for SPA cross-origin token redemption.
     pub const ORIGIN: &str = "https://teams.cloud.microsoft";
+    /// OAuth redirect URI the Teams SPA registers (used for silent re-auth).
+    pub const REDIRECT_URI: &str = "https://teams.cloud.microsoft/v2/authv2";
     /// Base URL for all Teams middle-tier APIs.
     pub const API_BASE: &str = "https://teams.cloud.microsoft";
     /// Region segment in API paths.

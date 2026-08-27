@@ -19,9 +19,19 @@ pub struct Session {
 
 impl Session {
     fn path() -> Result<PathBuf> {
+        Ok(Self::config_dir()?.join("session.json"))
+    }
+
+    fn config_dir() -> Result<PathBuf> {
         let dirs = directories::ProjectDirs::from("gg", "augie", "teams-client")
             .context("could not determine a config directory for this platform")?;
-        Ok(dirs.config_dir().join("session.json"))
+        Ok(dirs.config_dir().to_path_buf())
+    }
+
+    /// Netscape-format cookie jar the login window persists auth cookies to, and
+    /// token refresh reads for silent re-auth. `None` if no config dir exists.
+    pub fn cookie_path() -> Option<PathBuf> {
+        Self::config_dir().ok().map(|d| d.join("cookies.txt"))
     }
 
     /// Load a saved session, returning `Ok(None)` if none exists yet.

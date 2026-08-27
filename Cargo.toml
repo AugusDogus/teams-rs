@@ -37,6 +37,8 @@ gtk = "0.18"
 glib = "0.18"
 webrtc = "0.20.3"
 rtc = "0.20.3"
+sha2 = "0.10"
+rand = "0.8"
 
 [profile.dev]
 opt-level = 1

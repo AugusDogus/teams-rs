@@ -10,8 +10,9 @@ use gtk::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use webkit2gtk::{
-    UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
-    UserScriptInjectionTime, WebView, WebViewExt,
+    CookieManagerExt, CookiePersistentStorage, UserContentInjectedFrames, UserContentManager,
+    UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContextExt, WebView, WebViewExt,
+    WebsiteDataManagerExt,
 };
 
 use crate::auth::Session;
@@ -106,6 +107,26 @@ pub fn interactive_login() -> Result<Session> {
     ucm.add_script(&script);
 
     let webview = WebView::builder().user_content_manager(&ucm).build();
+
+    // Persist auth cookies (ESTSAUTHPERSISTENT et al.) to a Netscape-format
+    // file so token refresh can do the SPA's silent `authorize?prompt=none`
+    // renewal instead of forcing a new interactive login every 24h. HttpOnly
+    // cookies can't be read from JS, hence going through the cookie store.
+    if let Some(cookie_path) = Session::cookie_path() {
+        if let Some(parent) = cookie_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Some(cm) = webview
+            .web_context()
+            .and_then(|ctx| ctx.website_data_manager())
+            .and_then(|dm| dm.cookie_manager())
+        {
+            cm.set_persistent_storage(
+                &cookie_path.to_string_lossy(),
+                CookiePersistentStorage::Text,
+            );
+        }
+    }
 
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_title("Sign in to Microsoft Teams");
