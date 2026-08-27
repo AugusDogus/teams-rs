@@ -29,6 +29,21 @@ use teams_client::call::join::{
 use teams_client::call::{gst::GstCall, sdp, JoinParams};
 use teams_client::consts;
 
+/// The `x-microsoft-skype-client` UA Teams' calling plane expects (matches the
+/// SkypeSpaces client string from the reference capture).
+const SKYPE_CLIENT: &str = "SkypeSpaces/1415/26080200616/os=linux; osVer=undefined; deviceType=computer; browser=edgeChromium; browserVer=151.0.0.0/TsCallingVersion=2026.29.01.9";
+
+/// Attach the calling-plane correlation + client headers every `conv`/`epconv`
+/// request carries. `chain_id` is the per-call correlation (constant across a
+/// call's requests); the message id is fresh per request.
+fn calling_headers(rb: reqwest::RequestBuilder, chain_id: &str) -> reqwest::RequestBuilder {
+    rb.header("x-microsoft-skype-chain-id", chain_id)
+        .header("x-microsoft-skype-message-id", uuid::Uuid::new_v4().to_string())
+        .header("x-microsoft-skype-client", SKYPE_CLIENT)
+        .header("ms-teams-region", "amer")
+        .header("x-ms-migration", "True")
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     env_logger::init();
@@ -74,7 +89,16 @@ async fn main() -> Result<()> {
 
     // 4. Mint the callAgent callback base the join links hang off.
     let agent = uuid::Uuid::new_v4().to_string();
-    let trouter_base = format!("{}callAgent/{}/x", surl.trim_end_matches('/'), agent);
+    let trouter_base = format!("{}/callAgent/{}/x", surl.trim_end_matches('/'), agent);
+    println!("    minted callAgent guid = {agent}");
+
+    // One fresh chain id per call, sent on every calling request (epconv, join,
+    // media control). Teams uses this as the call correlation id; without it the
+    // server derives a *deterministic* correlation from the request identity, so
+    // every join maps to the same (previously-wedged) call conversation and fails
+    // "resolve ownership". A fresh chain id gives each attempt its own call.
+    let chain_id = uuid::Uuid::new_v4().to_string();
+    println!("    call chain-id = {chain_id}");
 
     let from = ParticipantFrom {
         id: format!("8:orgid:{my_id}"),
@@ -88,7 +112,7 @@ async fn main() -> Result<()> {
     println!("[4] epconv…");
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
     let (controller, meeting) =
-        epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target)
+        epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target, &chain_id)
             .await
             .context("epconv")?;
     println!("    conversationController = {controller}");
@@ -108,10 +132,38 @@ async fn main() -> Result<()> {
     .await
     .context("gst offer task")??;
     let (call, raw_offer) = call;
+    if std::env::var("DUMP_RAW_OFFER").is_ok() {
+        std::fs::write("/tmp/raw_offer.sdp", &raw_offer).ok();
+    }
     let shaped = sdp::to_teams_offer(&raw_offer);
+    // Surface our local ICE identity so it can be matched against a pcap.
+    let find = |sdp: &str, key: &str| {
+        sdp.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    let host_port = shaped.lines().find_map(|l| {
+        let f: Vec<&str> = l.strip_prefix("a=candidate:")?.split_whitespace().collect();
+        (f.len() >= 6 && f.get(7) == Some(&"host")).then(|| f[5].to_string())
+    });
+    println!(
+        "    LOCAL ICE ufrag={} host-port={:?}",
+        find(&shaped, "a=ice-ufrag:"),
+        host_port
+    );
     println!("    offer: {} bytes, {} m-lines", shaped.len(), shaped.matches("\nm=").count() + 1);
 
-    let media: Vec<MediaDescription> = (1..=4).map(|i| MediaDescription { mid: i.to_string(), direction: "recvonly".into() }).collect();
+    // Audio-only by default: Teams accepts the offer and returns an answer whose
+    // single audio m-line webrtcbin applies cleanly. Adding recvonly video
+    // channels still gets accepted, but Teams' answer marks them rejected
+    // (port 0) *without* mids, so webrtcbin can't correlate them and refuses the
+    // answer — video needs `from_teams_answer` to backfill the rejected mids.
+    let n_video: usize = std::env::var("PROBE_VIDEO_CHANNELS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let media: Vec<MediaDescription> = (1..=n_video).map(|i| MediaDescription { mid: i.to_string(), direction: "recvonly".into() }).collect();
     // Meetings carry the full context epconv resolved; a bare thread id arg is a
     // plain group chat.
     let group_chat = target
@@ -120,7 +172,7 @@ async fn main() -> Result<()> {
     let join = JoinRequest::new(JoinParams {
         sdp_offer: shaped,
         media,
-        modalities: vec!["Audio".into()],
+        modalities: vec!["Audio".into(), "ScreenViewer".into()],
         from,
         trouter_base,
         group_chat,
@@ -128,14 +180,20 @@ async fn main() -> Result<()> {
     });
 
     println!("[6] POST join → controller…");
-    let resp = http
-        .post(&controller)
-        .header("x-skypetoken", &auth.skype_token)
-        .header("Origin", consts::ORIGIN)
-        .json(&join)
-        .send()
-        .await
-        .context("join POST")?;
+    if std::env::var("DUMP_JOIN").is_ok() {
+        std::fs::write("/tmp/our_join.json", serde_json::to_vec_pretty(&join)?).ok();
+        println!("    wrote /tmp/our_join.json");
+    }
+    let resp = calling_headers(
+        http.post(&controller)
+            .header("x-skypetoken", &auth.skype_token)
+            .header("Origin", consts::ORIGIN),
+        &chain_id,
+    )
+    .json(&join)
+    .send()
+    .await
+    .context("join POST")?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     println!("    join status: {status}");
@@ -199,7 +257,20 @@ async fn main() -> Result<()> {
         };
         if let (false, Some(answer)) = (answered, answer) {
             println!("    answer SDP received ({} bytes) — setting on pipeline", answer.len());
-            let webrtc_answer = sdp::from_teams_answer(&answer);
+            println!(
+                "    REMOTE ICE ufrag={} relay-candidates=[{}]",
+                answer.lines().find_map(|l| l.strip_prefix("a=ice-ufrag:")).unwrap_or("").trim(),
+                answer.lines().filter(|l| l.contains("typ relay"))
+                    .filter_map(|l| l.strip_prefix("a=candidate:"))
+                    .filter_map(|c| { let f: Vec<&str> = c.split_whitespace().collect(); (f.len()>=6).then(|| format!("{}:{}", f[4], f[5])) })
+                    .collect::<Vec<_>>().join(", ")
+            );
+            let webrtc_answer = sdp::from_teams_answer(&raw_offer, &answer);
+            if std::env::var("DUMP_ANSWER").is_ok() {
+                std::fs::write("/tmp/teams_answer.sdp", &answer).ok();
+                std::fs::write("/tmp/webrtc_answer.sdp", &webrtc_answer).ok();
+                println!("    wrote /tmp/teams_answer.sdp + /tmp/webrtc_answer.sdp");
+            }
             match call.set_answer(&webrtc_answer) {
                 Ok(()) => answered = true,
                 Err(e) => println!("    set_answer failed: {e:#}"),
@@ -308,8 +379,13 @@ fn extract_answer_sdp(frame: &str) -> Option<String> {
     let data = frame.splitn(4, ':').nth(3)?;
     let outer: serde_json::Value = serde_json::from_str(data).ok()?;
     let url = outer.get("url").and_then(|u| u.as_str()).unwrap_or("");
-    if !url.contains("conversation") {
+    // The answer arrives at `.../call/mediaAnswer/`; roster/updates at
+    // `.../conversation/…`. Accept both.
+    if !url.contains("conversation") && !url.contains("mediaAnswer") && !url.contains("/call/") {
         return None;
+    }
+    if url.contains("mediaAnswer") {
+        println!("    [frame] mediaAnswer received via Trouter");
     }
     let body = outer.get("body")?.as_str()?;
     let inner = decode_event(body).map(|(_, v)| v)?;
@@ -363,8 +439,26 @@ fn log_frame_url(frame: &str) {
             let method = v.get("method").and_then(|m| m.as_str()).unwrap_or("");
             let url = v.get("url").and_then(|u| u.as_str()).unwrap_or("");
             if !url.is_empty() {
+                // Show the callAgent guid segment so we can tell fresh events
+                // (this run's agent) from replayed backlog (an old agent).
+                let agent_seg = url
+                    .split("callAgent/")
+                    .nth(1)
+                    .and_then(|s| s.split('/').next())
+                    .unwrap_or("?");
                 let tail = url.rsplit('/').filter(|s| !s.is_empty()).next().unwrap_or(url);
-                println!("    [frame] {method} …/{tail}");
+                println!("    [frame] {method} agent={} …/{tail}", &agent_seg[..agent_seg.len().min(8)]);
+                // For end frames, decode the body and surface the reason so we
+                // can see how far the media handshake got.
+                if url.contains("End") || url.ends_with("/end") || url.ends_with("/end/") {
+                    if let Some((_, body)) = v
+                        .get("body")
+                        .and_then(|b| b.as_str())
+                        .and_then(decode_event)
+                    {
+                        println!("        {body}");
+                    }
+                }
             }
         }
     }
@@ -523,19 +617,58 @@ async fn connect_calling_trouter(
     }
     let surl = surl.context("trouter did not report a surl")?;
 
-    // Keepalive + print pushed frames (the answer arrives here). Ack every
-    // message frame (socket.io `6:::<id>`) so Teams keeps delivering.
+    // Keepalive + relay pushed frames (the answer arrives here).
+    //
+    // Trouter delivers a server-side HTTP POST as a type-3 frame
+    // (`3:::{"id":N,"method":"POST","url":...,"headers":{...},"body":...}`).
+    // The media controller treats that POST as a *synchronous request*: it needs
+    // an HTTP-style 200 response, sent back as a type-3 frame with the same id
+    // (`3:::{"id":N,"status":200,"headers":{...}}`) echoing the request's
+    // `trouter-request`/`MS-CV` headers so Trouter can correlate the reply. A
+    // bare socket.io ack (`6:::N`) is *not* a response and the controller reports
+    // "Invoke Transport Api failed". Type-5 events (socket.io) still take `6:::`.
     tokio::spawn(async move {
         while let Some(Ok(msg)) = ws.next().await {
             if let Message::Text(t) = msg {
                 let mut p = t.splitn(4, ':');
                 let ptype = p.next().unwrap_or("");
                 let id = p.next().unwrap_or("");
+                let _ = p.next();
+                let data = p.next().unwrap_or("");
                 match ptype {
                     "2" => {
                         let _ = ws.send(Message::Text("2::".into())).await;
                     }
-                    "3" | "4" | "5" => {
+                    "3" => {
+                        // HTTP request relayed over Trouter: reply with a 200.
+                        if let Ok(req) = serde_json::from_str::<serde_json::Value>(data) {
+                            let req_id = req.get("id").cloned().unwrap_or(json!(id));
+                            let mut headers = serde_json::Map::new();
+                            if let Some(cv) = req
+                                .get("headers")
+                                .and_then(|h| h.get("MS-CV"))
+                                .and_then(|v| v.as_str())
+                            {
+                                headers.insert("MS-CV".into(), json!(cv));
+                            }
+                            if let Some(tr) = req
+                                .get("headers")
+                                .and_then(|h| h.get("trouter-request"))
+                                .and_then(|v| v.as_str())
+                            {
+                                headers.insert("trouter-request".into(), json!(tr));
+                            }
+                            headers.insert("trouter-client".into(), json!("{\"cd\":1}"));
+                            let resp = json!({
+                                "id": req_id,
+                                "status": 200,
+                                "headers": serde_json::Value::Object(headers),
+                            });
+                            let _ = ws.send(Message::Text(format!("3:::{resp}"))).await;
+                        }
+                        let _ = frames_tx.send(t.to_string());
+                    }
+                    "4" | "5" => {
                         if !id.is_empty() {
                             let _ = ws.send(Message::Text(format!("6:::{id}"))).await;
                         }
@@ -590,6 +723,7 @@ async fn epconv(
     from: &ParticipantFrom,
     trouter_base: &str,
     target: &Target,
+    chain_id: &str,
 ) -> Result<(String, Option<MeetingContext>)> {
     let base = trouter_base.trim_end_matches('/');
     let mut body = json!({
@@ -607,7 +741,7 @@ async fn epconv(
             }
         },
         "participants": {"from": from, "to": []},
-        "meetingPreferences": {"shouldResurrect": "resurrect"},
+        "meetingPreferences": {"shouldResurrect": std::env::var("PROBE_RESURRECT").unwrap_or_else(|_| "resurrect".into())},
         "endpointMetadata": {"holographicCapabilities": 0}
     });
     match target {
@@ -624,14 +758,16 @@ async fn epconv(
         }
     }
 
-    let resp = http
-        .post(format!("{flightproxy}/api/v2/epconv"))
-        .header("x-skypetoken", skype_token)
-        .header("Origin", consts::ORIGIN)
-        .json(&body)
-        .send()
-        .await
-        .context("epconv POST")?;
+    let resp = calling_headers(
+        http.post(format!("{flightproxy}/api/v2/epconv"))
+            .header("x-skypetoken", skype_token)
+            .header("Origin", consts::ORIGIN),
+        chain_id,
+    )
+    .json(&body)
+    .send()
+    .await
+    .context("epconv POST")?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {

@@ -13,9 +13,21 @@ fn usable_ipv4(ip: &str) -> bool {
     o.len() == 4 && ip != "0.0.0.0" && !(o[0] == 100 && (64..=127).contains(&o[1]))
 }
 
-/// A global (non-link-local) IPv6 literal.
+/// A globally-routable IPv6 literal — global unicast (`2000::/3`) only. Excludes
+/// link-local (`fe80::`), unique-local/ULA (`fc00::/7`, i.e. `fc`/`fd`, which
+/// includes Tailscale's `fd7a:115c::`), and unspecified (`::`). The media
+/// controller can't reach non-global addresses, and offering them just adds
+/// dead candidates that risk rejection.
 fn is_global_ipv6(ip: &str) -> bool {
-    ip.contains(':') && !ip.starts_with("fe80") && !ip.starts_with("::")
+    if !ip.contains(':') {
+        return false;
+    }
+    let first = ip.split(':').next().unwrap_or("");
+    // 2000::/3 → first hextet's high 3 bits are 001 → starts with hex 2 or 3.
+    first
+        .chars()
+        .next()
+        .is_some_and(|c| c == '2' || c == '3')
 }
 
 /// The m-line media-transport token Teams expects.
@@ -49,11 +61,20 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         .map(|s| s.to_string());
     // First usable UDP IPv4 candidate, to replace `0.0.0.0` in the connection
     // line (Teams' controller wants a real, routable address there).
-    let host_ip = lines.iter().find_map(|l| {
+    // Take the IP *and* port from the first usable UDP host candidate. Teams'
+    // `RTP/SAVP` dialect puts the real RTP port on every (bundled) m-line and a
+    // real IP on every c-line — unlike modern WebRTC, which uses port 9 on the
+    // BUNDLE-tag m-line and port 0 (`a=bundle-only`) on the rest. A port-0 m-line
+    // reads as *disabled*, which contradicts the recvonly channels we declare in
+    // the join's `mediaDescriptions` and makes the media controller reject the
+    // offer (MediaCreationFailure / "resolve ownership").
+    let host = lines.iter().find_map(|l| {
         let f: Vec<&str> = l.strip_prefix("a=candidate:")?.split_whitespace().collect();
         (f.len() >= 6 && f[2].eq_ignore_ascii_case("udp") && usable_ipv4(f[4]))
-            .then(|| f[4].to_string())
+            .then(|| (f[4].to_string(), f[5].to_string()))
     });
+    let host_ip = host.as_ref().map(|(ip, _)| ip.clone());
+    let host_port = host.as_ref().map(|(_, p)| p.clone());
     let has_opus_fmtp = webrtc_sdp.contains("a=fmtp:111");
 
     // GStreamer names mids `audio0`/`video1`; Teams (and our join's
@@ -72,6 +93,18 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
     for line in lines {
         if let Some(rest) = line.strip_prefix("m=") {
             in_audio = rest.starts_with("audio");
+            // Rewrite the m-line port to the real host RTP port (Teams wants a
+            // live port on every bundled m-line, never 0/9).
+            let rest = match &host_port {
+                Some(port) => {
+                    let mut parts: Vec<&str> = rest.split_whitespace().collect();
+                    if parts.len() >= 2 {
+                        parts[1] = port;
+                    }
+                    parts.join(" ")
+                }
+                None => rest.to_string(),
+            };
             let mut m = format!("m={}", rest.replacen(WEBRTC_PROTO, TEAMS_PROTO, 1));
             // Match Teams' audio codec set: append comfort-noise, telephone-event
             // and PCMU/PCMA payloads (declared for negotiation; we send Opus).
@@ -97,10 +130,22 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         }
         // Drop attributes Teams' NGC controller doesn't accept, and the
         // transport-cc feedback we can't back with a matching header extension.
+        // `a=bundle-only` goes with port-0 m-lines, which we've replaced with the
+        // real port, so drop it too.
         if line == "a=rtcp-mux-only"
             || line == "a=rtcp-rsize"
+            || line == "a=bundle-only"
             || line.ends_with("transport-cc")
         {
+            continue;
+        }
+        // Every m-line's connection line carries the real host IP (Teams rejects
+        // `0.0.0.0`, and bundled video m-lines otherwise keep it).
+        if line.starts_with("c=") && !in_audio {
+            match (line.contains("0.0.0.0"), &host_ip) {
+                (true, Some(ip)) => out.push(format!("c=IN IP4 {ip}")),
+                _ => out.push(line.to_string()),
+            }
             continue;
         }
         // Keep only usable UDP candidates (IPv4/global-IPv6, not TCP, link-local,
@@ -162,21 +207,113 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
     out.join(sep)
 }
 
-/// Rewrite a Teams answer back into the profile `webrtc-rs` accepts, so it can
-/// be handed to `set_remote_description`.
-pub fn from_teams_answer(teams_sdp: &str) -> String {
-    let sep = line_sep(teams_sdp);
-    teams_sdp
-        .split(sep)
-        .map(|line| {
-            if line.starts_with("m=") {
-                line.replacen(TEAMS_PROTO, WEBRTC_PROTO, 1)
-            } else {
-                line.to_string()
+/// Build the SDP answer `webrtcbin` will accept for `set-remote-description`.
+///
+/// `webrtcbin` validates the answer strictly against *its own* offer (matching
+/// DTLS `setup`, media direction, mids, codecs). Teams' answer follows its NGC
+/// dialect and does not line up attribute-for-attribute, so feeding it directly
+/// fails with "Cannot intersect dtls setup/direction attributes". Instead we use
+/// `webrtcbin`'s offer as the template and graft in only the negotiated transport
+/// from Teams' answer: remote ICE credentials, DTLS fingerprint, the relay
+/// connection address/port, and the (sanitized) relay ICE candidates. Everything
+/// else (setup, direction, mid, codecs, BUNDLE) is kept from the offer so the
+/// intersection is trivial.
+///
+/// Teams' UDP relay candidates carry a trailing non-standard `MTURNID <n>` token
+/// and it also offers `tcp-pass` (TURN-TCP) candidates — both of which
+/// GStreamer's candidate parser rejects — so drop the TCP ones and strip the
+/// `MTURNID` suffix.
+pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
+    let sep = line_sep(local_offer);
+    let field = |key: &str| {
+        teams_sdp
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(|s| s.trim().to_string())
+    };
+    let r_ufrag = field("a=ice-ufrag:").unwrap_or_default();
+    let r_pwd = field("a=ice-pwd:").unwrap_or_default();
+    let r_fingerprint = field("a=fingerprint:").unwrap_or_default();
+    // Teams' DTLS role (`passive` = it's the server, so we're the client). Our
+    // offer is `actpass`; webrtcbin needs the answer to pin one side, and
+    // `actpass` + `actpass` is rejected as illegal.
+    let r_setup = field("a=setup:").unwrap_or_else(|| "passive".into());
+    let relay_ip = teams_sdp
+        .lines()
+        .find_map(|l| l.strip_prefix("c=IN IP4 ").map(|s| s.trim().to_string()));
+    let relay_port = teams_sdp.lines().find_map(|l| {
+        l.strip_prefix("m=audio ")
+            .and_then(|m| m.split_whitespace().next())
+            .map(String::from)
+    });
+    // Teams' ICE candidates, sanitized for GStreamer: UDP only, `MTURNID` stripped.
+    let candidates: Vec<String> = teams_sdp
+        .lines()
+        .filter_map(|l| {
+            let c = l.strip_prefix("a=candidate:")?;
+            let f: Vec<&str> = c.split_whitespace().collect();
+            if f.get(2).is_some_and(|t| !t.eq_ignore_ascii_case("udp")) {
+                return None;
+            }
+            match f.iter().position(|x| *x == "MTURNID") {
+                Some(pos) => Some(format!("a=candidate:{}", f[..pos].join(" "))),
+                None => Some(l.to_string()),
             }
         })
-        .collect::<Vec<_>>()
-        .join(sep)
+        .collect();
+
+    let mut out: Vec<String> = Vec::new();
+    for line in local_offer.split(sep) {
+        if let Some(rest) = line.strip_prefix("m=") {
+            // Keep the offer's m-line (codecs/profile) but point it at the relay port.
+            match &relay_port {
+                Some(port) => {
+                    let mut parts: Vec<&str> = rest.split_whitespace().collect();
+                    if parts.len() >= 2 {
+                        parts[1] = port;
+                    }
+                    out.push(format!("m={}", parts.join(" ")));
+                }
+                None => out.push(line.to_string()),
+            }
+            continue;
+        }
+        if line.starts_with("c=") {
+            match &relay_ip {
+                Some(ip) => out.push(format!("c=IN IP4 {ip}")),
+                None => out.push(line.to_string()),
+            }
+            continue;
+        }
+        if line.starts_with("a=ice-ufrag:") {
+            out.push(format!("a=ice-ufrag:{r_ufrag}"));
+            continue;
+        }
+        if line.starts_with("a=ice-pwd:") {
+            out.push(format!("a=ice-pwd:{r_pwd}"));
+            continue;
+        }
+        if line.starts_with("a=fingerprint:") && !r_fingerprint.is_empty() {
+            out.push(format!("a=fingerprint:{r_fingerprint}"));
+            continue;
+        }
+        if line.starts_with("a=setup:") {
+            out.push(format!("a=setup:{r_setup}"));
+            continue;
+        }
+        // Drop our local transport-specific lines; Teams' replace them below.
+        if line.starts_with("a=candidate:")
+            || line == "a=end-of-candidates"
+            || line.starts_with("a=ssrc")
+        {
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    // Append Teams' relay candidates, then mark the set complete.
+    out.extend(candidates);
+    out.push("a=end-of-candidates".to_string());
+    out.join(sep)
 }
 
 #[cfg(test)]
@@ -210,9 +347,58 @@ mod tests {
     }
 
     #[test]
-    fn answer_transform_round_trips_the_profile() {
-        let teams_answer = "m=audio 9 RTP/SAVP 111\r\na=setup:active\r\n";
-        let webrtc = from_teams_answer(teams_answer);
-        assert!(webrtc.contains("m=audio 9 UDP/TLS/RTP/SAVPF 111"));
+    fn answer_uses_offer_template_with_teams_transport() {
+        // webrtcbin's own offer (actpass, sendrecv, mid 0, opus/111).
+        let offer = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
+             a=group:BUNDLE 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\n\
+             a=setup:actpass\r\na=ice-ufrag:LOCALUFRAG\r\na=ice-pwd:LOCALPWD\r\n\
+             a=fingerprint:sha-256 AA:BB\r\na=mid:0\r\na=sendrecv\r\na=rtcp-mux\r\n\
+             a=rtpmap:111 opus/48000/2\r\na=ssrc:1 cname:x\r\n\
+             a=candidate:1 1 UDP 1 192.168.1.5 40000 typ host\r\na=end-of-candidates\r\n";
+        let teams = "m=audio 3480 RTP/SAVP 111 13\r\nc=IN IP4 52.115.206.68\r\n\
+             a=setup:passive\r\na=ice-ufrag:fx01\r\na=ice-pwd:REMOTEPWD\r\n\
+             a=fingerprint:sha-256 09:47\r\n\
+             a=candidate:1 1 UDP 54001663 52.115.206.68 3480 typ relay raddr 10.0.0.1 rport 3480 MTURNID 42\r\n\
+             a=candidate:3 1 tcp-pass 18 52.115.206.68 3478 typ relay\r\n";
+        let out = from_teams_answer(offer, teams);
+        // DTLS role grafted from Teams (passive = Teams is server, we're client);
+        // media direction kept from the offer so it intersects.
+        assert!(out.contains("a=setup:passive"));
+        assert!(out.contains("a=sendrecv"));
+        assert!(out.contains("a=mid:0"));
+        // Transport grafted from Teams' answer.
+        assert!(out.contains("a=ice-ufrag:fx01"));
+        assert!(out.contains("a=ice-pwd:REMOTEPWD"));
+        assert!(out.contains("a=fingerprint:sha-256 09:47"));
+        assert!(out.contains("c=IN IP4 52.115.206.68"));
+        assert!(out.contains("m=audio 3480 UDP/TLS/RTP/SAVPF 111"));
+        // Relay candidate sanitized; TCP dropped; local candidate/ssrc gone.
+        assert!(out.contains(
+            "a=candidate:1 1 UDP 54001663 52.115.206.68 3480 typ relay raddr 10.0.0.1 rport 3480"
+        ));
+        assert!(!out.contains("MTURNID"));
+        assert!(!out.contains("tcp-pass"));
+        assert!(!out.contains("192.168.1.5"));
+        assert!(!out.contains("a=ssrc"));
+        assert!(!out.contains("LOCALUFRAG"));
     }
+
+    #[test]
+    fn offer_gets_real_port_and_ip_on_every_mline() {
+        // A bundled offer: audio on the BUNDLE tag (port 9), a rejected video
+        // m-line (port 0 + bundle-only). Teams wants the real RTP port on both.
+        let webrtc = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
+             m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\n\
+             a=rtpmap:111 opus/48000/2\r\na=mid:0\r\n\
+             a=candidate:1 1 UDP 2122129151 192.168.1.5 51234 typ host\r\n\
+             m=video 0 UDP/TLS/RTP/SAVPF 102\r\nc=IN IP4 0.0.0.0\r\n\
+             a=bundle-only\r\na=mid:1\r\n";
+        let teams = to_teams_offer(webrtc);
+        assert!(teams.contains("m=audio 51234 RTP/SAVP"), "audio port: {teams}");
+        assert!(teams.contains("m=video 51234 RTP/SAVP"), "video port: {teams}");
+        assert!(!teams.contains("bundle-only"));
+        assert!(!teams.contains("0.0.0.0"));
+        assert!(teams.contains("c=IN IP4 192.168.1.5"));
+    }
+
 }

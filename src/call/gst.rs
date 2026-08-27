@@ -86,7 +86,11 @@ impl GstCall {
                 "application/x-rtp,media=video,encoding-name=H264,clock-rate=90000,payload=102",
             )
             .context("video rtp caps")?;
-            for _ in 0..4 {
+            let n_video: usize = std::env::var("PROBE_VIDEO_CHANNELS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(4);
+            for _ in 0..n_video {
                 let _tr: gst_webrtc::WebRTCRTPTransceiver = webrtcbin.emit_by_name(
                     "add-transceiver",
                     &[
@@ -195,10 +199,40 @@ impl GstCall {
             gst_webrtc::WebRTCSDPType::Answer,
             msg,
         );
+        // Wait on the promise so a rejected answer surfaces instead of silently
+        // leaving ICE in `New`.
         let promise = gst::Promise::new();
         self.webrtcbin
             .emit_by_name::<()>("set-remote-description", &[&answer, &promise]);
-        Ok(())
+        let result = promise.wait();
+        match result {
+            gst::PromiseResult::Replied => {
+                let signaling =
+                    self.webrtcbin
+                        .property::<gst_webrtc::WebRTCSignalingState>("signaling-state");
+                log::info!("set-remote-description applied; signaling-state={signaling:?}");
+                if signaling != gst_webrtc::WebRTCSignalingState::Stable {
+                    anyhow::bail!(
+                        "answer applied but signaling-state is {signaling:?}, not Stable"
+                    );
+                }
+                // webrtcbin negotiated in trickle mode, so it does not always
+                // start ICE from candidates embedded in the remote SDP. Feed each
+                // answer candidate explicitly (all on m-line 0 — the bundled
+                // audio transport) and mark the end so the agent begins checks.
+                let mut n = 0;
+                for cand in answer_sdp.lines().filter_map(|l| l.strip_prefix("a=")) {
+                    if cand.starts_with("candidate:") {
+                        self.webrtcbin
+                            .emit_by_name::<()>("add-ice-candidate", &[&0u32, &cand]);
+                        n += 1;
+                    }
+                }
+                log::info!("fed {n} remote ICE candidates to webrtcbin");
+                Ok(())
+            }
+            other => anyhow::bail!("set-remote-description promise: {other:?}"),
+        }
     }
 
     /// Current ICE connection state, for progress reporting.

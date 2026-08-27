@@ -155,8 +155,39 @@ pub struct MediaContent {
 pub struct CallInvitation {
     #[serde(rename = "callModalities")]
     pub call_modalities: Vec<String>,
+    /// Trouter callbacks for the *call* (distinct from the conversation's) — most
+    /// importantly `mediaAnswer`, where the media controller POSTs the answer
+    /// SDP. Omitting these is why the controller "did not receive a valid
+    /// response" (`subCode 5426`).
+    pub links: CallLinks2,
+    #[serde(rename = "clientContentForMediaController")]
+    pub client_content_for_media_controller: serde_json::Value,
     #[serde(rename = "mediaContent")]
     pub media_content: MediaContent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallLinks2 {
+    pub progress: String,
+    #[serde(rename = "mediaAnswer")]
+    pub media_answer: String,
+    pub acceptance: String,
+    pub redirection: String,
+    pub end: String,
+}
+
+impl CallLinks2 {
+    fn from_base(base: &str) -> Self {
+        let b = base.trim_end_matches('/');
+        let link = |name: &str| format!("{b}/call/{name}/");
+        Self {
+            progress: link("progress"),
+            media_answer: link("mediaAnswer"),
+            acceptance: link("acceptance"),
+            redirection: link("redirection"),
+            end: link("end"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -261,6 +292,13 @@ impl JoinRequest {
             },
             call_invitation: CallInvitation {
                 call_modalities: params.modalities,
+                links: CallLinks2::from_base(&params.trouter_base),
+                client_content_for_media_controller: serde_json::json!({
+                    "controlVideoStreaming":
+                        format!("{}/call/controlVideoStreaming/", params.trouter_base.trim_end_matches('/')),
+                    "csrcInfo":
+                        format!("{}/call/csrcInfo/", params.trouter_base.trim_end_matches('/')),
+                }),
                 media_content: MediaContent {
                     blob: params.sdp_offer,
                     content_type: "application/sdp-ngc-1.0".into(),

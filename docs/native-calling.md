@@ -53,16 +53,42 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
 - [x] Call modality activates **only when the meeting is live with a real
   participant** (a hostless scheduled meeting is inactive until then):
   `activeModalities` gains `call`, `isMeetingActivated: true`.
-- [ ] **THE REMAINING BLOCKER — media controller rejects our SDP.** With
-  everything above working, the leg ends with `conversationEnd subCode=5426
-  "Did not receive valid response for JoinCall request from call modality
-  controller."` Our GStreamer offer is standard WebRTC; Teams' NGC media
-  controller wants its dialect. The captured Teams offer carries attributes ours
-  lacks: `a=x-signaling-fb:* x-message app recv:dsh`, `a=x-ssrc-range:<n>-<n>`,
-  session `b=CT`, and its own ssrc/candidate conventions. Next: shape the
-  GStreamer offer to match Teams' NGC SDP (`tests/fixtures/offer.sdp` is the
-  reference) until the media controller answers.
-- [ ] Then: set the answer, ICE→Connected, real mic, video, screen share, UI.
+- [x] **Media controller accepts the offer and answers.** The wall here was the
+  SDP *ports*: GStreamer emits port 9 on the BUNDLE-tag m-line and port 0 +
+  `a=bundle-only` on the rest, but Teams' `RTP/SAVP` dialect wants the real RTP
+  port on every bundled m-line (a port-0 m-line reads as *disabled* and
+  contradicts the recvonly channels the join declares). Rewriting every m-line to
+  the real host-candidate port + IP (`call::sdp::to_teams_offer`) turned the
+  error from `301006 MediaCreationFailure` into a `call/acceptance` frame + a real
+  **answer SDP** (Microsoft relay, `setup:passive`, Opus). Also required: the
+  calling correlation headers (`x-microsoft-skype-chain-id` etc.) on epconv/join,
+  a Trouter `3:::{status:200}` response to relayed POSTs (not a bare `6:::` ack),
+  and dropping ULA/Tailscale IPv6 candidates.
+- [x] **Answer applies to webrtcbin; ICE reaches Checking.** `from_teams_answer`
+  sanitizes Teams' ICE candidates (strip the non-standard trailing `MTURNID <n>`
+  off UDP relays, drop `tcp-pass` relays) or GStreamer's parser rejects them all.
+  webrtcbin also needs each remote candidate fed via `add-ice-candidate`
+  explicitly (it does not start ICE from candidates embedded in the remote SDP).
+  With that, `set-remote-description` → `signaling-state=Stable` and ICE goes
+  `New → Checking`.
+- [x] **Answer applied; ICE + DTLS-SRTP connected.** The wall was `webrtcbin`
+  rejecting Teams' answer in `set-remote-description` with "Cannot intersect
+  dtls setup / direction attributes" — `webrtcbin` validates the answer strictly
+  against *its own* offer, and Teams' NGC answer doesn't line up. Fix: build the
+  answer from `webrtcbin`'s offer as a template and graft in only Teams'
+  transport (remote ICE creds, DTLS fingerprint, relay address/candidates) plus
+  Teams' `setup:passive` (our offer is `actpass`, and `actpass`+`actpass` is
+  rejected as illegal). A pcap confirmed the diagnosis: with the raw answer,
+  `set-remote-description` silently failed so libnice never got the remote
+  credentials — it sat in `checking` sending zero packets while Teams' relay sent
+  us correctly-credentialed binding requests we never answered. Note: the two
+  webrtcbin error strings are swapped in the source (a setup failure prints
+  "direction" and vice-versa). With the template answer the probe reaches
+  **`ICE state: Completed`** and **peer-connection `connected`** (DTLS-SRTP up)
+  against the live meeting.
+- [ ] Then: real mic (`pipewiresrc`), receive/play remote audio, video (backfill
+  the rejected mids in `from_teams_answer`), screen share, in-call UI/roster,
+  and wire this into the app (replace the `open_meeting_window()` stub).
 
 Note: each probe run creates a call leg (a transient endpoint); it doesn't send
 a leave, so a ghost participant may linger until it times out.
