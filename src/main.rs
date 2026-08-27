@@ -69,6 +69,9 @@ fn main() -> Result<()> {
 
         cx.spawn(async move |cx| {
             cx.open_window(window_options, |window, cx| {
+                // No OS titlebar, but the X11/Wayland title still labels the
+                // window in taskbars, docks, and alt-tab.
+                window.set_window_title("Microsoft Teams");
                 let view = cx.new(|cx| {
                     AppRoot::new(
                         client.clone(),
