@@ -86,9 +86,20 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   "direction" and vice-versa). With the template answer the probe reaches
   **`ICE state: Completed`** and **peer-connection `connected`** (DTLS-SRTP up)
   against the live meeting.
-- [ ] Then: real mic (`pipewiresrc`), receive/play remote audio, video (backfill
-  the rejected mids in `from_teams_answer`), screen share, in-call UI/roster,
-  and wire this into the app (replace the `open_meeting_window()` stub).
+- [x] **Joined as a real participant; send audio confirmed audible.** Media
+  connecting wasn't enough — we also had to become a roster participant. Three
+  post-join steps (each mapped from a fresh live-join HAR) got us there: a full
+  endpoint registration in epconv (minimal one → `5704` "failure to resolve
+  ownership"); a `callAcceptanceAcknowledgement` POST to the acceptance's
+  `acknowledgement` link (missing → `10056` "timed out waiting for
+  acknowledgement"); and `updateEndpointState` + `updateEndpointMetadata` right
+  after join (missing → roster admits us `active` then drops us to `inactive`).
+  With these, the probe shows up as "Augie Luebbers" in the meeting Participants
+  and a 440 Hz test tone it sends is **heard live in the meeting**.
+- [ ] Then: receive/play remote audio (`updateMediaDescriptions` may be needed to
+  open the recv channel), real mic (`pipewiresrc`), video (backfill the rejected
+  mids in `from_teams_answer`), screen share, in-call UI/roster, and wire this
+  into the app (replace the `open_meeting_window()` stub).
 
 Note: each probe run creates a call leg (a transient endpoint); it doesn't send
 a leave, so a ghost participant may linger until it times out.
