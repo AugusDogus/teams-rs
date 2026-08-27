@@ -23,7 +23,8 @@ use tokio_tungstenite::tungstenite::Message;
 use teams_client::api::TeamsClient;
 use teams_client::auth::{Session, TokenManager};
 use teams_client::call::join::{
-    GroupChat, JoinRequest, MediaDescription, ParticipantFrom,
+    GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
+    ParticipantFrom,
 };
 use teams_client::call::{sdp, webrtc, JoinParams};
 use teams_client::consts;
@@ -31,6 +32,8 @@ use teams_client::consts;
 #[tokio::main]
 async fn main() -> Result<()> {
     env_logger::init();
+    // Two rustls providers are in the graph; pick ring (see main.rs).
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let target = Target::parse(
         &std::env::args()
             .nth(1)
@@ -82,13 +85,13 @@ async fn main() -> Result<()> {
     // 5. epconv → the conversationController URL (+ resolved thread for meetings).
     println!("[4] epconv…");
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
-    let (controller, resolved_thread) =
+    let (controller, meeting) =
         epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target)
             .await
             .context("epconv")?;
     println!("    conversationController = {controller}");
-    if let Some(t) = &resolved_thread {
-        println!("    resolved thread = {t}");
+    if let Some(m) = &meeting {
+        println!("    resolved thread = {}", m.group_chat.thread_id);
     }
 
     // 6. Offer (spike) → shape → join POST.
@@ -98,12 +101,11 @@ async fn main() -> Result<()> {
     println!("    offer: {} bytes, {} m-lines", shaped.len(), shaped.matches("\nm=").count() + 1);
 
     let media = audio_media_descriptions(&shaped);
-    // Meetings resolve their thread via epconv; a bare thread id comes from the arg.
-    let thread = resolved_thread.or_else(|| target.thread_id());
-    let group_chat = thread.map(|thread_id| GroupChat {
-        thread_id,
-        message_id: "0".into(),
-    });
+    // Meetings carry the full context epconv resolved; a bare thread id arg is a
+    // plain group chat.
+    let group_chat = target
+        .thread_id()
+        .map(|thread_id| GroupChat { thread_id, message_id: "0".into() });
     let join = JoinRequest::new(JoinParams {
         sdp_offer: shaped,
         media,
@@ -111,6 +113,7 @@ async fn main() -> Result<()> {
         from,
         trouter_base,
         group_chat,
+        meeting,
     });
 
     println!("[6] POST join → controller…");
@@ -188,7 +191,7 @@ fn audio_media_descriptions(sdp: &str) -> Vec<MediaDescription> {
         if line.starts_with("m=") {
             out.push(MediaDescription {
                 mid: mid.to_string(),
-                direction: "sendrecv".into(),
+                direction: "recvonly".into(),
             });
             mid += 1;
         }
@@ -339,7 +342,7 @@ async fn epconv(
     from: &ParticipantFrom,
     trouter_base: &str,
     target: &Target,
-) -> Result<(String, Option<String>)> {
+) -> Result<(String, Option<MeetingContext>)> {
     let base = trouter_base.trim_end_matches('/');
     let mut body = json!({
         "conversationRequest": {
@@ -393,11 +396,31 @@ async fn epconv(
         .and_then(|c| c.as_str())
         .map(|s| s.to_string())
         .context("epconv response had no conversationController")?;
-    let thread = parsed
-        .pointer("/activeModalities/groupChat/threadId")
-        .and_then(|t| t.as_str())
-        .map(|s| s.to_string());
-    Ok((controller, thread))
+    // Meetings resolve full context here; a 1:1 call has none.
+    let s = |ptr: &str| parsed.pointer(ptr).and_then(|v| v.as_str()).map(String::from);
+    let meeting = match (
+        s("/activeModalities/groupChat/threadId"),
+        s("/meetingInfo/organizerId"),
+        s("/meetingData/meetingCode"),
+    ) {
+        (Some(thread_id), Some(organizer_id), Some(meeting_code)) => Some(MeetingContext {
+            group_chat: GroupChat {
+                thread_id,
+                message_id: s("/activeModalities/groupChat/messageId")
+                    .unwrap_or_else(|| "0".into()),
+            },
+            info: MeetingInfo {
+                organizer_id,
+                tenant_id: s("/meetingInfo/tenantId").unwrap_or_default(),
+            },
+            data: MeetingData {
+                meeting_code,
+                passcode: s("/meetingData/passcode").unwrap_or_default(),
+            },
+        }),
+        _ => None,
+    };
+    Ok((controller, meeting))
 }
 
 /// Minimal percent-encoding for the Trouter `tc` query parameter.

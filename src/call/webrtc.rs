@@ -5,9 +5,9 @@
 //! answer). That goal is media-library-agnostic; the production media plane
 //! (codecs, capture, sustained transport) is a deliberate later decision
 //! (GStreamer/libwebrtc/webrtc-rs) per docs/native-calling.md. Because this is a
-//! throwaway probe, the candidate wait polls the local description instead of
-//! using the gathering-complete event — do not carry that pattern into the real
-//! call path.
+//! throwaway probe, but it uses the real patterns (gathering-complete event via
+//! a handler, no polling) so it can graduate into the call path if webrtc-rs is
+//! the media library we keep.
 
 use std::sync::Arc;
 
@@ -20,14 +20,31 @@ use rtc::peer_connection::configuration::media_engine::MediaEngine;
 use rtc::peer_connection::configuration::RTCConfigurationBuilder;
 use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
 use rtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
-use webrtc::peer_connection::{PeerConnection, PeerConnectionBuilder};
-use webrtc::runtime::default_runtime;
+use webrtc::peer_connection::{
+    PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCIceGatheringState,
+};
+use webrtc::runtime::{channel, default_runtime, Sender};
 
 /// A generated offer plus the peer connection it belongs to (kept alive so the
 /// gathered UDP sockets stay open for the call).
 pub struct Offer {
     pub sdp: String,
     pub pc: Arc<dyn PeerConnection>,
+}
+
+/// Signals ICE-gathering completion. The trait uses `#[async_trait]`, so the
+/// impl must too (a plain `async fn` won't match the boxed-future signature).
+struct GatherHandler {
+    done: Sender<()>,
+}
+
+#[async_trait::async_trait]
+impl PeerConnectionEventHandler for GatherHandler {
+    async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        if state == RTCIceGatheringState::Complete {
+            let _ = self.done.try_send(());
+        }
+    }
 }
 
 /// Best-effort primary LAN IP for the UDP bind address. Falls back to
@@ -60,11 +77,15 @@ pub async fn build_offer(with_video: bool) -> Result<Offer> {
     // answer; our offer just needs locally gathered host candidates.
     let config = RTCConfigurationBuilder::new().build();
 
+    let (gather_tx, mut gather_rx) = channel::<()>(1);
     let pc: Arc<dyn PeerConnection> = Arc::new(
         PeerConnectionBuilder::new()
             .with_configuration(config)
             .with_media_engine(media_engine)
             .with_interceptor_registry(registry)
+            .with_handler(
+                Arc::new(GatherHandler { done: gather_tx }) as Arc<dyn PeerConnectionEventHandler>
+            )
             .with_runtime(runtime)
             .with_udp_addrs(vec![format!("{}:0", local_ip())])
             .build()
@@ -72,10 +93,12 @@ pub async fn build_offer(with_video: bool) -> Result<Offer> {
             .context("building peer connection")?,
     );
 
+    // Recvonly needs no local track — enough to prove signaling. Real two-way
+    // audio (sendrecv + a mic track) comes with the media pipeline decision.
     pc.add_transceiver_from_kind(
         RtpCodecKind::Audio,
         Some(RTCRtpTransceiverInit {
-            direction: RTCRtpTransceiverDirection::Sendrecv,
+            direction: RTCRtpTransceiverDirection::Recvonly,
             ..Default::default()
         }),
     )
@@ -99,20 +122,15 @@ pub async fn build_offer(with_video: bool) -> Result<Offer> {
         .await
         .context("set_local_description")?;
 
-    // Non-trickle: we want candidates inline (like the captured Teams offer).
-    // With no STUN/TURN servers, only host candidates gather and they appear
-    // almost immediately; poll the local description until they land.
-    let mut sdp = String::new();
-    for _ in 0..40 {
-        if let Some(desc) = pc.local_description().await {
-            if desc.sdp.contains("a=candidate") {
-                sdp = desc.sdp;
-                break;
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    if sdp.is_empty() {
+    // Non-trickle: wait for gathering to complete so candidates are inline
+    // (like the captured Teams offer), with a timeout backstop.
+    let _ = tokio::time::timeout(Duration::from_secs(5), gather_rx.recv()).await;
+    let sdp = pc
+        .local_description()
+        .await
+        .context("local description empty after gathering")?
+        .sdp;
+    if !sdp.contains("a=candidate") {
         anyhow::bail!("no ICE candidates gathered for the offer");
     }
     Ok(Offer { sdp, pc })

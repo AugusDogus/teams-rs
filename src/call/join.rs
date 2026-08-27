@@ -163,6 +163,29 @@ pub struct GroupChat {
     pub message_id: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeetingInfo {
+    #[serde(rename = "organizerId")]
+    pub organizer_id: String,
+    #[serde(rename = "tenantId")]
+    pub tenant_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeetingData {
+    #[serde(rename = "meetingCode")]
+    pub meeting_code: String,
+    pub passcode: String,
+}
+
+/// The meeting context epconv resolves; the join must echo it back.
+#[derive(Debug, Clone)]
+pub struct MeetingContext {
+    pub group_chat: GroupChat,
+    pub info: MeetingInfo,
+    pub data: MeetingData,
+}
+
 /// The full join-call POST body (the fields we set; opaque capability blocks
 /// are carried separately as replayed constants until we characterize them).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,6 +197,12 @@ pub struct JoinRequest {
     pub call_invitation: CallInvitation,
     #[serde(rename = "groupChat", skip_serializing_if = "Option::is_none")]
     pub group_chat: Option<GroupChat>,
+    #[serde(rename = "meetingInfo", skip_serializing_if = "Option::is_none")]
+    pub meeting_info: Option<MeetingInfo>,
+    #[serde(rename = "meetingData", skip_serializing_if = "Option::is_none")]
+    pub meeting_data: Option<MeetingData>,
+    #[serde(rename = "meetingPreferences", skip_serializing_if = "Option::is_none")]
+    pub meeting_preferences: Option<serde_json::Value>,
 }
 
 /// The caller-supplied inputs a join is assembled from.
@@ -189,6 +218,8 @@ pub struct JoinParams {
     pub trouter_base: String,
     /// The 1:1 / group thread this call belongs to, when it has one.
     pub group_chat: Option<GroupChat>,
+    /// Full meeting context (from epconv), required to join a meeting.
+    pub meeting: Option<MeetingContext>,
 }
 
 impl JoinRequest {
@@ -226,7 +257,13 @@ impl JoinRequest {
                     },
                 },
             },
-            group_chat: params.group_chat,
+            group_chat: params.meeting.as_ref().map(|m| m.group_chat.clone()).or(params.group_chat),
+            meeting_info: params.meeting.as_ref().map(|m| m.info.clone()),
+            meeting_data: params.meeting.as_ref().map(|m| m.data.clone()),
+            meeting_preferences: params
+                .meeting
+                .as_ref()
+                .map(|_| serde_json::json!({"shouldResurrect": "resurrect"})),
         }
     }
 }
@@ -283,6 +320,7 @@ mod tests {
                 thread_id: fixture["groupChat"]["threadId"].as_str().unwrap().into(),
                 message_id: fixture["groupChat"]["messageId"].as_str().unwrap().into(),
             }),
+            meeting: None,
         });
 
         // Round-trips and preserves the load-bearing fields.
