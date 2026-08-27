@@ -1,7 +1,7 @@
 //! Serde models for the Teams middle-tier APIs. Payloads are large and volatile,
 //! so every struct only names the fields we consume and ignores the rest.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 // ---- Sidebar: /api/csa .../updates (camelCase) ----
 
@@ -245,7 +245,7 @@ pub struct Person {
 }
 
 /// Where a forwarded message came from.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForwardContext {
     pub sender_id: String,
     pub time: Option<String>,

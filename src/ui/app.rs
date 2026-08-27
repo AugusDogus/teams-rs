@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use futures::channel::oneshot;
+use serde::{Deserialize, Serialize};
 use gpui::prelude::FluentBuilder as _;
 use std::rc::Rc;
 
@@ -25,6 +26,7 @@ use crate::api::models::{
 };
 use crate::api::TeamsClient;
 use crate::realtime::{run_trouter, TrouterEvent};
+use crate::store;
 use crate::theme::{set_preference, Theme, ThemePreference};
 use crate::util::{html_to_text, short_time};
 
@@ -37,7 +39,7 @@ enum AppView {
     Calendar,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct ChatVm {
     id: String,
     title: String,
@@ -49,14 +51,14 @@ struct ChatVm {
     member_ids: Vec<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct FolderVm {
     id: String,
     name: String,
     chats: Vec<ChatVm>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct TeamVm {
     id: String,
     name: String,
@@ -84,6 +86,7 @@ const HOUR_H: f32 = 48.0;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 
+#[derive(Serialize, Deserialize)]
 struct MessageVm {
     id: String,
     sender: String,
@@ -112,6 +115,26 @@ enum SideRow {
     Channel(ChatVm),
     /// A "Show more" affordance for the Recent list.
     ShowMore { remaining: usize },
+}
+
+/// On-disk snapshot of the sidebar and last session state, persisted to the
+/// local cache so startup is instant instead of blank.
+#[derive(Serialize, Deserialize, Default)]
+struct SidebarSnapshot {
+    #[serde(default)]
+    folders: Vec<FolderVm>,
+    #[serde(default)]
+    recent: Vec<ChatVm>,
+    #[serde(default)]
+    teams: Vec<TeamVm>,
+    #[serde(default)]
+    names: HashMap<String, String>,
+    #[serde(default)]
+    expanded: HashMap<String, bool>,
+    #[serde(default)]
+    selected: Option<String>,
+    #[serde(default)]
+    selected_title: String,
 }
 
 pub struct AppRoot {
@@ -271,8 +294,14 @@ impl AppRoot {
             status: Some("Loading…".into()),
             poll_tick: 0,
         };
+        this.hydrate_from_cache();
         this.start_realtime(cx);
         this.load_updates(false, cx);
+        // If we restored an open conversation, refresh it and jump to the end.
+        if this.selected.is_some() {
+            this.load_messages(true, cx);
+            this.scroll_transcript_to_bottom(cx);
+        }
         this.load_calendar(cx);
         this.scroll_cal_to_morning(cx);
         this
@@ -325,6 +354,58 @@ impl AppRoot {
         .detach();
     }
 
+    /// Populate the sidebar and last-open conversation from the local cache so
+    /// the first frame shows real content instead of an empty list. Live fetches
+    /// run afterward and overwrite this with fresh data.
+    fn hydrate_from_cache(&mut self) {
+        let Some(snap) = store::load::<SidebarSnapshot>("sidebar.json") else {
+            return;
+        };
+        self.folders = snap.folders;
+        self.recent = snap.recent;
+        self.teams = snap.teams;
+        if !snap.names.is_empty() {
+            self.names = snap.names;
+        }
+        if !snap.expanded.is_empty() {
+            self.expanded = snap.expanded;
+        }
+        self.selected = snap.selected;
+        self.selected_title = snap.selected_title;
+        if let Some(id) = &self.selected {
+            if let Some(msgs) =
+                store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(id)))
+            {
+                self.messages = msgs;
+                self.last_message_id = self.messages.last().map(|m| m.time.clone());
+            }
+        }
+    }
+
+    /// Persist the current sidebar + session state to the local cache.
+    fn persist_sidebar(&self) {
+        let snap = SidebarSnapshot {
+            folders: self.folders.clone(),
+            recent: self.recent.clone(),
+            teams: self.teams.clone(),
+            names: self.names.clone(),
+            expanded: self.expanded.clone(),
+            selected: self.selected.clone(),
+            selected_title: self.selected_title.clone(),
+        };
+        store::save("sidebar.json", &snap);
+    }
+
+    /// Persist the currently open conversation's messages to the local cache.
+    fn persist_messages(&self) {
+        if let Some(id) = &self.selected {
+            store::save(
+                &format!("msg-{}.json", store::conv_key(id)),
+                &self.messages,
+            );
+        }
+    }
+
     fn load_updates(&mut self, silent: bool, cx: &mut Context<Self>) {
         if !silent {
             self.status = Some("Loading chats…".into());
@@ -358,6 +439,7 @@ impl AppRoot {
                         }
                         this.resolve_profiles(cx);
                         this.fetch_avatars(cx);
+                        this.persist_sidebar();
                     }
                     Err(e) => this.status = Some(format!("Failed to load chats: {e}")),
                 }
@@ -621,7 +703,16 @@ impl AppRoot {
         self.selected_title = title;
         self.messages.clear();
         self.last_message_id = None;
+        // Show cached messages immediately, then refresh live.
+        if let Some(sel) = &self.selected {
+            if let Some(msgs) =
+                store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(sel)))
+            {
+                self.messages = msgs;
+            }
+        }
         self.load_messages(false, cx);
+        self.persist_sidebar();
         cx.notify();
     }
 
@@ -647,6 +738,7 @@ impl AppRoot {
                 match result {
                     Ok(msgs) => {
                         this.messages = build_message_list(&my_id, msgs);
+                        this.persist_messages();
                         // Fetch avatars for message senders we don't have yet.
                         let sender_ids: Vec<String> = this
                             .messages
@@ -846,6 +938,7 @@ impl AppRoot {
     fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
         let cur = self.is_expanded(key);
         self.expanded.insert(key.to_string(), !cur);
+        self.persist_sidebar();
         cx.notify();
     }
 
