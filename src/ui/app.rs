@@ -969,8 +969,10 @@ impl AppRoot {
         self.expanded.get(key).copied().unwrap_or(default)
     }
 
-    fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
-        let cur = self.is_expanded(key);
+    /// `default` must match what the row's renderer assumes for an unset key,
+    /// otherwise the first click just writes the current state (a visual no-op).
+    fn toggle(&mut self, key: &str, default: bool, cx: &mut Context<Self>) {
+        let cur = self.expanded_or(key, default);
         self.expanded.insert(key.to_string(), !cur);
         self.persist_sidebar();
         cx.notify();
@@ -1478,7 +1480,7 @@ impl AppRoot {
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text_tertiary)
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, true, cx)))
                     .child(
                         Icon::new(if expanded {
                             IconName::ChevronDown
@@ -1528,7 +1530,7 @@ impl AppRoot {
                     .items_center()
                     .cursor_pointer()
                     .hover(|d| d.bg(t.sidebar_item_background))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, false, cx)))
                     .child(
                         Icon::new(if expanded {
                             IconName::ChevronDown
@@ -2243,6 +2245,7 @@ impl AppRoot {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .items_start()
                     .gap(px(3.))
                     .child(
                         h_flex()
@@ -2265,10 +2268,25 @@ impl AppRoot {
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
                     })
-                    .child(div().text_size(px(14.)).text_color(t.text_secondary).child(body))
+                    .child(
+                        div()
+                            .max_w(px(560.))
+                            .rounded(px(12.))
+                            .bg(t.raised)
+                            .px(px(12.))
+                            .py(px(8.))
+                            .text_size(px(14.))
+                            .text_color(t.text)
+                            .child(body),
+                    )
                     .children(self.render_msg_images(msg))
                     .when(!msg.reactions.is_empty(), |d| {
-                        d.child(render_reactions(&msg.reactions, &self.reaction_images, t))
+                        d.child(
+                            div()
+                                .mt(px(-11.))
+                                .ml(px(8.))
+                                .child(render_reactions(&msg.reactions, &self.reaction_images, t)),
+                        )
                     }),
             )
             .into_any_element()
