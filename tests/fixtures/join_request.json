@@ -37,8 +37,8 @@
   "to": []
  },
  "capabilities": null,
- "endpointCapabilities": "<<CAPS>>",
- "clientEndpointCapabilities": "<<CAPS>>",
+ "endpointCapabilities": 73463,
+ "clientEndpointCapabilities": 63928042,
  "endpointMetadata": {
   "holographicCapabilities": 3
  },
