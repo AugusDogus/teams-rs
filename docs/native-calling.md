@@ -12,18 +12,38 @@ the `RTP/SAVP` profile label, this is textbook WebRTC — so `webrtc-rs` supplie
 the entire media plane (ICE, DTLS-SRTP, RTP) and we don't hand-write one. The
 work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
 
+## The signaling chain (fully mapped from the HAR)
+
+1. **Skype token + calling endpoints** — `POST /api/authsvc/v1.0/authz` with an
+   `api.spaces.skype.com` bearer (our `RES_MT`), empty body → `tokens.skypeToken`
+   (the `x-skypetoken` header the call plane uses) and `regionGtms`
+   (`calling_callControllerServiceUrl`). Built: `TeamsClient::authorize_calling`.
+2. **Calling Trouter** — a Trouter connection with UA `SkypeSpaces` (chat uses
+   `TeamsCDL`; calls want a second one), giving a surl `…/v4/f/<tok>/`.
+3. **Registrar** — `POST /registrar/prod/V2/registrations` (ic3 bearer,
+   `RES_CHATSVC`) with a self-generated `registrationId` and the Trouter surl as
+   the `TROUTER` transport path. Registers our endpoint for calls.
+4. **Callback links** — we mint a `callAgent` GUID and build the join's `links`
+   as `<surl>callAgent/<guid>/<per-link-id>/conversation/<name>/`. The server
+   POSTs call events (answer SDP, roster) back to these; they route through
+   Trouter to us. No separate registration call.
+5. **Join** — `POST <callController>/conv/<id>` (through flightproxy) with
+   `x-skypetoken`, body = the [`JoinRequest`] envelope carrying the shaped SDP
+   offer. The **answer SDP** arrives as a Trouter `conversationUpdate` frame.
+
 ## Progress
 
-- [x] Join-call JSON envelope, typed and verified against a real capture
-  (`src/call/join.rs`, `tests/fixtures/join_request.json`).
-- [x] SDP transform webrtc⇄Teams (`RTP/SAVP` profile, `b=CT` cap), verified
-  against the captured offer (`src/call/sdp.rs`, `tests/fixtures/offer.sdp`).
-- [x] `webrtc-rs` integrated and compiling.
-- [ ] Generate an audio offer with `webrtc-rs`, gather ICE, shape it. (headless)
-- [ ] Trouter call-agent registration → the callback base the envelope needs.
-- [ ] Wire the join POST (auth for the calling resource) + parse the answer.
-- [ ] Audio pipeline: `cpal` mic → Opus → track, and playback. **(live)**
-- [ ] Video, screen share, in-call roster UI.
+- [x] Join-call JSON envelope, typed + verified (`src/call/join.rs`).
+- [x] SDP transform webrtc⇄Teams, verified against the captured offer
+  (`src/call/sdp.rs`).
+- [x] Skype token + calling endpoints (`TeamsClient::authorize_calling`).
+- [x] `webrtc-rs` offer spike (`src/call/webrtc.rs`) — signaling validation only.
+- [ ] Calling Trouter connection (SkypeSpaces UA) + registrar POST.
+- [ ] `call-probe` binary: authz → trouter → register → offer → join → print
+  the answer/error. **(run live against a self-meeting)**
+- [ ] **Decide the media library** (GStreamer / libwebrtc / webrtc-rs) — after
+  the signaling handshake is proven.
+- [ ] Audio pipeline, video, screen share, in-call roster UI.
 
 ## First live checkpoint
 
