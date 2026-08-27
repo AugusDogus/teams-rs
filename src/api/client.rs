@@ -146,6 +146,84 @@ impl TeamsClient {
             .collect())
     }
 
+    /// Full-text search Teams messages (substrate search service).
+    pub async fn search_messages(&self, query: &str) -> Result<Vec<crate::api::models::MessageHit>> {
+        use crate::api::models::MessageHit;
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.tokens.token(consts::RES_SUBSTRATE).await?;
+        let body = json!({
+            "EntityRequests": [{
+                "entityType": "Message",
+                "contentSources": ["Teams"],
+                "query": {
+                    "queryString": format!("NOT (isClientSoftDeleted:TRUE) AND {query}"),
+                    "displayQueryString": query,
+                },
+                "size": 15,
+            }],
+            "Cvid": uuid::Uuid::new_v4().to_string(),
+            "Scenario": { "Name": "teams.messagesearch" },
+        });
+        let resp = self
+            .http
+            .post("https://substrate.office.com/searchservice/api/v2/query")
+            .bearer_auth(token)
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .context("message search request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading message search body")?;
+        if !status.is_success() {
+            bail!("message search returned {status}: {}", truncate(&text));
+        }
+        let root: serde_json::Value =
+            serde_json::from_str(&text).context("parsing message search response")?;
+
+        let mut hits = Vec::new();
+        let sets = root.get("EntitySets").and_then(|s| s.as_array());
+        for set in sets.into_iter().flatten() {
+            if set.get("EntityType").and_then(|e| e.as_str()) != Some("Message") {
+                continue;
+            }
+            for rs in set.get("ResultSets").and_then(|r| r.as_array()).into_iter().flatten() {
+                for res in rs.get("Results").and_then(|r| r.as_array()).into_iter().flatten() {
+                    let src = res.get("Source").unwrap_or(res);
+                    let conversation_id = src
+                        .get("ClientThreadId")
+                        .or_else(|| src.get("ClientConversationId"))
+                        .and_then(|c| c.as_str());
+                    let Some(conversation_id) = conversation_id else {
+                        continue;
+                    };
+                    let sender = src
+                        .get("From")
+                        .and_then(|f| f.get("DisplayName").or_else(|| f.get("Name")))
+                        .and_then(|d| d.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    hits.push(MessageHit {
+                        conversation_id: conversation_id.to_string(),
+                        sender,
+                        preview: src
+                            .get("Preview")
+                            .and_then(|p| p.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        time: src
+                            .get("DateTimeReceived")
+                            .and_then(|d| d.as_str())
+                            .map(|s| s.to_string()),
+                    });
+                }
+            }
+        }
+        Ok(hits)
+    }
+
     /// Fetch an inline message image (AMS object) by id, via the async gateway
     /// with the ic3 token. Returns the raw bytes (PNG/JPEG).
     pub async fn fetch_object_image(&self, object_id: &str) -> Result<Option<Vec<u8>>> {

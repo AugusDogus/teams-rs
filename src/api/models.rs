@@ -244,6 +244,15 @@ pub struct Person {
     pub email: Option<String>,
 }
 
+/// A message that matched a full-text search.
+#[derive(Debug, Clone)]
+pub struct MessageHit {
+    pub conversation_id: String,
+    pub sender: String,
+    pub preview: String,
+    pub time: Option<String>,
+}
+
 impl Message {
     /// The sender's AAD object id, parsed from the `from` contact URL
     /// (`.../contacts/8:orgid:<id>`).

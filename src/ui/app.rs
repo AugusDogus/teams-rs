@@ -20,7 +20,7 @@ use gpui_component::{
     VirtualListScrollHandle,
 };
 
-use crate::api::models::{CalendarEvent, Chat, Message, Person, UpdatesResponse};
+use crate::api::models::{CalendarEvent, Chat, Message, MessageHit, Person, UpdatesResponse};
 use crate::api::TeamsClient;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::theme::{set_preference, Theme, ThemePreference};
@@ -135,6 +135,7 @@ pub struct AppRoot {
     search_query: String,
     search_open: bool,
     people_results: Vec<Person>,
+    message_hits: Vec<MessageHit>,
     sidebar_collapsed: bool,
 
     sending: bool,
@@ -235,6 +236,7 @@ impl AppRoot {
             search_query: String::new(),
             search_open: false,
             people_results: Vec::new(),
+            message_hits: Vec::new(),
             sidebar_collapsed: false,
             sending: false,
             pending_clear: false,
@@ -652,6 +654,7 @@ impl AppRoot {
         self.search_open = false;
         self.search_query.clear();
         self.people_results.clear();
+        self.message_hits.clear();
         cx.notify();
     }
 
@@ -661,12 +664,24 @@ impl AppRoot {
             return;
         }
         let client = self.client.clone();
+        let q2 = q.clone();
         self.spawn_api(
             cx,
             async move { client.search_people(&q).await },
             |this, result, cx| {
                 if let Ok(people) = result {
                     this.people_results = people;
+                    cx.notify();
+                }
+            },
+        );
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.search_messages(&q2).await },
+            |this, result, cx| {
+                if let Ok(hits) = result {
+                    this.message_hits = hits;
                     cx.notify();
                 }
             },
@@ -953,14 +968,46 @@ impl AppRoot {
                 );
             }
         }
-        if !has_chats && self.people_results.is_empty() {
+        if !self.message_hits.is_empty() {
+            results = results.child(overlay_section_label("Messages", t));
+            for hit in &self.message_hits {
+                let preview = html_to_text(&hit.preview).replace('\n', " ");
+                let title = if hit.sender.is_empty() {
+                    preview.clone()
+                } else {
+                    format!("{}: {}", hit.sender, preview)
+                };
+                let conv = hit.conversation_id.clone();
+                let sender = if hit.sender.is_empty() {
+                    "Message".to_string()
+                } else {
+                    hit.sender.clone()
+                };
+                let subtitle: String = preview.chars().take(80).collect();
+                results = results.child(
+                    overlay_row(
+                        SharedString::from(format!("sr-m-{}", conv)),
+                        self.avatar_el(&sender, &conv, None, 26., cx),
+                        title.trim(),
+                        Some(subtitle.as_str()),
+                        t,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_search(cx);
+                        this.select_conversation(conv.clone(), "Chat".into(), cx);
+                    })),
+                );
+            }
+        }
+        let empty = !has_chats && self.people_results.is_empty() && self.message_hits.is_empty();
+        if empty {
             results = results.child(
                 div()
                     .p(px(16.))
                     .text_size(px(13.))
                     .text_color(t.text_tertiary)
                     .child(if q.is_empty() {
-                        "Type to search people and chats"
+                        "Type to search messages, people, and chats"
                     } else {
                         "No matches"
                     }),
@@ -971,6 +1018,7 @@ impl AppRoot {
             .id("search-overlay")
             .absolute()
             .inset_0()
+            .occlude()
             .bg(gpui::black().opacity(0.45))
             .flex()
             .justify_center()
