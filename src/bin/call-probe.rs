@@ -111,7 +111,7 @@ async fn main() -> Result<()> {
     let shaped = sdp::to_teams_offer(&raw_offer);
     println!("    offer: {} bytes, {} m-lines", shaped.len(), shaped.matches("\nm=").count() + 1);
 
-    let media = Vec::new(); // audio-only: no recv-video channels to describe
+    let media: Vec<MediaDescription> = (1..=4).map(|i| MediaDescription { mid: i.to_string(), direction: "recvonly".into() }).collect();
     // Meetings carry the full context epconv resolved; a bare thread id arg is a
     // plain group chat.
     let group_chat = target

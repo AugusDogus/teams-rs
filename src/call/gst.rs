@@ -77,6 +77,26 @@ impl GstCall {
                 .context("linking capsfilter to webrtcbin")?;
         }
 
+        // Teams' NGC media controller expects a multi-channel offer (one audio
+        // send + several video-receive channels), not a single stream. Add
+        // recvonly video transceivers so the m-line structure matches; we don't
+        // decode video yet, we just need the channels present to negotiate.
+        {
+            let video_caps = gst::Caps::from_str(
+                "application/x-rtp,media=video,encoding-name=H264,clock-rate=90000,payload=102",
+            )
+            .context("video rtp caps")?;
+            for _ in 0..4 {
+                let _tr: gst_webrtc::WebRTCRTPTransceiver = webrtcbin.emit_by_name(
+                    "add-transceiver",
+                    &[
+                        &gst_webrtc::WebRTCRTPTransceiverDirection::Recvonly,
+                        &video_caps,
+                    ],
+                );
+            }
+        }
+
         // Incoming audio: webrtcbin adds a src pad when the remote track arrives.
         {
             let pipeline_weak = pipeline.downgrade();
