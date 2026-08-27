@@ -62,6 +62,7 @@ async fn main() -> Result<()> {
     // 2. Calling Trouter: connect, get surl, keep it alive for the answer.
     println!("[2] connecting calling Trouter…");
     let (frames_tx, mut frames_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (answer_tx, mut answer_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let surl = connect_calling_trouter(&tokens, frames_tx).await?;
     println!("    surl = {surl}");
 
@@ -138,6 +139,17 @@ async fn main() -> Result<()> {
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     println!("    join status: {status}");
+    if let Ok(j) = serde_json::from_str::<serde_json::Value>(&body) {
+        let mods: Vec<&str> = j
+            .pointer("/activeModalities")
+            .and_then(|m| m.as_object())
+            .map(|m| m.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        println!(
+            "    activeModalities={mods:?} isMeetingActivated={:?}",
+            j.pointer("/state/isMeetingActivated").and_then(|v| v.as_bool())
+        );
+    }
 
     // The join response's `links.subscribe` activates event delivery: hitting it
     // tells the broker to push conversation updates (the answer SDP, roster) to
@@ -150,7 +162,8 @@ async fn main() -> Result<()> {
         println!("    subscribing for events (broker long-poll)…");
         let http2 = http.clone();
         let token = auth.skype_token.clone();
-        tokio::spawn(async move { broker_subscribe_loop(http2, token, sub).await });
+        let answer_tx2 = answer_tx.clone();
+        tokio::spawn(async move { broker_subscribe_loop(http2, token, sub, answer_tx2).await });
     } else if body.contains("lobbyParticipant") {
         println!(
             "    ** placed in the meeting LOBBY — admit this endpoint from another\n\
@@ -176,24 +189,20 @@ async fn main() -> Result<()> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
     let mut answered = false;
     while tokio::time::Instant::now() < deadline {
-        let Ok(Some(frame)) =
-            tokio::time::timeout(Duration::from_secs(2), frames_rx.recv()).await
-        else {
-            if answered {
-                println!("    ICE state: {:?}", call.ice_connection_state());
+        let answer = tokio::select! {
+            a = answer_rx.recv() => a,
+            f = frames_rx.recv() => f.and_then(|frame| { log_frame_url(&frame); extract_answer_sdp(&frame) }),
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {
+                if answered { println!("    ICE state: {:?}", call.ice_connection_state()); }
+                None
             }
-            continue;
         };
-        log_frame_url(&frame);
-        if !answered {
-            if let Some(answer) = extract_answer_sdp(&frame) {
-                println!("    answer SDP received ({} bytes) — setting on pipeline", answer.len());
-                let webrtc_answer = sdp::from_teams_answer(&answer);
-                if let Err(e) = call.set_answer(&webrtc_answer) {
-                    println!("    set_answer failed: {e:#}");
-                } else {
-                    answered = true;
-                }
+        if let (false, Some(answer)) = (answered, answer) {
+            println!("    answer SDP received ({} bytes) — setting on pipeline", answer.len());
+            let webrtc_answer = sdp::from_teams_answer(&answer);
+            match call.set_answer(&webrtc_answer) {
+                Ok(()) => answered = true,
+                Err(e) => println!("    set_answer failed: {e:#}"),
             }
         }
     }
@@ -207,8 +216,13 @@ async fn main() -> Result<()> {
 
 /// Keep the broker subscription alive so events push to our Trouter. Each GET
 /// returns a `nextSubscribeUrl` to poll again (202) or times out empty (204).
-async fn broker_subscribe_loop(http: reqwest::Client, skype_token: String, mut url: String) {
-    for _ in 0..40 {
+async fn broker_subscribe_loop(
+    http: reqwest::Client,
+    skype_token: String,
+    mut url: String,
+    answer_tx: tokio::sync::mpsc::UnboundedSender<String>,
+) {
+    for _ in 0..60 {
         let resp = match http
             .get(&url)
             .header("x-skypetoken", &skype_token)
@@ -224,16 +238,66 @@ async fn broker_subscribe_loop(http: reqwest::Client, skype_token: String, mut u
         };
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
-        if let Some(next) = serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .and_then(|j| j.get("nextSubscribeUrl").and_then(|v| v.as_str()).map(String::from))
-        {
-            url = next;
+        let outer: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        // The event payload rides in `message` (base64 gzip). Decode and mine
+        // it for the answer SDP blob.
+        if let Some(msg) = outer.get("message").and_then(|m| m.as_str()) {
+            if !msg.is_empty() {
+                if let Some((path, inner)) = decode_event(msg) {
+                    let event = path.rsplit('/').filter(|s| !s.is_empty()).next().unwrap_or("?");
+                    let blob = find_sdp_blob(&inner);
+                    // Surface a call-end reason if present, to see why a leg drops.
+                    let reason = ["callEndReason", "reason", "resultCode", "subCode", "phrase"]
+                        .iter()
+                        .filter_map(|k| find_str_field(&inner, k).map(|v| format!("{k}={v}")))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    println!("    [event] {event} sdp_blob={} {reason}", blob.is_some());
+                    if let Some(blob) = blob {
+                        let _ = answer_tx.send(blob);
+                    }
+                }
+            }
+        }
+        if let Some(next) = outer.get("nextSubscribeUrl").and_then(|v| v.as_str()) {
+            url = next.to_string();
         }
         if !status.is_success() && status.as_u16() != 204 {
             println!("    [subscribe] status {status}; stopping");
             return;
         }
+    }
+}
+
+/// Recursively find the first string/number value for `key`.
+fn find_str_field(v: &serde_json::Value, key: &str) -> Option<String> {
+    match v {
+        serde_json::Value::Object(m) => {
+            if let Some(val) = m.get(key) {
+                if val.is_string() || val.is_number() {
+                    return Some(val.to_string());
+                }
+            }
+            m.values().find_map(|v| find_str_field(v, key))
+        }
+        serde_json::Value::Array(a) => a.iter().find_map(|v| find_str_field(v, key)),
+        _ => None,
+    }
+}
+
+/// Recursively find a `blob` field that looks like an SDP.
+fn find_sdp_blob(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::Object(m) => {
+            if let Some(serde_json::Value::String(b)) = m.get("blob") {
+                if b.starts_with("v=0") {
+                    return Some(b.clone());
+                }
+            }
+            m.values().find_map(find_sdp_blob)
+        }
+        serde_json::Value::Array(a) => a.iter().find_map(find_sdp_blob),
+        _ => None,
     }
 }
 
@@ -248,7 +312,7 @@ fn extract_answer_sdp(frame: &str) -> Option<String> {
         return None;
     }
     let body = outer.get("body")?.as_str()?;
-    let inner: serde_json::Value = decode_frame_body(body)?;
+    let inner = decode_event(body).map(|(_, v)| v)?;
     // Search the payload for a mediaContent.blob that looks like SDP.
     fn find_blob(v: &serde_json::Value) -> Option<String> {
         match v {
@@ -267,19 +331,29 @@ fn extract_answer_sdp(frame: &str) -> Option<String> {
     find_blob(&inner)
 }
 
-/// A Trouter frame body is either plain JSON or base64-encoded gzip JSON.
-fn decode_frame_body(body: &str) -> Option<serde_json::Value> {
-    if let Ok(v) = serde_json::from_str(body) {
-        return Some(v);
+/// Decode an event body: plain JSON, or base64-gzip. After gunzip the payload
+/// is often a raw HTTP request (`POST …/conversationUpdate/ HTTP/1.1\r\n…\r\n\r\n<json>`)
+/// — the callback POST delivered via the broker long-poll instead of Trouter —
+/// so unwrap the HTTP body. Returns `(event_path, body_json)`.
+fn decode_event(body: &str) -> Option<(String, serde_json::Value)> {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+        return Some((String::new(), v));
     }
     use base64::Engine as _;
     let gz = base64::engine::general_purpose::STANDARD.decode(body).ok()?;
-    let mut out = String::new();
+    let mut out = Vec::new();
     use std::io::Read as _;
-    flate2::read::GzDecoder::new(&gz[..])
-        .read_to_string(&mut out)
-        .ok()?;
-    serde_json::from_str(&out).ok()
+    flate2::read::GzDecoder::new(&gz[..]).read_to_end(&mut out).ok()?;
+    let text = String::from_utf8_lossy(&out);
+    if text.starts_with("POST ") || text.starts_with("PUT ") || text.starts_with("GET ") {
+        let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
+        let json = text.split("\r\n\r\n").nth(1).unwrap_or("");
+        let v = serde_json::from_str(json).ok()?;
+        return Some((path, v));
+    }
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .map(|v| (String::new(), v))
 }
 
 /// Log the method+url of each pushed Trouter frame, so we can see call events.
