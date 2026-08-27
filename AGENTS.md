@@ -102,6 +102,19 @@ src/
   bin/probe.rs     headless auth/API check
 ```
 
+### Emoji
+
+Message HTML carries emoticons as `<span type="(key)" class="animated-emoticon-…">🙂</span>`;
+the `type` key doubles as the asset id on the Teams CDN
+(`…/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png`).
+`process_message_html` rewrites those spans to `<img>` tags, which TextView
+renders inline via gpui's remote-image support (requires the HTTP client set in
+`main.rs` — and note the rustls ring-provider pin there). Reaction badges use
+the bundled PNGs in `assets/emoji/`. The full shortcut→id→unicode mapping the
+Teams client uses lives in `assets/emoji/shortcuts.tsv`, extracted from the CDN
+metadata JSON (`personal-expressions/v1/metadata/…/en-us.json`, captured in the
+HAR) — no need to reverse the Teams JS bundle; use it for a future emoji picker.
+
 ## Conventions & constraints
 
 - **Colors come from `theme.rs`** (`Theme::current(cx)`), the vendored Waku

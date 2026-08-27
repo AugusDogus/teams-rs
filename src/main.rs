@@ -12,6 +12,12 @@ use teams_client::ui::AppRoot;
 fn main() -> Result<()> {
     env_logger::init();
 
+    // Two rustls crypto providers are in the dependency graph (our reqwest and
+    // zed's reqwest_client), so rustls can't pick one automatically — pin ring.
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .expect("failed to install the rustls ring crypto provider");
+
     // 1. Obtain a session: resume a saved one, or sign in via the embedded
     //    WebKit login window and persist the captured refresh token.
     let session = match Session::load()? {
@@ -41,6 +47,14 @@ fn main() -> Result<()> {
     app.run(move |cx| {
         gpui_component::init(cx);
         teams_client::theme::init(cx);
+        // Remote images (inline Fluent emoji from the Teams CDN) render through
+        // gpui's image element, which needs an HTTP client to fetch URIs.
+        match reqwest_client::ReqwestClient::user_agent("teams-client") {
+            Ok(http) => cx.set_http_client(Arc::new(http)),
+            Err(e) => log::warn!(
+                "no HTTP client for remote images; inline emoji will fall back to text: {e}"
+            ),
+        }
 
         let window_options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(size(px(1100.), px(760.)), cx)),

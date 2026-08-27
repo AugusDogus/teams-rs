@@ -2192,7 +2192,14 @@ impl AppRoot {
                         )
                         .children(self.render_msg_images(msg))
                         .when(!msg.reactions.is_empty(), |d| {
-                            d.child(render_reactions(&msg.reactions, &self.reaction_images, t))
+                            // Overlap the badge onto the bubble's bottom edge,
+                            // like Teams, instead of floating detached below it.
+                            d.child(
+                                div()
+                                    .mt(px(-11.))
+                                    .pr(px(8.))
+                                    .child(render_reactions(&msg.reactions, &self.reaction_images, t)),
+                            )
                         })
                         .child(
                             h_flex()
@@ -2327,7 +2334,7 @@ fn render_reactions(
     images: &HashMap<String, Arc<gpui::Image>>,
     t: Theme,
 ) -> impl IntoElement {
-    let mut row = h_flex().gap(px(4.)).pt(px(3.));
+    let mut row = h_flex().gap(px(4.));
     for (key, count) in reactions {
         let badge = h_flex()
             .gap(px(3.))
@@ -2377,7 +2384,51 @@ fn process_message_html(html: &str) -> (String, Vec<String>) {
         rest = &rest[start + end + 1..];
     }
     out.push_str(rest);
-    (out, images)
+    let mut html = rewrite_emoticon_spans(&out);
+    // Emoji-only messages render large, like Teams does.
+    if html_to_text(&html).trim().is_empty() && html.contains("/emoticons/") {
+        html = html.replace(r#"width="20" height="20""#, r#"width="40" height="40""#);
+    }
+    (html, images)
+}
+
+/// Replace Teams emoticon spans
+/// (`<span type="(key)" class="animated-emoticon-…">🙂</span>`) with `<img>`
+/// tags pointing at the Fluent emoji assets on the Teams CDN, so inline emoji
+/// render as the real Teams artwork instead of relying on an emoji font. The
+/// span's `type` key doubles as the CDN asset id; the Unicode inner text is
+/// kept as `alt`, which is also the fallback when the key can't be parsed.
+fn rewrite_emoticon_spans(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<span") {
+        let Some(tag_end) = rest[start..].find('>') else {
+            break;
+        };
+        let tag = &rest[start..start + tag_end + 1];
+        let after_tag = &rest[start + tag_end + 1..];
+        let close = after_tag.find("</span>");
+        if !tag.contains("animated-emoticon") || close.is_none() {
+            out.push_str(&rest[..start + tag_end + 1]);
+            rest = after_tag;
+            continue;
+        }
+        let close = close.unwrap();
+        let unicode = &after_tag[..close];
+        out.push_str(&rest[..start]);
+        let key = attr(tag, "type")
+            .map(|t| t.trim_matches(['(', ')']).to_string())
+            .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        match key {
+            Some(key) => out.push_str(&format!(
+                r#"<img src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png" width="20" height="20" alt="{unicode}">"#
+            )),
+            None => out.push_str(unicode),
+        }
+        rest = &after_tag[close + "</span>".len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Extract the AMS object id from an image src (`.../objects/<id>/views/...`).
@@ -2640,8 +2691,11 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
         .filter_map(|m| {
             let content = m.content.clone().unwrap_or_default();
             let (html, images) = process_message_html(&content);
-            // Skip messages with neither visible text nor images (control markup).
-            if html_to_text(&html).trim().is_empty() && images.is_empty() {
+            // Skip messages with neither visible text nor images (control
+            // markup). Emoji-only messages have no text but keep their inline
+            // `<img>` emoji, so they must survive this filter.
+            if html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img")
+            {
                 return None;
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
