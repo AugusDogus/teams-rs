@@ -730,6 +730,7 @@ impl AppRoot {
                 move |this, result, cx| {
                     if let Ok(Some(bytes)) = result {
                         store::save_image(&format!("msgimg-{oid}"), &bytes);
+                        reflow_log(&format!("msg image loaded (network) {oid}"));
                         if let Some(dims) = image_dimensions(&bytes) {
                             this.msg_image_dims.insert(oid.clone(), dims);
                         }
@@ -786,6 +787,7 @@ impl AppRoot {
                 move |this, result, cx| {
                     if let Ok(gif) = result {
                         store::save_image(&cache_key, &gif);
+                        reflow_log(&format!("emoji anim loaded (network) {key}"));
                         this.emoji_anim.insert(
                             key,
                             Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif)),
@@ -970,6 +972,10 @@ impl AppRoot {
                             let max = this.transcript_scroll.max_offset().y;
                             max + off < px(80.)
                         };
+                        reflow_log(&format!(
+                            "messages refreshed silent={silent} changed={changed} near_bottom={near_bottom} count={}",
+                            this.messages.len()
+                        ));
                         if !silent || (changed && near_bottom) {
                             this.scroll_transcript_to_bottom(cx);
                         }
@@ -1064,6 +1070,7 @@ impl AppRoot {
     /// briefly showing the previous scroll position), then corrected exactly
     /// one tick later once the list has laid out.
     fn scroll_transcript_to_bottom(&self, cx: &mut Context<Self>) {
+        reflow_log("scroll_to_bottom slam");
         self.transcript_scroll
             .set_offset(gpui::point(px(0.), px(-1_000_000.)));
         cx.spawn(async move |this, cx| {
@@ -2641,15 +2648,23 @@ impl AppRoot {
             .filter_map(|im| {
                 // Fit the declared size within the same box the image renders
                 // at, so a placeholder of that exact size holds the layout
-                // steady until the bytes arrive (no scroll jump on load).
-                let fitted = im.w.zip(im.h).map(|(w, h)| {
+                // steady until the bytes arrive (no scroll jump on load). When
+                // the HTML declares no size, fall back to the decoded intrinsic
+                // dimensions (available once bytes arrive), else a fixed guess —
+                // never zero, so late loads can't insert unreserved height.
+                let fit = |(w, h): (f32, f32)| {
                     let scale = (380. / w).min(320. / h).min(1.0);
                     (w * scale, h * scale)
-                });
+                };
+                let (w, h) = im
+                    .w
+                    .zip(im.h)
+                    .or_else(|| self.msg_image_dims.get(&im.id).copied())
+                    .map(fit)
+                    .unwrap_or((380., 240.));
                 let oid1 = im.id.clone();
-                let oid2 = im.id.clone();
-                match (self.msg_images.get(&im.id), fitted) {
-                    (Some(image), Some((w, h))) => Some(
+                match self.msg_images.get(&im.id) {
+                    Some(image) => Some(
                         div()
                             .id(SharedString::from(format!("img-{}", im.id)))
                             .cursor_pointer()
@@ -2665,26 +2680,7 @@ impl AppRoot {
                             .child(gpui::img(image.clone()).rounded(px(8.)).size_full())
                             .into_any_element(),
                     ),
-                    (Some(image), None) => Some(
-                        div()
-                            .id(SharedString::from(format!("img-{}", im.id)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.lightbox = Some(oid2.clone());
-                                this.lightbox_zoom = 1.0;
-                                this.lightbox_pan = (0., 0.);
-                                cx.notify();
-                            }))
-                            .mt(px(4.))
-                            .child(
-                                gpui::img(image.clone())
-                                    .max_w(px(380.))
-                                    .max_h(px(320.))
-                                    .rounded(px(8.)),
-                            )
-                            .into_any_element(),
-                    ),
-                    (None, Some((w, h))) => Some(
+                    None => Some(
                         div()
                             .w(px(w))
                             .h(px(h))
@@ -2693,8 +2689,6 @@ impl AppRoot {
                             .bg(t.sidebar_item_background)
                             .into_any_element(),
                     ),
-                    // No bytes and no declared size: nothing to reserve.
-                    (None, None) => None,
                 }
             })
             .collect()
@@ -3520,6 +3514,24 @@ fn emoji_strip_to_gif(strip: &[u8], matte: [u8; 3]) -> Result<Vec<u8>> {
         }
     }
     Ok(out)
+}
+
+/// Append a timestamped line to `~/.cache/teams-client/reflow.log` for every
+/// event that can legally change transcript layout or scroll position. When a
+/// user reports a scroll jump, the log names the culprit instead of guesswork.
+fn reflow_log(event: &str) {
+    let line = format!(
+        "{} {}\n",
+        chrono::Local::now().format("%H:%M:%S%.3f"),
+        event
+    );
+    if let Some(home) = std::env::var_os("HOME") {
+        let path = std::path::PathBuf::from(home).join(".cache/teams-client/reflow.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            use std::io::Write as _;
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
 }
 
 /// Read an image's intrinsic pixel dimensions from its header bytes.
