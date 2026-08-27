@@ -38,12 +38,20 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   (`src/call/sdp.rs`).
 - [x] Skype token + calling endpoints (`TeamsClient::authorize_calling`).
 - [x] `webrtc-rs` offer spike (`src/call/webrtc.rs`) — signaling validation only.
-- [ ] Calling Trouter connection (SkypeSpaces UA) + registrar POST.
-- [ ] `call-probe` binary: authz → trouter → register → offer → join → print
-  the answer/error. **(run live against a self-meeting)**
-- [ ] **Decide the media library** (GStreamer / libwebrtc / webrtc-rs) — after
-  the signaling handshake is proven.
+- [x] Calling Trouter connection (SkypeSpaces UA) + registrar POST.
+- [x] `call-probe` binary: authz → trouter → register → epconv → offer → join.
+  **Validated live against a self-meeting: join returns `200 OK`.** The join
+  needs the full meeting context epconv resolves (`meetingInfo` organizer/tenant
+  + `meetingData` code/*resolved* passcode + `groupChat`), not just the thread.
+- [ ] Receive the answer SDP: Teams accepts the join (200) but the answer
+  arrives async over Trouter to the `conversationUpdate` callback — our probe's
+  keepalive didn't surface it in a 10s window. Next signaling task.
+- [ ] **Decide the media library** (GStreamer / libwebrtc / webrtc-rs) — the
+  signaling handshake is now proven, so this is unblocked.
 - [ ] Audio pipeline, video, screen share, in-call roster UI.
+
+Note: each probe run creates a call leg (a transient endpoint in the meeting);
+it doesn't send a leave, so a ghost participant may linger until it times out.
 
 ## First live checkpoint
 
