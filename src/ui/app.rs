@@ -2543,7 +2543,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Theme::current(cx);
-        let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone());
+        let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone())
+            .selectable(true);
         let receipt = is_last_own.then(|| self.is_seen(msg)).flatten();
         // Standalone emoji play their animated artwork bare (no bubble), like
         // Teams; until it loads, the static bubble below is the fallback.
