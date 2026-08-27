@@ -344,6 +344,9 @@ impl AppRoot {
             status: Some("Loading…".into()),
             poll_tick: 0,
         };
+        // Marks a session boundary in the log and proves which binary is
+        // running — a report with no "app start" line means an old build.
+        reflow_log(concat!("app start (built ", env!("BUILD_STAMP"), ")"));
         this.hydrate_from_cache();
         // Kick off avatar loads for the hydrated sidebar immediately — cached
         // photos come off disk before the live refresh returns, so the first
