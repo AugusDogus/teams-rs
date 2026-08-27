@@ -2675,8 +2675,13 @@ impl AppRoot {
             .overflow_hidden()
             .bg(gpui::hsla(0., 0., 0., 0.75))
             .occlude()
+            .when(self.lightbox_drag.is_some(), |d| d.cursor_grabbing())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.lightbox = None;
+                // A pan that happens to end over the backdrop is not a dismiss.
+                if !this.lightbox_dragged {
+                    this.lightbox = None;
+                }
+                this.lightbox_dragged = false;
                 cx.notify();
             }))
             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
@@ -2714,25 +2719,39 @@ impl AppRoot {
                     .w(px(w))
                     .h(px(h))
                     .flex_none()
-                    .cursor_pointer()
+                    .map(|d| {
+                        if self.lightbox_drag.is_some() {
+                            d.cursor_grabbing()
+                        } else if self.lightbox_zoom > 1.0 {
+                            d.cursor_grab()
+                        } else {
+                            d.cursor_pointer()
+                        }
+                    })
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, e: &gpui::MouseDownEvent, _, _| {
+                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                             this.lightbox_drag =
                                 Some((f32::from(e.position.x), f32::from(e.position.y)));
                             this.lightbox_dragged = false;
+                            cx.notify();
                         }),
                     )
+                    // Click listeners run before the overlay's mouse-up in the
+                    // bubble, so the drag must also be cleared here — otherwise
+                    // stop_propagation would leave the pan stuck to the cursor.
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
+                        this.lightbox_drag = None;
                         // A drag that ends here is a pan, not a toggle request.
                         if !this.lightbox_dragged {
                             this.lightbox_zoom = if this.lightbox_zoom > 1.0 { 1.0 } else { 2.0 };
                             if this.lightbox_zoom <= 1.0 {
                                 this.lightbox_pan = (0., 0.);
                             }
-                            cx.notify();
                         }
+                        this.lightbox_dragged = false;
+                        cx.notify();
                     }))
                     .child(gpui::img(image).size_full().rounded(px(6.)))
             }))
