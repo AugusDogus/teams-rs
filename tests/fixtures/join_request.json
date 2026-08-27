@@ -1,0 +1,159 @@
+{
+ "conversationRequest": {
+  "conversationType": null,
+  "subject": "",
+  "suppressDialout": true,
+  "roster": {
+   "type": "Delta",
+   "rosterUpdate": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/testhash/conversation/rosterUpdate/"
+  },
+  "properties": {
+   "allowConversationWithoutHost": true,
+   "enableGroupCallEventMessages": true,
+   "enableGroupCallUpgradeMessage": false,
+   "enableGroupCallMeetupGeneration": false
+  },
+  "links": {
+   "conversationEnd": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/ce374975/conversation/conversationEnd/",
+   "conversationUpdate": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/93d7a18e/conversation/conversationUpdate/",
+   "localParticipantUpdate": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/011d7d62/conversation/localParticipantUpdate/",
+   "addParticipantSuccess": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/93bbcda7/conversation/addParticipantSuccess/",
+   "addParticipantFailure": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/92916130/conversation/addParticipantFailure/",
+   "addModalitySuccess": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/e71ce9d9/conversation/addModalitySuccess/",
+   "addModalityFailure": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/538d68d1/conversation/addModalityFailure/",
+   "confirmUnmute": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/2d89abf6/conversation/confirmUnmute/",
+   "receiveMessage": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/092e7e42/conversation/receiveMessage/"
+  }
+ },
+ "contentSharing": null,
+ "participants": {
+  "from": {
+   "id": "8:orgid:4f49b3d7-33bf-411d-b945-3c521eb05b76",
+   "displayName": "Augie Luebbers",
+   "endpointId": "00000000-0000-4000-8000-000000000050",
+   "participantId": "00000000-0000-4000-8000-000000000051",
+   "languageId": "en-us"
+  },
+  "to": []
+ },
+ "capabilities": null,
+ "endpointCapabilities": "<<CAPS>>",
+ "clientEndpointCapabilities": "<<CAPS>>",
+ "endpointMetadata": {
+  "holographicCapabilities": 3
+ },
+ "groupContext": null,
+ "groupChat": {
+  "threadId": "19:meeting_MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAy@thread.v2",
+  "messageId": "0"
+ },
+ "meetingInfo": {
+  "organizerId": "4f49b3d7-33bf-411d-b945-3c521eb05b76",
+  "tenantId": "260954b1-221d-4084-8d22-48012f167824"
+ },
+ "meetingData": {
+  "meetingCode": "100000000000001",
+  "passcode": "Test1234"
+ },
+ "meetingPreferences": {
+  "shouldResurrect": "resurrect"
+ },
+ "endpointState": {
+  "endpointStateSequenceNumber": 0,
+  "endpointProperties": {
+   "preheatProperties": 1,
+   "additionalEndpointProperties": {
+    "infoShownInReportMode": "FullInformation"
+   }
+  }
+ },
+ "callInvitation": {
+  "callModalities": [
+   "Audio",
+   "ScreenViewer"
+  ],
+  "replaces": null,
+  "transferor": null,
+  "clientTransferContext": null,
+  "customContext": null,
+  "links": {
+   "progress": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/47231746/call/progress/",
+   "mediaAnswer": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/363624f8/call/mediaAnswer/",
+   "acceptance": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/428b6eb6/call/acceptance/",
+   "redirection": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/5f5935de/call/redirection/",
+   "end": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/b8c3a9ab/call/end/"
+  },
+  "clientContentForMediaController": {
+   "controlVideoStreaming": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/d194f783/call/controlVideoStreaming/",
+   "csrcInfo": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/af332775/call/csrcInfo/"
+  },
+  "pstnContent": {
+   "emergencyCallCountry": "",
+   "platformName": "SkypeSpaces/1415/26080200616/os=linux; osVer=undefined; deviceType=computer; browser=edgeChromium; browserVer=151.0.0.0/TsCallingVersion=2026.29.01.9/Ovb=c98f184dd28f4de1db692f82165a770f75410d1a",
+   "publicApiCall": false
+  },
+  "emergencyContent": null,
+  "mediaContent": {
+   "blob": "<<SDP>>",
+   "contentType": "application/sdp-ngc-1.0",
+   "clientLocation": "US",
+   "mediaDescriptions": {
+    "descriptions": [
+     {
+      "mid": "1",
+      "direction": "recvonly"
+     },
+     {
+      "mid": "2",
+      "direction": "recvonly"
+     },
+     {
+      "mid": "3",
+      "direction": "recvonly"
+     },
+     {
+      "mid": "4",
+      "direction": "recvonly"
+     },
+     {
+      "mid": "5",
+      "direction": "recvonly"
+     },
+     {
+      "mid": "6",
+      "direction": "recvonly"
+     },
+     {
+      "mid": "11",
+      "direction": "recvonly"
+     }
+    ],
+    "requestId": 1
+   },
+   "applyChannelParameters": {
+    "multiChannelParameter": {
+     "mids": [
+      "*"
+     ],
+     "mediaParameter": "{\"sendSideBWSeed\":{\"seedValueBitsPerSec\":600000}}"
+    }
+   },
+   "mediaLegId": "00000000000040008000000000000053"
+  },
+  "voicemailSettings": {},
+  "locationContent": null,
+  "networkContent": null,
+  "areaContent": null
+ },
+ "debugContent": {
+  "ecsEtag": "\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\""
+ },
+ "participantPropertyBag": {
+  "aiVoiceConsent": {
+   "value": {
+    "aiVoiceConsentValue": "0"
+   },
+   "sequenceNumber": 0
+  }
+ }
+}
