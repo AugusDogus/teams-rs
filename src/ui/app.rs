@@ -110,6 +110,10 @@ struct MessageVm {
     images: Vec<MsgImage>,
     /// Present if this message was forwarded from elsewhere.
     forwarded: Option<ForwardContext>,
+    /// The emoticon key when the message is a single emoji and nothing else;
+    /// rendered large and animated, like Teams.
+    #[serde(default)]
+    standalone_emoji: Option<String>,
 }
 
 /// One rendered row of the (virtualized) sidebar list.
@@ -175,6 +179,10 @@ pub struct AppRoot {
     msg_images_requested: std::collections::HashSet<String>,
     /// Bundled Microsoft/Teams reaction emoji images, keyed by reaction key.
     reaction_images: HashMap<String, Arc<gpui::Image>>,
+    /// Animated standalone-emoji images (CDN sprite strips transcoded to GIF),
+    /// keyed by emoticon key.
+    emoji_anim: HashMap<String, Arc<gpui::Image>>,
+    emoji_anim_requested: std::collections::HashSet<String>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
     side_rows: Vec<SideRow>,
 
@@ -289,6 +297,8 @@ impl AppRoot {
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
             reaction_images: load_reaction_images(),
+            emoji_anim: HashMap::new(),
+            emoji_anim_requested: std::collections::HashSet::new(),
             side_rows: Vec::new(),
             selected: None,
             selected_title: "Select a chat".into(),
@@ -330,6 +340,7 @@ impl AppRoot {
                 .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
                 .collect();
             this.fetch_message_images(image_ids, cx);
+            this.fetch_emoji_anims(cx);
         }
         this.start_realtime(cx);
         this.load_updates(false, cx);
@@ -704,6 +715,60 @@ impl AppRoot {
         }
     }
 
+    /// Fetch (and transcode) animated artwork for any standalone-emoji messages
+    /// currently in the transcript. Cached on disk as ready-to-play GIFs.
+    fn fetch_emoji_anims(&mut self, cx: &mut Context<Self>) {
+        let t = Theme::current(cx);
+        let matte = {
+            let rgba = gpui::Rgba::from(t.canvas);
+            [
+                (rgba.r * 255.) as u8,
+                (rgba.g * 255.) as u8,
+                (rgba.b * 255.) as u8,
+            ]
+        };
+        let keys: Vec<String> = self
+            .messages
+            .iter()
+            .filter_map(|m| m.standalone_emoji.clone())
+            .collect();
+        for key in keys {
+            if !self.emoji_anim_requested.insert(key.clone()) {
+                continue;
+            }
+            let cache_key = format!("emojianim-{key}-{}", if t.is_dark { "d" } else { "l" });
+            if let Some(bytes) = store::load_image(&cache_key) {
+                self.emoji_anim.insert(
+                    key,
+                    Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Gif, bytes)),
+                );
+                continue;
+            }
+            let client = self.client.clone();
+            let fetch_key = key.clone();
+            self.spawn_api(
+                cx,
+                async move {
+                    let url = format!(
+                        "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{fetch_key}/default/40_anim_f.png"
+                    );
+                    let strip = client.fetch_public(&url).await?;
+                    emoji_strip_to_gif(&strip, matte)
+                },
+                move |this, result, cx| {
+                    if let Ok(gif) = result {
+                        store::save_image(&cache_key, &gif);
+                        this.emoji_anim.insert(
+                            key,
+                            Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif)),
+                        );
+                        cx.notify();
+                    }
+                },
+            );
+        }
+    }
+
     /// Render a round avatar: the real profile picture if fetched, else a
     /// colored disc of initials. The color is keyed by `color_key` (a user id
     /// where possible) so distinct people never collide.
@@ -766,6 +831,11 @@ impl AppRoot {
                 self.messages = msgs;
             }
         }
+        // Land at the bottom on the very first frame of the new conversation —
+        // without this the old chat's scroll offset shows for a split second
+        // before the deferred scroll kicks in.
+        self.scroll_transcript_to_bottom(cx);
+        self.fetch_emoji_anims(cx);
         self.load_messages(false, cx);
         self.persist_sidebar();
         cx.notify();
@@ -795,6 +865,7 @@ impl AppRoot {
                         this.messages = build_message_list(&my_id, msgs);
                         this.persist_messages();
                         this.load_read_receipts(cx);
+                        this.fetch_emoji_anims(cx);
                         // Fetch avatars for message senders we don't have yet.
                         let sender_ids: Vec<String> = this
                             .messages
@@ -926,10 +997,14 @@ impl AppRoot {
         );
     }
 
-    /// Scroll the transcript to the newest message. Deferred one tick so the
-    /// list is laid out first (a fresh `scroll_to_bottom` before layout is a
-    /// no-op because content height is still zero).
+    /// Scroll the transcript to the newest message. The offset is slammed past
+    /// the end immediately (it clamps to the real bottom during the next
+    /// layout, so the first painted frame is already at the bottom instead of
+    /// briefly showing the previous scroll position), then corrected exactly
+    /// one tick later once the list has laid out.
     fn scroll_transcript_to_bottom(&self, cx: &mut Context<Self>) {
+        self.transcript_scroll
+            .set_offset(gpui::point(px(0.), px(-1_000_000.)));
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(40))
@@ -2292,6 +2367,13 @@ impl AppRoot {
         let t = Theme::current(cx);
         let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone());
         let receipt = is_last_own.then(|| self.is_seen(msg)).flatten();
+        // Standalone emoji play their animated artwork bare (no bubble), like
+        // Teams; until it loads, the static bubble below is the fallback.
+        let anim = msg
+            .standalone_emoji
+            .as_ref()
+            .and_then(|k| self.emoji_anim.get(k))
+            .cloned();
 
         if msg.from_me {
             // Own messages: right-aligned rounded bubble.
@@ -2306,13 +2388,18 @@ impl AppRoot {
                         .when_some(msg.forwarded.as_ref(), |d, fwd| {
                             d.child(self.render_forward_header(fwd, cx))
                         })
-                        .child(
+                        .child(match anim {
+                            Some(a) => gpui::img(a)
+                                .id(SharedString::from(format!("emoji-{}", msg.id)))
+                                .w(px(40.))
+                                .h(px(40.))
+                                .into_any_element(),
                             // The pixel max_w must be on the bubble itself: an
                             // auto-width div sizes to max-content, so list-heavy
                             // HTML would otherwise lay out unwrapped and overflow
                             // the transcript (percentage caps collapse here since
                             // the parent's width is content-determined).
-                            div()
+                            None => div()
                                 .max_w(px(560.))
                                 .rounded(px(12.))
                                 .bg(t.raised)
@@ -2320,8 +2407,9 @@ impl AppRoot {
                                 .py(px(8.))
                                 .text_size(px(14.))
                                 .text_color(t.text)
-                                .child(body),
-                        )
+                                .child(body)
+                                .into_any_element(),
+                        })
                         .children(self.render_msg_images(msg, &t))
                         .when(!msg.reactions.is_empty(), |d| {
                             // Overlap the badge onto the bubble's bottom edge,
@@ -2398,8 +2486,13 @@ impl AppRoot {
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
                     })
-                    .child(
-                        div()
+                    .child(match anim {
+                        Some(a) => gpui::img(a)
+                            .id(SharedString::from(format!("emoji-{}", msg.id)))
+                            .w(px(40.))
+                            .h(px(40.))
+                            .into_any_element(),
+                        None => div()
                             .max_w(px(560.))
                             .rounded(px(12.))
                             .bg(t.raised)
@@ -2407,8 +2500,9 @@ impl AppRoot {
                             .py(px(8.))
                             .text_size(px(14.))
                             .text_color(t.text)
-                            .child(body),
-                    )
+                            .child(body)
+                            .into_any_element(),
+                    })
                     .children(self.render_msg_images(msg, &t))
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(
@@ -2886,6 +2980,17 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 .into_iter()
                 .map(|(key, count)| (reaction_key(&key), count))
                 .collect();
+            let standalone_emoji = if images.is_empty() && html_to_text(&html).trim().is_empty() {
+                let mut hits = html.match_indices("/emoticons/");
+                match (hits.next(), hits.next()) {
+                    (Some((i, pat)), None) => {
+                        html[i + pat.len()..].split('/').next().map(|k| k.to_string())
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             Some(MessageVm {
                 id: m.id.clone(),
                 sender: m.imdisplayname.clone().unwrap_or_else(|| "Unknown".into()),
@@ -2896,6 +3001,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 reactions,
                 images,
                 forwarded: m.forward_context(),
+                standalone_emoji,
             })
         })
         .collect()
@@ -3072,12 +3178,6 @@ fn window_controls(window: &Window, cx: &mut Context<AppRoot>) -> impl IntoEleme
             .justify_center()
             .child(Icon::new(icon).size(px(14.)).text_color(t.text_secondary))
     };
-    let danger_soft = gpui::Hsla {
-        h: 0.99,
-        s: 0.75,
-        l: 0.45,
-        a: 0.35,
-    };
     let max_icon = if window.is_maximized() {
         IconName::WindowRestore
     } else {
@@ -3101,9 +3201,44 @@ fn window_controls(window: &Window, cx: &mut Context<AppRoot>) -> impl IntoEleme
         )
         .child(
             button("wc-close", IconName::WindowClose)
-                .hover(move |d| d.bg(danger_soft))
+                .hover(move |d| d.bg(t.danger_soft))
                 .on_click(cx.listener(|_, _, window, _| window.remove_window())),
         )
+}
+
+/// Transcode a Teams emoticon sprite strip (a tall PNG of stacked square
+/// frames, stepped by CSS in the web client) into an animated GIF that gpui's
+/// image element plays natively. Frames are matted onto `matte` (the canvas
+/// color) because GIF alpha is 1-bit and would fringe the soft edges.
+fn emoji_strip_to_gif(strip: &[u8], matte: [u8; 3]) -> Result<Vec<u8>> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    let img = image::load_from_memory(strip)?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h < w {
+        anyhow::bail!("emoji strip has unexpected dimensions {w}x{h}");
+    }
+    let frames = h / w;
+    let mut out = Vec::new();
+    {
+        let mut enc = GifEncoder::new_with_speed(&mut out, 10);
+        enc.set_repeat(Repeat::Infinite)?;
+        for i in 0..frames {
+            let sub = image::imageops::crop_imm(&img, 0, i * w, w, w).to_image();
+            let mut frame = image::RgbaImage::from_pixel(
+                w,
+                w,
+                image::Rgba([matte[0], matte[1], matte[2], 255]),
+            );
+            image::imageops::overlay(&mut frame, &sub, 0, 0);
+            enc.encode_frame(image::Frame::from_parts(
+                frame,
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(40, 1),
+            ))?;
+        }
+    }
+    Ok(out)
 }
 
 /// Guess an image format from magic bytes; defaults to JPEG.

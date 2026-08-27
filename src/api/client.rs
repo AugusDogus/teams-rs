@@ -109,6 +109,21 @@ impl TeamsClient {
         Ok(parsed.messages)
     }
 
+    /// Fetch a public (unauthenticated) asset, e.g. Teams CDN emoji artwork.
+    pub async fn fetch_public(&self, url: &str) -> Result<Vec<u8>> {
+        let resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .context("public asset request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            bail!("public asset fetch returned {status} for {url}");
+        }
+        Ok(resp.bytes().await.context("reading asset body")?.to_vec())
+    }
+
     /// Per-member read positions for a thread. Returns `(mri, read_until_ms)`
     /// where `read_until_ms` is the timestamp of the newest message that member
     /// has consumed (messages whose numeric id is `<= read_until_ms` are read).
