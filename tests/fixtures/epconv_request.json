@@ -1,0 +1,61 @@
+{
+ "conversationRequest": {
+  "subject": null,
+  "roster": {
+   "type": "Delta",
+   "rosterUpdate": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/testhash/conversation/rosterUpdate/"
+  },
+  "properties": {
+   "allowConversationWithoutHost": true,
+   "enableGroupCallEventMessages": true,
+   "enableGroupCallUpgradeMessage": false,
+   "enableGroupCallMeetupGeneration": false
+  },
+  "links": {
+   "conversationEnd": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/e46289d8/conversation/conversationEnd/",
+   "conversationUpdate": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/2fb3f1a8/conversation/conversationUpdate/",
+   "localParticipantUpdate": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/7cf5d286/conversation/localParticipantUpdate/",
+   "addParticipantSuccess": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/ce6c1d36/conversation/addParticipantSuccess/",
+   "addParticipantFailure": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/a5d10463/conversation/addParticipantFailure/",
+   "receiveMessage": "https://pub-ent-usnc-18-f.trouter.teams.microsoft.com:3443/v4/f/fixture-route/callAgent/00000000-0000-4000-8000-000000000054/44d7ff01/conversation/receiveMessage/"
+  }
+ },
+ "groupContext": null,
+ "groupChat": null,
+ "participants": {
+  "from": {
+   "id": "8:orgid:4f49b3d7-33bf-411d-b945-3c521eb05b76",
+   "displayName": "Augie Luebbers",
+   "endpointId": "00000000-0000-4000-8000-000000000050",
+   "participantId": "00000000-0000-4000-8000-000000000051",
+   "languageId": "en-us"
+  }
+ },
+ "capabilities": null,
+ "endpointCapabilities": "<<CAPS>>",
+ "clientEndpointCapabilities": "<<CAPS>>",
+ "endpointMetadata": {
+  "holographicCapabilities": 3
+ },
+ "meetingInfo": null,
+ "meetingData": {
+  "meetingCode": "100000000000001",
+  "passcode": "FixtureMeeting0001",
+  "meetingUrl": "https://teams.cloud.microsoft/meet/100000000000001?p=FixtureMeeting0001"
+ },
+ "meetingPreferences": {
+  "shouldResurrect": "resurrect"
+ },
+ "endpointState": {
+  "endpointStateSequenceNumber": 0,
+  "endpointProperties": {
+   "additionalEndpointProperties": {
+    "infoShownInReportMode": "FullInformation"
+   }
+  }
+ },
+ "debugContent": {
+  "ecsEtag": "\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"",
+  "causeId": "00000000-0000-4000-8000-000000000052"
+ }
+}
