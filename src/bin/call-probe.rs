@@ -156,8 +156,18 @@ async fn main() -> Result<()> {
             "    ** placed in the meeting LOBBY — admit this endpoint from another\n\
              \x20      device, or set the meeting to bypass the lobby, then media negotiates."
         );
-    } else {
-        println!("    join body had no links.subscribe: {}", &body[..body.len().min(200)]);
+    } else if let Ok(j) = serde_json::from_str::<serde_json::Value>(&body) {
+        // Joined, but diagnose whether the audio call modality activated.
+        let mods: Vec<&str> = j
+            .pointer("/activeModalities")
+            .and_then(|m| m.as_object())
+            .map(|m| m.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let activated = j.pointer("/state/isMeetingActivated").and_then(|v| v.as_bool());
+        println!("    joined; activeModalities={mods:?} isMeetingActivated={activated:?}");
+        if !mods.contains(&"call") {
+            println!("    ** audio 'call' modality did not activate — no media will negotiate");
+        }
     }
 
     // 7. The answer SDP arrives over Trouter; feed it to the pipeline and watch
@@ -332,17 +342,21 @@ impl Target {
     }
 }
 
-/// One `(mid, "sendrecv")` per audio m-line in the shaped offer.
+/// One `(mid, direction)` per m-line in the shaped offer, direction read from
+/// the SDP so the join's mediaDescriptions match it (a mismatch stops Teams
+/// from activating the call modality).
 fn audio_media_descriptions(sdp: &str) -> Vec<MediaDescription> {
     let mut out = Vec::new();
     let mut mid = 0u32;
+    let mut dir = "sendrecv";
     for line in sdp.lines() {
         if line.starts_with("m=") {
-            out.push(MediaDescription {
-                mid: mid.to_string(),
-                direction: "recvonly".into(),
-            });
+            out.push(MediaDescription { mid: mid.to_string(), direction: dir.to_string() });
             mid += 1;
+        } else if let Some(d) = ["sendrecv","recvonly","sendonly","inactive"]
+            .into_iter().find(|d| line == format!("a={d}")) {
+            if let Some(last) = out.last_mut() { last.direction = d.to_string(); }
+            dir = d;
         }
     }
     out

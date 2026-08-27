@@ -145,6 +145,10 @@ pub struct MediaContent {
     pub client_location: String,
     #[serde(rename = "mediaDescriptions")]
     pub media_descriptions: MediaDescriptions,
+    #[serde(rename = "applyChannelParameters")]
+    pub apply_channel_parameters: serde_json::Value,
+    #[serde(rename = "mediaLegId")]
+    pub media_leg_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,6 +207,16 @@ pub struct JoinRequest {
     pub meeting_data: Option<MeetingData>,
     #[serde(rename = "meetingPreferences", skip_serializing_if = "Option::is_none")]
     pub meeting_preferences: Option<serde_json::Value>,
+    /// Capability bitmasks that declare media support. Without them Teams never
+    /// activates the audio `call` modality (values replayed from a capture).
+    #[serde(rename = "endpointCapabilities")]
+    pub endpoint_capabilities: u64,
+    #[serde(rename = "clientEndpointCapabilities")]
+    pub client_endpoint_capabilities: u64,
+    #[serde(rename = "endpointState")]
+    pub endpoint_state: serde_json::Value,
+    #[serde(rename = "endpointMetadata")]
+    pub endpoint_metadata: serde_json::Value,
 }
 
 /// The caller-supplied inputs a join is assembled from.
@@ -255,6 +269,13 @@ impl JoinRequest {
                         descriptions: params.media,
                         request_id: 1,
                     },
+                    apply_channel_parameters: serde_json::json!({
+                        "multiChannelParameter": {
+                            "mids": ["*"],
+                            "mediaParameter": "{\"sendSideBWSeed\":{\"seedValueBitsPerSec\":600000}}"
+                        }
+                    }),
+                    media_leg_id: uuid::Uuid::new_v4().simple().to_string().to_uppercase(),
                 },
             },
             group_chat: params.meeting.as_ref().map(|m| m.group_chat.clone()).or(params.group_chat),
@@ -264,6 +285,16 @@ impl JoinRequest {
                 .meeting
                 .as_ref()
                 .map(|_| serde_json::json!({"shouldResurrect": "resurrect"})),
+            endpoint_capabilities: 73463,
+            client_endpoint_capabilities: 63928042,
+            endpoint_state: serde_json::json!({
+                "endpointStateSequenceNumber": 0,
+                "endpointProperties": {
+                    "preheatProperties": 1,
+                    "additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}
+                }
+            }),
+            endpoint_metadata: serde_json::json!({"holographicCapabilities": 3}),
         }
     }
 }
