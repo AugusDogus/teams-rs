@@ -4,4 +4,4 @@ pub mod tokens;
 
 pub use login::interactive_login;
 pub use session::Session;
-pub use tokens::TokenManager;
+pub use tokens::{bootstrap_session, TokenManager};

@@ -13,6 +13,7 @@ use crate::consts;
 struct TokenResponse {
     access_token: Option<String>,
     refresh_token: Option<String>,
+    id_token: Option<String>,
     expires_in: Option<u64>,
     error: Option<String>,
     error_description: Option<String>,
@@ -132,100 +133,155 @@ impl TokenManager {
         Ok(access_token)
     }
 
-    /// Silent SSO renewal: `GET authorize?prompt=none` with the persisted login
-    /// cookies yields a fresh auth code in the redirect fragment, which we then
-    /// redeem for a new token set (including a fresh refresh token). Mirrors the
-    /// web SPA's hidden-iframe refresh.
+    /// Silent SSO renewal: mint a fresh token set from the persisted login
+    /// cookies (mirrors the web SPA's hidden-iframe refresh).
     async fn silent_reauth(&self, tenant: &str, scope: &str) -> Result<TokenResponse> {
-        let cookies = read_login_cookies().context("no persisted login cookies")?;
-        if cookies.is_empty() {
-            bail!("login cookie jar is empty");
-        }
-
-        // PKCE: fresh verifier/challenge for this exchange.
-        let verifier = random_verifier();
-        let challenge = {
-            use sha2::{Digest, Sha256};
-            let digest = Sha256::digest(verifier.as_bytes());
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
-        };
-        let state = random_verifier();
-        let nonce = random_verifier();
-
-        // A no-redirect authorize request: the auth code (or an error) comes
-        // back in the Location fragment.
-        let no_redirect = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("building silent-auth http client")?;
-        let authorize = format!(
-            "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
-        );
-        let resp = no_redirect
-            .get(&authorize)
-            .header("Cookie", &cookies)
-            .query(&[
-                ("client_id", consts::CLIENT_ID),
-                ("scope", scope),
-                ("redirect_uri", consts::REDIRECT_URI),
-                ("response_type", "code"),
-                ("response_mode", "fragment"),
-                ("code_challenge_method", "S256"),
-                ("code_challenge", &challenge),
-                ("prompt", "none"),
-                ("state", &state),
-                ("nonce", &nonce),
-                ("client_info", "1"),
-            ])
-            .send()
-            .await
-            .context("silent authorize request failed")?;
-
-        let location = resp
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .context("silent authorize did not redirect (session cookie lapsed?)")?
-            .to_string();
-        let fragment = location.split_once('#').map(|(_, f)| f).unwrap_or("");
-        let params: HashMap<_, _> = url_form_pairs(fragment).collect();
-        if let Some(err) = params.get("error") {
-            bail!("silent authorize returned {err} (interactive login required)");
-        }
-        let code = params
-            .get("code")
-            .context("silent authorize returned neither code nor error")?;
-
-        // Redeem the code for tokens (PKCE verifier proves this is the same client).
-        let token_url = format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token");
-        let redeemed: TokenResponse = self
-            .http
-            .post(&token_url)
-            .header("Origin", consts::ORIGIN)
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", consts::CLIENT_ID),
-                ("scope", scope),
-                ("code", code),
-                ("redirect_uri", consts::REDIRECT_URI),
-                ("code_verifier", &verifier),
-                ("client_info", "1"),
-            ])
-            .send()
-            .await
-            .context("code redemption request failed")?
-            .json()
-            .await
-            .context("parsing code-redemption response")?;
-        if let Some(err) = &redeemed.error {
-            bail!(
-                "code redemption failed: {err}: {}",
-                redeemed.error_description.clone().unwrap_or_default()
-            );
-        }
+        let redeemed = cookie_authorize(&self.http, tenant, scope).await?;
         log::info!("silent re-auth succeeded (no interactive login needed)");
         Ok(redeemed)
     }
+}
+
+/// Bootstrap a full [`Session`] from the login cookies alone — no scraped
+/// refresh token needed. Runs the silent authorize/redeem, then reads the
+/// user's object id, tenant, and name out of the returned `id_token`. This is
+/// what login uses now: capture cookies, close, mint the session from them.
+pub async fn bootstrap_session() -> Result<Session> {
+    let http = reqwest::Client::new();
+    // `common` matches the web client's authorize; the id_token then carries the
+    // real tenant (tid) and object id (oid).
+    let scope = format!("{} openid profile offline_access", consts::RES_MT);
+    let resp = cookie_authorize(&http, "common", &scope)
+        .await
+        .context("bootstrapping session from login cookies")?;
+    let refresh_token = resp
+        .refresh_token
+        .context("cookie sign-in returned no refresh token")?;
+    let claims = resp
+        .id_token
+        .as_deref()
+        .and_then(decode_id_token_claims)
+        .context("cookie sign-in returned no id_token to identify the user")?;
+    let user_id = claims
+        .get("oid")
+        .and_then(|v| v.as_str())
+        .context("id_token missing oid")?
+        .to_string();
+    let tenant_id = claims
+        .get("tid")
+        .and_then(|v| v.as_str())
+        .unwrap_or("organizations")
+        .to_string();
+    let display_name = claims
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    Ok(Session {
+        refresh_token,
+        tenant_id,
+        user_id,
+        display_name,
+    })
+}
+
+/// `GET authorize?prompt=none` with the login cookies → auth code in the
+/// redirect fragment → redeem for a token set. The shared core of silent
+/// renewal and cookie bootstrap.
+async fn cookie_authorize(
+    http: &reqwest::Client,
+    tenant: &str,
+    scope: &str,
+) -> Result<TokenResponse> {
+    let cookies = read_login_cookies().context("no persisted login cookies")?;
+    if cookies.is_empty() {
+        bail!("login cookie jar is empty");
+    }
+
+    let verifier = random_verifier();
+    let challenge = {
+        use sha2::{Digest, Sha256};
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+    };
+
+    // No-redirect: the code (or error) comes back in the Location fragment.
+    let no_redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .context("building silent-auth http client")?;
+    let resp = no_redirect
+        .get(format!(
+            "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
+        ))
+        .header("Cookie", &cookies)
+        .query(&[
+            ("client_id", consts::CLIENT_ID),
+            ("scope", scope),
+            ("redirect_uri", consts::REDIRECT_URI),
+            ("response_type", "code"),
+            ("response_mode", "fragment"),
+            ("code_challenge_method", "S256"),
+            ("code_challenge", &challenge),
+            ("prompt", "none"),
+            ("state", &random_verifier()),
+            ("nonce", &random_verifier()),
+            ("client_info", "1"),
+        ])
+        .send()
+        .await
+        .context("silent authorize request failed")?;
+
+    let location = resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .context("silent authorize did not redirect (session cookie lapsed?)")?
+        .to_string();
+    let fragment = location.split_once('#').map(|(_, f)| f).unwrap_or("");
+    let params: HashMap<_, _> = url_form_pairs(fragment).collect();
+    if let Some(err) = params.get("error") {
+        bail!("silent authorize returned {err} (interactive login required)");
+    }
+    let code = params
+        .get("code")
+        .context("silent authorize returned neither code nor error")?;
+
+    let redeemed: TokenResponse = http
+        .post(format!(
+            "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
+        ))
+        .header("Origin", consts::ORIGIN)
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", consts::CLIENT_ID),
+            ("scope", scope),
+            ("code", code),
+            ("redirect_uri", consts::REDIRECT_URI),
+            ("code_verifier", &verifier),
+            ("client_info", "1"),
+        ])
+        .send()
+        .await
+        .context("code redemption request failed")?
+        .json()
+        .await
+        .context("parsing code-redemption response")?;
+    if let Some(err) = &redeemed.error {
+        bail!(
+            "code redemption failed: {err}: {}",
+            redeemed.error_description.clone().unwrap_or_default()
+        );
+    }
+    Ok(redeemed)
+}
+
+/// Decode a JWT's claims payload (the middle segment) without verifying the
+/// signature — we only read our own freshly-minted id_token for identity.
+fn decode_id_token_claims(jwt: &str) -> Option<serde_json::Value> {
+    let payload = jwt.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Read `login.microsoftonline.com` cookies from the WebKit Netscape jar into a
@@ -235,6 +291,10 @@ fn read_login_cookies() -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut pairs = Vec::new();
     for line in text.lines() {
+        // HttpOnly cookies (ESTSAUTHPERSISTENT et al.) are written with a
+        // `#HttpOnly_` prefix — those are cookies, not comments. Strip it;
+        // skip only genuine comment/blank lines.
+        let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }

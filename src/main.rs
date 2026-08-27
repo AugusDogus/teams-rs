@@ -20,10 +20,27 @@ fn main() -> Result<()> {
 
     // 1. Obtain a session: resume a saved one, or sign in via the embedded
     //    WebKit login window and persist the captured refresh token.
+    let boot_rt = tokio::runtime::Runtime::new()?;
     let session = match Session::load()? {
         Some(session) => session,
         None => {
-            let session = interactive_login()?;
+            // No saved session — but if we still hold valid login cookies from a
+            // prior sign-in, mint a session from them silently (no window).
+            let from_cookies = boot_rt.block_on(teams_client::auth::bootstrap_session());
+            let session = match from_cookies {
+                Ok(session) => session,
+                Err(_) => {
+                    // Cookies gone/expired: sign in interactively. The scraper
+                    // may catch a refresh token (Some); otherwise we capture the
+                    // cookies (None) and mint the session from them.
+                    match interactive_login()? {
+                        Some(session) => session,
+                        None => boot_rt
+                            .block_on(teams_client::auth::bootstrap_session())
+                            .map_err(|e| anyhow::anyhow!("cookie sign-in failed: {e:#}"))?,
+                    }
+                }
+            };
             session.save()?;
             session
         }

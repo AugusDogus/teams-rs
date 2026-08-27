@@ -81,7 +81,10 @@ fn parse_payload(raw: &str) -> Result<Session> {
 
 /// Open the login window and block until the user signs in (returning the
 /// captured [`Session`]) or closes the window (returning an error).
-pub fn interactive_login() -> Result<Session> {
+/// Show the sign-in window. Returns `Some(session)` if a refresh token was
+/// scraped directly, or `None` if only the auth cookies were captured (the
+/// caller then mints the session from them via [`crate::auth::bootstrap_session`]).
+pub fn interactive_login() -> Result<Option<Session>> {
     // WebKitGTK's DMABUF renderer crashes on some (nested/virtualized) Wayland
     // compositors with "Error 71 (Protocol error)". Forcing it off makes the
     // login window render reliably everywhere; it only costs a little GPU
@@ -158,6 +161,24 @@ pub fn interactive_login() -> Result<Session> {
         glib::Propagation::Proceed
     });
 
+    // Primary completion signal: once the long-lived auth cookie lands, sign-in
+    // is done — close and let the caller mint the session from the cookies (the
+    // same pattern the marketplace app uses: detect the auth cookie, close).
+    // The localStorage scrape above is a fast-path bonus, not a requirement.
+    let cookies_ready = Rc::new(RefCell::new(false));
+    {
+        let cookies_ready = cookies_ready.clone();
+        glib::timeout_add_seconds_local(1, move || {
+            if cookie_jar_has_auth() {
+                *cookies_ready.borrow_mut() = true;
+                gtk::main_quit();
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
     webview.load_uri(LOGIN_URL);
     window.show_all();
     gtk::main();
@@ -167,9 +188,21 @@ pub fn interactive_login() -> Result<Session> {
         window.destroy();
     }
 
-    let session = result.borrow_mut().take();
-    match session {
-        Some(session) => Ok(session),
-        None => bail!("login window was closed before sign-in completed"),
+    // Fast path: the scraper caught a refresh token → full session already.
+    if let Some(session) = result.borrow_mut().take() {
+        return Ok(Some(session));
     }
+    // Otherwise the cookies are what matter; the caller bootstraps from them.
+    if *cookies_ready.borrow() || cookie_jar_has_auth() {
+        return Ok(None);
+    }
+    bail!("login window was closed before sign-in completed")
+}
+
+/// True once the persisted cookie jar holds the long-lived auth cookie.
+fn cookie_jar_has_auth() -> bool {
+    Session::cookie_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|t| t.contains("ESTSAUTHPERSISTENT"))
+        .unwrap_or(false)
 }
