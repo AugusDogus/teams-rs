@@ -7,5 +7,6 @@
 
 pub mod join;
 pub mod sdp;
+pub mod webrtc;
 
 pub use join::{JoinParams, JoinRequest};
