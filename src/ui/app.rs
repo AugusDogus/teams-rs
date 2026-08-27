@@ -129,6 +129,8 @@ pub struct AppRoot {
     /// Fetched inline message images, keyed by AMS object id.
     msg_images: HashMap<String, Arc<gpui::Image>>,
     msg_images_requested: std::collections::HashSet<String>,
+    /// Bundled Microsoft/Teams reaction emoji images, keyed by reaction key.
+    reaction_images: HashMap<String, Arc<gpui::Image>>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
     side_rows: Vec<SideRow>,
 
@@ -235,6 +237,7 @@ impl AppRoot {
             avatars_requested: std::collections::HashSet::new(),
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
+            reaction_images: load_reaction_images(),
             side_rows: Vec::new(),
             selected: None,
             selected_title: "Select a chat".into(),
@@ -1787,7 +1790,7 @@ impl AppRoot {
                         )
                         .children(self.render_msg_images(msg))
                         .when(!msg.reactions.is_empty(), |d| {
-                            d.child(render_reactions(&msg.reactions, t))
+                            d.child(render_reactions(&msg.reactions, &self.reaction_images, t))
                         })
                         .child(
                             div()
@@ -1838,7 +1841,7 @@ impl AppRoot {
                     .child(div().text_size(px(14.)).text_color(t.text_secondary).child(body))
                     .children(self.render_msg_images(msg))
                     .when(!msg.reactions.is_empty(), |d| {
-                        d.child(render_reactions(&msg.reactions, t))
+                        d.child(render_reactions(&msg.reactions, &self.reaction_images, t))
                     }),
             )
             .into_any_element()
@@ -1861,26 +1864,35 @@ impl AppRoot {
     }
 }
 
-/// Render reaction badges (emoji + count) as a small row.
-fn render_reactions(reactions: &[(String, usize)], t: Theme) -> impl IntoElement {
-    let mut row = h_flex().gap(px(4.)).pt(px(2.));
-    for (emoji, count) in reactions {
-        row = row.child(
-            h_flex()
-                .gap(px(3.))
-                .items_center()
-                .px(px(6.))
-                .py(px(1.))
-                .rounded(px(10.))
-                .bg(t.sidebar_item_background)
-                .border_1()
-                .border_color(t.border)
-                .text_size(px(12.))
-                .child(emoji.clone())
-                .when(*count > 1, |d| {
-                    d.child(div().text_color(t.text_tertiary).child(count.to_string()))
-                }),
-        );
+/// Render reaction badges (Fluent emoji image + count) as a small row.
+fn render_reactions(
+    reactions: &[(String, usize)],
+    images: &HashMap<String, Arc<gpui::Image>>,
+    t: Theme,
+) -> impl IntoElement {
+    let mut row = h_flex().gap(px(4.)).pt(px(3.));
+    for (key, count) in reactions {
+        let badge = h_flex()
+            .gap(px(3.))
+            .items_center()
+            .px(px(6.))
+            .py(px(1.))
+            .rounded(px(10.))
+            .bg(t.sidebar_item_background)
+            .border_1()
+            .border_color(t.border);
+        let badge = match images.get(key) {
+            Some(image) => badge.child(gpui::img(image.clone()).size(px(15.))),
+            None => badge.child(div().text_size(px(13.)).child(reaction_fallback(key))),
+        };
+        row = row.child(badge.when(*count > 1, |d| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(t.text_tertiary)
+                    .child(count.to_string()),
+            )
+        }));
     }
     row
 }
@@ -2179,7 +2191,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
             let reactions = m
                 .reactions()
                 .into_iter()
-                .map(|(key, count)| (reaction_emoji(&key), count))
+                .map(|(key, count)| (reaction_key(&key), count))
                 .collect();
             Some(MessageVm {
                 id: m.id.clone(),
@@ -2195,19 +2207,49 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
         .collect()
 }
 
-/// Map a Teams reaction key to a display emoji.
-fn reaction_emoji(key: &str) -> String {
+/// Normalize a Teams reaction key to one we have a bundled image for.
+fn reaction_key(key: &str) -> String {
     match key {
-        "like" => "👍",
+        "love" | "smile" => "heart",
+        "yes" => "like",
+        other => other,
+    }
+    .to_string()
+}
+
+/// Unicode fallback for a reaction key (used if the bundled image is missing).
+fn reaction_fallback(key: &str) -> &'static str {
+    match key {
         "heart" => "❤️",
         "laugh" => "😂",
         "surprised" => "😮",
         "sad" => "😢",
         "angry" => "😠",
-        "love" => "😍",
         _ => "👍",
     }
-    .to_string()
+}
+
+/// Load the bundled Teams/Fluent reaction emoji images.
+fn load_reaction_images() -> HashMap<String, Arc<gpui::Image>> {
+    let mut m = HashMap::new();
+    macro_rules! add {
+        ($k:literal, $path:literal) => {
+            m.insert(
+                $k.to_string(),
+                Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Png,
+                    include_bytes!($path).to_vec(),
+                )),
+            );
+        };
+    }
+    add!("like", "../../assets/emoji/like.png");
+    add!("heart", "../../assets/emoji/heart.png");
+    add!("laugh", "../../assets/emoji/laugh.png");
+    add!("surprised", "../../assets/emoji/surprised.png");
+    add!("sad", "../../assets/emoji/sad.png");
+    add!("angry", "../../assets/emoji/angry.png");
+    m
 }
 
 fn build_event(e: CalendarEvent) -> EventVm {
