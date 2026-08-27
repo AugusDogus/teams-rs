@@ -6,5 +6,6 @@
 //! JSON envelope Teams wraps a WebRTC SDP offer in to join a call.
 
 pub mod join;
+pub mod sdp;
 
 pub use join::{JoinParams, JoinRequest};

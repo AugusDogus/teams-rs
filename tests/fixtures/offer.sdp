@@ -1,0 +1,997 @@
+v=0
+o=- 1000000000000000001 2 IN IP4 127.0.0.1
+s=-
+b=CT:4000
+t=0 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS *
+a=group:BUNDLE 0 1 2 3 4 5 6 7 8 9 10 11 12
+m=audio 39012 RTP/SAVP 105 111 97 9 0 8 13 110 126
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app recv:dsh
+a=x-ssrc-range:45975572-45975572
+a=rtpmap:105 CN/48000
+a=rtpmap:111 opus/48000/2
+a=rtpmap:97 RED/8000
+a=rtpmap:9 G722/8000
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:13 CN/8000
+a=rtpmap:110 telephone-event/48000
+a=rtpmap:126 telephone-event/8000
+a=fmtp:111 minptime=10;useinbandfec=1
+a=fmtp:97 111/111
+a=rtcp:39012
+a=rtcp-fb:105 rrtr
+a=rtcp-fb:111 rrtr
+a=rtcp-fb:97 rrtr
+a=rtcp-fb:9 rrtr
+a=rtcp-fb:0 rrtr
+a=rtcp-fb:8 rrtr
+a=rtcp-fb:13 rrtr
+a=rtcp-fb:110 rrtr
+a=rtcp-fb:126 rrtr
+a=rtcp-fb:111 transport-cc
+a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=setup:actpass
+a=mid:0
+a=msid:00000000-0000-4000-8000-000000000060 00000000-0000-4000-8000-000000000061
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=candidate:1000000001 1 udp 2122129151 192.0.2.10 39012 typ host
+a=ice-options:trickle
+a=ssrc:45975572 cname:fixture01
+a=ssrc:45975572 msid:00000000-0000-4000-8000-000000000060 00000000-0000-4000-8000-000000000061
+a=rtcp-mux
+a=label:main-audio
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 45 103 107 109 115 117 40 46
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:1202341627-1202341726
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:46 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:46 apt=45
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:1
+a=msid:- 1
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:1202341627 fake_attribute:fake_value
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 45 103 107 109 115 117 40 46
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:3887215493-3887215493
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:46 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:46 apt=45
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:2
+a=msid:- 2
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:3887215493 cname:fixture01
+a=ssrc:3887215493 msid:- 2
+a=ssrc:513864952 cname:fixture01
+a=ssrc:513864952 msid:- 2
+a=ssrc-group:FID 3887215493 513864952
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 45 103 107 109 115 117 40 46
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:2497176223-2497176223
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:46 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:46 apt=45
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:3
+a=msid:- 3
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:2497176223 cname:fixture01
+a=ssrc:2497176223 msid:- 3
+a=ssrc:3475599383 cname:fixture01
+a=ssrc:3475599383 msid:- 3
+a=ssrc-group:FID 2497176223 3475599383
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 45 103 107 109 115 117 40 46
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:1582342545-1582342545
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:46 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:46 apt=45
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:4
+a=msid:- 4
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:1582342545 cname:fixture01
+a=ssrc:1582342545 msid:- 4
+a=ssrc:2330545733 cname:fixture01
+a=ssrc:2330545733 msid:- 4
+a=ssrc-group:FID 1582342545 2330545733
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 45 103 107 109 115 117 40 46
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:4000092808-4000092808
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:46 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:46 apt=45
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:5
+a=msid:- 5
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:4000092808 cname:fixture01
+a=ssrc:4000092808 msid:- 5
+a=ssrc:3821384623 cname:fixture01
+a=ssrc:3821384623 msid:- 5
+a=ssrc-group:FID 4000092808 3821384623
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 45 103 107 109 115 117 40 46
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:4253635619-4253635619
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:46 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:46 apt=45
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:6
+a=msid:- 6
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:4253635619 cname:fixture01
+a=ssrc:4253635619 msid:- 6
+a=ssrc:3526395912 cname:fixture01
+a=ssrc:3526395912 msid:- 6
+a=ssrc-group:FID 4253635619 3526395912
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 41 43 45 47 103 107 109 115 117 40 42 44 46 48
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:1-1
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:41 H264/90000
+a=rtpmap:43 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:47 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:42 rtx/90000
+a=rtpmap:44 rtx/90000
+a=rtpmap:46 rtx/90000
+a=rtpmap:48 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:41 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f
+a=fmtp:43 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=f4001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:47 level-idx=5;profile=1;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:42 apt=41
+a=fmtp:44 apt=43
+a=fmtp:46 apt=45
+a=fmtp:48 apt=47
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:41 rrtr
+a=rtcp-fb:43 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:47 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:42 rrtr
+a=rtcp-fb:44 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:48 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:7
+a=recvonly
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:1 cname:fixture00
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 41 43 45 47 103 107 109 115 117 40 42 44 46 48
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:1-1
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:41 H264/90000
+a=rtpmap:43 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:47 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:42 rtx/90000
+a=rtpmap:44 rtx/90000
+a=rtpmap:46 rtx/90000
+a=rtpmap:48 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:41 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f
+a=fmtp:43 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=f4001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:47 level-idx=5;profile=1;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:42 apt=41
+a=fmtp:44 apt=43
+a=fmtp:46 apt=45
+a=fmtp:48 apt=47
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:41 rrtr
+a=rtcp-fb:43 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:47 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:42 rrtr
+a=rtcp-fb:44 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:48 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:8
+a=recvonly
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:1 cname:fixture00
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 41 43 45 47 103 107 109 115 117 40 42 44 46 48
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:1-1
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:41 H264/90000
+a=rtpmap:43 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:47 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:42 rtx/90000
+a=rtpmap:44 rtx/90000
+a=rtpmap:46 rtx/90000
+a=rtpmap:48 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:41 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f
+a=fmtp:43 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=f4001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:47 level-idx=5;profile=1;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:42 apt=41
+a=fmtp:44 apt=43
+a=fmtp:46 apt=45
+a=fmtp:48 apt=47
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:41 rrtr
+a=rtcp-fb:43 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:47 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:42 rrtr
+a=rtcp-fb:44 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:48 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:9
+a=recvonly
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:1 cname:fixture00
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 41 43 45 47 103 107 109 115 117 40 42 44 46 48
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:1-1
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:41 H264/90000
+a=rtpmap:43 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:47 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:42 rtx/90000
+a=rtpmap:44 rtx/90000
+a=rtpmap:46 rtx/90000
+a=rtpmap:48 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:41 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f
+a=fmtp:43 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=f4001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:47 level-idx=5;profile=1;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:42 apt=41
+a=fmtp:44 apt=43
+a=fmtp:46 apt=45
+a=fmtp:48 apt=47
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:41 rrtr
+a=rtcp-fb:43 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:47 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:42 rrtr
+a=rtcp-fb:44 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:48 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:10
+a=recvonly
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:1 cname:fixture00
+a=rtcp-mux
+a=rtcp-rsize
+a=label:main-video
+m=video 39012 RTP/SAVP 102 104 108 114 116 39 45 103 107 109 115 117 40 46
+c=IN IP4 192.0.2.10
+a=x-signaling-fb:* x-message app send:src recv:src,vc
+a=x-ssrc-range:619270359-619270359
+a=rtpmap:102 H264/90000
+a=rtpmap:104 H264/90000
+a=rtpmap:108 H264/90000
+a=rtpmap:114 H264/90000
+a=rtpmap:116 H264/90000
+a=rtpmap:39 H264/90000
+a=rtpmap:45 AV1/90000
+a=rtpmap:103 rtx/90000
+a=rtpmap:107 rtx/90000
+a=rtpmap:109 rtx/90000
+a=rtpmap:115 rtx/90000
+a=rtpmap:117 rtx/90000
+a=rtpmap:40 rtx/90000
+a=rtpmap:46 rtx/90000
+a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=135000;max-fps=1500
+a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+a=fmtp:114 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+a=fmtp:116 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+a=fmtp:45 level-idx=5;profile=0;tier=0
+a=fmtp:103 apt=102
+a=fmtp:107 apt=104
+a=fmtp:109 apt=108
+a=fmtp:115 apt=114
+a=fmtp:117 apt=116
+a=fmtp:40 apt=39
+a=fmtp:46 apt=45
+a=rtcp:39012
+a=rtcp-fb:102 rrtr
+a=rtcp-fb:104 rrtr
+a=rtcp-fb:108 rrtr
+a=rtcp-fb:114 rrtr
+a=rtcp-fb:116 rrtr
+a=rtcp-fb:39 rrtr
+a=rtcp-fb:45 rrtr
+a=rtcp-fb:103 rrtr
+a=rtcp-fb:107 rrtr
+a=rtcp-fb:109 rrtr
+a=rtcp-fb:115 rrtr
+a=rtcp-fb:117 rrtr
+a=rtcp-fb:40 rrtr
+a=rtcp-fb:46 rrtr
+a=rtcp-fb:* goog-remb
+a=rtcp-fb:* transport-cc
+a=rtcp-fb:* ccm fir
+a=rtcp-fb:* nack
+a=rtcp-fb:* nack pli
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:2 http:\\www.webrtc.org\experiments\rtp-hdrext\abs-send-time
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:3 http:\\www.ietf.org\id\draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=extmap:12 https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension
+a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised
+a=setup:actpass
+a=mid:11
+a=msid:- 11
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=ssrc:619270359 cname:fixture01
+a=ssrc:619270359 msid:- 11
+a=ssrc:673749938 cname:fixture01
+a=ssrc:673749938 msid:- 11
+a=ssrc-group:FID 619270359 673749938
+a=rtcp-mux
+a=rtcp-rsize
+a=label:applicationsharing-video
+m=x-data 39012 RTP/SAVP 127 126
+c=IN IP4 192.0.2.10
+a=x-data-protocol:sctp
+a=x-ssrc-range:3849862538-3849862538
+a=rtpmap:127 x-data/90000
+a=rtpmap:126 rtx/90000
+a=fmtp:126 apt=127
+a=setup:actpass
+a=mid:12
+a=sendrecv
+a=ice-ufrag:fx03
+a=ice-pwd:fixtureIcePassword000001
+a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:01
+a=ice-options:trickle
+a=rtcp-mux
+a=label:data
+a=sctp-port:5000
+a=max-message-size:262144

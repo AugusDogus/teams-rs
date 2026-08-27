@@ -35,6 +35,7 @@ env_logger = "0.11"
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
 gtk = "0.18"
 glib = "0.18"
+webrtc = "0.20.3"
 
 [profile.dev]
 opt-level = 1
