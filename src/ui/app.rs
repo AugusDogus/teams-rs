@@ -214,6 +214,10 @@ pub struct AppRoot {
     lightbox_drag: Option<(f32, f32)>,
     /// True once a lightbox drag actually moved (suppresses the click toggle).
     lightbox_dragged: bool,
+    /// Display-time of the last cached message per conversation, plus which
+    /// conversations we've already checked on disk (for cache prefetching).
+    cache_last_time: HashMap<String, String>,
+    cache_checked: std::collections::HashSet<String>,
     /// Intrinsic pixel dimensions of fetched message images, keyed by object
     /// id (used to size the lightbox precisely for zooming).
     msg_image_dims: HashMap<String, (f32, f32)>,
@@ -333,6 +337,8 @@ impl AppRoot {
             lightbox_pan: (0., 0.),
             lightbox_drag: None,
             lightbox_dragged: false,
+            cache_last_time: HashMap::new(),
+            cache_checked: std::collections::HashSet::new(),
             msg_image_dims: HashMap::new(),
             people_results: Vec::new(),
             message_hits: Vec::new(),
@@ -469,11 +475,78 @@ impl AppRoot {
     }
 
     /// Persist the currently open conversation's messages to the local cache.
-    fn persist_messages(&self) {
-        if let Some(id) = &self.selected {
+    fn persist_messages(&mut self) {
+        if let Some(id) = self.selected.clone() {
             store::save(
-                &format!("msg-{}.json", store::conv_key(id)),
+                &format!("msg-{}.json", store::conv_key(&id)),
                 &self.messages,
+            );
+            if let Some(last) = self.messages.last() {
+                self.cache_last_time.insert(id, last.time.clone());
+            }
+        }
+    }
+
+    /// Keep message caches warm: whenever the sidebar shows a chat whose last
+    /// message is newer than its cached transcript, fetch and cache it in the
+    /// background. Opening a chat then renders content that already matches the
+    /// live state, so the open never visibly "settles" a stale cache.
+    fn prefetch_stale_chats(&mut self, cx: &mut Context<Self>) {
+        let candidates: Vec<(String, String)> = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter().take(15))
+            .filter(|c| Some(c.id.as_str()) != self.selected.as_deref())
+            .filter_map(|c| {
+                c.last_time
+                    .as_deref()
+                    .map(|iso| (c.id.clone(), short_time(iso)))
+            })
+            .collect();
+        let mut spawned = 0;
+        for (conv_id, expected) in candidates {
+            // Learn each chat's cached state from disk once per session.
+            if self.cache_checked.insert(conv_id.clone()) {
+                if let Some(msgs) = store::load::<Vec<MessageVm>>(&format!(
+                    "msg-{}.json",
+                    store::conv_key(&conv_id)
+                )) {
+                    if let Some(last) = msgs.last() {
+                        self.cache_last_time.insert(conv_id.clone(), last.time.clone());
+                    }
+                }
+            }
+            if self.cache_last_time.get(&conv_id).map(String::as_str) == Some(expected.as_str()) {
+                continue;
+            }
+            if spawned >= 6 {
+                break;
+            }
+            spawned += 1;
+            let client = self.client.clone();
+            let my_id = self.my_id.clone();
+            let fetch_id = conv_id.clone();
+            self.spawn_api(
+                cx,
+                async move { client.get_messages(&fetch_id, 50).await },
+                move |this, result, _| {
+                    let Ok(msgs) = result else { return };
+                    // Record the sidebar state this fetch covered — not the
+                    // transcript's own last time, which never matches when the
+                    // sidebar's lastMessage is a control/event message that the
+                    // transcript filters out (that mismatch caused a perpetual
+                    // refetch loop for meeting chats).
+                    this.cache_last_time.insert(conv_id.clone(), expected);
+                    // The user may have opened this chat while we fetched; the
+                    // open path owns its cache then.
+                    if this.selected.as_deref() == Some(conv_id.as_str()) {
+                        return;
+                    }
+                    let vms = build_message_list(&my_id, msgs);
+                    store::save(&format!("msg-{}.json", store::conv_key(&conv_id)), &vms);
+                    reflow_log(&format!("prefetched cache for {conv_id}"));
+                },
             );
         }
     }
@@ -512,6 +585,7 @@ impl AppRoot {
                         this.resolve_profiles(cx);
                         this.fetch_avatars(cx);
                         this.backfill_previews(cx);
+                        this.prefetch_stale_chats(cx);
                         this.persist_sidebar();
                     }
                     Err(e) => this.status = Some(format!("Failed to load chats: {e}")),
@@ -1018,11 +1092,22 @@ impl AppRoot {
             let fetch_id = chat_id.clone();
             self.spawn_api(
                 cx,
-                async move { client.get_messages(&fetch_id, 5).await },
+                async move { client.get_messages(&fetch_id, 50).await },
                 move |this, result, cx| {
                     let Ok(msgs) = result else { return };
                     let last_iso = msgs.last().and_then(|m| m.composetime.clone());
-                    let Some(last) = build_message_list(&my_id, msgs).pop() else {
+                    let vms = build_message_list(&my_id, msgs);
+                    // These chats never get a hydrated lastMessage from the
+                    // sidebar API, so the prefetcher can't see them go stale —
+                    // warm their message cache here instead (we fetched anyway).
+                    if this.selected.as_deref() != Some(chat_id.as_str()) {
+                        store::save(&format!("msg-{}.json", store::conv_key(&chat_id)), &vms);
+                        if let Some(last) = vms.last() {
+                            this.cache_last_time.insert(chat_id.clone(), last.time.clone());
+                        }
+                        reflow_log(&format!("backfill warmed cache for {chat_id}"));
+                    }
+                    let Some(last) = vms.into_iter().next_back() else {
                         return;
                     };
                     let prefix = if last.from_me { "You: " } else { "" };

@@ -12,7 +12,8 @@ fn main() {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_else(|| "unknown".into());
+    // No rerun-if-changed: cargo's default (any package file changed) keeps the
+    // stamp honest on every rebuild. An explicit .git/HEAD dependency was wrong
+    // — commits move refs/heads/<branch>, not HEAD, so the stamp went stale.
     println!("cargo:rustc-env=BUILD_STAMP={rev}@{secs}");
-    // Re-stamp when HEAD moves; timestamp still refreshes on any rebuild.
-    println!("cargo:rerun-if-changed=.git/HEAD");
 }
