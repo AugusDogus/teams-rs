@@ -43,15 +43,29 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   **Validated live against a self-meeting: join returns `200 OK`.** The join
   needs the full meeting context epconv resolves (`meetingInfo` organizer/tenant
   + `meetingData` code/*resolved* passcode + `groupChat`), not just the thread.
-- [ ] Receive the answer SDP: Teams accepts the join (200) but the answer
-  arrives async over Trouter to the `conversationUpdate` callback — our probe's
-  keepalive didn't surface it in a 10s window. Next signaling task.
-- [ ] **Decide the media library** (GStreamer / libwebrtc / webrtc-rs) — the
-  signaling handshake is now proven, so this is unblocked.
-- [ ] Audio pipeline, video, screen share, in-call roster UI.
+- [x] **Media library: GStreamer `webrtcbin`.** Real pipeline (mic→Opus→wb,
+  wb→Opus→speaker) generates an offer Teams accepts (`src/call/gst.rs`).
+- [x] Event delivery understood: after join, hit `links.subscribe` (broker
+  long-poll). Events arrive as its response `message` field — **base64 gzip of a
+  raw HTTP callback POST** (`POST …/conversationUpdate/ HTTP/1.1\r\n…\r\n\r\n<json>`),
+  the same POST that would otherwise go to our Trouter callback. Decoded in the
+  probe (`decode_event`).
+- [x] Call modality activates **only when the meeting is live with a real
+  participant** (a hostless scheduled meeting is inactive until then):
+  `activeModalities` gains `call`, `isMeetingActivated: true`.
+- [ ] **THE REMAINING BLOCKER — media controller rejects our SDP.** With
+  everything above working, the leg ends with `conversationEnd subCode=5426
+  "Did not receive valid response for JoinCall request from call modality
+  controller."` Our GStreamer offer is standard WebRTC; Teams' NGC media
+  controller wants its dialect. The captured Teams offer carries attributes ours
+  lacks: `a=x-signaling-fb:* x-message app recv:dsh`, `a=x-ssrc-range:<n>-<n>`,
+  session `b=CT`, and its own ssrc/candidate conventions. Next: shape the
+  GStreamer offer to match Teams' NGC SDP (`tests/fixtures/offer.sdp` is the
+  reference) until the media controller answers.
+- [ ] Then: set the answer, ICE→Connected, real mic, video, screen share, UI.
 
-Note: each probe run creates a call leg (a transient endpoint in the meeting);
-it doesn't send a leave, so a ghost participant may linger until it times out.
+Note: each probe run creates a call leg (a transient endpoint); it doesn't send
+a leave, so a ghost participant may linger until it times out.
 
 ## First live checkpoint
 
