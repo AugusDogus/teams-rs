@@ -244,6 +244,14 @@ pub struct Person {
     pub email: Option<String>,
 }
 
+/// Where a forwarded message came from.
+#[derive(Debug, Clone)]
+pub struct ForwardContext {
+    pub sender_id: String,
+    pub time: Option<String>,
+    pub thread_id: Option<String>,
+}
+
 /// A message that matched a full-text search.
 #[derive(Debug, Clone)]
 pub struct MessageHit {
@@ -260,6 +268,26 @@ impl Message {
         let from = self.from.as_ref()?;
         let mri = from.rsplit('/').next().unwrap_or(from);
         mri.strip_prefix("8:orgid:").map(|s| s.to_string())
+    }
+
+    /// If this message was forwarded, the original sender/time/thread.
+    pub fn forward_context(&self) -> Option<ForwardContext> {
+        let ctx = self.properties.as_ref()?.get("originalMessageContext")?;
+        let sender = ctx.get("originalSender")?.as_str()?;
+        Some(ForwardContext {
+            sender_id: sender
+                .strip_prefix("8:orgid:")
+                .unwrap_or(sender)
+                .to_string(),
+            time: ctx
+                .get("originalSentTime")
+                .and_then(|t| t.as_str())
+                .map(|s| s.to_string()),
+            thread_id: ctx
+                .get("originalThreadId")
+                .and_then(|t| t.as_str())
+                .map(|s| s.to_string()),
+        })
     }
 
     /// Reactions as `(reaction_key, count)` pairs (e.g. `("like", 2)`).

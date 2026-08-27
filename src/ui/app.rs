@@ -20,7 +20,9 @@ use gpui_component::{
     VirtualListScrollHandle,
 };
 
-use crate::api::models::{CalendarEvent, Chat, Message, MessageHit, Person, UpdatesResponse};
+use crate::api::models::{
+    CalendarEvent, Chat, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
+};
 use crate::api::TeamsClient;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::theme::{set_preference, Theme, ThemePreference};
@@ -86,6 +88,8 @@ struct MessageVm {
     reactions: Vec<(String, usize)>,
     /// AMS object ids of inline images in this message.
     images: Vec<String>,
+    /// Present if this message was forwarded from elsewhere.
+    forwarded: Option<ForwardContext>,
 }
 
 /// One rendered row of the (virtualized) sidebar list.
@@ -638,8 +642,37 @@ impl AppRoot {
                             .messages
                             .iter()
                             .filter_map(|m| m.sender_id.clone())
+                            .chain(
+                                this.messages
+                                    .iter()
+                                    .filter_map(|m| m.forwarded.as_ref().map(|f| f.sender_id.clone())),
+                            )
                             .collect();
-                        this.fetch_avatars_for(sender_ids, cx);
+                        this.fetch_avatars_for(sender_ids.clone(), cx);
+                        // Resolve forwarder names too.
+                        let missing: Vec<String> = sender_ids
+                            .into_iter()
+                            .filter(|id| !this.names.contains_key(id))
+                            .collect();
+                        if !missing.is_empty() {
+                            let client = this.client.clone();
+                            let mris: Vec<String> =
+                                missing.iter().map(|id| format!("8:orgid:{id}")).collect();
+                            this.spawn_api(
+                                cx,
+                                async move { client.fetch_profiles(&mris).await },
+                                |this, result, cx| {
+                                    if let Ok(map) = result {
+                                        for (mri, name) in map {
+                                            if let Some(id) = mri.strip_prefix("8:orgid:") {
+                                                this.names.insert(id.to_string(), name);
+                                            }
+                                        }
+                                        cx.notify();
+                                    }
+                                },
+                            );
+                        }
                         let image_ids: Vec<String> =
                             this.messages.iter().flat_map(|m| m.images.clone()).collect();
                         this.fetch_message_images(image_ids, cx);
@@ -1794,6 +1827,9 @@ impl AppRoot {
                         .max_w(px(560.))
                         .items_end()
                         .gap(px(2.))
+                        .when_some(msg.forwarded.as_ref(), |d, fwd| {
+                            d.child(self.render_forward_header(fwd, cx))
+                        })
                         .child(
                             div()
                                 .rounded(px(12.))
@@ -1854,12 +1890,52 @@ impl AppRoot {
                                     .child(msg.time.clone()),
                             ),
                     )
+                    .when_some(msg.forwarded.as_ref(), |d, fwd| {
+                        d.child(self.render_forward_header(fwd, cx))
+                    })
                     .child(div().text_size(px(14.)).text_color(t.text_secondary).child(body))
                     .children(self.render_msg_images(msg))
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(render_reactions(&msg.reactions, &self.reaction_images, t))
                     }),
             )
+            .into_any_element()
+    }
+
+    /// A "Forwarded from <name> · <time>" header, clickable to open the source.
+    fn render_forward_header(&self, fwd: &ForwardContext, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let name = self
+            .names
+            .get(&fwd.sender_id)
+            .cloned()
+            .unwrap_or_else(|| "someone".into());
+        let when = fwd
+            .time
+            .as_deref()
+            .map(short_time)
+            .unwrap_or_default();
+        let label = if when.is_empty() {
+            format!("↪ Forwarded from {name}")
+        } else {
+            format!("↪ Forwarded from {name} · {when}")
+        };
+        let thread = fwd.thread_id.clone();
+        let name2 = name.clone();
+        div()
+            .id(SharedString::from(format!("fwd-{}", fwd.sender_id)))
+            .text_size(px(11.5))
+            .text_color(t.text_tertiary)
+            .when(thread.is_some(), |d| {
+                d.cursor_pointer().hover(|d| d.text_color(t.accent)).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if let Some(tid) = thread.clone() {
+                            this.select_conversation(tid, name2.clone(), cx);
+                        }
+                    },
+                ))
+            })
+            .child(label)
             .into_any_element()
     }
 
@@ -2218,6 +2294,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 from_me,
                 reactions,
                 images,
+                forwarded: m.forward_context(),
             })
         })
         .collect()
