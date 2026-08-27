@@ -172,6 +172,9 @@ pub struct AppRoot {
     selected_title: String,
     messages: Vec<MessageVm>,
     last_message_id: Option<String>,
+    /// Newest message timestamp any other member of the open chat has read.
+    /// Own messages with a numeric id `<=` this are shown as "Seen".
+    read_until: Option<i64>,
 
     sidebar_scroll: VirtualListScrollHandle,
     transcript_scroll: ScrollHandle,
@@ -278,6 +281,7 @@ impl AppRoot {
             selected_title: "Select a chat".into(),
             messages: Vec::new(),
             last_message_id: None,
+            read_until: None,
             sidebar_scroll: VirtualListScrollHandle::new(),
             transcript_scroll: ScrollHandle::new(),
             cal_scroll: ScrollHandle::new(),
@@ -703,6 +707,7 @@ impl AppRoot {
         self.selected_title = title;
         self.messages.clear();
         self.last_message_id = None;
+        self.read_until = None;
         // Show cached messages immediately, then refresh live.
         if let Some(sel) = &self.selected {
             if let Some(msgs) =
@@ -739,6 +744,7 @@ impl AppRoot {
                     Ok(msgs) => {
                         this.messages = build_message_list(&my_id, msgs);
                         this.persist_messages();
+                        this.load_read_receipts(cx);
                         // Fetch avatars for message senders we don't have yet.
                         let sender_ids: Vec<String> = this
                             .messages
@@ -795,6 +801,34 @@ impl AppRoot {
                     }
                 }
                 cx.notify();
+            },
+        );
+    }
+
+    /// Fetch the other members' read positions for the open conversation and
+    /// record the newest message any of them has read (for "Seen" indicators).
+    fn load_read_receipts(&mut self, cx: &mut Context<Self>) {
+        let Some(conv_id) = self.selected.clone() else {
+            return;
+        };
+        let conv_for_check = conv_id.clone();
+        let my_mri = format!("8:orgid:{}", self.my_id);
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.get_consumption_horizons(&conv_id).await },
+            move |this, result, cx| {
+                if this.selected.as_deref() != Some(conv_for_check.as_str()) {
+                    return;
+                }
+                if let Ok(horizons) = result {
+                    this.read_until = horizons
+                        .into_iter()
+                        .filter(|(mri, _)| *mri != my_mri)
+                        .map(|(_, ms)| ms)
+                        .max();
+                    cx.notify();
+                }
             },
         );
     }
@@ -1619,6 +1653,14 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// `Some(true)` if the other member has read `msg`, `Some(false)` if merely
+    /// delivered, or `None` if we have no read-position data yet.
+    fn is_seen(&self, msg: &MessageVm) -> Option<bool> {
+        let read_until = self.read_until?;
+        let id = msg.id.parse::<i64>().ok()?;
+        Some(read_until >= id)
+    }
+
     fn render_transcript(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let has_selection = self.selected.is_some();
@@ -1628,8 +1670,9 @@ impl AppRoot {
         // monitors (Teams does the same).
         const MAX_W: f32 = 900.;
         let mut list = v_flex().w_full().max_w(px(MAX_W)).px(px(20.)).py(px(14.)).gap(px(12.));
-        for msg in &self.messages {
-            list = list.child(self.render_message(msg, cx));
+        let last_own = self.messages.iter().rposition(|m| m.from_me);
+        for (i, msg) in self.messages.iter().enumerate() {
+            list = list.child(self.render_message(msg, Some(i) == last_own, cx));
         }
 
         v_flex()
@@ -2108,9 +2151,15 @@ impl Render for AppRoot {
 }
 
 impl AppRoot {
-    fn render_message(&self, msg: &MessageVm, cx: &mut Context<Self>) -> AnyElement {
+    fn render_message(
+        &self,
+        msg: &MessageVm,
+        is_last_own: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = Theme::current(cx);
         let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone());
+        let receipt = is_last_own.then(|| self.is_seen(msg)).flatten();
 
         if msg.from_me {
             // Own messages: right-aligned rounded bubble.
@@ -2140,10 +2189,25 @@ impl AppRoot {
                             d.child(render_reactions(&msg.reactions, &self.reaction_images, t))
                         })
                         .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(t.text_ghost)
-                                .child(msg.time.clone()),
+                            h_flex()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(t.text_ghost)
+                                        .child(msg.time.clone()),
+                                )
+                                .when_some(receipt, |d, seen| {
+                                    let (label, color) = if seen {
+                                        ("Seen", t.accent)
+                                    } else {
+                                        ("Sent", t.text_ghost)
+                                    };
+                                    d.child(
+                                        div().text_size(px(10.)).text_color(color).child(label),
+                                    )
+                                }),
                         ),
                 )
                 .into_any_element();

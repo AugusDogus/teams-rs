@@ -194,6 +194,24 @@ pub struct Message {
     pub properties: Option<serde_json::Value>,
 }
 
+// ---- Read receipts: /api/chatsvc .../threads/{id}/consumptionhorizons ----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ConsumptionHorizonsResponse {
+    #[serde(default)]
+    pub consumptionhorizons: Vec<ConsumptionHorizon>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConsumptionHorizon {
+    /// Member MRI, e.g. `8:orgid:<guid>`.
+    #[serde(default)]
+    pub id: String,
+    /// `"<readUntilMs>;<lastReadMs>;<messageId>"`.
+    #[serde(default)]
+    pub consumptionhorizon: String,
+}
+
 // ---- Profiles: /api/mt .../users/fetch ----
 
 #[derive(Debug, Clone, Deserialize)]

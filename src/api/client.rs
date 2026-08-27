@@ -109,6 +109,43 @@ impl TeamsClient {
         Ok(parsed.messages)
     }
 
+    /// Per-member read positions for a thread. Returns `(mri, read_until_ms)`
+    /// where `read_until_ms` is the timestamp of the newest message that member
+    /// has consumed (messages whose numeric id is `<= read_until_ms` are read).
+    pub async fn get_consumption_horizons(&self, conv_id: &str) -> Result<Vec<(String, i64)>> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/threads/{}/consumptionhorizons",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .context("consumption-horizons request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading horizons body")?;
+        if !status.is_success() {
+            bail!("consumption-horizons returned {status}: {}", truncate(&text));
+        }
+        let parsed: crate::api::models::ConsumptionHorizonsResponse =
+            serde_json::from_str(&text).context("parsing consumption horizons")?;
+        Ok(parsed
+            .consumptionhorizons
+            .into_iter()
+            .filter_map(|h| {
+                let ms = h.consumptionhorizon.split(';').next()?.parse::<i64>().ok()?;
+                Some((h.id, ms))
+            })
+            .collect())
+    }
+
     /// Resolve display names for a batch of user MRIs (e.g. `8:orgid:<guid>`).
     /// Returns a map from MRI to display name; MRIs with no profile are omitted.
     pub async fn fetch_profiles(&self, mris: &[String]) -> Result<HashMap<String, String>> {
