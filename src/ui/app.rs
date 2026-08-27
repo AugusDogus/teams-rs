@@ -647,7 +647,7 @@ impl AppRoot {
                         let changed = new_last != this.last_message_id;
                         this.last_message_id = new_last;
                         if changed || !silent {
-                            this.transcript_scroll.scroll_to_bottom();
+                            this.scroll_transcript_to_bottom(cx);
                         }
                         if !silent {
                             this.status = None;
@@ -662,6 +662,22 @@ impl AppRoot {
                 cx.notify();
             },
         );
+    }
+
+    /// Scroll the transcript to the newest message. Deferred one tick so the
+    /// list is laid out first (a fresh `scroll_to_bottom` before layout is a
+    /// no-op because content height is still zero).
+    fn scroll_transcript_to_bottom(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(40))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.transcript_scroll.scroll_to_bottom();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn send_current_message(&mut self, cx: &mut Context<Self>) {
@@ -826,7 +842,7 @@ impl AppRoot {
                 key: "__teams".into(),
                 label: "Teams and channels".into(),
             });
-            if self.expanded_or("__teams", false) {
+            if self.expanded_or("__teams", true) {
                 for t in &self.teams {
                     rows.push(SideRow::Team {
                         id: t.id.clone(),
@@ -1277,7 +1293,7 @@ impl AppRoot {
         };
         match row {
             SideRow::Section { key, label } => {
-                let expanded = self.expanded_or(&key, key != "__teams");
+                let expanded = self.expanded_or(&key, true);
                 div()
                     .id(SharedString::from(format!("h-{key}")))
                     .h(px(28.))
