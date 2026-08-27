@@ -68,6 +68,8 @@ struct EventVm {
     location: String,
     online: bool,
     start: Option<chrono::DateTime<chrono::Local>>,
+    end: Option<chrono::DateTime<chrono::Local>>,
+    all_day: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,6 +78,11 @@ enum CalView {
     Week,
     Month,
 }
+
+/// Height of one hour row in the calendar time grid.
+const HOUR_H: f32 = 48.0;
+/// Width of the left-hand hour-label gutter.
+const GUTTER_W: f32 = 56.0;
 
 struct MessageVm {
     id: String,
@@ -145,6 +152,7 @@ pub struct AppRoot {
 
     sidebar_scroll: VirtualListScrollHandle,
     transcript_scroll: ScrollHandle,
+    cal_scroll: ScrollHandle,
     input: Entity<InputState>,
     search: Entity<InputState>,
     search_query: String,
@@ -249,6 +257,7 @@ impl AppRoot {
             last_message_id: None,
             sidebar_scroll: VirtualListScrollHandle::new(),
             transcript_scroll: ScrollHandle::new(),
+            cal_scroll: ScrollHandle::new(),
             input,
             search,
             search_query: String::new(),
@@ -265,6 +274,7 @@ impl AppRoot {
         this.start_realtime(cx);
         this.load_updates(false, cx);
         this.load_calendar(cx);
+        this.scroll_cal_to_morning(cx);
         this
     }
 
@@ -1005,6 +1015,7 @@ impl AppRoot {
                         action("act-calendar", IconName::Calendar, "Calendar").on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.view = AppView::Calendar;
+                                this.scroll_cal_to_morning(cx);
                                 cx.notify();
                             }),
                         ),
@@ -1299,6 +1310,7 @@ impl AppRoot {
                     cx.listener(|this, _, _, cx| {
                         this.cal_view = CalView::WorkWeek;
                         this.load_calendar(cx);
+                        this.scroll_cal_to_morning(cx);
                         cx.notify();
                     }),
                 ))
@@ -1306,6 +1318,7 @@ impl AppRoot {
                     |this, _, _, cx| {
                         this.cal_view = CalView::Week;
                         this.load_calendar(cx);
+                        this.scroll_cal_to_morning(cx);
                         cx.notify();
                     },
                 )))
@@ -1561,16 +1574,33 @@ impl AppRoot {
 
     fn render_calendar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (start, _end) = self.cal_range();
-        let body = match self.cal_view {
-            CalView::Month => self.render_month_grid(start, cx).into_any_element(),
-            CalView::WorkWeek => self.render_week_grid(start, 5, cx).into_any_element(),
-            CalView::Week => self.render_week_grid(start, 7, cx).into_any_element(),
-        };
-        div()
-            .id("calendar")
-            .size_full()
-            .overflow_y_scroll()
-            .child(body)
+        match self.cal_view {
+            CalView::Month => div()
+                .id("calendar")
+                .size_full()
+                .overflow_y_scroll()
+                .child(self.render_month_grid(start, cx))
+                .into_any_element(),
+            CalView::WorkWeek => self.render_time_grid(start, 5, cx).into_any_element(),
+            CalView::Week => self.render_time_grid(start, 7, cx).into_any_element(),
+        }
+    }
+
+    /// Scroll the calendar time grid so the working day is visible on open,
+    /// deferred one tick so the grid is laid out first.
+    fn scroll_cal_to_morning(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(40))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // 7 AM near the top; offsets grow negative as content scrolls up.
+                this.cal_scroll
+                    .set_offset(gpui::point(px(0.), px(-7.0 * HOUR_H)));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn cal_title(&self) -> String {
@@ -1596,32 +1626,36 @@ impl AppRoot {
             .tap_sort()
     }
 
-    fn render_week_grid(
+    /// A day/week view rendered as a real time grid: an hour axis down the left,
+    /// events positioned and sized by their start/end times, all-day events in a
+    /// header band, and a live "now" line on today's column.
+    fn render_time_grid(
         &self,
         start: chrono::NaiveDate,
         days: i64,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        use chrono::{Duration, Timelike};
         let t = Theme::current(cx);
-        let today = chrono::Local::now().date_naive();
-        let mut cols = h_flex().h_full().items_start();
+        let now = chrono::Local::now();
+        let today = now.date_naive();
+        let now_frac = now.hour() as f32 + now.minute() as f32 / 60.0;
+
+        // ---- Day header + all-day band ----
+        let mut header = h_flex().w_full().border_b_1().border_color(t.border);
+        header = header.child(div().w(px(GUTTER_W)).flex_none());
+        let mut allday_cells: Vec<AnyElement> = Vec::new();
+        let mut any_allday = false;
         for i in 0..days {
-            let day = start + chrono::Duration::days(i);
+            let day = start + Duration::days(i);
             let is_today = day == today;
-            let mut col = v_flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .border_r_1()
-                .border_color(t.border);
-            col = col.child(
+            header = header.child(
                 v_flex()
-                    .py_2()
+                    .flex_1()
+                    .min_w_0()
                     .items_center()
+                    .py_2()
                     .gap(px(1.))
-                    .border_b_1()
-                    .border_color(t.border)
-                    .when(is_today, |d| d.bg(t.sidebar_item_background))
                     .child(
                         div()
                             .text_size(px(11.))
@@ -1630,19 +1664,145 @@ impl AppRoot {
                     )
                     .child(
                         div()
+                            .text_size(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if is_today { t.accent } else { t.text })
                             .child(day.format("%-d").to_string()),
                     ),
             );
-            let mut list = v_flex().p_1().gap_1();
-            for e in self.events_on(day) {
-                list = list.child(event_chip(e, cx));
+            let mut cell = v_flex()
+                .flex_1()
+                .min_w_0()
+                .p(px(2.))
+                .gap(px(2.))
+                .border_r_1()
+                .border_color(t.border);
+            for e in self.events_on(day).into_iter().filter(|e| e.all_day) {
+                any_allday = true;
+                cell = cell.child(allday_chip(e, &t));
             }
-            col = col.child(list);
-            cols = cols.child(col);
+            allday_cells.push(cell.into_any_element());
         }
-        cols
+        let allday_row = any_allday.then(|| {
+            let mut row = h_flex()
+                .w_full()
+                .items_start()
+                .border_b_1()
+                .border_color(t.border);
+            row = row.child(
+                div()
+                    .w(px(GUTTER_W))
+                    .flex_none()
+                    .py(px(4.))
+                    .pr_2()
+                    .text_right()
+                    .text_size(px(10.))
+                    .text_color(t.text_tertiary)
+                    .child("all day"),
+            );
+            for c in allday_cells {
+                row = row.child(c);
+            }
+            row
+        });
+
+        // ---- Time body ----
+        let mut gutter = v_flex().w(px(GUTTER_W)).flex_none();
+        for h in 0..24u32 {
+            gutter = gutter.child(
+                div()
+                    .h(px(HOUR_H))
+                    .w_full()
+                    .flex()
+                    .justify_end()
+                    .items_start()
+                    .pr_2()
+                    .pt(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(t.text_tertiary)
+                            .child(format_hour(h)),
+                    ),
+            );
+        }
+
+        let mut grid = h_flex().w_full().items_start().child(gutter);
+        for i in 0..days {
+            let day = start + Duration::days(i);
+            let is_today = day == today;
+            let mut col = div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h(px(24.0 * HOUR_H))
+                .border_r_1()
+                .border_color(t.border);
+            // Hour gridlines.
+            let mut lines = v_flex().absolute().inset_0();
+            for _ in 0..24 {
+                lines = lines.child(
+                    div()
+                        .h(px(HOUR_H))
+                        .w_full()
+                        .border_t_1()
+                        .border_color(t.border),
+                );
+            }
+            col = col.child(lines);
+            // Timed events.
+            for e in self.events_on(day).into_iter().filter(|e| !e.all_day) {
+                let Some(s) = e.start else { continue };
+                let sf = s.hour() as f32 + s.minute() as f32 / 60.0;
+                let ef = e
+                    .end
+                    .map(|en| {
+                        if en.date_naive() == day {
+                            en.hour() as f32 + en.minute() as f32 / 60.0
+                        } else {
+                            24.0
+                        }
+                    })
+                    .unwrap_or(sf + 0.5)
+                    .max(sf + 0.25);
+                col = col.child(event_block(e, &t, sf * HOUR_H, ((ef - sf) * HOUR_H).max(18.0)));
+            }
+            // Live "now" line.
+            if is_today {
+                col = col.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(now_frac * HOUR_H))
+                        .h(px(2.))
+                        .bg(t.accent)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(-3.))
+                                .left(px(-3.))
+                                .size(px(8.))
+                                .rounded_full()
+                                .bg(t.accent),
+                        ),
+                );
+            }
+            grid = grid.child(col);
+        }
+
+        v_flex()
+            .size_full()
+            .child(header)
+            .children(allday_row)
+            .child(
+                div()
+                    .id("cal-body")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.cal_scroll)
+                    .child(grid),
+            )
     }
 
     fn render_month_grid(
@@ -1720,8 +1880,40 @@ impl AppRoot {
 }
 
 /// A compact event card used inside week-view day columns.
-fn event_chip(e: &EventVm, cx: &App) -> AnyElement {
-    let t = Theme::current(cx);
+/// Format a 0..24 hour as a compact 12-hour label, e.g. `9 AM`, `12 PM`.
+fn format_hour(h: u32) -> String {
+    let (h12, ap) = match h {
+        0 => (12, "AM"),
+        1..=11 => (h, "AM"),
+        12 => (12, "PM"),
+        _ => (h - 12, "PM"),
+    };
+    format!("{} {}", h12, ap)
+}
+
+/// A pill shown in the all-day band above the time grid.
+fn allday_chip(e: &EventVm, t: &Theme) -> AnyElement {
+    let mut bg = t.accent;
+    bg.a = 0.18;
+    div()
+        .truncate()
+        .px_1()
+        .py(px(1.))
+        .rounded(px(4.))
+        .bg(bg)
+        .border_l_2()
+        .border_color(t.accent)
+        .text_size(px(11.))
+        .text_color(t.text)
+        .child(e.subject.clone())
+        .into_any_element()
+}
+
+/// An event positioned within a day column: `top`/`height` are pixel offsets
+/// from the top of the 24-hour grid.
+fn event_block(e: &EventVm, t: &Theme, top: f32, height: f32) -> AnyElement {
+    let mut bg = t.accent;
+    bg.a = 0.16;
     let time = e
         .start
         .map(|s| s.format("%-I:%M %p").to_string())
@@ -1731,29 +1923,39 @@ fn event_chip(e: &EventVm, cx: &App) -> AnyElement {
     } else {
         e.location.clone()
     };
+    let compact = height < 34.0;
     v_flex()
-        .p_1()
-        .gap_0p5()
+        .absolute()
+        .top(px(top))
+        .left(px(3.))
+        .right(px(3.))
+        .h(px(height))
+        .overflow_hidden()
+        .px_1()
+        .py(px(1.))
         .rounded(px(5.))
-        .bg(t.sidebar_item_background)
+        .bg(bg)
         .border_l_2()
         .border_color(t.accent)
         .child(
             div()
-                .text_size(px(12.))
                 .truncate()
+                .text_size(px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.text)
                 .child(e.subject.clone()),
         )
-        .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(time))
-        .when(!subtitle.is_empty(), |d| {
+        .when(!compact, |d| {
             d.child(
                 div()
-                    .text_size(px(11.))
                     .truncate()
-                    .text_color(t.text_tertiary)
-                    .child(subtitle),
+                    .text_size(px(10.))
+                    .text_color(t.text_secondary)
+                    .child(if subtitle.is_empty() {
+                        time.clone()
+                    } else {
+                        format!("{} · {}", time, subtitle)
+                    }),
             )
         })
         .into_any_element()
@@ -2351,11 +2553,20 @@ fn build_event(e: CalendarEvent) -> EventVm {
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
             .map(|dt| dt.with_timezone(&chrono::Local))
     };
+    let start = fmt(&e.start_time);
+    let end = fmt(&e.end_time);
+    // Treat multi-hour spans covering (almost) a whole day as all-day.
+    let all_day = match (start, end) {
+        (Some(s), Some(en)) => (en - s) >= chrono::Duration::hours(22),
+        _ => false,
+    };
     EventVm {
         subject: e.subject.unwrap_or_else(|| "(no subject)".into()),
         location: e.location.unwrap_or_default(),
         online: e.is_online_meeting,
-        start: fmt(&e.start_time),
+        start,
+        end,
+        all_day,
     }
 }
 
