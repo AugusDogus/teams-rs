@@ -96,10 +96,21 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   after join (missing → roster admits us `active` then drops us to `inactive`).
   With these, the probe shows up as "Augie Luebbers" in the meeting Participants
   and a 440 Hz test tone it sends is **heard live in the meeting**.
-- [ ] Then: receive/play remote audio (`updateMediaDescriptions` may be needed to
-  open the recv channel), real mic (`pipewiresrc`), video (backfill the rejected
-  mids in `from_teams_answer`), screen share, in-call UI/roster, and wire this
-  into the app (replace the `open_meeting_window()` stub).
+- [x] **Receive audio works.** Once media is up, `webrtcbin` fires a src pad for
+  the conference mix, which `link_incoming_audio` wires to playback
+  (`rtpopusdepay ! opusdec ! … ! autoaudiosink`). No extra signaling was needed —
+  it arrives as soon as ICE completes. Two-way audio confirmed: probe sends a tone
+  the meeting hears, and receives/plays the meeting's audio.
+
+Audio calling is functionally complete (`call-probe` binary). Remaining is
+productization:
+- [ ] Wire calling into the GPUI app: replace the `open_meeting_window()` stub
+  with an in-call surface (join/leave, mute, roster), driven by `call::gst` +
+  the signaling in `call-probe` lifted into a reusable module.
+- [ ] Real mic is already the probe default (`autoaudiosrc`); add device
+  selection + a proper mute (endpoint state `isMuted`).
+- [ ] Video (backfill the rejected mids in `from_teams_answer` and template the
+  video m-lines) and screen share.
 
 Note: each probe run creates a call leg (a transient endpoint); it doesn't send
 a leave, so a ghost participant may linger until it times out.
