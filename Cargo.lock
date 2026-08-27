@@ -8438,6 +8438,7 @@ dependencies = [
  "chrono",
  "directories",
  "env_logger",
+ "flate2",
  "futures",
  "futures-util",
  "glib 0.18.5",

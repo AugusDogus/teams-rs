@@ -138,7 +138,27 @@ async fn main() -> Result<()> {
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     println!("    join status: {status}");
-    println!("    join body: {}", &body[..body.len().min(600)]);
+
+    // The join response's `links.subscribe` activates event delivery: hitting it
+    // tells the broker to push conversation updates (the answer SDP, roster) to
+    // our Trouter connection. Without it, nothing arrives. Keep the long-poll
+    // chain alive in the background.
+    if let Some(sub) = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|j| j.pointer("/links/subscribe").and_then(|v| v.as_str()).map(String::from))
+    {
+        println!("    subscribing for events (broker long-poll)…");
+        let http2 = http.clone();
+        let token = auth.skype_token.clone();
+        tokio::spawn(async move { broker_subscribe_loop(http2, token, sub).await });
+    } else if body.contains("lobbyParticipant") {
+        println!(
+            "    ** placed in the meeting LOBBY — admit this endpoint from another\n\
+             \x20      device, or set the meeting to bypass the lobby, then media negotiates."
+        );
+    } else {
+        println!("    join body had no links.subscribe: {}", &body[..body.len().min(200)]);
+    }
 
     // 7. The answer SDP arrives over Trouter; feed it to the pipeline and watch
     //    ICE come up. Needs the meeting to be live on another device.
@@ -154,6 +174,7 @@ async fn main() -> Result<()> {
             }
             continue;
         };
+        log_frame_url(&frame);
         if !answered {
             if let Some(answer) = extract_answer_sdp(&frame) {
                 println!("    answer SDP received ({} bytes) — setting on pipeline", answer.len());
@@ -174,16 +195,50 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// Pull an SDP answer out of a Trouter frame that carries a conversationUpdate.
-/// The frame is `3:::{…,"body":"<json with mediaContent.blob>"}`.
-fn extract_answer_sdp(frame: &str) -> Option<String> {
-    if !frame.contains("v=0") || !frame.contains("m=audio") {
-        return None;
+/// Keep the broker subscription alive so events push to our Trouter. Each GET
+/// returns a `nextSubscribeUrl` to poll again (202) or times out empty (204).
+async fn broker_subscribe_loop(http: reqwest::Client, skype_token: String, mut url: String) {
+    for _ in 0..40 {
+        let resp = match http
+            .get(&url)
+            .header("x-skypetoken", &skype_token)
+            .header("Origin", consts::ORIGIN)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                println!("    [subscribe] error: {e}");
+                return;
+            }
+        };
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if let Some(next) = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|j| j.get("nextSubscribeUrl").and_then(|v| v.as_str()).map(String::from))
+        {
+            url = next;
+        }
+        if !status.is_success() && status.as_u16() != 204 {
+            println!("    [subscribe] status {status}; stopping");
+            return;
+        }
     }
+}
+
+/// Pull an SDP answer out of a Trouter frame that carries a conversationUpdate.
+/// The frame is `3:::{…,"url":"…","body":"<base64 gzip json>"}`; the body is
+/// gzip-compressed, so a raw text scan never sees the SDP.
+fn extract_answer_sdp(frame: &str) -> Option<String> {
     let data = frame.splitn(4, ':').nth(3)?;
     let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    let url = outer.get("url").and_then(|u| u.as_str()).unwrap_or("");
+    if !url.contains("conversation") {
+        return None;
+    }
     let body = outer.get("body")?.as_str()?;
-    let inner: serde_json::Value = serde_json::from_str(body).ok()?;
+    let inner: serde_json::Value = decode_frame_body(body)?;
     // Search the payload for a mediaContent.blob that looks like SDP.
     fn find_blob(v: &serde_json::Value) -> Option<String> {
         match v {
@@ -200,6 +255,35 @@ fn extract_answer_sdp(frame: &str) -> Option<String> {
         }
     }
     find_blob(&inner)
+}
+
+/// A Trouter frame body is either plain JSON or base64-encoded gzip JSON.
+fn decode_frame_body(body: &str) -> Option<serde_json::Value> {
+    if let Ok(v) = serde_json::from_str(body) {
+        return Some(v);
+    }
+    use base64::Engine as _;
+    let gz = base64::engine::general_purpose::STANDARD.decode(body).ok()?;
+    let mut out = String::new();
+    use std::io::Read as _;
+    flate2::read::GzDecoder::new(&gz[..])
+        .read_to_string(&mut out)
+        .ok()?;
+    serde_json::from_str(&out).ok()
+}
+
+/// Log the method+url of each pushed Trouter frame, so we can see call events.
+fn log_frame_url(frame: &str) {
+    if let Some(data) = frame.splitn(4, ':').nth(3) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(data) {
+            let method = v.get("method").and_then(|m| m.as_str()).unwrap_or("");
+            let url = v.get("url").and_then(|u| u.as_str()).unwrap_or("");
+            if !url.is_empty() {
+                let tail = url.rsplit('/').filter(|s| !s.is_empty()).next().unwrap_or(url);
+                println!("    [frame] {method} …/{tail}");
+            }
+        }
+    }
 }
 
 /// What we're joining, parsed from the CLI argument.
