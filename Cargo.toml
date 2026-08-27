@@ -40,6 +40,9 @@ rtc = "0.20.3"
 sha2 = "0.10"
 rand = "0.8"
 async-trait = "0.1.92"
+gstreamer = "0.25.3"
+gstreamer-webrtc = "0.25.2"
+gstreamer-sdp = "0.25.3"
 
 [profile.dev]
 opt-level = 1

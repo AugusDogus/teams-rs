@@ -5,6 +5,7 @@
 //! `docs/native-calling.md` for the plan. This module owns the signaling: the
 //! JSON envelope Teams wraps a WebRTC SDP offer in to join a call.
 
+pub mod gst;
 pub mod join;
 pub mod sdp;
 pub mod webrtc;

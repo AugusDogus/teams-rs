@@ -1,7 +1,7 @@
-//! Signaling-handshake probe for native calling. Runs the reverse-engineered
-//! flow end to end and prints each step's result, so we can validate it against
-//! a live call without any GUI. Media library is TBD; this only proves the
-//! handshake (a 2xx + an answer SDP over Trouter).
+//! End-to-end native-call probe. Runs the reverse-engineered flow with the real
+//! GStreamer `webrtcbin` media pipeline: authz → Trouter → registrar → epconv →
+//! GStreamer offer → join → feed the answer back and watch ICE come up. Prints
+//! each step so we can validate against a live meeting without any GUI.
 //!
 //! Usage: call-probe <meeting-link | thread-id | callee-mri>
 //!   e.g. call-probe 'https://teams.microsoft.com/meet/2883...?p=6TBj...'  (meeting)
@@ -26,7 +26,7 @@ use teams_client::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
     ParticipantFrom,
 };
-use teams_client::call::{sdp, webrtc, JoinParams};
+use teams_client::call::{gst::GstCall, sdp, JoinParams};
 use teams_client::consts;
 
 #[tokio::main]
@@ -61,7 +61,8 @@ async fn main() -> Result<()> {
 
     // 2. Calling Trouter: connect, get surl, keep it alive for the answer.
     println!("[2] connecting calling Trouter…");
-    let surl = connect_calling_trouter(&tokens).await?;
+    let (frames_tx, mut frames_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let surl = connect_calling_trouter(&tokens, frames_tx).await?;
     println!("    surl = {surl}");
 
     // 3. Register the endpoint for calls.
@@ -94,10 +95,19 @@ async fn main() -> Result<()> {
         println!("    resolved thread = {}", m.group_chat.thread_id);
     }
 
-    // 6. Offer (spike) → shape → join POST.
-    println!("[5] generating WebRTC offer (spike)…");
-    let offer = webrtc::build_offer(false).await.context("build_offer")?;
-    let shaped = sdp::to_teams_offer(&offer.sdp);
+    // 6. Real media offer via GStreamer webrtcbin → shape → join POST.
+    println!("[5] building GStreamer media pipeline + offer…");
+    let call = tokio::task::spawn_blocking(|| {
+        // Silent tone: exercises the send path without a mic or blasting audio
+        // into a live meeting. The app will use a real `pipewiresrc`.
+        let call = GstCall::new(Some("audiotestsrc is-live=true wave=silence"))?;
+        let offer = call.create_offer()?;
+        anyhow::Ok((call, offer))
+    })
+    .await
+    .context("gst offer task")??;
+    let (call, raw_offer) = call;
+    let shaped = sdp::to_teams_offer(&raw_offer);
     println!("    offer: {} bytes, {} m-lines", shaped.len(), shaped.matches("\nm=").count() + 1);
 
     let media = audio_media_descriptions(&shaped);
@@ -130,11 +140,66 @@ async fn main() -> Result<()> {
     println!("    join status: {status}");
     println!("    join body: {}", &body[..body.len().min(600)]);
 
-    // 7. The answer SDP arrives over Trouter; wait briefly and report.
-    println!("[7] waiting for the answer over Trouter (10s)…");
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    println!("    (see [trouter] lines above for pushed conversationUpdate frames)");
+    // 7. The answer SDP arrives over Trouter; feed it to the pipeline and watch
+    //    ICE come up. Needs the meeting to be live on another device.
+    println!("[7] waiting for the answer over Trouter (25s)…");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    let mut answered = false;
+    while tokio::time::Instant::now() < deadline {
+        let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_secs(2), frames_rx.recv()).await
+        else {
+            if answered {
+                println!("    ICE state: {:?}", call.ice_connection_state());
+            }
+            continue;
+        };
+        if !answered {
+            if let Some(answer) = extract_answer_sdp(&frame) {
+                println!("    answer SDP received ({} bytes) — setting on pipeline", answer.len());
+                let webrtc_answer = sdp::from_teams_answer(&answer);
+                if let Err(e) = call.set_answer(&webrtc_answer) {
+                    println!("    set_answer failed: {e:#}");
+                } else {
+                    answered = true;
+                }
+            }
+        }
+    }
+    if answered {
+        println!("    final ICE state: {:?}", call.ice_connection_state());
+    } else {
+        println!("    no answer SDP arrived (is the meeting live on another device?)");
+    }
     Ok(())
+}
+
+/// Pull an SDP answer out of a Trouter frame that carries a conversationUpdate.
+/// The frame is `3:::{…,"body":"<json with mediaContent.blob>"}`.
+fn extract_answer_sdp(frame: &str) -> Option<String> {
+    if !frame.contains("v=0") || !frame.contains("m=audio") {
+        return None;
+    }
+    let data = frame.splitn(4, ':').nth(3)?;
+    let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    let body = outer.get("body")?.as_str()?;
+    let inner: serde_json::Value = serde_json::from_str(body).ok()?;
+    // Search the payload for a mediaContent.blob that looks like SDP.
+    fn find_blob(v: &serde_json::Value) -> Option<String> {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(serde_json::Value::String(b)) = m.get("blob") {
+                    if b.starts_with("v=0") {
+                        return Some(b.clone());
+                    }
+                }
+                m.values().find_map(find_blob)
+            }
+            serde_json::Value::Array(a) => a.iter().find_map(find_blob),
+            _ => None,
+        }
+    }
+    find_blob(&inner)
 }
 
 /// What we're joining, parsed from the CLI argument.
@@ -202,7 +267,10 @@ fn audio_media_descriptions(sdp: &str) -> Vec<MediaDescription> {
 /// Connect the calling Trouter (UA `SkypeSpaces`), authenticate, and return the
 /// `surl`. Spawns a task that keeps the socket alive and prints pushed frames
 /// (which carry the answer SDP).
-async fn connect_calling_trouter(tokens: &Arc<TokenManager>) -> Result<String> {
+async fn connect_calling_trouter(
+    tokens: &Arc<TokenManager>,
+    frames_tx: tokio::sync::mpsc::UnboundedSender<String>,
+) -> Result<String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -282,18 +350,25 @@ async fn connect_calling_trouter(tokens: &Arc<TokenManager>) -> Result<String> {
     }
     let surl = surl.context("trouter did not report a surl")?;
 
-    // Keepalive + print pushed frames (the answer arrives here).
+    // Keepalive + print pushed frames (the answer arrives here). Ack every
+    // message frame (socket.io `6:::<id>`) so Teams keeps delivering.
     tokio::spawn(async move {
         while let Some(Ok(msg)) = ws.next().await {
             if let Message::Text(t) = msg {
                 let mut p = t.splitn(4, ':');
                 let ptype = p.next().unwrap_or("");
                 let id = p.next().unwrap_or("");
-                if ptype == "2" {
-                    let _ = ws.send(Message::Text("2::".into())).await;
-                } else if ptype == "3" {
-                    println!("[trouter] {}", &t[..t.len().min(400)]);
-                    let _ = id;
+                match ptype {
+                    "2" => {
+                        let _ = ws.send(Message::Text("2::".into())).await;
+                    }
+                    "3" | "4" | "5" => {
+                        if !id.is_empty() {
+                            let _ = ws.send(Message::Text(format!("6:::{id}"))).await;
+                        }
+                        let _ = frames_tx.send(t.to_string());
+                    }
+                    _ => {}
                 }
             }
         }
