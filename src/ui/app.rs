@@ -49,6 +49,9 @@ struct ChatVm {
     user_id: Option<String>,
     /// Other members' object ids, for naming/avataring unnamed group chats.
     member_ids: Vec<String>,
+    /// ISO timestamp of the last message, for the relative-age label.
+    #[serde(default)]
+    last_time: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -974,6 +977,7 @@ impl AppRoot {
                 async move { client.get_messages(&fetch_id, 5).await },
                 move |this, result, cx| {
                     let Ok(msgs) = result else { return };
+                    let last_iso = msgs.last().and_then(|m| m.composetime.clone());
                     let Some(last) = build_message_list(&my_id, msgs).pop() else {
                         return;
                     };
@@ -985,6 +989,7 @@ impl AppRoot {
                     for c in this.folders.iter_mut().flat_map(|f| f.chats.iter_mut()) {
                         if c.id == chat_id {
                             c.preview = s.clone();
+                            c.last_time = last_iso.clone();
                         }
                     }
                     this.persist_sidebar();
@@ -1873,15 +1878,30 @@ impl AppRoot {
                             .child(chat.preview.clone()),
                     ),
             )
-            .when(chat.unread, |d| {
-                d.child(
-                    div()
-                        .flex_shrink_0()
-                        .size(px(7.))
-                        .rounded_full()
-                        .bg(t.accent),
-                )
-            })
+            .child(
+                v_flex()
+                    .flex_shrink_0()
+                    .h(px(36.))
+                    .items_end()
+                    .justify_between()
+                    .child(if chat.unread {
+                        div()
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(t.accent)
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
+                    .children(
+                        chat.last_time
+                            .as_deref()
+                            .and_then(rel_time)
+                            .map(|age| {
+                                div().text_size(px(11.)).text_color(t.text_ghost).child(age)
+                            }),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -2652,9 +2672,27 @@ impl AppRoot {
             .collect()
     }
 
+    /// Cursor-anchored zoom, ported from Zed's image viewer: keep the point
+    /// under `center` stationary while the scale changes.
+    fn lightbox_set_zoom(&mut self, new_zoom: f32, center: Option<(f32, f32)>, viewport: (f32, f32)) {
+        let old_zoom = self.lightbox_zoom;
+        self.lightbox_zoom = new_zoom.clamp(1.0, 20.0);
+        if let Some((cx_, cy)) = center {
+            let rel = (cx_ - viewport.0 / 2., cy - viewport.1 / 2.);
+            let off = (rel.0 - self.lightbox_pan.0, rel.1 - self.lightbox_pan.1);
+            let ratio = self.lightbox_zoom / old_zoom;
+            self.lightbox_pan.0 += off.0 * (1.0 - ratio);
+            self.lightbox_pan.1 += off.1 * (1.0 - ratio);
+        }
+        if self.lightbox_zoom <= 1.0 + f32::EPSILON {
+            self.lightbox_pan = (0., 0.);
+        }
+    }
+
     /// Full-window dimmed overlay showing one message image at full available
-    /// resolution. Scroll wheel zooms (fit → 8x), dragging pans, clicking the
-    /// image toggles fit/2x, clicking the backdrop dismisses.
+    /// resolution. Scroll wheel and pinch zoom anchored at the cursor (fit →
+    /// 20x), dragging pans, clicking the image toggles fit/2x, clicking the
+    /// backdrop dismisses.
     fn render_lightbox(&self, oid: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let image = self.msg_images.get(oid).cloned();
         let viewport = window.viewport_size();
@@ -2684,14 +2722,30 @@ impl AppRoot {
                 this.lightbox_dragged = false;
                 cx.notify();
             }))
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
-                let dy = f32::from(e.delta.pixel_delta(px(40.)).y);
-                let factor = (dy * 0.005).exp();
-                let zoom = (this.lightbox_zoom * factor).clamp(1.0, 8.0);
-                if zoom <= 1.0 + f32::EPSILON {
-                    this.lightbox_pan = (0., 0.);
-                }
-                this.lightbox_zoom = zoom;
+            .on_scroll_wheel(cx.listener(move |this, e: &gpui::ScrollWheelEvent, _, cx| {
+                // Zed's delta -> factor mapping (SCROLL_LINE_MULTIPLIER = 20).
+                let dy = match e.delta {
+                    gpui::ScrollDelta::Pixels(p) => f32::from(p.y),
+                    gpui::ScrollDelta::Lines(l) => l.y * 20.0,
+                };
+                let factor = if dy > 0.0 {
+                    1.0 + dy.abs() * 0.01
+                } else {
+                    1.0 / (1.0 + dy.abs() * 0.01)
+                };
+                this.lightbox_set_zoom(
+                    this.lightbox_zoom * factor,
+                    Some((f32::from(e.position.x), f32::from(e.position.y))),
+                    (vw, vh),
+                );
+                cx.notify();
+            }))
+            .on_pinch(cx.listener(move |this, e: &gpui::PinchEvent, _, cx| {
+                this.lightbox_set_zoom(
+                    this.lightbox_zoom * (1.0 + e.delta),
+                    Some((f32::from(e.position.x), f32::from(e.position.y))),
+                    (vw, vh),
+                );
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
@@ -2740,14 +2794,20 @@ impl AppRoot {
                     // Click listeners run before the overlay's mouse-up in the
                     // bubble, so the drag must also be cleared here — otherwise
                     // stop_propagation would leave the pan stuck to the cursor.
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.lightbox_drag = None;
                         // A drag that ends here is a pan, not a toggle request.
                         if !this.lightbox_dragged {
-                            this.lightbox_zoom = if this.lightbox_zoom > 1.0 { 1.0 } else { 2.0 };
-                            if this.lightbox_zoom <= 1.0 {
-                                this.lightbox_pan = (0., 0.);
+                            if this.lightbox_zoom > 1.0 {
+                                this.lightbox_set_zoom(1.0, None, (vw, vh));
+                            } else {
+                                let p = e.position();
+                                this.lightbox_set_zoom(
+                                    2.0,
+                                    Some((f32::from(p.x), f32::from(p.y))),
+                                    (vw, vh),
+                                );
                             }
                         }
                         this.lightbox_dragged = false;
@@ -2983,6 +3043,7 @@ fn build_sidebar(
                     unread: false,
                     user_id: None,
                     member_ids: Vec::new(),
+                    last_time: None,
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -3020,6 +3081,7 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         unread: false,
         user_id: is_self.then(|| my_id.to_string()),
         member_ids: Vec::new(),
+        last_time: None,
     }
 }
 
@@ -3114,7 +3176,21 @@ fn build_chat_vm(my_mri: &str, c: &Chat, names: &HashMap<String, String>) -> Cha
         unread: !c.is_read,
         user_id,
         member_ids,
+        last_time: last.and_then(|m| m.compose_time.clone()),
     }
+}
+
+/// Compact relative age like Waku's sidebar: "now", "5m", "2h", "3d", "4w".
+fn rel_time(iso: &str) -> Option<String> {
+    let then = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    let secs = (chrono::Utc::now() - then.with_timezone(&chrono::Utc)).num_seconds();
+    Some(match secs {
+        i64::MIN..=59 => "now".into(),
+        60..=3_599 => format!("{}m", secs / 60),
+        3_600..=86_399 => format!("{}h", secs / 3_600),
+        86_400..=604_799 => format!("{}d", secs / 86_400),
+        _ => format!("{}w", secs / 604_800),
+    })
 }
 
 fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
