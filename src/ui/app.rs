@@ -902,7 +902,7 @@ impl AppRoot {
                         // above the viewport and visibly shifting the scroll
                         // position. Merge instead: keep already-loaded older
                         // history, take the fresh window for the overlap.
-                        if silent && !this.messages.is_empty() {
+                        if !this.messages.is_empty() {
                             if let Some(first_id) =
                                 fresh.first().and_then(|m| m.id.parse::<i64>().ok())
                             {
@@ -979,7 +979,11 @@ impl AppRoot {
                             "messages refreshed silent={silent} changed={changed} near_bottom={near_bottom} count={}",
                             this.messages.len()
                         ));
-                        if !silent || (changed && near_bottom) {
+                        // Re-anchor to the bottom only if the user is still
+                        // there. Browsing users often start scrolling up within
+                        // the ~500ms before this refresh lands — yanking them
+                        // back down reads as a random scroll jump.
+                        if near_bottom && (!silent || changed) {
                             this.scroll_transcript_to_bottom(cx);
                         }
                         if !silent {
