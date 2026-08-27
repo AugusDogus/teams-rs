@@ -111,7 +111,7 @@ async fn main() -> Result<()> {
     let shaped = sdp::to_teams_offer(&raw_offer);
     println!("    offer: {} bytes, {} m-lines", shaped.len(), shaped.matches("\nm=").count() + 1);
 
-    let media = audio_media_descriptions(&shaped);
+    let media = Vec::new(); // audio-only: no recv-video channels to describe
     // Meetings carry the full context epconv resolved; a bare thread id arg is a
     // plain group chat.
     let group_chat = target
@@ -419,6 +419,7 @@ impl Target {
 /// One `(mid, direction)` per m-line in the shaped offer, direction read from
 /// the SDP so the join's mediaDescriptions match it (a mismatch stops Teams
 /// from activating the call modality).
+#[allow(dead_code)]
 fn audio_media_descriptions(sdp: &str) -> Vec<MediaDescription> {
     let mut out = Vec::new();
     let mut mid = 0u32;

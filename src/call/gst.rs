@@ -47,8 +47,12 @@ impl GstCall {
             // Mic → Opus → webrtcbin. The explicit RTP caps are what tell
             // webrtcbin this is an Opus audio m-line (without them it builds no
             // transceiver and the offer is empty).
+            // An explicit ssrc makes webrtcbin emit `a=ssrc`/`a=msid` in the
+            // offer (without it the send stream has no identifier and Teams'
+            // media controller rejects the JoinCall).
             let desc = format!(
-                "{mic} ! audioconvert ! audioresample ! queue ! opusenc ! rtpopuspay pt=111"
+                "{mic} ! audioconvert ! audioresample ! queue ! opusenc ! \
+                 rtpopuspay pt=111 ssrc=1122334455"
             );
             let src = gst::parse::bin_from_description(&desc, true)
                 .context("building mic capture branch")?;
@@ -118,6 +122,9 @@ impl GstCall {
     /// Create the SDP offer, wait for ICE gathering, and return the SDP text
     /// with candidates inline (ready for `call::sdp::to_teams_offer`).
     pub fn create_offer(&self) -> Result<String> {
+        // Let the send stream flow briefly so webrtcbin has allocated the
+        // sender's ssrc/msid before it serializes the offer.
+        std::thread::sleep(std::time::Duration::from_millis(1200));
         let (tx, rx) = mpsc::channel();
         let promise = gst::Promise::with_change_func(move |reply| {
             let sdp = reply

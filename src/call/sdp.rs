@@ -6,6 +6,18 @@
 //! `b=CT` bandwidth cap. These transforms convert between the two; anything
 //! Teams additionally requires we'll learn from a live join and add here.
 
+/// A real, routable IPv4 usable in candidates/connection — not `0.0.0.0`, an
+/// IPv6 literal, or CGNAT/Tailscale (`100.64.0.0/10`).
+fn usable_ipv4(ip: &str) -> bool {
+    let o: Vec<u8> = ip.split('.').filter_map(|p| p.parse().ok()).collect();
+    o.len() == 4 && ip != "0.0.0.0" && !(o[0] == 100 && (64..=127).contains(&o[1]))
+}
+
+/// A global (non-link-local) IPv6 literal.
+fn is_global_ipv6(ip: &str) -> bool {
+    ip.contains(':') && !ip.starts_with("fe80") && !ip.starts_with("::")
+}
+
 /// The m-line media-transport token Teams expects.
 const TEAMS_PROTO: &str = "RTP/SAVP";
 /// The token `webrtc-rs` emits for DTLS-SRTP media.
@@ -28,18 +40,103 @@ fn line_sep(sdp: &str) -> &'static str {
 /// media controller expects.
 pub fn to_teams_offer(webrtc_sdp: &str) -> String {
     let sep = line_sep(webrtc_sdp);
-    let ssrc = webrtc_sdp
-        .split(sep)
+    let lines: Vec<&str> = webrtc_sdp.split(sep).collect();
+
+    let ssrc = lines
+        .iter()
         .find_map(|l| l.strip_prefix("a=ssrc:"))
         .and_then(|s| s.split_whitespace().next())
         .map(|s| s.to_string());
+    // First usable UDP IPv4 candidate, to replace `0.0.0.0` in the connection
+    // line (Teams' controller wants a real, routable address there).
+    let host_ip = lines.iter().find_map(|l| {
+        let f: Vec<&str> = l.strip_prefix("a=candidate:")?.split_whitespace().collect();
+        (f.len() >= 6 && f[2].eq_ignore_ascii_case("udp") && usable_ipv4(f[4]))
+            .then(|| f[4].to_string())
+    });
+    let has_opus_fmtp = webrtc_sdp.contains("a=fmtp:111");
+
+    // GStreamer names mids `audio0`/`video1`; Teams (and our join's
+    // mediaDescriptions) use numeric mids the controller correlates by. Map each
+    // original mid to its m-line index and rewrite `a=mid` + the BUNDLE group.
+    let mid_map: std::collections::HashMap<String, String> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("a=mid:"))
+        .enumerate()
+        .map(|(i, m)| (m.trim().to_string(), i.to_string()))
+        .collect();
 
     let mut out: Vec<String> = Vec::new();
     let mut in_audio = false;
-    for line in webrtc_sdp.split(sep) {
+    let mut fmtp_added = has_opus_fmtp;
+    for line in lines {
         if let Some(rest) = line.strip_prefix("m=") {
             in_audio = rest.starts_with("audio");
-            out.push(format!("m={}", rest.replacen(WEBRTC_PROTO, TEAMS_PROTO, 1)));
+            let mut m = format!("m={}", rest.replacen(WEBRTC_PROTO, TEAMS_PROTO, 1));
+            // Match Teams' audio codec set: append comfort-noise, telephone-event
+            // and PCMU/PCMA payloads (declared for negotiation; we send Opus).
+            if in_audio && m.contains(" 111") && !m.contains(" 13 ") {
+                m.push_str(" 13 126 0 8");
+            }
+            out.push(m);
+            continue;
+        }
+        if let Some(m) = line.strip_prefix("a=mid:") {
+            if let Some(num) = mid_map.get(m.trim()) {
+                out.push(format!("a=mid:{num}"));
+                continue;
+            }
+        }
+        if let Some(g) = line.strip_prefix("a=group:BUNDLE") {
+            let mids: Vec<String> = g
+                .split_whitespace()
+                .map(|m| mid_map.get(m).cloned().unwrap_or_else(|| m.to_string()))
+                .collect();
+            out.push(format!("a=group:BUNDLE {}", mids.join(" ")));
+            continue;
+        }
+        // Drop attributes Teams' NGC controller doesn't accept, and the
+        // transport-cc feedback we can't back with a matching header extension.
+        if line == "a=rtcp-mux-only"
+            || line == "a=rtcp-rsize"
+            || line.ends_with("transport-cc")
+        {
+            continue;
+        }
+        // Keep only usable UDP candidates (IPv4/global-IPv6, not TCP, link-local,
+        // or CGNAT/Tailscale) — the reference offer used UDP host/srflx; the rest
+        // just add rejection risk.
+        if let Some(c) = line.strip_prefix("a=candidate:") {
+            let f: Vec<&str> = c.split_whitespace().collect();
+            let ip_ok = f.get(4).is_some_and(|ip| usable_ipv4(ip) || is_global_ipv6(ip));
+            if f.len() >= 5 && (!f[2].eq_ignore_ascii_case("udp") || !ip_ok) {
+                continue;
+            }
+        }
+        // Trickle ICE option, right after the ICE credentials.
+        if line.starts_with("a=ice-pwd:") {
+            out.push(line.to_string());
+            out.push("a=ice-options:trickle".to_string());
+            continue;
+        }
+        // Teams' Opus fmtp.
+        if line.starts_with("a=fmtp:111") {
+            out.push("a=fmtp:111 minptime=10;useinbandfec=1".to_string());
+            fmtp_added = true;
+            continue;
+        }
+        // The connection line carries the real host IP, then the Teams audio
+        // extensions right after it.
+        if in_audio && line.starts_with("c=") {
+            match (line.contains("0.0.0.0"), &host_ip) {
+                (true, Some(ip)) => out.push(format!("c=IN IP4 {ip}")),
+                _ => out.push(line.to_string()),
+            }
+            out.push("a=x-signaling-fb:* x-message app recv:dsh".to_string());
+            if let Some(s) = &ssrc {
+                out.push(format!("a=x-ssrc-range:{s}-{s}"));
+            }
+            out.push("a=label:main-audio".to_string());
             continue;
         }
         // NGC wants lowercase `opus`.
@@ -48,13 +145,18 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         if line.starts_with("s=") && !webrtc_sdp.contains("b=CT:") {
             out.push("b=CT:4000".to_string());
         }
-        // Teams audio extensions go right after the connection line.
-        if in_audio && line.starts_with("c=") {
-            out.push("a=x-signaling-fb:* x-message app recv:dsh".to_string());
-            if let Some(s) = &ssrc {
-                out.push(format!("a=x-ssrc-range:{s}-{s}"));
+        // Reduced-size RTCP feedback, Opus fmtp, and the extra codecs' rtpmaps,
+        // matching Teams' offer.
+        if in_audio && line.starts_with("a=rtpmap:111 opus") {
+            out.push("a=rtcp-fb:111 rrtr".to_string());
+            if !fmtp_added {
+                out.push("a=fmtp:111 minptime=10;useinbandfec=1".to_string());
+                fmtp_added = true;
             }
-            out.push("a=label:main-audio".to_string());
+            out.push("a=rtpmap:13 CN/8000".to_string());
+            out.push("a=rtpmap:126 telephone-event/8000".to_string());
+            out.push("a=rtpmap:0 PCMU/8000".to_string());
+            out.push("a=rtpmap:8 PCMA/8000".to_string());
         }
     }
     out.join(sep)
