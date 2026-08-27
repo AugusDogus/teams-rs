@@ -483,7 +483,9 @@ impl AppRoot {
             .rounded_full()
             .overflow_hidden();
         if let Some(image) = user_id.and_then(|u| self.avatars.get(u)).cloned() {
-            return base.child(gpui::img(image).size_full()).into_any_element();
+            return base
+                .child(gpui::img(image).size_full().rounded_full())
+                .into_any_element();
         }
         let (bg, fg) = avatar_colors(color_key);
         base.flex()
@@ -792,7 +794,7 @@ impl AppRoot {
                                 gpui::MouseButton::Left,
                                 |_, window, _| window.start_window_move(),
                             )
-                            .child("Chat"),
+                            .child("Teams"),
                     )
                     .child(
                         div()
@@ -1152,6 +1154,7 @@ impl AppRoot {
                 let (bg, fg) = avatar_colors(&id);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
+                    .w_full()
                     .h(px(36.))
                     .px(px(6.))
                     .gap(px(6.))
@@ -1208,6 +1211,7 @@ impl AppRoot {
             let title2 = title.clone();
             return h_flex()
                 .id(SharedString::from(format!("ch-{}", chat.id)))
+                .w_full()
                 .h(px(30.))
                 .pl(px(30.))
                 .pr(px(8.))
@@ -1237,6 +1241,7 @@ impl AppRoot {
         let avatar = self.avatar_el(&chat.title, &color_key, chat.user_id.as_deref(), 32., cx);
         h_flex()
             .id(SharedString::from(format!("c-{}", chat.id)))
+            .w_full()
             .h(px(52.))
             .px(px(8.))
             .gap(px(10.))
@@ -1287,7 +1292,10 @@ impl AppRoot {
         let has_selection = self.selected.is_some();
         let sending = self.sending;
 
-        let mut list = v_flex().px(px(20.)).py(px(14.)).gap(px(12.));
+        // Cap and center the conversation column so it doesn't sprawl on wide
+        // monitors (Teams does the same).
+        const MAX_W: f32 = 900.;
+        let mut list = v_flex().w_full().max_w(px(MAX_W)).px(px(20.)).py(px(14.)).gap(px(12.));
         for msg in &self.messages {
             list = list.child(render_message(msg, cx));
         }
@@ -1303,21 +1311,23 @@ impl AppRoot {
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(&self.transcript_scroll)
-                        .child(list),
+                        .child(div().w_full().flex().justify_center().child(list)),
                 )
                 .child(Scrollbar::vertical(&self.transcript_scroll)),
             )
             .when(has_selection, |this| {
                 this.child(
-                    div().px(px(16.)).pt(px(4.)).pb(px(14.)).child(
-                        div()
-                            .rounded(px(12.))
-                            .border_1()
-                            .border_color(t.border_strong)
-                            .bg(t.composer)
-                            .px(px(12.))
-                            .py(px(6.))
-                            .child(Input::new(&self.input).appearance(false).disabled(sending)),
+                    div().w_full().flex().justify_center().child(
+                        div().w_full().max_w(px(MAX_W)).px(px(16.)).pt(px(4.)).pb(px(14.)).child(
+                            div()
+                                .rounded(px(12.))
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .bg(t.composer)
+                                .px(px(12.))
+                                .py(px(6.))
+                                .child(Input::new(&self.input).appearance(false).disabled(sending)),
+                        ),
                     ),
                 )
             })
