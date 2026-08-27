@@ -40,3 +40,20 @@ pub fn save<T: Serialize>(name: &str, value: &T) {
         let _ = std::fs::write(cache_dir().join(name), bytes);
     }
 }
+
+/// `img/` subdirectory for cached image bytes (avatars, message images).
+fn img_dir() -> PathBuf {
+    let dir = cache_dir().join("img");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Raw cached image bytes for `key`, or `None` if not cached.
+pub fn load_image(key: &str) -> Option<Vec<u8>> {
+    std::fs::read(img_dir().join(conv_key(key))).ok()
+}
+
+/// Persist raw image bytes for `key`. Best-effort.
+pub fn save_image(key: &str, bytes: &[u8]) {
+    let _ = std::fs::write(img_dir().join(conv_key(key)), bytes);
+}

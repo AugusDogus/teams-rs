@@ -86,6 +86,16 @@ const HOUR_H: f32 = 48.0;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 
+/// An inline (AMS) image attached to a message. `w`/`h` are the display size
+/// declared in the message HTML; they let us reserve layout space before the
+/// bytes arrive so the transcript doesn't shift when images load.
+#[derive(Clone, Serialize, Deserialize)]
+struct MsgImage {
+    id: String,
+    w: Option<f32>,
+    h: Option<f32>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct MessageVm {
     id: String,
@@ -97,7 +107,7 @@ struct MessageVm {
     /// `(emoji, count)` reaction badges.
     reactions: Vec<(String, usize)>,
     /// AMS object ids of inline images in this message.
-    images: Vec<String>,
+    images: Vec<MsgImage>,
     /// Present if this message was forwarded from elsewhere.
     forwarded: Option<ForwardContext>,
 }
@@ -299,6 +309,24 @@ impl AppRoot {
             poll_tick: 0,
         };
         this.hydrate_from_cache();
+        // Kick off avatar loads for the hydrated sidebar immediately — cached
+        // photos come off disk before the live refresh returns, so the first
+        // frames show real avatars instead of initials.
+        this.fetch_avatars(cx);
+        if !this.messages.is_empty() {
+            let sender_ids: Vec<String> = this
+                .messages
+                .iter()
+                .filter_map(|m| m.sender_id.clone())
+                .collect();
+            this.fetch_avatars_for(sender_ids, cx);
+            let image_ids: Vec<String> = this
+                .messages
+                .iter()
+                .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
+                .collect();
+            this.fetch_message_images(image_ids, cx);
+        }
         this.start_realtime(cx);
         this.load_updates(false, cx);
         // If we restored an open conversation, refresh it and jump to the end.
@@ -614,6 +642,13 @@ impl AppRoot {
             if uid.is_empty() || !self.avatars_requested.insert(uid.clone()) {
                 continue;
             }
+            // Show the cached copy immediately (no initials flash on startup),
+            // then still refresh from the network in case the photo changed.
+            if let Some(bytes) = store::load_image(&format!("avatar-{uid}")) {
+                let fmt = guess_image_format(&bytes);
+                self.avatars
+                    .insert(uid.clone(), Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+            }
             let client = self.client.clone();
             let fetch_id = uid.clone();
             self.spawn_api(
@@ -621,6 +656,7 @@ impl AppRoot {
                 async move { client.fetch_avatar(&fetch_id).await },
                 move |this, result, cx| {
                     if let Ok(Some(bytes)) = result {
+                        store::save_image(&format!("avatar-{uid}"), &bytes);
                         let fmt = guess_image_format(&bytes);
                         let image = Arc::new(gpui::Image::from_bytes(fmt, bytes));
                         this.avatars.insert(uid, image);
@@ -637,6 +673,14 @@ impl AppRoot {
             if oid.is_empty() || !self.msg_images_requested.insert(oid.clone()) {
                 continue;
             }
+            // AMS objects are immutable per id: a cached copy never goes stale,
+            // so a disk hit skips the network entirely.
+            if let Some(bytes) = store::load_image(&format!("msgimg-{oid}")) {
+                let fmt = guess_image_format(&bytes);
+                self.msg_images
+                    .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                continue;
+            }
             let client = self.client.clone();
             let fetch_id = oid.clone();
             self.spawn_api(
@@ -644,6 +688,7 @@ impl AppRoot {
                 async move { client.fetch_object_image(&fetch_id).await },
                 move |this, result, cx| {
                     if let Ok(Some(bytes)) = result {
+                        store::save_image(&format!("msgimg-{oid}"), &bytes);
                         let fmt = guess_image_format(&bytes);
                         this.msg_images
                             .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
@@ -782,7 +827,10 @@ impl AppRoot {
                             );
                         }
                         let image_ids: Vec<String> =
-                            this.messages.iter().flat_map(|m| m.images.clone()).collect();
+                            this.messages
+                                .iter()
+                                .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
+                                .collect();
                         this.fetch_message_images(image_ids, cx);
                         let new_last = this.messages.last().map(|m| m.time.clone());
                         let changed = new_last != this.last_message_id;
@@ -1089,7 +1137,6 @@ impl AppRoot {
                     .px(px(12.))
                     .items_center()
                     .gap(px(8.))
-                    .child(window_controls(cx))
                     .child(
                         div()
                             .id("sidebar-drag")
@@ -1459,6 +1506,7 @@ impl AppRoot {
                     },
                 )))
             })
+            .child(window_controls(cx))
     }
 
     fn render_side_row(&self, ix: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2192,7 +2240,7 @@ impl AppRoot {
                                 .text_color(t.text)
                                 .child(body),
                         )
-                        .children(self.render_msg_images(msg))
+                        .children(self.render_msg_images(msg, &t))
                         .when(!msg.reactions.is_empty(), |d| {
                             // Overlap the badge onto the bubble's bottom edge,
                             // like Teams, instead of floating detached below it.
@@ -2279,7 +2327,7 @@ impl AppRoot {
                             .text_color(t.text)
                             .child(body),
                     )
-                    .children(self.render_msg_images(msg))
+                    .children(self.render_msg_images(msg, &t))
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(
                             div()
@@ -2330,17 +2378,46 @@ impl AppRoot {
     }
 
     /// Rendered inline images for a message (only those already fetched).
-    fn render_msg_images(&self, msg: &MessageVm) -> Vec<AnyElement> {
+    fn render_msg_images(&self, msg: &MessageVm, t: &Theme) -> Vec<AnyElement> {
         msg.images
             .iter()
-            .filter_map(|oid| self.msg_images.get(oid))
-            .map(|image| {
-                gpui::img(image.clone())
-                    .max_w(px(380.))
-                    .max_h(px(320.))
-                    .rounded(px(8.))
-                    .mt(px(4.))
-                    .into_any_element()
+            .filter_map(|im| {
+                // Fit the declared size within the same box the image renders
+                // at, so a placeholder of that exact size holds the layout
+                // steady until the bytes arrive (no scroll jump on load).
+                let fitted = im.w.zip(im.h).map(|(w, h)| {
+                    let scale = (380. / w).min(320. / h).min(1.0);
+                    (w * scale, h * scale)
+                });
+                match (self.msg_images.get(&im.id), fitted) {
+                    (Some(image), Some((w, h))) => Some(
+                        gpui::img(image.clone())
+                            .w(px(w))
+                            .h(px(h))
+                            .rounded(px(8.))
+                            .mt(px(4.))
+                            .into_any_element(),
+                    ),
+                    (Some(image), None) => Some(
+                        gpui::img(image.clone())
+                            .max_w(px(380.))
+                            .max_h(px(320.))
+                            .rounded(px(8.))
+                            .mt(px(4.))
+                            .into_any_element(),
+                    ),
+                    (None, Some((w, h))) => Some(
+                        div()
+                            .w(px(w))
+                            .h(px(h))
+                            .rounded(px(8.))
+                            .mt(px(4.))
+                            .bg(t.sidebar_item_background)
+                            .into_any_element(),
+                    ),
+                    // No bytes and no declared size: nothing to reserve.
+                    (None, None) => None,
+                }
             })
             .collect()
     }
@@ -2383,7 +2460,7 @@ fn render_reactions(
 /// object ids. Emoji images become their Unicode `alt`; AMS/asyncgw images are
 /// removed from the text (their object id is returned so they can be fetched and
 /// rendered as real images).
-fn process_message_html(html: &str) -> (String, Vec<String>) {
+fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
     let mut out = String::with_capacity(html.len());
     let mut images = Vec::new();
     let mut rest = html;
@@ -2397,7 +2474,12 @@ fn process_message_html(html: &str) -> (String, Vec<String>) {
         if tag.contains("schema.skype.com/Emoji") {
             out.push_str(&attr(tag, "alt").unwrap_or_else(|| "🙂".into()));
         } else if let Some(id) = attr(tag, "src").as_deref().and_then(ams_object_id) {
-            images.push(id);
+            let dim = |name| attr(tag, name).and_then(|v| v.parse::<f32>().ok());
+            images.push(MsgImage {
+                id,
+                w: dim("width"),
+                h: dim("height"),
+            });
         }
         rest = &rest[start + end + 1..];
     }
@@ -2892,29 +2974,41 @@ fn overlay_row(
         )
 }
 
-/// macOS-style traffic-light window controls (close / minimize / zoom).
+/// GNOME-style window controls (minimize / maximize / close), right-aligned in
+/// the topbar like Adwaita client-side decorations.
 fn window_controls(cx: &mut Context<AppRoot>) -> impl IntoElement {
-    let dot = |id: &'static str, color: u32| {
+    let t = Theme::current(cx);
+    let button = |id: &'static str, icon: IconName, fg: Hsla| {
         div()
             .id(id)
-            .size(px(12.))
+            .size(px(24.))
             .rounded_full()
-            .bg(gpui::rgb(color))
+            .flex()
+            .items_center()
+            .justify_center()
             .flex_shrink_0()
             .cursor_pointer()
+            .bg(t.sidebar_item_background)
+            .child(Icon::new(icon).size(px(13.)).text_color(fg))
     };
     h_flex()
-        .gap(px(8.))
+        .gap(px(10.))
         .items_center()
         .child(
-            dot("wc-close", 0xFF5F57)
-                .on_click(cx.listener(|_, _, window, _| window.remove_window())),
-        )
-        .child(
-            dot("wc-min", 0xFEBC2E)
+            button("wc-min", IconName::WindowMinimize, t.text_secondary)
+                .hover(|d| d.bg(t.overlay))
                 .on_click(cx.listener(|_, _, window, _| window.minimize_window())),
         )
-        .child(dot("wc-zoom", 0x28C840).on_click(cx.listener(|_, _, window, _| window.zoom_window())))
+        .child(
+            button("wc-max", IconName::WindowMaximize, t.text_secondary)
+                .hover(|d| d.bg(t.overlay))
+                .on_click(cx.listener(|_, _, window, _| window.zoom_window())),
+        )
+        .child(
+            button("wc-close", IconName::WindowClose, t.text_secondary)
+                .hover(|d| d.bg(gpui::rgb(0xC01C28)).text_color(gpui::white()))
+                .on_click(cx.listener(|_, _, window, _| window.remove_window())),
+        )
 }
 
 /// Guess an image format from magic bytes; defaults to JPEG.
