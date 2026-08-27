@@ -1,9 +1,38 @@
 # Native calling — scope and capture plan
 
-Status: **not implemented.** Meeting links are recognized and routed to
-`open_meeting_window()` (a stub that logs intent) instead of leaking to the
-system browser. This doc records what native calling actually requires so we
-don't rediscover it each time.
+Meeting links are recognized and routed to `open_meeting_window()` (a stub that
+logs intent) instead of leaking to the system browser. Native calling is being
+built as a tracer bullet; this doc is the plan and running status.
+
+## Key finding: media is standard WebRTC
+
+The captured offer keys media with **DTLS-SRTP** (`a=setup:actpass` +
+`a=fingerprint:sha-256`), Opus/48000 audio, H264/AV1 video, trickle ICE. Despite
+the `RTP/SAVP` profile label, this is textbook WebRTC — so `webrtc-rs` supplies
+the entire media plane (ICE, DTLS-SRTP, RTP) and we don't hand-write one. The
+work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
+
+## Progress
+
+- [x] Join-call JSON envelope, typed and verified against a real capture
+  (`src/call/join.rs`, `tests/fixtures/join_request.json`).
+- [x] SDP transform webrtc⇄Teams (`RTP/SAVP` profile, `b=CT` cap), verified
+  against the captured offer (`src/call/sdp.rs`, `tests/fixtures/offer.sdp`).
+- [x] `webrtc-rs` integrated and compiling.
+- [ ] Generate an audio offer with `webrtc-rs`, gather ICE, shape it. (headless)
+- [ ] Trouter call-agent registration → the callback base the envelope needs.
+- [ ] Wire the join POST (auth for the calling resource) + parse the answer.
+- [ ] Audio pipeline: `cpal` mic → Opus → track, and playback. **(live)**
+- [ ] Video, screen share, in-call roster UI.
+
+## First live checkpoint
+
+Everything through "parse the answer" is verifiable headlessly. The first test
+that needs a real call is **signaling round-trip**: POST a valid join and get a
+`200` with an answer SDP. To run it, join a meeting from another device so
+there's a live call to join; our client attempts to join as a second endpoint.
+No mic/speaker needed for this checkpoint — it validates auth, registration, and
+the envelope before any media flows.
 
 ## The two planes
 
