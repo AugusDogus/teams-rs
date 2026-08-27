@@ -890,7 +890,31 @@ impl AppRoot {
                 }
                 match result {
                     Ok(msgs) => {
-                        this.messages = build_message_list(&my_id, msgs);
+                        let fresh = build_message_list(&my_id, msgs);
+                        // The API returns a sliding newest-50 window. Replacing
+                        // wholesale on a silent refresh drops the oldest loaded
+                        // message whenever a new one arrives, shrinking content
+                        // above the viewport and visibly shifting the scroll
+                        // position. Merge instead: keep already-loaded older
+                        // history, take the fresh window for the overlap.
+                        if silent && !this.messages.is_empty() {
+                            if let Some(first_id) =
+                                fresh.first().and_then(|m| m.id.parse::<i64>().ok())
+                            {
+                                let mut merged: Vec<MessageVm> = std::mem::take(&mut this.messages)
+                                    .into_iter()
+                                    .filter(|m| {
+                                        m.id.parse::<i64>().is_ok_and(|v| v < first_id)
+                                    })
+                                    .collect();
+                                merged.extend(fresh);
+                                this.messages = merged;
+                            } else if !fresh.is_empty() {
+                                this.messages = fresh;
+                            }
+                        } else {
+                            this.messages = fresh;
+                        }
                         this.persist_messages();
                         this.load_read_receipts(cx);
                         this.fetch_emoji_anims(cx);
