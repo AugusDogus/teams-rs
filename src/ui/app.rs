@@ -2175,7 +2175,13 @@ impl AppRoot {
                             d.child(self.render_forward_header(fwd, cx))
                         })
                         .child(
+                            // The pixel max_w must be on the bubble itself: an
+                            // auto-width div sizes to max-content, so list-heavy
+                            // HTML would otherwise lay out unwrapped and overflow
+                            // the transcript (percentage caps collapse here since
+                            // the parent's width is content-determined).
                             div()
+                                .max_w(px(560.))
                                 .rounded(px(12.))
                                 .bg(t.raised)
                                 .px(px(12.))
