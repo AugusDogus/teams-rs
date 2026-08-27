@@ -939,7 +939,14 @@ impl AppRoot {
                         let new_last = this.messages.last().map(|m| m.time.clone());
                         let changed = new_last != this.last_message_id;
                         this.last_message_id = new_last;
-                        if changed || !silent {
+                        // Follow new messages only when the user is already at
+                        // (or near) the bottom — never yank them out of history.
+                        let near_bottom = {
+                            let off = this.transcript_scroll.offset().y;
+                            let max = this.transcript_scroll.max_offset().y;
+                            max + off < px(80.)
+                        };
+                        if !silent || (changed && near_bottom) {
                             this.scroll_transcript_to_bottom(cx);
                         }
                         if !silent {
@@ -2436,18 +2443,18 @@ impl AppRoot {
                         .when_some(msg.forwarded.as_ref(), |d, fwd| {
                             d.child(self.render_forward_header(fwd, cx))
                         })
-                        .child(match anim {
-                            Some(a) => gpui::img(a)
-                                .id(SharedString::from(format!("emoji-{}", msg.id)))
-                                .w(px(40.))
-                                .h(px(40.))
-                                .into_any_element(),
+                        .child(if let Some(key) = &msg.standalone_emoji {
+                            // Fixed 40x40 slot whether the animated artwork has
+                            // loaded yet or not, so the swap never reflows the
+                            // transcript.
+                            standalone_emoji_el(&msg.id, key, anim)
+                        } else {
                             // The pixel max_w must be on the bubble itself: an
                             // auto-width div sizes to max-content, so list-heavy
                             // HTML would otherwise lay out unwrapped and overflow
                             // the transcript (percentage caps collapse here since
                             // the parent's width is content-determined).
-                            None => div()
+                            div()
                                 .max_w(px(560.))
                                 .rounded(px(12.))
                                 .bg(t.raised)
@@ -2456,7 +2463,7 @@ impl AppRoot {
                                 .text_size(px(14.))
                                 .text_color(t.text)
                                 .child(body)
-                                .into_any_element(),
+                                .into_any_element()
                         })
                         .children(self.render_msg_images(msg, &t, cx))
                         .when(!msg.reactions.is_empty(), |d| {
@@ -2534,13 +2541,10 @@ impl AppRoot {
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
                     })
-                    .child(match anim {
-                        Some(a) => gpui::img(a)
-                            .id(SharedString::from(format!("emoji-{}", msg.id)))
-                            .w(px(40.))
-                            .h(px(40.))
-                            .into_any_element(),
-                        None => div()
+                    .child(if let Some(key) = &msg.standalone_emoji {
+                        standalone_emoji_el(&msg.id, key, anim)
+                    } else {
+                        div()
                             .max_w(px(560.))
                             .rounded(px(12.))
                             .bg(t.raised)
@@ -2549,7 +2553,7 @@ impl AppRoot {
                             .text_size(px(14.))
                             .text_color(t.text)
                             .child(body)
-                            .into_any_element(),
+                            .into_any_element()
                     })
                     .children(self.render_msg_images(msg, &t, cx))
                     .when(!msg.reactions.is_empty(), |d| {
@@ -3178,6 +3182,24 @@ fn build_chat_vm(my_mri: &str, c: &Chat, names: &HashMap<String, String>) -> Cha
         member_ids,
         last_time: last.and_then(|m| m.compose_time.clone()),
     }
+}
+
+/// A standalone-emoji message body: a fixed 40x40 slot showing the animated
+/// artwork once transcoded, or the static CDN frame until then — same size
+/// either way, so the swap never shifts the transcript layout.
+fn standalone_emoji_el(msg_id: &str, key: &str, anim: Option<Arc<gpui::Image>>) -> AnyElement {
+    let inner: AnyElement = match anim {
+        Some(a) => gpui::img(a)
+            .id(SharedString::from(format!("emoji-{msg_id}")))
+            .size_full()
+            .into_any_element(),
+        None => gpui::img(gpui::SharedUri::from(format!(
+            "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/40_f.png"
+        )))
+        .size_full()
+        .into_any_element(),
+    };
+    div().w(px(40.)).h(px(40.)).flex_none().child(inner).into_any_element()
 }
 
 /// Compact relative age like Waku's sidebar: "now", "5m", "2h", "3d", "4w".
