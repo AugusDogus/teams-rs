@@ -26,6 +26,7 @@ use crate::api::models::{
     CalendarEvent, Chat, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
 };
 use crate::api::TeamsClient;
+use crate::call::{CallHandle, CallState};
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
 use crate::theme::{set_preference, Theme, ThemePreference};
@@ -267,6 +268,11 @@ pub struct AppRoot {
     pending_clear: bool,
     status: Option<String>,
     poll_tick: u64,
+
+    /// The active native call, if any. Rendered as a full-screen overlay.
+    call: Option<CallHandle>,
+    /// Whether the local mic is muted in the active call.
+    call_muted: bool,
 }
 
 impl AppRoot {
@@ -385,6 +391,8 @@ impl AppRoot {
             pending_clear: false,
             status: Some("Loading…".into()),
             poll_tick: 0,
+            call: None,
+            call_muted: false,
         };
         // Marks a session boundary in the log and proves which binary is
         // running — a report with no "app start" line means an old build.
@@ -446,6 +454,73 @@ impl AppRoot {
         // Refresh the open conversation immediately when it gets a new message.
         if self.selected.as_deref() == Some(ev.conversation_id.as_str()) {
             self.load_messages(true, cx);
+        }
+    }
+
+    /// Join a Teams meeting natively and show the in-call overlay. The call runs
+    /// on the tokio runtime; its state/roster changes are pumped into the UI so
+    /// the overlay re-renders (`cx.notify`).
+    fn start_call(&mut self, url: &str, cx: &mut Context<Self>) {
+        if self.call.is_some() {
+            return; // already in a call
+        }
+        let target = match crate::call::Target::parse(url) {
+            Ok(t) => t,
+            Err(e) => {
+                log::warn!("not a joinable meeting link ({e}): {url}");
+                return;
+            }
+        };
+        let handle = crate::call::join_call(
+            self.rt.clone(),
+            self.client.tokens().clone(),
+            self.my_id.clone(),
+            self.my_name.clone(),
+            target,
+            None,
+        );
+        let mut state = handle.state_watch();
+        let mut roster = handle.roster_watch();
+        self.call = Some(handle);
+        self.call_muted = false;
+        cx.notify();
+        // Re-render whenever call state or roster changes, and drop the call when
+        // it ends. `changed()` on a watch receiver is executor-agnostic.
+        cx.spawn(async move |this, cx| loop {
+            let ended = tokio::select! {
+                r = state.changed() => r.is_err() || {
+                    matches!(*state.borrow(), CallState::Ended | CallState::Failed(_))
+                },
+                r = roster.changed() => r.is_err(),
+            };
+            if this.update(cx, |_this, cx| cx.notify()).is_err() {
+                break;
+            }
+            if ended {
+                let _ = this.update(cx, |this, cx| {
+                    this.call = None;
+                    cx.notify();
+                });
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Leave the active call and hide the overlay.
+    fn end_call(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.take() {
+            call.leave();
+        }
+        cx.notify();
+    }
+
+    /// Toggle mute on the active call.
+    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            self.call_muted = !self.call_muted;
+            call.set_muted(self.call_muted);
+            cx.notify();
         }
     }
 
@@ -2220,6 +2295,7 @@ impl AppRoot {
     ) -> impl IntoElement {
         use chrono::{Duration, Timelike};
         let t = Theme::current(cx);
+        let app = cx.entity();
         let now = chrono::Local::now();
         let today = now.date_naive();
         let now_frac = now.hour() as f32 + now.minute() as f32 / 60.0;
@@ -2348,7 +2424,7 @@ impl AppRoot {
                     })
                     .unwrap_or(sf + 0.5)
                     .max(sf + 0.25);
-                col = col.child(event_block(e, &t, sf * HOUR_H, ((ef - sf) * HOUR_H).max(18.0)));
+                col = col.child(event_block(e, &t, sf * HOUR_H, ((ef - sf) * HOUR_H).max(18.0), &app));
             }
             // Live "now" line.
             if is_today {
@@ -2494,7 +2570,13 @@ fn allday_chip(e: &EventVm, t: &Theme) -> AnyElement {
 
 /// An event positioned within a day column: `top`/`height` are pixel offsets
 /// from the top of the 24-hour grid.
-fn event_block(e: &EventVm, t: &Theme, top: f32, height: f32) -> AnyElement {
+fn event_block(
+    e: &EventVm,
+    t: &Theme,
+    top: f32,
+    height: f32,
+    app: &Entity<AppRoot>,
+) -> AnyElement {
     let mut bg = t.accent;
     bg.a = 0.16;
     let time = e
@@ -2517,8 +2599,9 @@ fn event_block(e: &EventVm, t: &Theme, top: f32, height: f32) -> AnyElement {
         .overflow_hidden()
         .when(join.is_some(), |d| d.cursor_pointer())
         .when_some(join, |d, url| {
-            d.on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
-                open_meeting_window(&url);
+            let app = app.clone();
+            d.on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                app.update(cx, |this, cx| this.start_call(&url, cx));
             })
         })
         .px_1()
@@ -2633,7 +2716,8 @@ impl Render for AppRoot {
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
-            });
+            })
+            .when(self.call.is_some(), |d| d.child(self.render_call_overlay(cx)));
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
 }
@@ -2646,11 +2730,12 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Theme::current(cx);
+        let entity = cx.entity();
         let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone())
             .selectable(true)
-            .on_link_click(|url, _, _, cx| {
+            .on_link_click(move |url, _, _, cx| {
                 if is_meeting_link(url) {
-                    open_meeting_window(url);
+                    entity.update(cx, |this, cx| this.start_call(url, cx));
                 } else {
                     cx.open_url(url);
                 }
@@ -2916,6 +3001,91 @@ impl AppRoot {
 
     /// Full-window dimmed overlay showing one message image at full available
     /// resolution. Scroll wheel and pinch zoom anchored at the cursor (fit →
+    /// Full-screen in-call surface: status, participant roster, mute + leave.
+    fn render_call_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let Some(call) = &self.call else {
+            return div().into_any_element();
+        };
+        let state = call.state();
+        let roster = call.roster();
+        let (status, subtitle) = match &state {
+            CallState::Connecting => ("Connecting…".to_string(), None),
+            CallState::Connected => ("In call".to_string(), None),
+            CallState::Ended => ("Call ended".to_string(), None),
+            CallState::Failed(e) => ("Call failed".to_string(), Some(e.clone())),
+        };
+
+        let mut people = v_flex().gap(px(14.)).items_center();
+        for p in roster.iter().filter(|p| p.active) {
+            let avatar = self.avatar_el(&p.name, &p.id, None, 56., cx);
+            people = people.child(
+                v_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(avatar)
+                    .child(div().text_size(px(13.)).text_color(t.text).child(p.name.clone())),
+            );
+        }
+
+        let muted = self.call_muted;
+        let pill = |label: SharedString, bg: gpui::Hsla, fg: gpui::Hsla| {
+            div()
+                .id(SharedString::from(format!("call-btn-{label}")))
+                .px(px(18.))
+                .h(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(20.))
+                .bg(bg)
+                .text_color(fg)
+                .text_size(px(14.))
+                .cursor_pointer()
+                .child(label)
+        };
+
+        div()
+            .id("call-overlay")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(gpui::black().opacity(0.9))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(28.))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                v_flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(div().text_size(px(22.)).text_color(t.text).child(status))
+                    .when_some(subtitle, |d, s| {
+                        d.child(div().text_size(px(13.)).text_color(t.text_tertiary).child(s))
+                    }),
+            )
+            .child(people)
+            .child(
+                h_flex()
+                    .gap(px(14.))
+                    .child(
+                        pill(
+                            if muted { "Unmute".into() } else { "Mute".into() },
+                            t.raised,
+                            t.text,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
+                    )
+                    .child(
+                        pill("Leave".into(), gpui::rgb(0xC4314B).into(), gpui::white())
+                            .on_click(cx.listener(|this, _, _, cx| this.end_call(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// 20x), dragging pans, clicking the image toggles fit/2x, clicking the
     /// backdrop dismisses.
     fn render_lightbox(&self, oid: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3429,13 +3599,6 @@ fn is_meeting_link(url: &str) -> bool {
     url.contains("teams.microsoft.com/l/meetup-join")
         || url.contains("teams.microsoft.com/meet/")
         || url.contains("teams.live.com/meet")
-}
-
-/// Join a Teams meeting. The native call stack (signaling + media) is not built
-/// yet, so for now this logs the intent; the link is recognized and routed here
-/// instead of leaking to the system browser. See docs/native-calling.md.
-fn open_meeting_window(url: &str) {
-    log::info!("meeting join requested (native calling not yet implemented): {url}");
 }
 
 /// Compact relative age like Waku's sidebar: "now", "5m", "2h", "3d", "4w".
