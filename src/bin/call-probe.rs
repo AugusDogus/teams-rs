@@ -3,11 +3,12 @@
 //! a live call without any GUI. Media library is TBD; this only proves the
 //! handshake (a 2xx + an answer SDP over Trouter).
 //!
-//! Usage: call-probe <thread-id-or-callee-mri>
-//!   e.g. call-probe 19:meeting_XXXX@thread.v2   (join a meeting)
-//!        call-probe 8:orgid:<guid>              (1:1 call)
+//! Usage: call-probe <meeting-link | thread-id | callee-mri>
+//!   e.g. call-probe 'https://teams.microsoft.com/meet/2883...?p=6TBj...'  (meeting)
+//!        call-probe 19:meeting_XXXX@thread.v2                            (thread)
+//!        call-probe 8:orgid:<guid>                                       (1:1)
 //!
-//! Have a meeting live on another device first, then run this.
+//! Have the meeting live on another device first, then run this.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,9 +31,11 @@ use teams_client::consts;
 #[tokio::main]
 async fn main() -> Result<()> {
     env_logger::init();
-    let target = std::env::args()
-        .nth(1)
-        .context("usage: call-probe <thread-id-or-callee-mri>")?;
+    let target = Target::parse(
+        &std::env::args()
+            .nth(1)
+            .context("usage: call-probe <meeting-link | thread-id | callee-mri>")?,
+    )?;
 
     let session = Session::load()?.context("no saved session; sign in with the app first")?;
     let my_id = session.user_id.clone();
@@ -76,13 +79,17 @@ async fn main() -> Result<()> {
         language_id: "en-us".into(),
     };
 
-    // 5. epconv → the conversationController URL.
+    // 5. epconv → the conversationController URL (+ resolved thread for meetings).
     println!("[4] epconv…");
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
-    let controller = epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target)
-        .await
-        .context("epconv")?;
+    let (controller, resolved_thread) =
+        epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target)
+            .await
+            .context("epconv")?;
     println!("    conversationController = {controller}");
+    if let Some(t) = &resolved_thread {
+        println!("    resolved thread = {t}");
+    }
 
     // 6. Offer (spike) → shape → join POST.
     println!("[5] generating WebRTC offer (spike)…");
@@ -91,8 +98,10 @@ async fn main() -> Result<()> {
     println!("    offer: {} bytes, {} m-lines", shaped.len(), shaped.matches("\nm=").count() + 1);
 
     let media = audio_media_descriptions(&shaped);
-    let group_chat = target.starts_with("19:").then(|| GroupChat {
-        thread_id: target.clone(),
+    // Meetings resolve their thread via epconv; a bare thread id comes from the arg.
+    let thread = resolved_thread.or_else(|| target.thread_id());
+    let group_chat = thread.map(|thread_id| GroupChat {
+        thread_id,
         message_id: "0".into(),
     });
     let join = JoinRequest::new(JoinParams {
@@ -123,6 +132,52 @@ async fn main() -> Result<()> {
     tokio::time::sleep(Duration::from_secs(10)).await;
     println!("    (see [trouter] lines above for pushed conversationUpdate frames)");
     Ok(())
+}
+
+/// What we're joining, parsed from the CLI argument.
+enum Target {
+    /// A `/meet/<code>?p=<passcode>` meeting link.
+    Meeting {
+        code: String,
+        passcode: String,
+        url: String,
+    },
+    /// A raw meeting thread id (`19:meeting_…@thread.v2`).
+    Thread(String),
+    /// A user MRI for a 1:1 call (`8:orgid:<guid>`).
+    Mri(String),
+}
+
+impl Target {
+    fn parse(arg: &str) -> Result<Self> {
+        if let Some(rest) = arg.split("/meet/").nth(1) {
+            let (code, query) = rest.split_once('?').unwrap_or((rest, ""));
+            let passcode = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("p="))
+                .unwrap_or("")
+                .to_string();
+            return Ok(Target::Meeting {
+                code: code.trim_end_matches('/').to_string(),
+                passcode,
+                url: arg.to_string(),
+            });
+        }
+        if arg.starts_with("19:") {
+            Ok(Target::Thread(arg.to_string()))
+        } else if arg.starts_with("8:") {
+            Ok(Target::Mri(arg.to_string()))
+        } else {
+            bail!("unrecognized target: {arg} (expected a /meet/ link, 19: thread, or 8: mri)")
+        }
+    }
+
+    fn thread_id(&self) -> Option<String> {
+        match self {
+            Target::Thread(t) => Some(t.clone()),
+            _ => None,
+        }
+    }
 }
 
 /// One `(mid, "sendrecv")` per audio m-line in the shaped offer.
@@ -275,17 +330,17 @@ async fn register(
     Ok(())
 }
 
-/// `POST /api/v2/epconv` → the `conversationController` URL for the call.
+/// `POST /api/v2/epconv` → `(conversationController URL, resolved thread id)`.
+/// For a meeting link, epconv resolves the meeting and returns the thread.
 async fn epconv(
     http: &reqwest::Client,
     skype_token: &str,
     flightproxy: &str,
     from: &ParticipantFrom,
     trouter_base: &str,
-    target: &str,
-) -> Result<String> {
+    target: &Target,
+) -> Result<(String, Option<String>)> {
     let base = trouter_base.trim_end_matches('/');
-    let is_meeting = target.starts_with("19:");
     let mut body = json!({
         "conversationRequest": {
             "subject": null,
@@ -301,12 +356,21 @@ async fn epconv(
             }
         },
         "participants": {"from": from, "to": []},
+        "meetingPreferences": {"shouldResurrect": "resurrect"},
         "endpointMetadata": {"holographicCapabilities": 0}
     });
-    if is_meeting {
-        body["groupChat"] = json!({"threadId": target, "messageId":"0"});
-    } else {
-        body["participants"]["to"] = json!([{"id": target}]);
+    match target {
+        Target::Meeting { code, passcode, url } => {
+            body["meetingData"] = json!({
+                "meetingCode": code, "passcode": passcode, "meetingUrl": url
+            });
+        }
+        Target::Thread(t) => {
+            body["groupChat"] = json!({"threadId": t, "messageId":"0"});
+        }
+        Target::Mri(mri) => {
+            body["participants"]["to"] = json!([{"id": mri}]);
+        }
     }
 
     let resp = http
@@ -320,15 +384,20 @@ async fn epconv(
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        bail!("epconv returned {status}: {}", &text[..text.len().min(400)]);
+        bail!("epconv returned {status}: {}", &text[..text.len().min(500)]);
     }
     let parsed: serde_json::Value =
         serde_json::from_str(&text).context("parsing epconv response")?;
-    parsed
+    let controller = parsed
         .get("conversationController")
         .and_then(|c| c.as_str())
         .map(|s| s.to_string())
-        .context("epconv response had no conversationController")
+        .context("epconv response had no conversationController")?;
+    let thread = parsed
+        .pointer("/activeModalities/groupChat/threadId")
+        .and_then(|t| t.as_str())
+        .map(|s| s.to_string());
+    Ok((controller, thread))
 }
 
 /// Minimal percent-encoding for the Trouter `tc` query parameter.
