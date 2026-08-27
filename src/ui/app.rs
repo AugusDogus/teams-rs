@@ -26,6 +26,9 @@ use crate::realtime::{run_trouter, TrouterEvent};
 use crate::theme::{set_preference, Theme, ThemePreference};
 use crate::util::{html_to_text, short_time};
 
+/// How many Recent chats to reveal per "Show more" click.
+const RECENT_PAGE: usize = 20;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AppView {
     Chat,
@@ -38,9 +41,10 @@ struct ChatVm {
     title: String,
     preview: String,
     unread: bool,
-    other_mri: Option<String>,
     /// The person's AAD object id for 1:1 chats (used for avatar + stable color).
     user_id: Option<String>,
+    /// Other members' object ids, for naming/avataring unnamed group chats.
+    member_ids: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -95,6 +99,8 @@ enum SideRow {
     Team { id: String, name: String },
     /// A channel nested under a team.
     Channel(ChatVm),
+    /// A "Show more" affordance for the Recent list.
+    ShowMore { remaining: usize },
 }
 
 pub struct AppRoot {
@@ -114,6 +120,9 @@ pub struct AppRoot {
     cal_view: CalView,
     cal_anchor: chrono::NaiveDate,
     expanded: HashMap<String, bool>,
+    /// Resolved display names, keyed by user object id (cached to avoid title
+    /// flicker across sidebar rebuilds, and to name group chats by members).
+    names: HashMap<String, String>,
     /// Fetched profile pictures, keyed by user object id.
     avatars: HashMap<String, Arc<gpui::Image>>,
     avatars_requested: std::collections::HashSet<String>,
@@ -136,6 +145,7 @@ pub struct AppRoot {
     search_open: bool,
     people_results: Vec<Person>,
     message_hits: Vec<MessageHit>,
+    recent_shown: usize,
     sidebar_collapsed: bool,
 
     sending: bool,
@@ -220,6 +230,7 @@ impl AppRoot {
             cal_view: CalView::WorkWeek,
             cal_anchor: chrono::Local::now().date_naive(),
             expanded: HashMap::new(),
+            names: HashMap::new(),
             avatars: HashMap::new(),
             avatars_requested: std::collections::HashSet::new(),
             msg_images: HashMap::new(),
@@ -237,6 +248,7 @@ impl AppRoot {
             search_open: false,
             people_results: Vec::new(),
             message_hits: Vec::new(),
+            recent_shown: RECENT_PAGE,
             sidebar_collapsed: false,
             sending: false,
             pending_clear: false,
@@ -310,7 +322,8 @@ impl AppRoot {
             move |this, result, cx| {
                 match result {
                     Ok(updates) => {
-                        let (folders, recent, teams) = build_sidebar(&my_id, &my_name, updates);
+                        let (folders, recent, teams) =
+                            build_sidebar(&my_id, &my_name, &this.names, updates);
                         this.folders = folders;
                         this.recent = recent;
                         this.teams = teams;
@@ -404,46 +417,79 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// Collect distinct 1:1 MRIs across folders + recent and resolve real names.
+    /// Resolve display names for 1:1 partners and group members, cache them, and
+    /// re-title chats. Cached names also make future rebuilds flicker-free.
     fn resolve_profiles(&mut self, cx: &mut Context<Self>) {
+        // Every user id referenced by a chat (1:1 partner or group member) whose
+        // name we don't already have.
         let mut seen = std::collections::HashSet::new();
-        let mris: Vec<String> = self
+        let mut ids: Vec<String> = Vec::new();
+        for c in self
             .folders
             .iter()
             .flat_map(|f| f.chats.iter())
             .chain(self.recent.iter())
-            .filter_map(|c| c.other_mri.clone())
-            .filter(|m| seen.insert(m.clone()))
-            .collect();
-        if mris.is_empty() {
+        {
+            for uid in c.user_id.iter().chain(c.member_ids.iter()) {
+                if !self.names.contains_key(uid) && seen.insert(uid.clone()) {
+                    ids.push(uid.clone());
+                }
+            }
+        }
+        if ids.is_empty() {
             return;
         }
+        let mris: Vec<String> = ids.iter().map(|id| format!("8:orgid:{id}")).collect();
         let client = self.client.clone();
         self.spawn_api(
             cx,
             async move { client.fetch_profiles(&mris).await },
             |this, result, cx| {
-                if let Ok(names) = result {
-                    let apply = |c: &mut ChatVm| {
-                        if let Some(mri) = &c.other_mri {
-                            if let Some(name) = names.get(mri) {
-                                c.title = name.clone();
-                            }
-                        }
-                    };
-                    for f in this.folders.iter_mut() {
-                        f.chats.iter_mut().for_each(apply);
-                    }
-                    this.recent.iter_mut().for_each(apply);
-                    if let Some(sel) = &this.selected {
-                        if let Some(c) = this.find_chat(sel) {
-                            this.selected_title = c.title.clone();
+                if let Ok(map) = result {
+                    // fetch_profiles keys by MRI; store by bare object id.
+                    for (mri, name) in map {
+                        if let Some(id) = mri.strip_prefix("8:orgid:") {
+                            this.names.insert(id.to_string(), name);
                         }
                     }
+                    this.retitle_chats();
                     cx.notify();
                 }
             },
         );
+    }
+
+    /// Re-apply cached names to chat titles (1:1 partners and group members).
+    fn retitle_chats(&mut self) {
+        let names = self.names.clone();
+        let apply = |c: &mut ChatVm| {
+            if let Some(name) = c.user_id.as_ref().and_then(|u| names.get(u)) {
+                c.title = name.clone();
+            } else if !c.member_ids.is_empty() {
+                let resolved: Vec<&str> = c
+                    .member_ids
+                    .iter()
+                    .filter_map(|id| names.get(id).map(|s| s.as_str()))
+                    .collect();
+                if !resolved.is_empty() {
+                    let shown: Vec<&str> = resolved.iter().take(3).copied().collect();
+                    let mut label = shown.join(", ");
+                    if resolved.len() > 3 {
+                        label.push_str(&format!(" +{}", resolved.len() - 3));
+                    }
+                    c.title = label;
+                }
+            }
+        };
+        for f in self.folders.iter_mut() {
+            f.chats.iter_mut().for_each(apply);
+        }
+        self.recent.iter_mut().for_each(apply);
+        if let Some(sel) = self.selected.clone() {
+            if let Some(c) = self.find_chat(&sel) {
+                self.selected_title = c.title.clone();
+            }
+        }
     }
 
     /// Fetch profile pictures for 1:1 chats (and self) that we haven't tried yet.
@@ -759,7 +805,17 @@ impl AppRoot {
             label: "Recent".into(),
         });
         if self.is_expanded("__recent") {
-            rows.extend(self.recent.iter().cloned().map(SideRow::Conv));
+            rows.extend(
+                self.recent
+                    .iter()
+                    .take(self.recent_shown)
+                    .cloned()
+                    .map(SideRow::Conv),
+            );
+            let remaining = self.recent.len().saturating_sub(self.recent_shown);
+            if remaining > 0 {
+                rows.push(SideRow::ShowMore { remaining });
+            }
         }
 
         if !self.teams.is_empty() {
@@ -793,6 +849,7 @@ impl AppRoot {
                     SideRow::Conv(_) => size(px(280.), px(52.)),
                     SideRow::Team { .. } => size(px(280.), px(38.)),
                     SideRow::Channel(_) => size(px(280.), px(32.)),
+                    SideRow::ShowMore { .. } => size(px(280.), px(34.)),
                 })
                 .collect(),
         );
@@ -1244,6 +1301,28 @@ impl AppRoot {
             }
             SideRow::Conv(chat) => self.render_conv_row(&chat, false, cx),
             SideRow::Channel(chat) => self.render_conv_row(&chat, true, cx),
+            SideRow::ShowMore { remaining } => {
+                let next = remaining.min(RECENT_PAGE);
+                div()
+                    .id("show-more-recent")
+                    .w_full()
+                    .h(px(32.))
+                    .pl(px(40.))
+                    .pr(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .text_color(t.accent)
+                    .hover(|d| d.bg(t.sidebar_item_background))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.recent_shown += RECENT_PAGE;
+                        cx.notify();
+                    }))
+                    .child(format!("Show {next} more"))
+                    .into_any_element()
+            }
             SideRow::Team { id, name } => {
                 let expanded = self.expanded_or(&id, false);
                 let (bg, fg) = avatar_colors(&id);
@@ -1852,6 +1931,7 @@ fn attr(tag: &str, name: &str) -> Option<String> {
 fn build_sidebar(
     my_id: &str,
     my_name: &str,
+    names: &HashMap<String, String>,
     updates: UpdatesResponse,
 ) -> (Vec<FolderVm>, Vec<ChatVm>, Vec<TeamVm>) {
     let my_mri = format!("8:orgid:{my_id}");
@@ -1860,7 +1940,7 @@ fn build_sidebar(
     // frequently marked hidden so they don't also appear under Recent).
     let mut chat_by_id: HashMap<String, ChatVm> = HashMap::new();
     for c in &updates.chats {
-        chat_by_id.insert(c.id.clone(), build_chat_vm(&my_mri, c));
+        chat_by_id.insert(c.id.clone(), build_chat_vm(&my_mri, c, names));
     }
 
     // Assign chats to their folders in the given order.
@@ -1946,8 +2026,8 @@ fn build_sidebar(
                     title: c.display_name.clone().unwrap_or_else(|| "Channel".into()),
                     preview: if c.is_general { "general".into() } else { String::new() },
                     unread: false,
-                    other_mri: None,
                     user_id: None,
+                    member_ids: Vec::new(),
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -1983,12 +2063,12 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         title,
         preview: String::new(),
         unread: false,
-        other_mri: None,
         user_id: is_self.then(|| my_id.to_string()),
+        member_ids: Vec::new(),
     }
 }
 
-fn build_chat_vm(my_mri: &str, c: &Chat) -> ChatVm {
+fn build_chat_vm(my_mri: &str, c: &Chat, names: &HashMap<String, String>) -> ChatVm {
     let last = c.last_message.as_ref();
     let other_mri = if c.is_one_on_one {
         c.members
@@ -1998,13 +2078,54 @@ fn build_chat_vm(my_mri: &str, c: &Chat) -> ChatVm {
     } else {
         None
     };
+    let user_id = other_mri
+        .as_deref()
+        .and_then(|m| m.strip_prefix("8:orgid:"))
+        .map(|s| s.to_string());
+
+    // Other members' object ids — only for *unnamed* group chats, which we name
+    // and re-title from their members.
+    let has_title = c.title.as_deref().map(|t| !t.is_empty()).unwrap_or(false);
+    let member_ids: Vec<String> = if c.is_one_on_one || has_title {
+        Vec::new()
+    } else {
+        c.members
+            .iter()
+            .filter(|m| m.mri != my_mri)
+            .filter_map(|m| m.mri.strip_prefix("8:orgid:").map(|s| s.to_string()))
+            .collect()
+    };
+
+    // Group chats with no explicit title are named after their members.
+    let group_name = (!c.is_one_on_one).then(|| {
+        let resolved: Vec<&str> = member_ids
+            .iter()
+            .filter_map(|id| names.get(id).map(|s| s.as_str()))
+            .collect();
+        if resolved.is_empty() {
+            None
+        } else {
+            let shown: Vec<&str> = resolved.iter().take(3).copied().collect();
+            let mut label = shown.join(", ");
+            if resolved.len() > 3 {
+                label.push_str(&format!(" +{}", resolved.len() - 3));
+            }
+            Some(label)
+        }
+    });
+
     let title = c
         .title
         .clone()
         .filter(|t| !t.is_empty())
         .or_else(|| {
+            // 1:1: prefer a cached resolved name for stability across rebuilds.
+            user_id.as_ref().and_then(|uid| names.get(uid).cloned())
+        })
+        .or_else(|| group_name.flatten())
+        .or_else(|| {
             last.and_then(|m| {
-                if !c.is_last_message_from_me {
+                if c.is_one_on_one && !c.is_last_message_from_me {
                     m.im_display_name.clone()
                 } else {
                     None
@@ -2031,17 +2152,13 @@ fn build_chat_vm(my_mri: &str, c: &Chat) -> ChatVm {
             s
         })
         .unwrap_or_default();
-    let user_id = other_mri
-        .as_deref()
-        .and_then(|m| m.strip_prefix("8:orgid:"))
-        .map(|s| s.to_string());
     ChatVm {
         id: c.id.clone(),
         title,
         preview,
         unread: !c.is_read,
-        other_mri,
         user_id,
+        member_ids,
     }
 }
 
