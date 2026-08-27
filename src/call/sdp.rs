@@ -21,20 +21,40 @@ fn line_sep(sdp: &str) -> &'static str {
     }
 }
 
-/// Rewrite a `webrtc-rs` offer into Teams' NGC shape: swap the m-line profile
-/// token and add the session bandwidth cap Teams sends.
+/// Rewrite a WebRTC offer into Teams' NGC shape: swap the m-line profile token,
+/// add the session bandwidth cap, lowercase the Opus codec name (NGC is
+/// case-sensitive), and inject the Teams-specific audio attributes
+/// (`x-signaling-fb`, `x-ssrc-range`, `label`, per-payload `rrtr` feedback) the
+/// media controller expects.
 pub fn to_teams_offer(webrtc_sdp: &str) -> String {
     let sep = line_sep(webrtc_sdp);
+    let ssrc = webrtc_sdp
+        .split(sep)
+        .find_map(|l| l.strip_prefix("a=ssrc:"))
+        .and_then(|s| s.split_whitespace().next())
+        .map(|s| s.to_string());
+
     let mut out: Vec<String> = Vec::new();
+    let mut in_audio = false;
     for line in webrtc_sdp.split(sep) {
         if let Some(rest) = line.strip_prefix("m=") {
+            in_audio = rest.starts_with("audio");
             out.push(format!("m={}", rest.replacen(WEBRTC_PROTO, TEAMS_PROTO, 1)));
-        } else {
-            out.push(line.to_string());
-            // The bandwidth cap sits right after the session name line.
-            if line.starts_with("s=") && !webrtc_sdp.contains("b=CT:") {
-                out.push("b=CT:4000".to_string());
+            continue;
+        }
+        // NGC wants lowercase `opus`.
+        let line = line.replace("OPUS/", "opus/");
+        out.push(line.clone());
+        if line.starts_with("s=") && !webrtc_sdp.contains("b=CT:") {
+            out.push("b=CT:4000".to_string());
+        }
+        // Teams audio extensions go right after the connection line.
+        if in_audio && line.starts_with("c=") {
+            out.push("a=x-signaling-fb:* x-message app recv:dsh".to_string());
+            if let Some(s) = &ssrc {
+                out.push(format!("a=x-ssrc-range:{s}-{s}"));
             }
+            out.push("a=label:main-audio".to_string());
         }
     }
     out.join(sep)
