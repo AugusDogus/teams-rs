@@ -26,6 +26,7 @@ BIN="$ROOT/target/debug/teams-client"
 
 # 1. Ensure a headless X server is up on :99.
 if ! DISPLAY="$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1; then
+  rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 2>/dev/null
   Xvfb "$DISPLAY_NUM" -screen 0 "${GEOM}x24" -nolisten tcp >/dev/null 2>&1 &
   for _ in $(seq 1 20); do
     DISPLAY="$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break

@@ -146,6 +146,28 @@ impl TeamsClient {
             .collect())
     }
 
+    /// Fetch an inline message image (AMS object) by id, via the async gateway
+    /// with the ic3 token. Returns the raw bytes (PNG/JPEG).
+    pub async fn fetch_object_image(&self, object_id: &str) -> Result<Option<Vec<u8>>> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let me = self.tokens.user_id().await;
+        let url = format!(
+            "https://us-prod.asyncgw.teams.microsoft.com/v1/{me}/objects/{object_id}/views/imgo"
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .context("object image request failed")?;
+        if !resp.status().is_success() {
+            return Ok(None);
+        }
+        let bytes = resp.bytes().await.context("reading object image")?;
+        (!bytes.is_empty()).then(|| Ok(bytes.to_vec())).transpose()
+    }
+
     /// Search the directory for people by name (substrate suggestions).
     pub async fn search_people(&self, query: &str) -> Result<Vec<crate::api::models::Person>> {
         use crate::api::models::{Person, SuggestionsResponse};

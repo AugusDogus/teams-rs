@@ -80,6 +80,8 @@ struct MessageVm {
     from_me: bool,
     /// `(emoji, count)` reaction badges.
     reactions: Vec<(String, usize)>,
+    /// AMS object ids of inline images in this message.
+    images: Vec<String>,
 }
 
 /// One rendered row of the (virtualized) sidebar list.
@@ -115,6 +117,9 @@ pub struct AppRoot {
     /// Fetched profile pictures, keyed by user object id.
     avatars: HashMap<String, Arc<gpui::Image>>,
     avatars_requested: std::collections::HashSet<String>,
+    /// Fetched inline message images, keyed by AMS object id.
+    msg_images: HashMap<String, Arc<gpui::Image>>,
+    msg_images_requested: std::collections::HashSet<String>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
     side_rows: Vec<SideRow>,
 
@@ -216,6 +221,8 @@ impl AppRoot {
             expanded: HashMap::new(),
             avatars: HashMap::new(),
             avatars_requested: std::collections::HashSet::new(),
+            msg_images: HashMap::new(),
+            msg_images_requested: std::collections::HashSet::new(),
             side_rows: Vec::new(),
             selected: None,
             selected_title: "Select a chat".into(),
@@ -473,6 +480,29 @@ impl AppRoot {
         }
     }
 
+    /// Fetch inline message images we haven't requested yet.
+    fn fetch_message_images(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        for oid in ids {
+            if oid.is_empty() || !self.msg_images_requested.insert(oid.clone()) {
+                continue;
+            }
+            let client = self.client.clone();
+            let fetch_id = oid.clone();
+            self.spawn_api(
+                cx,
+                async move { client.fetch_object_image(&fetch_id).await },
+                move |this, result, cx| {
+                    if let Ok(Some(bytes)) = result {
+                        let fmt = guess_image_format(&bytes);
+                        this.msg_images
+                            .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                        cx.notify();
+                    }
+                },
+            );
+        }
+    }
+
     /// Render a round avatar: the real profile picture if fetched, else a
     /// colored disc of initials. The color is keyed by `color_key` (a user id
     /// where possible) so distinct people never collide.
@@ -559,6 +589,9 @@ impl AppRoot {
                             .filter_map(|m| m.sender_id.clone())
                             .collect();
                         this.fetch_avatars_for(sender_ids, cx);
+                        let image_ids: Vec<String> =
+                            this.messages.iter().flat_map(|m| m.images.clone()).collect();
+                        this.fetch_message_images(image_ids, cx);
                         let new_last = this.messages.last().map(|m| m.time.clone());
                         let changed = new_last != this.last_message_id;
                         this.last_message_id = new_last;
@@ -1625,6 +1658,7 @@ impl AppRoot {
                                 .text_color(t.text)
                                 .child(body),
                         )
+                        .children(self.render_msg_images(msg))
                         .when(!msg.reactions.is_empty(), |d| {
                             d.child(render_reactions(&msg.reactions, t))
                         })
@@ -1675,11 +1709,28 @@ impl AppRoot {
                             ),
                     )
                     .child(div().text_size(px(14.)).text_color(t.text_secondary).child(body))
+                    .children(self.render_msg_images(msg))
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(render_reactions(&msg.reactions, t))
                     }),
             )
             .into_any_element()
+    }
+
+    /// Rendered inline images for a message (only those already fetched).
+    fn render_msg_images(&self, msg: &MessageVm) -> Vec<AnyElement> {
+        msg.images
+            .iter()
+            .filter_map(|oid| self.msg_images.get(oid))
+            .map(|image| {
+                gpui::img(image.clone())
+                    .max_w(px(380.))
+                    .max_h(px(320.))
+                    .rounded(px(8.))
+                    .mt(px(4.))
+                    .into_any_element()
+            })
+            .collect()
     }
 }
 
@@ -1707,11 +1758,13 @@ fn render_reactions(reactions: &[(String, usize)], t: Theme) -> impl IntoElement
     row
 }
 
-/// Prepare Teams message HTML for the native HTML renderer. Emoji images are
-/// replaced with their Unicode `alt`; other inline images (AMS/asyncgw) need an
-/// authenticated fetch, so they become a small marker rather than a broken image.
-fn sanitize_message_html(html: &str) -> String {
+/// Prepare Teams message HTML for the native renderer and collect inline image
+/// object ids. Emoji images become their Unicode `alt`; AMS/asyncgw images are
+/// removed from the text (their object id is returned so they can be fetched and
+/// rendered as real images).
+fn process_message_html(html: &str) -> (String, Vec<String>) {
     let mut out = String::with_capacity(html.len());
+    let mut images = Vec::new();
     let mut rest = html;
     while let Some(start) = rest.find("<img") {
         out.push_str(&rest[..start]);
@@ -1722,13 +1775,20 @@ fn sanitize_message_html(html: &str) -> String {
         let tag = &rest[start..start + end + 1];
         if tag.contains("schema.skype.com/Emoji") {
             out.push_str(&attr(tag, "alt").unwrap_or_else(|| "🙂".into()));
-        } else {
-            out.push_str("🖼️ [image]");
+        } else if let Some(id) = attr(tag, "src").as_deref().and_then(ams_object_id) {
+            images.push(id);
         }
         rest = &rest[start + end + 1..];
     }
     out.push_str(rest);
-    out
+    (out, images)
+}
+
+/// Extract the AMS object id from an image src (`.../objects/<id>/views/...`).
+fn ams_object_id(src: &str) -> Option<String> {
+    let after = src.split("/objects/").nth(1)?;
+    let id = after.split('/').next()?;
+    (!id.is_empty()).then(|| id.to_string())
 }
 
 /// Extract an HTML attribute value (double-quoted) from a tag string.
@@ -1945,8 +2005,9 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
         })
         .filter_map(|m| {
             let content = m.content.clone().unwrap_or_default();
-            // Skip messages whose visible text is empty (e.g. pure control markup).
-            if html_to_text(&content).trim().is_empty() {
+            let (html, images) = process_message_html(&content);
+            // Skip messages with neither visible text nor images (control markup).
+            if html_to_text(&html).trim().is_empty() && images.is_empty() {
                 return None;
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
@@ -1959,10 +2020,11 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 id: m.id.clone(),
                 sender: m.imdisplayname.clone().unwrap_or_else(|| "Unknown".into()),
                 sender_id: m.from_user_id(),
-                html: sanitize_message_html(&content),
+                html,
                 time: m.composetime.as_deref().map(short_time).unwrap_or_default(),
                 from_me,
                 reactions,
+                images,
             })
         })
         .collect()
