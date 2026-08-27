@@ -74,9 +74,12 @@ enum CalView {
 struct MessageVm {
     id: String,
     sender: String,
+    sender_id: Option<String>,
     html: String,
     time: String,
     from_me: bool,
+    /// `(emoji, count)` reaction badges.
+    reactions: Vec<(String, usize)>,
 }
 
 /// One rendered row of the (virtualized) sidebar list.
@@ -444,9 +447,13 @@ impl AppRoot {
             .filter_map(|c| c.user_id.clone())
             .collect();
         ids.push(self.my_id.clone());
+        self.fetch_avatars_for(ids, cx);
+    }
 
+    /// Fetch avatars for the given user object ids that we haven't tried yet.
+    fn fetch_avatars_for(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         for uid in ids {
-            if !self.avatars_requested.insert(uid.clone()) {
+            if uid.is_empty() || !self.avatars_requested.insert(uid.clone()) {
                 continue;
             }
             let client = self.client.clone();
@@ -545,6 +552,13 @@ impl AppRoot {
                 match result {
                     Ok(msgs) => {
                         this.messages = build_message_list(&my_id, msgs);
+                        // Fetch avatars for message senders we don't have yet.
+                        let sender_ids: Vec<String> = this
+                            .messages
+                            .iter()
+                            .filter_map(|m| m.sender_id.clone())
+                            .collect();
+                        this.fetch_avatars_for(sender_ids, cx);
                         let new_last = this.messages.last().map(|m| m.time.clone());
                         let changed = new_last != this.last_message_id;
                         this.last_message_id = new_last;
@@ -1297,7 +1311,7 @@ impl AppRoot {
         const MAX_W: f32 = 900.;
         let mut list = v_flex().w_full().max_w(px(MAX_W)).px(px(20.)).py(px(14.)).gap(px(12.));
         for msg in &self.messages {
-            list = list.child(render_message(msg, cx));
+            list = list.child(self.render_message(msg, cx));
         }
 
         v_flex()
@@ -1586,52 +1600,111 @@ impl Render for AppRoot {
     }
 }
 
-fn render_message(msg: &MessageVm, cx: &App) -> AnyElement {
-    let t = Theme::current(cx);
-    let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone());
+impl AppRoot {
+    fn render_message(&self, msg: &MessageVm, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone());
 
-    if msg.from_me {
-        // Own messages: right-aligned rounded bubble.
-        return h_flex()
+        if msg.from_me {
+            // Own messages: right-aligned rounded bubble.
+            return h_flex()
+                .w_full()
+                .justify_end()
+                .child(
+                    v_flex()
+                        .max_w(px(560.))
+                        .items_end()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .rounded(px(12.))
+                                .bg(t.raised)
+                                .px(px(12.))
+                                .py(px(8.))
+                                .text_size(px(14.))
+                                .text_color(t.text)
+                                .child(body),
+                        )
+                        .when(!msg.reactions.is_empty(), |d| {
+                            d.child(render_reactions(&msg.reactions, t))
+                        })
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(t.text_ghost)
+                                .child(msg.time.clone()),
+                        ),
+                )
+                .into_any_element();
+        }
+
+        // Incoming: avatar on the left, sender + time header, then body.
+        let avatar = self.avatar_el(
+            &msg.sender,
+            msg.sender_id.as_deref().unwrap_or(&msg.sender),
+            msg.sender_id.as_deref(),
+            32.,
+            cx,
+        );
+        h_flex()
             .w_full()
-            .justify_end()
+            .gap(px(10.))
+            .items_start()
+            .child(div().pt(px(2.)).child(avatar))
             .child(
                 v_flex()
-                    .max_w(px(560.))
-                    .items_end()
-                    .gap(px(2.))
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(3.))
                     .child(
-                        div()
-                            .rounded(px(12.))
-                            .bg(t.raised)
-                            .px(px(12.))
-                            .py(px(8.))
-                            .text_size(px(14.))
-                            .text_color(t.text)
-                            .child(body),
+                        h_flex()
+                            .gap(px(6.))
+                            .items_baseline()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text)
+                                    .child(msg.sender.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(t.text_ghost)
+                                    .child(msg.time.clone()),
+                            ),
                     )
-                    .child(div().text_size(px(11.)).text_color(t.text_ghost).child(msg.time.clone())),
+                    .child(div().text_size(px(14.)).text_color(t.text_secondary).child(body))
+                    .when(!msg.reactions.is_empty(), |d| {
+                        d.child(render_reactions(&msg.reactions, t))
+                    }),
             )
-            .into_any_element();
+            .into_any_element()
     }
+}
 
-    v_flex()
-        .gap(px(3.))
-        .child(
+/// Render reaction badges (emoji + count) as a small row.
+fn render_reactions(reactions: &[(String, usize)], t: Theme) -> impl IntoElement {
+    let mut row = h_flex().gap(px(4.)).pt(px(2.));
+    for (emoji, count) in reactions {
+        row = row.child(
             h_flex()
-                .gap(px(6.))
-                .items_baseline()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.text)
-                        .child(msg.sender.clone()),
-                )
-                .child(div().text_size(px(11.)).text_color(t.text_ghost).child(msg.time.clone())),
-        )
-        .child(div().text_size(px(14.)).text_color(t.text_secondary).child(body))
-        .into_any_element()
+                .gap(px(3.))
+                .items_center()
+                .px(px(6.))
+                .py(px(1.))
+                .rounded(px(10.))
+                .bg(t.sidebar_item_background)
+                .border_1()
+                .border_color(t.border)
+                .text_size(px(12.))
+                .child(emoji.clone())
+                .when(*count > 1, |d| {
+                    d.child(div().text_color(t.text_tertiary).child(count.to_string()))
+                }),
+        );
+    }
+    row
 }
 
 /// Prepare Teams message HTML for the native HTML renderer. Emoji images are
@@ -1877,15 +1950,37 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 return None;
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
+            let reactions = m
+                .reactions()
+                .into_iter()
+                .map(|(key, count)| (reaction_emoji(&key), count))
+                .collect();
             Some(MessageVm {
                 id: m.id.clone(),
                 sender: m.imdisplayname.clone().unwrap_or_else(|| "Unknown".into()),
+                sender_id: m.from_user_id(),
                 html: sanitize_message_html(&content),
                 time: m.composetime.as_deref().map(short_time).unwrap_or_default(),
                 from_me,
+                reactions,
             })
         })
         .collect()
+}
+
+/// Map a Teams reaction key to a display emoji.
+fn reaction_emoji(key: &str) -> String {
+    match key {
+        "like" => "👍",
+        "heart" => "❤️",
+        "laugh" => "😂",
+        "surprised" => "😮",
+        "sad" => "😢",
+        "angry" => "😠",
+        "love" => "😍",
+        _ => "👍",
+    }
+    .to_string()
 }
 
 fn build_event(e: CalendarEvent) -> EventVm {

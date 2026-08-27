@@ -189,6 +189,9 @@ pub struct Message {
     pub composetime: Option<String>,
     #[serde(rename = "type", default)]
     pub kind: Option<String>,
+    /// Freeform; we only read `emotions` (reactions) out of it.
+    #[serde(default)]
+    pub properties: Option<serde_json::Value>,
 }
 
 // ---- Profiles: /api/mt .../users/fetch ----
@@ -248,5 +251,25 @@ impl Message {
         let from = self.from.as_ref()?;
         let mri = from.rsplit('/').next().unwrap_or(from);
         mri.strip_prefix("8:orgid:").map(|s| s.to_string())
+    }
+
+    /// Reactions as `(reaction_key, count)` pairs (e.g. `("like", 2)`).
+    pub fn reactions(&self) -> Vec<(String, usize)> {
+        let Some(emotions) = self
+            .properties
+            .as_ref()
+            .and_then(|p| p.get("emotions"))
+            .and_then(|e| e.as_array())
+        else {
+            return Vec::new();
+        };
+        emotions
+            .iter()
+            .filter_map(|e| {
+                let key = e.get("key")?.as_str()?.to_string();
+                let count = e.get("users").and_then(|u| u.as_array()).map_or(0, |u| u.len());
+                (count > 0).then_some((key, count))
+            })
+            .collect()
     }
 }
