@@ -332,6 +332,13 @@ async fn run_call(
     .await
     .context("join POST")?;
     let body = resp.text().await.unwrap_or_default();
+    let mut roster: std::collections::BTreeMap<String, CallParticipant> = Default::default();
+    if let Some(parts) = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|j| j.pointer("/roster/participants")?.as_object().cloned())
+    {
+        merge_roster(&mut roster, participants_from(&parts), &roster_tx);
+    }
 
     // Activate event delivery (broker long-poll pushes roster/answer to Trouter).
     if let Some(sub) = serde_json::from_str::<serde_json::Value>(&body)
@@ -375,7 +382,7 @@ async fn run_call(
                 Some(frame) => {
                     log_frame(&frame);
                     if let Some(parts) = roster_from_frame(&frame) {
-                        let _ = roster_tx.send(parts);
+                        merge_roster(&mut roster, parts, &roster_tx);
                     }
                     if !acked {
                         if let Some(url) = extract_ack_url(&frame) {
@@ -509,6 +516,26 @@ fn log_frame(frame: &str) {
 }
 
 /// Parse a `rosterUpdate` Trouter frame into a participant list.
+/// Parse a `participants` map (the join response's full roster, or a
+/// `rosterUpdate` delta) into participants.
+fn participants_from(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<CallParticipant> {
+    parts
+        .iter()
+        .map(|(id, p)| CallParticipant {
+            id: id.clone(),
+            name: p
+                .pointer("/details/displayName")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_string(),
+            active: p.get("state").and_then(|s| s.as_str()) == Some("active"),
+        })
+        .collect()
+}
+
+/// Participants mentioned by a `rosterUpdate` frame. Teams sends the full
+/// roster once (in the join response) and only *deltas* afterwards, so this
+/// must be merged into the known roster, not substituted for it.
 fn roster_from_frame(frame: &str) -> Option<Vec<CallParticipant>> {
     let data = frame.splitn(4, ':').nth(3)?;
     let outer: serde_json::Value = serde_json::from_str(data).ok()?;
@@ -516,21 +543,19 @@ fn roster_from_frame(frame: &str) -> Option<Vec<CallParticipant>> {
         return None;
     }
     let body = decode_event(outer.get("body")?.as_str()?).map(|(_, v)| v)?;
-    let parts = body.pointer("/participants")?.as_object()?;
-    Some(
-        parts
-            .iter()
-            .map(|(id, p)| CallParticipant {
-                id: id.clone(),
-                name: p
-                    .pointer("/details/displayName")
-                    .and_then(|n| n.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                active: p.get("state").and_then(|s| s.as_str()) == Some("active"),
-            })
-            .collect(),
-    )
+    Some(participants_from(body.pointer("/participants")?.as_object()?))
+}
+
+/// Apply participants (full or delta) to the roster map and publish it.
+fn merge_roster(
+    roster: &mut std::collections::BTreeMap<String, CallParticipant>,
+    parts: Vec<CallParticipant>,
+    roster_tx: &watch::Sender<Vec<CallParticipant>>,
+) {
+    for p in parts {
+        roster.insert(p.id.clone(), p);
+    }
+    let _ = roster_tx.send(roster.values().cloned().collect());
 }
 
 /// Pull `callAcceptance.links.acknowledgement` from an acceptance frame.
