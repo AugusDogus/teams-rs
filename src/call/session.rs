@@ -18,9 +18,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::api::TeamsClient;
 use crate::auth::TokenManager;
 use crate::call::media::{MediaOptions, RustMedia};
+use crate::call::warm::CallingSession;
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
     ParticipantFrom,
@@ -119,6 +119,7 @@ pub struct CallHandle {
 struct LocalMic {
     speaking: Arc<std::sync::atomic::AtomicBool>,
     level: Arc<std::sync::atomic::AtomicU32>,
+    remote_speaking: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl CallHandle {
@@ -148,6 +149,16 @@ impl CallHandle {
             .lock()
             .ok()
             .and_then(|l| l.as_ref().map(|m| m.speaking.load(std::sync::atomic::Ordering::Relaxed)))
+            .unwrap_or(false)
+    }
+
+    /// Whether audio is currently arriving from the meeting (someone else is
+    /// talking). One flag for the whole mix: the SFU doesn't tell us who.
+    pub fn remote_speaking(&self) -> bool {
+        self.local
+            .lock()
+            .ok()
+            .and_then(|l| l.as_ref().map(|m| m.remote_speaking.load(std::sync::atomic::Ordering::Relaxed)))
             .unwrap_or(false)
     }
 
@@ -202,6 +213,7 @@ pub fn join_call(
     my_name: String,
     target: Target,
     media: MediaOptions,
+    warm: Option<Arc<CallingSession>>,
 ) -> CallHandle {
     let (state_tx, state_rx) = watch::channel(CallState::Connecting);
     let (roster_tx, roster_rx) = watch::channel(Vec::new());
@@ -211,7 +223,7 @@ pub fn join_call(
     let local2 = local.clone();
     rt.spawn(async move {
         if let Err(e) = run_call(
-            tokens, my_id, my_name, target, media, state_tx, roster_tx, ctl_rx, local2,
+            tokens, my_id, my_name, target, media, state_tx, roster_tx, ctl_rx, local2, warm,
         )
         .await
         {
@@ -239,9 +251,9 @@ async fn run_call(
     roster_tx: watch::Sender<Vec<CallParticipant>>,
     mut control: mpsc::UnboundedReceiver<CallControl>,
     local: Arc<std::sync::Mutex<Option<LocalMic>>>,
+    warm: Option<Arc<CallingSession>>,
 ) -> Result<()> {
     let started = std::time::Instant::now();
-    let client = TeamsClient::new(tokens.clone());
     let http = reqwest::Client::new();
 
     // Build the media offer in parallel with all the signaling setup below — it
@@ -254,30 +266,42 @@ async fn run_call(
         anyhow::Ok((call, offer))
     });
 
-    // 1+2. Skype token and the calling Trouter are independent — run them
-    // concurrently. (These are what a persistent client keeps warm; establishing
-    // them fresh per call is most of the pre-join latency.)
-    let (frames_tx, mut frames_rx) = mpsc::unbounded_channel::<String>();
-    let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<String>();
-    let (auth, surl) = tokio::join!(
-        client.authorize_calling(),
-        connect_calling_trouter(&tokens, frames_tx),
-    );
-    let auth = auth.context("authz")?;
-    let surl = surl?;
-    log::debug!("authz+trouter {:.1}s", started.elapsed().as_secs_f32());
-    let controller_region = auth
-        .call_controller_url
-        .as_deref()
-        .and_then(|u| u.strip_prefix("https://"))
-        .and_then(|u| u.split('.').next())
-        .unwrap_or("noam")
-        .to_string();
+    // 1+2+3. Skype token, calling Trouter, and registration come from the warm
+    // session (kept alive across calls); without one, build them now.
+    let warm = match warm {
+        Some(w) => w,
+        None => CallingSession::new(),
+    };
+    let warm = warm.get(&tokens).await?;
+    let auth = warm.auth.clone();
+    let surl = warm.surl.clone();
+    let controller_region = warm.controller_region.clone();
+    log::debug!("warm session ready {:.1}s", started.elapsed().as_secs_f32());
 
-    // 3+4. Mint identifiers, then register the endpoint and epconv concurrently
-    // (register needs the surl; epconv needs the surl + skype token — both ready).
-    let registration_id = uuid::Uuid::new_v4().to_string();
+    // Frames for *this* call: the Trouter broadcast filtered by our callAgent
+    // guid (other calls, past or concurrent, use different guids).
     let agent = uuid::Uuid::new_v4().to_string();
+    let (frames_tx, mut frames_rx) = mpsc::unbounded_channel::<String>();
+    {
+        let mut sub = warm.frames.subscribe();
+        let agent = agent.clone();
+        tokio::spawn(async move {
+            loop {
+                match sub.recv().await {
+                    Ok(f) => {
+                        if f.contains(&agent) && frames_tx.send(f).is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+    let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<String>();
+
+    // 4. Mint identifiers and resolve the conversation (epconv).
     let trouter_base = format!("{}/callAgent/{}/x", surl.trim_end_matches('/'), agent);
     let chain_id = uuid::Uuid::new_v4().to_string();
     let from = ParticipantFrom {
@@ -288,19 +312,21 @@ async fn run_call(
         language_id: "en-us".into(),
     };
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
-    let (reg, epconv_res) = tokio::join!(
-        register(&http, &tokens, &registration_id, &surl),
-        epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target, &chain_id),
-    );
-    reg?;
-    let (controller, meeting) = epconv_res.context("epconv")?;
-    log::debug!("register+epconv {:.1}s", started.elapsed().as_secs_f32());
+    let (controller, meeting) =
+        epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target, &chain_id)
+            .await
+            .context("epconv")?;
+    log::debug!("epconv {:.1}s", started.elapsed().as_secs_f32());
 
     // 6. Collect the media offer built in parallel above, shaped for Teams.
     log::debug!("signaling ready in {:.1}s", started.elapsed().as_secs_f32());
     let (call, raw_offer) = offer_task.await.context("media offer task")??;
     if let Ok(mut l) = local.lock() {
-        *l = Some(LocalMic { speaking: call.speaking_flag(), level: call.level_word() });
+        *l = Some(LocalMic {
+            speaking: call.speaking_flag(),
+            level: call.level_word(),
+            remote_speaking: call.remote_speaking_flag(),
+        });
     }
     let shaped = sdp::to_teams_offer(&raw_offer);
     log::debug!("raw offer:\n{raw_offer}");
@@ -644,9 +670,10 @@ fn decode_event(body: &str) -> Option<(String, serde_json::Value)> {
 /// Connect the calling Trouter (UA `SkypeSpaces`), authenticate, and return the
 /// `surl`. Spawns a keepalive task that relays pushed frames (which carry the
 /// answer SDP and roster) to `frames_tx` and answers relayed POSTs with a 200.
-async fn connect_calling_trouter(
+pub(crate) async fn connect_calling_trouter(
     tokens: &Arc<TokenManager>,
-    frames_tx: mpsc::UnboundedSender<String>,
+    frames_tx: tokio::sync::broadcast::Sender<String>,
+    alive: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -770,12 +797,14 @@ async fn connect_calling_trouter(
                 }
             }
         }
+        log::info!("calling trouter closed");
+        alive.store(false, std::sync::atomic::Ordering::Relaxed);
     });
     Ok(surl)
 }
 
 /// Register the endpoint with the registrar so calls route to our Trouter.
-async fn register(
+pub(crate) async fn register(
     http: &reqwest::Client,
     tokens: &Arc<TokenManager>,
     registration_id: &str,

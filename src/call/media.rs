@@ -129,6 +129,7 @@ pub struct RustMedia {
     stop: Arc<AtomicBool>,
     speaking: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
+    remote_speaking: Arc<AtomicBool>,
 }
 
 impl RustMedia {
@@ -162,6 +163,7 @@ impl RustMedia {
         let stop = Arc::new(AtomicBool::new(false));
         let speaking = Arc::new(AtomicBool::new(false));
         let level = Arc::new(AtomicU32::new(0));
+        let remote_speaking = Arc::new(AtomicBool::new(false));
         let playback: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
 
         // Network engine thread.
@@ -169,10 +171,11 @@ impl RustMedia {
             let connected = connected.clone();
             let stop = stop.clone();
             let playback = playback.clone();
+            let remote_speaking = remote_speaking.clone();
             std::thread::Builder::new()
                 .name("teams-media-net".into())
                 .spawn(move || {
-                    net_loop(rtc, socket, mid, Some(pending), cmd_rx, frame_rx, playback, connected, stop)
+                    net_loop(rtc, socket, mid, Some(pending), cmd_rx, frame_rx, playback, connected, remote_speaking, stop)
                 })
                 .context("spawning net thread")?;
         }
@@ -201,7 +204,13 @@ impl RustMedia {
             stop,
             speaking,
             level,
+            remote_speaking,
         })
+    }
+
+    /// Shared "remote audio arriving" flag (for a UI handle).
+    pub fn remote_speaking_flag(&self) -> Arc<AtomicBool> {
+        self.remote_speaking.clone()
     }
 
     /// Shared speaking flag (for a UI handle that outlives borrows).
@@ -271,6 +280,7 @@ fn net_loop(
     frame_rx: mpsc::Receiver<Frame>,
     playback: Arc<Mutex<VecDeque<f32>>>,
     connected: Arc<AtomicBool>,
+    remote_speaking: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
     let local_addr = match socket.local_addr() {
@@ -295,10 +305,11 @@ fn net_loop(
     let mut pt: Option<Pt> = None;
     // Receive diagnostics: (last log, media packets, decoded samples).
     let rx_stats = std::cell::Cell::new((Instant::now(), 0u32, 0usize));
+    let mut remote_hang: u32 = 0;
 
     // Drain helper: run poll_output until Timeout, honouring the single-mutation
     // invariant. Returns the next deadline.
-    let drain = |rtc: &mut Rtc,
+    let mut drain = |rtc: &mut Rtc,
                      decoder: &mut audiopus::coder::Decoder,
                      pcm: &mut Vec<i16>|
      -> Instant {
@@ -335,6 +346,16 @@ fn net_loop(
                         };
                         match decoder.decode(Some(packet), out, false) {
                             Ok(n) => {
+                                // Remote activity: energy of what we just decoded,
+                                // with a hangover so the indicator doesn't flicker.
+                                let sumsq: f32 = pcm[..n].iter().map(|s| { let x = *s as f32 / 32768.0; x * x }).sum();
+                                let rms_db = 10.0 * (sumsq / n.max(1) as f32).max(1e-12).log10();
+                                if rms_db > -45.0 {
+                                    remote_hang = 15; // ~300 ms of 20 ms frames
+                                } else if remote_hang > 0 {
+                                    remote_hang -= 1;
+                                }
+                                remote_speaking.store(remote_hang > 0, Ordering::Relaxed);
                                 let (t, pk, sm) = rx_stats.get();
                                 rx_stats.set((t, pk + 1, sm + n));
                                 if t.elapsed() >= Duration::from_secs(2) {

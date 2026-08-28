@@ -27,7 +27,7 @@ use crate::api::models::{
 };
 use crate::api::TeamsClient;
 use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource};
-use crate::call::{CallHandle, CallState};
+use crate::call::{CallHandle, CallState, CallingSession};
 use crate::ui::icons::icon;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
@@ -284,6 +284,9 @@ pub struct AppRoot {
     /// True while a repaint tick is running for the call/pre-join surfaces
     /// (level meter, timer).
     call_tick_running: bool,
+    /// Warm calling session (Skype token, calling Trouter, registration) kept
+    /// alive so joins are fast.
+    calling: Arc<CallingSession>,
 }
 
 /// Which device picker is expanded on the pre-join screen.
@@ -304,10 +307,12 @@ struct PreJoin {
     outputs: Vec<AudioDevice>,
     picker: Option<DevicePicker>,
     preview: Option<MicPreview>,
+    /// Keyboard focus while the screen is up (Esc cancels, Enter joins).
+    focus: FocusHandle,
 }
 
 impl PreJoin {
-    fn new(url: &str) -> Self {
+    fn new(url: &str, cx: &mut Context<AppRoot>) -> Self {
         let (inputs, outputs) = list_devices();
         Self {
             url: url.to_string(),
@@ -319,6 +324,7 @@ impl PreJoin {
             outputs,
             picker: None,
             preview: Some(MicPreview::start(None)),
+            focus: cx.focus_handle(),
         }
     }
 
@@ -472,6 +478,7 @@ impl AppRoot {
             call_title: String::new(),
             prejoin: None,
             call_tick_running: false,
+            calling: CallingSession::new(),
         };
         // Marks a session boundary in the log and proves which binary is
         // running — a report with no "app start" line means an old build.
@@ -497,6 +504,8 @@ impl AppRoot {
             this.fetch_emoji_anims(cx);
         }
         this.start_realtime(cx);
+        // Warm the calling session in the background so the first join is fast.
+        this.calling.prewarm(&this.rt, this.client.tokens().clone());
         // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
         // at startup so the call UI can be iterated on without clicking around.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {
@@ -575,7 +584,7 @@ impl AppRoot {
             log::warn!("not a joinable meeting link: {url}");
             return;
         }
-        self.prejoin = Some(PreJoin::new(url));
+        self.prejoin = Some(PreJoin::new(url, cx));
         self.start_call_tick(cx);
         cx.notify();
     }
@@ -634,6 +643,7 @@ impl AppRoot {
             self.my_name.clone(),
             target,
             media,
+            Some(self.calling.clone()),
         );
         let mut state = handle.state_watch();
         let mut roster = handle.roster_watch();
@@ -2887,7 +2897,7 @@ impl Render for AppRoot {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
             .when(self.call.is_some(), |d| d.child(self.render_call_overlay(window, cx)))
-            .when(self.prejoin.is_some(), |d| d.child(self.render_prejoin(cx)));
+            .when(self.prejoin.is_some(), |d| d.child(self.render_prejoin(window, cx)));
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
 }
@@ -3202,11 +3212,14 @@ impl AppRoot {
     }
 
     /// Pre-join screen: preview yourself, pick devices, decide mute, then join.
-    fn render_prejoin(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_prejoin(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let Some(pre) = &self.prejoin else {
             return div().into_any_element();
         };
+        if !pre.focus.is_focused(window) {
+            window.focus(&pre.focus, cx);
+        }
         let level = pre.preview.as_ref().map(|p| p.level()).unwrap_or(0.0);
         let speaking = pre.preview.as_ref().is_some_and(|p| p.is_speaking());
         let mic_on = pre.mic_on;
@@ -3370,6 +3383,26 @@ impl AppRoot {
 
         div()
             .id("prejoin-backdrop")
+            .track_focus(&pre.focus)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                match ev.keystroke.key.as_str() {
+                    "escape" => {
+                        match &mut this.prejoin {
+                            Some(p) if p.picker.is_some() => {
+                                p.picker = None;
+                                cx.notify();
+                            }
+                            _ => this.cancel_prejoin(cx),
+                        }
+                        cx.stop_propagation();
+                    }
+                    "enter" => {
+                        this.join_from_prejoin(cx);
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }))
             .absolute()
             .inset_0()
             .occlude()
@@ -3525,6 +3558,7 @@ impl AppRoot {
         let me_id = format!("8:orgid:{}", self.my_id);
         let muted = self.call_muted;
         let speaking = !muted && call.is_speaking();
+        let remote_speaking = call.remote_speaking();
         let status: String = match &state {
             CallState::Connecting => "Connecting…".into(),
             CallState::Connected => match self.call_connected_at {
@@ -3598,10 +3632,14 @@ impl AppRoot {
             let el = tile(self.my_name.clone(), self.my_id.clone(), Some(self.my_id.clone()), true, muted, speaking, cx);
             push(el, &mut grid, &mut row, &mut in_row);
         }
+        // With exactly one other participant, incoming audio is unambiguously
+        // theirs; the SFU doesn't attribute the mix beyond that.
+        let others = people.iter().filter(|p| p.id != me_id).count();
         for p in &people {
             let is_me = p.id == me_id;
             let user_id = p.id.strip_prefix("8:orgid:").map(String::from);
-            let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, is_me && muted, is_me && speaking, cx);
+            let ring = if is_me { speaking } else { others == 1 && remote_speaking };
+            let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, is_me && muted, ring, cx);
             push(el, &mut grid, &mut row, &mut in_row);
         }
         if in_row > 0 {

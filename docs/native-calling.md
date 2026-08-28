@@ -118,8 +118,20 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   with hangover so DTX engages, DTX frames not transmitted (silent → ~2.5 pkt/s,
   0 SFU→peer audio). Two-way audio + noise suppression confirmed live.
 
-Audio calling is functionally complete (`call-probe` binary). Remaining is
-productization:
+- [x] **Warm calling session.** `call::warm::CallingSession` keeps the Skype
+  token, the calling Trouter connection (frames broadcast; each call filters by
+  its callAgent guid) and the registrar registration alive across the app
+  session, rebuilding when stale (45 min) or when the Trouter drops. A join is
+  then epconv + offer + answer: **2.6s** measured, vs ~4s cold and ~6.5s
+  originally. The app prewarms at startup.
+- [x] **UI.** Pre-join screen (mic preview meter, mic toggle, PipeWire device
+  pickers as popovers, Esc/Enter) and an in-call surface (titlebar header with
+  window controls, timer, participant tiles from the join-response roster +
+  merged deltas, local + remote speaking rings, icon control bar). Reviewed
+  headlessly via Xvfb + ImageMagick + xdotool so iteration never touches the
+  real desktop.
+
+Audio calling is functionally complete. Remaining is productization:
 - [ ] Wire calling into the GPUI app: replace the `open_meeting_window()` stub
   with an in-call surface (join/leave, mute, roster), driven by `call::gst` +
   the signaling in `call-probe` lifted into a reusable module.

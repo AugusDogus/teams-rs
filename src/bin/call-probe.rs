@@ -45,6 +45,14 @@ async fn main() -> Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(60);
 
+    // PROBE_WARM=1: prewarm the calling session first, then time the join
+    // alone (what the app does after startup).
+    let warm = teams_client::call::CallingSession::new();
+    if std::env::var("PROBE_WARM").is_ok() {
+        let t0 = std::time::Instant::now();
+        warm.get(&tokens).await?;
+        println!("warm session ready in {:.1}s", t0.elapsed().as_secs_f32());
+    }
     println!("joining call…");
     let call = join_call(
         tokio::runtime::Handle::current(),
@@ -53,6 +61,7 @@ async fn main() -> Result<()> {
         my_name,
         target,
         mic,
+        Some(warm),
     );
 
     // Report state + roster changes until the hold elapses, then leave.
