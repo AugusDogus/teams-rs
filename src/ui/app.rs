@@ -280,6 +280,11 @@ pub struct AppRoot {
     call_camera: bool,
     /// Camera to send from when toggled on in a call.
     call_camera_source: crate::call::media::CameraSource,
+    /// Mic/speaker in use for the call (`None` = system default).
+    call_mic_device: Option<String>,
+    call_speaker_device: Option<String>,
+    /// The in-call device popover, when open (device lists loaded on open).
+    call_devices: Option<CallDevices>,
     /// Whether we're sharing our screen in the active call.
     call_sharing: bool,
     /// When Share was last pressed: the button stays "on" while the desktop's
@@ -308,6 +313,12 @@ enum DevicePicker {
     Mic,
     Speaker,
     Camera,
+}
+
+/// The in-call "Devices" popover: current mic/speaker lists.
+struct CallDevices {
+    inputs: Vec<AudioDevice>,
+    outputs: Vec<AudioDevice>,
 }
 
 /// State of the pre-join screen: what the user is about to join with.
@@ -532,6 +543,9 @@ impl AppRoot {
             call_muted: false,
             call_camera: false,
             call_camera_source: crate::call::media::CameraSource::Device(0),
+            call_mic_device: None,
+            call_speaker_device: None,
+            call_devices: None,
             call_sharing: false,
             call_share_requested: None,
             video_images: HashMap::new(),
@@ -737,6 +751,9 @@ impl AppRoot {
         let mut state = handle.state_watch();
         let mut roster = handle.roster_watch();
         self.call_camera_source = camera_source;
+        self.call_mic_device = pre.mic_device.clone();
+        self.call_speaker_device = pre.speaker_device.clone();
+        self.call_devices = None;
         if pre.camera_on {
             handle.set_camera(Some(self.call_camera_source.clone()));
         }
@@ -789,6 +806,7 @@ impl AppRoot {
         self.call_camera = false;
         self.call_sharing = false;
         self.call_share_requested = None;
+        self.call_devices = None;
         self.video_images.clear();
         cx.notify();
     }
@@ -803,6 +821,92 @@ impl AppRoot {
             }
             cx.notify();
         }
+    }
+
+    /// Open/close the in-call device popover (lists refreshed on open).
+    fn toggle_call_devices(&mut self, cx: &mut Context<Self>) {
+        self.call_devices = match self.call_devices {
+            Some(_) => None,
+            None => {
+                let (inputs, outputs) = list_devices();
+                Some(CallDevices { inputs, outputs })
+            }
+        };
+        cx.notify();
+    }
+
+    /// Switch a device mid-call and close the popover.
+    fn pick_call_device(&mut self, which: DevicePicker, id: Option<String>, cx: &mut Context<Self>) {
+        match which {
+            DevicePicker::Mic => self.call_mic_device = id,
+            DevicePicker::Speaker => self.call_speaker_device = id,
+            DevicePicker::Camera => {}
+        }
+        if let Some(call) = &self.call {
+            call.set_devices(self.call_mic_device.clone(), self.call_speaker_device.clone());
+        }
+        self.call_devices = None;
+        cx.notify();
+    }
+
+    /// The in-call device popover: mic and speaker lists, current one checked.
+    fn render_call_devices(&self, devices: &CallDevices, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let section = |which: DevicePicker, title: &'static str, list: &[AudioDevice], selected: Option<&str>, cx: &mut Context<Self>| {
+            let mut col = v_flex().gap(px(1.)).child(
+                div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child(title),
+            );
+            let mut entries: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
+            entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
+            for (id, name) in entries {
+                let is_sel = id.as_deref() == selected;
+                let id_for_click = id.clone();
+                col = col.child(
+                    h_flex()
+                        .id(SharedString::from(format!("call-dev-{title}-{}", id.clone().unwrap_or_default())))
+                        .h(px(30.))
+                        .px(px(10.))
+                        .gap(px(8.))
+                        .items_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay))
+                        .child(div().w(px(14.)).flex_none().child(if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .text_color(t.text)
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .overflow_hidden()
+                                .child(name),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.pick_call_device(which, id_for_click.clone(), cx);
+                        })),
+                );
+            }
+            col
+        };
+        v_flex()
+            .id("call-devices")
+            .w(px(360.))
+            .max_h(px(360.))
+            .p(px(6.))
+            .rounded(px(10.))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow_lg()
+            .overflow_y_scroll()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(section(DevicePicker::Mic, "Microphone", &devices.inputs, self.call_mic_device.as_deref(), cx))
+            .child(section(DevicePicker::Speaker, "Speaker", &devices.outputs, self.call_speaker_device.as_deref(), cx))
+            .into_any_element()
     }
 
     /// Toggle screen sharing (the desktop's own picker chooses the source).
@@ -3908,6 +4012,12 @@ impl AppRoot {
             .flex()
             .flex_col()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.call_devices.is_some() {
+                    this.call_devices = None;
+                    cx.notify();
+                }
+            }))
             // Header: doubles as the window titlebar (drag to move, double-click
             // to maximize) and keeps the window controls reachable during a call.
             .child(
@@ -4048,6 +4158,40 @@ impl AppRoot {
                             t,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx)))
+                    })
+                    .child({
+                        // Devices: mic/speaker switch, as a popover above the button.
+                        let open = self.call_devices.is_some();
+                        let mut wrap = div().relative().child(
+                            Self::call_button(
+                                "call-devices",
+                                "settings",
+                                "Devices",
+                                if open { t.accent } else { t.overlay_strong },
+                                if open { gpui::white() } else { t.text },
+                                true,
+                                t,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_call_devices(cx)
+                            })),
+                        );
+                        if let Some(devices) = &self.call_devices {
+                            wrap = wrap.child(
+                                gpui::deferred(
+                                    gpui::anchored()
+                                        // The anchored child is laid out below the
+                                        // button, so lift it by the button's height.
+                                        .anchor(gpui::Anchor::BottomLeft)
+                                        .offset(gpui::point(px(-150.), px(-78.)))
+                                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                                        .child(self.render_call_devices(devices, t, cx)),
+                                )
+                                .with_priority(10),
+                            );
+                        }
+                        wrap
                     })
                     .child(
                         Self::call_button("call-leave", "phone-off", "Leave", t.danger, gpui::white(), true, t)

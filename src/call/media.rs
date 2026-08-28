@@ -65,7 +65,7 @@ pub const SHARE_SLOT: usize = 2;
 pub const LOCAL_PREVIEW: usize = 0;
 
 /// How to feed the send side.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MicSource {
     /// The selected (or default) input device.
     #[default]
@@ -195,6 +195,8 @@ pub struct RustMedia {
     keyframe_wanted: Arc<AtomicBool>,
     /// Media-control-plane events for the session (taken once).
     mcp_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<McpEvent>>>,
+    /// Mic/speaker switch requests for the audio thread.
+    devices_tx: mpsc::Sender<(Option<String>, Option<String>)>,
     mcp_packetizer: Mutex<crate::call::mcp::Packetizer>,
 }
 
@@ -236,6 +238,7 @@ impl RustMedia {
         let offer_text = offer.to_sdp_string();
         log::info!("str0m offer: {} bytes, audio mid={mid}, {} video mids", offer_text.len(), video_mids.len());
         let (mcp_tx, mcp_rx) = tokio::sync::mpsc::unbounded_channel::<McpEvent>();
+        let (devices_tx, devices_rx) = mpsc::channel::<(Option<String>, Option<String>)>();
 
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
         let (frame_tx, frame_rx) = mpsc::channel::<Frame>();
@@ -295,7 +298,7 @@ impl RustMedia {
             std::thread::Builder::new()
                 .name("teams-media-audio".into())
                 .spawn(move || {
-                    if let Err(e) = audio_loop(opts, frame_tx, playback, muted, speaking, level, stop) {
+                    if let Err(e) = audio_loop(opts, frame_tx, playback, muted, speaking, level, stop, devices_rx) {
                         log::warn!("audio loop ended: {e:#}");
                     }
                 })
@@ -319,7 +322,13 @@ impl RustMedia {
             keyframe_wanted,
             mcp_rx: Mutex::new(Some(mcp_rx)),
             mcp_packetizer: Mutex::new(Default::default()),
+            devices_tx,
         })
+    }
+
+    /// Switch the mic and/or speaker mid-call (`None` = system default).
+    pub fn set_devices(&self, mic_device: Option<String>, speaker_device: Option<String>) {
+        let _ = self.devices_tx.send((mic_device, speaker_device));
     }
 
     /// Receiver for media-control-plane events; `None` after the first call.
@@ -1076,36 +1085,47 @@ fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>) -> Result<
 }
 
 /// Capture + denoise + encode, and playback. Owns the cpal streams.
-fn audio_loop(
-    opts: MediaOptions,
-    frame_tx: mpsc::Sender<Frame>,
-    playback: Arc<Mutex<VecDeque<f32>>>,
-    muted: Arc<AtomicBool>,
-    speaking: Arc<AtomicBool>,
-    level: Arc<AtomicU32>,
-    stop: Arc<AtomicBool>,
-) -> Result<()> {
-    let host = cpal::default_host();
+/// Everything the audio thread needs to (re)open its streams.
+struct AudioStreams {
+    _out: Option<cpal::Stream>,
+    _in: Option<cpal::Stream>,
+}
 
-    let _out_stream = match find_device(&host, false, opts.speaker_device.as_deref()) {
+/// Open playback on `speaker` and, unless the mic source is silence, capture
+/// on `mic` feeding a fresh encode thread. Dropping the result closes the
+/// capture stream, which ends that encode thread (its channel disconnects).
+#[allow(clippy::too_many_arguments)]
+fn open_audio_streams(
+    host: &cpal::Host,
+    mic: MicSource,
+    mic_device: Option<&str>,
+    speaker_device: Option<&str>,
+    frame_tx: &mpsc::Sender<Frame>,
+    playback: &Arc<Mutex<VecDeque<f32>>>,
+    muted: &Arc<AtomicBool>,
+    speaking: &Arc<AtomicBool>,
+    level: &Arc<AtomicU32>,
+    stop: &Arc<AtomicBool>,
+    rtp_ts: &Arc<AtomicU32>,
+) -> Result<AudioStreams> {
+    let out = match find_device(host, false, speaker_device) {
         Some(dev) => Some(open_playback(&dev, playback.clone())?),
         None => {
             log::warn!("no output device; no playback");
             None
         }
     };
-
-    let _in_stream = if opts.mic == MicSource::Default {
-        let dev = find_device(&host, true, opts.mic_device.as_deref())
-            .context("no input device")?;
+    let input = if mic == MicSource::Default {
+        let dev = find_device(host, true, mic_device).context("no input device")?;
         let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
         let (stream, rate, channels) = open_capture(&dev, raw_tx)?;
         let frame_tx = frame_tx.clone();
-        let (muted, speaking, level, stop) = (muted.clone(), speaking.clone(), level.clone(), stop.clone());
+        let (muted, speaking, level, stop, rtp_ts) =
+            (muted.clone(), speaking.clone(), level.clone(), stop.clone(), rtp_ts.clone());
         std::thread::Builder::new()
             .name("teams-media-encode".into())
             .spawn(move || {
-                if let Err(e) = encode_loop(raw_rx, rate, channels, frame_tx, muted, speaking, level, stop) {
+                if let Err(e) = encode_loop(raw_rx, rate, channels, frame_tx, muted, speaking, level, stop, rtp_ts) {
                     log::warn!("encode loop ended: {e:#}");
                 }
             })
@@ -1114,10 +1134,52 @@ fn audio_loop(
     } else {
         None
     };
+    Ok(AudioStreams { _out: out, _in: input })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn audio_loop(
+    opts: MediaOptions,
+    frame_tx: mpsc::Sender<Frame>,
+    playback: Arc<Mutex<VecDeque<f32>>>,
+    muted: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
+    devices_rx: mpsc::Receiver<(Option<String>, Option<String>)>,
+) -> Result<()> {
+    let host = cpal::default_host();
+    // RTP timestamp shared across encode threads so a device switch doesn't
+    // jump the send timeline.
+    let rtp_ts = Arc::new(AtomicU32::new(rand::random()));
+    let mut streams = open_audio_streams(
+        &host, opts.mic, opts.mic_device.as_deref(), opts.speaker_device.as_deref(),
+        &frame_tx, &playback, &muted, &speaking, &level, &stop, &rtp_ts,
+    )?;
 
     while !stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(50));
+        match devices_rx.recv_timeout(Duration::from_millis(50)) {
+            Ok((mic_device, speaker_device)) => {
+                // Close first: the same device can't be opened twice, and the
+                // old encode thread must be gone before the new one starts.
+                drop(streams);
+                streams = AudioStreams { _out: None, _in: None };
+                match open_audio_streams(
+                    &host, opts.mic, mic_device.as_deref(), speaker_device.as_deref(),
+                    &frame_tx, &playback, &muted, &speaking, &level, &stop, &rtp_ts,
+                ) {
+                    Ok(s) => {
+                        log::info!("audio devices switched: mic={mic_device:?} speaker={speaker_device:?}");
+                        streams = s;
+                    }
+                    Err(e) => log::warn!("switching audio devices failed ({e:#}); audio is off until the next switch"),
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
+    drop(streams);
     Ok(())
 }
 
@@ -1209,6 +1271,7 @@ fn encode_loop(
     speaking: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
+    rtp_ts_shared: Arc<AtomicU32>,
 ) -> Result<()> {
     let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level)?;
     let mut encoder = audiopus::coder::Encoder::new(
@@ -1228,7 +1291,7 @@ fn encode_loop(
         .context("opus bandwidth")?;
 
     let mut clean: Vec<f32> = Vec::new();
-    let mut rtp_ts: u32 = rand::random();
+    let mut rtp_ts: u32 = rtp_ts_shared.load(Ordering::Relaxed);
     let mut opus_out = vec![0u8; 1500];
 
     while !stop.load(Ordering::Relaxed) {
@@ -1251,6 +1314,7 @@ fn encode_loop(
                 .collect();
             let ts = rtp_ts;
             rtp_ts = rtp_ts.wrapping_add(OPUS_FRAME as u32);
+            rtp_ts_shared.store(rtp_ts, Ordering::Relaxed);
             if is_muted {
                 continue; // muted: send nothing at all (like Electron)
             }

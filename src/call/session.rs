@@ -120,6 +120,8 @@ enum CallControl {
     SetCamera(Option<CameraSource>),
     /// Start or stop sharing the screen.
     SetScreenShare(bool),
+    /// Switch mic/speaker (`None` = system default).
+    SetDevices { mic: Option<String>, speaker: Option<String> },
     Leave,
 }
 
@@ -230,6 +232,11 @@ impl CallHandle {
     /// Mute or unmute the local mic (updates our endpoint state).
     pub fn set_muted(&self, muted: bool) {
         let _ = self.control.send(CallControl::SetMuted(muted));
+    }
+
+    /// Switch the mic and/or speaker mid-call (`None` = system default).
+    pub fn set_devices(&self, mic: Option<String>, speaker: Option<String>) {
+        let _ = self.control.send(CallControl::SetDevices { mic, speaker });
     }
 
     /// Leave the call (sends a proper `/leave` so we don't linger as a ghost).
@@ -588,6 +595,10 @@ async fn run_call(
                         call.set_muted(muted);
                         state_seq += 1;
                         update_endpoint_state(&http, &ep_url("updateEndpointState"), &auth.skype_token, &chain_id, &from, state_seq, Some(muted)).await;
+                        None
+                    }
+                    Some(CallControl::SetDevices { mic, speaker }) => {
+                        call.set_devices(mic, speaker);
                         None
                     }
                     Some(CallControl::SetCamera(device)) => {

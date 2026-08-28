@@ -177,8 +177,12 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
 - [x] **Pre-join camera preview** (`media::CameraPreview`; dropping it joins
   the capture thread so the call can reopen the same device).
 
+- [x] **In-call device switching.** A Devices popover on the call bar; the
+  audio thread closes and reopens its cpal streams on request (the encode
+  thread ends with its channel and a new one continues the RTP timeline).
+
 Remaining:
-- [ ] In-call device switching; echo cancellation for speaker playback.
+- [ ] Echo cancellation for speaker playback.
 - [ ] Multiple remote cameras at once (Teams accepted only one `main-video`
   receive slot in the offer); adaptive REMB from observed loss.
 
