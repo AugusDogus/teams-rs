@@ -343,14 +343,33 @@ async fn run_call(
             ctl = control.recv() => {
                 match ctl {
                     Some(CallControl::Leave) | None => {
+                        // The full leave envelope the web client sends; a bare
+                        // `from` is rejected and the participant lingers as a
+                        // ghost until the server times the endpoint out (~60s).
                         let _ = calling_headers(
                             http.post(ep_url("leave")).header("x-skypetoken", &auth.skype_token).header("Origin", consts::ORIGIN),
                             &chain_id,
-                        ).json(&json!({"from": from})).send().await;
+                        ).json(&json!({
+                            "participants": {"from": from},
+                            "conversationTransactionEnd": {
+                                "reason": "noError",
+                                "code": 0,
+                                "phrase": "ConversationEndNoModalityConnected"
+                            },
+                            "callTransactionEnd": {
+                                "code": 0,
+                                "subCode": 0,
+                                "phrase": "CallEndReasonLocalUserInitiated",
+                                "resultCategories": ["Success"]
+                            }
+                        })).send().await;
                         let _ = state_tx.send(CallState::Ended);
                         return Ok(());
                     }
                     Some(CallControl::SetMuted(muted)) => {
+                        // Both halves: stop the audio at the pipeline, and tell
+                        // the roster (mute icon) via endpoint state.
+                        call.set_muted(muted);
                         state_seq += 1;
                         update_endpoint_state(&http, &ep_url("updateEndpointState"), &auth.skype_token, &chain_id, &from, state_seq, Some(muted)).await;
                         None

@@ -24,6 +24,9 @@ pub struct GstCall {
     pipeline: gst::Pipeline,
     webrtcbin: gst::Element,
     gather_done: mpsc::Receiver<()>,
+    /// `volume` element in the mic branch; muting it actually stops outgoing
+    /// audio (the roster mute state alone doesn't).
+    mic_volume: Option<gst::Element>,
 }
 
 impl GstCall {
@@ -43,6 +46,7 @@ impl GstCall {
             .context("creating webrtcbin")?;
         pipeline.add(&webrtcbin).context("adding webrtcbin")?;
 
+        let mut mic_volume = None;
         if let Some(mic) = mic {
             // Mic → Opus → webrtcbin. The explicit RTP caps are what tell
             // webrtcbin this is an Opus audio m-line (without them it builds no
@@ -50,12 +54,32 @@ impl GstCall {
             // An explicit ssrc makes webrtcbin emit `a=ssrc`/`a=msid` in the
             // offer (without it the send stream has no identifier and Teams'
             // media controller rejects the JoinCall).
+            // `volume` gives us a real mute; `level audio-level-meta=true`
+            // attaches per-buffer GstAudioLevelMeta, which the RFC6464
+            // `ssrc-audio-level` header extension on the payloader turns into
+            // per-packet mic levels — without that extension Teams can't tell
+            // silence from speech and shows constant speaking activity.
             let desc = format!(
-                "{mic} ! audioconvert ! audioresample ! queue ! opusenc ! \
-                 rtpopuspay pt=111 ssrc=1122334455"
+                "{mic} ! audioconvert ! audioresample ! volume name=micvol ! \
+                 level audio-level-meta=true ! queue ! opusenc ! \
+                 rtpopuspay name=pay pt=111 ssrc=1122334455"
             );
             let src = gst::parse::bin_from_description(&desc, true)
                 .context("building mic capture branch")?;
+            mic_volume = src.by_name("micvol");
+            if let Some(pay) = src.by_name("pay") {
+                match gst::ElementFactory::make("rtphdrextclientaudiolevel").build() {
+                    Ok(ext) => match ext.dynamic_cast::<gstreamer_rtp::RTPHeaderExtension>() {
+                        Ok(ext) => {
+                            use gstreamer_rtp::prelude::RTPHeaderExtensionExt as _;
+                            ext.set_id(1);
+                            pay.emit_by_name::<()>("add-extension", &[&ext]);
+                        }
+                        Err(_) => log::warn!("audio-level ext is not an RTPHeaderExtension"),
+                    },
+                    Err(e) => log::warn!("no ssrc-audio-level extension available: {e}"),
+                }
+            }
             pipeline.add(&src).context("adding mic branch")?;
             let caps = gst::Caps::from_str(
                 "application/x-rtp,media=audio,encoding-name=OPUS,payload=111,clock-rate=48000,encoding-params=(string)2",
@@ -146,6 +170,7 @@ impl GstCall {
             pipeline,
             webrtcbin,
             gather_done,
+            mic_volume,
         })
     }
 
@@ -245,6 +270,13 @@ impl GstCall {
     pub fn ice_connection_state(&self) -> gst_webrtc::WebRTCICEConnectionState {
         self.webrtcbin
             .property::<gst_webrtc::WebRTCICEConnectionState>("ice-connection-state")
+    }
+
+    /// Mute or unmute the outgoing mic audio at the pipeline level.
+    pub fn set_muted(&self, muted: bool) {
+        if let Some(vol) = &self.mic_volume {
+            vol.set_property("mute", muted);
+        }
     }
 
     /// Whether the ICE transport has come up (connected or completed) — i.e.
