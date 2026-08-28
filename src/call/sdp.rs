@@ -1,10 +1,12 @@
-//! SDP shaping between `webrtc-rs` and Teams' NGC dialect.
+//! SDP shaping between standard WebRTC (str0m) and Teams' NGC dialect.
 //!
 //! Teams keys media with standard DTLS-SRTP (`a=setup`/`a=fingerprint`) but
 //! labels the m-line profile `RTP/SAVP` instead of the modern
-//! `UDP/TLS/RTP/SAVPF` that `webrtc-rs` emits. It also carries a session-level
-//! `b=CT` bandwidth cap. These transforms convert between the two; anything
-//! Teams additionally requires we'll learn from a live join and add here.
+//! `UDP/TLS/RTP/SAVPF`, wants real ports on every bundled m-line, its own audio
+//! attributes (`x-signaling-fb`, `x-ssrc-range`, `label`), and a session-level
+//! `b=CT` cap. Its answer likewise needs templating onto our offer before a
+//! strict stack will accept it. Everything here was learned against the live
+//! media controller.
 
 /// A real, routable IPv4 usable in candidates/connection — not `0.0.0.0`, an
 /// IPv6 literal, or CGNAT/Tailscale (`100.64.0.0/10`).
@@ -32,7 +34,7 @@ fn is_global_ipv6(ip: &str) -> bool {
 
 /// The m-line media-transport token Teams expects.
 const TEAMS_PROTO: &str = "RTP/SAVP";
-/// The token `webrtc-rs` emits for DTLS-SRTP media.
+/// The token standard WebRTC stacks emit for DTLS-SRTP media.
 const WEBRTC_PROTO: &str = "UDP/TLS/RTP/SAVPF";
 
 /// Split into lines regardless of CRLF/LF, preserving the original terminator
@@ -77,7 +79,7 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
     let host_port = host.as_ref().map(|(_, p)| p.clone());
     let has_opus_fmtp = webrtc_sdp.contains("a=fmtp:111");
 
-    // GStreamer names mids `audio0`/`video1`; Teams (and our join's
+    // WebRTC stacks pick their own mid names (str0m: random tokens); Teams (and our join's
     // mediaDescriptions) use numeric mids the controller correlates by. Map each
     // original mid to its m-line index and rewrite `a=mid` + the BUNDLE group.
     let mid_map: std::collections::HashMap<String, String> = lines
@@ -221,7 +223,7 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
 ///
 /// Teams' UDP relay candidates carry a trailing non-standard `MTURNID <n>` token
 /// and it also offers `tcp-pass` (TURN-TCP) candidates — both of which
-/// GStreamer's candidate parser rejects — so drop the TCP ones and strip the
+/// strict candidate parsers reject — so drop the TCP ones and strip the
 /// `MTURNID` suffix.
 pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
     let sep = line_sep(local_offer);
@@ -263,7 +265,7 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
         .flatten()
         .collect();
 
-    // Teams' ICE candidates, sanitized for GStreamer: UDP only, `MTURNID` stripped.
+    // Teams' ICE candidates, sanitized: UDP only, `MTURNID` stripped.
     let candidates: Vec<String> = teams_sdp
         .lines()
         .filter_map(|l| {

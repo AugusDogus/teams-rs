@@ -6,7 +6,7 @@
 //!        call-probe 19:meeting_XXXX@thread.v2                            (thread)
 //!        call-probe 8:orgid:<guid>                                       (1:1)
 //!
-//! Env: PROBE_MIC (GStreamer source, or `silence`), PROBE_HOLD (seconds).
+//! Env: PROBE_MIC=silence to send nothing (default: real mic), PROBE_HOLD (seconds).
 
 use std::sync::Arc;
 use std::time::Duration;

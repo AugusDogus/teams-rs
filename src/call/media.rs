@@ -1,7 +1,7 @@
 //! Pure-Rust media plane for Teams calls: `str0m` (ICE/DTLS-SRTP/RTP),
 //! `cpal` (mic + speaker), `audiopus` (Opus, libopus built in-crate),
-//! `nnnoiseless` (RNNoise ML denoise), `rubato` (resampling). No system
-//! GStreamer needed; `cargo build` is the whole story.
+//! `nnnoiseless` (RNNoise ML denoise). No system media libraries needed;
+//! `cargo build` is the whole story.
 //!
 //! Shape: three threads and a couple of channels.
 //! - **net**: owns the `Rtc` and the UDP socket, and is the only thing that

@@ -1,7 +1,7 @@
 //! A live native call, driven end-to-end and exposed as a UI-friendly handle.
 //!
 //! [`join_call`] spawns the whole reverse-engineered flow (authz → Trouter →
-//! registrar → epconv → GStreamer offer → join → answer → acknowledge → endpoint
+//! registrar → epconv → media offer → join → answer → acknowledge → endpoint
 //! state) on the current tokio runtime and returns a [`CallHandle`]. The handle
 //! carries `watch` channels for call state and roster, plus mute/leave controls,
 //! so a UI can render the call without knowing any of the signaling. The
@@ -20,7 +20,6 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::TeamsClient;
 use crate::auth::TokenManager;
-use crate::call::gst::GstCall;
 use crate::call::media::{MicSource, RustMedia};
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
@@ -102,52 +101,12 @@ impl Target {
     }
 }
 
-/// The media plane behind a call. The pure-Rust plane is the default;
-/// GStreamer remains selectable with `TEAMS_MEDIA=gst` until it's retired.
-enum Media {
-    Rust(RustMedia),
-    Gst(GstCall),
-}
-
-impl Media {
-    /// `mic` is the probe/UI mic hint: `None` = default device; a string
-    /// containing `silence` = send nothing; anything else = default device
-    /// (GStreamer additionally accepts a raw source description).
-    fn new(mic: Option<&str>) -> Result<Self> {
-        let use_gst = std::env::var("TEAMS_MEDIA").is_ok_and(|v| v == "gst");
-        if use_gst {
-            let desc = mic.unwrap_or("autoaudiosrc");
-            return Ok(Media::Gst(GstCall::new(Some(desc))?));
-        }
-        let src = match mic {
-            Some(m) if m.contains("silence") => MicSource::Silence,
-            _ => MicSource::Default,
-        };
-        Ok(Media::Rust(RustMedia::new(src)?))
-    }
-    fn create_offer(&self) -> Result<String> {
-        match self {
-            Media::Rust(m) => m.create_offer(),
-            Media::Gst(g) => g.create_offer(),
-        }
-    }
-    fn set_answer(&self, sdp: &str) -> Result<()> {
-        match self {
-            Media::Rust(m) => m.set_answer(sdp),
-            Media::Gst(g) => g.set_answer(sdp),
-        }
-    }
-    fn is_connected(&self) -> bool {
-        match self {
-            Media::Rust(m) => m.is_connected(),
-            Media::Gst(g) => g.is_connected(),
-        }
-    }
-    fn set_muted(&self, muted: bool) {
-        match self {
-            Media::Rust(m) => m.set_muted(muted),
-            Media::Gst(g) => g.set_muted(muted),
-        }
+/// Map the probe/UI mic hint onto a media source: `None` = default device,
+/// a string containing `silence` = send nothing.
+fn mic_source(mic: Option<&str>) -> MicSource {
+    match mic {
+        Some(m) if m.contains("silence") => MicSource::Silence,
+        _ => MicSource::Default,
     }
 }
 
@@ -218,9 +177,8 @@ impl Drop for CallHandle {
 /// returned handle's `watch` channels (poll them, or await `*_watch().changed()`
 /// from any executor).
 ///
-/// `mic` is a GStreamer source description for the send branch (`None` →
-/// `autoaudiosrc`, the default input; `"audiotestsrc is-live=true wave=silence"`
-/// to send silence).
+/// `mic` is a hint for the send side: `None` uses the default input device;
+/// any string containing `silence` sends nothing (headless probing).
 pub fn join_call(
     rt: tokio::runtime::Handle,
     tokens: Arc<TokenManager>,
@@ -270,7 +228,7 @@ async fn run_call(
     // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
     // overlap the auth/trouter/register/epconv round-trips rather than follow them.
     let offer_task = tokio::task::spawn_blocking(move || {
-        let call = Media::new(mic.as_deref())?;
+        let call = RustMedia::new(mic_source(mic.as_deref()))?;
         let offer = call.create_offer()?;
         anyhow::Ok((call, offer))
     });

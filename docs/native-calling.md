@@ -9,7 +9,9 @@ built as a tracer bullet; this doc is the plan and running status.
 The captured offer keys media with **DTLS-SRTP** (`a=setup:actpass` +
 `a=fingerprint:sha-256`), Opus/48000 audio, H264/AV1 video, trickle ICE. Despite
 the `RTP/SAVP` profile label, this is textbook WebRTC — so `webrtc-rs` supplies
-the entire media plane (ICE, DTLS-SRTP, RTP) and we don't hand-write one. The
+the entire media plane (ICE, DTLS-SRTP, RTP) and we don't hand-write one.
+(Historical: this was first built on GStreamer's `webrtcbin`, then replaced by
+the pure-Rust plane described below.) The
 work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
 
 ## The signaling chain (fully mapped from the HAR)
@@ -101,6 +103,20 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   (`rtpopusdepay ! opusdec ! … ! autoaudiosink`). No extra signaling was needed —
   it arrives as soon as ICE completes. Two-way audio confirmed: probe sends a tone
   the meeting hears, and receives/plays the meeting's audio.
+
+- [x] **Media plane rewritten in pure Rust (GStreamer removed).** `str0m`
+  (ICE/DTLS-SRTP/RTP), `cpal` (mic/speaker), `audiopus` (libopus built
+  in-crate), `nnnoiseless` (RNNoise ML denoise), all inside `cargo build`; no
+  system media packages. Two Teams-specific findings on the way: (1) Teams'
+  media servers use RSA certificates and negotiate `ECDHE_RSA`, which str0m's
+  pure-Rust DTLS (`dimpl`, `ECDHE_ECDSA` only) can't do, so DTLS uses str0m's
+  vendored-OpenSSL backend; (2) Teams' answer declares its send SSRC as
+  `a=x-ssrc-range:N-N` (no `a=ssrc`) and its SFU never sets the `mid` RTP
+  extension, so the SSRC must be declared as an expected rx stream explicitly or
+  a standards-based stack drops every incoming packet. Send side matches the
+  Electron client on the wire: mono VoIP/SILK Opus with FEC, RNNoise VAD gate
+  with hangover so DTX engages, DTX frames not transmitted (silent → ~2.5 pkt/s,
+  0 SFU→peer audio). Two-way audio + noise suppression confirmed live.
 
 Audio calling is functionally complete (`call-probe` binary). Remaining is
 productization:

@@ -35,16 +35,10 @@ env_logger = "0.11"
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
 gtk = "0.18"
 glib = "0.18"
-webrtc = "0.20.3"
-rtc = "0.20.3"
 sha2 = "0.10"
 rand = "0.8"
-async-trait = "0.1.92"
-gstreamer = "0.25.3"
-gstreamer-webrtc = "0.25.2"
-gstreamer-sdp = "0.25.3"
-# Pure-Rust media plane (replacing GStreamer): WebRTC transport, audio I/O,
-# Opus (libopus built in-crate), resampling, RNNoise denoise.
+# Media plane: WebRTC transport, audio I/O, Opus (libopus built in-crate),
+# RNNoise denoise. Everything compiles inside the cargo build.
 # OpenSSL-backed DTLS (built in-crate via `vendored`): Teams' media servers use
 # RSA certificates and negotiate ECDHE_RSA, which the pure-Rust DTLS lacks.
 str0m = { version = "0.23", default-features = false, features = ["openssl", "vendored"] }
