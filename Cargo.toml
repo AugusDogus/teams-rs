@@ -53,6 +53,9 @@ nokhwa = { version = "0.10", features = ["input-v4l"] }
 # feeding a PipeWire stream (the pipewire crate is already linked via cpal).
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"] }
 pipewire = "0.10"
+# Acoustic echo cancellation: WebRTC's AudioProcessing (AEC3), built in-crate
+# from the bundled source (meson + ninja; abseil comes in as a meson wrap).
+webrtc-audio-processing = { version = "2.1", features = ["bundled"] }
 flate2 = "1.1.9"
 
 [profile.dev]

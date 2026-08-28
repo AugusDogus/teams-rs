@@ -1074,7 +1074,11 @@ fn open_capture(
 }
 
 /// Open a playback stream on `dev` that drains the 48 kHz mono `ring`.
-fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>) -> Result<cpal::Stream> {
+/// How much far-end (speaker) audio to keep for the echo canceller when the
+/// capture side isn't consuming it: 1 s at 48 kHz.
+const FAR_END_CAP: usize = SAMPLE_RATE as usize;
+
+fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, far: Arc<Mutex<VecDeque<f32>>>) -> Result<cpal::Stream> {
     let cfg = pick_config(dev, false)?;
     let channels = cfg.channels() as usize;
     let rate = cfg.sample_rate();
@@ -1097,6 +1101,14 @@ fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>) -> Result<
                         let mut r = ring.lock().unwrap();
                         (0..DENOISE_FRAME).map(|_| r.pop_front().unwrap_or(0.0)).collect()
                     };
+                    // What's about to be played is the echo canceller's
+                    // reference (48 kHz mono, before device resampling).
+                    if let Ok(mut f) = far.lock() {
+                        f.extend(chunk.iter().copied());
+                        while f.len() > FAR_END_CAP {
+                            f.pop_front();
+                        }
+                    }
                     for s in resampler.process(&chunk) {
                         pending.push_back(s);
                     }
@@ -1140,8 +1152,10 @@ fn open_audio_streams(
     stop: &Arc<AtomicBool>,
     rtp_ts: &Arc<AtomicU32>,
 ) -> Result<AudioStreams> {
+    // Far-end reference shared by playback (producer) and the mic chain.
+    let far: Arc<Mutex<VecDeque<f32>>> = Default::default();
     let out = match find_device(host, false, speaker_device) {
-        Some(dev) => Some(open_playback(&dev, playback.clone())?),
+        Some(dev) => Some(open_playback(&dev, playback.clone(), far.clone())?),
         None => {
             log::warn!("no output device; no playback");
             None
@@ -1154,10 +1168,11 @@ fn open_audio_streams(
         let frame_tx = frame_tx.clone();
         let (muted, speaking, level, stop, rtp_ts) =
             (muted.clone(), speaking.clone(), level.clone(), stop.clone(), rtp_ts.clone());
+        let far = out.is_some().then(|| far.clone());
         std::thread::Builder::new()
             .name("teams-media-encode".into())
             .spawn(move || {
-                if let Err(e) = encode_loop(raw_rx, rate, channels, frame_tx, muted, speaking, level, stop, rtp_ts) {
+                if let Err(e) = encode_loop(raw_rx, rate, channels, frame_tx, muted, speaking, level, stop, rtp_ts, far) {
                     log::warn!("encode loop ended: {e:#}");
                 }
             })
@@ -1228,6 +1243,55 @@ struct MicAnalyzer {
     dout: [f32; DENOISE_FRAME],
     speaking: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
+    /// Echo canceller (in a call, when there's playback to cancel).
+    aec: Option<Aec>,
+    near: [f32; DENOISE_FRAME],
+}
+
+/// WebRTC AEC3 over 10 ms 48 kHz mono frames: the speaker feed goes in as
+/// the render stream, the mic frame comes back with the echo removed.
+struct Aec {
+    proc: webrtc_audio_processing::Processor,
+    far: Arc<Mutex<VecDeque<f32>>>,
+    far_frame: [f32; DENOISE_FRAME],
+}
+
+impl Aec {
+    fn new(far: Arc<Mutex<VecDeque<f32>>>) -> Result<Self> {
+        use webrtc_audio_processing::config::{Config, EchoCanceller};
+        use webrtc_audio_processing::Processor;
+        let proc = Processor::new(SAMPLE_RATE).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        if proc.num_samples_per_frame() != DENOISE_FRAME {
+            bail!("unexpected AEC frame size {}", proc.num_samples_per_frame());
+        }
+        proc.set_config(Config {
+            echo_canceller: Some(EchoCanceller::Full { stream_delay_ms: None }),
+            ..Default::default()
+        });
+        log::info!("echo cancellation on (WebRTC AEC3)");
+        Ok(Self { proc, far, far_frame: [0.0; DENOISE_FRAME] })
+    }
+
+    /// Cancel the speaker echo from one mic frame (in place).
+    fn process(&mut self, near: &mut [f32; DENOISE_FRAME]) {
+        // Far end: what's being played right now, or silence if nothing is.
+        {
+            let mut f = self.far.lock().unwrap_or_else(|e| e.into_inner());
+            if f.len() >= DENOISE_FRAME {
+                for s in self.far_frame.iter_mut() {
+                    *s = f.pop_front().unwrap_or(0.0);
+                }
+            } else {
+                self.far_frame.fill(0.0);
+            }
+        }
+        if let Err(e) = self.proc.process_render_frame([&mut self.far_frame[..]]) {
+            log::debug!("aec render: {e:?}");
+        }
+        if let Err(e) = self.proc.process_capture_frame([&mut near[..]]) {
+            log::debug!("aec capture: {e:?}");
+        }
+    }
 }
 
 impl MicAnalyzer {
@@ -1243,6 +1307,8 @@ impl MicAnalyzer {
             dout: [0.0; DENOISE_FRAME],
             speaking,
             level,
+            aec: None,
+            near: [0.0; DENOISE_FRAME],
         })
     }
 
@@ -1255,9 +1321,15 @@ impl MicAnalyzer {
             .collect();
         self.mono48.extend(self.resampler.process(&mono));
         while self.mono48.len() >= DENOISE_FRAME {
+            for s in self.near.iter_mut() {
+                *s = self.mono48.pop_front().unwrap_or(0.0);
+            }
+            // Echo first, then noise: RNNoise's VAD shouldn't see our own speaker.
+            if let Some(aec) = &mut self.aec {
+                aec.process(&mut self.near);
+            }
             let mut sumsq = 0.0f32;
-            for s in self.din.iter_mut() {
-                let x = self.mono48.pop_front().unwrap_or(0.0);
+            for (s, x) in self.din.iter_mut().zip(self.near.iter()) {
                 sumsq += x * x;
                 *s = x * 32767.0;
             }
@@ -1304,8 +1376,15 @@ fn encode_loop(
     level: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     rtp_ts_shared: Arc<AtomicU32>,
+    far: Option<Arc<Mutex<VecDeque<f32>>>>,
 ) -> Result<()> {
     let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level)?;
+    if let Some(far) = far {
+        match Aec::new(far) {
+            Ok(aec) => analyzer.aec = Some(aec),
+            Err(e) => log::warn!("echo cancellation unavailable: {e}; speaker audio may echo back"),
+        }
+    }
     let mut encoder = audiopus::coder::Encoder::new(
         audiopus::SampleRate::Hz48000,
         audiopus::Channels::Mono,

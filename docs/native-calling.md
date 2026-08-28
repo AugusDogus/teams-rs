@@ -188,8 +188,12 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   audio thread closes and reopens its cpal streams on request (the encode
   thread ends with its channel and a new one continues the RTP timeline).
 
+- [x] **Echo cancellation.** WebRTC AEC3 (`webrtc-audio-processing`, built
+  in-crate with meson/ninja; abseil via meson wrap) on 10 ms 48 kHz frames:
+  the playback callback taps what it's about to play as the render stream,
+  the mic chain runs AEC before RNNoise so the VAD never sees our speaker.
+
 Remaining:
-- [ ] Echo cancellation for speaker playback.
 - [ ] Multiple remote cameras at once (Teams accepted only one `main-video`
   receive slot in the offer); adaptive REMB from observed loss.
 
