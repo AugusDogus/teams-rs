@@ -469,6 +469,10 @@ async fn run_call(
     let mut camera_on = false;
     // We told Teams the share slot is live; retracted when capture ends.
     let mut share_signaled = false;
+    // Camera/share toggled before media was up: signal once it is. (Doing it
+    // at acceptance stalled the controller for 11s with a 504 and, worse,
+    // held up applying the answer.)
+    let mut video_signal_pending = false;
     let mut state_seq = 1i64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
@@ -498,10 +502,7 @@ async fn run_call(
                                         .is_some_and(|c| c.iter().any(|x| x.as_str() == Some("sr")));
                                     log::info!("mcp handshake done; source requests over mcp: {takes_sr}");
                                     if takes_sr && !subs.mcp {
-                                        // Re-issue anything we asked for over HTTP.
                                         subs.mcp = true;
-                                        subs.video = None;
-                                        subs.share = None;
                                         roster_dirty = true;
                                     }
                                 }
@@ -596,15 +597,23 @@ async fn run_call(
                         // send capabilities.
                         call.set_camera(device.is_some(), device.clone().unwrap_or(CameraSource::Device(0)));
                         camera_on = device.is_some();
-                        md_request_id += 1;
-                        signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
+                        if connected && media_links.is_some() {
+                            md_request_id += 1;
+                            signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
+                        } else {
+                            video_signal_pending = true;
+                        }
                         None
                     }
                     Some(CallControl::SetScreenShare(on)) => {
                         call.set_screen_share(on);
                         share_signaled = on;
-                        md_request_id += 1;
-                        signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, on, md_request_id).await;
+                        if connected && media_links.is_some() {
+                            md_request_id += 1;
+                            signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, on, md_request_id).await;
+                        } else {
+                            video_signal_pending = true;
+                        }
                         roster_dirty = true;
                         None
                     }
@@ -616,6 +625,11 @@ async fn run_call(
                     log::info!("call connected in {:.1}s", started.elapsed().as_secs_f32());
                     let _ = state_tx.send(CallState::Connected);
                     roster_dirty = true;
+                }
+                if connected && video_signal_pending && media_links.is_some() {
+                    video_signal_pending = false;
+                    md_request_id += 1;
+                    signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
                 }
                 if share_signaled && !call.is_sharing() {
                     // Capture ended on its own (picker cancelled, source
@@ -643,12 +657,8 @@ async fn run_call(
             }
         }
         // Source requests only count once media is up (the web client
-        // postpones them until its transport is connected, and the SFU
-        // ignored ours when sent a second early).
-        if roster_dirty
-            && connected
-            && reconcile_subscriptions(&http, &auth.skype_token, &chain_id, media_links.as_ref(), &roster, &mut subs, &call, &from.id).await
-        {
+        // postpones them until its transport is connected).
+        if roster_dirty && connected && reconcile_subscriptions(&roster, &mut subs, &call, &from.id) {
             publish_roster(&roster, &roster_tx, &subs);
         }
     }
@@ -807,9 +817,8 @@ struct Subscriptions {
     share: Option<i64>,
     /// Shared counter for `controlVideoStreaming.sequenceNumber`.
     seq: u32,
-    /// The SFU takes source requests on the media control plane channel
-    /// (after the handshake); until then they go over HTTP, which the SFU
-    /// has been seen to accept and ignore.
+    /// The media control plane handshake is done and the SFU takes source
+    /// requests there (nothing is requested before that).
     mcp: bool,
     /// Teams' `x-source-streamid` for our camera and share sections.
     camera_msid: Option<String>,
@@ -819,22 +828,9 @@ struct Subscriptions {
 }
 
 /// Ask the SFU to route `source_id` onto our `mid`: the web client's
-/// "source request", sent on the media control plane channel when its
-/// handshake is done, else as `applyChannelParameters` with a
-/// `controlVideoStreaming` payload (the web client's signaling fallback).
-#[allow(clippy::too_many_arguments)]
-async fn send_source_request(
-    http: &reqwest::Client,
-    skype_token: &str,
-    chain_id: &str,
-    links: &MediaLinks,
-    call: &RustMedia,
-    over_mcp: bool,
-    mid: usize,
-    stream_msid: &str,
-    source_id: i64,
-    seq: u32,
-) {
+/// "source request", on the media control plane channel. (The same request
+/// as HTTP `applyChannelParameters` is accepted with 202 and ignored.)
+fn send_source_request(call: &RustMedia, mid: usize, stream_msid: &str, source_id: i64, seq: u32) {
     // 720p30 receive cap, as the web client's defaults: max-fs in macroblocks,
     // max-fps in hundredths, max-mbps = fs * fps / 100; one fmtp object per
     // acceptable codec, so an array. `streamMsid` is a number on the wire (the
@@ -844,41 +840,25 @@ async fn send_source_request(
         Ok(n) => json!(n),
         Err(_) => json!(stream_msid),
     };
-    let control = json!({"controlVideoStreaming": {"sequenceNumber": seq, "controlInfo": {
+    let _ = mid;
+    call.send_mcp(&[json!({"type": "sr", "controlVideoStreaming": {"sequenceNumber": seq, "controlInfo": {
         "sourceId": source_id, "streamMsid": msid,
-        "fmtParams": [{"max-fs": 3600, "max-mbps": 108000, "max-fps": 3000}]}}});
-    if over_mcp {
-        let mut msg = json!({"type": "sr"});
-        msg["controlVideoStreaming"] = control["controlVideoStreaming"].clone();
-        call.send_mcp(&[msg]);
-        return;
-    }
-    let body = json!({"applyChannelParameters": {"multiChannelParameter": {
-        "mids": [mid.to_string()], "mediaParameter": control.to_string()}}});
-    log::debug!("source request body: {body}");
-    let r = calling_headers(
-        http.post(&links.apply_channel_parameters).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
-        chain_id,
-    ).json(&body).send().await;
-    log::info!("source request mid {mid} <- source {source_id}: {:?}", r.map(|r| r.status()));
+        "fmtParams": [{"max-fs": 3600, "max-mbps": 108000, "max-fps": 3000}]}}})]);
 }
 
 /// Line up our receive slots with who's sending: subscribe the first remote
 /// camera onto [`CAMERA_SLOT`] and the first remote share onto
 /// [`SHARE_SLOT`] (unless we're the one sharing), dropping stale frames when a
 /// source goes away. Returns `true` when the roster's slot mapping changed.
-#[allow(clippy::too_many_arguments)]
-async fn reconcile_subscriptions(
-    http: &reqwest::Client,
-    skype_token: &str,
-    chain_id: &str,
-    links: Option<&MediaLinks>,
+fn reconcile_subscriptions(
     roster: &std::collections::BTreeMap<String, CallParticipant>,
     subs: &mut Subscriptions,
     call: &RustMedia,
     me: &str,
 ) -> bool {
-    let Some(links) = links else { return false };
+    if !subs.mcp {
+        return false;
+    }
     let mut changed = false;
     // Prefer other people's cameras (newest source first, as the web client
     // orders streams); our own other endpoint only as a fallback.
@@ -895,7 +875,7 @@ async fn reconcile_subscriptions(
         match &want_video {
             Some((_, source)) => {
                 subs.seq += 1;
-                send_source_request(http, skype_token, chain_id, links, call, subs.mcp, CAMERA_SLOT, msid, *source, subs.seq).await;
+                send_source_request(call, CAMERA_SLOT, msid, *source, subs.seq);
             }
             None => drop_frame(call, CAMERA_SLOT),
         }
@@ -911,7 +891,7 @@ async fn reconcile_subscriptions(
         match want_share {
             Some(source) => {
                 subs.seq += 1;
-                send_source_request(http, skype_token, chain_id, links, call, subs.mcp, SHARE_SLOT, msid, source, subs.seq).await;
+                send_source_request(call, SHARE_SLOT, msid, source, subs.seq);
             }
             None => drop_frame(call, SHARE_SLOT),
         }

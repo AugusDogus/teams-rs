@@ -1288,7 +1288,7 @@ pub struct CameraDevice {
 
 /// Enumerate cameras (V4L2).
 pub fn list_cameras() -> Vec<CameraDevice> {
-    nokhwa::query(nokhwa::utils::ApiBackend::Auto)
+    let mut cams: Vec<CameraDevice> = nokhwa::query(nokhwa::utils::ApiBackend::Auto)
         .map(|cams| {
             cams.into_iter()
                 .filter_map(|c| match c.index() {
@@ -1297,7 +1297,13 @@ pub fn list_cameras() -> Vec<CameraDevice> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // A UVC camera shows up as two V4L2 nodes (capture + metadata) with the
+    // same name; the lower index is the capture node.
+    cams.sort_by_key(|c| c.index);
+    let mut seen = std::collections::HashSet::new();
+    cams.retain(|c| seen.insert(c.name.clone()));
+    cams
 }
 
 /// Capture the camera, encode H.264 (baseline, packetization-mode 1), send on

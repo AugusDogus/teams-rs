@@ -278,6 +278,8 @@ pub struct AppRoot {
     call_muted: bool,
     /// Whether our camera is on in the active call.
     call_camera: bool,
+    /// Camera to send from when toggled on in a call.
+    call_camera_source: crate::call::media::CameraSource,
     /// Whether we're sharing our screen in the active call.
     call_sharing: bool,
     /// When Share was last pressed: the button stays "on" while the desktop's
@@ -305,6 +307,7 @@ pub struct AppRoot {
 enum DevicePicker {
     Mic,
     Speaker,
+    Camera,
 }
 
 /// State of the pre-join screen: what the user is about to join with.
@@ -312,10 +315,15 @@ struct PreJoin {
     url: String,
     title: String,
     mic_on: bool,
+    camera_on: bool,
     mic_device: Option<String>,
     speaker_device: Option<String>,
+    /// Chosen camera (V4L2 index); `None` = the first one.
+    camera_device: Option<u32>,
     inputs: Vec<AudioDevice>,
     outputs: Vec<AudioDevice>,
+    /// Cameras, as picker entries (id = V4L2 index).
+    cameras: Vec<AudioDevice>,
     picker: Option<DevicePicker>,
     preview: Option<MicPreview>,
     /// Keyboard focus while the screen is up (Esc cancels, Enter joins).
@@ -325,14 +333,21 @@ struct PreJoin {
 impl PreJoin {
     fn new(url: &str, cx: &mut Context<AppRoot>) -> Self {
         let (inputs, outputs) = list_devices();
+        let cameras = crate::call::media::list_cameras()
+            .into_iter()
+            .map(|c| AudioDevice { id: c.index.to_string(), name: c.name })
+            .collect();
         Self {
             url: url.to_string(),
             title: meeting_title(url),
             mic_on: true,
+            camera_on: false,
             mic_device: None,
             speaker_device: None,
+            camera_device: None,
             inputs,
             outputs,
+            cameras,
             picker: None,
             preview: Some(MicPreview::start(None)),
             focus: cx.focus_handle(),
@@ -345,14 +360,34 @@ impl PreJoin {
     }
 
     fn device_name(list: &[AudioDevice], id: Option<&str>) -> String {
+        Self::device_name_or(list, id, "System default")
+    }
+
+    fn device_name_or(list: &[AudioDevice], id: Option<&str>, default: &str) -> String {
         match id {
             Some(id) => list
                 .iter()
                 .find(|d| d.id == id)
                 .map(|d| d.name.clone())
                 .unwrap_or_else(|| "Unknown device".into()),
-            None => "System default".into(),
+            None => default.into(),
         }
+    }
+
+    /// What "default camera" means: the first one, if any.
+    fn camera_default_label(&self) -> String {
+        match self.cameras.first() {
+            Some(c) => format!("Default ({})", c.name),
+            None => "No camera found".into(),
+        }
+    }
+
+    /// The camera the call will send from.
+    fn camera_source(&self) -> crate::call::media::CameraSource {
+        if std::env::var("TEAMS_DEBUG_CAMERA").as_deref() == Ok("test") {
+            return crate::call::media::CameraSource::TestPattern;
+        }
+        crate::call::media::CameraSource::Device(self.camera_device.unwrap_or(0))
     }
 }
 
@@ -486,6 +521,7 @@ impl AppRoot {
             call: None,
             call_muted: false,
             call_camera: false,
+            call_camera_source: crate::call::media::CameraSource::Device(0),
             call_sharing: false,
             call_share_requested: None,
             video_images: HashMap::new(),
@@ -530,6 +566,7 @@ impl AppRoot {
                 p.picker = match which.as_str() {
                     "mic" => Some(DevicePicker::Mic),
                     "speaker" => Some(DevicePicker::Speaker),
+                    "camera" => Some(DevicePicker::Camera),
                     _ => None,
                 };
             }
@@ -675,6 +712,7 @@ impl AppRoot {
             speaker_device: pre.speaker_device.clone(),
             muted: !pre.mic_on,
         };
+        let camera_source = pre.camera_source();
         drop(pre.preview);
         let handle = crate::call::join_call(
             self.rt.clone(),
@@ -687,9 +725,13 @@ impl AppRoot {
         );
         let mut state = handle.state_watch();
         let mut roster = handle.roster_watch();
+        self.call_camera_source = camera_source;
+        if pre.camera_on {
+            handle.set_camera(Some(self.call_camera_source.clone()));
+        }
         self.call = Some(handle);
         self.call_muted = !pre.mic_on;
-        self.call_camera = false;
+        self.call_camera = pre.camera_on;
         self.video_images.clear();
         self.call_connected_at = None;
         self.call_title = pre.title.clone();
@@ -744,7 +786,7 @@ impl AppRoot {
     fn toggle_camera(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = &self.call {
             self.call_camera = !self.call_camera;
-            call.set_camera(self.call_camera.then_some(crate::call::media::CameraSource::Device(0)));
+            call.set_camera(self.call_camera.then(|| self.call_camera_source.clone()));
             if !self.call_camera {
                 self.video_images.remove(&LOCAL_PREVIEW);
             }
@@ -3309,8 +3351,13 @@ impl AppRoot {
         let level = pre.preview.as_ref().map(|p| p.level()).unwrap_or(0.0);
         let speaking = pre.preview.as_ref().is_some_and(|p| p.is_speaking());
         let mic_on = pre.mic_on;
+        let camera_on = pre.camera_on;
+        let has_camera = !pre.cameras.is_empty();
         let mic_name = PreJoin::device_name(&pre.inputs, pre.mic_device.as_deref());
         let spk_name = PreJoin::device_name(&pre.outputs, pre.speaker_device.as_deref());
+        let cam_default = pre.camera_default_label();
+        let cam_id = pre.camera_device.map(|i| i.to_string());
+        let cam_name = PreJoin::device_name_or(&pre.cameras, cam_id.as_deref(), &cam_default);
 
         // A device row: label, current choice, chevron; expands into the list.
         let device_row = |which: DevicePicker,
@@ -3318,6 +3365,7 @@ impl AppRoot {
                           current: String,
                           list: &[AudioDevice],
                           selected: Option<&str>,
+                          default_label: String,
                           open: bool,
                           cx: &mut Context<Self>| {
             let mut col = v_flex().gap(px(2.));
@@ -3332,7 +3380,15 @@ impl AppRoot {
                     .cursor_pointer()
                     .hover(|d| d.bg(t.overlay))
                     .when(open, |d| d.bg(t.overlay))
-                    .child(icon(if which == DevicePicker::Mic { "mic" } else { "volume-2" }, 15., t.text_secondary))
+                    .child(icon(
+                        match which {
+                            DevicePicker::Mic => "mic",
+                            DevicePicker::Speaker => "volume-2",
+                            DevicePicker::Camera => "video",
+                        },
+                        15.,
+                        t.text_secondary,
+                    ))
                     .child(div().text_size(px(12.)).text_color(t.text_tertiary).w(px(78.)).child(label))
                     .child(
                         div()
@@ -3371,7 +3427,7 @@ impl AppRoot {
                     .overflow_y_scroll()
                     .occlude()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
-                let mut entries: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
+                let mut entries: Vec<(Option<String>, String)> = vec![(None, default_label)];
                 entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
                 for (id, name) in entries {
                     let is_sel = id.as_deref() == selected;
@@ -3407,6 +3463,9 @@ impl AppRoot {
                                             p.restart_preview();
                                         }
                                         DevicePicker::Speaker => p.speaker_device = id_for_click.clone(),
+                                        DevicePicker::Camera => {
+                                            p.camera_device = id_for_click.as_deref().and_then(|s| s.parse().ok())
+                                        }
                                     }
                                     p.picker = None;
                                     cx.notify();
@@ -3436,6 +3495,7 @@ impl AppRoot {
             mic_name,
             &pre.inputs,
             pre.mic_device.as_deref(),
+            "System default".into(),
             pre.picker == Some(DevicePicker::Mic),
             cx,
         );
@@ -3445,7 +3505,18 @@ impl AppRoot {
             spk_name,
             &pre.outputs,
             pre.speaker_device.as_deref(),
+            "System default".into(),
             pre.picker == Some(DevicePicker::Speaker),
+            cx,
+        );
+        let cam_row = device_row(
+            DevicePicker::Camera,
+            "Camera",
+            cam_name,
+            &pre.cameras,
+            cam_id.as_deref(),
+            cam_default.clone(),
+            pre.picker == Some(DevicePicker::Camera),
             cx,
         );
 
@@ -3532,7 +3603,7 @@ impl AppRoot {
                             .pb(px(12.))
                             .gap(px(2.))
                             .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(title))
-                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Choose your audio settings before joining")),
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Choose your audio and video settings before joining")),
                     )
                     // Preview panel
                     .child(
@@ -3565,27 +3636,51 @@ impl AppRoot {
                             .pb(px(6.))
                             .gap(px(6.))
                             .child(
-                                h_flex().justify_center().pb(px(8.)).child(
-                                    Self::call_button(
-                                        "prejoin-mic",
-                                        if mic_on { "mic" } else { "mic-off" },
-                                        if mic_on { "Mic on" } else { "Mic off" },
-                                        if mic_on { t.overlay_strong } else { t.danger },
-                                        if mic_on { t.text } else { gpui::white() },
-                                        true,
-                                        t,
+                                h_flex()
+                                    .justify_center()
+                                    .gap(px(16.))
+                                    .pb(px(8.))
+                                    .child(
+                                        Self::call_button(
+                                            "prejoin-mic",
+                                            if mic_on { "mic" } else { "mic-off" },
+                                            if mic_on { "Mic on" } else { "Mic off" },
+                                            if mic_on { t.overlay_strong } else { t.danger },
+                                            if mic_on { t.text } else { gpui::white() },
+                                            true,
+                                            t,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if let Some(p) = &mut this.prejoin {
+                                                p.mic_on = !p.mic_on;
+                                                p.restart_preview();
+                                                cx.notify();
+                                            }
+                                        })),
                                     )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(p) = &mut this.prejoin {
-                                            p.mic_on = !p.mic_on;
-                                            p.restart_preview();
-                                            cx.notify();
-                                        }
-                                    })),
-                                ),
+                                    .child(
+                                        Self::call_button(
+                                            "prejoin-camera",
+                                            if camera_on { "video" } else { "video-off" },
+                                            if camera_on { "Camera on" } else { "Camera off" },
+                                            if camera_on { t.accent } else { t.overlay_strong },
+                                            if camera_on { gpui::white() } else { t.text },
+                                            has_camera,
+                                            t,
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(p) = &mut this.prejoin {
+                                                if has_camera {
+                                                    p.camera_on = !p.camera_on;
+                                                    cx.notify();
+                                                }
+                                            }
+                                        })),
+                                    ),
                             )
                             .child(mic_row)
-                            .child(spk_row),
+                            .child(spk_row)
+                            .child(cam_row),
                     )
                     // Footer
                     .child(

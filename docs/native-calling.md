@@ -160,7 +160,7 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   `a=x-source-streamid` of our slot in the SFU's answer. The SFU answers
   `sr_res` (`ok` / `parsing_error`: it wants numbers, and `fmtParams` as an
   array). The same request as HTTP `applyChannelParameters` is accepted (202)
-  and ignored. The SFU forwards at the downlink rate the receiver advertises
+  and ignored, so nothing is requested until the handshake is done. The SFU forwards at the downlink rate the receiver advertises
   with REMB (its packets carry no transport-cc extension), so the media
   plane sends REMB once a second per video SSRC; without it the SFU sent
   ~6 fps with dropped references. `dsh` messages on the same channel name the
@@ -168,9 +168,15 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   Verified headlessly with a second endpoint of our own sending the test
   pattern (`TEAMS_DEBUG_ANY_SOURCE=1` lets the GUI subscribe to it).
 
+- [x] **Camera picker.** Pre-join has a camera toggle and picker (V4L2
+  nodes deduped by name: a UVC camera exposes a metadata node too); the
+  choice carries into the call's Camera button. Camera/share signaling
+  waits for media to be up: at acceptance the controller answered 504 after
+  11s and, because the loop awaited it, the answer was applied late.
+
 Remaining:
-- [ ] Camera picker (pre-join / in-call); in-call device switching; echo
-  cancellation for speaker playback.
+- [ ] Pre-join camera preview; in-call device switching; echo cancellation
+  for speaker playback.
 - [ ] Multiple remote cameras at once (Teams accepted only one `main-video`
   receive slot in the offer); adaptive REMB from observed loss.
 
