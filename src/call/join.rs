@@ -135,6 +135,9 @@ pub struct MediaDescriptions {
     pub request_id: u32,
 }
 
+/// The web client's platform string (also what the Trouter/registrar see).
+pub const PLATFORM_NAME: &str = "SkypeSpaces/1415/26080200616/os=linux; osVer=undefined; deviceType=computer; browser=edgeChromium; browserVer=151.0.0.0/TsCallingVersion=2026.29.01.9";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaContent {
     /// The WebRTC SDP offer, verbatim.
@@ -162,6 +165,10 @@ pub struct CallInvitation {
     pub links: CallLinks2,
     #[serde(rename = "clientContentForMediaController")]
     pub client_content_for_media_controller: serde_json::Value,
+    /// Platform identification (the web client sends its
+    /// `SkypeSpaces/...` platform string here).
+    #[serde(rename = "pstnContent")]
+    pub pstn_content: serde_json::Value,
     #[serde(rename = "mediaContent")]
     pub media_content: MediaContent,
 }
@@ -298,6 +305,11 @@ impl JoinRequest {
                         format!("{}/call/controlVideoStreaming/", params.trouter_base.trim_end_matches('/')),
                     "csrcInfo":
                         format!("{}/call/csrcInfo/", params.trouter_base.trim_end_matches('/')),
+                }),
+                pstn_content: serde_json::json!({
+                    "emergencyCallCountry": "",
+                    "platformName": PLATFORM_NAME,
+                    "publicApiCall": false,
                 }),
                 media_content: MediaContent {
                     blob: params.sdp_offer,

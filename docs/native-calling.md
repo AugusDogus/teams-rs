@@ -194,8 +194,15 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   the mic chain runs AEC before RNNoise so the VAD never sees our speaker.
 
 Remaining:
-- [ ] Multiple remote cameras at once (Teams accepted only one `main-video`
-  receive slot in the offer); adaptive REMB from observed loss.
+- [ ] Multiple remote cameras at once. The SFU answers port 0 for every
+  `main-video` section after the first, whatever we tried: 4 sections with
+  all mids declared recvonly in `mediaDescriptions`, the web client's
+  `pstnContent.platformName`, a 100-wide `x-ssrc-range` on the first section
+  (that got even the first one rejected), keeping `a=rtcp-rsize`. The web
+  client offers 10 and its roster still shows one `main-video` stream, so
+  what unlocks more is still unknown. Until then one remote camera shows at
+  a time (newest source; our own other endpoint as a fallback).
+- [ ] Adaptive REMB from observed loss (fixed 6 Mbps today).
 
 Note: each probe run creates a call leg (a transient endpoint); it doesn't send
 a leave, so a ghost participant may linger until it times out.

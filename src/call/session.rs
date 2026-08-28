@@ -29,7 +29,7 @@ use crate::call::{sdp, JoinParams};
 use crate::consts;
 
 /// The `x-microsoft-skype-client` UA Teams' calling plane expects.
-const SKYPE_CLIENT: &str = "SkypeSpaces/1415/26080200616/os=linux; osVer=undefined; deviceType=computer; browser=edgeChromium; browserVer=151.0.0.0/TsCallingVersion=2026.29.01.9";
+const SKYPE_CLIENT: &str = crate::call::join::PLATFORM_NAME;
 
 /// High-level state of a call, surfaced to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
