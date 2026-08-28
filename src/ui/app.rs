@@ -418,6 +418,17 @@ impl AppRoot {
             this.fetch_emoji_anims(cx);
         }
         this.start_realtime(cx);
+        // Leave any active call gracefully on quit, waiting for the `/leave` to
+        // go out so we don't linger as a ghost participant.
+        cx.on_app_quit(move |this, _cx| {
+            let call = this.call.take();
+            async move {
+                if let Some(call) = call {
+                    call.leave_and_wait().await;
+                }
+            }
+        })
+        .detach();
         this.load_updates(false, cx);
         // If we restored an open conversation, refresh it and jump to the end.
         if this.selected.is_some() {

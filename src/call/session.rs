@@ -143,6 +143,19 @@ impl CallHandle {
     pub fn leave(&self) {
         let _ = self.control.send(CallControl::Leave);
     }
+
+    /// Leave and wait until the `/leave` has actually been sent (state reaches
+    /// `Ended`/`Failed`). Use this on app shutdown so the process doesn't exit
+    /// before the request goes out, which would leave a ghost participant.
+    pub async fn leave_and_wait(&self) {
+        let _ = self.control.send(CallControl::Leave);
+        let mut state = self.state.clone();
+        while !matches!(&*state.borrow(), CallState::Ended | CallState::Failed(_)) {
+            if state.changed().await.is_err() {
+                break;
+            }
+        }
+    }
 }
 
 impl Drop for CallHandle {

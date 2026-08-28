@@ -59,10 +59,19 @@ impl GstCall {
             // `ssrc-audio-level` header extension on the payloader turns into
             // per-packet mic levels — without that extension Teams can't tell
             // silence from speech and shows constant speaking activity.
+            // `webrtcdsp` is the WebRTC audio front-end real clients use: noise
+            // suppression + a voice-activity detector so a quiet room doesn't
+            // register as constant speaking, plus a high-pass filter and AGC.
+            // Echo cancellation is off (it needs a `webrtcechoprobe` on the
+            // playback side, which we don't wire yet). The VAD result rides out
+            // in the ssrc-audio-level extension so Teams shows real activity.
             let desc = format!(
-                "{mic} ! audioconvert ! audioresample ! volume name=micvol ! \
-                 level audio-level-meta=true ! queue ! opusenc ! \
-                 rtpopuspay name=pay pt=111 ssrc=1122334455"
+                "{mic} ! audioconvert ! audioresample ! \
+                 webrtcdsp echo-cancel=false noise-suppression=true \
+                 noise-suppression-level=high voice-detection=true \
+                 high-pass-filter=true gain-control=true ! \
+                 volume name=micvol ! level audio-level-meta=true ! queue ! \
+                 opusenc ! rtpopuspay name=pay pt=111 ssrc=1122334455"
             );
             let src = gst::parse::bin_from_description(&desc, true)
                 .context("building mic capture branch")?;
