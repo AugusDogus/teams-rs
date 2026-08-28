@@ -54,23 +54,25 @@ impl GstCall {
         if let Some(mic) = mic {
             // Mic → Opus → webrtcbin. The explicit RTP caps are what tell
             // webrtcbin this is an Opus audio m-line (without them it builds no
-            // transceiver and the offer is empty).
-            // An explicit ssrc makes webrtcbin emit `a=ssrc`/`a=msid` in the
-            // offer (without it the send stream has no identifier and Teams'
-            // media controller rejects the JoinCall).
-            // `volume` gives us a real mute; `level audio-level-meta=true`
-            // attaches per-buffer GstAudioLevelMeta, which the RFC6464
-            // `ssrc-audio-level` header extension on the payloader turns into
-            // per-packet mic levels — without that extension Teams can't tell
-            // silence from speech and shows constant speaking activity.
-            // `webrtcdsp` is the WebRTC audio front-end real clients use: noise
-            // suppression, high-pass, AGC, and a voice-activity detector. Echo
-            // cancellation is off (it needs a `webrtcechoprobe` on the playback
-            // side, which we don't wire yet). `opusenc dtx=true` is the key to
-            // the activity indicator: with discontinuous transmission the encoder
-            // stops emitting frames during silence, so Teams' mixer sees no
-            // energy and shows no speaking activity — no self-reported audio
-            // level needed. `volume` gives us a real, immediate mute.
+            // transceiver and the offer is empty). An explicit ssrc makes
+            // webrtcbin emit `a=ssrc`/`a=msid` in the offer (without it the send
+            // stream has no identifier and Teams' media controller rejects the
+            // JoinCall).
+            //
+            // `webrtcdsp` is the WebRTC audio front-end real clients use (noise
+            // suppression, high-pass, VAD); echo cancellation is off since it
+            // needs a `webrtcechoprobe` on the playback side. `volume` is a real,
+            // immediate mute.
+            //
+            // Real DTX on the wire is what drives Teams' speaking indicator: the
+            // SFU treats audio packets arriving at voice rate as "talking"
+            // (the WebRTC DTX contract), regardless of content. A packet capture
+            // showed the Electron client drops to ~5 pkt/s in silence while we
+            // sent a continuous 50 pkt/s — `opusenc dtx=true` alone still emits
+            // a 1-byte DTX frame every 20ms and the payloader sends each one, so
+            // `rtpopuspay dtx=true` is required to actually stop transmitting.
+            // The leaky queue drops audio that piles up before ICE connects,
+            // which otherwise flushes as a ~4s burst at connect.
             let desc = format!(
                 "{mic} ! audioconvert ! audioresample ! \
                  webrtcdsp echo-cancel=false noise-suppression=true \
@@ -78,24 +80,15 @@ impl GstCall {
                  high-pass-filter=true gain-control=false ! \
                  audiodynamic mode=expander characteristics=hard-knee \
                  ratio=0.0 threshold=0.04 ! \
-                 volume name=micvol ! level audio-level-meta=true interval=20000000 ! \
-                 queue ! opusenc bitrate-type=vbr ! \
-                 rtpopuspay name=pay pt=111 ssrc=1122334455"
+                 volume name=micvol ! \
+                 queue leaky=downstream max-size-time=200000000 \
+                 max-size-buffers=0 max-size-bytes=0 ! \
+                 opusenc bitrate-type=vbr dtx=true ! \
+                 rtpopuspay dtx=true pt=111 ssrc=1122334455"
             );
             let src = gst::parse::bin_from_description(&desc, true)
                 .context("building mic capture branch")?;
             mic_volume = src.by_name("micvol");
-            // RFC6464 client-to-mixer audio level so Teams sees real mic levels
-            // (silence vs speech) instead of assuming constant activity.
-            if let Some(pay) = src.by_name("pay") {
-                if let Ok(ext) = gst::ElementFactory::make("rtphdrextclientaudiolevel").build() {
-                    if let Ok(ext) = ext.dynamic_cast::<gstreamer_rtp::RTPHeaderExtension>() {
-                        use gstreamer_rtp::prelude::RTPHeaderExtensionExt as _;
-                        ext.set_id(1);
-                        pay.emit_by_name::<()>("add-extension", &[&ext]);
-                    }
-                }
-            }
             pipeline.add(&src).context("adding mic branch")?;
             let caps = gst::Caps::from_str(
                 "application/x-rtp,media=audio,encoding-name=OPUS,payload=111,clock-rate=48000,encoding-params=(string)2",

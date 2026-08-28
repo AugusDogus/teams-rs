@@ -340,6 +340,7 @@ async fn run_call(
             a = answer_rx.recv() => a,
             f = frames_rx.recv() => match f {
                 Some(frame) => {
+                    log_frame(&frame);
                     if let Some(parts) = roster_from_frame(&frame) {
                         let _ = roster_tx.send(parts);
                     }
@@ -451,6 +452,25 @@ fn calling_headers(rb: reqwest::RequestBuilder, chain_id: &str) -> reqwest::Requ
         .header("x-microsoft-skype-client", SKYPE_CLIENT)
         .header("ms-teams-region", "amer")
         .header("x-ms-migration", "True")
+}
+
+/// Debug-log every relayed call frame (path + decoded body) so speaker/csrc
+/// events can be inspected while diagnosing the roster activity indicator.
+fn log_frame(frame: &str) {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
+    let Some(data) = frame.splitn(4, ':').nth(3) else { return };
+    let Ok(outer) = serde_json::from_str::<serde_json::Value>(data) else { return };
+    let url = outer.get("url").and_then(|u| u.as_str()).unwrap_or("");
+    let tail = url.rsplit('/').filter(|s| !s.is_empty()).next().unwrap_or(url);
+    let body = outer
+        .get("body")
+        .and_then(|b| b.as_str())
+        .and_then(decode_event)
+        .map(|(_, v)| v.to_string())
+        .unwrap_or_default();
+    log::debug!("[frame] {tail}: {body}");
 }
 
 /// Parse a `rosterUpdate` Trouter frame into a participant list.
