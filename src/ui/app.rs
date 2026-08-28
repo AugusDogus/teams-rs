@@ -501,6 +501,14 @@ impl AppRoot {
         // at startup so the call UI can be iterated on without clicking around.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {
             this.start_call(&url, cx);
+            // TEAMS_DEBUG_PREJOIN_PICKER=mic|speaker: open a device list too.
+            if let (Some(p), Ok(which)) = (&mut this.prejoin, std::env::var("TEAMS_DEBUG_PREJOIN_PICKER")) {
+                p.picker = match which.as_str() {
+                    "mic" => Some(DevicePicker::Mic),
+                    "speaker" => Some(DevicePicker::Speaker),
+                    _ => None,
+                };
+            }
         }
         // TEAMS_DEBUG_JOIN=<meeting link>: skip the pre-join and join right away.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_JOIN") {
@@ -3227,7 +3235,17 @@ impl AppRoot {
                     .when(open, |d| d.bg(t.overlay))
                     .child(icon(if which == DevicePicker::Mic { "mic" } else { "volume-2" }, 15., t.text_secondary))
                     .child(div().text_size(px(12.)).text_color(t.text_tertiary).w(px(78.)).child(label))
-                    .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).overflow_hidden().child(current))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .text_color(t.text)
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .overflow_hidden()
+                            .child(current),
+                    )
                     .child(icon("chevron-down", 14., t.text_tertiary))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(p) = &mut this.prejoin {
@@ -3237,7 +3255,13 @@ impl AppRoot {
                     })),
             );
             if open {
-                let mut options = v_flex().gap(px(1.)).pl(px(34.)).pb(px(6.));
+                let mut options = v_flex()
+                    .id(SharedString::from(format!("prejoin-list-{label}")))
+                    .gap(px(1.))
+                    .pl(px(34.))
+                    .pb(px(6.))
+                    .max_h(px(220.))
+                    .overflow_y_scroll();
                 let mut entries: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
                 entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
                 for (id, name) in entries {
@@ -3253,8 +3277,18 @@ impl AppRoot {
                             .rounded(px(6.))
                             .cursor_pointer()
                             .hover(|d| d.bg(t.overlay))
-                            .child(div().w(px(14.)).child(if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() }))
-                            .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).overflow_hidden().child(name))
+                            .child(div().w(px(14.)).flex_none().child(if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() }))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(13.))
+                                    .text_color(t.text)
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .overflow_hidden()
+                                    .child(name),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(p) = &mut this.prejoin {
                                     match which {

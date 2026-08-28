@@ -1,6 +1,6 @@
 //! Visual palette, vendored and adapted from Waku (egoist/waku, GPL-3.0), with
 //! its `waku_client` couplings removed. Neutral graphite surfaces; color is
-//! reserved for meaning (coral accent, semantic states).
+//! reserved for meaning (Teams-purple accent, semantic states).
 
 use gpui::{hsla, rgb, transparent_black, App, Global, Hsla, WindowAppearance};
 
@@ -84,7 +84,7 @@ impl Theme {
             text_tertiary: rgb(0x7D7D7D).into(),
             text_ghost: rgb(0x575757).into(),
 
-            accent: rgb(0xE2795B).into(),
+            accent: rgb(0x7F85F5).into(),
 
             selection: hsla(211.0 / 360.0, 1.0, 0.50, 0.55),
             code_text: rgb(0xE0A882).into(),
@@ -127,7 +127,7 @@ impl Theme {
             text_tertiary: rgb(0x858585).into(),
             text_ghost: rgb(0xA4A4A4).into(),
 
-            accent: rgb(0xC85F44).into(),
+            accent: rgb(0x5B5FC7).into(),
 
             selection: hsla(211.0 / 360.0, 1.0, 0.50, 0.35),
             code_text: rgb(0x9A5528).into(),

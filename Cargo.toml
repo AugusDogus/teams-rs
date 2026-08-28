@@ -42,7 +42,9 @@ rand = "0.8"
 # OpenSSL-backed DTLS (built in-crate via `vendored`): Teams' media servers use
 # RSA certificates and negotiate ECDHE_RSA, which the pure-Rust DTLS lacks.
 str0m = { version = "0.23", default-features = false, features = ["openssl", "vendored"] }
-cpal = "0.18"
+# PipeWire host so device lists are the real PipeWire nodes (not every ALSA PCM)
+# and streams can target a chosen device. Falls back to ALSA where PipeWire is absent.
+cpal = { version = "0.18", features = ["pipewire"] }
 audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
 flate2 = "1.1.9"

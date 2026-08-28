@@ -91,10 +91,21 @@ pub fn list_devices() -> (Vec<AudioDevice>, Vec<AudioDevice>) {
         })
         .collect()
     }
-    (
-        host.input_devices().map(describe).unwrap_or_default(),
-        host.output_devices().map(describe).unwrap_or_default(),
-    )
+    // PipeWire lists pseudo-nodes (`default_*`, `speech-dispatcher-dummy`) and,
+    // under inputs, every sink's monitor. Offer only real capture/playback nodes;
+    // "System default" is a separate choice in the UI.
+    let is_pseudo = |d: &AudioDevice| {
+        d.id.starts_with("sink_default")
+            || d.id.starts_with("input_default")
+            || d.id.starts_with("output_default")
+            || d.id.contains("dummy")
+            || d.name == "unknown"
+    };
+    let mut inputs: Vec<AudioDevice> = host.input_devices().map(describe).unwrap_or_default();
+    inputs.retain(|d| !is_pseudo(d) && !d.id.starts_with("alsa_output."));
+    let mut outputs: Vec<AudioDevice> = host.output_devices().map(describe).unwrap_or_default();
+    outputs.retain(|d| !is_pseudo(d) && !d.id.starts_with("alsa_input."));
+    (inputs, outputs)
 }
 
 /// How to set up the audio side of a call.
