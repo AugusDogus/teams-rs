@@ -22,7 +22,7 @@
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -48,9 +48,10 @@ const VAD_THRESHOLD: f32 = 0.5;
 const VAD_HANGOVER_FRAMES: u32 = 30;
 
 /// How to feed the send side.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum MicSource {
-    /// Default system input device.
+    /// The selected (or default) input device.
+    #[default]
     Default,
     /// Send nothing (headless probing without a mic).
     Silence,
@@ -67,6 +68,47 @@ struct Frame {
     data: Vec<u8>,
 }
 
+/// A capture or playback device as presented in the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    /// Stable backend id (pass back as `mic_device`/`speaker_device`).
+    pub id: String,
+    pub name: String,
+}
+
+/// Enumerate audio devices as `(inputs, outputs)`.
+pub fn list_devices() -> (Vec<AudioDevice>, Vec<AudioDevice>) {
+    let host = cpal::default_host();
+    fn describe(devs: impl Iterator<Item = cpal::Device>) -> Vec<AudioDevice> {
+        devs.filter_map(|d| {
+            let id = d.id().ok()?.id().to_string();
+            let name = d
+                .description()
+                .ok()
+                .map(|x| x.name().to_string())
+                .unwrap_or_else(|| d.to_string());
+            Some(AudioDevice { id, name })
+        })
+        .collect()
+    }
+    (
+        host.input_devices().map(describe).unwrap_or_default(),
+        host.output_devices().map(describe).unwrap_or_default(),
+    )
+}
+
+/// How to set up the audio side of a call.
+#[derive(Debug, Clone, Default)]
+pub struct MediaOptions {
+    pub mic: MicSource,
+    /// Input device id from [`list_devices`]; `None` = system default.
+    pub mic_device: Option<String>,
+    /// Output device id from [`list_devices`]; `None` = system default.
+    pub speaker_device: Option<String>,
+    /// Start with the mic muted.
+    pub muted: bool,
+}
+
 /// A live media session. Drop to stop everything.
 pub struct RustMedia {
     offer: String,
@@ -74,12 +116,14 @@ pub struct RustMedia {
     connected: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
 }
 
 impl RustMedia {
     /// Bind a socket, build the `Rtc`, create the SDP offer (with our host
     /// candidate inline), and start the network + audio threads.
-    pub fn new(mic: MicSource) -> Result<Self> {
+    pub fn new(opts: MediaOptions) -> Result<Self> {
         let local_ip = local_ip()?;
         let socket = UdpSocket::bind(SocketAddr::new(local_ip, 0)).context("binding media socket")?;
         socket
@@ -103,8 +147,10 @@ impl RustMedia {
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
         let (frame_tx, frame_rx) = mpsc::channel::<Frame>();
         let connected = Arc::new(AtomicBool::new(false));
-        let muted = Arc::new(AtomicBool::new(false));
+        let muted = Arc::new(AtomicBool::new(opts.muted));
         let stop = Arc::new(AtomicBool::new(false));
+        let speaking = Arc::new(AtomicBool::new(false));
+        let level = Arc::new(AtomicU32::new(0));
         let playback: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
 
         // Network engine thread.
@@ -124,10 +170,12 @@ impl RustMedia {
             let muted = muted.clone();
             let stop = stop.clone();
             let playback = playback.clone();
+            let speaking = speaking.clone();
+            let level = level.clone();
             std::thread::Builder::new()
                 .name("teams-media-audio".into())
                 .spawn(move || {
-                    if let Err(e) = audio_loop(mic, frame_tx, playback, muted, stop) {
+                    if let Err(e) = audio_loop(opts, frame_tx, playback, muted, speaking, level, stop) {
                         log::warn!("audio loop ended: {e:#}");
                     }
                 })
@@ -140,7 +188,29 @@ impl RustMedia {
             connected,
             muted,
             stop,
+            speaking,
+            level,
         })
+    }
+
+    /// Shared speaking flag (for a UI handle that outlives borrows).
+    pub fn speaking_flag(&self) -> Arc<AtomicBool> {
+        self.speaking.clone()
+    }
+
+    /// Shared level word (`f32` bits; see [`Self::mic_level`]).
+    pub fn level_word(&self) -> Arc<AtomicU32> {
+        self.level.clone()
+    }
+
+    /// Whether RNNoise's VAD currently hears us speaking (and we're unmuted).
+    pub fn is_speaking(&self) -> bool {
+        self.speaking.load(Ordering::Relaxed)
+    }
+
+    /// Mic input level, 0.0 (silence) .. 1.0 (full scale), smoothed per 10 ms.
+    pub fn mic_level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
     /// The raw WebRTC offer (feed through `sdp::to_teams_offer`).
@@ -401,141 +471,248 @@ fn net_loop(
     log::info!("media net loop ended");
 }
 
+/// Pick the device with `id` (from [`list_devices`]) or fall back to the default.
+fn find_device(host: &cpal::Host, input: bool, id: Option<&str>) -> Option<cpal::Device> {
+    if let Some(id) = id {
+        let devs: Vec<cpal::Device> = if input {
+            host.input_devices().ok()?.collect()
+        } else {
+            host.output_devices().ok()?.collect()
+        };
+        if let Some(d) = devs
+            .into_iter()
+            .find(|d| d.id().ok().is_some_and(|x| x.id() == id))
+        {
+            return Some(d);
+        }
+        log::warn!("audio device {id} not found; using the default");
+    }
+    if input {
+        host.default_input_device()
+    } else {
+        host.default_output_device()
+    }
+}
+
+/// Open a capture stream on `dev`; raw interleaved f32 blocks go to `raw_tx`.
+/// Returns the stream (keep it alive) plus its sample rate and channel count.
+fn open_capture(
+    dev: &cpal::Device,
+    raw_tx: mpsc::Sender<Vec<f32>>,
+) -> Result<(cpal::Stream, u32, usize)> {
+    let cfg = pick_config(dev, true)?;
+    let channels = cfg.channels() as usize;
+    let rate = cfg.sample_rate();
+    log::info!(
+        "mic: {} ({} ch, {} Hz, {:?})",
+        dev.to_string(),
+        channels,
+        rate,
+        cfg.sample_format()
+    );
+    let stream = match cfg.sample_format() {
+        cpal::SampleFormat::F32 => dev.build_input_stream(
+            cfg.config(),
+            move |data: &[f32], _| {
+                let _ = raw_tx.send(data.to_vec());
+            },
+            |e| log::warn!("input stream: {e}"),
+            None,
+        ),
+        cpal::SampleFormat::I16 => dev.build_input_stream(
+            cfg.config(),
+            move |data: &[i16], _| {
+                let _ = raw_tx.send(data.iter().map(|s| *s as f32 / 32768.0).collect());
+            },
+            |e| log::warn!("input stream: {e}"),
+            None,
+        ),
+        other => bail!("unsupported mic sample format {other:?}"),
+    }
+    .context("building input stream")?;
+    stream.play().context("starting input stream")?;
+    Ok((stream, rate, channels))
+}
+
+/// Open a playback stream on `dev` that drains the 48 kHz mono `ring`.
+fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>) -> Result<cpal::Stream> {
+    let cfg = pick_config(dev, false)?;
+    let channels = cfg.channels() as usize;
+    let rate = cfg.sample_rate();
+    log::info!(
+        "speaker: {} ({} ch, {} Hz, {:?})",
+        dev.to_string(),
+        channels,
+        rate,
+        cfg.sample_format()
+    );
+    let mut resampler = Resampler::new(SAMPLE_RATE, rate)?;
+    let mut pending: VecDeque<f32> = VecDeque::new();
+    let stream = dev
+        .build_output_stream(
+            cfg.config(),
+            move |out: &mut [f32], _| {
+                let frames = out.len() / channels.max(1);
+                while pending.len() < frames {
+                    let chunk: Vec<f32> = {
+                        let mut r = ring.lock().unwrap();
+                        (0..DENOISE_FRAME).map(|_| r.pop_front().unwrap_or(0.0)).collect()
+                    };
+                    for s in resampler.process(&chunk) {
+                        pending.push_back(s);
+                    }
+                }
+                for f in 0..frames {
+                    let s = pending.pop_front().unwrap_or(0.0);
+                    for c in 0..channels {
+                        out[f * channels + c] = s;
+                    }
+                }
+            },
+            |e| log::warn!("output stream: {e}"),
+            None,
+        )
+        .context("building output stream")?;
+    stream.play().context("starting output stream")?;
+    Ok(stream)
+}
+
 /// Capture + denoise + encode, and playback. Owns the cpal streams.
 fn audio_loop(
-    mic: MicSource,
+    opts: MediaOptions,
     frame_tx: mpsc::Sender<Frame>,
     playback: Arc<Mutex<VecDeque<f32>>>,
     muted: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
 ) -> Result<()> {
     let host = cpal::default_host();
 
-    // ---- Playback ----
-    let _out_stream = match host.default_output_device() {
-        Some(dev) => {
-            let cfg = pick_config(&dev, false)?;
-            let channels = cfg.channels() as usize;
-            let rate = cfg.sample_rate();
-            log::info!(
-                "speaker: {} ({} ch, {} Hz, {:?})",
-                dev.to_string(),
-                channels,
-                rate,
-                cfg.sample_format()
-            );
-            let mut resampler = Resampler::new(SAMPLE_RATE, rate)?;
-            let ring = playback.clone();
-            let mut pending: VecDeque<f32> = VecDeque::new();
-            let stream = dev
-                .build_output_stream(
-                    cfg.config(),
-                    move |out: &mut [f32], _| {
-                        let frames = out.len() / channels.max(1);
-                        // Pull 48k mono, resample to device rate, fan out.
-                        while pending.len() < frames {
-                            let chunk: Vec<f32> = {
-                                let mut r = ring.lock().unwrap();
-                                (0..DENOISE_FRAME).map(|_| r.pop_front().unwrap_or(0.0)).collect()
-                            };
-                            for s in resampler.process(&chunk) {
-                                pending.push_back(s);
-                            }
-                        }
-                        for f in 0..frames {
-                            let s = pending.pop_front().unwrap_or(0.0);
-                            for c in 0..channels {
-                                out[f * channels + c] = s;
-                            }
-                        }
-                    },
-                    |e| log::warn!("output stream: {e}"),
-                    None,
-                )
-                .context("building output stream")?;
-            stream.play().context("starting output stream")?;
-            Some(stream)
-        }
+    let _out_stream = match find_device(&host, false, opts.speaker_device.as_deref()) {
+        Some(dev) => Some(open_playback(&dev, playback.clone())?),
         None => {
-            log::warn!("no default output device; no playback");
+            log::warn!("no output device; no playback");
             None
         }
     };
 
-    // ---- Capture ----
-    let _in_stream = if mic == MicSource::Default {
-        let dev = host
-            .default_input_device()
-            .context("no default input device")?;
-        let cfg = pick_config(&dev, true)?;
-        let channels = cfg.channels() as usize;
-        let rate = cfg.sample_rate();
-        log::info!(
-            "mic: {} ({} ch, {} Hz, {:?})",
-            dev.to_string(),
-            channels,
-            rate,
-            cfg.sample_format()
-        );
+    let _in_stream = if opts.mic == MicSource::Default {
+        let dev = find_device(&host, true, opts.mic_device.as_deref())
+            .context("no input device")?;
         let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
-        // Encode thread: keeps the RT callback trivial.
-        {
-            let frame_tx = frame_tx.clone();
-            let muted = muted.clone();
-            let stop = stop.clone();
-            std::thread::Builder::new()
-                .name("teams-media-encode".into())
-                .spawn(move || {
-                    if let Err(e) = encode_loop(raw_rx, rate, channels, frame_tx, muted, stop) {
-                        log::warn!("encode loop ended: {e:#}");
-                    }
-                })
-                .context("spawning encode thread")?;
-        }
-        let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => dev.build_input_stream(
-                cfg.config(),
-                move |data: &[f32], _| {
-                    let _ = raw_tx.send(data.to_vec());
-                },
-                |e| log::warn!("input stream: {e}"),
-                None,
-            ),
-            cpal::SampleFormat::I16 => dev.build_input_stream(
-                cfg.config(),
-                move |data: &[i16], _| {
-                    let _ = raw_tx.send(data.iter().map(|s| *s as f32 / 32768.0).collect());
-                },
-                |e| log::warn!("input stream: {e}"),
-                None,
-            ),
-            other => bail!("unsupported mic sample format {other:?}"),
-        }
-        .context("building input stream")?;
-        stream.play().context("starting input stream")?;
+        let (stream, rate, channels) = open_capture(&dev, raw_tx)?;
+        let frame_tx = frame_tx.clone();
+        let (muted, speaking, level, stop) = (muted.clone(), speaking.clone(), level.clone(), stop.clone());
+        std::thread::Builder::new()
+            .name("teams-media-encode".into())
+            .spawn(move || {
+                if let Err(e) = encode_loop(raw_rx, rate, channels, frame_tx, muted, speaking, level, stop) {
+                    log::warn!("encode loop ended: {e:#}");
+                }
+            })
+            .context("spawning encode thread")?;
         Some(stream)
     } else {
         None
     };
 
-    // Park until stopped; the streams live as long as this thread.
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
 }
 
-/// Raw device samples → 48 kHz mono → RNNoise → Opus → frames to `net`.
+/// Front half of the send path: raw device samples → 48 kHz mono → RNNoise →
+/// VAD gate. Also publishes the mic level and speaking state for the UI.
+struct MicAnalyzer {
+    resampler: Resampler,
+    channels: usize,
+    denoise: Box<nnnoiseless::DenoiseState<'static>>,
+    first: bool,
+    hangover: u32,
+    mono48: VecDeque<f32>,
+    din: [f32; DENOISE_FRAME],
+    dout: [f32; DENOISE_FRAME],
+    speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
+}
+
+impl MicAnalyzer {
+    fn new(rate: u32, channels: usize, speaking: Arc<AtomicBool>, level: Arc<AtomicU32>) -> Result<Self> {
+        Ok(Self {
+            resampler: Resampler::new(rate, SAMPLE_RATE)?,
+            channels: channels.max(1),
+            denoise: nnnoiseless::DenoiseState::new(),
+            first: true,
+            hangover: 0,
+            mono48: VecDeque::new(),
+            din: [0.0; DENOISE_FRAME],
+            dout: [0.0; DENOISE_FRAME],
+            speaking,
+            level,
+        })
+    }
+
+    /// Feed raw interleaved samples; appends clean 48 kHz mono (gated to exact
+    /// zeros when not speaking) to `out`.
+    fn push(&mut self, raw: &[f32], out: &mut Vec<f32>) {
+        let mono: Vec<f32> = raw
+            .chunks(self.channels)
+            .map(|fr| fr.iter().sum::<f32>() / fr.len() as f32)
+            .collect();
+        self.mono48.extend(self.resampler.process(&mono));
+        while self.mono48.len() >= DENOISE_FRAME {
+            let mut sumsq = 0.0f32;
+            for s in self.din.iter_mut() {
+                let x = self.mono48.pop_front().unwrap_or(0.0);
+                sumsq += x * x;
+                *s = x * 32767.0;
+            }
+            // Level as a 0..1 meter over a 60 dB range.
+            let rms = (sumsq / DENOISE_FRAME as f32).sqrt().max(1e-6);
+            let meter = ((20.0 * rms.log10() + 60.0) / 60.0).clamp(0.0, 1.0);
+            self.level.store(meter.to_bits(), Ordering::Relaxed);
+
+            let vad = self.denoise.process_frame(&mut self.dout, &self.din);
+            if self.first {
+                self.first = false; // RNNoise's first frame is warm-up garbage.
+                continue;
+            }
+            // Gate on RNNoise's ML voice probability with a short hangover so
+            // word endings aren't clipped. Denoised silence still carries a
+            // little residual that keeps Opus DTX from engaging, so non-speech
+            // frames become exact zeros: that's what makes us go quiet on the
+            // wire like the real client.
+            if vad > VAD_THRESHOLD {
+                self.hangover = VAD_HANGOVER_FRAMES;
+            } else if self.hangover > 0 {
+                self.hangover -= 1;
+            }
+            let talking = self.hangover > 0;
+            self.speaking.store(talking, Ordering::Relaxed);
+            if talking {
+                out.extend(self.dout.iter().map(|s| (s / 32767.0).clamp(-1.0, 1.0)));
+            } else {
+                out.extend(std::iter::repeat(0.0f32).take(DENOISE_FRAME));
+            }
+        }
+    }
+}
+
+/// Raw device samples → analyzer → Opus → frames to `net`.
+#[allow(clippy::too_many_arguments)]
 fn encode_loop(
     raw_rx: mpsc::Receiver<Vec<f32>>,
     rate: u32,
     channels: usize,
     frame_tx: mpsc::Sender<Frame>,
     muted: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
 ) -> Result<()> {
-    let mut resampler = Resampler::new(rate, SAMPLE_RATE)?;
-    let mut denoise = nnnoiseless::DenoiseState::new();
+    let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level)?;
     let mut encoder = audiopus::coder::Encoder::new(
         audiopus::SampleRate::Hz48000,
         audiopus::Channels::Mono,
@@ -552,16 +729,9 @@ fn encode_loop(
         .set_bandwidth(audiopus::Bandwidth::Wideband)
         .context("opus bandwidth")?;
 
-    let mut mono48: VecDeque<f32> = VecDeque::new();
     let mut clean: Vec<f32> = Vec::new();
-    let mut first_denoise = true;
-    let mut hangover: u32 = 0;
     let mut rtp_ts: u32 = rand::random();
     let mut opus_out = vec![0u8; 1500];
-    let mut denoise_in = [0f32; DENOISE_FRAME];
-    let mut denoise_out = [0f32; DENOISE_FRAME];
-    // Periodic diagnostics: input level, VAD, how much we actually send.
-    let mut st = (Instant::now(), 0f32, 0f32, 0u32, 0u32, 0u32, 0usize); // (t, sumsq, maxvad, frames, gated, sent, bytes)
 
     while !stop.load(Ordering::Relaxed) {
         let raw = match raw_rx.recv_timeout(Duration::from_millis(100)) {
@@ -569,50 +739,10 @@ fn encode_loop(
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        // Downmix to mono, resample to 48k.
-        let mono: Vec<f32> = raw
-            .chunks(channels.max(1))
-            .map(|fr| fr.iter().sum::<f32>() / fr.len() as f32)
-            .collect();
-        mono48.extend(resampler.process(&mono));
-
-        // Denoise in 10 ms frames (RNNoise wants i16-range floats).
-        while mono48.len() >= DENOISE_FRAME {
-            for s in denoise_in.iter_mut() {
-                *s = mono48.pop_front().unwrap_or(0.0) * 32767.0;
-            }
-            st.1 += denoise_in.iter().map(|x| (x / 32767.0).powi(2)).sum::<f32>();
-            st.3 += 1;
-            let vad = denoise.process_frame(&mut denoise_out, &denoise_in);
-            st.2 = st.2.max(vad);
-            if first_denoise {
-                first_denoise = false; // RNNoise's first frame is warm-up garbage.
-                continue;
-            }
-            // Gate on RNNoise's ML voice-activity probability (with a short
-            // hangover so word endings aren't clipped). Denoised silence still
-            // carries a little residual that keeps Opus DTX from engaging, so
-            // zero non-speech frames outright: that's what makes us go quiet on
-            // the wire like the real client.
-            if vad > VAD_THRESHOLD {
-                hangover = VAD_HANGOVER_FRAMES;
-            } else if hangover > 0 {
-                hangover -= 1;
-            }
-            if hangover > 0 {
-                clean.extend(denoise_out.iter().map(|s| (s / 32767.0).clamp(-1.0, 1.0)));
-            } else {
-                st.4 += 1;
-                clean.extend(std::iter::repeat(0.0f32).take(DENOISE_FRAME));
-            }
-            if st.0.elapsed() >= Duration::from_secs(2) && st.3 > 0 {
-                let rms_db = 10.0 * (st.1 / (st.3 as f32 * DENOISE_FRAME as f32)).max(1e-12).log10();
-                log::info!(
-                    "mic: rms {rms_db:.0} dBFS, max vad {:.2}, gated {}/{} frames, sent {} pkts ({} B)",
-                    st.2, st.4, st.3, st.5, st.6
-                );
-                st = (Instant::now(), 0.0, 0.0, 0, 0, 0, 0);
-            }
+        analyzer.push(&raw, &mut clean);
+        let is_muted = muted.load(Ordering::Relaxed);
+        if is_muted {
+            speaking.store(false, Ordering::Relaxed);
         }
 
         // Encode in 20 ms frames.
@@ -623,7 +753,7 @@ fn encode_loop(
                 .collect();
             let ts = rtp_ts;
             rtp_ts = rtp_ts.wrapping_add(OPUS_FRAME as u32);
-            if muted.load(Ordering::Relaxed) {
+            if is_muted {
                 continue; // muted: send nothing at all (like Electron)
             }
             let n = encoder.encode(&frame, &mut opus_out).context("opus encode")?;
@@ -631,8 +761,6 @@ fn encode_loop(
             if n <= 2 {
                 continue;
             }
-            st.5 += 1;
-            st.6 += n;
             if frame_tx
                 .send(Frame { rtp_ts: ts, data: opus_out[..n].to_vec() })
                 .is_err()
@@ -642,6 +770,70 @@ fn encode_loop(
         }
     }
     Ok(())
+}
+
+/// Live mic monitoring for a pre-join screen: level meter + speaking flag,
+/// with the same denoise/VAD as the call so what you see is what will be sent.
+/// Drop to stop.
+pub struct MicPreview {
+    stop: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
+}
+
+impl MicPreview {
+    pub fn start(mic_device: Option<String>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let speaking = Arc::new(AtomicBool::new(false));
+        let level = Arc::new(AtomicU32::new(0));
+        let (stop2, speaking2, level2) = (stop.clone(), speaking.clone(), level.clone());
+        let _ = std::thread::Builder::new()
+            .name("teams-mic-preview".into())
+            .spawn(move || {
+                let host = cpal::default_host();
+                let Some(dev) = find_device(&host, true, mic_device.as_deref()) else {
+                    log::warn!("mic preview: no input device");
+                    return;
+                };
+                let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
+                let (_stream, rate, channels) = match open_capture(&dev, raw_tx) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        log::warn!("mic preview: {e:#}");
+                        return;
+                    }
+                };
+                let Ok(mut analyzer) = MicAnalyzer::new(rate, channels, speaking2, level2) else {
+                    return;
+                };
+                let mut sink = Vec::new();
+                while !stop2.load(Ordering::Relaxed) {
+                    match raw_rx.recv_timeout(Duration::from_millis(100)) {
+                        Ok(raw) => {
+                            analyzer.push(&raw, &mut sink);
+                            sink.clear();
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            });
+        Self { stop, speaking, level }
+    }
+
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    pub fn is_speaking(&self) -> bool {
+        self.speaking.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for MicPreview {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Mono resampler between arbitrary rates (identity when equal). Linear

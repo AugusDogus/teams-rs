@@ -5,7 +5,7 @@ use gpui::{
     px, size, AppContext as _, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use gpui_component::Root;
-use gpui_component_assets::Assets;
+use teams_client::ui::icons::AppAssets;
 
 use teams_client::api::TeamsClient;
 use teams_client::auth::{interactive_login, Session, TokenManager};
@@ -62,7 +62,7 @@ fn main() -> Result<()> {
     let client = Arc::new(TeamsClient::new(tokens));
 
     // 3. Launch the GPUI client.
-    let app = gpui_platform::application().with_assets(Assets);
+    let app = gpui_platform::application().with_assets(AppAssets);
     app.run(move |cx| {
         gpui_component::init(cx);
         teams_client::theme::init(cx);

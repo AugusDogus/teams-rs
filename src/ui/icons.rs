@@ -1,0 +1,60 @@
+//! Call-UI icons (Lucide, ISC license), embedded so the binary is self-contained.
+//! Served through [`AppAssets`] under `icons/<name>.svg`; render with [`icon`].
+
+use std::borrow::Cow;
+
+use gpui::{svg, AssetSource, Hsla, Result, SharedString, Styled, Svg};
+
+/// `(path, bytes)` for every embedded icon.
+const ICONS: &[(&str, &[u8])] = &[
+    ("icons/check.svg", include_bytes!("../../assets/icons/check.svg")),
+    ("icons/chevron-down.svg", include_bytes!("../../assets/icons/chevron-down.svg")),
+    ("icons/hand.svg", include_bytes!("../../assets/icons/hand.svg")),
+    ("icons/maximize-2.svg", include_bytes!("../../assets/icons/maximize-2.svg")),
+    ("icons/mic.svg", include_bytes!("../../assets/icons/mic.svg")),
+    ("icons/mic-off.svg", include_bytes!("../../assets/icons/mic-off.svg")),
+    ("icons/minimize-2.svg", include_bytes!("../../assets/icons/minimize-2.svg")),
+    ("icons/monitor-up.svg", include_bytes!("../../assets/icons/monitor-up.svg")),
+    ("icons/phone.svg", include_bytes!("../../assets/icons/phone.svg")),
+    ("icons/phone-off.svg", include_bytes!("../../assets/icons/phone-off.svg")),
+    ("icons/screen-share.svg", include_bytes!("../../assets/icons/screen-share.svg")),
+    ("icons/settings.svg", include_bytes!("../../assets/icons/settings.svg")),
+    ("icons/users.svg", include_bytes!("../../assets/icons/users.svg")),
+    ("icons/video.svg", include_bytes!("../../assets/icons/video.svg")),
+    ("icons/video-off.svg", include_bytes!("../../assets/icons/video-off.svg")),
+    ("icons/volume-2.svg", include_bytes!("../../assets/icons/volume-2.svg")),
+    ("icons/x.svg", include_bytes!("../../assets/icons/x.svg")),
+];
+
+/// Asset source that serves our embedded icons and falls back to gpui-component's
+/// bundled assets for everything else.
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some((_, bytes)) = ICONS.iter().find(|(p, _)| *p == path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        gpui_component_assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut v: Vec<SharedString> = ICONS
+            .iter()
+            .filter(|(p, _)| p.starts_with(path))
+            .map(|(p, _)| SharedString::from(*p))
+            .collect();
+        v.extend(gpui_component_assets::Assets.list(path)?);
+        Ok(v)
+    }
+}
+
+/// A monochrome icon tinted with `color` (GPUI renders SVGs as alpha masks).
+pub fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .w(gpui::px(size))
+        .h(gpui::px(size))
+        .flex_none()
+        .text_color(color)
+}

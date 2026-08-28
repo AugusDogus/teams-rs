@@ -14,6 +14,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use teams_client::auth::{Session, TokenManager};
+use teams_client::call::media::{MediaOptions, MicSource};
 use teams_client::call::session::{join_call, CallState, Target};
 
 #[tokio::main]
@@ -32,10 +33,12 @@ async fn main() -> Result<()> {
     let my_name = session.display_name.clone().unwrap_or_default();
     let tokens = Arc::new(TokenManager::new(session));
 
-    let mic = match std::env::var("PROBE_MIC").as_deref() {
-        Ok("silence") => Some("audiotestsrc is-live=true wave=silence".to_string()),
-        Ok(other) if !other.is_empty() => Some(other.to_string()),
-        _ => None, // default: real mic (autoaudiosrc)
+    let mic = MediaOptions {
+        mic: match std::env::var("PROBE_MIC").as_deref() {
+            Ok("silence") => MicSource::Silence,
+            _ => MicSource::Default,
+        },
+        ..MediaOptions::default()
     };
     let hold_secs: u64 = std::env::var("PROBE_HOLD")
         .ok()

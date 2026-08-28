@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::TeamsClient;
 use crate::auth::TokenManager;
-use crate::call::media::{MicSource, RustMedia};
+use crate::call::media::{MediaOptions, RustMedia};
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
     ParticipantFrom,
@@ -101,15 +101,6 @@ impl Target {
     }
 }
 
-/// Map the probe/UI mic hint onto a media source: `None` = default device,
-/// a string containing `silence` = send nothing.
-fn mic_source(mic: Option<&str>) -> MicSource {
-    match mic {
-        Some(m) if m.contains("silence") => MicSource::Silence,
-        _ => MicSource::Default,
-    }
-}
-
 enum CallControl {
     SetMuted(bool),
     Leave,
@@ -120,6 +111,14 @@ pub struct CallHandle {
     state: watch::Receiver<CallState>,
     roster: watch::Receiver<Vec<CallParticipant>>,
     control: mpsc::UnboundedSender<CallControl>,
+    /// Local mic activity, published by the media plane once it's up.
+    local: Arc<std::sync::Mutex<Option<LocalMic>>>,
+}
+
+/// Snapshot handles for the local mic (shared atomics from the media plane).
+struct LocalMic {
+    speaking: Arc<std::sync::atomic::AtomicBool>,
+    level: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl CallHandle {
@@ -141,6 +140,24 @@ impl CallHandle {
     /// A receiver that changes whenever the roster changes.
     pub fn roster_watch(&self) -> watch::Receiver<Vec<CallParticipant>> {
         self.roster.clone()
+    }
+
+    /// Whether our mic currently hears speech (RNNoise VAD, gated by mute).
+    pub fn is_speaking(&self) -> bool {
+        self.local
+            .lock()
+            .ok()
+            .and_then(|l| l.as_ref().map(|m| m.speaking.load(std::sync::atomic::Ordering::Relaxed)))
+            .unwrap_or(false)
+    }
+
+    /// Local mic level 0.0..1.0 for a meter.
+    pub fn mic_level(&self) -> f32 {
+        self.local
+            .lock()
+            .ok()
+            .and_then(|l| l.as_ref().map(|m| f32::from_bits(m.level.load(std::sync::atomic::Ordering::Relaxed))))
+            .unwrap_or(0.0)
     }
 
     /// Mute or unmute the local mic (updates our endpoint state).
@@ -177,23 +194,24 @@ impl Drop for CallHandle {
 /// returned handle's `watch` channels (poll them, or await `*_watch().changed()`
 /// from any executor).
 ///
-/// `mic` is a hint for the send side: `None` uses the default input device;
-/// any string containing `silence` sends nothing (headless probing).
+/// `media` selects devices and the initial mute state (see [`MediaOptions`]).
 pub fn join_call(
     rt: tokio::runtime::Handle,
     tokens: Arc<TokenManager>,
     my_id: String,
     my_name: String,
     target: Target,
-    mic: Option<String>,
+    media: MediaOptions,
 ) -> CallHandle {
     let (state_tx, state_rx) = watch::channel(CallState::Connecting);
     let (roster_tx, roster_rx) = watch::channel(Vec::new());
     let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
+    let local: Arc<std::sync::Mutex<Option<LocalMic>>> = Arc::new(std::sync::Mutex::new(None));
     let state_for_err = state_tx.clone();
+    let local2 = local.clone();
     rt.spawn(async move {
         if let Err(e) = run_call(
-            tokens, my_id, my_name, target, mic, state_tx, roster_tx, ctl_rx,
+            tokens, my_id, my_name, target, media, state_tx, roster_tx, ctl_rx, local2,
         )
         .await
         {
@@ -205,6 +223,7 @@ pub fn join_call(
         state: state_rx,
         roster: roster_rx,
         control: ctl_tx,
+        local,
     }
 }
 
@@ -215,10 +234,11 @@ async fn run_call(
     my_id: String,
     my_name: String,
     target: Target,
-    mic: Option<String>,
+    media: MediaOptions,
     state_tx: watch::Sender<CallState>,
     roster_tx: watch::Sender<Vec<CallParticipant>>,
     mut control: mpsc::UnboundedReceiver<CallControl>,
+    local: Arc<std::sync::Mutex<Option<LocalMic>>>,
 ) -> Result<()> {
     let started = std::time::Instant::now();
     let client = TeamsClient::new(tokens.clone());
@@ -227,8 +247,9 @@ async fn run_call(
     // Build the media offer in parallel with all the signaling setup below — it
     // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
     // overlap the auth/trouter/register/epconv round-trips rather than follow them.
+    let start_muted = media.muted;
     let offer_task = tokio::task::spawn_blocking(move || {
-        let call = RustMedia::new(mic_source(mic.as_deref()))?;
+        let call = RustMedia::new(media)?;
         let offer = call.create_offer()?;
         anyhow::Ok((call, offer))
     });
@@ -278,6 +299,9 @@ async fn run_call(
     // 6. Collect the media offer built in parallel above, shaped for Teams.
     log::debug!("signaling ready in {:.1}s", started.elapsed().as_secs_f32());
     let (call, raw_offer) = offer_task.await.context("media offer task")??;
+    if let Ok(mut l) = local.lock() {
+        *l = Some(LocalMic { speaking: call.speaking_flag(), level: call.level_word() });
+    }
     let shaped = sdp::to_teams_offer(&raw_offer);
     log::debug!("raw offer:\n{raw_offer}");
     log::debug!("shaped offer:\n{shaped}");
@@ -325,7 +349,7 @@ async fn run_call(
         Some((base, q)) => format!("{base}/{action}?{q}"),
         None => format!("{controller}/{action}"),
     };
-    update_endpoint_state(&http, &ep_url("updateEndpointState"), &auth.skype_token, &chain_id, &from, 1, None)
+    update_endpoint_state(&http, &ep_url("updateEndpointState"), &auth.skype_token, &chain_id, &from, 1, Some(start_muted))
         .await;
     let _ = calling_headers(
         http.put(ep_url("updateEndpointMetadata"))

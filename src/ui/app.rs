@@ -26,7 +26,9 @@ use crate::api::models::{
     CalendarEvent, Chat, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
 };
 use crate::api::TeamsClient;
+use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource};
 use crate::call::{CallHandle, CallState};
+use crate::ui::icons::icon;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
 use crate::theme::{set_preference, Theme, ThemePreference};
@@ -269,10 +271,83 @@ pub struct AppRoot {
     status: Option<String>,
     poll_tick: u64,
 
-    /// The active native call, if any. Rendered as a full-screen overlay.
+    /// The active native call, if any. Rendered as a full-screen surface.
     call: Option<CallHandle>,
     /// Whether the local mic is muted in the active call.
     call_muted: bool,
+    /// When media came up, for the call timer.
+    call_connected_at: Option<std::time::Instant>,
+    /// Meeting title shown in the call surface (from the link).
+    call_title: String,
+    /// Pre-join screen (devices, mute) shown before actually joining.
+    prejoin: Option<PreJoin>,
+    /// True while a repaint tick is running for the call/pre-join surfaces
+    /// (level meter, timer).
+    call_tick_running: bool,
+}
+
+/// Which device picker is expanded on the pre-join screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DevicePicker {
+    Mic,
+    Speaker,
+}
+
+/// State of the pre-join screen: what the user is about to join with.
+struct PreJoin {
+    url: String,
+    title: String,
+    mic_on: bool,
+    mic_device: Option<String>,
+    speaker_device: Option<String>,
+    inputs: Vec<AudioDevice>,
+    outputs: Vec<AudioDevice>,
+    picker: Option<DevicePicker>,
+    preview: Option<MicPreview>,
+}
+
+impl PreJoin {
+    fn new(url: &str) -> Self {
+        let (inputs, outputs) = list_devices();
+        Self {
+            url: url.to_string(),
+            title: meeting_title(url),
+            mic_on: true,
+            mic_device: None,
+            speaker_device: None,
+            inputs,
+            outputs,
+            picker: None,
+            preview: Some(MicPreview::start(None)),
+        }
+    }
+
+    fn restart_preview(&mut self) {
+        self.preview = None; // stop the old one first
+        self.preview = self.mic_on.then(|| MicPreview::start(self.mic_device.clone()));
+    }
+
+    fn device_name(list: &[AudioDevice], id: Option<&str>) -> String {
+        match id {
+            Some(id) => list
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| "Unknown device".into()),
+            None => "System default".into(),
+        }
+    }
+}
+
+/// A short human title for a meeting link.
+fn meeting_title(url: &str) -> String {
+    if url.contains("/meet/") {
+        "Teams meeting".to_string()
+    } else if url.starts_with("8:") {
+        "Call".to_string()
+    } else {
+        "Meeting".to_string()
+    }
 }
 
 impl AppRoot {
@@ -393,6 +468,10 @@ impl AppRoot {
             poll_tick: 0,
             call: None,
             call_muted: false,
+            call_connected_at: None,
+            call_title: String::new(),
+            prejoin: None,
+            call_tick_running: false,
         };
         // Marks a session boundary in the log and proves which binary is
         // running — a report with no "app start" line means an old build.
@@ -418,6 +497,11 @@ impl AppRoot {
             this.fetch_emoji_anims(cx);
         }
         this.start_realtime(cx);
+        // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
+        // at startup so the call UI can be iterated on without clicking around.
+        if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {
+            this.start_call(&url, cx);
+        }
         // Leave any active call gracefully on quit, waiting for the `/leave` to
         // go out so we don't linger as a ghost participant.
         cx.on_app_quit(move |this, _cx| {
@@ -468,35 +552,85 @@ impl AppRoot {
         }
     }
 
-    /// Join a Teams meeting natively and show the in-call overlay. The call runs
-    /// on the tokio runtime; its state/roster changes are pumped into the UI so
-    /// the overlay re-renders (`cx.notify`).
+    /// A meeting link was activated: open the pre-join screen (devices, mute)
+    /// rather than joining blind. The actual join is [`Self::join_from_prejoin`].
     fn start_call(&mut self, url: &str, cx: &mut Context<Self>) {
         if self.call.is_some() {
             return; // already in a call
         }
-        let target = match crate::call::Target::parse(url) {
+        if crate::call::Target::parse(url).is_err() {
+            log::warn!("not a joinable meeting link: {url}");
+            return;
+        }
+        self.prejoin = Some(PreJoin::new(url));
+        self.start_call_tick(cx);
+        cx.notify();
+    }
+
+    /// Repaint ~20×/s while the pre-join or call surface is up, so the level
+    /// meter and call timer move. Stops itself when neither is showing.
+    fn start_call_tick(&mut self, cx: &mut Context<Self>) {
+        if self.call_tick_running {
+            return;
+        }
+        self.call_tick_running = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            let keep = this.update(cx, |this, cx| {
+                let alive = this.prejoin.is_some() || this.call.is_some();
+                if alive {
+                    cx.notify();
+                } else {
+                    this.call_tick_running = false;
+                }
+                alive
+            });
+            if !matches!(keep, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn cancel_prejoin(&mut self, cx: &mut Context<Self>) {
+        self.prejoin = None;
+        cx.notify();
+    }
+
+    /// Join with the choices made on the pre-join screen.
+    fn join_from_prejoin(&mut self, cx: &mut Context<Self>) {
+        let Some(pre) = self.prejoin.take() else { return };
+        let target = match crate::call::Target::parse(&pre.url) {
             Ok(t) => t,
             Err(e) => {
-                log::warn!("not a joinable meeting link ({e}): {url}");
+                log::warn!("not a joinable meeting link ({e}): {}", pre.url);
                 return;
             }
         };
+        let media = MediaOptions {
+            mic: MicSource::Default,
+            mic_device: pre.mic_device.clone(),
+            speaker_device: pre.speaker_device.clone(),
+            muted: !pre.mic_on,
+        };
+        drop(pre.preview);
         let handle = crate::call::join_call(
             self.rt.clone(),
             self.client.tokens().clone(),
             self.my_id.clone(),
             self.my_name.clone(),
             target,
-            None,
+            media,
         );
         let mut state = handle.state_watch();
         let mut roster = handle.roster_watch();
         self.call = Some(handle);
-        self.call_muted = false;
+        self.call_muted = !pre.mic_on;
+        self.call_connected_at = None;
+        self.call_title = pre.title.clone();
+        self.start_call_tick(cx);
         cx.notify();
-        // Re-render whenever call state or roster changes, and drop the call when
-        // it ends. `changed()` on a watch receiver is executor-agnostic.
+        // Track state/roster changes; drop the call when it ends.
         cx.spawn(async move |this, cx| loop {
             let ended = tokio::select! {
                 r = state.changed() => r.is_err() || {
@@ -504,12 +638,22 @@ impl AppRoot {
                 },
                 r = roster.changed() => r.is_err(),
             };
-            if this.update(cx, |_this, cx| cx.notify()).is_err() {
+            let connected = matches!(*state.borrow(), CallState::Connected);
+            if this
+                .update(cx, |this, cx| {
+                    if connected && this.call_connected_at.is_none() {
+                        this.call_connected_at = Some(std::time::Instant::now());
+                    }
+                    cx.notify();
+                })
+                .is_err()
+            {
                 break;
             }
             if ended {
                 let _ = this.update(cx, |this, cx| {
                     this.call = None;
+                    this.call_connected_at = None;
                     cx.notify();
                 });
                 break;
@@ -518,11 +662,12 @@ impl AppRoot {
         .detach();
     }
 
-    /// Leave the active call and hide the overlay.
+    /// Leave the active call and hide the surface.
     fn end_call(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = self.call.take() {
             call.leave();
         }
+        self.call_connected_at = None;
         cx.notify();
     }
 
@@ -2728,7 +2873,8 @@ impl Render for AppRoot {
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
-            .when(self.call.is_some(), |d| d.child(self.render_call_overlay(cx)));
+            .when(self.call.is_some(), |d| d.child(self.render_call_overlay(cx)))
+            .when(self.prejoin.is_some(), |d| d.child(self.render_prejoin(cx)));
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
 }
@@ -3012,7 +3158,292 @@ impl AppRoot {
 
     /// Full-window dimmed overlay showing one message image at full available
     /// resolution. Scroll wheel and pinch zoom anchored at the cursor (fit →
-    /// Full-screen in-call surface: status, participant roster, mute + leave.
+    /// A round icon button for the call surfaces (44px, label underneath).
+    fn call_button(
+        id: &'static str,
+        icon_name: &'static str,
+        label: &'static str,
+        bg: Hsla,
+        fg: Hsla,
+        enabled: bool,
+        t: Theme,
+    ) -> gpui::Stateful<gpui::Div> {
+        v_flex()
+            .id(id)
+            .items_center()
+            .gap(px(6.))
+            .when(enabled, |d| d.cursor_pointer())
+            .when(!enabled, |d| d.opacity(0.4))
+            .child(
+                div()
+                    .size(px(44.))
+                    .rounded_full()
+                    .bg(bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(enabled, |d| d.hover(|d| d.opacity(0.85)))
+                    .child(icon(icon_name, 20., fg)),
+            )
+            .child(div().text_size(px(11.)).text_color(t.text_secondary).child(label))
+    }
+
+    /// Pre-join screen: preview yourself, pick devices, decide mute, then join.
+    fn render_prejoin(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let Some(pre) = &self.prejoin else {
+            return div().into_any_element();
+        };
+        let level = pre.preview.as_ref().map(|p| p.level()).unwrap_or(0.0);
+        let speaking = pre.preview.as_ref().is_some_and(|p| p.is_speaking());
+        let mic_on = pre.mic_on;
+        let mic_name = PreJoin::device_name(&pre.inputs, pre.mic_device.as_deref());
+        let spk_name = PreJoin::device_name(&pre.outputs, pre.speaker_device.as_deref());
+
+        // A device row: label, current choice, chevron; expands into the list.
+        let device_row = |which: DevicePicker,
+                          label: &'static str,
+                          current: String,
+                          list: &[AudioDevice],
+                          selected: Option<&str>,
+                          open: bool,
+                          cx: &mut Context<Self>| {
+            let mut col = v_flex().gap(px(2.));
+            col = col.child(
+                h_flex()
+                    .id(SharedString::from(format!("prejoin-dev-{label}")))
+                    .h(px(36.))
+                    .px(px(12.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(t.overlay))
+                    .when(open, |d| d.bg(t.overlay))
+                    .child(icon(if which == DevicePicker::Mic { "mic" } else { "volume-2" }, 15., t.text_secondary))
+                    .child(div().text_size(px(12.)).text_color(t.text_tertiary).w(px(78.)).child(label))
+                    .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).overflow_hidden().child(current))
+                    .child(icon("chevron-down", 14., t.text_tertiary))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = &mut this.prejoin {
+                            p.picker = if p.picker == Some(which) { None } else { Some(which) };
+                            cx.notify();
+                        }
+                    })),
+            );
+            if open {
+                let mut options = v_flex().gap(px(1.)).pl(px(34.)).pb(px(6.));
+                let mut entries: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
+                entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
+                for (id, name) in entries {
+                    let is_sel = id.as_deref() == selected;
+                    let id_for_click = id.clone();
+                    options = options.child(
+                        h_flex()
+                            .id(SharedString::from(format!("prejoin-opt-{label}-{}", id.clone().unwrap_or_default())))
+                            .h(px(30.))
+                            .px(px(10.))
+                            .gap(px(8.))
+                            .items_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(t.overlay))
+                            .child(div().w(px(14.)).child(if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() }))
+                            .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).overflow_hidden().child(name))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(p) = &mut this.prejoin {
+                                    match which {
+                                        DevicePicker::Mic => {
+                                            p.mic_device = id_for_click.clone();
+                                            p.restart_preview();
+                                        }
+                                        DevicePicker::Speaker => p.speaker_device = id_for_click.clone(),
+                                    }
+                                    p.picker = None;
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                }
+                col = col.child(options);
+            }
+            col
+        };
+
+        let mic_row = device_row(
+            DevicePicker::Mic,
+            "Microphone",
+            mic_name,
+            &pre.inputs,
+            pre.mic_device.as_deref(),
+            pre.picker == Some(DevicePicker::Mic),
+            cx,
+        );
+        let spk_row = device_row(
+            DevicePicker::Speaker,
+            "Speaker",
+            spk_name,
+            &pre.outputs,
+            pre.speaker_device.as_deref(),
+            pre.picker == Some(DevicePicker::Speaker),
+            cx,
+        );
+
+        let avatar = self.avatar_el(&self.my_name, &self.my_id, Some(&self.my_id), 72., cx);
+        let title = pre.title.clone();
+
+        // Level meter: 24 cells, filled by level, accent when speaking.
+        let cells = 24usize;
+        let lit = ((level * cells as f32).round() as usize).min(cells);
+        let mut meter = h_flex().gap(px(3.)).h(px(10.)).items_end();
+        for i in 0..cells {
+            let on = mic_on && i < lit;
+            meter = meter.child(
+                div()
+                    .w(px(6.))
+                    .h(px(10.))
+                    .rounded(px(2.))
+                    .bg(if !on { t.overlay_strong } else if speaking { t.accent } else { t.text_tertiary }),
+            );
+        }
+
+        div()
+            .id("prejoin-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(gpui::black().opacity(0.55))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| this.cancel_prejoin(cx)))
+            .child(
+                v_flex()
+                    .id("prejoin-card")
+                    .w(px(520.))
+                    .bg(t.raised)
+                    .rounded(px(14.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .overflow_hidden()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    // Header
+                    .child(
+                        v_flex()
+                            .px(px(20.))
+                            .pt(px(18.))
+                            .pb(px(12.))
+                            .gap(px(2.))
+                            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(title))
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Choose your audio settings before joining")),
+                    )
+                    // Preview panel
+                    .child(
+                        v_flex()
+                            .mx(px(20.))
+                            .h(px(200.))
+                            .rounded(px(12.))
+                            .bg(t.canvas)
+                            .border_1()
+                            .border_color(t.border)
+                            .items_center()
+                            .justify_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .rounded_full()
+                                    .p(px(3.))
+                                    .border_2()
+                                    .border_color(if speaking && mic_on { t.accent } else { gpui::transparent_black() })
+                                    .child(avatar),
+                            )
+                            .child(div().text_size(px(13.)).text_color(t.text).child(self.my_name.clone()))
+                            .child(meter)
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(t.text_tertiary)
+                                    .child(if mic_on { "Your mic is on" } else { "Your mic is off" }),
+                            ),
+                    )
+                    // Mic toggle + devices
+                    .child(
+                        v_flex()
+                            .px(px(20.))
+                            .pt(px(14.))
+                            .pb(px(6.))
+                            .gap(px(6.))
+                            .child(
+                                h_flex().justify_center().pb(px(8.)).child(
+                                    Self::call_button(
+                                        "prejoin-mic",
+                                        if mic_on { "mic" } else { "mic-off" },
+                                        if mic_on { "Mic on" } else { "Mic off" },
+                                        if mic_on { t.overlay_strong } else { t.danger },
+                                        if mic_on { t.text } else { gpui::white() },
+                                        true,
+                                        t,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(p) = &mut this.prejoin {
+                                            p.mic_on = !p.mic_on;
+                                            p.restart_preview();
+                                            cx.notify();
+                                        }
+                                    })),
+                                ),
+                            )
+                            .child(mic_row)
+                            .child(spk_row),
+                    )
+                    // Footer
+                    .child(
+                        h_flex()
+                            .px(px(20.))
+                            .py(px(14.))
+                            .gap(px(10.))
+                            .justify_end()
+                            .border_t_1()
+                            .border_color(t.border)
+                            .child(
+                                div()
+                                    .id("prejoin-cancel")
+                                    .px(px(14.))
+                                    .h(px(34.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(8.))
+                                    .text_size(px(13.))
+                                    .text_color(t.text_secondary)
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(t.overlay))
+                                    .child("Cancel")
+                                    .on_click(cx.listener(|this, _, _, cx| this.cancel_prejoin(cx))),
+                            )
+                            .child(
+                                div()
+                                    .id("prejoin-join")
+                                    .px(px(18.))
+                                    .h(px(34.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(8.))
+                                    .bg(t.accent)
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(gpui::white())
+                                    .cursor_pointer()
+                                    .hover(|d| d.opacity(0.9))
+                                    .child("Join now")
+                                    .on_click(cx.listener(|this, _, _, cx| this.join_from_prejoin(cx))),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// In-call surface: header (title, timer), participant tiles, control bar.
     fn render_call_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let Some(call) = &self.call else {
@@ -3020,77 +3451,154 @@ impl AppRoot {
         };
         let state = call.state();
         let roster = call.roster();
-        let (status, subtitle) = match &state {
-            CallState::Connecting => ("Connecting…".to_string(), None),
-            CallState::Connected => ("In call".to_string(), None),
-            CallState::Ended => ("Call ended".to_string(), None),
-            CallState::Failed(e) => ("Call failed".to_string(), Some(e.clone())),
+        let me_id = format!("8:orgid:{}", self.my_id);
+        let muted = self.call_muted;
+        let speaking = !muted && call.is_speaking();
+        let status: String = match &state {
+            CallState::Connecting => "Connecting…".into(),
+            CallState::Connected => match self.call_connected_at {
+                Some(t0) => {
+                    let s = t0.elapsed().as_secs();
+                    if s >= 3600 {
+                        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+                    } else {
+                        format!("{}:{:02}", s / 60, s % 60)
+                    }
+                }
+                None => "Connected".into(),
+            },
+            CallState::Ended => "Call ended".into(),
+            CallState::Failed(e) => format!("Call failed: {e}"),
         };
 
-        let mut people = v_flex().gap(px(14.)).items_center();
-        for p in roster.iter().filter(|p| p.active) {
-            let avatar = self.avatar_el(&p.name, &p.id, None, 56., cx);
-            people = people.child(
-                v_flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(avatar)
-                    .child(div().text_size(px(13.)).text_color(t.text).child(p.name.clone())),
-            );
-        }
-
-        let muted = self.call_muted;
-        let pill = |label: SharedString, bg: gpui::Hsla, fg: gpui::Hsla| {
-            div()
-                .id(SharedString::from(format!("call-btn-{label}")))
-                .px(px(18.))
-                .h(px(40.))
-                .flex()
+        // Participant tiles (us first).
+        let mut people: Vec<&crate::call::CallParticipant> = roster.iter().filter(|p| p.active).collect();
+        people.sort_by_key(|p| p.id != me_id);
+        let in_roster = people.iter().any(|p| p.id == me_id);
+        let count = people.len() + usize::from(!in_roster);
+        let cols = match count {
+            0..=1 => 1,
+            2 => 2,
+            3..=4 => 2,
+            _ => 3,
+        };
+        let tile_w = match cols {
+            1 => 420.,
+            2 => 340.,
+            _ => 280.,
+        };
+        let tile = |name: String, id: String, user_id: Option<String>, is_me: bool, show_mute: bool, ring: bool, cx: &mut Context<Self>| {
+            let avatar = self.avatar_el(&name, &id, user_id.as_deref(), 64., cx);
+            v_flex()
+                .w(px(tile_w))
+                .h(px(tile_w * 0.62))
+                .rounded(px(12.))
+                .bg(t.surface)
+                .border_2()
+                .border_color(if ring { t.accent } else { t.border })
                 .items_center()
                 .justify_center()
-                .rounded(px(20.))
-                .bg(bg)
-                .text_color(fg)
-                .text_size(px(14.))
-                .cursor_pointer()
-                .child(label)
+                .gap(px(10.))
+                .relative()
+                .child(avatar)
+                .child(
+                    h_flex()
+                        .gap(px(6.))
+                        .items_center()
+                        .child(div().text_size(px(13.)).text_color(t.text).child(if is_me { format!("{name} (You)") } else { name }))
+                        .when(show_mute, |d| d.child(icon("mic-off", 13., t.danger))),
+                )
         };
+        let mut grid = v_flex().gap(px(12.)).items_center();
+        let mut row = h_flex().gap(px(12.));
+        let mut in_row = 0;
+        let push = |el: gpui::Div, grid: &mut gpui::Div, row: &mut gpui::Div, in_row: &mut usize| {
+            let r = std::mem::replace(row, h_flex().gap(px(12.)));
+            *row = r.child(el);
+            *in_row += 1;
+            if *in_row == cols {
+                let full = std::mem::replace(row, h_flex().gap(px(12.)));
+                let g = std::mem::replace(grid, v_flex().gap(px(12.)).items_center());
+                *grid = g.child(full);
+                *in_row = 0;
+            }
+        };
+        if !in_roster {
+            let el = tile(self.my_name.clone(), self.my_id.clone(), Some(self.my_id.clone()), true, muted, speaking, cx);
+            push(el, &mut grid, &mut row, &mut in_row);
+        }
+        for p in &people {
+            let is_me = p.id == me_id;
+            let user_id = p.id.strip_prefix("8:orgid:").map(String::from);
+            let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, is_me && muted, is_me && speaking, cx);
+            push(el, &mut grid, &mut row, &mut in_row);
+        }
+        if in_row > 0 {
+            grid = grid.child(row);
+        }
 
         div()
-            .id("call-overlay")
+            .id("call-surface")
             .absolute()
             .inset_0()
             .occlude()
-            .bg(gpui::black().opacity(0.9))
+            .bg(t.canvas)
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(28.))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(div().text_size(px(22.)).text_color(t.text).child(status))
-                    .when_some(subtitle, |d, s| {
-                        d.child(div().text_size(px(13.)).text_color(t.text_tertiary).child(s))
-                    }),
-            )
-            .child(people)
+            // Header
             .child(
                 h_flex()
-                    .gap(px(14.))
+                    .h(px(48.))
+                    .px(px(20.))
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(t.border)
                     .child(
-                        pill(
-                            if muted { "Unmute".into() } else { "Mute".into() },
-                            t.raised,
-                            t.text,
+                        h_flex()
+                            .gap(px(10.))
+                            .items_center()
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.call_title.clone()))
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(status)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .items_center()
+                            .child(icon("users", 14., t.text_tertiary))
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{count}"))),
+                    ),
+            )
+            // Tiles
+            .child(div().flex_1().flex().items_center().justify_center().p(px(24.)).child(grid))
+            // Control bar
+            .child(
+                h_flex()
+                    .h(px(92.))
+                    .px(px(20.))
+                    .gap(px(22.))
+                    .items_center()
+                    .justify_center()
+                    .border_t_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .child(
+                        Self::call_button(
+                            "call-mic",
+                            if muted { "mic-off" } else { "mic" },
+                            if muted { "Unmute" } else { "Mute" },
+                            if muted { t.danger } else { t.overlay_strong },
+                            if muted { gpui::white() } else { t.text },
+                            true,
+                            t,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
                     )
+                    .child(Self::call_button("call-video", "video-off", "Camera", t.overlay_strong, t.text, false, t))
+                    .child(Self::call_button("call-share", "screen-share", "Share", t.overlay_strong, t.text, false, t))
                     .child(
-                        pill("Leave".into(), gpui::rgb(0xC4314B).into(), gpui::white())
+                        Self::call_button("call-leave", "phone-off", "Leave", t.danger, gpui::white(), true, t)
                             .on_click(cx.listener(|this, _, _, cx| this.end_call(cx))),
                     ),
             )
