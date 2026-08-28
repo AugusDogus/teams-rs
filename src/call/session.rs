@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::auth::TokenManager;
-use crate::call::media::{MediaOptions, RustMedia, VideoState, CAMERA_SLOT, VIDEO_SLOTS};
+use crate::call::media::{CameraSource, MediaOptions, RustMedia, VideoState, CAMERA_SLOT, VIDEO_SLOTS};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
@@ -103,8 +103,8 @@ impl Target {
 
 enum CallControl {
     SetMuted(bool),
-    /// Turn the camera on (with a device index) or off.
-    SetCamera(Option<u32>),
+    /// Turn the camera on (from a source) or off.
+    SetCamera(Option<CameraSource>),
     Leave,
 }
 
@@ -191,9 +191,9 @@ impl CallHandle {
             .unwrap_or_default()
     }
 
-    /// Start sending the camera (`Some(device index)`) or stop it (`None`).
-    pub fn set_camera(&self, device: Option<u32>) {
-        let _ = self.control.send(CallControl::SetCamera(device));
+    /// Start sending the camera from `source` or stop it (`None`).
+    pub fn set_camera(&self, source: Option<CameraSource>) {
+        let _ = self.control.send(CallControl::SetCamera(source));
     }
 
     /// Mute or unmute the local mic (updates our endpoint state).
@@ -503,7 +503,7 @@ async fn run_call(
                         // the channel), then the same signaling the web client
                         // does: declare our camera slot sendrecv and cap the
                         // send capabilities.
-                        call.set_camera(device.is_some(), device.unwrap_or(0));
+                        call.set_camera(device.is_some(), device.clone().unwrap_or(CameraSource::Device(0)));
                         if let Some(links) = &media_links {
                             md_request_id += 1;
                             let descriptions: Vec<serde_json::Value> = (1..=VIDEO_SLOTS)

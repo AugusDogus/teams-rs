@@ -528,9 +528,34 @@ impl AppRoot {
             }
         }
         // TEAMS_DEBUG_JOIN=<meeting link>: skip the pre-join and join right away.
+        // TEAMS_DEBUG_CAMERA=test additionally sends a synthetic camera pattern
+        // once connected (headless video pipeline check).
         if let Ok(url) = std::env::var("TEAMS_DEBUG_JOIN") {
             this.start_call(&url, cx);
             this.join_from_prejoin(cx);
+            if std::env::var("TEAMS_DEBUG_CAMERA").as_deref() == Ok("test") {
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_millis(500)).await;
+                        let done = this
+                            .update(cx, |this, cx| {
+                                let Some(call) = &this.call else { return true };
+                                if !matches!(call.state(), CallState::Connected) {
+                                    return false;
+                                }
+                                this.call_camera = true;
+                                call.set_camera(Some(crate::call::media::CameraSource::TestPattern));
+                                cx.notify();
+                                true
+                            })
+                            .unwrap_or(true);
+                        if done {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
         }
         // Leave any active call gracefully on quit, waiting for the `/leave` to
         // go out so we don't linger as a ghost participant.
@@ -710,7 +735,7 @@ impl AppRoot {
     fn toggle_camera(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = &self.call {
             self.call_camera = !self.call_camera;
-            call.set_camera(self.call_camera.then_some(0));
+            call.set_camera(self.call_camera.then_some(crate::call::media::CameraSource::Device(0)));
             if !self.call_camera {
                 self.video_images.remove(&LOCAL_PREVIEW);
             }

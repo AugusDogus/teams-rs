@@ -64,6 +64,17 @@ async fn main() -> Result<()> {
         Some(warm),
     );
 
+    // PROBE_CAMERA=<index>: turn the camera on once connected (video send test).
+    // `test` = synthetic pattern, otherwise a V4L2 index.
+    let camera: Option<teams_client::call::media::CameraSource> = std::env::var("PROBE_CAMERA").ok().map(|v| {
+        if v == "test" {
+            teams_client::call::media::CameraSource::TestPattern
+        } else {
+            teams_client::call::media::CameraSource::Device(v.parse().unwrap_or(0))
+        }
+    });
+    let mut camera_started = false;
+
     // Report state + roster changes until the hold elapses, then leave.
     let mut state = call.state_watch();
     let mut roster = call.roster_watch();
@@ -75,6 +86,11 @@ async fn main() -> Result<()> {
                 println!("[state] {s:?}");
                 if matches!(s, CallState::Connected) {
                     println!("🎤 In the call — media connected.");
+                    if let (Some(src), false) = (camera.clone(), camera_started) {
+                        camera_started = true;
+                        println!("turning camera on: {src:?}");
+                        call.set_camera(Some(src));
+                    }
                 }
                 if matches!(s, CallState::Ended | CallState::Failed(_)) {
                     break;
