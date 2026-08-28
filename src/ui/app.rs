@@ -3908,22 +3908,41 @@ impl AppRoot {
         people.sort_by_key(|p| p.id != me_id);
         let in_roster = people.iter().any(|p| p.id == me_id);
         let count = people.len() + usize::from(!in_roster);
-        let cols = match count {
-            0..=1 => 1,
-            2 => 2,
-            3..=4 => 2,
-            _ => 3,
+        // With a shared screen on stage the tiles become one small strip.
+        let has_stage = video.contains_key(&SHARE_SLOT);
+        let cols = if has_stage {
+            count.max(1)
+        } else {
+            match count {
+                0..=1 => 1,
+                2 => 2,
+                3..=4 => 2,
+                _ => 3,
+            }
         };
-        let tile_w = match cols {
-            1 => 420.,
-            2 => 340.,
-            _ => 280.,
+        let tile_w = if has_stage {
+            160.
+        } else {
+            match cols {
+                1 => 420.,
+                2 => 340.,
+                _ => 280.,
+            }
         };
+        let avatar_size = if has_stage { 36. } else { 64. };
         let tile = |name: String, id: String, user_id: Option<String>, is_me: bool, show_mute: bool, ring: bool, video: Option<Arc<gpui::RenderImage>>, cx: &mut Context<Self>| {
             let label = h_flex()
                 .gap(px(6.))
                 .items_center()
-                .child(div().text_size(px(13.)).text_color(t.text).child(if is_me { format!("{name} (You)") } else { name.clone() }))
+                .child(
+                    div()
+                        .text_size(px(if has_stage { 11. } else { 13. }))
+                        .text_color(t.text)
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .child(if is_me { format!("{name} (You)") } else { name.clone() }),
+                )
                 .when(show_mute, |d| d.child(icon("mic-off", 13., t.danger)));
             let base = div()
                 .w(px(tile_w))
@@ -3949,8 +3968,8 @@ impl AppRoot {
                             .child(label),
                     ),
                 None => {
-                    let avatar = self.avatar_el(&name, &id, user_id.as_deref(), 64., cx);
-                    base.flex().flex_col().items_center().justify_center().gap(px(10.)).child(avatar).child(label)
+                    let avatar = self.avatar_el(&name, &id, user_id.as_deref(), avatar_size, cx);
+                    base.flex().flex_col().items_center().justify_center().gap(px(if has_stage { 4. } else { 10. })).child(avatar).child(label)
                 }
             }
         };
@@ -4062,10 +4081,14 @@ impl AppRoot {
                     )
                     .child(window_controls(window, cx)),
             )
-            // Stage (shared screen, when someone is sharing) + tiles
+            // Stage (shared screen, when someone is sharing) + tiles. `min_h_0`
+            // lets the stage shrink to what's left above the control bar
+            // instead of growing to the image's natural size.
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .items_center()
@@ -4080,16 +4103,32 @@ impl AppRoot {
                             .find(|p| p.id != me_id && p.share_source.is_some())
                             .map(|p| format!("{} is sharing", p.name))
                             .unwrap_or_else(|| "Shared screen".to_string());
+                        // Explicit height: header 44 + bar 92 + padding 48 + gap 16
+                        // + the tile strip; with an indefinite box the image
+                        // scaled to width and got clipped instead of letterboxed.
+                        let strip_h = tile_w * 0.62 + 4.;
+                        let stage_h = (window.viewport_size().height - px(44. + 92. + 48. + 16. + strip_h)).max(px(120.));
+                        let stage_w = (window.viewport_size().width - px(48.)).max(px(160.));
+                        // Letterbox by hand (gpui's Contain scaled to width here).
+                        let (fw, fh) = frames
+                            .iter()
+                            .find(|(s, _)| *s == SHARE_SLOT)
+                            .map(|(_, f)| (f.width.max(1) as f32, f.height.max(1) as f32))
+                            .unwrap_or((16., 9.));
+                        let scale = (f32::from(stage_w) / fw).min(f32::from(stage_h) / fh);
                         d.child(
                             div()
-                                .flex_1()
+                                .h(stage_h)
                                 .w_full()
-                                .min_h_0()
+                                .flex_none()
                                 .rounded(px(12.))
                                 .overflow_hidden()
                                 .bg(gpui::black())
                                 .relative()
-                                .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(gpui::img(img).w(px(fw * scale)).h(px(fh * scale)).object_fit(gpui::ObjectFit::Fill))
                                 .child(
                                     div()
                                         .absolute()
