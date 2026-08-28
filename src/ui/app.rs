@@ -3436,13 +3436,7 @@ impl AppRoot {
                                     .child(avatar),
                             )
                             .child(div().text_size(px(13.)).text_color(t.text).child(self.my_name.clone()))
-                            .child(meter)
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(t.text_tertiary)
-                                    .child(if mic_on { "Your mic is on" } else { "Your mic is off" }),
-                            ),
+                            .child(meter),
                     )
                     // Mic toggle + devices
                     .child(
