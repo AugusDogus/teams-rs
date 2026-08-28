@@ -76,13 +76,26 @@ impl GstCall {
                  webrtcdsp echo-cancel=false noise-suppression=true \
                  noise-suppression-level=high voice-detection=true \
                  high-pass-filter=true gain-control=false ! \
-                 volume name=micvol ! queue ! \
-                 opusenc dtx=true bitrate-type=vbr ! \
-                 rtpopuspay pt=111 ssrc=1122334455"
+                 audiodynamic mode=expander characteristics=hard-knee \
+                 ratio=0.0 threshold=0.04 ! \
+                 volume name=micvol ! level audio-level-meta=true interval=20000000 ! \
+                 queue ! opusenc bitrate-type=vbr ! \
+                 rtpopuspay name=pay pt=111 ssrc=1122334455"
             );
             let src = gst::parse::bin_from_description(&desc, true)
                 .context("building mic capture branch")?;
             mic_volume = src.by_name("micvol");
+            // RFC6464 client-to-mixer audio level so Teams sees real mic levels
+            // (silence vs speech) instead of assuming constant activity.
+            if let Some(pay) = src.by_name("pay") {
+                if let Ok(ext) = gst::ElementFactory::make("rtphdrextclientaudiolevel").build() {
+                    if let Ok(ext) = ext.dynamic_cast::<gstreamer_rtp::RTPHeaderExtension>() {
+                        use gstreamer_rtp::prelude::RTPHeaderExtensionExt as _;
+                        ext.set_id(1);
+                        pay.emit_by_name::<()>("add-extension", &[&ext]);
+                    }
+                }
+            }
             pipeline.add(&src).context("adding mic branch")?;
             let caps = gst::Caps::from_str(
                 "application/x-rtp,media=audio,encoding-name=OPUS,payload=111,clock-rate=48000,encoding-params=(string)2",
