@@ -63,6 +63,8 @@ pub const CAMERA_SLOT: usize = 1;
 pub const SHARE_SLOT: usize = 2;
 /// Local camera preview is published under this key in [`VideoState`].
 pub const LOCAL_PREVIEW: usize = 0;
+/// Our own screen share, as sent, under this key (so the sharer sees it too).
+pub const LOCAL_SHARE: usize = usize::MAX;
 
 /// How to feed the send side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -376,6 +378,7 @@ impl RustMedia {
         let stop = self.screen_stop.clone();
         let sharing = self.sharing.clone();
         let video_tx = self.video_tx.clone();
+        let video = self.video.clone();
         let keyframe_wanted = self.share_keyframe_wanted.clone();
         let (frame_tx, frame_rx) = mpsc::sync_channel::<crate::call::screen::ScreenFrame>(2);
         {
@@ -383,7 +386,7 @@ impl RustMedia {
             let _ = std::thread::Builder::new()
                 .name("teams-screen-encode".into())
                 .spawn(move || {
-                    if let Err(e) = screen_encode_loop(frame_rx, video_tx, keyframe_wanted, stop) {
+                    if let Err(e) = screen_encode_loop(frame_rx, video_tx, video, keyframe_wanted, stop) {
                         log::warn!("screen encode loop ended: {e:#}");
                     }
                 });
@@ -1648,7 +1651,11 @@ fn camera_loop(
         .profile(Profile::Baseline);
     let mut enc = Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).context("h264 encoder")?;
 
-    let mut rtp_ts: u32 = rand::random();
+    // RTP time follows the wall clock at capture, not a frame counter: if
+    // capture/encode falls behind the camera rate, counting frames stamps
+    // them too close together and the far end plays them fast-forward.
+    let ts_base: u32 = rand::random();
+    let started = Instant::now();
     let mut seq: u64 = 0;
     let mut bgra: Vec<u8> = Vec::new();
     let (mut sent_frames, mut sent_bytes, mut stats_at) = (0u32, 0usize, Instant::now());
@@ -1675,8 +1682,7 @@ fn camera_loop(
             enc.force_intra_frame();
         }
         let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(rgb, (w, h)));
-        let ts = rtp_ts;
-        rtp_ts = rtp_ts.wrapping_add(90_000 / fps);
+        let ts = ts_base.wrapping_add((started.elapsed().as_secs_f64() * 90_000.0) as u32);
         match enc.encode(&yuv) {
             Ok(bs) => {
                 let data = bs.to_vec();
@@ -1696,6 +1702,11 @@ fn camera_loop(
         }
     }
     src.stop();
+    // The preview must not outlive the camera (a frame could land after the
+    // UI's own removal).
+    if let Ok(mut v) = video.lock() {
+        v.frames.remove(&LOCAL_PREVIEW);
+    }
     log::info!("camera stopped");
     Ok(())
 }
@@ -1737,6 +1748,7 @@ fn synthetic_screen(frames: mpsc::SyncSender<crate::call::screen::ScreenFrame>, 
 fn screen_encode_loop(
     frames: mpsc::Receiver<crate::call::screen::ScreenFrame>,
     video_tx: mpsc::Sender<VideoOut>,
+    video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) -> Result<()> {
@@ -1750,9 +1762,11 @@ fn screen_encode_loop(
         .max_frame_rate(FrameRate::from_hz(fps as f32))
         .profile(Profile::Baseline);
     let mut enc = Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).context("h264 encoder")?;
-    let mut rtp_ts: u32 = rand::random();
+    let ts_base: u32 = rand::random();
+    let started = Instant::now();
     let mut last_dims = (0usize, 0usize);
     let mut n: u64 = 0;
+    let mut bgra: Vec<u8> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         let f = match frames.recv_timeout(Duration::from_millis(200)) {
             Ok(f) => f,
@@ -1781,13 +1795,17 @@ fn screen_encode_loop(
         if keyframe_wanted.swap(false, Ordering::Relaxed) {
             enc.force_intra_frame();
         }
+        // What we're sending, for our own stage.
+        rgb_to_bgra(&rgb, w, h, &mut bgra);
+        n += 1;
+        if let Ok(mut v) = video.lock() {
+            v.frames.insert(LOCAL_SHARE, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq: n });
+        }
         let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (w, h)));
-        let ts = rtp_ts;
-        rtp_ts = rtp_ts.wrapping_add(90_000 / fps);
+        let ts = ts_base.wrapping_add((started.elapsed().as_secs_f64() * 90_000.0) as u32);
         match enc.encode(&yuv) {
             Ok(bs) => {
                 let data = bs.to_vec();
-                n += 1;
                 if n % 30 == 1 {
                     log::info!("screen share: frame {n}, {} B", data.len());
                 }
@@ -1797,6 +1815,9 @@ fn screen_encode_loop(
             }
             Err(e) => log::debug!("screen h264 encode: {e}"),
         }
+    }
+    if let Ok(mut v) = video.lock() {
+        v.frames.remove(&LOCAL_SHARE);
     }
     Ok(())
 }

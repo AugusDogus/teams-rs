@@ -26,7 +26,7 @@ use crate::api::models::{
     CalendarEvent, Chat, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
 };
 use crate::api::TeamsClient;
-use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource, VideoFrame, LOCAL_PREVIEW, SHARE_SLOT};
+use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource, VideoFrame, LOCAL_PREVIEW, LOCAL_SHARE, SHARE_SLOT};
 use crate::call::{CallHandle, CallState, CallingSession};
 use crate::ui::icons::icon;
 use gpui::StyledImage as _;
@@ -3908,8 +3908,16 @@ impl AppRoot {
         people.sort_by_key(|p| p.id != me_id);
         let in_roster = people.iter().any(|p| p.id == me_id);
         let count = people.len() + usize::from(!in_roster);
-        // With a shared screen on stage the tiles become one small strip.
-        let has_stage = video.contains_key(&SHARE_SLOT);
+        // With a shared screen on stage (someone else's, or our own as sent)
+        // the tiles become one small strip.
+        let stage_slot = if video.contains_key(&SHARE_SLOT) {
+            Some(SHARE_SLOT)
+        } else if video.contains_key(&LOCAL_SHARE) {
+            Some(LOCAL_SHARE)
+        } else {
+            None
+        };
+        let has_stage = stage_slot.is_some();
         let cols = if has_stage {
             count.max(1)
         } else {
@@ -4095,14 +4103,18 @@ impl AppRoot {
                     .justify_center()
                     .gap(px(16.))
                     .p(px(24.))
-                    .when_some(video.get(&SHARE_SLOT).cloned(), |d, img| {
-                        // Whose screen this is: the participant with a share
-                        // source in the roster.
-                        let sharer = people
-                            .iter()
-                            .find(|p| p.id != me_id && p.share_source.is_some())
-                            .map(|p| format!("{} is sharing", p.name))
-                            .unwrap_or_else(|| "Shared screen".to_string());
+                    .when_some(stage_slot.and_then(|s| video.get(&s).cloned().map(|img| (s, img))), |d, (slot, img)| {
+                        // Whose screen this is: ours as sent, or the participant
+                        // with a share source in the roster.
+                        let sharer = if slot == LOCAL_SHARE {
+                            "You are sharing your screen".to_string()
+                        } else {
+                            people
+                                .iter()
+                                .find(|p| p.id != me_id && p.share_source.is_some())
+                                .map(|p| format!("{} is sharing", p.name))
+                                .unwrap_or_else(|| "Shared screen".to_string())
+                        };
                         // Explicit height: header 44 + bar 92 + padding 48 + gap 16
                         // + the tile strip; with an indefinite box the image
                         // scaled to width and got clipped instead of letterboxed.
@@ -4112,7 +4124,7 @@ impl AppRoot {
                         // Letterbox by hand (gpui's Contain scaled to width here).
                         let (fw, fh) = frames
                             .iter()
-                            .find(|(s, _)| *s == SHARE_SLOT)
+                            .find(|(s, _)| *s == slot)
                             .map(|(_, f)| (f.width.max(1) as f32, f.height.max(1) as f32))
                             .unwrap_or((16., 9.));
                         let scale = (f32::from(stage_w) / fw).min(f32::from(stage_h) / fh);
@@ -4144,8 +4156,8 @@ impl AppRoot {
                                 ),
                         )
                     })
-                    .when(self.call_sharing, |d| {
-                        d.child(div().text_size(px(12.)).text_color(t.text_secondary).child("You are sharing your screen"))
+                    .when(self.call_sharing && stage_slot.is_none(), |d| {
+                        d.child(div().text_size(px(12.)).text_color(t.text_secondary).child("Starting your screen share…"))
                     })
                     .child(grid),
             )

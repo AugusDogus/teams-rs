@@ -482,6 +482,10 @@ async fn run_call(
     let mut video_signal_pending = false;
     let mut state_seq = 1i64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    // Subscription watchdog: last seen frame seq per receive slot and when it
+    // last changed. A subscribed source that stays silent for a while gets
+    // re-requested (the SFU answers a fresh request with its cached keyframe).
+    let mut watch: std::collections::HashMap<usize, (Option<u64>, std::time::Instant)> = Default::default();
     loop {
         let mut roster_dirty = false;
         let answer = tokio::select! {
@@ -625,8 +629,16 @@ async fn run_call(
                         // does: declare our camera slot sendrecv and cap the
                         // send capabilities.
                         call.set_camera(device.is_some(), device.clone().unwrap_or(CameraSource::Device(0)));
-                        camera_on = device.is_some();
-                        if connected && media_links.is_some() {
+                        // TEAMS_DEBUG_SIGNAL_VIDEO_ONCE: after the first camera-on,
+                        // toggle the capture without telling Teams (mimics the web
+                        // client, whose stream stays sendrecv with the camera off).
+                        let silent = std::env::var("TEAMS_DEBUG_SIGNAL_VIDEO_ONCE").is_ok() && camera_on;
+                        if !silent {
+                            camera_on = device.is_some();
+                        }
+                        if silent {
+                            // no signaling
+                        } else if connected && media_links.is_some() {
                             md_request_id += 1;
                             signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
                         } else {
@@ -659,6 +671,30 @@ async fn run_call(
                     video_signal_pending = false;
                     md_request_id += 1;
                     signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
+                }
+                if connected && subs.mcp {
+                    let wanted: Vec<(usize, i64)> = subs
+                        .video
+                        .as_ref()
+                        .map(|(_, s)| (CAMERA_SLOT, *s))
+                        .into_iter()
+                        .chain(subs.share.map(|s| (SHARE_SLOT, s)))
+                        .collect();
+                    for (slot, source) in wanted {
+                        let seq = call.video_state().lock().ok().and_then(|v| v.frames.get(&slot).map(|f| f.seq));
+                        let entry = watch.entry(slot).or_insert((seq, std::time::Instant::now()));
+                        if entry.0 != seq {
+                            *entry = (seq, std::time::Instant::now());
+                        } else if entry.1.elapsed() >= Duration::from_secs(6) {
+                            entry.1 = std::time::Instant::now();
+                            let msid = if slot == SHARE_SLOT { subs.share_msid.clone() } else { subs.camera_msid.clone() };
+                            if let Some(msid) = msid {
+                                log::info!("no video on slot {slot} for 6s; re-requesting source {source}");
+                                subs.seq += 1;
+                                send_source_request(&call, slot, &msid, source, subs.seq);
+                            }
+                        }
+                    }
                 }
                 if share_signaled && !call.is_sharing() {
                     // Capture ended on its own (picker cancelled, source

@@ -193,6 +193,15 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   the playback callback taps what it's about to play as the render stream,
   the mic chain runs AEC before RNNoise so the VAD never sees our speaker.
 
+- [x] **Send timing / self view.** Camera and share RTP timestamps follow
+  the wall clock at capture (a per-frame counter stamped frames too close
+  together whenever capture or encode lagged the camera rate, and the far
+  end then played them fast-forward). The sharer sees their own share on
+  the stage (`LOCAL_SHARE`), the local camera preview is cleared by the
+  capture thread on stop, and a subscription watchdog re-requests a source
+  that stays silent for 6 s (the SFU answers with its cached keyframe).
+  Test hooks: `PROBE_CAMERA_TOGGLE=<s>`, `TEAMS_DEBUG_SIGNAL_VIDEO_ONCE`.
+
 Remaining:
 - [ ] Multiple remote cameras at once. The SFU answers port 0 for every
   `main-video` section after the first, whatever we tried: 4 sections with

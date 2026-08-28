@@ -82,6 +82,12 @@ async fn main() -> Result<()> {
     let mut state = call.state_watch();
     let mut roster = call.roster_watch();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(hold_secs);
+    // PROBE_CAMERA_TOGGLE=<secs>: after the camera is on, turn it off and on
+    // again every <secs> (exercises a viewer's re-subscription).
+    let toggle_secs: Option<u64> = std::env::var("PROBE_CAMERA_TOGGLE").ok().and_then(|v| v.parse().ok());
+    let mut toggle = tokio::time::interval(Duration::from_secs(toggle_secs.unwrap_or(3600)));
+    toggle.tick().await;
+    let mut camera_on = false;
     loop {
         tokio::select! {
             _ = state.changed() => {
@@ -95,6 +101,7 @@ async fn main() -> Result<()> {
                     }
                     if let (Some(src), false) = (camera.clone(), camera_started) {
                         camera_started = true;
+                        camera_on = true;
                         println!("turning camera on: {src:?}");
                         call.set_camera(Some(src));
                     }
@@ -111,6 +118,11 @@ async fn main() -> Result<()> {
                     .map(|p| p.name.clone())
                     .collect();
                 println!("[roster] in call: {}", names.join(", "));
+            }
+            _ = toggle.tick(), if toggle_secs.is_some() && camera_started => {
+                camera_on = !camera_on;
+                println!("camera toggle -> {}", if camera_on { "on" } else { "off" });
+                call.set_camera(camera_on.then(|| camera.clone().unwrap_or(teams_client::call::media::CameraSource::TestPattern)));
             }
             _ = tokio::time::sleep_until(deadline) => {
                 println!("hold elapsed — leaving");
