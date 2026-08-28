@@ -3963,6 +3963,13 @@ impl AppRoot {
                     .gap(px(16.))
                     .p(px(24.))
                     .when_some(video.get(&SHARE_SLOT).cloned(), |d, img| {
+                        // Whose screen this is: the participant with a share
+                        // source in the roster.
+                        let sharer = people
+                            .iter()
+                            .find(|p| p.id != me_id && p.share_source.is_some())
+                            .map(|p| format!("{} is sharing", p.name))
+                            .unwrap_or_else(|| "Shared screen".to_string());
                         d.child(
                             div()
                                 .flex_1()
@@ -3971,8 +3978,25 @@ impl AppRoot {
                                 .rounded(px(12.))
                                 .overflow_hidden()
                                 .bg(gpui::black())
-                                .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
+                                .relative()
+                                .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(10.))
+                                        .left(px(10.))
+                                        .px(px(8.))
+                                        .py(px(3.))
+                                        .rounded(px(6.))
+                                        .bg(t.overlay_strong)
+                                        .text_size(px(12.))
+                                        .text_color(t.text)
+                                        .child(sharer),
+                                ),
                         )
+                    })
+                    .when(self.call_sharing, |d| {
+                        d.child(div().text_size(px(12.)).text_color(t.text_secondary).child("You are sharing your screen"))
                     })
                     .child(grid),
             )
