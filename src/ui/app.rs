@@ -3248,6 +3248,9 @@ impl AppRoot {
                     )
                     .child(icon("chevron-down", 14., t.text_tertiary))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        // Don't let this click reach the card, whose handler
+                        // closes any open picker (that's for clicks elsewhere).
+                        cx.stop_propagation();
                         if let Some(p) = &mut this.prejoin {
                             p.picker = if p.picker == Some(which) { None } else { Some(which) };
                             cx.notify();
@@ -3297,6 +3300,7 @@ impl AppRoot {
                                     .child(name),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 if let Some(p) = &mut this.prejoin {
                                     match which {
                                         DevicePicker::Mic => {
