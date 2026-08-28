@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::api::TeamsClient;
 use crate::auth::TokenManager;
 use crate::call::gst::GstCall;
+use crate::call::media::{MicSource, RustMedia};
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
     ParticipantFrom,
@@ -97,6 +98,55 @@ impl Target {
         match self {
             Target::Thread(t) => Some(t.clone()),
             _ => None,
+        }
+    }
+}
+
+/// The media plane behind a call. The pure-Rust plane is the default;
+/// GStreamer remains selectable with `TEAMS_MEDIA=gst` until it's retired.
+enum Media {
+    Rust(RustMedia),
+    Gst(GstCall),
+}
+
+impl Media {
+    /// `mic` is the probe/UI mic hint: `None` = default device; a string
+    /// containing `silence` = send nothing; anything else = default device
+    /// (GStreamer additionally accepts a raw source description).
+    fn new(mic: Option<&str>) -> Result<Self> {
+        let use_gst = std::env::var("TEAMS_MEDIA").is_ok_and(|v| v == "gst");
+        if use_gst {
+            let desc = mic.unwrap_or("autoaudiosrc");
+            return Ok(Media::Gst(GstCall::new(Some(desc))?));
+        }
+        let src = match mic {
+            Some(m) if m.contains("silence") => MicSource::Silence,
+            _ => MicSource::Default,
+        };
+        Ok(Media::Rust(RustMedia::new(src)?))
+    }
+    fn create_offer(&self) -> Result<String> {
+        match self {
+            Media::Rust(m) => m.create_offer(),
+            Media::Gst(g) => g.create_offer(),
+        }
+    }
+    fn set_answer(&self, sdp: &str) -> Result<()> {
+        match self {
+            Media::Rust(m) => m.set_answer(sdp),
+            Media::Gst(g) => g.set_answer(sdp),
+        }
+    }
+    fn is_connected(&self) -> bool {
+        match self {
+            Media::Rust(m) => m.is_connected(),
+            Media::Gst(g) => g.is_connected(),
+        }
+    }
+    fn set_muted(&self, muted: bool) {
+        match self {
+            Media::Rust(m) => m.set_muted(muted),
+            Media::Gst(g) => g.set_muted(muted),
         }
     }
 }
@@ -219,9 +269,8 @@ async fn run_call(
     // Build the media offer in parallel with all the signaling setup below — it
     // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
     // overlap the auth/trouter/register/epconv round-trips rather than follow them.
-    let mic = mic.unwrap_or_else(|| "autoaudiosrc".to_string());
     let offer_task = tokio::task::spawn_blocking(move || {
-        let call = GstCall::new(Some(&mic))?;
+        let call = Media::new(mic.as_deref())?;
         let offer = call.create_offer()?;
         anyhow::Ok((call, offer))
     });
@@ -270,8 +319,10 @@ async fn run_call(
 
     // 6. Collect the media offer built in parallel above, shaped for Teams.
     log::debug!("signaling ready in {:.1}s", started.elapsed().as_secs_f32());
-    let (call, raw_offer) = offer_task.await.context("gst offer task")??;
+    let (call, raw_offer) = offer_task.await.context("media offer task")??;
     let shaped = sdp::to_teams_offer(&raw_offer);
+    log::debug!("raw offer:\n{raw_offer}");
+    log::debug!("shaped offer:\n{shaped}");
     log::debug!("offer ready in {:.1}s", started.elapsed().as_secs_f32());
 
     let group_chat = target
@@ -411,6 +462,8 @@ async fn run_call(
 
         if let (false, Some(answer)) = (answered, answer) {
             let webrtc_answer = sdp::from_teams_answer(&raw_offer, &answer);
+            log::debug!("teams answer:\n{answer}");
+            log::debug!("templated answer:\n{webrtc_answer}");
             match call.set_answer(&webrtc_answer) {
                 Ok(()) => answered = true,
                 Err(e) => log::warn!("set_answer failed: {e:#}"),

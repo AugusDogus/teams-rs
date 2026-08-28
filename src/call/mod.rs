@@ -7,6 +7,7 @@
 
 pub mod gst;
 pub mod join;
+pub mod media;
 pub mod sdp;
 pub mod session;
 pub mod webrtc;
