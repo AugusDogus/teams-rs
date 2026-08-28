@@ -60,35 +60,25 @@ impl GstCall {
             // per-packet mic levels — without that extension Teams can't tell
             // silence from speech and shows constant speaking activity.
             // `webrtcdsp` is the WebRTC audio front-end real clients use: noise
-            // suppression + a voice-activity detector so a quiet room doesn't
-            // register as constant speaking, plus a high-pass filter and AGC.
-            // Echo cancellation is off (it needs a `webrtcechoprobe` on the
-            // playback side, which we don't wire yet). The VAD result rides out
-            // in the ssrc-audio-level extension so Teams shows real activity.
+            // suppression, high-pass, AGC, and a voice-activity detector. Echo
+            // cancellation is off (it needs a `webrtcechoprobe` on the playback
+            // side, which we don't wire yet). `opusenc dtx=true` is the key to
+            // the activity indicator: with discontinuous transmission the encoder
+            // stops emitting frames during silence, so Teams' mixer sees no
+            // energy and shows no speaking activity — no self-reported audio
+            // level needed. `volume` gives us a real, immediate mute.
             let desc = format!(
                 "{mic} ! audioconvert ! audioresample ! \
                  webrtcdsp echo-cancel=false noise-suppression=true \
                  noise-suppression-level=high voice-detection=true \
-                 high-pass-filter=true gain-control=true ! \
-                 volume name=micvol ! level audio-level-meta=true ! queue ! \
-                 opusenc ! rtpopuspay name=pay pt=111 ssrc=1122334455"
+                 high-pass-filter=true gain-control=false ! \
+                 volume name=micvol ! queue ! \
+                 opusenc dtx=true bitrate-type=vbr ! \
+                 rtpopuspay pt=111 ssrc=1122334455"
             );
             let src = gst::parse::bin_from_description(&desc, true)
                 .context("building mic capture branch")?;
             mic_volume = src.by_name("micvol");
-            if let Some(pay) = src.by_name("pay") {
-                match gst::ElementFactory::make("rtphdrextclientaudiolevel").build() {
-                    Ok(ext) => match ext.dynamic_cast::<gstreamer_rtp::RTPHeaderExtension>() {
-                        Ok(ext) => {
-                            use gstreamer_rtp::prelude::RTPHeaderExtensionExt as _;
-                            ext.set_id(1);
-                            pay.emit_by_name::<()>("add-extension", &[&ext]);
-                        }
-                        Err(_) => log::warn!("audio-level ext is not an RTPHeaderExtension"),
-                    },
-                    Err(e) => log::warn!("no ssrc-audio-level extension available: {e}"),
-                }
-            }
             pipeline.add(&src).context("adding mic branch")?;
             let caps = gst::Caps::from_str(
                 "application/x-rtp,media=audio,encoding-name=OPUS,payload=111,clock-rate=48000,encoding-params=(string)2",

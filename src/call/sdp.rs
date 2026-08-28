@@ -166,7 +166,7 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         }
         // Teams' Opus fmtp.
         if line.starts_with("a=fmtp:111") {
-            out.push("a=fmtp:111 minptime=10;useinbandfec=1".to_string());
+            out.push("a=fmtp:111 minptime=10;useinbandfec=1;usedtx=1".to_string());
             fmtp_added = true;
             continue;
         }
@@ -195,7 +195,7 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         if in_audio && line.starts_with("a=rtpmap:111 opus") {
             out.push("a=rtcp-fb:111 rrtr".to_string());
             if !fmtp_added {
-                out.push("a=fmtp:111 minptime=10;useinbandfec=1".to_string());
+                out.push("a=fmtp:111 minptime=10;useinbandfec=1;usedtx=1".to_string());
                 fmtp_added = true;
             }
             out.push("a=rtpmap:13 CN/8000".to_string());
