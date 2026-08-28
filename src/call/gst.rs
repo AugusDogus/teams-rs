@@ -64,15 +64,23 @@ impl GstCall {
             // needs a `webrtcechoprobe` on the playback side. `volume` is a real,
             // immediate mute.
             //
-            // Real DTX on the wire is what drives Teams' speaking indicator: the
-            // SFU treats audio packets arriving at voice rate as "talking"
-            // (the WebRTC DTX contract), regardless of content. A packet capture
-            // showed the Electron client drops to ~5 pkt/s in silence while we
-            // sent a continuous 50 pkt/s — `opusenc dtx=true` alone still emits
-            // a 1-byte DTX frame every 20ms and the payloader sends each one, so
-            // `rtpopuspay dtx=true` is required to actually stop transmitting.
+            // Teams' speaking indicator is driven by what the SFU forwards: it
+            // decodes each participant's Opus and, if it hears audio, mixes it
+            // out to everyone attributed to that participant's CSRC — and the
+            // receiving client shows activity for any CSRC it gets audio for.
+            // Two things had to match the Electron client for silence to read
+            // as silence (each verified by packet capture, counting SFU→peer
+            // audio packets: 271 for us vs 0 for Electron, now 0 for us too):
+            //  - Real DTX on the wire: `opusenc dtx=true` alone still emits a
+            //    1-byte DTX frame every 20ms and the payloader sends each one,
+            //    so `rtpopuspay dtx=true` is required to stop transmitting.
+            //  - Opus mode (below): in the default generic/CELT mode the
+            //    periodic DTX refresh frames are real audio frames the SFU
+            //    decodes and forwards; mono VoIP-mode SILK frames with inband
+            //    FEC are recognized as comfort noise and dropped.
             // The leaky queue drops audio that piles up before ICE connects,
             // which otherwise flushes as a ~4s burst at connect.
+            //
             let desc = format!(
                 "{mic} ! audioconvert ! audioresample ! \
                  webrtcdsp echo-cancel=false noise-suppression=true \
@@ -83,7 +91,9 @@ impl GstCall {
                  volume name=micvol ! \
                  queue leaky=downstream max-size-time=200000000 \
                  max-size-buffers=0 max-size-bytes=0 ! \
-                 opusenc bitrate-type=vbr dtx=true ! \
+                 audioconvert ! audio/x-raw,channels=1,rate=48000 ! \
+                 opusenc audio-type=voice bitrate=32000 bitrate-type=vbr \
+                 inband-fec=true dtx=true frame-size=20 bandwidth=wideband ! \
                  rtpopuspay dtx=true pt=111 ssrc=1122334455"
             );
             let src = gst::parse::bin_from_description(&desc, true)
