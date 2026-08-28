@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use gpui::{px, size, AppContext as _, WindowBounds, WindowOptions};
+use gpui::{
+    px, size, AppContext as _, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+};
 use gpui_component::Root;
 use gpui_component_assets::Assets;
 
@@ -79,6 +81,10 @@ fn main() -> Result<()> {
             // frame (via gpui-component Root) and our own window controls.
             titlebar: None,
             window_decorations: Some(gpui::WindowDecorations::Client),
+            // The client frame insets 10px for its shadow and rounds the corners;
+            // the window background must be transparent or that inset (and the
+            // area outside the rounded corners) renders as an opaque black border.
+            window_background: WindowBackgroundAppearance::Transparent,
             window_min_size: Some(size(px(720.), px(480.))),
             app_id: Some("teams-client".into()),
             ..Default::default()
