@@ -3257,11 +3257,18 @@ impl AppRoot {
             if open {
                 let mut options = v_flex()
                     .id(SharedString::from(format!("prejoin-list-{label}")))
+                    .w(px(480.))
+                    .max_h(px(240.))
+                    .p(px(6.))
                     .gap(px(1.))
-                    .pl(px(34.))
-                    .pb(px(6.))
-                    .max_h(px(220.))
-                    .overflow_y_scroll();
+                    .rounded(px(10.))
+                    .bg(t.raised)
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .shadow_lg()
+                    .overflow_y_scroll()
+                    .occlude()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
                 let mut entries: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
                 entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
                 for (id, name) in entries {
@@ -3270,7 +3277,7 @@ impl AppRoot {
                     options = options.child(
                         h_flex()
                             .id(SharedString::from(format!("prejoin-opt-{label}-{}", id.clone().unwrap_or_default())))
-                            .h(px(30.))
+                            .h(px(32.))
                             .px(px(10.))
                             .gap(px(8.))
                             .items_center()
@@ -3304,7 +3311,18 @@ impl AppRoot {
                             })),
                     );
                 }
-                col = col.child(options);
+                // Float the list just below the row, above everything else, and
+                // keep it inside the window.
+                col = col.child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .anchor(gpui::Anchor::TopLeft)
+                            .offset(gpui::point(px(0.), px(40.)))
+                            .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                            .child(options),
+                    )
+                    .with_priority(10),
+                );
             }
             col
         };
@@ -3355,7 +3373,15 @@ impl AppRoot {
             .flex()
             .items_center()
             .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| this.cancel_prejoin(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                match &mut this.prejoin {
+                    Some(p) if p.picker.is_some() => {
+                        p.picker = None;
+                        cx.notify();
+                    }
+                    _ => this.cancel_prejoin(cx),
+                }
+            }))
             .child(
                 v_flex()
                     .id("prejoin-card")
@@ -3366,7 +3392,15 @@ impl AppRoot {
                     .border_color(t.border_strong)
                     .overflow_hidden()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(p) = &mut this.prejoin {
+                            if p.picker.is_some() {
+                                p.picker = None;
+                                cx.notify();
+                            }
+                        }
+                    }))
                     // Header
                     .child(
                         v_flex()
