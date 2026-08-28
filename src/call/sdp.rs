@@ -89,6 +89,32 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         .map(|(i, m)| (m.trim().to_string(), i.to_string()))
         .collect();
 
+    // Per video section: the ssrcs it declares (first is the primary; the
+    // second, if any, is RTX). Video sections are those after the audio one.
+    let section_ssrcs: Vec<Vec<String>> = {
+        let mut v: Vec<Vec<String>> = Vec::new();
+        let mut in_video = false;
+        for l in &lines {
+            if let Some(rest) = l.strip_prefix("m=") {
+                in_video = rest.starts_with("video");
+                if in_video {
+                    v.push(Vec::new());
+                }
+            } else if in_video {
+                if let Some(ssrc) = l.strip_prefix("a=ssrc:").and_then(|x| x.split_whitespace().next()) {
+                    if let Some(cur) = v.last_mut() {
+                        if !cur.iter().any(|x| x == ssrc) {
+                            cur.push(ssrc.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        v
+    };
+    let video_sections = section_ssrcs.len();
+    let mut video_index = 0usize;
+
     let mut out: Vec<String> = Vec::new();
     let mut in_audio = false;
     let mut fmtp_added = has_opus_fmtp;
@@ -142,12 +168,26 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
             continue;
         }
         // Every m-line's connection line carries the real host IP (Teams rejects
-        // `0.0.0.0`, and bundled video m-lines otherwise keep it).
+        // `0.0.0.0`, and bundled video m-lines otherwise keep it). Video sections
+        // also get Teams' NGC video attributes right after it: the video
+        // signaling-feedback channel, the section's ssrc range, and the label
+        // that tells the media controller what the channel is for (the last
+        // video section is the screen-share channel).
         if line.starts_with("c=") && !in_audio {
             match (line.contains("0.0.0.0"), &host_ip) {
                 (true, Some(ip)) => out.push(format!("c=IN IP4 {ip}")),
                 _ => out.push(line.to_string()),
             }
+            out.push("a=x-signaling-fb:* x-message app send:src recv:src,vc".to_string());
+            if let Some(s) = section_ssrcs.get(video_index).and_then(|s| s.first()) {
+                out.push(format!("a=x-ssrc-range:{s}-{s}"));
+            }
+            video_index += 1;
+            out.push(if video_index == video_sections {
+                "a=label:applicationsharing-video".to_string()
+            } else {
+                "a=label:main-video".to_string()
+            });
             continue;
         }
         // Keep only usable UDP candidates (IPv4/global-IPv6, not TCP, link-local,
@@ -209,24 +249,27 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
     out.join(sep)
 }
 
-/// Build the SDP answer `webrtcbin` will accept for `set-remote-description`.
+/// Build the SDP answer our WebRTC stack will accept for `set-remote-description`.
 ///
-/// `webrtcbin` validates the answer strictly against *its own* offer (matching
-/// DTLS `setup`, media direction, mids, codecs). Teams' answer follows its NGC
-/// dialect and does not line up attribute-for-attribute, so feeding it directly
-/// fails with "Cannot intersect dtls setup/direction attributes". Instead we use
-/// `webrtcbin`'s offer as the template and graft in only the negotiated transport
-/// from Teams' answer: remote ICE credentials, DTLS fingerprint, the relay
-/// connection address/port, and the (sanitized) relay ICE candidates. Everything
-/// else (setup, direction, mid, codecs, BUNDLE) is kept from the offer so the
-/// intersection is trivial.
-///
-/// Teams' UDP relay candidates carry a trailing non-standard `MTURNID <n>` token
-/// and it also offers `tcp-pass` (TURN-TCP) candidates — both of which
-/// strict candidate parsers reject — so drop the TCP ones and strip the
-/// `MTURNID` suffix.
+/// A strict stack validates the answer against *its own* offer (DTLS `setup`,
+/// media direction, mids, codecs), and Teams' NGC answer does not line up
+/// attribute-for-attribute. So we use our offer as the template and graft in
+/// only what Teams negotiated, section by section (the audio m-line first,
+/// then each video m-line in order):
+/// - remote ICE credentials, DTLS fingerprint and `setup` (Teams is `passive`;
+///   our offer is `actpass`, and `actpass`+`actpass` is rejected as illegal);
+/// - the relay address/port on every m-line and c-line (a section Teams
+///   rejected keeps port 0);
+/// - Teams' relay ICE candidates, sanitized (its UDP relays carry a trailing
+///   non-standard `MTURNID <n>` token and it offers `tcp-pass` relays, both of
+///   which standard parsers reject), placed in the first section;
+/// - the SSRCs Teams will send per section, declared as `a=ssrc` lines. Teams
+///   only gives `a=x-ssrc-range:lo-hi` and its SFU never sets the `mid` RTP
+///   extension, so without explicit declarations every packet is dropped.
 pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
     let sep = line_sep(local_offer);
+
+    // ---- What Teams negotiated ----
     let field = |key: &str| {
         teams_sdp
             .lines()
@@ -236,36 +279,28 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
     let r_ufrag = field("a=ice-ufrag:").unwrap_or_default();
     let r_pwd = field("a=ice-pwd:").unwrap_or_default();
     let r_fingerprint = field("a=fingerprint:").unwrap_or_default();
-    // Teams' DTLS role (`passive` = it's the server, so we're the client). Our
-    // offer is `actpass`; webrtcbin needs the answer to pin one side, and
-    // `actpass` + `actpass` is rejected as illegal.
     let r_setup = field("a=setup:").unwrap_or_else(|| "passive".into());
     let relay_ip = teams_sdp
         .lines()
         .find_map(|l| l.strip_prefix("c=IN IP4 ").map(|s| s.trim().to_string()));
-    let relay_port = teams_sdp.lines().find_map(|l| {
-        l.strip_prefix("m=audio ")
-            .and_then(|m| m.split_whitespace().next())
-            .map(String::from)
-    });
-    // Teams declares the SSRCs it will send with `a=x-ssrc-range:lo-hi` (for
-    // audio a single value, e.g. `1000-1000`) instead of `a=ssrc` lines, and
-    // its SFU doesn't put the `mid` header extension on RTP. A standards-based
-    // stack (str0m) can only map an undeclared SSRC via that extension, so
-    // without this it silently drops every incoming packet: no remote audio.
-    // Translate the range into explicit `a=ssrc` declarations.
-    let remote_ssrcs: Vec<u32> = teams_sdp
-        .lines()
-        .filter_map(|l| l.strip_prefix("a=x-ssrc-range:"))
-        .filter_map(|r| {
-            let (lo, hi) = r.trim().split_once('-')?;
-            let (lo, hi): (u32, u32) = (lo.parse().ok()?, hi.parse().ok()?);
-            Some((lo..=hi.min(lo + 15)).collect::<Vec<u32>>())
-        })
-        .flatten()
-        .collect();
-
-    // Teams' ICE candidates, sanitized: UDP only, `MTURNID` stripped.
+    // Per Teams m-section: (port, ssrcs from x-ssrc-range).
+    struct RemoteSection {
+        port: String,
+        ssrcs: Vec<u32>,
+    }
+    let mut remote: Vec<RemoteSection> = Vec::new();
+    for l in teams_sdp.lines() {
+        if let Some(rest) = l.strip_prefix("m=") {
+            let port = rest.split_whitespace().nth(1).unwrap_or("0").to_string();
+            remote.push(RemoteSection { port, ssrcs: Vec::new() });
+        } else if let Some(r) = l.strip_prefix("a=x-ssrc-range:") {
+            if let (Some(cur), Some((lo, hi))) = (remote.last_mut(), r.trim().split_once('-')) {
+                if let (Ok(lo), Ok(hi)) = (lo.parse::<u32>(), hi.parse::<u32>()) {
+                    cur.ssrcs.extend(lo..=hi.min(lo + 127));
+                }
+            }
+        }
+    }
     let candidates: Vec<String> = teams_sdp
         .lines()
         .filter_map(|l| {
@@ -281,20 +316,35 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
         })
         .collect();
 
+    // ---- Walk our offer, section by section ----
     let mut out: Vec<String> = Vec::new();
+    let mut section: Option<usize> = None; // index into `remote` for the current m-section
+    let flush_transport = |out: &mut Vec<String>, idx: usize| {
+        if idx == 0 {
+            out.extend(candidates.iter().cloned());
+            out.push("a=end-of-candidates".to_string());
+        }
+        if let Some(r) = remote.get(idx) {
+            for ssrc in &r.ssrcs {
+                out.push(format!("a=ssrc:{ssrc} cname:teams-sfu"));
+            }
+        }
+    };
     for line in local_offer.split(sep) {
         if let Some(rest) = line.strip_prefix("m=") {
-            // Keep the offer's m-line (codecs/profile) but point it at the relay port.
-            match &relay_port {
-                Some(port) => {
-                    let mut parts: Vec<&str> = rest.split_whitespace().collect();
-                    if parts.len() >= 2 {
-                        parts[1] = port;
-                    }
-                    out.push(format!("m={}", parts.join(" ")));
-                }
-                None => out.push(line.to_string()),
+            if let Some(prev) = section {
+                flush_transport(&mut out, prev);
             }
+            let idx = section.map(|i| i + 1).unwrap_or(0);
+            section = Some(idx);
+            let port = remote.get(idx).map(|r| r.port.as_str()).unwrap_or("0");
+            let mut parts: Vec<&str> = rest.split_whitespace().collect();
+            if parts.len() >= 2 {
+                parts[1] = port;
+            }
+            // The template is our own offer, so the profile token is already the
+            // standard one; only the port changes.
+            out.push(format!("m={}", parts.join(" ")));
             continue;
         }
         if line.starts_with("c=") {
@@ -320,21 +370,23 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
             out.push(format!("a=setup:{r_setup}"));
             continue;
         }
-        // Drop our local transport-specific lines; Teams' replace them below.
+        // Our local transport/stream lines are replaced by Teams' (flushed at
+        // the end of each section).
         if line.starts_with("a=candidate:")
             || line == "a=end-of-candidates"
             || line.starts_with("a=ssrc")
         {
             continue;
         }
+        if line.is_empty() {
+            continue;
+        }
         out.push(line.to_string());
     }
-    // Append Teams' relay candidates, then mark the set complete.
-    out.extend(candidates);
-    out.push("a=end-of-candidates".to_string());
-    for ssrc in remote_ssrcs {
-        out.push(format!("a=ssrc:{ssrc} cname:teams-sfu"));
+    if let Some(prev) = section {
+        flush_transport(&mut out, prev);
     }
+    out.push(String::new());
     out.join(sep)
 }
 
@@ -386,6 +438,7 @@ mod tests {
         // DTLS role grafted from Teams (passive = Teams is server, we're client);
         // media direction kept from the offer so it intersects.
         assert!(out.contains("a=setup:passive"));
+        assert!(out.contains("a=candidate:1 1 UDP 54001663 52.115.206.68 3480 typ relay raddr 10.0.0.1 rport 3480"));
         assert!(out.contains("a=sendrecv"));
         assert!(out.contains("a=mid:0"));
         // Transport grafted from Teams' answer.
@@ -413,6 +466,46 @@ mod tests {
              a=setup:passive\r\na=ice-ufrag:R\r\na=ice-pwd:RP\r\na=x-ssrc-range:1000-1000\r\n";
         let out = from_teams_answer(offer, teams);
         assert!(out.contains("a=ssrc:1000 cname:teams-sfu"), "{out}");
+    }
+
+    #[test]
+    fn answer_maps_video_sections_by_order() {
+        // Audio + one video section; Teams accepts the video (real port) and
+        // declares its ssrc range. The video ssrcs must land in the video section.
+        let offer = "v=0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n\
+             m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=setup:actpass\r\n\
+             a=ice-ufrag:L\r\na=ice-pwd:P\r\na=mid:0\r\na=sendrecv\r\na=ssrc:1 cname:x\r\n\
+             m=video 9 UDP/TLS/RTP/SAVPF 108\r\nc=IN IP4 0.0.0.0\r\na=setup:actpass\r\n\
+             a=ice-ufrag:L\r\na=ice-pwd:P\r\na=mid:1\r\na=sendrecv\r\na=ssrc:2 cname:x\r\n";
+        let teams = "m=audio 3480 RTP/SAVP 111\r\nc=IN IP4 52.1.1.1\r\na=setup:passive\r\n\
+             a=ice-ufrag:R\r\na=ice-pwd:RP\r\na=x-ssrc-range:1000-1000\r\n\
+             a=candidate:1 1 UDP 1 52.1.1.1 3480 typ relay raddr 10.0.0.1 rport 3480\r\n\
+             m=video 3480 RTP/SAVP 108\r\nc=IN IP4 52.1.1.1\r\na=x-ssrc-range:2000-2001\r\n";
+        let out = from_teams_answer(offer, teams);
+        let video_start = out.find("m=video").unwrap();
+        let (audio_part, video_part) = out.split_at(video_start);
+        assert!(audio_part.contains("a=ssrc:1000 cname:teams-sfu"));
+        assert!(audio_part.contains("a=candidate:1 1 UDP 1 52.1.1.1 3480"));
+        assert!(video_part.contains("m=video 3480 UDP/TLS/RTP/SAVPF 108"));
+        assert!(video_part.contains("a=ssrc:2000 cname:teams-sfu"));
+        assert!(video_part.contains("a=ssrc:2001 cname:teams-sfu"));
+        assert!(!video_part.contains("a=candidate"));
+        assert!(!video_part.contains("a=ssrc:2 cname:x"));
+    }
+
+    #[test]
+    fn offer_labels_video_sections_for_teams() {
+        let webrtc = "v=0\r\ns=-\r\nt=0 0\r\n\
+             m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\n\
+             a=candidate:1 1 UDP 1 192.168.1.5 40000 typ host\r\n\
+             m=video 9 UDP/TLS/RTP/SAVPF 108\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=ssrc:77 cname:x\r\n\
+             m=video 9 UDP/TLS/RTP/SAVPF 108\r\nc=IN IP4 0.0.0.0\r\na=mid:2\r\na=ssrc:88 cname:x\r\n";
+        let teams = to_teams_offer(webrtc);
+        assert!(teams.contains("a=x-ssrc-range:77-77"));
+        assert!(teams.contains("a=x-ssrc-range:88-88"));
+        assert_eq!(teams.matches("a=label:main-video").count(), 1);
+        assert_eq!(teams.matches("a=label:applicationsharing-video").count(), 1);
+        assert!(teams.contains("a=x-signaling-fb:* x-message app send:src recv:src,vc"));
     }
 
     #[test]

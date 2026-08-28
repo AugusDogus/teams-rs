@@ -30,7 +30,7 @@ use anyhow::{bail, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use str0m::change::SdpAnswer;
 use str0m::format::Codec;
-use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid, Pt};
+use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::Receive;
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
@@ -46,6 +46,16 @@ const OPUS_PT: u8 = 111;
 const VAD_THRESHOLD: f32 = 0.5;
 /// Frames (10 ms each) to keep transmitting after speech stops.
 const VAD_HANGOVER_FRAMES: u32 = 30;
+/// Video channels we negotiate: Teams mid 1 is the `main-video` channel (our
+/// camera out, a remote camera in), mid 2 is `applicationsharing-video`
+/// (screen share). Teams accepted only the first main-video channel and the
+/// share channel when more were offered; multi-party video needs the extra
+/// channels unlocked (TODO: learn what the web client does to get 6).
+pub const VIDEO_SLOTS: usize = 2;
+pub const CAMERA_SLOT: usize = 1;
+pub const SHARE_SLOT: usize = 2;
+/// Local camera preview is published under this key in [`VideoState`].
+pub const LOCAL_PREVIEW: usize = 0;
 
 /// How to feed the send side.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -64,6 +74,30 @@ enum Cmd {
 
 /// An encoded Opus frame with its RTP timestamp (48 kHz units).
 struct Frame {
+    rtp_ts: u32,
+    data: Vec<u8>,
+}
+
+/// A decoded (or captured) video frame, BGRA (GPUI's native image layout).
+#[derive(Clone)]
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Arc<Vec<u8>>,
+    /// Monotonic per-slot counter so a UI can tell a new frame from a repaint.
+    pub seq: u64,
+}
+
+/// Latest frame per slot: Teams video mid (1..=5) for remote streams, and
+/// [`LOCAL_PREVIEW`] for our own camera.
+#[derive(Default)]
+pub struct VideoState {
+    pub frames: std::collections::HashMap<usize, VideoFrame>,
+}
+
+/// An encoded H.264 access unit (Annex B) to send on a video slot.
+struct VideoOut {
+    slot: usize,
     rtp_ts: u32,
     data: Vec<u8>,
 }
@@ -130,6 +164,12 @@ pub struct RustMedia {
     speaking: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
     remote_speaking: Arc<AtomicBool>,
+    video: Arc<Mutex<VideoState>>,
+    video_tx: mpsc::Sender<VideoOut>,
+    /// Set to true to stop the running camera thread.
+    camera_stop: Arc<AtomicBool>,
+    /// Keyframe requests from the SFU, consumed by the camera encoder.
+    keyframe_wanted: Arc<AtomicBool>,
 }
 
 impl RustMedia {
@@ -143,18 +183,29 @@ impl RustMedia {
             .context("socket read timeout")?;
         let local_addr = socket.local_addr().context("socket local addr")?;
 
-        let mut rtc = Rtc::builder()
+        // Codecs: Opus, plus a single H.264 entry on the payload types Teams'
+        // SFU actually uses (it answers with PT 107 = H264 constrained baseline,
+        // packetization-mode 1, and PT 99 = its RTX) rather than echoing ours.
+        // Offering exactly that pair means the answer maps 1:1 onto our config.
+        let mut cfg = Rtc::builder()
             .clear_codecs()
             .enable_opus(true)
-            .set_ice_lite(false)
-            .build(Instant::now());
+            .set_ice_lite(false);
+        cfg.codec_config().add_h264(Pt::from(107u8), Some(Pt::from(99u8)), true, 0x42e01f);
+        let mut rtc = cfg.build(Instant::now());
         let cand = Candidate::host(local_addr, "udp").context("host candidate")?;
         rtc.add_local_candidate(cand);
         let mut change = rtc.sdp_api();
         let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+        // Video channels are offered sendrecv like the real client (its join
+        // still declares them recvonly in `mediaDescriptions`); that also gives
+        // each one an ssrc for the `x-ssrc-range` Teams wants.
+        let video_mids: Vec<Mid> = (0..VIDEO_SLOTS)
+            .map(|_| change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None))
+            .collect();
         let (offer, pending) = change.apply().context("no SDP changes to offer")?;
         let offer_text = offer.to_sdp_string();
-        log::info!("str0m offer: {} bytes, mid={mid}", offer_text.len());
+        log::info!("str0m offer: {} bytes, audio mid={mid}, {} video mids", offer_text.len(), video_mids.len());
 
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
         let (frame_tx, frame_rx) = mpsc::channel::<Frame>();
@@ -165,6 +216,10 @@ impl RustMedia {
         let level = Arc::new(AtomicU32::new(0));
         let remote_speaking = Arc::new(AtomicBool::new(false));
         let playback: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let video: Arc<Mutex<VideoState>> = Arc::new(Mutex::new(VideoState::default()));
+        let (video_tx, video_rx) = mpsc::channel::<VideoOut>();
+        let camera_stop = Arc::new(AtomicBool::new(false));
+        let keyframe_wanted = Arc::new(AtomicBool::new(false));
 
         // Network engine thread.
         {
@@ -172,10 +227,27 @@ impl RustMedia {
             let stop = stop.clone();
             let playback = playback.clone();
             let remote_speaking = remote_speaking.clone();
+            let video = video.clone();
+            let keyframe_wanted = keyframe_wanted.clone();
             std::thread::Builder::new()
                 .name("teams-media-net".into())
                 .spawn(move || {
-                    net_loop(rtc, socket, mid, Some(pending), cmd_rx, frame_rx, playback, connected, remote_speaking, stop)
+                    net_loop(NetLoop {
+                        rtc,
+                        socket,
+                        audio_mid: mid,
+                        video_mids,
+                        pending: Some(pending),
+                        cmd_rx,
+                        frame_rx,
+                        video_rx,
+                        playback,
+                        connected,
+                        remote_speaking,
+                        video,
+                        keyframe_wanted,
+                        stop,
+                    })
                 })
                 .context("spawning net thread")?;
         }
@@ -205,7 +277,50 @@ impl RustMedia {
             speaking,
             level,
             remote_speaking,
+            video,
+            video_tx,
+            camera_stop,
+            keyframe_wanted,
         })
+    }
+
+    /// Shared video frames (remote slots + local preview).
+    pub fn video_state(&self) -> Arc<Mutex<VideoState>> {
+        self.video.clone()
+    }
+
+    /// Start (or stop) sending the camera on [`CAMERA_SLOT`]. `device` is the
+    /// camera index from [`list_cameras`].
+    pub fn set_camera(&self, on: bool, device: u32) {
+        // Stop any running capture first.
+        self.camera_stop.store(true, Ordering::Relaxed);
+        if !on {
+            if let Ok(mut v) = self.video.lock() {
+                v.frames.remove(&LOCAL_PREVIEW);
+            }
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        // Replace the stop flag so this capture has its own.
+        // (The old thread saw `true` above and exits on its next frame.)
+        let self_stop: &Arc<AtomicBool> = &self.camera_stop;
+        // Safety of replacement: we only ever swap the *contents* via a new Arc
+        // in the struct below; RustMedia is behind &self, so store into the
+        // existing Arc is not possible. Instead keep one flag and reset it.
+        std::thread::sleep(Duration::from_millis(50));
+        self_stop.store(false, Ordering::Relaxed);
+        let _ = stop;
+        let video_tx = self.video_tx.clone();
+        let video = self.video.clone();
+        let stop = self.camera_stop.clone();
+        let keyframe_wanted = self.keyframe_wanted.clone();
+        let _ = std::thread::Builder::new()
+            .name("teams-camera".into())
+            .spawn(move || {
+                if let Err(e) = camera_loop(device, video_tx, video, keyframe_wanted, stop) {
+                    log::warn!("camera loop ended: {e:#}");
+                }
+            });
     }
 
     /// Shared "remote audio arriving" flag (for a UI handle).
@@ -270,19 +385,46 @@ fn local_ip() -> Result<IpAddr> {
     Ok(probe.local_addr().context("probe local addr")?.ip())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn net_loop(
-    mut rtc: Rtc,
+/// Everything the network thread owns.
+struct NetLoop {
+    rtc: Rtc,
     socket: UdpSocket,
-    mid: Mid,
-    mut pending: Option<str0m::change::SdpPendingOffer>,
+    audio_mid: Mid,
+    video_mids: Vec<Mid>,
+    pending: Option<str0m::change::SdpPendingOffer>,
     cmd_rx: mpsc::Receiver<Cmd>,
     frame_rx: mpsc::Receiver<Frame>,
+    video_rx: mpsc::Receiver<VideoOut>,
     playback: Arc<Mutex<VecDeque<f32>>>,
     connected: Arc<AtomicBool>,
     remote_speaking: Arc<AtomicBool>,
+    video: Arc<Mutex<VideoState>>,
+    keyframe_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
-) {
+}
+
+fn net_loop(n: NetLoop) {
+    let NetLoop {
+        mut rtc,
+        socket,
+        audio_mid: mid,
+        video_mids,
+        mut pending,
+        cmd_rx,
+        frame_rx,
+        video_rx,
+        playback,
+        connected,
+        remote_speaking,
+        video,
+        keyframe_wanted,
+        stop,
+    } = n;
+    // Teams slot (1-based) for a video mid.
+    let slot_of = |m: Mid| video_mids.iter().position(|x| *x == m).map(|i| i + 1);
+    let mut decoders: std::collections::HashMap<Mid, openh264::decoder::Decoder> = Default::default();
+    let mut video_seq: u64 = 0;
+    let mut rgba_buf: Vec<u8> = Vec::new();
     let local_addr = match socket.local_addr() {
         Ok(a) => a,
         Err(e) => {
@@ -331,6 +473,48 @@ fn net_loop(
                     Event::Connected => {
                         log::info!("dtls-srtp connected");
                         connected.store(true, Ordering::Relaxed);
+                    }
+                    Event::KeyframeRequest(_) => {
+                        keyframe_wanted.store(true, Ordering::Relaxed);
+                    }
+                    Event::MediaData(d) if d.params.spec().codec == Codec::H264 => {
+                        let Some(slot) = slot_of(d.mid) else { continue };
+                        let dec = match decoders.entry(d.mid) {
+                            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                            std::collections::hash_map::Entry::Vacant(v) => match openh264::decoder::Decoder::new() {
+                                Ok(dec) => v.insert(dec),
+                                Err(e) => {
+                                    log::warn!("h264 decoder: {e}");
+                                    continue;
+                                }
+                            },
+                        };
+                        match dec.decode(&d.data) {
+                            Ok(Some(yuv)) => {
+                                use openh264::formats::YUVSource as _;
+                                let (w, h) = yuv.dimensions();
+                                rgba_buf.resize(w * h * 4, 0);
+                                yuv.write_rgba8(&mut rgba_buf);
+                                // RGBA → BGRA in place.
+                                for px in rgba_buf.chunks_exact_mut(4) {
+                                    px.swap(0, 2);
+                                }
+                                video_seq += 1;
+                                if let Ok(mut v) = video.lock() {
+                                    v.frames.insert(
+                                        slot,
+                                        VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(rgba_buf.clone()), seq: video_seq },
+                                    );
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                log::debug!("h264 decode (slot {slot}): {e}; requesting keyframe");
+                                if let Some(mut w) = rtc.writer(d.mid) {
+                                    let _ = w.request_keyframe(None, KeyframeRequestKind::Pli);
+                                }
+                            }
+                        }
                     }
                     Event::MediaData(d) => {
                         if d.params.spec().codec != Codec::Opus {
@@ -415,19 +599,34 @@ fn net_loop(
                     // header extension, so str0m can't map the stream
                     // dynamically. Declare each SSRC as an expected rx stream
                     // explicitly, or every incoming packet is dropped.
-                    let mut declared: Vec<u32> = text
-                        .lines()
-                        .filter_map(|l| l.strip_prefix("a=ssrc:"))
-                        .filter_map(|l| l.split_whitespace().next()?.parse::<u32>().ok())
-                        .collect();
-                    declared.dedup();
-                    for ssrc in declared {
-                        if rtc.direct_api().stream_rx(&ssrc.into()).is_none() {
-                            rtc.direct_api().expect_stream_rx(ssrc.into(), None, mid, None);
+                    // Walk the answer's m-sections in order: section 0 is audio,
+                    // then the video slots; declare each section's ssrcs on its mid.
+                    let mut section: isize = -1;
+                    let mut declared = 0usize;
+                    for l in text.lines() {
+                        if l.starts_with("m=") {
+                            section += 1;
+                            continue;
                         }
-                        let known = rtc.direct_api().stream_rx(&ssrc.into()).is_some();
-                        log::info!("rx stream ssrc {ssrc}: {}", if known { "expected" } else { "NOT mapped" });
+                        let Some(ssrc) = l
+                            .strip_prefix("a=ssrc:")
+                            .and_then(|x| x.split_whitespace().next()?.parse::<u32>().ok())
+                        else {
+                            continue;
+                        };
+                        let target = if section <= 0 {
+                            Some(mid)
+                        } else {
+                            video_mids.get(section as usize - 1).copied()
+                        };
+                        let Some(target) = target else { continue };
+                        if rtc.direct_api().stream_rx(&ssrc.into()).is_none() {
+                            rtc.direct_api().expect_stream_rx(ssrc.into(), None, target, None);
+                            declared += 1;
+                        }
                     }
+                    let known = text.lines().filter(|l| l.starts_with("a=ssrc:")).count();
+                    log::info!("rx streams: {known} ssrc lines across {} sections, {declared} newly declared", section + 1);
                     // Belt and braces: also feed the relay candidates explicitly.
                     for line in text.lines().filter_map(|l| l.strip_prefix("a=")) {
                         if line.starts_with("candidate:") {
@@ -459,6 +658,29 @@ fn net_loop(
             last_ts = Some(f.rtp_ts);
             if let Err(e) = writer.write(p, Instant::now(), rtp_time, f.data) {
                 log::debug!("writer.write: {e}");
+            }
+            deadline = drain(&mut rtc, &mut decoder, &mut pcm);
+        }
+        // Outgoing video (camera / screen) frames.
+        while let Ok(f) = video_rx.try_recv() {
+            if !rtc.is_connected() {
+                continue;
+            }
+            let Some(m) = video_mids.get(f.slot.saturating_sub(1)).copied() else { continue };
+            let Some(writer) = rtc.writer(m) else { continue };
+            // Baseline, packetization-mode=1: what the camera encoder produces.
+            let Some(pt) = writer
+                .payload_params()
+                .filter(|p| p.spec().codec == Codec::H264)
+                .find(|p| p.spec().format.packetization_mode == Some(1) && p.spec().format.profile_level_id == Some(0x42e01f))
+                .or_else(|| writer.payload_params().find(|p| p.spec().codec == Codec::H264))
+                .map(|p| p.pt())
+            else {
+                continue;
+            };
+            let rtp_time = MediaTime::new(u64::from(f.rtp_ts), Frequency::NINETY_KHZ);
+            if let Err(e) = writer.write(pt, Instant::now(), rtp_time, f.data) {
+                log::debug!("video write: {e}");
             }
             deadline = drain(&mut rtc, &mut decoder, &mut pcm);
         }
@@ -801,6 +1023,116 @@ fn encode_loop(
             }
         }
     }
+    Ok(())
+}
+
+/// A camera as presented in the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraDevice {
+    pub index: u32,
+    pub name: String,
+}
+
+/// Enumerate cameras (V4L2).
+pub fn list_cameras() -> Vec<CameraDevice> {
+    nokhwa::query(nokhwa::utils::ApiBackend::Auto)
+        .map(|cams| {
+            cams.into_iter()
+                .filter_map(|c| match c.index() {
+                    nokhwa::utils::CameraIndex::Index(i) => Some(CameraDevice { index: *i, name: c.human_name() }),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Capture the camera, encode H.264 (baseline, packetization-mode 1), send on
+/// [`CAMERA_SLOT`], and publish a local preview.
+fn camera_loop(
+    device: u32,
+    video_tx: mpsc::Sender<VideoOut>,
+    video: Arc<Mutex<VideoState>>,
+    keyframe_wanted: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) -> Result<()> {
+    use nokhwa::pixel_format::RgbFormat;
+    use nokhwa::utils::{CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType, Resolution};
+    use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, Profile, RateControlMode, UsageType};
+    use openh264::formats::{RgbSliceU8, YUVBuffer};
+
+    let fps = 30u32;
+    let wanted = CameraFormat::new(Resolution::new(1280, 720), FrameFormat::MJPEG, fps);
+    let mut cam = nokhwa::Camera::new(
+        CameraIndex::Index(device),
+        RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(wanted)),
+    )
+    .context("opening camera")?;
+    cam.open_stream().context("starting camera stream")?;
+    let fmt = cam.camera_format();
+    log::info!("camera: {} {}x{} @{} {:?}", cam.info().human_name(), fmt.width(), fmt.height(), fmt.frame_rate(), fmt.format());
+
+    let cfg = EncoderConfig::new()
+        .usage_type(UsageType::CameraVideoRealTime)
+        .rate_control_mode(RateControlMode::Bitrate)
+        .bitrate(BitRate::from_bps(1_200_000))
+        .max_frame_rate(FrameRate::from_hz(fps as f32))
+        .profile(Profile::Baseline);
+    let mut enc = Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).context("h264 encoder")?;
+
+    let mut rtp_ts: u32 = rand::random();
+    let mut seq: u64 = 0;
+    let mut bgra: Vec<u8> = Vec::new();
+    while !stop.load(Ordering::Relaxed) {
+        let frame = match cam.frame() {
+            Ok(f) => f,
+            Err(e) => {
+                log::debug!("camera frame: {e}");
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+        };
+        let img = match frame.decode_image::<RgbFormat>() {
+            Ok(i) => i,
+            Err(e) => {
+                log::debug!("camera decode: {e}");
+                continue;
+            }
+        };
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let rgb = img.as_raw();
+
+        // Local preview (BGRA).
+        bgra.resize(w * h * 4, 255);
+        for (i, px) in rgb.chunks_exact(3).enumerate() {
+            bgra[i * 4] = px[2];
+            bgra[i * 4 + 1] = px[1];
+            bgra[i * 4 + 2] = px[0];
+        }
+        seq += 1;
+        if let Ok(mut v) = video.lock() {
+            v.frames.insert(LOCAL_PREVIEW, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq });
+        }
+
+        // Encode + send.
+        if keyframe_wanted.swap(false, Ordering::Relaxed) {
+            enc.force_intra_frame();
+        }
+        let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(rgb, (w, h)));
+        let ts = rtp_ts;
+        rtp_ts = rtp_ts.wrapping_add(90_000 / fps);
+        match enc.encode(&yuv) {
+            Ok(bs) => {
+                let data = bs.to_vec();
+                if !data.is_empty() && video_tx.send(VideoOut { slot: CAMERA_SLOT, rtp_ts: ts, data }).is_err() {
+                    break;
+                }
+            }
+            Err(e) => log::debug!("h264 encode: {e}"),
+        }
+    }
+    let _ = cam.stop_stream();
+    log::info!("camera stopped");
     Ok(())
 }
 

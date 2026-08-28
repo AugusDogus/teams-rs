@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::auth::TokenManager;
-use crate::call::media::{MediaOptions, RustMedia};
+use crate::call::media::{MediaOptions, RustMedia, VideoState, CAMERA_SLOT, VIDEO_SLOTS};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
@@ -103,6 +103,8 @@ impl Target {
 
 enum CallControl {
     SetMuted(bool),
+    /// Turn the camera on (with a device index) or off.
+    SetCamera(Option<u32>),
     Leave,
 }
 
@@ -120,6 +122,7 @@ struct LocalMic {
     speaking: Arc<std::sync::atomic::AtomicBool>,
     level: Arc<std::sync::atomic::AtomicU32>,
     remote_speaking: Arc<std::sync::atomic::AtomicBool>,
+    video: Arc<std::sync::Mutex<VideoState>>,
 }
 
 impl CallHandle {
@@ -169,6 +172,28 @@ impl CallHandle {
             .ok()
             .and_then(|l| l.as_ref().map(|m| f32::from_bits(m.level.load(std::sync::atomic::Ordering::Relaxed))))
             .unwrap_or(0.0)
+    }
+
+    /// Latest video frames by slot: `LOCAL_PREVIEW` (0) for our camera, Teams
+    /// video mids 1..=5 for remote streams.
+    pub fn video_frames(&self) -> Vec<(usize, crate::call::media::VideoFrame)> {
+        self.local
+            .lock()
+            .ok()
+            .and_then(|l| {
+                l.as_ref().and_then(|m| {
+                    m.video
+                        .lock()
+                        .ok()
+                        .map(|v| v.frames.iter().map(|(k, f)| (*k, f.clone())).collect())
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// Start sending the camera (`Some(device index)`) or stop it (`None`).
+    pub fn set_camera(&self, device: Option<u32>) {
+        let _ = self.control.send(CallControl::SetCamera(device));
     }
 
     /// Mute or unmute the local mic (updates our endpoint state).
@@ -326,6 +351,7 @@ async fn run_call(
             speaking: call.speaking_flag(),
             level: call.level_word(),
             remote_speaking: call.remote_speaking_flag(),
+            video: call.video_state(),
         });
     }
     let shaped = sdp::to_teams_offer(&raw_offer);
@@ -338,7 +364,9 @@ async fn run_call(
         .map(|thread_id| GroupChat { thread_id, message_id: "0".into() });
     let join = JoinRequest::new(JoinParams {
         sdp_offer: shaped,
-        media: Vec::<MediaDescription>::new(),
+        media: (1..=VIDEO_SLOTS)
+            .map(|i| MediaDescription { mid: i.to_string(), direction: "recvonly".into() })
+            .collect(),
         modalities: vec!["Audio".into(), "ScreenViewer".into()],
         from: from.clone(),
         trouter_base: trouter_base.clone(),
@@ -399,6 +427,10 @@ async fn run_call(
     let mut answered = false;
     let mut acked = false;
     let mut connected = false;
+    // From the acceptance: where to POST updateMediaDescriptions and
+    // applyChannelParameters (the video signaling).
+    let mut media_links: Option<MediaLinks> = None;
+    let mut md_request_id: u32 = 1;
     let mut state_seq = 1i64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
@@ -409,6 +441,9 @@ async fn run_call(
                     log_frame(&frame);
                     if let Some(parts) = roster_from_frame(&frame) {
                         merge_roster(&mut roster, parts, &roster_tx);
+                    }
+                    if media_links.is_none() {
+                        media_links = extract_media_links(&frame);
                     }
                     if !acked {
                         if let Some(url) = extract_ack_url(&frame) {
@@ -461,6 +496,47 @@ async fn run_call(
                         call.set_muted(muted);
                         state_seq += 1;
                         update_endpoint_state(&http, &ep_url("updateEndpointState"), &auth.skype_token, &chain_id, &from, state_seq, Some(muted)).await;
+                        None
+                    }
+                    Some(CallControl::SetCamera(device)) => {
+                        // Media first (so frames flow as soon as the SFU opens
+                        // the channel), then the same signaling the web client
+                        // does: declare our camera slot sendrecv and cap the
+                        // send capabilities.
+                        call.set_camera(device.is_some(), device.unwrap_or(0));
+                        if let Some(links) = &media_links {
+                            md_request_id += 1;
+                            let descriptions: Vec<serde_json::Value> = (1..=VIDEO_SLOTS)
+                                .map(|i| {
+                                    if i == CAMERA_SLOT && device.is_some() {
+                                        json!({"mid": i.to_string(), "direction": "sendrecv", "label": "main-video"})
+                                    } else {
+                                        json!({"mid": i.to_string(), "direction": "recvonly"})
+                                    }
+                                })
+                                .collect();
+                            let tag = format!("{};v_1", from.participant_id);
+                            let body = json!({"UpdateMediaDescriptions": {"mediaDescriptions": {
+                                "descriptions": descriptions, "negotiationTag": tag, "requestId": md_request_id }}});
+                            let r = calling_headers(
+                                http.post(&links.update_media_descriptions).header("x-skypetoken", &auth.skype_token).header("Origin", consts::ORIGIN),
+                                &chain_id,
+                            ).json(&body).send().await;
+                            log::info!("updateMediaDescriptions: {:?}", r.map(|r| r.status()));
+                            if device.is_some() {
+                                let caps = json!({"applyChannelParameters": {"multiChannelParameter": {
+                                    "mids": [CAMERA_SLOT.to_string()],
+                                    "mediaParameter": "{\"maxVideoSendCapabilities\":{\"caps\":{\"max-width\":1280,\"max-height\":1280,\"max-fps\":30,\"max-streams\":1,\"max-layers\":1,\"sequence-number\":1}}}"
+                                }}});
+                                let r = calling_headers(
+                                    http.post(&links.apply_channel_parameters).header("x-skypetoken", &auth.skype_token).header("Origin", consts::ORIGIN),
+                                    &chain_id,
+                                ).json(&caps).send().await;
+                                log::info!("applyChannelParameters: {:?}", r.map(|r| r.status()));
+                            }
+                        } else {
+                            log::warn!("camera toggled before the call was accepted; no media links yet");
+                        }
                         None
                     }
                 }
@@ -582,6 +658,26 @@ fn merge_roster(
         roster.insert(p.id.clone(), p);
     }
     let _ = roster_tx.send(roster.values().cloned().collect());
+}
+
+/// Media-controller links handed to us in the acceptance.
+struct MediaLinks {
+    update_media_descriptions: String,
+    apply_channel_parameters: String,
+}
+
+fn extract_media_links(frame: &str) -> Option<MediaLinks> {
+    let data = frame.splitn(4, ':').nth(3)?;
+    let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    if !outer.get("url").and_then(|u| u.as_str())?.contains("acceptance") {
+        return None;
+    }
+    let inner = decode_event(outer.get("body")?.as_str()?).map(|(_, v)| v)?;
+    let links = inner.pointer("/callAcceptance/links")?;
+    Some(MediaLinks {
+        update_media_descriptions: links.get("updateMediaDescriptions")?.as_str()?.to_string(),
+        apply_channel_parameters: links.get("applyChannelParameters")?.as_str()?.to_string(),
+    })
 }
 
 /// Pull `callAcceptance.links.acknowledgement` from an acceptance frame.

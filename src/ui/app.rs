@@ -26,9 +26,10 @@ use crate::api::models::{
     CalendarEvent, Chat, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
 };
 use crate::api::TeamsClient;
-use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource};
+use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource, VideoFrame, LOCAL_PREVIEW, SHARE_SLOT};
 use crate::call::{CallHandle, CallState, CallingSession};
 use crate::ui::icons::icon;
+use gpui::StyledImage as _;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
 use crate::theme::{set_preference, Theme, ThemePreference};
@@ -275,6 +276,11 @@ pub struct AppRoot {
     call: Option<CallHandle>,
     /// Whether the local mic is muted in the active call.
     call_muted: bool,
+    /// Whether our camera is on in the active call.
+    call_camera: bool,
+    /// GPU-ready images for the latest video frame per slot (keyed by slot,
+    /// cached by frame seq so a repaint doesn't re-upload).
+    video_images: HashMap<usize, (u64, Arc<gpui::RenderImage>)>,
     /// When media came up, for the call timer.
     call_connected_at: Option<std::time::Instant>,
     /// Meeting title shown in the call surface (from the link).
@@ -474,6 +480,8 @@ impl AppRoot {
             poll_tick: 0,
             call: None,
             call_muted: false,
+            call_camera: false,
+            video_images: HashMap::new(),
             call_connected_at: None,
             call_title: String::new(),
             prejoin: None,
@@ -649,6 +657,8 @@ impl AppRoot {
         let mut roster = handle.roster_watch();
         self.call = Some(handle);
         self.call_muted = !pre.mic_on;
+        self.call_camera = false;
+        self.video_images.clear();
         self.call_connected_at = None;
         self.call_title = pre.title.clone();
         self.start_call_tick(cx);
@@ -691,7 +701,39 @@ impl AppRoot {
             call.leave();
         }
         self.call_connected_at = None;
+        self.call_camera = false;
+        self.video_images.clear();
         cx.notify();
+    }
+
+    /// Toggle the camera on the active call (first camera for now).
+    fn toggle_camera(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            self.call_camera = !self.call_camera;
+            call.set_camera(self.call_camera.then_some(0));
+            if !self.call_camera {
+                self.video_images.remove(&LOCAL_PREVIEW);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Latest frame for a video slot as a GPU image (cached per frame seq).
+    fn video_image(&mut self, slot: usize, frame: &VideoFrame) -> Arc<gpui::RenderImage> {
+        if let Some((seq, img)) = self.video_images.get(&slot) {
+            if *seq == frame.seq {
+                return img.clone();
+            }
+        }
+        let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
+            frame.width,
+            frame.height,
+            (*frame.bgra).clone(),
+        )
+        .unwrap_or_else(|| image::ImageBuffer::new(1, 1));
+        let img = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buf)]));
+        self.video_images.insert(slot, (frame.seq, img.clone()));
+        img
     }
 
     /// Toggle mute on the active call.
@@ -3548,8 +3590,15 @@ impl AppRoot {
     }
 
     /// In-call surface: header (title, timer), participant tiles, control bar.
-    fn render_call_overlay(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_call_overlay(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
+        // Video: resolve frames into GPU images up front (needs &mut for the cache).
+        let frames: Vec<(usize, VideoFrame)> = self.call.as_ref().map(|c| c.video_frames()).unwrap_or_default();
+        let mut video: HashMap<usize, Arc<gpui::RenderImage>> = HashMap::new();
+        for (slot, f) in &frames {
+            let img = self.video_image(*slot, f);
+            video.insert(*slot, img);
+        }
         let Some(call) = &self.call else {
             return div().into_any_element();
         };
@@ -3592,27 +3641,40 @@ impl AppRoot {
             2 => 340.,
             _ => 280.,
         };
-        let tile = |name: String, id: String, user_id: Option<String>, is_me: bool, show_mute: bool, ring: bool, cx: &mut Context<Self>| {
-            let avatar = self.avatar_el(&name, &id, user_id.as_deref(), 64., cx);
-            v_flex()
+        let tile = |name: String, id: String, user_id: Option<String>, is_me: bool, show_mute: bool, ring: bool, video: Option<Arc<gpui::RenderImage>>, cx: &mut Context<Self>| {
+            let label = h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(div().text_size(px(13.)).text_color(t.text).child(if is_me { format!("{name} (You)") } else { name.clone() }))
+                .when(show_mute, |d| d.child(icon("mic-off", 13., t.danger)));
+            let base = div()
                 .w(px(tile_w))
                 .h(px(tile_w * 0.62))
                 .rounded(px(12.))
                 .bg(t.surface)
                 .border_2()
                 .border_color(if ring { t.accent } else { t.border })
-                .items_center()
-                .justify_center()
-                .gap(px(10.))
                 .relative()
-                .child(avatar)
-                .child(
-                    h_flex()
-                        .gap(px(6.))
-                        .items_center()
-                        .child(div().text_size(px(13.)).text_color(t.text).child(if is_me { format!("{name} (You)") } else { name }))
-                        .when(show_mute, |d| d.child(icon("mic-off", 13., t.danger))),
-                )
+                .overflow_hidden();
+            match video {
+                Some(img) => base
+                    .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(8.))
+                            .left(px(10.))
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .bg(gpui::black().opacity(0.55))
+                            .child(label),
+                    ),
+                None => {
+                    let avatar = self.avatar_el(&name, &id, user_id.as_deref(), 64., cx);
+                    base.flex().flex_col().items_center().justify_center().gap(px(10.)).child(avatar).child(label)
+                }
+            }
         };
         let mut grid = v_flex().gap(px(12.)).items_center();
         let mut row = h_flex().gap(px(12.));
@@ -3628,8 +3690,13 @@ impl AppRoot {
                 *in_row = 0;
             }
         };
+        // Remote video slots (1..=4) in ascending order, handed to the other
+        // participants in order; the SFU fills slots as people turn cameras on.
+        let mut remote_slots: Vec<usize> = video.keys().copied().filter(|k| *k >= 1 && *k < SHARE_SLOT).collect();
+        remote_slots.sort_unstable();
+        let mut remote_iter = remote_slots.into_iter();
         if !in_roster {
-            let el = tile(self.my_name.clone(), self.my_id.clone(), Some(self.my_id.clone()), true, muted, speaking, cx);
+            let el = tile(self.my_name.clone(), self.my_id.clone(), Some(self.my_id.clone()), true, muted, speaking, video.get(&LOCAL_PREVIEW).cloned(), cx);
             push(el, &mut grid, &mut row, &mut in_row);
         }
         // With exactly one other participant, incoming audio is unambiguously
@@ -3639,7 +3706,12 @@ impl AppRoot {
             let is_me = p.id == me_id;
             let user_id = p.id.strip_prefix("8:orgid:").map(String::from);
             let ring = if is_me { speaking } else { others == 1 && remote_speaking };
-            let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, is_me && muted, ring, cx);
+            let vid = if is_me {
+                video.get(&LOCAL_PREVIEW).cloned()
+            } else {
+                remote_iter.next().and_then(|s| video.get(&s).cloned())
+            };
+            let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, is_me && muted, ring, vid, cx);
             push(el, &mut grid, &mut row, &mut in_row);
         }
         if in_row > 0 {
@@ -3699,8 +3771,30 @@ impl AppRoot {
                     )
                     .child(window_controls(window, cx)),
             )
-            // Tiles
-            .child(div().flex_1().flex().items_center().justify_center().p(px(24.)).child(grid))
+            // Stage (shared screen, when someone is sharing) + tiles
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(16.))
+                    .p(px(24.))
+                    .when_some(video.get(&SHARE_SLOT).cloned(), |d, img| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .w_full()
+                                .min_h_0()
+                                .rounded(px(12.))
+                                .overflow_hidden()
+                                .bg(gpui::black())
+                                .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
+                        )
+                    })
+                    .child(grid),
+            )
             // Control bar
             .child(
                 h_flex()
@@ -3724,7 +3818,19 @@ impl AppRoot {
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
                     )
-                    .child(Self::call_button("call-video", "video-off", "Camera", t.overlay_strong, t.text, false, t))
+                    .child({
+                        let cam = self.call_camera;
+                        Self::call_button(
+                            "call-video",
+                            if cam { "video" } else { "video-off" },
+                            if cam { "Camera on" } else { "Camera" },
+                            if cam { t.accent } else { t.overlay_strong },
+                            if cam { gpui::white() } else { t.text },
+                            true,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx)))
+                    })
                     .child(Self::call_button("call-share", "screen-share", "Share", t.overlay_strong, t.text, false, t))
                     .child(
                         Self::call_button("call-leave", "phone-off", "Leave", t.danger, gpui::white(), true, t)

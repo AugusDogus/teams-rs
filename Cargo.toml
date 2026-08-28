@@ -47,6 +47,8 @@ str0m = { version = "0.23", default-features = false, features = ["openssl", "ve
 cpal = { version = "0.18", features = ["pipewire"] }
 audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
+openh264 = "0.9"
+nokhwa = { version = "0.10", features = ["input-v4l"] }
 flate2 = "1.1.9"
 
 [profile.dev]
