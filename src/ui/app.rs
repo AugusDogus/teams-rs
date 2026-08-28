@@ -326,6 +326,8 @@ struct PreJoin {
     cameras: Vec<AudioDevice>,
     picker: Option<DevicePicker>,
     preview: Option<MicPreview>,
+    /// Live camera frames while the camera is toggled on.
+    camera_preview: Option<crate::call::media::CameraPreview>,
     /// Keyboard focus while the screen is up (Esc cancels, Enter joins).
     focus: FocusHandle,
 }
@@ -350,6 +352,7 @@ impl PreJoin {
             cameras,
             picker: None,
             preview: Some(MicPreview::start(None)),
+            camera_preview: None,
             focus: cx.focus_handle(),
         }
     }
@@ -357,6 +360,13 @@ impl PreJoin {
     fn restart_preview(&mut self) {
         self.preview = None; // stop the old one first
         self.preview = self.mic_on.then(|| MicPreview::start(self.mic_device.clone()));
+    }
+
+    fn restart_camera_preview(&mut self) {
+        self.camera_preview = None; // release the device before reopening it
+        if self.camera_on {
+            self.camera_preview = Some(crate::call::media::CameraPreview::start(self.camera_source()));
+        }
     }
 
     fn device_name(list: &[AudioDevice], id: Option<&str>) -> String {
@@ -714,6 +724,7 @@ impl AppRoot {
         };
         let camera_source = pre.camera_source();
         drop(pre.preview);
+        drop(pre.camera_preview); // waits for the capture thread: the call reopens the device
         let handle = crate::call::join_call(
             self.rt.clone(),
             self.client.tokens().clone(),
@@ -3340,8 +3351,11 @@ impl AppRoot {
     }
 
     /// Pre-join screen: preview yourself, pick devices, decide mute, then join.
-    fn render_prejoin(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_prejoin(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
+        // Camera frame → GPU image first (needs `&mut self` for the cache).
+        let cam_frame = self.prejoin.as_ref().and_then(|p| p.camera_preview.as_ref().and_then(|c| c.frame()));
+        let cam_img = cam_frame.map(|f| self.video_image(LOCAL_PREVIEW, &f));
         let Some(pre) = &self.prejoin else {
             return div().into_any_element();
         };
@@ -3464,7 +3478,8 @@ impl AppRoot {
                                         }
                                         DevicePicker::Speaker => p.speaker_device = id_for_click.clone(),
                                         DevicePicker::Camera => {
-                                            p.camera_device = id_for_click.as_deref().and_then(|s| s.parse().ok())
+                                            p.camera_device = id_for_click.as_deref().and_then(|s| s.parse().ok());
+                                            p.restart_camera_preview();
                                         }
                                     }
                                     p.picker = None;
@@ -3617,14 +3632,25 @@ impl AppRoot {
                             .items_center()
                             .justify_center()
                             .gap(px(10.))
-                            .child(
-                                div()
+                            .child(match cam_img {
+                                // Camera on: the live picture instead of the avatar.
+                                Some(img) => div()
+                                    .w(px(232.))
+                                    .h(px(130.))
+                                    .rounded(px(10.))
+                                    .overflow_hidden()
+                                    .border_2()
+                                    .border_color(if speaking && mic_on { t.accent } else { gpui::transparent_black() })
+                                    .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover))
+                                    .into_any_element(),
+                                None => div()
                                     .rounded_full()
                                     .p(px(3.))
                                     .border_2()
                                     .border_color(if speaking && mic_on { t.accent } else { gpui::transparent_black() })
-                                    .child(avatar),
-                            )
+                                    .child(avatar)
+                                    .into_any_element(),
+                            })
                             .child(div().text_size(px(13.)).text_color(t.text).child(self.my_name.clone()))
                             .child(meter),
                     )
@@ -3672,6 +3698,7 @@ impl AppRoot {
                                             if let Some(p) = &mut this.prejoin {
                                                 if has_camera {
                                                     p.camera_on = !p.camera_on;
+                                                    p.restart_camera_preview();
                                                     cx.notify();
                                                 }
                                             }

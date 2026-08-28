@@ -174,9 +174,11 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   waits for media to be up: at acceptance the controller answered 504 after
   11s and, because the loop awaited it, the answer was applied late.
 
+- [x] **Pre-join camera preview** (`media::CameraPreview`; dropping it joins
+  the capture thread so the call can reopen the same device).
+
 Remaining:
-- [ ] Pre-join camera preview; in-call device switching; echo cancellation
-  for speaker playback.
+- [ ] In-call device switching; echo cancellation for speaker playback.
 - [ ] Multiple remote cameras at once (Teams accepted only one `main-video`
   receive slot in the offer); adaptive REMB from observed loss.
 

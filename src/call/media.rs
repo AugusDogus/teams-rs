@@ -1380,6 +1380,79 @@ impl FrameSource {
     }
 }
 
+/// RGB8 → BGRA8 (opaque) into `out`, resized as needed.
+fn rgb_to_bgra(rgb: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
+    out.resize(w * h * 4, 255);
+    for (i, px) in rgb.chunks_exact(3).enumerate() {
+        out[i * 4] = px[2];
+        out[i * 4 + 1] = px[1];
+        out[i * 4 + 2] = px[0];
+    }
+}
+
+/// Live frames from a camera outside a call (the pre-join preview).
+pub struct CameraPreview {
+    stop: Arc<AtomicBool>,
+    frame: Arc<Mutex<Option<VideoFrame>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl CameraPreview {
+    /// Open `source` and keep publishing its latest frame until dropped.
+    pub fn start(source: CameraSource) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let frame: Arc<Mutex<Option<VideoFrame>>> = Default::default();
+        let (stop2, frame2) = (stop.clone(), frame.clone());
+        let thread = std::thread::Builder::new()
+            .name("teams-camera-preview".into())
+            .spawn(move || {
+                let mut src = match FrameSource::open(source) {
+                    Ok((s, _fps)) => s,
+                    Err(e) => {
+                        log::warn!("camera preview: {e:#}");
+                        return;
+                    }
+                };
+                let mut bgra = Vec::new();
+                let mut seq = 0u64;
+                while !stop2.load(Ordering::Relaxed) {
+                    match src.next() {
+                        Ok((w, h, rgb)) => {
+                            rgb_to_bgra(&rgb, w, h, &mut bgra);
+                            seq += 1;
+                            if let Ok(mut f) = frame2.lock() {
+                                *f = Some(VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq });
+                            }
+                        }
+                        Err(e) => {
+                            log::debug!("camera preview: {e}");
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                    }
+                }
+                src.stop();
+            })
+            .ok();
+        Self { stop, frame, thread }
+    }
+
+    /// The latest frame, if the camera has produced one.
+    pub fn frame(&self) -> Option<VideoFrame> {
+        self.frame.lock().ok().and_then(|f| f.clone())
+    }
+}
+
+impl Drop for CameraPreview {
+    /// Stops and waits for the capture thread, so the device is free again
+    /// (the call opens the same camera right after).
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 fn camera_loop(
     source: CameraSource,
     video_tx: mpsc::Sender<VideoOut>,
@@ -1416,12 +1489,7 @@ fn camera_loop(
         let rgb: &[u8] = &rgb_owned;
 
         // Local preview (BGRA).
-        bgra.resize(w * h * 4, 255);
-        for (i, px) in rgb.chunks_exact(3).enumerate() {
-            bgra[i * 4] = px[2];
-            bgra[i * 4 + 1] = px[1];
-            bgra[i * 4 + 2] = px[0];
-        }
+        rgb_to_bgra(rgb, w, h, &mut bgra);
         seq += 1;
         if let Ok(mut v) = video.lock() {
             v.frames.insert(LOCAL_PREVIEW, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq });
