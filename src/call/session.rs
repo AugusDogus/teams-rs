@@ -212,11 +212,32 @@ async fn run_call(
     roster_tx: watch::Sender<Vec<CallParticipant>>,
     mut control: mpsc::UnboundedReceiver<CallControl>,
 ) -> Result<()> {
+    let started = std::time::Instant::now();
     let client = TeamsClient::new(tokens.clone());
     let http = reqwest::Client::new();
 
-    // 1. Skype token + calling endpoints.
-    let auth = client.authorize_calling().await.context("authz")?;
+    // Build the media offer in parallel with all the signaling setup below — it
+    // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
+    // overlap the auth/trouter/register/epconv round-trips rather than follow them.
+    let mic = mic.unwrap_or_else(|| "autoaudiosrc".to_string());
+    let offer_task = tokio::task::spawn_blocking(move || {
+        let call = GstCall::new(Some(&mic))?;
+        let offer = call.create_offer()?;
+        anyhow::Ok((call, offer))
+    });
+
+    // 1+2. Skype token and the calling Trouter are independent — run them
+    // concurrently. (These are what a persistent client keeps warm; establishing
+    // them fresh per call is most of the pre-join latency.)
+    let (frames_tx, mut frames_rx) = mpsc::unbounded_channel::<String>();
+    let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<String>();
+    let (auth, surl) = tokio::join!(
+        client.authorize_calling(),
+        connect_calling_trouter(&tokens, frames_tx),
+    );
+    let auth = auth.context("authz")?;
+    let surl = surl?;
+    log::debug!("authz+trouter {:.1}s", started.elapsed().as_secs_f32());
     let controller_region = auth
         .call_controller_url
         .as_deref()
@@ -225,20 +246,12 @@ async fn run_call(
         .unwrap_or("noam")
         .to_string();
 
-    // 2. Calling Trouter.
-    let (frames_tx, mut frames_rx) = mpsc::unbounded_channel::<String>();
-    let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<String>();
-    let surl = connect_calling_trouter(&tokens, frames_tx).await?;
-
-    // 3. Register for calls.
+    // 3+4. Mint identifiers, then register the endpoint and epconv concurrently
+    // (register needs the surl; epconv needs the surl + skype token — both ready).
     let registration_id = uuid::Uuid::new_v4().to_string();
-    register(&http, &tokens, &registration_id, &surl).await?;
-
-    // 4. Mint the callAgent callback base the join links hang off.
     let agent = uuid::Uuid::new_v4().to_string();
     let trouter_base = format!("{}/callAgent/{}/x", surl.trim_end_matches('/'), agent);
     let chain_id = uuid::Uuid::new_v4().to_string();
-
     let from = ParticipantFrom {
         id: format!("8:orgid:{my_id}"),
         display_name: my_name,
@@ -246,24 +259,20 @@ async fn run_call(
         participant_id: uuid::Uuid::new_v4().to_string(),
         language_id: "en-us".into(),
     };
-
-    // 5. epconv → conversation controller + resolved meeting context.
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
-    let (controller, meeting) =
-        epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target, &chain_id)
-            .await
-            .context("epconv")?;
+    let (reg, epconv_res) = tokio::join!(
+        register(&http, &tokens, &registration_id, &surl),
+        epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target, &chain_id),
+    );
+    reg?;
+    let (controller, meeting) = epconv_res.context("epconv")?;
+    log::debug!("register+epconv {:.1}s", started.elapsed().as_secs_f32());
 
-    // 6. Real media offer via GStreamer, shaped for Teams.
-    let mic = mic.unwrap_or_else(|| "autoaudiosrc".to_string());
-    let (call, raw_offer) = tokio::task::spawn_blocking(move || {
-        let call = GstCall::new(Some(&mic))?;
-        let offer = call.create_offer()?;
-        anyhow::Ok((call, offer))
-    })
-    .await
-    .context("gst offer task")??;
+    // 6. Collect the media offer built in parallel above, shaped for Teams.
+    log::debug!("signaling ready in {:.1}s", started.elapsed().as_secs_f32());
+    let (call, raw_offer) = offer_task.await.context("gst offer task")??;
     let shaped = sdp::to_teams_offer(&raw_offer);
+    log::debug!("offer ready in {:.1}s", started.elapsed().as_secs_f32());
 
     let group_chat = target
         .thread_id()
@@ -392,6 +401,7 @@ async fn run_call(
             _ = tick.tick() => {
                 if answered && !connected && call.is_connected() {
                     connected = true;
+                    log::info!("call connected in {:.1}s", started.elapsed().as_secs_f32());
                     let _ = state_tx.send(CallState::Connected);
                 }
                 None

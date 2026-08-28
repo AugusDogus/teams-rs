@@ -38,10 +38,14 @@ impl GstCall {
         gst::init().context("gst::init")?;
 
         let pipeline = gst::Pipeline::new();
+        // No STUN server: like the real Teams client, we offer only our host
+        // candidate and let Teams' relay handle NAT traversal (we connect to it
+        // outbound; it learns our address peer-reflexively). Gathering then
+        // completes instantly instead of waiting on a STUN round-trip, which is
+        // most of the join latency.
         let webrtcbin = gst::ElementFactory::make("webrtcbin")
             .name("wb")
             .property_from_str("bundle-policy", "max-bundle")
-            .property_from_str("stun-server", "stun://stun.l.google.com:19302")
             .build()
             .context("creating webrtcbin")?;
         pipeline.add(&webrtcbin).context("adding webrtcbin")?;
@@ -178,7 +182,7 @@ impl GstCall {
     pub fn create_offer(&self) -> Result<String> {
         // Let the send stream flow briefly so webrtcbin has allocated the
         // sender's ssrc/msid before it serializes the offer.
-        std::thread::sleep(std::time::Duration::from_millis(1200));
+        std::thread::sleep(std::time::Duration::from_millis(300));
         let (tx, rx) = mpsc::channel();
         let promise = gst::Promise::with_change_func(move |reply| {
             let sdp = reply
