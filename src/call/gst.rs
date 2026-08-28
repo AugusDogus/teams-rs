@@ -86,8 +86,6 @@ impl GstCall {
                  webrtcdsp echo-cancel=false noise-suppression=true \
                  noise-suppression-level=high voice-detection=true \
                  high-pass-filter=true gain-control=false ! \
-                 audiodynamic mode=expander characteristics=hard-knee \
-                 ratio=0.0 threshold=0.04 ! \
                  volume name=micvol ! \
                  queue leaky=downstream max-size-time=200000000 \
                  max-size-buffers=0 max-size-bytes=0 ! \
