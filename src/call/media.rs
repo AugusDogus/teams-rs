@@ -193,6 +193,8 @@ pub struct RustMedia {
     sharing: Arc<AtomicBool>,
     /// Keyframe requests from the SFU, consumed by the camera encoder.
     keyframe_wanted: Arc<AtomicBool>,
+    /// Same for the screen-share encoder.
+    share_keyframe_wanted: Arc<AtomicBool>,
     /// Media-control-plane events for the session (taken once).
     mcp_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<McpEvent>>>,
     /// Mic/speaker switch requests for the audio thread.
@@ -255,6 +257,7 @@ impl RustMedia {
         let screen_stop = Arc::new(AtomicBool::new(false));
         let sharing = Arc::new(AtomicBool::new(false));
         let keyframe_wanted = Arc::new(AtomicBool::new(false));
+        let share_keyframe_wanted = Arc::new(AtomicBool::new(false));
 
         // Network engine thread.
         {
@@ -264,6 +267,7 @@ impl RustMedia {
             let remote_speaking = remote_speaking.clone();
             let video = video.clone();
             let keyframe_wanted = keyframe_wanted.clone();
+            let share_keyframe_wanted = share_keyframe_wanted.clone();
             std::thread::Builder::new()
                 .name("teams-media-net".into())
                 .spawn(move || {
@@ -283,6 +287,7 @@ impl RustMedia {
                         remote_speaking,
                         video,
                         keyframe_wanted,
+                        share_keyframe_wanted,
                         stop,
                     })
                 })
@@ -320,10 +325,23 @@ impl RustMedia {
             screen_stop,
             sharing,
             keyframe_wanted,
+            share_keyframe_wanted,
             mcp_rx: Mutex::new(Some(mcp_rx)),
             mcp_packetizer: Mutex::new(Default::default()),
             devices_tx,
         })
+    }
+
+    /// Make the encoder for `slot` ([`CAMERA_SLOT`] / [`SHARE_SLOT`]) emit a
+    /// keyframe next. The SFU asks for one out of band (`controlVideoStreaming`
+    /// "start") when it begins routing a source; for the share that's the only
+    /// request it makes, and without a fresh IDR nothing is forwarded.
+    pub fn request_keyframe(&self, slot: usize) {
+        if slot == SHARE_SLOT {
+            self.share_keyframe_wanted.store(true, Ordering::Relaxed);
+        } else {
+            self.keyframe_wanted.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Switch the mic and/or speaker mid-call (`None` = system default).
@@ -358,7 +376,7 @@ impl RustMedia {
         let stop = self.screen_stop.clone();
         let sharing = self.sharing.clone();
         let video_tx = self.video_tx.clone();
-        let keyframe_wanted = self.keyframe_wanted.clone();
+        let keyframe_wanted = self.share_keyframe_wanted.clone();
         let (frame_tx, frame_rx) = mpsc::sync_channel::<crate::call::screen::ScreenFrame>(2);
         {
             let stop = stop.clone();
@@ -370,10 +388,18 @@ impl RustMedia {
                     }
                 });
         }
+        // TEAMS_DEBUG_SHARE=test: a synthetic "screen" instead of the portal
+        // (headless check of the share send/receive path).
+        let synthetic = std::env::var("TEAMS_DEBUG_SHARE").as_deref() == Ok("test");
         let _ = std::thread::Builder::new()
             .name("teams-screen-capture".into())
             .spawn(move || {
-                if let Err(e) = crate::call::screen::run_capture(frame_tx, stop.clone()) {
+                let r = if synthetic {
+                    synthetic_screen(frame_tx, &stop)
+                } else {
+                    crate::call::screen::run_capture(frame_tx, stop.clone())
+                };
+                if let Err(e) = r {
                     log::warn!("screen share ended: {e:#}");
                 }
                 sharing.store(false, Ordering::Relaxed);
@@ -509,6 +535,7 @@ struct NetLoop {
     remote_speaking: Arc<AtomicBool>,
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
+    share_keyframe_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 }
 
@@ -529,6 +556,7 @@ fn net_loop(n: NetLoop) {
         remote_speaking,
         video,
         keyframe_wanted,
+        share_keyframe_wanted,
         stop,
     } = n;
     // Teams slot (1-based) for a video mid.
@@ -602,7 +630,11 @@ fn net_loop(n: NetLoop) {
                     }
                     Event::KeyframeRequest(k) => {
                         log::info!("keyframe requested by the SFU: {k:?}");
-                        keyframe_wanted.store(true, Ordering::Relaxed);
+                        if slot_of(k.mid) == Some(SHARE_SLOT) {
+                            share_keyframe_wanted.store(true, Ordering::Relaxed);
+                        } else {
+                            keyframe_wanted.store(true, Ordering::Relaxed);
+                        }
                     }
                     Event::AppSpecificFeedback(fb) => {
                         // Teams' NGC signals video control in-band ("x-message app":
@@ -1591,6 +1623,38 @@ fn camera_loop(
 
 /// Encode captured screen frames (screen-content tuned H.264) and send them
 /// on [`SHARE_SLOT`].
+/// A moving synthetic "screen" (1280x720, 15 fps): text-like bands on a
+/// light background, so it's distinguishable from the camera pattern.
+fn synthetic_screen(frames: mpsc::SyncSender<crate::call::screen::ScreenFrame>, stop: &AtomicBool) -> Result<()> {
+    let (w, h) = (1280usize, 720usize);
+    let mut n: u64 = 0;
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(66));
+        n += 1;
+        let mut rgb = vec![240u8; w * h * 3];
+        for y in 0..h {
+            let band = (y / 24 + (n / 15) as usize) % 3;
+            for x in 0..w {
+                let i = (y * w + x) * 3;
+                let on = band == 0 && (x / 12 + y / 24 + n as usize / 4) % 3 != 0 && x > 40 && x < w - 40;
+                if on {
+                    rgb[i] = 30;
+                    rgb[i + 1] = 30;
+                    rgb[i + 2] = 60;
+                } else if y < 40 {
+                    rgb[i] = 91;
+                    rgb[i + 1] = 95;
+                    rgb[i + 2] = 199;
+                }
+            }
+        }
+        if frames.try_send(crate::call::screen::ScreenFrame { width: w, height: h, rgb }).is_err() {
+            // Encoder busy; drop the frame.
+        }
+    }
+    Ok(())
+}
+
 fn screen_encode_loop(
     frames: mpsc::Receiver<crate::call::screen::ScreenFrame>,
     video_tx: mpsc::Sender<VideoOut>,

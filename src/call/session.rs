@@ -541,6 +541,24 @@ async fn run_call(
                         merge_roster(&mut roster, parts, &roster_tx, &subs);
                         roster_dirty = true;
                     }
+                    if let Some(controls) = video_controls_from_frame(&frame) {
+                        // Our own sources are named by the same ids as the
+                        // `x-source-streamid`s of our sections.
+                        for (control, source) in controls {
+                            let source = source.to_string();
+                            let slot = if Some(&source) == subs.camera_msid.as_ref() {
+                                Some(CAMERA_SLOT)
+                            } else if Some(&source) == subs.share_msid.as_ref() {
+                                Some(SHARE_SLOT)
+                            } else {
+                                None
+                            };
+                            log::info!("SFU video control {control} for source {source} (slot {slot:?})");
+                            if let (0, Some(slot)) = (control, slot) {
+                                call.request_keyframe(slot);
+                            }
+                        }
+                    }
                     if media_links.is_none() {
                         media_links = extract_media_links(&frame);
                     }
@@ -776,6 +794,24 @@ fn sending_source(participant: &serde_json::Value, my_endpoint: &str, label: &st
 
 /// Participants mentioned by a `rosterUpdate` frame. Teams sends the full
 /// roster once (in the join response) and only *deltas* afterwards, so this
+/// `controlVideoStreaming` notifications: the SFU telling us which of our
+/// sources to (re)start, as `(control, sourceId)`; control 0 = start.
+fn video_controls_from_frame(frame: &str) -> Option<Vec<(i64, i64)>> {
+    let data = frame.splitn(4, ':').nth(3)?;
+    let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    if !outer.get("url").and_then(|u| u.as_str())?.contains("controlVideoStreaming") {
+        return None;
+    }
+    let body = decode_event(outer.get("body")?.as_str()?).map(|(_, v)| v)?;
+    Some(
+        body.pointer("/controlVideoStreaming/controlInfo")?
+            .as_array()?
+            .iter()
+            .filter_map(|c| Some((c.get("control")?.as_i64()?, c.get("sourceId")?.as_i64()?)))
+            .collect(),
+    )
+}
+
 /// must be merged into the known roster, not substituted for it.
 fn roster_from_frame(frame: &str, my_endpoint: &str) -> Option<Vec<CallParticipant>> {
     let data = frame.splitn(4, ':').nth(3)?;
@@ -940,7 +976,10 @@ async fn signal_video_state(
             if i == CAMERA_SLOT && camera_on {
                 json!({"mid": i.to_string(), "direction": "sendrecv", "label": "main-video"})
             } else if i == SHARE_SLOT && sharing {
-                json!({"mid": i.to_string(), "direction": "sendrecv", "label": "applicationsharing-video"})
+                // The web client marks the presenter by a *sendonly*
+                // applicationsharing-video stream (its roster check is
+                // `direction === "sendonly"`); sendrecv wasn't forwarded.
+                json!({"mid": i.to_string(), "direction": "sendonly", "label": "applicationsharing-video"})
             } else {
                 json!({"mid": i.to_string(), "direction": "recvonly"})
             }

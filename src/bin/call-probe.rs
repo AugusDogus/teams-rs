@@ -74,6 +74,9 @@ async fn main() -> Result<()> {
         }
     });
     let mut camera_started = false;
+    // PROBE_SHARE=1: start a screen share once connected (with
+    // TEAMS_DEBUG_SHARE=test it's a synthetic screen; else the portal picker).
+    let share = std::env::var("PROBE_SHARE").is_ok();
 
     // Report state + roster changes until the hold elapses, then leave.
     let mut state = call.state_watch();
@@ -86,6 +89,10 @@ async fn main() -> Result<()> {
                 println!("[state] {s:?}");
                 if matches!(s, CallState::Connected) {
                     println!("🎤 In the call — media connected.");
+                    if share && !camera_started {
+                        println!("starting screen share");
+                        call.set_screen_share(true);
+                    }
                     if let (Some(src), false) = (camera.clone(), camera_started) {
                         camera_started = true;
                         println!("turning camera on: {src:?}");

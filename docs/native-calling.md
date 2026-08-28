@@ -144,8 +144,15 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   the desktop's own picker) feeding a PipeWire stream, BGRx/RGBx → RGB →
   openh264 `ScreenContentRealTime` on the share slot at 15 fps. The share flag
   follows the capture thread, so cancelling the picker resets the button and
-  retracts the share signaling. The portal can't be driven headlessly; the
-  failure path is what's verified in Xvfb.
+  retracts the share signaling. Two things the SFU needs before it forwards a
+  share: the share slot declared **`sendonly`** in `updateMediaDescriptions`
+  (the web client's presenter check is `direction === "sendonly"`), and a
+  fresh keyframe when the SFU's `controlVideoStreaming` notification says
+  `control: 0` (start) for our source id (it sends no FIR for the share; the
+  ids match our sections' `x-source-streamid`). Verified headlessly with
+  `TEAMS_DEBUG_SHARE=test` (a synthetic screen instead of the portal) on a
+  second endpoint (`call-probe` with `PROBE_SHARE=1`); the GUI subscribes
+  to the share source and shows it on the stage.
 
 - [x] **Receiving video.** The SFU routes a participant's camera onto one
   of our receive slots only on request. The web client's "source request"
