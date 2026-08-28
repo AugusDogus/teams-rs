@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use gpui::{px, size, AppContext as _, WindowBounds, WindowOptions};
+use gpui::{
+    px, size, AppContext as _, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+};
 use gpui_component::Root;
 use gpui_component_assets::Assets;
 
@@ -79,6 +81,9 @@ fn main() -> Result<()> {
             // frame (via gpui-component Root) and our own window controls.
             titlebar: None,
             window_decorations: Some(gpui::WindowDecorations::Client),
+            // Transparent so the client frame's shadow inset shows the desktop
+            // (the floating rounded-window look), not an opaque black border.
+            window_background: WindowBackgroundAppearance::Transparent,
             window_min_size: Some(size(px(720.), px(480.))),
             app_id: Some("teams-client".into()),
             ..Default::default()
@@ -99,7 +104,16 @@ fn main() -> Result<()> {
                         cx,
                     )
                 });
-                cx.new(|cx| Root::new(view, window, cx))
+                // Our own rounded client frame (`chrome::window_frame`) draws the
+                // border + shadow, so disable Root's square window frame, and make
+                // Root's full-window background transparent so our frame's shadow
+                // inset shows the desktop instead of an opaque black border.
+                cx.new(|cx| {
+                    use gpui::Styled as _;
+                    Root::new(view, window, cx)
+                        .bordered(false)
+                        .bg(gpui::transparent_black())
+                })
             })
             .expect("failed to open the main window");
         })
