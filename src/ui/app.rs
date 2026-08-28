@@ -502,6 +502,11 @@ impl AppRoot {
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {
             this.start_call(&url, cx);
         }
+        // TEAMS_DEBUG_JOIN=<meeting link>: skip the pre-join and join right away.
+        if let Ok(url) = std::env::var("TEAMS_DEBUG_JOIN") {
+            this.start_call(&url, cx);
+            this.join_from_prejoin(cx);
+        }
         // Leave any active call gracefully on quit, waiting for the `/leave` to
         // go out so we don't linger as a ghost participant.
         cx.on_app_quit(move |this, _cx| {
@@ -2873,7 +2878,7 @@ impl Render for AppRoot {
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
-            .when(self.call.is_some(), |d| d.child(self.render_call_overlay(cx)))
+            .when(self.call.is_some(), |d| d.child(self.render_call_overlay(window, cx)))
             .when(self.prejoin.is_some(), |d| d.child(self.render_prejoin(cx)));
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
@@ -3444,7 +3449,7 @@ impl AppRoot {
     }
 
     /// In-call surface: header (title, timer), participant tiles, control bar.
-    fn render_call_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_call_overlay(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let Some(call) = &self.call else {
             return div().into_any_element();
@@ -3546,29 +3551,49 @@ impl AppRoot {
             .flex()
             .flex_col()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            // Header
+            // Header: doubles as the window titlebar (drag to move, double-click
+            // to maximize) and keeps the window controls reachable during a call.
             .child(
                 h_flex()
-                    .h(px(48.))
-                    .px(px(20.))
+                    .h(px(44.))
+                    .pl(px(20.))
+                    .pr(px(12.))
                     .items_center()
                     .justify_between()
                     .border_b_1()
                     .border_color(t.border)
                     .child(
                         h_flex()
+                            .id("call-titlebar")
+                            .flex_1()
+                            .h_full()
                             .gap(px(10.))
                             .items_center()
+                            .on_double_click(cx.listener(|_, _, window, cx| {
+                                window.zoom_window();
+                                cx.notify();
+                            }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, _| this.titlebar_move_armed = true),
+                            )
+                            .on_mouse_up(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, _| this.titlebar_move_armed = false),
+                            )
+                            .on_mouse_move(cx.listener(|this, _, window, _| {
+                                if this.titlebar_move_armed {
+                                    this.titlebar_move_armed = false;
+                                    window.start_window_move();
+                                }
+                            }))
                             .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.call_title.clone()))
-                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(status)),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(6.))
-                            .items_center()
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(status))
+                            .child(div().flex_1())
                             .child(icon("users", 14., t.text_tertiary))
-                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{count}"))),
-                    ),
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).mr(px(12.)).child(format!("{count}"))),
+                    )
+                    .child(window_controls(window, cx)),
             )
             // Tiles
             .child(div().flex_1().flex().items_center().justify_center().p(px(24.)).child(grid))
