@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::auth::TokenManager;
-use crate::call::media::{CameraSource, MediaOptions, RustMedia, VideoState, CAMERA_SLOT, VIDEO_SLOTS};
+use crate::call::media::{CameraSource, MediaOptions, RustMedia, VideoState, CAMERA_SLOT, SHARE_SLOT, VIDEO_SLOTS};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
@@ -105,6 +105,8 @@ enum CallControl {
     SetMuted(bool),
     /// Turn the camera on (from a source) or off.
     SetCamera(Option<CameraSource>),
+    /// Start or stop sharing the screen.
+    SetScreenShare(bool),
     Leave,
 }
 
@@ -122,6 +124,7 @@ struct LocalMic {
     speaking: Arc<std::sync::atomic::AtomicBool>,
     level: Arc<std::sync::atomic::AtomicU32>,
     remote_speaking: Arc<std::sync::atomic::AtomicBool>,
+    sharing: Arc<std::sync::atomic::AtomicBool>,
     video: Arc<std::sync::Mutex<VideoState>>,
 }
 
@@ -165,6 +168,16 @@ impl CallHandle {
             .unwrap_or(false)
     }
 
+    /// Whether a screen share is actually running (false again once the
+    /// capture ends, including when the source picker was cancelled).
+    pub fn is_sharing(&self) -> bool {
+        self.local
+            .lock()
+            .ok()
+            .and_then(|l| l.as_ref().map(|m| m.sharing.load(std::sync::atomic::Ordering::Relaxed)))
+            .unwrap_or(false)
+    }
+
     /// Local mic level 0.0..1.0 for a meter.
     pub fn mic_level(&self) -> f32 {
         self.local
@@ -194,6 +207,11 @@ impl CallHandle {
     /// Start sending the camera from `source` or stop it (`None`).
     pub fn set_camera(&self, source: Option<CameraSource>) {
         let _ = self.control.send(CallControl::SetCamera(source));
+    }
+
+    /// Start (opens the desktop's source picker) or stop sharing the screen.
+    pub fn set_screen_share(&self, on: bool) {
+        let _ = self.control.send(CallControl::SetScreenShare(on));
     }
 
     /// Mute or unmute the local mic (updates our endpoint state).
@@ -351,6 +369,7 @@ async fn run_call(
             speaking: call.speaking_flag(),
             level: call.level_word(),
             remote_speaking: call.remote_speaking_flag(),
+            sharing: call.sharing_flag(),
             video: call.video_state(),
         });
     }
@@ -431,6 +450,9 @@ async fn run_call(
     // applyChannelParameters (the video signaling).
     let mut media_links: Option<MediaLinks> = None;
     let mut md_request_id: u32 = 1;
+    let mut camera_on = false;
+    // We told Teams the share slot is live; retracted when capture ends.
+    let mut share_signaled = false;
     let mut state_seq = 1i64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
@@ -504,39 +526,16 @@ async fn run_call(
                         // does: declare our camera slot sendrecv and cap the
                         // send capabilities.
                         call.set_camera(device.is_some(), device.clone().unwrap_or(CameraSource::Device(0)));
-                        if let Some(links) = &media_links {
-                            md_request_id += 1;
-                            let descriptions: Vec<serde_json::Value> = (1..=VIDEO_SLOTS)
-                                .map(|i| {
-                                    if i == CAMERA_SLOT && device.is_some() {
-                                        json!({"mid": i.to_string(), "direction": "sendrecv", "label": "main-video"})
-                                    } else {
-                                        json!({"mid": i.to_string(), "direction": "recvonly"})
-                                    }
-                                })
-                                .collect();
-                            let tag = format!("{};v_1", from.participant_id);
-                            let body = json!({"UpdateMediaDescriptions": {"mediaDescriptions": {
-                                "descriptions": descriptions, "negotiationTag": tag, "requestId": md_request_id }}});
-                            let r = calling_headers(
-                                http.post(&links.update_media_descriptions).header("x-skypetoken", &auth.skype_token).header("Origin", consts::ORIGIN),
-                                &chain_id,
-                            ).json(&body).send().await;
-                            log::info!("updateMediaDescriptions: {:?}", r.map(|r| r.status()));
-                            if device.is_some() {
-                                let caps = json!({"applyChannelParameters": {"multiChannelParameter": {
-                                    "mids": [CAMERA_SLOT.to_string()],
-                                    "mediaParameter": "{\"maxVideoSendCapabilities\":{\"caps\":{\"max-width\":1280,\"max-height\":1280,\"max-fps\":30,\"max-streams\":1,\"max-layers\":1,\"sequence-number\":1}}}"
-                                }}});
-                                let r = calling_headers(
-                                    http.post(&links.apply_channel_parameters).header("x-skypetoken", &auth.skype_token).header("Origin", consts::ORIGIN),
-                                    &chain_id,
-                                ).json(&caps).send().await;
-                                log::info!("applyChannelParameters: {:?}", r.map(|r| r.status()));
-                            }
-                        } else {
-                            log::warn!("camera toggled before the call was accepted; no media links yet");
-                        }
+                        camera_on = device.is_some();
+                        md_request_id += 1;
+                        signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
+                        None
+                    }
+                    Some(CallControl::SetScreenShare(on)) => {
+                        call.set_screen_share(on);
+                        share_signaled = on;
+                        md_request_id += 1;
+                        signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, on, md_request_id).await;
                         None
                     }
                 }
@@ -546,6 +545,13 @@ async fn run_call(
                     connected = true;
                     log::info!("call connected in {:.1}s", started.elapsed().as_secs_f32());
                     let _ = state_tx.send(CallState::Connected);
+                }
+                if share_signaled && !call.is_sharing() {
+                    // Capture ended on its own (picker cancelled, source
+                    // closed): tell Teams the share slot is idle again.
+                    share_signaled = false;
+                    md_request_id += 1;
+                    signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, false, md_request_id).await;
                 }
                 None
             }
@@ -658,6 +664,64 @@ fn merge_roster(
         roster.insert(p.id.clone(), p);
     }
     let _ = roster_tx.send(roster.values().cloned().collect());
+}
+
+/// Tell the media controller which of our video channels are sending
+/// (updateMediaDescriptions) and cap what we send (applyChannelParameters),
+/// mirroring the web client.
+#[allow(clippy::too_many_arguments)]
+async fn signal_video_state(
+    http: &reqwest::Client,
+    skype_token: &str,
+    chain_id: &str,
+    from: &ParticipantFrom,
+    links: Option<&MediaLinks>,
+    camera_on: bool,
+    sharing: bool,
+    request_id: u32,
+) {
+    let Some(links) = links else {
+        log::warn!("video toggled before the call was accepted; no media links yet");
+        return;
+    };
+    let descriptions: Vec<serde_json::Value> = (1..=VIDEO_SLOTS)
+        .map(|i| {
+            if i == CAMERA_SLOT && camera_on {
+                json!({"mid": i.to_string(), "direction": "sendrecv", "label": "main-video"})
+            } else if i == SHARE_SLOT && sharing {
+                json!({"mid": i.to_string(), "direction": "sendrecv", "label": "applicationsharing-video"})
+            } else {
+                json!({"mid": i.to_string(), "direction": "recvonly"})
+            }
+        })
+        .collect();
+    let tag = format!("{};v_1", from.participant_id);
+    let body = json!({"UpdateMediaDescriptions": {"mediaDescriptions": {
+        "descriptions": descriptions, "negotiationTag": tag, "requestId": request_id }}});
+    let r = calling_headers(
+        http.post(&links.update_media_descriptions).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+        chain_id,
+    ).json(&body).send().await;
+    log::info!("updateMediaDescriptions: {:?}", r.map(|r| r.status()));
+    let mut mids: Vec<String> = Vec::new();
+    if camera_on {
+        mids.push(CAMERA_SLOT.to_string());
+    }
+    if sharing {
+        mids.push(SHARE_SLOT.to_string());
+    }
+    if !mids.is_empty() {
+        let (w, h, fps) = if sharing { (1920, 1920, 15) } else { (1280, 1280, 30) };
+        let caps = json!({"applyChannelParameters": {"multiChannelParameter": {
+            "mids": mids,
+            "mediaParameter": format!("{{\"maxVideoSendCapabilities\":{{\"caps\":{{\"max-width\":{w},\"max-height\":{h},\"max-fps\":{fps},\"max-streams\":1,\"max-layers\":1,\"sequence-number\":{request_id}}}}}}}")
+        }}});
+        let r = calling_headers(
+            http.post(&links.apply_channel_parameters).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+            chain_id,
+        ).json(&caps).send().await;
+        log::info!("applyChannelParameters: {:?}", r.map(|r| r.status()));
+    }
 }
 
 /// Media-controller links handed to us in the acceptance.

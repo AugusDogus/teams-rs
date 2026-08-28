@@ -278,6 +278,11 @@ pub struct AppRoot {
     call_muted: bool,
     /// Whether our camera is on in the active call.
     call_camera: bool,
+    /// Whether we're sharing our screen in the active call.
+    call_sharing: bool,
+    /// When Share was last pressed: the button stays "on" while the desktop's
+    /// source picker is open, then follows the media plane.
+    call_share_requested: Option<std::time::Instant>,
     /// GPU-ready images for the latest video frame per slot (keyed by slot,
     /// cached by frame seq so a repaint doesn't re-upload).
     video_images: HashMap<usize, (u64, Arc<gpui::RenderImage>)>,
@@ -481,6 +486,8 @@ impl AppRoot {
             call: None,
             call_muted: false,
             call_camera: false,
+            call_sharing: false,
+            call_share_requested: None,
             video_images: HashMap::new(),
             call_connected_at: None,
             call_title: String::new(),
@@ -727,6 +734,8 @@ impl AppRoot {
         }
         self.call_connected_at = None;
         self.call_camera = false;
+        self.call_sharing = false;
+        self.call_share_requested = None;
         self.video_images.clear();
         cx.notify();
     }
@@ -739,6 +748,16 @@ impl AppRoot {
             if !self.call_camera {
                 self.video_images.remove(&LOCAL_PREVIEW);
             }
+            cx.notify();
+        }
+    }
+
+    /// Toggle screen sharing (the desktop's own picker chooses the source).
+    fn toggle_share(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            self.call_sharing = !self.call_sharing;
+            self.call_share_requested = Some(std::time::Instant::now());
+            call.set_screen_share(self.call_sharing);
             cx.notify();
         }
     }
@@ -3633,6 +3652,14 @@ impl AppRoot {
         let muted = self.call_muted;
         let speaking = !muted && call.is_speaking();
         let remote_speaking = call.remote_speaking();
+        // Share ends without a click when the picker is cancelled or the
+        // source goes away; give the request a moment to reach the media plane.
+        if self.call_sharing
+            && !call.is_sharing()
+            && self.call_share_requested.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2))
+        {
+            self.call_sharing = false;
+        }
         let status: String = match &state {
             CallState::Connecting => "Connecting…".into(),
             CallState::Connected => match self.call_connected_at {
@@ -3856,7 +3883,19 @@ impl AppRoot {
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx)))
                     })
-                    .child(Self::call_button("call-share", "screen-share", "Share", t.overlay_strong, t.text, false, t))
+                    .child({
+                        let sharing = self.call_sharing;
+                        Self::call_button(
+                            "call-share",
+                            "screen-share",
+                            if sharing { "Stop sharing" } else { "Share" },
+                            if sharing { t.accent } else { t.overlay_strong },
+                            if sharing { gpui::white() } else { t.text },
+                            true,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx)))
+                    })
                     .child(
                         Self::call_button("call-leave", "phone-off", "Leave", t.danger, gpui::white(), true, t)
                             .on_click(cx.listener(|this, _, _, cx| this.end_call(cx))),

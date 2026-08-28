@@ -49,6 +49,10 @@ audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
 openh264 = "0.9"
 nokhwa = { version = "0.10", features = ["input-v4l"] }
+# Screen share: xdg-desktop-portal ScreenCast (ashpd, pure Rust over D-Bus)
+# feeding a PipeWire stream (the pipewire crate is already linked via cpal).
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"] }
+pipewire = "0.10"
 flate2 = "1.1.9"
 
 [profile.dev]

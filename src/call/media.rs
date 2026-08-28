@@ -170,6 +170,10 @@ pub struct RustMedia {
     video_tx: mpsc::Sender<VideoOut>,
     /// Set to true to stop the running camera thread.
     camera_stop: Arc<AtomicBool>,
+    /// Set to true to stop the running screen-share threads.
+    screen_stop: Arc<AtomicBool>,
+    /// True while a screen share is running.
+    sharing: Arc<AtomicBool>,
     /// Keyframe requests from the SFU, consumed by the camera encoder.
     keyframe_wanted: Arc<AtomicBool>,
 }
@@ -221,6 +225,8 @@ impl RustMedia {
         let video: Arc<Mutex<VideoState>> = Arc::new(Mutex::new(VideoState::default()));
         let (video_tx, video_rx) = mpsc::channel::<VideoOut>();
         let camera_stop = Arc::new(AtomicBool::new(false));
+        let screen_stop = Arc::new(AtomicBool::new(false));
+        let sharing = Arc::new(AtomicBool::new(false));
         let keyframe_wanted = Arc::new(AtomicBool::new(false));
 
         // Network engine thread.
@@ -282,8 +288,52 @@ impl RustMedia {
             video,
             video_tx,
             camera_stop,
+            screen_stop,
+            sharing,
             keyframe_wanted,
         })
+    }
+
+    /// Start (or stop) sharing the screen on [`SHARE_SLOT`]. Starting opens the
+    /// desktop portal's source picker.
+    pub fn set_screen_share(&self, on: bool) {
+        self.screen_stop.store(true, Ordering::Relaxed);
+        if !on {
+            self.sharing.store(false, Ordering::Relaxed);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        self.screen_stop.store(false, Ordering::Relaxed);
+        self.sharing.store(true, Ordering::Relaxed);
+        let stop = self.screen_stop.clone();
+        let sharing = self.sharing.clone();
+        let video_tx = self.video_tx.clone();
+        let keyframe_wanted = self.keyframe_wanted.clone();
+        let (frame_tx, frame_rx) = mpsc::sync_channel::<crate::call::screen::ScreenFrame>(2);
+        {
+            let stop = stop.clone();
+            let _ = std::thread::Builder::new()
+                .name("teams-screen-encode".into())
+                .spawn(move || {
+                    if let Err(e) = screen_encode_loop(frame_rx, video_tx, keyframe_wanted, stop) {
+                        log::warn!("screen encode loop ended: {e:#}");
+                    }
+                });
+        }
+        let _ = std::thread::Builder::new()
+            .name("teams-screen-capture".into())
+            .spawn(move || {
+                if let Err(e) = crate::call::screen::run_capture(frame_tx, stop.clone()) {
+                    log::warn!("screen share ended: {e:#}");
+                }
+                sharing.store(false, Ordering::Relaxed);
+                stop.store(true, Ordering::Relaxed);
+            });
+    }
+
+    /// Whether a screen share is currently running.
+    pub fn is_sharing(&self) -> bool {
+        self.sharing.load(Ordering::Relaxed)
     }
 
     /// Shared video frames (remote slots + local preview).
@@ -327,6 +377,12 @@ impl RustMedia {
     /// Shared "remote audio arriving" flag (for a UI handle).
     pub fn remote_speaking_flag(&self) -> Arc<AtomicBool> {
         self.remote_speaking.clone()
+    }
+
+    /// Shared "screen share running" flag (cleared when capture ends, e.g.
+    /// the portal dialog was cancelled).
+    pub fn sharing_flag(&self) -> Arc<AtomicBool> {
+        self.sharing.clone()
     }
 
     /// Shared speaking flag (for a UI handle that outlives borrows).
@@ -1275,6 +1331,75 @@ fn camera_loop(
     }
     src.stop();
     log::info!("camera stopped");
+    Ok(())
+}
+
+/// Encode captured screen frames (screen-content tuned H.264) and send them
+/// on [`SHARE_SLOT`].
+fn screen_encode_loop(
+    frames: mpsc::Receiver<crate::call::screen::ScreenFrame>,
+    video_tx: mpsc::Sender<VideoOut>,
+    keyframe_wanted: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) -> Result<()> {
+    use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, Profile, RateControlMode, UsageType};
+    use openh264::formats::{RgbSliceU8, YUVBuffer};
+    let fps = 15u32;
+    let cfg = EncoderConfig::new()
+        .usage_type(UsageType::ScreenContentRealTime)
+        .rate_control_mode(RateControlMode::Bitrate)
+        .bitrate(BitRate::from_bps(2_500_000))
+        .max_frame_rate(FrameRate::from_hz(fps as f32))
+        .profile(Profile::Baseline);
+    let mut enc = Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).context("h264 encoder")?;
+    let mut rtp_ts: u32 = rand::random();
+    let mut last_dims = (0usize, 0usize);
+    let mut n: u64 = 0;
+    while !stop.load(Ordering::Relaxed) {
+        let f = match frames.recv_timeout(Duration::from_millis(200)) {
+            Ok(f) => f,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        // H.264 wants even dimensions; crop a pixel if needed.
+        let (w, h) = (f.width & !1, f.height & !1);
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let rgb: std::borrow::Cow<[u8]> = if (w, h) == (f.width, f.height) {
+            std::borrow::Cow::Borrowed(&f.rgb)
+        } else {
+            let mut v = Vec::with_capacity(w * h * 3);
+            for y in 0..h {
+                v.extend_from_slice(&f.rgb[y * f.width * 3..y * f.width * 3 + w * 3]);
+            }
+            std::borrow::Cow::Owned(v)
+        };
+        if (w, h) != last_dims {
+            log::info!("screen share encoding at {w}x{h}");
+            last_dims = (w, h);
+            enc.force_intra_frame();
+        }
+        if keyframe_wanted.swap(false, Ordering::Relaxed) {
+            enc.force_intra_frame();
+        }
+        let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (w, h)));
+        let ts = rtp_ts;
+        rtp_ts = rtp_ts.wrapping_add(90_000 / fps);
+        match enc.encode(&yuv) {
+            Ok(bs) => {
+                let data = bs.to_vec();
+                n += 1;
+                if n % 30 == 1 {
+                    log::info!("screen share: frame {n}, {} B", data.len());
+                }
+                if !data.is_empty() && video_tx.send(VideoOut { slot: SHARE_SLOT, rtp_ts: ts, data }).is_err() {
+                    break;
+                }
+            }
+            Err(e) => log::debug!("screen h264 encode: {e}"),
+        }
+    }
     Ok(())
 }
 

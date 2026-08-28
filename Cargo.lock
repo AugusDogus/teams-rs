@@ -8225,6 +8225,7 @@ name = "teams-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ashpd",
  "audiopus",
  "base64",
  "chrono",
@@ -8246,6 +8247,7 @@ dependencies = [
  "nnnoiseless",
  "nokhwa",
  "openh264",
+ "pipewire",
  "rand 0.8.8",
  "reqwest",
  "reqwest_client",

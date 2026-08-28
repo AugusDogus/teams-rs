@@ -131,14 +131,29 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   headlessly via Xvfb + ImageMagick + xdotool so iteration never touches the
   real desktop.
 
-Audio calling is functionally complete. Remaining is productization:
-- [ ] Wire calling into the GPUI app: replace the `open_meeting_window()` stub
-  with an in-call surface (join/leave, mute, roster), driven by `call::gst` +
-  the signaling in `call-probe` lifted into a reusable module.
-- [ ] Real mic is already the probe default (`autoaudiosrc`); add device
-  selection + a proper mute (endpoint state `isMuted`).
-- [ ] Video (backfill the rejected mids in `from_teams_answer` and template the
-  video m-lines) and screen share.
+- [x] **Video.** Offer 1 `main-video` + 1 `applicationsharing-video` (Teams
+  rejects extra main-video mids) with exactly PT 107/99 (Teams renumbers
+  otherwise). Camera via nokhwa (V4L2) or a synthetic pattern
+  (`TEAMS_DEBUG_CAMERA=test`), openh264 baseline, local preview tile, FIR
+  keyframe requests honored. The SFU sends on undeclared SSRCs without a mid
+  header ext, so incoming RTP is peeked and mapped to a video slot before
+  str0m sees it. Turning video on/off also does the web client's signaling:
+  `updateMediaDescriptions` (slot sendrecv + label) and
+  `applyChannelParameters` (`maxVideoSendCapabilities`).
+- [x] **Screen share.** `call::screen`: xdg-desktop-portal ScreenCast (ashpd,
+  the desktop's own picker) feeding a PipeWire stream, BGRx/RGBx → RGB →
+  openh264 `ScreenContentRealTime` on the share slot at 15 fps. The share flag
+  follows the capture thread, so cancelling the picker resets the button and
+  retracts the share signaling. The portal can't be driven headlessly; the
+  failure path is what's verified in Xvfb.
+
+Remaining:
+- [ ] Receive another participant's video: subscribe with
+  `applyChannelParameters` `controlVideoStreaming` (`sourceId` from the roster
+  `mediaStreams[type=video]`, `streamMsid`, `fmtParams max-fs/max-fps/max-mbps`)
+  and attribute decoded slots to participants.
+- [ ] Camera picker (pre-join / in-call); in-call device switching; echo
+  cancellation for speaker playback.
 
 Note: each probe run creates a call leg (a transient endpoint); it doesn't send
 a leave, so a ghost participant may linger until it times out.
