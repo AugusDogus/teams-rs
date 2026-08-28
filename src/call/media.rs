@@ -212,6 +212,8 @@ fn net_loop(
     let mut pcm = vec![0i16; OPUS_FRAME * 6];
     let mut buf = vec![0u8; 2000];
     let mut pt: Option<Pt> = None;
+    // Receive diagnostics: (last log, media packets, decoded samples).
+    let rx_stats = std::cell::Cell::new((Instant::now(), 0u32, 0usize));
 
     // Drain helper: run poll_output until Timeout, honouring the single-mutation
     // invariant. Returns the next deadline.
@@ -252,6 +254,12 @@ fn net_loop(
                         };
                         match decoder.decode(Some(packet), out, false) {
                             Ok(n) => {
+                                let (t, pk, sm) = rx_stats.get();
+                                rx_stats.set((t, pk + 1, sm + n));
+                                if t.elapsed() >= Duration::from_secs(2) {
+                                    log::info!("rx: {} audio pkts, {} samples decoded", pk + 1, sm + n);
+                                    rx_stats.set((Instant::now(), 0, 0));
+                                }
                                 let mut ring = playback.lock().unwrap();
                                 for s in &pcm[..n] {
                                     ring.push_back(*s as f32 / 32768.0);
@@ -298,6 +306,25 @@ fn net_loop(
                     match rtc.sdp_api().accept_answer(p, answer) {
                         Ok(()) => log::info!("answer accepted"),
                         Err(e) => log::warn!("accept_answer: {e}"),
+                    }
+                    // Teams' SFU sends audio on the SSRC(s) from its
+                    // `x-ssrc-range` (translated to `a=ssrc` lines by
+                    // `sdp::from_teams_answer`) and never sets the `mid` RTP
+                    // header extension, so str0m can't map the stream
+                    // dynamically. Declare each SSRC as an expected rx stream
+                    // explicitly, or every incoming packet is dropped.
+                    let mut declared: Vec<u32> = text
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("a=ssrc:"))
+                        .filter_map(|l| l.split_whitespace().next()?.parse::<u32>().ok())
+                        .collect();
+                    declared.dedup();
+                    for ssrc in declared {
+                        if rtc.direct_api().stream_rx(&ssrc.into()).is_none() {
+                            rtc.direct_api().expect_stream_rx(ssrc.into(), None, mid, None);
+                        }
+                        let known = rtc.direct_api().stream_rx(&ssrc.into()).is_some();
+                        log::info!("rx stream ssrc {ssrc}: {}", if known { "expected" } else { "NOT mapped" });
                     }
                     // Belt and braces: also feed the relay candidates explicitly.
                     for line in text.lines().filter_map(|l| l.strip_prefix("a=")) {

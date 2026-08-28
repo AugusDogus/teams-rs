@@ -246,6 +246,23 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
             .and_then(|m| m.split_whitespace().next())
             .map(String::from)
     });
+    // Teams declares the SSRCs it will send with `a=x-ssrc-range:lo-hi` (for
+    // audio a single value, e.g. `1000-1000`) instead of `a=ssrc` lines, and
+    // its SFU doesn't put the `mid` header extension on RTP. A standards-based
+    // stack (str0m) can only map an undeclared SSRC via that extension, so
+    // without this it silently drops every incoming packet: no remote audio.
+    // Translate the range into explicit `a=ssrc` declarations.
+    let remote_ssrcs: Vec<u32> = teams_sdp
+        .lines()
+        .filter_map(|l| l.strip_prefix("a=x-ssrc-range:"))
+        .filter_map(|r| {
+            let (lo, hi) = r.trim().split_once('-')?;
+            let (lo, hi): (u32, u32) = (lo.parse().ok()?, hi.parse().ok()?);
+            Some((lo..=hi.min(lo + 15)).collect::<Vec<u32>>())
+        })
+        .flatten()
+        .collect();
+
     // Teams' ICE candidates, sanitized for GStreamer: UDP only, `MTURNID` stripped.
     let candidates: Vec<String> = teams_sdp
         .lines()
@@ -313,6 +330,9 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
     // Append Teams' relay candidates, then mark the set complete.
     out.extend(candidates);
     out.push("a=end-of-candidates".to_string());
+    for ssrc in remote_ssrcs {
+        out.push(format!("a=ssrc:{ssrc} cname:teams-sfu"));
+    }
     out.join(sep)
 }
 
@@ -379,8 +399,18 @@ mod tests {
         assert!(!out.contains("MTURNID"));
         assert!(!out.contains("tcp-pass"));
         assert!(!out.contains("192.168.1.5"));
-        assert!(!out.contains("a=ssrc"));
+        assert!(!out.contains("a=ssrc:1 cname:x"));
         assert!(!out.contains("LOCALUFRAG"));
+    }
+
+    #[test]
+    fn answer_declares_teams_ssrc_range_as_ssrc_lines() {
+        let offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\n\
+             a=setup:actpass\r\na=ice-ufrag:L\r\na=ice-pwd:P\r\na=mid:0\r\na=sendrecv\r\n";
+        let teams = "m=audio 3480 RTP/SAVP 111\r\nc=IN IP4 52.115.206.68\r\n\
+             a=setup:passive\r\na=ice-ufrag:R\r\na=ice-pwd:RP\r\na=x-ssrc-range:1000-1000\r\n";
+        let out = from_teams_answer(offer, teams);
+        assert!(out.contains("a=ssrc:1000 cname:teams-sfu"), "{out}");
     }
 
     #[test]
