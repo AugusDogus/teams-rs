@@ -3742,26 +3742,33 @@ impl AppRoot {
                 *in_row = 0;
             }
         };
-        // Remote video slots (1..=4) in ascending order, handed to the other
-        // participants in order; the SFU fills slots as people turn cameras on.
-        let mut remote_slots: Vec<usize> = video.keys().copied().filter(|k| *k >= 1 && *k < SHARE_SLOT).collect();
-        remote_slots.sort_unstable();
-        let mut remote_iter = remote_slots.into_iter();
         if !in_roster {
             let el = tile(self.my_name.clone(), self.my_id.clone(), Some(self.my_id.clone()), true, muted, speaking, video.get(&LOCAL_PREVIEW).cloned(), cx);
             push(el, &mut grid, &mut row, &mut in_row);
         }
-        // With exactly one other participant, incoming audio is unambiguously
-        // theirs; the SFU doesn't attribute the mix beyond that.
+        // Incoming audio is one mix; the SFU names the dominant speaker on
+        // its control channel. Until it has, with exactly one other
+        // participant the audio is unambiguously theirs.
         let others = people.iter().filter(|p| p.id != me_id).count();
+        let any_dominant = people.iter().any(|p| p.dominant);
         for p in &people {
             let is_me = p.id == me_id;
             let user_id = p.id.strip_prefix("8:orgid:").map(String::from);
-            let ring = if is_me { speaking } else { others == 1 && remote_speaking };
-            let vid = if is_me {
-                video.get(&LOCAL_PREVIEW).cloned()
+            let ring = if is_me {
+                speaking
+            } else if any_dominant {
+                p.dominant && remote_speaking
             } else {
-                remote_iter.next().and_then(|s| video.get(&s).cloned())
+                others == 1 && remote_speaking
+            };
+            // Remote video sits on the slot the session subscribed for them;
+            // our own tile shows the local preview, or our other device's
+            // camera when it's the one sending.
+            let slot_frame = p.video_slot.and_then(|s| video.get(&s).cloned());
+            let vid = if is_me {
+                video.get(&LOCAL_PREVIEW).cloned().or(slot_frame)
+            } else {
+                slot_frame
             };
             let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, is_me && muted, ring, vid, cx);
             push(el, &mut grid, &mut row, &mut in_row);

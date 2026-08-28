@@ -115,12 +115,29 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
     let video_sections = section_ssrcs.len();
     let mut video_index = 0usize;
 
+    // Pseudo-ssrc for the data section's `x-ssrc-range` (Teams wants one on
+    // every section; nothing is ever sent on it).
+    let data_ssrc = ssrc
+        .as_deref()
+        .and_then(|s| s.parse::<u32>().ok())
+        .map(|s| s.wrapping_add(7))
+        .unwrap_or(3_849_862_538);
+
     let mut out: Vec<String> = Vec::new();
     let mut in_audio = false;
+    let mut in_data = false;
     let mut fmtp_added = has_opus_fmtp;
     for line in lines {
         if let Some(rest) = line.strip_prefix("m=") {
             in_audio = rest.starts_with("audio");
+            in_data = rest.starts_with("application");
+            // The data channel, in Teams' dialect: an `x-data` section with
+            // pseudo payload types (the SCTP association still rides DTLS).
+            if in_data {
+                let port = host_port.as_deref().unwrap_or("9");
+                out.push(format!("m=x-data {port} RTP/SAVP 127 126"));
+                continue;
+            }
             // Rewrite the m-line port to the real host RTP port (Teams wants a
             // live port on every bundled m-line, never 0/9).
             let rest = match &host_port {
@@ -173,6 +190,21 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         // signaling-feedback channel, the section's ssrc range, and the label
         // that tells the media controller what the channel is for (the last
         // video section is the screen-share channel).
+        if line.starts_with("c=") && in_data {
+            match (line.contains("0.0.0.0"), &host_ip) {
+                (true, Some(ip)) => out.push(format!("c=IN IP4 {ip}")),
+                _ => out.push(line.to_string()),
+            }
+            out.push("a=x-data-protocol:sctp".to_string());
+            out.push(format!("a=x-ssrc-range:{data_ssrc}-{data_ssrc}"));
+            out.push("a=rtpmap:127 x-data/90000".to_string());
+            out.push("a=rtpmap:126 rtx/90000".to_string());
+            out.push("a=fmtp:126 apt=127".to_string());
+            out.push("a=sendrecv".to_string());
+            out.push("a=rtcp-mux".to_string());
+            out.push("a=label:data".to_string());
+            continue;
+        }
         if line.starts_with("c=") && !in_audio {
             match (line.contains("0.0.0.0"), &host_ip) {
                 (true, Some(ip)) => out.push(format!("c=IN IP4 {ip}")),
@@ -200,10 +232,13 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
                 continue;
             }
         }
-        // Trickle ICE option, right after the ICE credentials.
+        // Trickle ICE option, right after the ICE credentials (unless the
+        // stack already declares it).
         if line.starts_with("a=ice-pwd:") {
             out.push(line.to_string());
-            out.push("a=ice-options:trickle".to_string());
+            if !webrtc_sdp.contains("a=ice-options:trickle") {
+                out.push("a=ice-options:trickle".to_string());
+            }
             continue;
         }
         // Teams' Opus fmtp.
@@ -283,7 +318,8 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
     let relay_ip = teams_sdp
         .lines()
         .find_map(|l| l.strip_prefix("c=IN IP4 ").map(|s| s.trim().to_string()));
-    // Per Teams m-section: (port, ssrcs from x-ssrc-range).
+    // Per Teams m-section: (port, ssrcs from x-ssrc-range). The data section
+    // gets a pseudo range too; nothing is declared for it.
     struct RemoteSection {
         port: String,
         ssrcs: Vec<u32>,
@@ -319,10 +355,13 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
     // ---- Walk our offer, section by section ----
     let mut out: Vec<String> = Vec::new();
     let mut section: Option<usize> = None; // index into `remote` for the current m-section
-    let flush_transport = |out: &mut Vec<String>, idx: usize| {
+    let flush_transport = |out: &mut Vec<String>, idx: usize, is_data: bool| {
         if idx == 0 {
             out.extend(candidates.iter().cloned());
             out.push("a=end-of-candidates".to_string());
+        }
+        if is_data {
+            return;
         }
         if let Some(r) = remote.get(idx) {
             for ssrc in &r.ssrcs {
@@ -330,11 +369,13 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
             }
         }
     };
+    let mut in_data = false;
     for line in local_offer.split(sep) {
         if let Some(rest) = line.strip_prefix("m=") {
             if let Some(prev) = section {
-                flush_transport(&mut out, prev);
+                flush_transport(&mut out, prev, in_data);
             }
+            in_data = rest.starts_with("application");
             let idx = section.map(|i| i + 1).unwrap_or(0);
             section = Some(idx);
             let port = remote.get(idx).map(|r| r.port.as_str()).unwrap_or("0");
@@ -384,15 +425,56 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
         out.push(line.to_string());
     }
     if let Some(prev) = section {
-        flush_transport(&mut out, prev);
+        flush_transport(&mut out, prev, in_data);
     }
     out.push(String::new());
     out.join(sep)
 }
 
+/// The `a=x-source-streamid` Teams assigns to one of our m-sections in its
+/// answer: the `streamMsid` a video source request must name.
+pub fn source_stream_id(teams_sdp: &str, mid: &str) -> Option<String> {
+    let want = format!("a=mid:{mid}");
+    teams_sdp
+        .split("\nm=")
+        .find(|section| section.lines().any(|l| l.trim_end() == want))
+        .and_then(|section| {
+            section
+                .lines()
+                .find_map(|l| l.trim_end().strip_prefix("a=x-source-streamid:").map(str::to_string))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_channel_section_becomes_teams_x_data() {
+        let offer = "v=0\r\ns=-\r\na=group:BUNDLE a v d\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=candidate:1 1 udp 2 10.1.2.3 5000 typ host\r\na=mid:a\r\na=ssrc:1000 cname:x\r\nm=video 9 UDP/TLS/RTP/SAVPF 107 99\r\nc=IN IP4 0.0.0.0\r\na=mid:v\r\na=ssrc:2000 cname:x\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:d\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n";
+        let teams = to_teams_offer(offer);
+        assert!(teams.contains("m=x-data 5000 RTP/SAVP 127 126\r\nc=IN IP4 10.1.2.3\r\na=x-data-protocol:sctp\r\na=x-ssrc-range:1007-1007\r\na=rtpmap:127 x-data/90000\r\na=rtpmap:126 rtx/90000\r\na=fmtp:126 apt=127\r\na=sendrecv\r\na=rtcp-mux\r\na=label:data\r\na=mid:2\r\na=sctp-port:5000"), "{teams}");
+        assert!(teams.contains("a=group:BUNDLE 0 1 2"));
+        // The data section is not a video section: exactly one main-video label.
+        assert_eq!(teams.matches("a=label:").count(), 3);
+        assert!(teams.contains("a=label:main-video") || teams.contains("a=label:applicationsharing-video"));
+
+        // Coming back, the application m-line keeps its standard form with
+        // Teams' port and gets no ssrc declarations.
+        let answer = "v=0\r\nc=IN IP4 52.1.1.1\r\nm=audio 3480 RTP/SAVP 111\r\na=x-ssrc-range:26-26\r\na=setup:passive\r\nm=video 3480 RTP/SAVP 107 99\r\na=x-ssrc-range:27-27\r\nm=x-data 3480 RTP/SAVP 127 126\r\na=x-ssrc-range:99-99\r\n";
+        let ours = from_teams_answer(offer, answer);
+        assert!(ours.contains("m=application 3480 UDP/DTLS/SCTP webrtc-datachannel"), "{ours}");
+        assert!(!ours.contains("a=ssrc:99 "), "{ours}");
+        assert!(ours.contains("a=ssrc:27 cname:teams-sfu"));
+    }
+
+    #[test]
+    fn source_stream_id_is_per_section() {
+        let sdp = "v=0\r\nm=audio 1 RTP/SAVP 111\r\na=x-source-streamid:5674\r\na=mid:0\r\nm=video 1 RTP/SAVP 107\r\na=x-source-streamid:5675\r\na=mid:1\r\nm=video 1 RTP/SAVP 107\r\na=x-source-streamid:5676\r\na=mid:2\r\n";
+        assert_eq!(source_stream_id(sdp, "1").as_deref(), Some("5675"));
+        assert_eq!(source_stream_id(sdp, "2").as_deref(), Some("5676"));
+        assert_eq!(source_stream_id(sdp, "7"), None);
+    }
 
     const CAPTURED_OFFER: &str = include_str!("../../tests/fixtures/offer.sdp");
 

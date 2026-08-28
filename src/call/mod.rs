@@ -7,6 +7,7 @@
 //! dialect. See `docs/native-calling.md`.
 
 pub mod join;
+pub mod mcp;
 pub mod media;
 pub mod screen;
 pub mod sdp;

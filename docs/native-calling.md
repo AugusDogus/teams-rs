@@ -147,13 +147,32 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   retracts the share signaling. The portal can't be driven headlessly; the
   failure path is what's verified in Xvfb.
 
+- [x] **Receiving video.** The SFU routes a participant's camera onto one
+  of our receive slots only on request. The web client's "source request"
+  goes over its *media control plane*: a `main-channel` SCTP data channel
+  (offered as Teams' `m=x-data ... RTP/SAVP 127 126` section, see
+  `sdp::to_teams_offer`) carrying framed JSON (`call::mcp`, 11-byte header +
+  `[1]` + JSON array). Handshake `syn`/`ack`, then
+  `{"type":"sr","controlVideoStreaming":{"sequenceNumber","controlInfo":
+  {"sourceId","streamMsid","fmtParams":[{"max-fs","max-mbps","max-fps"}]}}}`
+  where `sourceId` is the participant's roster `mediaStreams[label=main-video
+  && direction=send*].sourceId` and `streamMsid` is the (numeric)
+  `a=x-source-streamid` of our slot in the SFU's answer. The SFU answers
+  `sr_res` (`ok` / `parsing_error`: it wants numbers, and `fmtParams` as an
+  array). The same request as HTTP `applyChannelParameters` is accepted (202)
+  and ignored. The SFU forwards at the downlink rate the receiver advertises
+  with REMB (its packets carry no transport-cc extension), so the media
+  plane sends REMB once a second per video SSRC; without it the SFU sent
+  ~6 fps with dropped references. `dsh` messages on the same channel name the
+  dominant speaker by audio source id, used for the speaking ring.
+  Verified headlessly with a second endpoint of our own sending the test
+  pattern (`TEAMS_DEBUG_ANY_SOURCE=1` lets the GUI subscribe to it).
+
 Remaining:
-- [ ] Receive another participant's video: subscribe with
-  `applyChannelParameters` `controlVideoStreaming` (`sourceId` from the roster
-  `mediaStreams[type=video]`, `streamMsid`, `fmtParams max-fs/max-fps/max-mbps`)
-  and attribute decoded slots to participants.
 - [ ] Camera picker (pre-join / in-call); in-call device switching; echo
   cancellation for speaker playback.
+- [ ] Multiple remote cameras at once (Teams accepted only one `main-video`
+  receive slot in the offer); adaptive REMB from observed loss.
 
 Note: each probe run creates a call leg (a transient endpoint); it doesn't send
 a leave, so a ghost participant may linger until it times out.

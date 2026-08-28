@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::auth::TokenManager;
-use crate::call::media::{CameraSource, MediaOptions, RustMedia, VideoState, CAMERA_SLOT, SHARE_SLOT, VIDEO_SLOTS};
+use crate::call::media::{CameraSource, McpEvent, MediaOptions, RustMedia, VideoState, CAMERA_SLOT, SHARE_SLOT, VIDEO_SLOTS};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
@@ -51,6 +51,19 @@ pub struct CallParticipant {
     pub name: String,
     /// `true` while the participant is actively in the call.
     pub active: bool,
+    /// Media-controller source id of this participant's camera stream, when
+    /// one of their endpoints (other than ours) is sending video.
+    pub video_source: Option<i64>,
+    /// Same for their screen share.
+    pub share_source: Option<i64>,
+    /// Which of our video slots carries their camera (see
+    /// [`CallHandle::video_frames`]); set once we've subscribed to it.
+    pub video_slot: Option<usize>,
+    /// Media-controller source id of their audio stream (dominant-speaker
+    /// history names speakers by it).
+    pub audio_source: Option<i64>,
+    /// The SFU currently reports them as the dominant speaker.
+    pub dominant: bool,
 }
 
 /// What we're joining.
@@ -364,6 +377,7 @@ async fn run_call(
     // 6. Collect the media offer built in parallel above, shaped for Teams.
     log::debug!("signaling ready in {:.1}s", started.elapsed().as_secs_f32());
     let (call, raw_offer) = offer_task.await.context("media offer task")??;
+    let mut mcp_rx = call.mcp_events();
     if let Ok(mut l) = local.lock() {
         *l = Some(LocalMic {
             speaking: call.speaking_flag(),
@@ -405,12 +419,14 @@ async fn run_call(
     .await
     .context("join POST")?;
     let body = resp.text().await.unwrap_or_default();
+    log::debug!("join response: {body}");
     let mut roster: std::collections::BTreeMap<String, CallParticipant> = Default::default();
+    let mut subs = Subscriptions::default();
     if let Some(parts) = serde_json::from_str::<serde_json::Value>(&body)
         .ok()
         .and_then(|j| j.pointer("/roster/participants")?.as_object().cloned())
     {
-        merge_roster(&mut roster, participants_from(&parts), &roster_tx);
+        merge_roster(&mut roster, participants_from(&parts, &from.endpoint_id), &roster_tx, &subs);
     }
 
     // Activate event delivery (broker long-poll pushes roster/answer to Trouter).
@@ -456,13 +472,66 @@ async fn run_call(
     let mut state_seq = 1i64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
+        let mut roster_dirty = false;
         let answer = tokio::select! {
             a = answer_rx.recv() => a,
+            ev = async {
+                match mcp_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match ev {
+                    Some(McpEvent::Open) => {
+                        // Handshake: what we can receive (dominant speaker
+                        // history) and send (source requests).
+                        call.send_mcp(&[json!({"type": "syn", "client_capabilities": ["dsh", "sr"]})]);
+                    }
+                    Some(McpEvent::Closed) => subs.mcp = false,
+                    Some(McpEvent::Messages(msgs)) => {
+                        for m in msgs {
+                            match m.get("type").and_then(|t| t.as_str()) {
+                                Some("ack") => {
+                                    let takes_sr = m
+                                        .get("receive_capabilities")
+                                        .and_then(|c| c.as_array())
+                                        .is_some_and(|c| c.iter().any(|x| x.as_str() == Some("sr")));
+                                    log::info!("mcp handshake done; source requests over mcp: {takes_sr}");
+                                    if takes_sr && !subs.mcp {
+                                        // Re-issue anything we asked for over HTTP.
+                                        subs.mcp = true;
+                                        subs.video = None;
+                                        subs.share = None;
+                                        roster_dirty = true;
+                                    }
+                                }
+                                Some("sr_res") => log::info!(
+                                    "source request {} -> {}",
+                                    m.get("sequenceNumber").cloned().unwrap_or_default(),
+                                    m.get("result").and_then(|r| r.as_str()).unwrap_or("?")
+                                ),
+                                Some("dsh") => {
+                                    // Most recent dominant speaker first, by audio source id.
+                                    let top = m.pointer("/history/0").and_then(|v| v.as_i64());
+                                    if top != subs.dominant {
+                                        subs.dominant = top;
+                                        publish_roster(&roster, &roster_tx, &subs);
+                                    }
+                                }
+                                other => log::debug!("mcp message {other:?} ignored"),
+                            }
+                        }
+                    }
+                    None => mcp_rx = None,
+                }
+                None
+            }
             f = frames_rx.recv() => match f {
                 Some(frame) => {
                     log_frame(&frame);
-                    if let Some(parts) = roster_from_frame(&frame) {
-                        merge_roster(&mut roster, parts, &roster_tx);
+                    if let Some(parts) = roster_from_frame(&frame, &from.endpoint_id) {
+                        merge_roster(&mut roster, parts, &roster_tx, &subs);
+                        roster_dirty = true;
                     }
                     if media_links.is_none() {
                         media_links = extract_media_links(&frame);
@@ -536,6 +605,7 @@ async fn run_call(
                         share_signaled = on;
                         md_request_id += 1;
                         signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, on, md_request_id).await;
+                        roster_dirty = true;
                         None
                     }
                 }
@@ -545,6 +615,7 @@ async fn run_call(
                     connected = true;
                     log::info!("call connected in {:.1}s", started.elapsed().as_secs_f32());
                     let _ = state_tx.send(CallState::Connected);
+                    roster_dirty = true;
                 }
                 if share_signaled && !call.is_sharing() {
                     // Capture ended on its own (picker cancelled, source
@@ -562,9 +633,23 @@ async fn run_call(
             log::debug!("teams answer:\n{answer}");
             log::debug!("templated answer:\n{webrtc_answer}");
             match call.set_answer(&webrtc_answer) {
-                Ok(()) => answered = true,
+                Ok(()) => {
+                    answered = true;
+                    subs.camera_msid = sdp::source_stream_id(&answer, &CAMERA_SLOT.to_string());
+                    subs.share_msid = sdp::source_stream_id(&answer, &SHARE_SLOT.to_string());
+                    roster_dirty = true;
+                }
                 Err(e) => log::warn!("set_answer failed: {e:#}"),
             }
+        }
+        // Source requests only count once media is up (the web client
+        // postpones them until its transport is connected, and the SFU
+        // ignored ours when sent a second early).
+        if roster_dirty
+            && connected
+            && reconcile_subscriptions(&http, &auth.skype_token, &chain_id, media_links.as_ref(), &roster, &mut subs, &call, &from.id).await
+        {
+            publish_roster(&roster, &roster_tx, &subs);
         }
     }
 }
@@ -626,7 +711,7 @@ fn log_frame(frame: &str) {
 /// Parse a `rosterUpdate` Trouter frame into a participant list.
 /// Parse a `participants` map (the join response's full roster, or a
 /// `rosterUpdate` delta) into participants.
-fn participants_from(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<CallParticipant> {
+fn participants_from(parts: &serde_json::Map<String, serde_json::Value>, my_endpoint: &str) -> Vec<CallParticipant> {
     parts
         .iter()
         .map(|(id, p)| CallParticipant {
@@ -637,21 +722,48 @@ fn participants_from(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<
                 .unwrap_or("")
                 .to_string(),
             active: p.get("state").and_then(|s| s.as_str()) == Some("active"),
+            video_source: sending_source(p, my_endpoint, "main-video"),
+            share_source: sending_source(p, my_endpoint, "applicationsharing-video"),
+            video_slot: None,
+            audio_source: sending_source(p, "", "main-audio"),
+            dominant: false,
         })
         .collect()
+}
+
+/// The `sourceId` of a stream labelled `label` that one of this participant's
+/// endpoints (not ours) is sending: `endpoints.*.call.mediaStreams[]` with a
+/// `send*` direction. This is what a source request subscribes to.
+fn sending_source(participant: &serde_json::Value, my_endpoint: &str, label: &str) -> Option<i64> {
+    participant
+        .get("endpoints")?
+        .as_object()?
+        .iter()
+        .filter(|(ep_id, _)| ep_id.as_str() != my_endpoint)
+        .find_map(|(_, ep)| {
+            ep.pointer("/call/mediaStreams")?.as_array()?.iter().find_map(|s| {
+                let is_label = s.get("label").and_then(|l| l.as_str()) == Some(label);
+                let sending = s.get("direction").and_then(|d| d.as_str()).is_some_and(|d| d.starts_with("send"));
+                if is_label && sending {
+                    s.get("sourceId").and_then(|v| v.as_i64())
+                } else {
+                    None
+                }
+            })
+        })
 }
 
 /// Participants mentioned by a `rosterUpdate` frame. Teams sends the full
 /// roster once (in the join response) and only *deltas* afterwards, so this
 /// must be merged into the known roster, not substituted for it.
-fn roster_from_frame(frame: &str) -> Option<Vec<CallParticipant>> {
+fn roster_from_frame(frame: &str, my_endpoint: &str) -> Option<Vec<CallParticipant>> {
     let data = frame.splitn(4, ':').nth(3)?;
     let outer: serde_json::Value = serde_json::from_str(data).ok()?;
     if !outer.get("url").and_then(|u| u.as_str())?.contains("rosterUpdate") {
         return None;
     }
     let body = decode_event(outer.get("body")?.as_str()?).map(|(_, v)| v)?;
-    Some(participants_from(body.pointer("/participants")?.as_object()?))
+    Some(participants_from(body.pointer("/participants")?.as_object()?, my_endpoint))
 }
 
 /// Apply participants (full or delta) to the roster map and publish it.
@@ -659,11 +771,159 @@ fn merge_roster(
     roster: &mut std::collections::BTreeMap<String, CallParticipant>,
     parts: Vec<CallParticipant>,
     roster_tx: &watch::Sender<Vec<CallParticipant>>,
+    subs: &Subscriptions,
 ) {
     for p in parts {
         roster.insert(p.id.clone(), p);
     }
-    let _ = roster_tx.send(roster.values().cloned().collect());
+    publish_roster(roster, roster_tx, subs);
+}
+
+/// Publish the roster, marking which participant's camera we're receiving.
+fn publish_roster(
+    roster: &std::collections::BTreeMap<String, CallParticipant>,
+    roster_tx: &watch::Sender<Vec<CallParticipant>>,
+    subs: &Subscriptions,
+) {
+    let _ = roster_tx.send(
+        roster
+            .values()
+            .map(|p| {
+                let mut p = p.clone();
+                p.video_slot = subs.video.as_ref().filter(|(id, _)| *id == p.id).map(|_| CAMERA_SLOT);
+                p.dominant = subs.dominant.is_some() && subs.dominant == p.audio_source;
+                p
+            })
+            .collect(),
+    );
+}
+
+/// Which remote sources we've asked the SFU to put on our receive slots.
+#[derive(Default)]
+struct Subscriptions {
+    /// (participant id, source id) on [`CAMERA_SLOT`].
+    video: Option<(String, i64)>,
+    /// Source id on [`SHARE_SLOT`].
+    share: Option<i64>,
+    /// Shared counter for `controlVideoStreaming.sequenceNumber`.
+    seq: u32,
+    /// The SFU takes source requests on the media control plane channel
+    /// (after the handshake); until then they go over HTTP, which the SFU
+    /// has been seen to accept and ignore.
+    mcp: bool,
+    /// Teams' `x-source-streamid` for our camera and share sections.
+    camera_msid: Option<String>,
+    share_msid: Option<String>,
+    /// Audio source id of the current dominant speaker (MCP `dsh`).
+    dominant: Option<i64>,
+}
+
+/// Ask the SFU to route `source_id` onto our `mid`: the web client's
+/// "source request", sent on the media control plane channel when its
+/// handshake is done, else as `applyChannelParameters` with a
+/// `controlVideoStreaming` payload (the web client's signaling fallback).
+#[allow(clippy::too_many_arguments)]
+async fn send_source_request(
+    http: &reqwest::Client,
+    skype_token: &str,
+    chain_id: &str,
+    links: &MediaLinks,
+    call: &RustMedia,
+    over_mcp: bool,
+    mid: usize,
+    stream_msid: &str,
+    source_id: i64,
+    seq: u32,
+) {
+    // 720p30 receive cap, as the web client's defaults: max-fs in macroblocks,
+    // max-fps in hundredths, max-mbps = fs * fps / 100; one fmtp object per
+    // acceptable codec, so an array. `streamMsid` is a number on the wire (the
+    // web client's SDP parser turns numeric attribute values into numbers).
+    // The SFU answers `parsing_error` to either of those being off.
+    let msid: serde_json::Value = match stream_msid.parse::<i64>() {
+        Ok(n) => json!(n),
+        Err(_) => json!(stream_msid),
+    };
+    let control = json!({"controlVideoStreaming": {"sequenceNumber": seq, "controlInfo": {
+        "sourceId": source_id, "streamMsid": msid,
+        "fmtParams": [{"max-fs": 3600, "max-mbps": 108000, "max-fps": 3000}]}}});
+    if over_mcp {
+        let mut msg = json!({"type": "sr"});
+        msg["controlVideoStreaming"] = control["controlVideoStreaming"].clone();
+        call.send_mcp(&[msg]);
+        return;
+    }
+    let body = json!({"applyChannelParameters": {"multiChannelParameter": {
+        "mids": [mid.to_string()], "mediaParameter": control.to_string()}}});
+    log::debug!("source request body: {body}");
+    let r = calling_headers(
+        http.post(&links.apply_channel_parameters).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+        chain_id,
+    ).json(&body).send().await;
+    log::info!("source request mid {mid} <- source {source_id}: {:?}", r.map(|r| r.status()));
+}
+
+/// Line up our receive slots with who's sending: subscribe the first remote
+/// camera onto [`CAMERA_SLOT`] and the first remote share onto
+/// [`SHARE_SLOT`] (unless we're the one sharing), dropping stale frames when a
+/// source goes away. Returns `true` when the roster's slot mapping changed.
+#[allow(clippy::too_many_arguments)]
+async fn reconcile_subscriptions(
+    http: &reqwest::Client,
+    skype_token: &str,
+    chain_id: &str,
+    links: Option<&MediaLinks>,
+    roster: &std::collections::BTreeMap<String, CallParticipant>,
+    subs: &mut Subscriptions,
+    call: &RustMedia,
+    me: &str,
+) -> bool {
+    let Some(links) = links else { return false };
+    let mut changed = false;
+    // Prefer other people's cameras (newest source first, as the web client
+    // orders streams); our own other endpoint only as a fallback.
+    // TEAMS_DEBUG_ANY_SOURCE=1: newest source regardless of whose (headless
+    // check against a second endpoint of our own sending a test pattern).
+    let any_source = std::env::var("TEAMS_DEBUG_ANY_SOURCE").is_ok();
+    let want_video = roster
+        .values()
+        .filter(|p| p.active && (any_source || p.id != me))
+        .filter_map(|p| p.video_source.map(|s| (p.id.clone(), s)))
+        .max_by_key(|(_, s)| *s)
+        .or_else(|| roster.get(me).filter(|p| p.active).and_then(|p| p.video_source.map(|s| (p.id.clone(), s))));
+    if let (Some(msid), true) = (subs.camera_msid.as_deref(), want_video != subs.video) {
+        match &want_video {
+            Some((_, source)) => {
+                subs.seq += 1;
+                send_source_request(http, skype_token, chain_id, links, call, subs.mcp, CAMERA_SLOT, msid, *source, subs.seq).await;
+            }
+            None => drop_frame(call, CAMERA_SLOT),
+        }
+        subs.video = want_video;
+        changed = true;
+    }
+    let want_share = if call.is_sharing() {
+        None
+    } else {
+        roster.values().filter(|p| p.active).find_map(|p| p.share_source)
+    };
+    if let (Some(msid), true) = (subs.share_msid.as_deref(), want_share != subs.share) {
+        match want_share {
+            Some(source) => {
+                subs.seq += 1;
+                send_source_request(http, skype_token, chain_id, links, call, subs.mcp, SHARE_SLOT, msid, source, subs.seq).await;
+            }
+            None => drop_frame(call, SHARE_SLOT),
+        }
+        subs.share = want_share;
+    }
+    changed
+}
+
+fn drop_frame(call: &RustMedia, slot: usize) {
+    if let Ok(mut v) = call.video_state().lock() {
+        v.frames.remove(&slot);
+    }
 }
 
 /// Tell the media controller which of our video channels are sending

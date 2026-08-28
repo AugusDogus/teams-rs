@@ -29,9 +29,11 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use str0m::change::SdpAnswer;
+use str0m::channel::ChannelId;
 use str0m::format::Codec;
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::Receive;
+use str0m::bwe::Bitrate;
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 /// Everything runs at 48 kHz mono internally (Opus' native rate).
@@ -41,6 +43,9 @@ const DENOISE_FRAME: usize = 480;
 /// Opus frame: 20 ms.
 const OPUS_FRAME: usize = 960;
 /// Opus payload type we offer (Teams' answer keeps it).
+/// Downlink capacity we advertise to the SFU (REMB); comfortably above one
+/// 720p camera plus a screen share.
+const REMB_BITRATE: Bitrate = Bitrate::mbps(6);
 const OPUS_PT: u8 = 111;
 /// H.264 payload type Teams' SFU uses (constrained baseline, pm=1); RTX is 99.
 const H264_PT: u8 = 107;
@@ -71,7 +76,19 @@ pub enum MicSource {
 
 enum Cmd {
     Answer(String),
+    /// A framed message for the media control plane data channel.
+    Mcp(Vec<u8>),
     Stop,
+}
+
+/// What happens on the media control plane channel (see [`crate::call::mcp`]).
+#[derive(Debug)]
+pub enum McpEvent {
+    /// The data channel opened; the session should send the handshake.
+    Open,
+    Closed,
+    /// Messages from the SFU.
+    Messages(Vec<serde_json::Value>),
 }
 
 /// An encoded Opus frame with its RTP timestamp (48 kHz units).
@@ -176,6 +193,9 @@ pub struct RustMedia {
     sharing: Arc<AtomicBool>,
     /// Keyframe requests from the SFU, consumed by the camera encoder.
     keyframe_wanted: Arc<AtomicBool>,
+    /// Media-control-plane events for the session (taken once).
+    mcp_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<McpEvent>>>,
+    mcp_packetizer: Mutex<crate::call::mcp::Packetizer>,
 }
 
 impl RustMedia {
@@ -209,9 +229,13 @@ impl RustMedia {
         let video_mids: Vec<Mid> = (0..VIDEO_SLOTS)
             .map(|_| change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None))
             .collect();
+        // The media control plane: a data channel the SFU takes video source
+        // requests on (the web client's "main-channel").
+        let data_cid = change.add_channel("main-channel".into());
         let (offer, pending) = change.apply().context("no SDP changes to offer")?;
         let offer_text = offer.to_sdp_string();
         log::info!("str0m offer: {} bytes, audio mid={mid}, {} video mids", offer_text.len(), video_mids.len());
+        let (mcp_tx, mcp_rx) = tokio::sync::mpsc::unbounded_channel::<McpEvent>();
 
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
         let (frame_tx, frame_rx) = mpsc::channel::<Frame>();
@@ -245,6 +269,8 @@ impl RustMedia {
                         socket,
                         audio_mid: mid,
                         video_mids,
+                        data_cid,
+                        mcp_tx,
                         pending: Some(pending),
                         cmd_rx,
                         frame_rx,
@@ -291,7 +317,22 @@ impl RustMedia {
             screen_stop,
             sharing,
             keyframe_wanted,
+            mcp_rx: Mutex::new(Some(mcp_rx)),
+            mcp_packetizer: Mutex::new(Default::default()),
         })
+    }
+
+    /// Receiver for media-control-plane events; `None` after the first call.
+    pub fn mcp_events(&self) -> Option<tokio::sync::mpsc::UnboundedReceiver<McpEvent>> {
+        self.mcp_rx.lock().ok()?.take()
+    }
+
+    /// Send messages to the SFU on the media control plane (queued until the
+    /// channel is open).
+    pub fn send_mcp(&self, msgs: &[serde_json::Value]) {
+        let Ok(mut p) = self.mcp_packetizer.lock() else { return };
+        log::info!("mcp -> {}", serde_json::Value::Array(msgs.to_vec()));
+        let _ = self.cmd_tx.send(Cmd::Mcp(p.frame_mcp(msgs)));
     }
 
     /// Start (or stop) sharing the screen on [`SHARE_SLOT`]. Starting opens the
@@ -448,6 +489,8 @@ struct NetLoop {
     socket: UdpSocket,
     audio_mid: Mid,
     video_mids: Vec<Mid>,
+    data_cid: ChannelId,
+    mcp_tx: tokio::sync::mpsc::UnboundedSender<McpEvent>,
     pending: Option<str0m::change::SdpPendingOffer>,
     cmd_rx: mpsc::Receiver<Cmd>,
     frame_rx: mpsc::Receiver<Frame>,
@@ -466,6 +509,8 @@ fn net_loop(n: NetLoop) {
         socket,
         audio_mid: mid,
         video_mids,
+        data_cid,
+        mcp_tx,
         mut pending,
         cmd_rx,
         frame_rx,
@@ -484,6 +529,13 @@ fn net_loop(n: NetLoop) {
     let mut video_rx_units: u64 = 0;
     let mut known_ssrcs: std::collections::HashSet<u32> = Default::default();
     let mut next_video_slot: usize = 0;
+    // Video SSRCs the SFU is currently sending on. Teams' SFU forwards video
+    // at whatever downlink rate the receiver advertises via REMB (its packets
+    // carry no transport-cc extension, so str0m can't feed back that way);
+    // without REMB it stays at a few hundred kbps and drops frames. Tell it
+    // once a second what we can take.
+    let mut video_rx_ssrcs: std::collections::HashSet<u32> = Default::default();
+    let mut last_remb = Instant::now();
     let mut video_seq: u64 = 0;
     let mut rgba_buf: Vec<u8> = Vec::new();
     let local_addr = match socket.local_addr() {
@@ -508,6 +560,10 @@ fn net_loop(n: NetLoop) {
     let mut pt: Option<Pt> = None;
     // Receive diagnostics: (last log, media packets, decoded samples).
     let rx_stats = std::cell::Cell::new((Instant::now(), 0u32, 0usize));
+    // Media control plane channel: messages queue until it opens.
+    let mcp_open = std::cell::Cell::new(false);
+    let mcp_queue: std::cell::RefCell<Vec<Vec<u8>>> = Default::default();
+    let mut mcp_depack = crate::call::mcp::Depacketizer::default();
     let mut remote_hang: u32 = 0;
 
     // Drain helper: run poll_output until Timeout, honouring the single-mutation
@@ -638,6 +694,42 @@ fn net_loop(n: NetLoop) {
                         }
                     }
                     Event::MediaAdded(m) => log::info!("media added: {m:?}"),
+                    Event::ChannelOpen(id, label) => {
+                        log::info!("data channel open: {label} ({id:?})");
+                        if id == data_cid {
+                            mcp_open.set(true);
+                            if let Some(mut ch) = rtc.channel(data_cid) {
+                                for bytes in mcp_queue.borrow_mut().drain(..) {
+                                    if let Err(e) = ch.write(true, &bytes) {
+                                        log::warn!("mcp write: {e}");
+                                    }
+                                }
+                            }
+                            let _ = mcp_tx.send(McpEvent::Open);
+                        }
+                    }
+                    Event::ChannelClose(id) => {
+                        log::info!("data channel closed ({id:?})");
+                        if id == data_cid {
+                            mcp_open.set(false);
+                            let _ = mcp_tx.send(McpEvent::Closed);
+                        }
+                    }
+                    Event::ChannelData(d) if d.id == data_cid => {
+                        if let Some((data_id, payload)) = mcp_depack.push(&d.data) {
+                            if data_id == crate::call::mcp::MCP_DATA_ID {
+                                match crate::call::mcp::parse_mcp(&payload) {
+                                    Some(msgs) => {
+                                        log::info!("mcp <- {}", serde_json::Value::Array(msgs.clone()));
+                                        let _ = mcp_tx.send(McpEvent::Messages(msgs));
+                                    }
+                                    None => log::warn!("mcp: undecodable payload ({} B)", payload.len()),
+                                }
+                            } else {
+                                log::debug!("data channel: data id {data_id}, {} B", payload.len());
+                            }
+                        }
+                    }
                     _ => {}
                 },
                 Err(e) => {
@@ -651,10 +743,32 @@ fn net_loop(n: NetLoop) {
     let mut deadline = drain(&mut rtc, &mut decoder, &mut pcm);
     let mut last_ts: Option<u32> = None;
     while !stop.load(Ordering::Relaxed) && rtc.is_alive() {
+        if last_remb.elapsed() >= Duration::from_secs(1) && !video_rx_ssrcs.is_empty() {
+            last_remb = Instant::now();
+            for ssrc in &video_rx_ssrcs {
+                if let Some(rx) = rtc.direct_api().stream_rx(&(*ssrc).into()) {
+                    rx.request_remb(REMB_BITRATE);
+                }
+            }
+        }
         // Commands (answer / stop).
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 Cmd::Stop => return,
+                Cmd::Mcp(bytes) => {
+                    if mcp_open.get() {
+                        match rtc.channel(data_cid) {
+                            Some(mut ch) => {
+                                if let Err(e) = ch.write(true, &bytes) {
+                                    log::warn!("mcp write: {e}");
+                                }
+                            }
+                            None => log::warn!("mcp: channel unavailable"),
+                        }
+                    } else {
+                        mcp_queue.borrow_mut().push(bytes);
+                    }
+                }
                 Cmd::Answer(text) => {
                     let answer = match SdpAnswer::from_sdp_string(&text) {
                         Ok(a) => a,
@@ -800,6 +914,9 @@ fn net_loop(n: NetLoop) {
                     let is_rtcp = (200..=207).contains(&buf[1]);
                     if !is_rtcp && (pt == OPUS_PT || pt == H264_PT) {
                         let ssrc = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);
+                        if pt == H264_PT {
+                            video_rx_ssrcs.insert(ssrc);
+                        }
                         if !known_ssrcs.contains(&ssrc) && rtc.direct_api().stream_rx(&ssrc.into()).is_none() {
                             let target = if pt == OPUS_PT {
                                 Some(mid)
