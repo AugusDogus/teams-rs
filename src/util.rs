@@ -1,36 +1,66 @@
 //! Small presentation helpers shared across the UI.
 
-/// One-line sidebar preview for a message body: its text, or, when it has
-/// none, what it carries instead ("📷 Image", "😀" for an emoji-only message,
-/// "GIF", "📎 File"), the way the Teams client describes it.
-pub fn preview_text(html: &str) -> String {
-    let text = html_to_text(html).replace('\n', " ");
-    let text = text.trim();
-    if !text.is_empty() {
-        return text.to_string();
-    }
-    let lower = html.to_lowercase();
-    // Emoji-only: Teams puts the emoji character in the img's alt.
-    if lower.contains("/emoticons/") {
-        let alts: Vec<String> = attr_values(html, "alt").into_iter().filter(|a| !a.is_empty()).collect();
-        if !alts.is_empty() {
-            return alts.join("");
+use serde::{Deserialize, Serialize};
+
+/// What a text-less message carries, drawn as an icon in the sidebar so it
+/// lines up with the text (colour emoji sit off the baseline).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PreviewIcon {
+    Image,
+    File,
+}
+
+/// One-line sidebar preview of a message body.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Preview {
+    pub icon: Option<PreviewIcon>,
+    pub text: String,
+}
+
+impl Preview {
+    /// The message's text, or, when it has none, what it carries instead
+    /// ("Image", the emoji of an emoji-only message, "GIF", "File"), the way
+    /// the Teams client describes it. `from_me` adds the "You: " prefix; the
+    /// line is capped at 80 characters.
+    pub fn line(html: &str, from_me: bool) -> Preview {
+        let prefix = if from_me { "You: " } else { "" };
+        let mut p = Preview::of(html);
+        let mut s = format!("{prefix}{}", p.text);
+        if s.chars().count() > 80 {
+            s = s.chars().take(80).collect::<String>() + "…";
         }
+        p.text = s;
+        p
     }
-    if lower.contains("itemtype=\"http://schema.skype.com/giphy\"") || lower.contains("giphy") {
-        return "GIF".to_string();
+
+    fn of(html: &str) -> Preview {
+        let text = |t: &str| Preview { icon: None, text: t.to_string() };
+        let plain = html_to_text(html).replace('\n', " ");
+        let plain = plain.trim();
+        if !plain.is_empty() {
+            return text(plain);
+        }
+        let lower = html.to_lowercase();
+        // Emoji-only: Teams puts the emoji character in the img's alt.
+        if lower.contains("/emoticons/") {
+            let alts: Vec<String> = attr_values(html, "alt").into_iter().filter(|a| !a.is_empty()).collect();
+            if !alts.is_empty() {
+                return text(&alts.join(""));
+            }
+        }
+        if lower.contains("giphy") {
+            return text("GIF");
+        }
+        let images = lower.matches("<img").count();
+        if images > 0 {
+            let label = if images > 1 { format!("{images} images") } else { "Image".to_string() };
+            return Preview { icon: Some(PreviewIcon::Image), text: label };
+        }
+        if lower.contains("<attachment") || lower.contains("schema.skype.com/file") {
+            return Preview { icon: Some(PreviewIcon::File), text: "File".to_string() };
+        }
+        Preview::default()
     }
-    let images = lower.matches("<img").count();
-    if images > 1 {
-        return format!("📷 {images} images");
-    }
-    if images == 1 {
-        return "📷 Image".to_string();
-    }
-    if lower.contains("<attachment") || lower.contains("schema.skype.com/file") {
-        return "📎 File".to_string();
-    }
-    String::new()
 }
 
 /// Values of every `name="…"` attribute in `html`, in order.
@@ -120,15 +150,27 @@ pub fn short_time(iso: &str) -> String {
 
 #[cfg(test)]
 mod preview_tests {
-    use super::preview_text;
+    use super::{Preview, PreviewIcon};
+
+    fn p(html: &str) -> (Option<PreviewIcon>, String) {
+        let p = Preview::line(html, false);
+        (p.icon, p.text)
+    }
 
     #[test]
     fn previews_describe_media_when_there_is_no_text() {
-        assert_eq!(preview_text("<p>hello <b>there</b></p>"), "hello there");
-        assert_eq!(preview_text(r#"<p><img src="https://x/objects/0-abc/views/imgo" itemtype="http://schema.skype.com/AMSImage"></p>"#), "📷 Image");
-        assert_eq!(preview_text(r#"<img src="a"><img src="b">"#), "📷 2 images");
-        assert_eq!(preview_text(r#"<p><img itemtype="http://schema.skype.com/Emoji" src="https://cdn/emoticons/laugh/default/20_f.png" alt="😆"></p>"#), "😆");
-        assert_eq!(preview_text(r#"<img itemtype="http://schema.skype.com/Giphy" src="https://giphy.com/x.gif">"#), "GIF");
-        assert_eq!(preview_text(""), "");
+        assert_eq!(p("<p>hello <b>there</b></p>"), (None, "hello there".into()));
+        assert_eq!(
+            p(r#"<p><img src="https://x/objects/0-abc/views/imgo" itemtype="http://schema.skype.com/AMSImage"></p>"#),
+            (Some(PreviewIcon::Image), "Image".into())
+        );
+        assert_eq!(p(r#"<img src="a"><img src="b">"#), (Some(PreviewIcon::Image), "2 images".into()));
+        assert_eq!(
+            p(r#"<p><img itemtype="http://schema.skype.com/Emoji" src="https://cdn/emoticons/laugh/default/20_f.png" alt="😆"></p>"#),
+            (None, "😆".into())
+        );
+        assert_eq!(p(r#"<img itemtype="http://schema.skype.com/Giphy" src="https://giphy.com/x.gif">"#), (None, "GIF".into()));
+        assert_eq!(p(""), (None, String::new()));
+        assert_eq!(Preview::line("<img src='a'>", true).text, "You: Image");
     }
 }

@@ -35,7 +35,7 @@ use crate::store;
 use crate::theme::{prefers_dark, set_preference, Theme, ThemePreference};
 use super::scroll::SmoothScroll;
 use super::settings::SettingsPage;
-use crate::util::{html_to_text, short_time};
+use crate::util::{html_to_text, short_time, Preview, PreviewIcon};
 
 /// How many Recent chats to reveal per "Show more" click.
 const RECENT_PAGE: usize = 20;
@@ -79,6 +79,9 @@ struct ChatVm {
     id: String,
     title: String,
     preview: String,
+    /// Drawn before the preview's text when the last message was media.
+    #[serde(default)]
+    preview_icon: Option<PreviewIcon>,
     unread: bool,
     /// The person's AAD object id for 1:1 chats (used for avatar + stable color).
     user_id: Option<String>,
@@ -1303,17 +1306,18 @@ impl AppRoot {
                         // their preview and time until the backfill refills
                         // them a second later: a visible flicker every poll.
                         // Keep what the previous build (or backfill) had.
-                        let previous: HashMap<String, (String, Option<String>)> = this
+                        let previous: HashMap<String, (String, Option<PreviewIcon>, Option<String>)> = this
                             .folders
                             .iter()
                             .flat_map(|f| f.chats.iter())
                             .filter(|c| !c.preview.is_empty())
-                            .map(|c| (c.id.clone(), (c.preview.clone(), c.last_time.clone())))
+                            .map(|c| (c.id.clone(), (c.preview.clone(), c.preview_icon, c.last_time.clone())))
                             .collect();
                         for c in folders.iter_mut().flat_map(|f| f.chats.iter_mut()) {
                             if c.preview.is_empty() {
-                                if let Some((preview, last_time)) = previous.get(&c.id) {
+                                if let Some((preview, icon, last_time)) = previous.get(&c.id) {
                                     c.preview = preview.clone();
+                                    c.preview_icon = *icon;
                                     c.last_time = last_time.clone();
                                 }
                             }
@@ -1992,14 +1996,11 @@ impl AppRoot {
                     let Some(last) = vms.into_iter().next_back() else {
                         return;
                     };
-                    let prefix = if last.from_me { "You: " } else { "" };
-                    let mut s = format!("{prefix}{}", crate::util::preview_text(&last.html));
-                    if s.chars().count() > 80 {
-                        s = s.chars().take(80).collect::<String>() + "…";
-                    }
+                    let p = Preview::line(&last.html, last.from_me);
                     for c in this.folders.iter_mut().flat_map(|f| f.chats.iter_mut()) {
                         if c.id == chat_id {
-                            c.preview = s.clone();
+                            c.preview = p.text.clone();
+                            c.preview_icon = p.icon;
                             c.last_time = last_iso.clone();
                         }
                     }
@@ -3018,13 +3019,34 @@ impl AppRoot {
                             .when(chat.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(chat.title.clone()),
                     )
-                    .child(
-                        div()
+                    .child(match chat.preview_icon {
+                        None => div()
                             .truncate()
                             .text_size(px(12.5))
                             .text_color(t.text_tertiary)
                             .child(chat.preview.clone()),
-                    ),
+                        Some(kind) => {
+                            // "You: " stays in front of the icon.
+                            let (prefix, rest) = chat
+                                .preview
+                                .strip_prefix("You: ")
+                                .map(|r| ("You: ", r))
+                                .unwrap_or(("", chat.preview.as_str()));
+                            let name = match kind {
+                                PreviewIcon::Image => "image",
+                                PreviewIcon::File => "paperclip",
+                            };
+                            h_flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(3.))
+                                .text_size(px(12.5))
+                                .text_color(t.text_tertiary)
+                                .when(!prefix.is_empty(), |d| d.child(div().flex_none().child(prefix)))
+                                .child(icon(name, 13., t.text_tertiary))
+                                .child(div().min_w_0().truncate().child(rest.to_string()))
+                        }
+                    }),
             )
             .child(
                 v_flex()
@@ -5164,6 +5186,7 @@ fn build_sidebar(
                     id: c.id.clone(),
                     title: c.display_name.clone().unwrap_or_else(|| "Channel".into()),
                     preview: if c.is_general { "general".into() } else { String::new() },
+                    preview_icon: None,
                     unread: false,
                     user_id: None,
                     member_ids: Vec::new(),
@@ -5200,6 +5223,7 @@ fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: C
         existing.unread = fresh.unread;
         if !fresh.preview.is_empty() {
             existing.preview = fresh.preview.clone();
+            existing.preview_icon = fresh.preview_icon;
             existing.last_time = fresh.last_time.clone();
         }
         if !fresh.title.is_empty() && !matches!(fresh.title.as_str(), "Direct chat" | "Group chat") {
@@ -5258,6 +5282,7 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         id: conv_id.to_string(),
         title,
         preview: String::new(),
+        preview_icon: None,
         unread: false,
         user_id: is_self.then(|| my_id.to_string()),
         member_ids: Vec::new(),
@@ -5272,11 +5297,9 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         vm.unread = !c.is_read;
         if let Some(m) = c.last_message.as_ref() {
             if let Some(content) = m.content.as_deref() {
-                let mut s = format!("You: {}", crate::util::preview_text(content));
-                if s.chars().count() > 80 {
-                    s = s.chars().take(80).collect::<String>() + "…";
-                }
-                vm.preview = s;
+                let p = Preview::line(content, true);
+                vm.preview = p.text;
+                vm.preview_icon = p.icon;
                 vm.last_time = m.compose_time.clone();
             }
         }
@@ -5354,20 +5377,13 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         });
     let preview = last
         .and_then(|m| m.content.as_deref())
-        .map(crate::util::preview_text)
-        .map(|one_line| {
-            let prefix = if c.is_last_message_from_me { "You: " } else { "" };
-            let mut s = format!("{prefix}{one_line}");
-            if s.chars().count() > 80 {
-                s = s.chars().take(80).collect::<String>() + "…";
-            }
-            s
-        })
+        .map(|html| Preview::line(html, c.is_last_message_from_me))
         .unwrap_or_default();
     ChatVm {
         id: c.id.clone(),
         title,
-        preview,
+        preview: preview.text,
+        preview_icon: preview.icon,
         unread: !c.is_read,
         user_id,
         member_ids,
@@ -5767,6 +5783,7 @@ mod delta_tests {
             id: id.into(),
             title: "T".into(),
             preview: preview.into(),
+            preview_icon: None,
             unread: false,
             user_id: None,
             member_ids: Vec::new(),
