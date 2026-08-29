@@ -294,6 +294,8 @@ impl AppRoot {
         let read_receipts = self.prefs.read_receipts;
         let meeting_toggle = toggle_switch("meeting-window-toggle", meeting_window, theme, cx, |this, _, cx| this.toggle_meeting_window_pref(cx));
         let receipts_toggle = toggle_switch("read-receipts-toggle", read_receipts, theme, cx, |this, _, cx| this.toggle_read_receipts_pref(cx));
+        let streamer_mode = self.prefs.streamer_mode;
+        let streamer_toggle = toggle_switch("streamer-mode-toggle", streamer_mode, theme, cx, |this, _, cx| this.toggle_streamer_mode_pref(cx));
         card(
             theme,
             vec![
@@ -308,6 +310,12 @@ impl AppRoot {
                     "Read receipts",
                     "Let people know when you've seen their messages, and mark chats you read here as read in your other Teams clients.",
                     receipts_toggle.into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Streamer mode",
+                    "Blur people's names and show initials instead of profile pictures, so a stream or recording doesn't reveal who you talk to.",
+                    streamer_toggle.into_any_element(),
                 ),
             ],
         )

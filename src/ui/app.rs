@@ -392,11 +392,14 @@ pub struct Prefs {
     /// Tell the service what we've read (others then see "Seen"); off means
     /// chats we read here stay unread elsewhere.
     pub read_receipts: bool,
+    /// Hide who you talk to: names are smudged and profile pictures give way
+    /// to initials, for screen sharing or recording.
+    pub streamer_mode: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: ThemePreference::System, meeting_window: true, read_receipts: true }
+        Self { theme: ThemePreference::System, meeting_window: true, read_receipts: true, streamer_mode: false }
     }
 }
 
@@ -1708,7 +1711,8 @@ impl AppRoot {
             .size(px(size))
             .rounded_full()
             .overflow_hidden();
-        if let Some(image) = user_id.and_then(|u| self.avatars.get(u)).cloned() {
+        let image = if self.prefs.streamer_mode { None } else { user_id.and_then(|u| self.avatars.get(u)).cloned() };
+        if let Some(image) = image {
             return base
                 .child(gpui::img(image).size_full().rounded_full())
                 .into_any_element();
@@ -2190,6 +2194,33 @@ impl AppRoot {
         cx.notify();
     }
 
+    pub(super) fn toggle_streamer_mode_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.streamer_mode = !self.prefs.streamer_mode;
+        self.prefs.save();
+        cx.notify();
+    }
+
+    /// A person's name as shown in the UI: plain text, or a smudge in
+    /// streamer mode. Inherits the caller's text style.
+    fn name_el(&self, name: &str) -> AnyElement {
+        if self.prefs.streamer_mode {
+            super::streamer::redacted(name.to_string())
+        } else {
+            name.to_string().into_any_element()
+        }
+    }
+
+    /// A chat's title, smudged in streamer mode when the title is made of
+    /// people's names (1:1 chats and unnamed groups); named groups, channels
+    /// and teams keep their titles.
+    fn chat_title_el(&self, chat: &ChatVm) -> AnyElement {
+        if chat_title_is_people(chat) {
+            self.name_el(&chat.title)
+        } else {
+            chat.title.clone().into_any_element()
+        }
+    }
+
     pub(super) fn toggle_read_receipts_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.read_receipts = !self.prefs.read_receipts;
         self.prefs.save();
@@ -2555,7 +2586,7 @@ impl AppRoot {
                 let avatar = self.avatar_el(&c.title, &color_key, c.user_id.as_deref(), 26., cx);
                 let (id, title) = (c.id.clone(), c.title.clone());
                 results = results.child(
-                    overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, &c.title, None, t)
+                    overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, self.chat_title_el(&c), None, t)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.close_search(cx);
                             this.select_conversation(id.clone(), title.clone(), cx);
@@ -2572,7 +2603,7 @@ impl AppRoot {
                     overlay_row(
                         SharedString::from(format!("sr-p-{}", p.object_id)),
                         avatar,
-                        &p.display_name,
+                        self.name_el(&p.display_name),
                         p.email.as_deref(),
                         t,
                     )
@@ -2585,9 +2616,9 @@ impl AppRoot {
             for hit in &self.message_hits {
                 let preview = html_to_text(&hit.preview).replace('\n', " ");
                 let title = if hit.sender.is_empty() {
-                    preview.clone()
+                    preview.clone().into_any_element()
                 } else {
-                    format!("{}: {}", hit.sender, preview)
+                    h_flex().child(self.name_el(&hit.sender)).child(format!(": {preview}")).into_any_element()
                 };
                 let conv = hit.conversation_id.clone();
                 let sender = if hit.sender.is_empty() {
@@ -2600,7 +2631,7 @@ impl AppRoot {
                     overlay_row(
                         SharedString::from(format!("sr-m-{}", conv)),
                         self.avatar_el(&sender, &conv, None, 26., cx),
-                        title.trim(),
+                        title,
                         Some(subtitle.as_str()),
                         t,
                     )
@@ -2700,9 +2731,12 @@ impl AppRoot {
     /// Main-pane top bar: current title on the left, actions on the right.
     fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let title = match self.view {
-            AppView::Calendar => self.cal_title(),
-            AppView::Chat => self.selected_title.clone(),
+        let title: AnyElement = match self.view {
+            AppView::Calendar => self.cal_title().into_any_element(),
+            AppView::Chat => match self.selected.as_deref().and_then(|id| self.find_chat(id)) {
+                Some(chat) if chat.title == self.selected_title => self.chat_title_el(chat),
+                _ => self.selected_title.clone().into_any_element(),
+            },
         };
         h_flex()
             .h(px(44.))
@@ -2984,7 +3018,7 @@ impl AppRoot {
                         .truncate()
                         .text_size(px(13.))
                         .text_color(t.text_secondary)
-                        .child(chat.title.clone()),
+                        .child(self.chat_title_el(chat)),
                 )
                 .into_any_element();
         }
@@ -3017,7 +3051,7 @@ impl AppRoot {
                             .text_size(px(13.5))
                             .text_color(t.text)
                             .when(chat.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(chat.title.clone()),
+                            .child(self.chat_title_el(chat)),
                     )
                     .child(match chat.preview_icon {
                         None => div()
@@ -3823,7 +3857,7 @@ impl AppRoot {
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.text)
-                                    .child(msg.sender.clone()),
+                                    .child(self.name_el(&msg.sender)),
                             )
                             .child(
                                 div()
@@ -4330,7 +4364,7 @@ impl AppRoot {
                                     .child(avatar)
                                     .into_any_element(),
                             })
-                            .child(div().text_size(px(13.)).text_color(t.text).child(self.my_name.clone()))
+                            .child(div().text_size(px(13.)).text_color(t.text).child(self.name_el(&self.my_name)))
                             .child(meter),
                     )
                     // Mic toggle + devices
@@ -4524,7 +4558,8 @@ impl AppRoot {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .overflow_hidden()
-                        .child(if is_me { format!("{name} (You)") } else { name.clone() }),
+                        .child(self.name_el(&name))
+                        .when(is_me, |d| d.child(" (You)")),
                 )
                 .when(show_mute, |d| d.child(icon("mic-off", 13., t.danger)));
             let base = div()
@@ -5554,6 +5589,11 @@ fn escape_html(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Whether a chat's title is people's names rather than a chosen name.
+fn chat_title_is_people(chat: &ChatVm) -> bool {
+    chat.user_id.is_some() || !chat.member_ids.is_empty()
+}
+
 fn initials(title: &str) -> String {
     let mut out = String::new();
     for word in title.split_whitespace().take(2) {
@@ -5598,7 +5638,7 @@ fn overlay_section_label(label: &'static str, t: Theme) -> impl IntoElement {
 fn overlay_row(
     id: SharedString,
     avatar: AnyElement,
-    title: &str,
+    title: AnyElement,
     subtitle: Option<&str>,
     t: Theme,
 ) -> gpui::Stateful<gpui::Div> {
@@ -5621,7 +5661,7 @@ fn overlay_row(
                         .truncate()
                         .text_size(px(13.5))
                         .text_color(t.text)
-                        .child(title.to_string()),
+                        .child(title),
                 )
                 .when_some(subtitle, |d, s| {
                     d.child(
