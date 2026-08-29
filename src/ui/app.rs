@@ -2344,6 +2344,17 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// How a box holding a name clips: truncating normally, but in streamer
+    /// mode the smudge clips itself (its blur must spill past the text box),
+    /// so the parent only keeps the text on one line.
+    fn name_clip<E: Styled>(&self, e: E) -> E {
+        if self.prefs.streamer_mode {
+            e.whitespace_nowrap()
+        } else {
+            e.truncate()
+        }
+    }
+
     /// A person's name as it may be shown in plain text: scrambled in
     /// streamer mode (for initials of people without a known id).
     fn shown_name(&self, name: &str) -> String {
@@ -2728,7 +2739,7 @@ impl AppRoot {
                 let avatar = self.avatar_el(&self.avatar_title(&c), &color_key, c.user_id.as_deref(), 26., cx);
                 let (id, title) = (c.id.clone(), c.title.clone());
                 results = results.child(
-                    overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, self.chat_title_el(&c), None, t)
+                    overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, self.chat_title_el(&c), None, t, self.prefs.streamer_mode)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.close_search(cx);
                             this.select_conversation(id.clone(), title.clone(), cx);
@@ -2748,6 +2759,7 @@ impl AppRoot {
                         self.name_el(&p.display_name),
                         p.email.as_deref(),
                         t,
+                        self.prefs.streamer_mode,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.open_person_chat(&person, cx))),
                 );
@@ -2776,6 +2788,7 @@ impl AppRoot {
                         title,
                         Some(subtitle.as_str()),
                         t,
+                        self.prefs.streamer_mode,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.close_search(cx);
@@ -2919,7 +2932,7 @@ impl AppRoot {
                     .h_full()
                     .flex()
                     .items_center()
-                    .truncate()
+                    .map(|d| self.name_clip(d))
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
@@ -3189,7 +3202,7 @@ impl AppRoot {
                     .gap(px(1.))
                     .child(
                         div()
-                            .truncate()
+                            .map(|d| self.name_clip(d))
                             .text_size(px(13.5))
                             .text_color(t.text)
                             .when(chat.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
@@ -4721,9 +4734,7 @@ impl AppRoot {
                     div()
                         .text_size(px(if has_stage { 11. } else { 13. }))
                         .text_color(t.text)
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .overflow_hidden()
+                        .map(|d| self.name_clip(d))
                         .child(self.name_el(&name))
                         .when(is_me, |d| d.child(" (You)")),
                 )
@@ -5809,6 +5820,7 @@ fn overlay_row(
     title: AnyElement,
     subtitle: Option<&str>,
     t: Theme,
+    streamer: bool,
 ) -> gpui::Stateful<gpui::Div> {
     h_flex()
         .id(id)
@@ -5826,7 +5838,8 @@ fn overlay_row(
                 .min_w_0()
                 .child(
                     div()
-                        .truncate()
+                        // Smudged names clip themselves; see `name_clip`.
+                        .map(|d| if streamer { d.whitespace_nowrap() } else { d.truncate() })
                         .text_size(px(13.5))
                         .text_color(t.text)
                         .child(title),

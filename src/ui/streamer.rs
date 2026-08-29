@@ -33,9 +33,12 @@ use image::{Frame, RgbaImage};
 const TEXT_BLUR_PX: f32 = 4.0;
 /// CSS `blur(8px)` (Tailwind `blur-sm`) for profile pictures.
 const AVATAR_BLUR_PX: f32 = 8.0;
-/// Blurring spreads the ink thin; scale alpha back up so the smudge reads
-/// at about the weight of the text it replaces.
-const ALPHA_GAIN: f32 = 2.4;
+/// Blurring spreads the ink thin; a touch of gain keeps the smudge visible
+/// on dark backgrounds without turning it into a solid blob.
+const ALPHA_GAIN: f32 = 1.3;
+/// Logical-pixel margin a chrome smudge needs around its text for the blur
+/// (3 sigma) to finish fading before anything clips it.
+const CHROME_PAD: f32 = TEXT_BLUR_PX * 3.;
 
 /// A stand-in name with the same shape as `name` (word lengths, case,
 /// punctuation) but different letters, fixed per name so the same person
@@ -347,28 +350,44 @@ fn gaussian_blur(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
 }
 
 /// `text` drawn as a frosted smudge. Inherits the surrounding text style and
-/// takes the same width as the plain text would, so layout doesn't shift
+/// takes the same place in layout as the plain text would, so nothing shifts
 /// when the mode is toggled.
+///
+/// The blur has to spill past the text box on every side. The element is
+/// therefore a box `CHROME_PAD` larger than the text all round, pulled back
+/// into place with negative margins so its layout footprint is unchanged,
+/// and it clips its own overflow: at the padded edges vertically (room for
+/// the whole blur) and at its parent's width horizontally (so long names
+/// still stop at the row's edge). Parents must not clip it themselves; see
+/// `AppRoot::name_clip`.
 pub fn redacted(text: impl Into<SharedString>) -> AnyElement {
     let text: SharedString = scramble(&text.into()).into();
     let for_paint = text.clone();
+    let pad = px(CHROME_PAD);
     div()
         .relative()
+        .overflow_hidden()
         .whitespace_nowrap()
+        .my(-pad)
+        .py(pad)
+        .ml(-pad)
+        .pl(pad)
         // Invisible copy in normal flow, to reserve the text's size.
         .child(div().opacity(0.).child(text))
         .child(
             canvas(
                 move |_bounds, window, _cx| {
                     let style = SmudgeStyle::from_window(window);
-                    // Painted at an offset, so the blur can bleed freely.
                     let pad = (style.sigma() * 3.).ceil() as u32;
                     (smudge_for(&style.key(&for_paint, (pad, pad), (0, 0))), style.scale)
                 },
                 |bounds, (smudge, scale), window, _cx| {
+                    // The canvas covers the padded box; the image's own pad
+                    // is the same distance in device pixels (rounded up).
                     let (pad_x, pad_y) = (smudge.pad_x as f32 / scale, smudge.pad_y as f32 / scale);
+                    let origin = bounds.origin + point(px(CHROME_PAD - pad_x), px(CHROME_PAD - pad_y));
                     let img_bounds = Bounds::new(
-                        bounds.origin - point(px(pad_x), px(pad_y)),
+                        origin,
                         size(px(smudge.width as f32 / scale), px(smudge.height as f32 / scale)),
                     );
                     let _ = window.paint_image(img_bounds, img_bounds, Corners::default(), smudge.render_image(), 0, false);
