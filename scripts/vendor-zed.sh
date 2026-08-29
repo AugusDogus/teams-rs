@@ -11,6 +11,8 @@
 #                                used by middle-click autoscroll.
 #   zed-draw-timing.patch        `GPUI_DRAW_TIMING=1` prints per-second
 #                                averages of the draw phases to stderr.
+#   zed-present-mode-env.patch   `GPUI_PRESENT_MODE=fifo|mailbox|...` overrides
+#                                the swapchain present mode (frame pacing).
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)

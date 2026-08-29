@@ -62,7 +62,8 @@ second. Built with `--features frame-profiler` it adds gpui's own numbers
 (draw time, interval between presented frames, invalidation-to-present) and
 `TEAMS_DEBUG_FRAMES=overlay` shows gpui's on-screen frame-time overlay.
 `GPUI_DRAW_TIMING=1` prints the draw phases (layout, prepaint, paint) to
-stderr, via the small gpui patch in `patches/`.
+stderr, and `GPUI_PRESENT_MODE=fifo` (or `mailbox`, `immediate`) overrides
+the swapchain present mode, both via small gpui patches in `patches/`.
 
 - `TEAMS_VIEW=chat|teams|calendar` — initial tab.
 - `TEAMS_OPEN=<conversationId>` — open a conversation on launch.
