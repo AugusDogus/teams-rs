@@ -33,6 +33,7 @@ use gpui::StyledImage as _;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
 use crate::theme::{prefers_dark, set_preference, Theme, ThemePreference};
+use super::scroll::SmoothScroll;
 use super::settings::SettingsPage;
 use crate::util::{html_to_text, short_time};
 
@@ -236,6 +237,11 @@ pub struct AppRoot {
     sidebar_scroll: VirtualListScrollHandle,
     transcript_scroll: ScrollHandle,
     cal_scroll: ScrollHandle,
+    /// Eased wheel scrolling per container.
+    sidebar_smooth: SmoothScroll,
+    transcript_smooth: SmoothScroll,
+    cal_smooth: SmoothScroll,
+    pub(super) settings_smooth: SmoothScroll,
     input: Entity<InputState>,
     search: Entity<InputState>,
     search_query: String,
@@ -605,6 +611,10 @@ impl AppRoot {
             sidebar_scroll: VirtualListScrollHandle::new(),
             transcript_scroll: ScrollHandle::new(),
             cal_scroll: ScrollHandle::new(),
+            sidebar_smooth: SmoothScroll::default(),
+            transcript_smooth: SmoothScroll::default(),
+            cal_smooth: SmoothScroll::default(),
+            settings_smooth: SmoothScroll::default(),
             input,
             search,
             search_query: String::new(),
@@ -2211,6 +2221,10 @@ impl AppRoot {
                         .with_sizing_behavior(ListSizingBehavior::Auto)
                         .track_scroll(&self.sidebar_scroll),
                     )
+                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                        this.sidebar_smooth.on_wheel(this.sidebar_scroll.base_handle());
+                        cx.notify();
+                    }))
                     .child(Scrollbar::vertical(&self.sidebar_scroll)),
             )
             .child(self.render_sidebar_footer(cx))
@@ -2777,6 +2791,10 @@ impl AppRoot {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.transcript_scroll)
+                            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                                this.transcript_smooth.on_wheel(&this.transcript_scroll);
+                                cx.notify();
+                            }))
                             .child(div().w_full().flex().justify_center().child(list)),
                     )
                     .child(Scrollbar::vertical(&self.transcript_scroll))
@@ -3049,6 +3067,10 @@ impl AppRoot {
                     .flex_1()
                     .overflow_y_scroll()
                     .track_scroll(&self.cal_scroll)
+                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                        this.cal_smooth.on_wheel(&this.cal_scroll);
+                        cx.notify();
+                    }))
                     .child(grid),
             )
     }
@@ -3248,6 +3270,14 @@ impl Render for AppRoot {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
 
+        // Step any eased wheel scroll; keep frames coming while one is live.
+        let animating = self.sidebar_smooth.tick(self.sidebar_scroll.base_handle())
+            | self.transcript_smooth.tick(&self.transcript_scroll)
+            | self.cal_smooth.tick(&self.cal_scroll)
+            | self.settings_smooth.tick(&self.settings_scroll);
+        if animating {
+            window.request_animation_frame();
+        }
         if self.settings_page.is_some() {
             let settings = self.render_settings(window, cx);
             return super::chrome::window_frame(settings, window, cx);

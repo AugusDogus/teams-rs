@@ -276,6 +276,10 @@ impl AppRoot {
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(&self.settings_scroll)
+                        .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                            this.settings_smooth.on_wheel(&this.settings_scroll);
+                            cx.notify();
+                        }))
                         .pb(px(48.))
                         .px(px(32.))
                         .child(inner),
