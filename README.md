@@ -121,6 +121,16 @@ On first launch a sign-in window opens. Log in normally (password, MFA, etc.).
 Once MSAL stores its tokens the window closes and the client starts. The session
 is saved to `~/.config/teams-client/session.json`; delete that file to sign out.
 
+To get a launcher entry and the Microsoft Teams icon in your dock, taskbar and
+alt-tab (the window's app id `teams-client` maps to the desktop entry):
+
+```sh
+scripts/install-desktop.sh            # uses target/release or target/debug
+```
+
+The icon files are Microsoft's own (`assets/branding`, from the Teams web
+app's PWA icons); the Microsoft Teams name and logo are Microsoft trademarks.
+
 ### Screenshots (agent-friendly)
 
 Capturing the running UI here is non-trivial: the app needs a GPU (Vulkan), but

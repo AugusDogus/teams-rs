@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Microsoft Teams
+GenericName=Team chat and meetings
+Comment=Native Microsoft Teams client
+Exec=@EXEC@ %U
+Icon=teams-client
+Terminal=false
+Categories=Network;Chat;InstantMessaging;Office;
+Keywords=teams;microsoft;chat;meeting;call;
+StartupWMClass=teams-client
+StartupNotify=true
