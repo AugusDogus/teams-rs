@@ -13,6 +13,7 @@ use gpui::{
     Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use super::composer::ComposerView;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
 use super::sidebar::{SidebarData, SidebarView};
@@ -321,6 +322,8 @@ pub struct AppRoot {
     sidebar_scroll: VirtualListScrollHandle,
     /// The sidebar, a cached child view fed by [`AppRoot::sidebar_data`].
     sidebar: Entity<SidebarView>,
+    /// The message composer, a cached child view around `input`.
+    composer: Entity<ComposerView>,
     /// The sidebar list offset as of the last render, to refresh the view
     /// when a wheel animation or autoscroll moves it.
     sidebar_offset_seen: Pixels,
@@ -648,6 +651,7 @@ impl AppRoot {
 
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type a message, press Enter"));
+        let composer = cx.new(|_| ComposerView::new(input.clone()));
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
 
@@ -750,6 +754,7 @@ impl AppRoot {
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
             sidebar_scroll: sidebar_scroll.clone(),
             sidebar,
+            composer,
             sidebar_offset_seen: px(0.),
             transcript_scroll: ScrollHandle::new(),
             cal_scroll: ScrollHandle::new(),
@@ -2672,6 +2677,7 @@ impl AppRoot {
     /// a palette change has to tell them.
     fn refresh_child_views(&self, cx: &mut Context<Self>) {
         self.sidebar.update(cx, |v, cx| v.refresh(cx));
+        self.composer.update(cx, |v, cx| v.refresh(cx));
     }
 
     fn sidebar_rows(&self) -> Vec<SideRow> {
@@ -3080,7 +3086,6 @@ impl AppRoot {
     }
 
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::current(cx);
         let has_selection = self.selected.is_some();
         let sending = self.sending;
 
@@ -3224,22 +3229,29 @@ impl AppRoot {
                         menu.item(item)
                     }),
             )
-            .when(has_selection, |this| {
-                this.child(
-                    div().w_full().flex().justify_center().child(
-                        div().w_full().max_w(px(MAX_W)).px(px(16.)).pt(px(4.)).pb(px(14.)).child(
-                            div()
-                                .rounded(px(12.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .bg(t.composer)
-                                .px(px(12.))
-                                .py(px(6.))
-                                .child(Input::new(&self.input).appearance(false).disabled(sending)),
-                        ),
-                    ),
-                )
+            .child(self.render_composer_view(has_selection, sending, cx))
+    }
+
+    /// The composer as a cached child view (see `render_sidebar_view` for
+    /// the pattern and the debug outline).
+    fn render_composer_view(&self, visible: bool, sending: bool, cx: &mut Context<Self>) -> AnyElement {
+        self.composer.update(cx, |v, cx| v.set_state(visible, sending, cx));
+        if !visible {
+            return div().into_any_element();
+        }
+        let debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
+        let rendered_recently = debug && self.composer.read(cx).last_render.elapsed() < Duration::from_millis(300);
+        // A cached view's root node has no children, so its size must be
+        // given: the composer is a single-line input of fixed height.
+        div()
+            .relative()
+            .w_full()
+            .h(px(super::composer::HEIGHT))
+            .child(self.composer.clone().cached(gpui::StyleRefinement::default().w_full().h(px(super::composer::HEIGHT))))
+            .when(rendered_recently, |d| {
+                d.child(div().absolute().inset_0().border_2().border_color(gpui::rgba(0xff5500cc)))
             })
+            .into_any_element()
     }
 
     fn render_calendar(&self, cx: &mut Context<Self>) -> impl IntoElement {

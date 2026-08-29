@@ -1,6 +1,7 @@
 mod app;
 mod autoscroll;
 mod chrome;
+mod composer;
 mod look;
 mod sidebar;
 mod scroll;
