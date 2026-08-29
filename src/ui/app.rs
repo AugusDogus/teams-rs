@@ -272,6 +272,10 @@ pub struct AppRoot {
     transcript_rendered: Vec<Option<(String, u64, f32)>>,
     /// How many of those were real elements (diagnostics).
     transcript_real: usize,
+    /// Messages laid out off-screen last frame just to learn their heights
+    /// (`(id, content key)` in order), and where their heights land.
+    transcript_measuring: Vec<(String, u64)>,
+    transcript_measured: std::rc::Rc<std::cell::RefCell<Vec<f32>>>,
     /// `TEAMS_DEBUG_FRAMES`: when the last render started and the running
     /// average gap between renders, to spot frames that arrived late.
     frame_gap: Option<(std::time::Instant, (f32, u32))>,
@@ -728,6 +732,8 @@ impl AppRoot {
             transcript_heights_width: 0.,
             transcript_rendered: Vec::new(),
             transcript_real: 0,
+            transcript_measuring: Vec::new(),
+            transcript_measured: Default::default(),
             frame_gap: None,
             frame_flash: None,
             frame_expected: false,
@@ -3060,6 +3066,14 @@ impl AppRoot {
             self.transcript_rendered.clear();
             return;
         }
+        // Heights from last frame's off-screen measuring pass.
+        let measuring = std::mem::take(&mut self.transcript_measuring);
+        let measured = std::mem::take(&mut *self.transcript_measured.borrow_mut());
+        for ((id, key), h) in measuring.into_iter().zip(measured) {
+            if h > 0. {
+                self.transcript_heights.entry(id).or_insert((key, h));
+            }
+        }
         let rendered = std::mem::take(&mut self.transcript_rendered);
         // Children were placed assuming a height (a guess for a message never
         // laid out before). If the real height differs for something above
@@ -3073,14 +3087,30 @@ impl AppRoot {
             if let Some(b) = self.transcript_scroll.bounds_for_item(ix) {
                 if b.size.height > px(0.) {
                     let h = f32::from(b.size.height);
-                    if (h - assumed).abs() > 0.5 && b.bottom() + offset.y < viewport_top {
-                        shift += h - assumed;
+                    if (h - assumed).abs() > 0.5 {
+                        let above = b.bottom() + offset.y < viewport_top;
+                        if std::env::var_os("TEAMS_DEBUG_FRAMES").is_some() {
+                            reflow_log(&format!(
+                                "transcript remeasured child {ix}: assumed {assumed:.0} got {h:.0}, top {:.0} bottom {:.0}, offset {:.0}, viewport top {:.0} -> above={above}",
+                                f32::from(b.top()), f32::from(b.bottom()), f32::from(offset.y), f32::from(viewport_top)
+                            ));
+                        }
+                        if above {
+                            shift += h - assumed;
+                        }
                     }
                     self.transcript_heights.insert(id, (key, h));
                 }
             }
         }
         if shift.abs() > 0.5 && offset.y > px(-900_000.) {
+            if std::env::var_os("TEAMS_DEBUG_FRAMES").is_some() {
+                reflow_log(&format!(
+                    "transcript compensating {shift:.1} px (viewport top {:.0}, offset {:.0})",
+                    f32::from(viewport_top),
+                    f32::from(offset.y)
+                ));
+            }
             self.transcript_scroll.set_offset(gpui::point(offset.x, offset.y - px(shift)));
         }
     }
@@ -3126,6 +3156,16 @@ impl AppRoot {
         let (near_top, near_bottom) = (view_top - MARGIN * viewport_h, view_top + (1. + MARGIN) * viewport_h);
 
         let last_own = self.messages.iter().rposition(|m| m.from_me);
+        // Content-space top of each message, from the (assumed) heights.
+        let positions: Vec<f32> = {
+            let mut v = Vec::with_capacity(self.messages.len());
+            let mut y = PAD_Y;
+            for h in &heights {
+                v.push(y);
+                y += h.unwrap_or(guess) + GAP;
+            }
+            v
+        };
         let mut children: Vec<AnyElement> = Vec::with_capacity(self.messages.len());
         let mut rendered: Vec<Option<(String, u64, f32)>> = Vec::with_capacity(self.messages.len());
         let mut y = PAD_Y;
@@ -3173,6 +3213,59 @@ impl AppRoot {
         }
         flush(&mut spacer, &mut children, &mut rendered);
         self.transcript_rendered = rendered;
+
+        // Off-screen measuring pass: lay out a few not-yet-measured messages
+        // (nearest the view first) far above the window, so their spacers get
+        // exact heights *before* they scroll into range. Otherwise a guessed
+        // spacer turning into a real message moves everything below it for a
+        // frame, and the offset compensation in `measure_transcript` can
+        // only snap it back a frame later: a visible lurch.
+        const MEASURE_PER_FRAME: usize = 6;
+        let column_w = (f32::from(self.transcript_scroll.bounds().size.width) - 40.).max(1.);
+        let mut to_measure: Vec<usize> = (0..self.messages.len())
+            .filter(|&i| heights[i].is_none() && self.transcript_rendered.get(i).is_none_or(|_| true))
+            .filter(|&i| {
+                // Skip the ones rendered for real this frame; they measure themselves.
+                let (y0, y1) = (positions[i], positions[i] + heights[i].unwrap_or(guess));
+                y1 < near_top || y0 > near_bottom
+            })
+            .collect();
+        to_measure.sort_by(|&a, &b| {
+            let da = (positions[a] - view_top).abs();
+            let db = (positions[b] - view_top).abs();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        to_measure.truncate(MEASURE_PER_FRAME);
+        let measuring_el = if to_measure.is_empty() {
+            None
+        } else {
+            let sink = self.transcript_measured.clone();
+            let mut col = div()
+                .absolute()
+                .top(px(-100_000.))
+                .left_0()
+                .w(px(column_w))
+                .flex()
+                .flex_col()
+                .gap(px(GAP))
+                .on_children_prepainted(move |bounds, _, _| {
+                    *sink.borrow_mut() = bounds.iter().map(|b| f32::from(b.size.height)).collect();
+                });
+            let mut ids = Vec::with_capacity(to_measure.len());
+            for &i in &to_measure {
+                let msg = &self.messages[i];
+                col = col.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .max_w(px(MAX_W))
+                        .child(self.render_message(msg, Some(i) == last_own, cx)),
+                );
+                ids.push((msg.id.clone(), keys[i]));
+            }
+            self.transcript_measuring = ids;
+            Some(col)
+        };
         self.transcript_real = self.messages.len() - placeholders;
 
         v_flex()
@@ -3208,6 +3301,7 @@ impl AppRoot {
                             .children(children),
                     )
                     .child(super::scrollbar::vertical(&self.transcript_scroll, &self.transcript_bar))
+                    .children(measuring_el)
                     // Right-click → Copy for selected message text. The text is
                     // captured when the menu opens: the later left-click on the
                     // menu item clears the window selection before any action
@@ -3721,7 +3815,13 @@ impl Render for AppRoot {
             *count += 1;
             if now.duration_since(*since) >= Duration::from_secs(1) {
                 let mut line = format!("frames/s {} (render avg {:.1} ms)", *count, *ms / (*count as f32).max(1.));
+                let summary_started = std::time::Instant::now();
                 line.push_str(&frame_profile_summary(window, &mut self.frame_profile_prev));
+                let summary_ms = summary_started.elapsed().as_secs_f32() * 1000.;
+                if summary_ms > 1. {
+                    line.push_str(&format!(", summary took {summary_ms:.1} ms"));
+                }
+                line.push_str(&longest_polls_summary());
                 if !self.transcript_rendered.is_empty() {
                     line.push_str(&format!(", transcript {} real", self.transcript_real));
                 }
@@ -3780,8 +3880,21 @@ impl Render for AppRoot {
         }
         // Middle-click autoscroll: step it every frame while a session runs.
         if let Some(auto) = &mut self.autoscroll {
+            let before = self.transcript_scroll.offset().y;
             if auto.tick(std::time::Instant::now(), window.scale_factor()) {
                 self.transcript_user_scrolled = true;
+            }
+            let after = self.transcript_scroll.offset().y;
+            if frames_debug {
+                // The transcript moved by more than this tick between two
+                // renders: something else moved it (a lurch).
+                if let Some(prev) = self.transcript_offset_seen.map(|(o, _)| o) {
+                    let step = f32::from(after - before);
+                    let jump = f32::from(before) - prev;
+                    if jump.abs() > 8. && before > px(-900_000.) && prev > -900_000. {
+                        reflow_log(&format!("transcript lurched {jump:.0} px between renders (tick step {step:.1})"));
+                    }
+                }
             }
             window.request_animation_frame();
         }
@@ -5805,6 +5918,34 @@ fn frame_profile_summary(window: &Window, prev: &mut Option<gpui::FrameDurationS
 
 #[cfg(not(feature = "frame-profiler"))]
 fn frame_profile_summary(_window: &Window, _prev: &mut ()) -> String {
+    String::new()
+}
+
+/// The longest single polls of any task on the main thread in the last
+/// second (gpui's task profiler), to name whatever stalls a frame from
+/// outside `draw`.
+#[cfg(feature = "frame-profiler")]
+fn longest_polls_summary() -> String {
+    let stats = gpui::profiler::take_all_stats(gpui::TasksIncluded::OnlyCompleted);
+    let mut out = String::new();
+    for thread in stats {
+        if thread.thread_name.as_deref() != Some("main") {
+            continue;
+        }
+        let mut polls: Vec<_> = thread.stats.longest_poll_times.iter().map(|t| (t.poll_duration(), t.location)).collect();
+        polls.sort_by(|a, b| b.0.cmp(&a.0));
+        for (dur, loc) in polls.into_iter().take(2) {
+            let ms = dur.as_secs_f64() * 1000.;
+            if ms >= 8. {
+                out.push_str(&format!(", poll {ms:.0} ms at {}:{}", loc.file(), loc.line()));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(feature = "frame-profiler"))]
+fn longest_polls_summary() -> String {
     String::new()
 }
 
