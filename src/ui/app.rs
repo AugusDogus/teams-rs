@@ -267,6 +267,14 @@ pub struct AppRoot {
     /// `(id, content key)` of the children rendered last frame, in order,
     /// so their measured bounds can be read back this frame.
     transcript_rendered: Vec<(String, u64)>,
+    /// How many of those were real elements (diagnostics).
+    transcript_real: usize,
+    /// `frame-profiler`: gpui's histograms as of the last log line, so each
+    /// line reports the last second only.
+    #[cfg(feature = "frame-profiler")]
+    frame_profile_prev: Option<gpui::FrameDurationSnapshot>,
+    #[cfg(not(feature = "frame-profiler"))]
+    frame_profile_prev: (),
     /// The user scrolled the transcript since this conversation opened, so
     /// the fresh page must not re-pin them to the bottom.
     transcript_user_scrolled: bool,
@@ -685,6 +693,8 @@ impl AppRoot {
             transcript_heights: HashMap::new(),
             transcript_heights_width: 0.,
             transcript_rendered: Vec::new(),
+            transcript_real: 0,
+            frame_profile_prev: Default::default(),
             transcript_user_scrolled: false,
             transcript_at_bottom_on_leave: false,
             frame_counter: None,
@@ -3400,8 +3410,12 @@ impl AppRoot {
 
         self.measure_transcript();
         // What's near the viewport, in content coordinates (y down from the
-        // top of the scrolled content). Anything within a viewport's height
-        // above or below is rendered for real; the rest are placeholders.
+        // top of the scrolled content). Anything within `MARGIN` viewport
+        // heights above or below is rendered for real; the rest are
+        // placeholders. Half a viewport is ~0.4 s of headroom at a fast
+        // autoscroll and keeps the real set small (each rich-text message
+        // costs ~0.15 ms of layout per frame).
+        const MARGIN: f32 = 0.5;
         let viewport_h = f32::from(self.transcript_scroll.bounds().size.height).max(1.);
         let keys: Vec<u64> = self.messages.iter().map(|m| self.message_height_key(m)).collect();
         let heights: Vec<Option<f32>> = self
@@ -3415,7 +3429,7 @@ impl AppRoot {
             + GAP * self.messages.len().saturating_sub(1) as f32;
         let max_scroll = (total - viewport_h).max(0.);
         let view_top = (-f32::from(self.transcript_scroll.offset().y)).clamp(0., max_scroll);
-        let (near_top, near_bottom) = (view_top - viewport_h, view_top + 2. * viewport_h);
+        let (near_top, near_bottom) = (view_top - MARGIN * viewport_h, view_top + (1. + MARGIN) * viewport_h);
 
         let last_own = self.messages.iter().rposition(|m| m.from_me);
         let mut children: Vec<AnyElement> = Vec::with_capacity(self.messages.len());
@@ -3445,9 +3459,7 @@ impl AppRoot {
             y = bottom + GAP;
         }
         self.transcript_rendered = rendered;
-        if std::env::var_os("TEAMS_DEBUG_FRAMES").is_some() && placeholders > 0 {
-            reflow_log(&format!("transcript window: {} real, {} placeholders", self.messages.len() - placeholders, placeholders));
-        }
+        self.transcript_real = self.messages.len() - placeholders;
 
         v_flex()
             .flex_1()
@@ -3960,11 +3972,22 @@ impl Render for AppRoot {
             let (since, count, ms) = self.frame_counter.get_or_insert((now, 0, 0.));
             *count += 1;
             if now.duration_since(*since) >= Duration::from_secs(1) {
-                reflow_log(&format!("frames/s {} (render avg {:.1} ms)", *count, *ms / (*count as f32).max(1.)));
+                let mut line = format!("frames/s {} (render avg {:.1} ms)", *count, *ms / (*count as f32).max(1.));
+                line.push_str(&frame_profile_summary(window, &mut self.frame_profile_prev));
+                if !self.transcript_rendered.is_empty() {
+                    line.push_str(&format!(", transcript {} real", self.transcript_real));
+                }
+                reflow_log(&line);
                 *since = now;
                 *count = 0;
                 *ms = 0.;
             }
+        }
+        #[cfg(feature = "frame-profiler")]
+        if std::env::var("TEAMS_DEBUG_FRAMES").is_ok_and(|v| v == "overlay")
+            && window.debug_frame_overlay_mode() == gpui::DebugFrameOverlayMode::Hidden
+        {
+            window.set_debug_frame_overlay_mode(gpui::DebugFrameOverlayMode::Full);
         }
 
         self.body_smudge = self.prefs.streamer_mode.then(|| {
@@ -5997,6 +6020,45 @@ fn overlay_section_label(label: &'static str, t: Theme) -> impl IntoElement {
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text_tertiary)
         .child(label)
+}
+
+/// gpui's frame profiler numbers (cumulative since launch), when built with
+/// `--features frame-profiler`: `Window::draw` time and the interval between
+/// presented frames while animating, p50 / p95 / max in ms.
+#[cfg(feature = "frame-profiler")]
+fn frame_profile_summary(window: &Window, prev: &mut Option<gpui::FrameDurationSnapshot>) -> String {
+    let now = window.frame_duration_snapshot();
+    // Report the last second: gpui's histograms are cumulative.
+    let mut snap = now.clone();
+    if let Some(prev) = prev.as_ref() {
+        let _ = snap.draw_duration_histogram.subtract(&prev.draw_duration_histogram);
+        let _ = snap.present_interval_histogram.subtract(&prev.present_interval_histogram);
+        let _ = snap.dirty_to_present_histogram.subtract(&prev.dirty_to_present_histogram);
+    }
+    *prev = Some(now);
+    let ms = |h: &hdrhistogram::Histogram<u64>| {
+        if h.is_empty() {
+            "-".to_string()
+        } else {
+            format!(
+                "{:.1}/{:.1}/{:.1}",
+                h.value_at_quantile(0.5) as f64 / 1e6,
+                h.value_at_quantile(0.95) as f64 / 1e6,
+                h.max() as f64 / 1e6
+            )
+        }
+    };
+    format!(
+        ", draw {} ms, present interval {} ms, dirty→present {} ms",
+        ms(&snap.draw_duration_histogram),
+        ms(&snap.present_interval_histogram),
+        ms(&snap.dirty_to_present_histogram)
+    )
+}
+
+#[cfg(not(feature = "frame-profiler"))]
+fn frame_profile_summary(_window: &Window, _prev: &mut ()) -> String {
+    String::new()
 }
 
 /// See `AppRoot::name_clip`.

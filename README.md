@@ -56,6 +56,14 @@ layout helpers. The sidebar is built on `v_virtual_list` rather than the
 
 ### Optional launch env vars (dev)
 
+Frame diagnostics: `TEAMS_DEBUG_FRAMES=1` logs frames per second (and the
+time spent building each frame) to `~/.cache/teams-client/reflow.log` once a
+second. Built with `--features frame-profiler` it adds gpui's own numbers
+(draw time, interval between presented frames, invalidation-to-present) and
+`TEAMS_DEBUG_FRAMES=overlay` shows gpui's on-screen frame-time overlay.
+`GPUI_DRAW_TIMING=1` prints the draw phases (layout, prepaint, paint) to
+stderr, via the small gpui patch in `patches/`.
+
 - `TEAMS_VIEW=chat|teams|calendar` — initial tab.
 - `TEAMS_OPEN=<conversationId>` — open a conversation on launch.
 - `WEBKIT_DISABLE_DMABUF_RENDERER` — set automatically for the login window;

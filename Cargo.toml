@@ -5,6 +5,12 @@ edition = "2021"
 default-run = "teams-client"
 license = "GPL-3.0-only"
 
+[features]
+# `TEAMS_DEBUG_FRAMES=1` then also logs gpui's own frame profiler numbers
+# (draw time, present interval) and `TEAMS_DEBUG_FRAMES=overlay` shows
+# gpui's on-screen frame-time overlay.
+frame-profiler = ["gpui/profiler", "dep:hdrhistogram"]
+
 [dependencies]
 gpui = { git = "https://github.com/zed-industries/zed" }
 reqwest_client = { git = "https://github.com/zed-industries/zed" }
@@ -20,6 +26,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 cosmic-text = "0.19"
+hdrhistogram = { version = "7", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 base64 = "0.22"
