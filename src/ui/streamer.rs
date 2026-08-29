@@ -356,10 +356,10 @@ fn gaussian_blur(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
 /// The blur has to spill past the text box on every side. The element is
 /// therefore a box `CHROME_PAD` larger than the text all round, pulled back
 /// into place with negative margins so its layout footprint is unchanged,
-/// and it clips its own overflow: at the padded edges vertically (room for
-/// the whole blur) and at its parent's width horizontally (so long names
-/// still stop at the row's edge). Parents must not clip it themselves; see
-/// `AppRoot::name_clip`.
+/// and it clips its own overflow at the padded edges (room for the whole
+/// blur; horizontally that is the parent's width plus the margin, so long
+/// names still stop at about the row's edge). Parents must not clip it
+/// themselves; see `AppRoot::name_clip`.
 pub fn redacted(text: impl Into<SharedString>) -> AnyElement {
     let text: SharedString = scramble(&text.into()).into();
     let for_paint = text.clone();
@@ -370,8 +370,8 @@ pub fn redacted(text: impl Into<SharedString>) -> AnyElement {
         .whitespace_nowrap()
         .my(-pad)
         .py(pad)
-        .ml(-pad)
-        .pl(pad)
+        .mx(-pad)
+        .px(pad)
         // Invisible copy in normal flow, to reserve the text's size.
         .child(div().opacity(0.).child(text))
         .child(

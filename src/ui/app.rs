@@ -2348,11 +2348,7 @@ impl AppRoot {
     /// mode the smudge clips itself (its blur must spill past the text box),
     /// so the parent only keeps the text on one line.
     fn name_clip<E: Styled>(&self, e: E) -> E {
-        if self.prefs.streamer_mode {
-            e.whitespace_nowrap()
-        } else {
-            e.truncate()
-        }
+        clip_name(e, self.prefs.streamer_mode)
     }
 
     /// A person's name as it may be shown in plain text: scrambled in
@@ -2361,21 +2357,16 @@ impl AppRoot {
         if self.prefs.streamer_mode { super::streamer::scramble(name) } else { name.to_string() }
     }
 
-    /// A chat's title for its initials: scrambled in streamer mode when the
-    /// title is people's names (a named group's title isn't anyone's name).
+    /// A chat's title for its initials: scrambled in streamer mode (group and
+    /// team names can identify an employer as surely as a person's name).
     fn avatar_title(&self, chat: &ChatVm) -> String {
-        if chat_title_is_people(chat) { self.shown_name(&chat.title) } else { chat.title.clone() }
+        self.shown_name(&chat.title)
     }
 
-    /// A chat's title, smudged in streamer mode when the title is made of
-    /// people's names (1:1 chats and unnamed groups); named groups, channels
-    /// and teams keep their titles.
+    /// A chat's title, smudged in streamer mode: people's names, and group,
+    /// channel and team names alike.
     fn chat_title_el(&self, chat: &ChatVm) -> AnyElement {
-        if chat_title_is_people(chat) {
-            self.name_el(&chat.title)
-        } else {
-            chat.title.clone().into_any_element()
-        }
+        self.name_el(&chat.title)
     }
 
     pub(super) fn toggle_read_receipts_pref(&mut self, cx: &mut Context<Self>) {
@@ -3124,16 +3115,16 @@ impl AppRoot {
                             .text_color(fg)
                             .text_size(px(10.))
                             .font_weight(FontWeight::BOLD)
-                            .child(initials(&name)),
+                            .child(initials(&self.shown_name(&name))),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .map(|d| self.name_clip(d))
                             .text_size(px(13.))
                             .text_color(t.text)
-                            .child(name),
+                            .child(self.name_el(&name)),
                     )
                     .into_any_element()
             }
@@ -3170,7 +3161,7 @@ impl AppRoot {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .map(|d| self.name_clip(d))
                         .text_size(px(13.))
                         .text_color(t.text_secondary)
                         .child(self.chat_title_el(chat)),
@@ -3456,7 +3447,7 @@ impl AppRoot {
                 .border_color(t.border);
             for e in self.events_on(day).into_iter().filter(|e| e.all_day) {
                 any_allday = true;
-                cell = cell.child(allday_chip(e, &t));
+                cell = cell.child(allday_chip(e, &t, self.prefs.streamer_mode));
             }
             allday_cells.push(cell.into_any_element());
         }
@@ -3542,7 +3533,7 @@ impl AppRoot {
                     })
                     .unwrap_or(sf + 0.5)
                     .max(sf + 0.25);
-                col = col.child(event_block(e, &t, sf * HOUR_H, ((ef - sf) * HOUR_H).max(18.0), &app));
+                col = col.child(event_block(e, &t, sf * HOUR_H, ((ef - sf) * HOUR_H).max(18.0), &app, self.prefs.streamer_mode));
             }
             // Live "now" line.
             if is_today {
@@ -3635,13 +3626,13 @@ impl AppRoot {
                 for e in evs.iter().take(3) {
                     cell = cell.child(
                         div()
-                            .truncate()
+                            .map(|d| self.name_clip(d))
                             .text_size(px(11.))
                             .px_1()
                             .rounded_sm()
                             .bg(t.sidebar_item_background)
                             .text_color(t.text_secondary)
-                            .child(e.subject.clone()),
+                            .child(self.name_el(&e.subject)),
                     );
                 }
                 if evs.len() > 3 {
@@ -3673,11 +3664,11 @@ fn format_hour(h: u32) -> String {
 }
 
 /// A pill shown in the all-day band above the time grid.
-fn allday_chip(e: &EventVm, t: &Theme) -> AnyElement {
+fn allday_chip(e: &EventVm, t: &Theme, streamer: bool) -> AnyElement {
     let mut bg = t.accent;
     bg.a = 0.18;
     div()
-        .truncate()
+        .map(|d| clip_name(d, streamer))
         .px_1()
         .py(px(1.))
         .rounded(px(4.))
@@ -3686,7 +3677,7 @@ fn allday_chip(e: &EventVm, t: &Theme) -> AnyElement {
         .border_color(t.accent)
         .text_size(px(11.))
         .text_color(t.text)
-        .child(e.subject.clone())
+        .child(title_el(&e.subject, streamer))
         .into_any_element()
 }
 
@@ -3698,6 +3689,7 @@ fn event_block(
     top: f32,
     height: f32,
     app: &Entity<AppRoot>,
+    streamer: bool,
 ) -> AnyElement {
     let mut bg = t.accent;
     bg.a = 0.16;
@@ -3734,11 +3726,11 @@ fn event_block(
         .border_color(t.accent)
         .child(
             div()
-                .truncate()
+                .map(|d| clip_name(d, streamer))
                 .text_size(px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.text)
-                .child(e.subject.clone()),
+                .child(title_el(&e.subject, streamer)),
         )
         .when(!compact, |d| {
             d.child(
@@ -4509,7 +4501,7 @@ impl AppRoot {
                             .pt(px(18.))
                             .pb(px(12.))
                             .gap(px(2.))
-                            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(title))
+                            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&title)))
                             .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Choose your audio and video settings before joining")),
                     )
                     // Preview panel
@@ -5768,11 +5760,6 @@ fn escape_html(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Whether a chat's title is people's names rather than a chosen name.
-fn chat_title_is_people(chat: &ChatVm) -> bool {
-    chat.user_id.is_some() || !chat.member_ids.is_empty()
-}
-
 fn initials(title: &str) -> String {
     let mut out = String::new();
     for word in title.split_whitespace().take(2) {
@@ -5814,6 +5801,24 @@ fn overlay_section_label(label: &'static str, t: Theme) -> impl IntoElement {
         .child(label)
 }
 
+/// See `AppRoot::name_clip`.
+fn clip_name<E: Styled>(e: E, streamer: bool) -> E {
+    if streamer {
+        e.whitespace_nowrap()
+    } else {
+        e.truncate()
+    }
+}
+
+/// A title (group, team, meeting) as shown: smudged in streamer mode.
+fn title_el(title: &str, streamer: bool) -> AnyElement {
+    if streamer {
+        super::streamer::redacted(title.to_string())
+    } else {
+        title.to_string().into_any_element()
+    }
+}
+
 fn overlay_row(
     id: SharedString,
     avatar: AnyElement,
@@ -5838,8 +5843,7 @@ fn overlay_row(
                 .min_w_0()
                 .child(
                     div()
-                        // Smudged names clip themselves; see `name_clip`.
-                        .map(|d| if streamer { d.whitespace_nowrap() } else { d.truncate() })
+                        .map(|d| clip_name(d, streamer))
                         .text_size(px(13.5))
                         .text_color(t.text)
                         .child(title),
