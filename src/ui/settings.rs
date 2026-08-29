@@ -270,7 +270,7 @@ impl AppRoot {
                     .when(content_scrolled, |e| e.border_b_1().border_color(theme.border)),
             )
             .child(
-                div().flex_1().min_h_0().child(
+                div().flex_1().min_h_0().relative().child(
                     div()
                         .id("settings-content-scroll")
                         .size_full()
@@ -283,7 +283,8 @@ impl AppRoot {
                         .pb(px(48.))
                         .px(px(32.))
                         .child(inner),
-                ),
+                )
+                .child(super::scrollbar::vertical(&self.settings_scroll, &self.settings_bar)),
             )
     }
 

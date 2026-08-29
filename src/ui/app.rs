@@ -14,7 +14,7 @@ use gpui::{
     Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::scroll::Scrollbar;
+use super::scrollbar::ScrollbarState;
 use gpui_component::text::TextView;
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{
@@ -268,6 +268,10 @@ pub struct AppRoot {
     sidebar_scroll: VirtualListScrollHandle,
     transcript_scroll: ScrollHandle,
     cal_scroll: ScrollHandle,
+    /// Overlay scrollbar state per surface.
+    sidebar_bar: std::rc::Rc<ScrollbarState>,
+    transcript_bar: std::rc::Rc<ScrollbarState>,
+    pub(super) settings_bar: std::rc::Rc<ScrollbarState>,
     /// Eased wheel scrolling per container.
     sidebar_smooth: SmoothScroll,
     transcript_smooth: SmoothScroll,
@@ -657,6 +661,9 @@ impl AppRoot {
             sidebar_scroll: VirtualListScrollHandle::new(),
             transcript_scroll: ScrollHandle::new(),
             cal_scroll: ScrollHandle::new(),
+            sidebar_bar: ScrollbarState::new(),
+            transcript_bar: ScrollbarState::new(),
+            settings_bar: ScrollbarState::new(),
             sidebar_smooth: SmoothScroll::default(),
             transcript_smooth: SmoothScroll::default(),
             cal_smooth: SmoothScroll::default(),
@@ -2478,7 +2485,7 @@ impl AppRoot {
                         this.sidebar_smooth.on_wheel(this.sidebar_scroll.base_handle(), &e.delta);
                         cx.notify();
                     }))
-                    .child(Scrollbar::vertical(&self.sidebar_scroll)),
+                    .child(super::scrollbar::vertical(self.sidebar_scroll.base_handle(), &self.sidebar_bar)),
             )
             .child(self.render_sidebar_footer(cx))
     }
@@ -3051,7 +3058,7 @@ impl AppRoot {
                             }))
                             .child(div().w_full().flex().justify_center().child(list)),
                     )
-                    .child(Scrollbar::vertical(&self.transcript_scroll))
+                    .child(super::scrollbar::vertical(&self.transcript_scroll, &self.transcript_bar))
                     // Right-click → Copy for selected message text. The text is
                     // captured when the menu opens: the later left-click on the
                     // menu item clears the window selection before any action
