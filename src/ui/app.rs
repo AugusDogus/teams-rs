@@ -1477,12 +1477,18 @@ impl AppRoot {
             if uid.is_empty() || !self.avatars_requested.insert(uid.clone()) {
                 continue;
             }
-            // Show the cached copy immediately (no initials flash on startup),
-            // then still refresh from the network in case the photo changed.
-            if let Some(bytes) = store::load_image(&format!("avatar-{uid}")) {
+            // Show the cached copy immediately (no initials flash on startup).
+            // The service marks photos cacheable for 60 days, which is what
+            // the web client's browser cache honours; refresh ours weekly
+            // rather than re-downloading every contact on every launch.
+            let key = format!("avatar-{uid}");
+            if let Some(bytes) = store::load_image(&key) {
                 let fmt = guess_image_format(&bytes);
                 self.avatars
                     .insert(uid.clone(), Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                if store::image_age(&key).is_some_and(|age| age < Duration::from_secs(7 * 24 * 3600)) {
+                    continue;
+                }
             }
             let client = self.client.clone();
             let fetch_id = uid.clone();
