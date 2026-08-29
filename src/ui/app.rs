@@ -261,6 +261,8 @@ pub struct AppRoot {
     /// text settles over a few frames, and an unpinned offset would be
     /// clamped by the shorter first layout and end up above the bottom.
     transcript_at_bottom_on_leave: bool,
+    /// `TEAMS_DEBUG_FRAMES`: (window start, renders in it).
+    frame_counter: Option<(std::time::Instant, u32)>,
     /// Until when every frame lands at the bottom: right after a chat opens
     /// its rich-text views settle their heights over a few frames, and a
     /// one-shot scroll-to-bottom would leave the view short of the end (or
@@ -659,6 +661,7 @@ impl AppRoot {
             transcript_offset_seen: None,
             transcript_user_scrolled: false,
             transcript_at_bottom_on_leave: false,
+            frame_counter: None,
             transcript_pin_until: None,
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
@@ -1738,14 +1741,38 @@ impl AppRoot {
             .find(|c| c.id == id)
     }
 
+    /// Called when the transcript is about to stop being rendered (calendar,
+    /// settings): remember whether it sat at the bottom, so
+    /// [`Self::transcript_returned`] can put it back there. A list that is
+    /// re-laid out from scratch settles its rich text over a few frames, and
+    /// keeping a raw offset through that lands somewhere random.
+    pub(super) fn transcript_leaving(&mut self) {
+        if self.view != AppView::Chat || self.settings_page.is_some() {
+            return;
+        }
+        let off = self.transcript_scroll.offset().y;
+        let max = self.transcript_scroll.max_offset().y;
+        self.transcript_at_bottom_on_leave = max + off < px(80.);
+    }
+
+    /// The transcript is being rendered again after a spell away.
+    pub(super) fn transcript_returned(&mut self, cx: &mut Context<Self>) {
+        if self.view != AppView::Chat {
+            return;
+        }
+        if self.transcript_at_bottom_on_leave {
+            self.transcript_user_scrolled = false;
+            self.scroll_transcript_to_bottom(cx);
+        }
+    }
+
     fn select_conversation(&mut self, id: String, title: String, cx: &mut Context<Self>) {
         // Selecting a conversation always returns to the chat view.
         let was_away = self.view != AppView::Chat;
         self.view = AppView::Chat;
         if self.selected.as_deref() == Some(id.as_str()) {
-            if was_away && self.transcript_at_bottom_on_leave {
-                self.transcript_user_scrolled = false;
-                self.scroll_transcript_to_bottom(cx);
+            if was_away {
+                self.transcript_returned(cx);
             }
             cx.notify();
             return;
@@ -2523,11 +2550,7 @@ impl AppRoot {
                     .child(
                         action("act-calendar", IconName::Calendar, "Calendar").on_click(
                             cx.listener(|this, _, _, cx| {
-                                this.transcript_at_bottom_on_leave = {
-                                    let off = this.transcript_scroll.offset().y;
-                                    let max = this.transcript_scroll.max_offset().y;
-                                    max + off < px(80.)
-                                };
+                                this.transcript_leaving();
                                 this.view = AppView::Calendar;
                                 this.scroll_cal_to_morning(cx);
                                 cx.notify();
@@ -3620,6 +3643,18 @@ impl Focusable for AppRoot {
 
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::env::var_os("TEAMS_DEBUG_FRAMES").is_some() {
+            // Frames per second while something keeps notifying (e.g. a
+            // scroll animation), logged to the reflow log once a second.
+            let now = std::time::Instant::now();
+            let (since, count) = self.frame_counter.get_or_insert((now, 0));
+            *count += 1;
+            if now.duration_since(*since) >= Duration::from_secs(1) {
+                reflow_log(&format!("frames/s {}", *count));
+                *since = now;
+                *count = 0;
+            }
+        }
         if self.pending_clear {
             self.pending_clear = false;
             self.input

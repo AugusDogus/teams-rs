@@ -108,6 +108,7 @@ fn card(theme: Theme, rows: Vec<gpui::Div>) -> gpui::Div {
 impl AppRoot {
     /// Show the settings page (the window's content becomes settings).
     pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
+        self.transcript_leaving();
         self.settings_page = Some(page);
         self.settings_theme_menu_open = false;
         cx.notify();
@@ -116,6 +117,7 @@ impl AppRoot {
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_page = None;
         self.settings_theme_menu_open = false;
+        self.transcript_returned(cx);
         cx.notify();
     }
 
