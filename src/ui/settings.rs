@@ -282,6 +282,7 @@ impl AppRoot {
                             this.settings_smooth.on_wheel(&this.settings_scroll, &e.delta);
                             cx.notify();
                         }))
+                        .map(|d| self.autoscroll_on_middle_click(d, &self.settings_scroll, cx))
                         .pb(px(48.))
                         .px(px(32.))
                         .child(inner),

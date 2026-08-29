@@ -33,6 +33,7 @@ use gpui::StyledImage as _;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
 use crate::theme::{prefers_dark, set_preference, Theme, ThemePreference};
+use super::autoscroll::AutoScroll;
 use super::scroll::SmoothScroll;
 use super::settings::SettingsPage;
 use crate::util::{html_to_text, short_time, split_reply, Preview, PreviewIcon, ReplyContext};
@@ -296,6 +297,8 @@ pub struct AppRoot {
     transcript_bar: std::rc::Rc<ScrollbarState>,
     pub(super) settings_bar: std::rc::Rc<ScrollbarState>,
     /// Eased wheel scrolling per container.
+    /// A middle-click autoscroll session, if one is running.
+    autoscroll: Option<AutoScroll>,
     sidebar_smooth: SmoothScroll,
     transcript_smooth: SmoothScroll,
     cal_smooth: SmoothScroll,
@@ -695,6 +698,7 @@ impl AppRoot {
             sidebar_bar: ScrollbarState::new(),
             transcript_bar: ScrollbarState::new(),
             settings_bar: ScrollbarState::new(),
+            autoscroll: None,
             sidebar_smooth: SmoothScroll::default(),
             transcript_smooth: SmoothScroll::default(),
             cal_smooth: SmoothScroll::default(),
@@ -2344,6 +2348,58 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// Begin a middle-click autoscroll session on `handle`, anchored at `at`
+    /// (window coordinates).
+    fn start_autoscroll(&mut self, handle: ScrollHandle, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.autoscroll = Some(AutoScroll::start(handle, at));
+        cx.notify();
+    }
+
+    /// A middle click on this element starts autoscrolling `handle`.
+    pub(super) fn autoscroll_on_middle_click<E: InteractiveElement>(&self, el: E, handle: &ScrollHandle, cx: &mut Context<Self>) -> E {
+        let handle = handle.clone();
+        el.on_mouse_down(
+            gpui::MouseButton::Middle,
+            cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                this.start_autoscroll(handle.clone(), e.position, cx);
+                cx.stop_propagation();
+            }),
+        )
+    }
+
+    /// Window-level plumbing for autoscroll: track the pointer, end the
+    /// session on release (drag) or on the next click (sticky), and draw the
+    /// anchor marker.
+    fn with_autoscroll(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        let t = Theme::current(cx);
+        root.on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+            if let Some(auto) = &mut this.autoscroll {
+                auto.moved(e.position);
+                cx.notify();
+            }
+        }))
+        .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+            // Any click while a sticky session runs only ends the session.
+            if this.autoscroll.as_ref().is_some_and(|a| !a.held()) {
+                this.autoscroll = None;
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
+        .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+            if e.button != gpui::MouseButton::Middle {
+                return;
+            }
+            if let Some(auto) = &mut this.autoscroll {
+                if auto.held() && auto.released() {
+                    this.autoscroll = None;
+                }
+                cx.notify();
+            }
+        }))
+        .when_some(self.autoscroll.as_ref(), |d, auto| d.child(autoscroll_anchor(auto.anchor(), t)))
+    }
+
     /// How a box holding a name clips: truncating normally, but in streamer
     /// mode the smudge clips itself (its blur must spill past the text box),
     /// so the parent only keeps the text on one line.
@@ -2700,6 +2756,7 @@ impl AppRoot {
                         this.sidebar_smooth.on_wheel(this.sidebar_scroll.base_handle(), &e.delta);
                         cx.notify();
                     }))
+                    .map(|d| self.autoscroll_on_middle_click(d, self.sidebar_scroll.base_handle(), cx))
                     .child(super::scrollbar::vertical(self.sidebar_scroll.base_handle(), &self.sidebar_bar)),
             )
             .child(self.render_sidebar_footer(cx))
@@ -3297,6 +3354,7 @@ impl AppRoot {
                                 this.transcript_smooth.on_wheel(&this.transcript_scroll, &e.delta);
                                 cx.notify();
                             }))
+                            .map(|d| self.autoscroll_on_middle_click(d, &self.transcript_scroll, cx))
                             .child(div().w_full().flex().justify_center().child(list)),
                     )
                     .child(super::scrollbar::vertical(&self.transcript_scroll, &self.transcript_bar))
@@ -3573,6 +3631,7 @@ impl AppRoot {
                         this.cal_smooth.on_wheel(&this.cal_scroll, &e.delta);
                         cx.notify();
                     }))
+                    .map(|d| self.autoscroll_on_middle_click(d, &self.cal_scroll, cx))
                     .child(grid),
             )
     }
@@ -3819,6 +3878,13 @@ impl Render for AppRoot {
             }
             self.transcript_offset_seen = Some((off, max));
         }
+        // Middle-click autoscroll: step it every frame while a session runs.
+        if let Some(auto) = &mut self.autoscroll {
+            if auto.tick(std::time::Instant::now()) {
+                self.transcript_user_scrolled = true;
+            }
+            window.request_animation_frame();
+        }
         // Step any eased wheel scroll; keep frames coming while one is live.
         let animating = self.sidebar_smooth.tick(self.sidebar_scroll.base_handle())
             | self.transcript_smooth.tick(&self.transcript_scroll)
@@ -3829,7 +3895,8 @@ impl Render for AppRoot {
         }
         if self.settings_page.is_some() {
             let settings = self.render_settings(window, cx);
-            return super::chrome::window_frame(settings, window, cx);
+            let root = self.with_autoscroll(div().size_full().child(settings), cx);
+            return super::chrome::window_frame(root.into_any_element(), window, cx);
         }
         let t = Theme::current(cx);
         let body = match self.view {
@@ -3890,8 +3957,8 @@ impl Render for AppRoot {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
             .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
-            .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)))
-;
+            .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)));
+        let content = self.with_autoscroll(content, cx);
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
 }
@@ -5799,6 +5866,31 @@ fn overlay_section_label(label: &'static str, t: Theme) -> impl IntoElement {
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text_tertiary)
         .child(label)
+}
+
+/// The autoscroll anchor marker: a ring with a dot and up/down chevrons,
+/// centred on the click.
+fn autoscroll_anchor(at: gpui::Point<Pixels>, t: Theme) -> AnyElement {
+    const SIZE: f32 = 28.;
+    gpui::deferred(
+        gpui::anchored()
+            .position(at - gpui::point(px(SIZE / 2.), px(SIZE / 2.)))
+            .child(
+                v_flex()
+                    .size(px(SIZE))
+                    .rounded_full()
+                    .bg(t.overlay_strong)
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .items_center()
+                    .justify_between()
+                    .py(px(2.))
+                    .child(icon("chevron-up", 9., t.text_secondary))
+                    .child(div().size(px(4.)).rounded_full().bg(t.text))
+                    .child(icon("chevron-down", 9., t.text_secondary)),
+            ),
+    )
+    .into_any_element()
 }
 
 /// See `AppRoot::name_clip`.

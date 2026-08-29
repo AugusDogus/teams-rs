@@ -1,4 +1,5 @@
 mod app;
+mod autoscroll;
 mod chrome;
 mod scroll;
 mod scrollbar;
