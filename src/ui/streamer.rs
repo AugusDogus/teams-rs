@@ -117,6 +117,7 @@ impl SmudgeStyle {
             pad_y: pad.1,
             feather_x: feather.0,
             feather_y: feather.1,
+            max_width: 0,
             sigma_c: (self.sigma() * 100.).round() as u32,
             family: self.family.clone(),
             weight: self.weight,
@@ -139,6 +140,10 @@ struct Key {
     pad_y: u32,
     feather_x: u32,
     feather_y: u32,
+    /// Widest the image may be (device px), 0 for no limit. A name that
+    /// doesn't fit is cut there and fades out over its last 3 sigma, the
+    /// streamer-mode stand-in for an ellipsis.
+    max_width: u32,
     sigma_c: u32,
     family: String,
     weight: u16,
@@ -260,7 +265,9 @@ fn rasterize(key: &Key) -> Smudge {
     buffer.shape_until_scroll(system, false);
 
     let text_w = buffer.layout_runs().map(|r| r.line_w).fold(0f32, f32::max).ceil() as u32;
-    let width = text_w + 2 * pad_x;
+    let full_width = text_w + 2 * pad_x;
+    let width = if key.max_width > 0 { full_width.min(key.max_width) } else { full_width };
+    let fade_right = if width < full_width { (sigma * 3.).ceil() } else { 0. };
     let height = line_height.ceil() as u32 + 2 * pad_y;
     let mut mask = vec![0f32; (width * height) as usize];
     for run in buffer.layout_runs() {
@@ -295,7 +302,9 @@ fn rasterize(key: &Key) -> Smudge {
     let mut rgba = RgbaImage::new(width, height);
     for (i, p) in rgba.pixels_mut().enumerate() {
         let (x, y) = ((i as u32 % width) as f32, (i as u32 / width) as f32);
-        let edge = edge_fade(x, width as f32, key.feather_x as f32) * edge_fade(y, height as f32, key.feather_y as f32);
+        let edge = edge_fade(x, width as f32, key.feather_x as f32)
+            * edge_fade(y, height as f32, key.feather_y as f32)
+            * right_fade(x, width as f32, fade_right);
         let alpha = (blurred[i] * ALPHA_GAIN).min(1.) * (a as f32 / 255.) * edge;
         *p = image::Rgba([r, g, b, (alpha * 255.).round() as u8]);
     }
@@ -311,6 +320,15 @@ fn edge_fade(v: f32, extent: f32, feather: f32) -> f32 {
     // Edge pixels are fully transparent; `feather` px in it is fully opaque.
     let d = v.min(extent - 1. - v).max(0.) / feather;
     let t = d.min(1.);
+    t * t * (3. - 2. * t)
+}
+
+/// 1 until `fade` px before the right edge, then smoothly to 0 at the edge.
+fn right_fade(x: f32, width: f32, fade: f32) -> f32 {
+    if fade <= 0. {
+        return 1.;
+    }
+    let t = ((width - 1. - x) / fade).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
@@ -376,10 +394,14 @@ pub fn redacted(text: impl Into<SharedString>) -> AnyElement {
         .child(div().opacity(0.).child(text))
         .child(
             canvas(
-                move |_bounds, window, _cx| {
+                move |bounds, window, _cx| {
                     let style = SmudgeStyle::from_window(window);
                     let pad = (style.sigma() * 3.).ceil() as u32;
-                    (smudge_for(&style.key(&for_paint, (pad, pad), (0, 0))), style.scale)
+                    let mut key = style.key(&for_paint, (pad, pad), (0, 0));
+                    // The canvas is the padded box; a name wider than it
+                    // would be cut at its edge, so fade it out there instead.
+                    key.max_width = (f32::from(bounds.size.width) * style.scale).floor().max(1.) as u32;
+                    (smudge_for(&key), style.scale)
                 },
                 |bounds, (smudge, scale), window, _cx| {
                     // The canvas covers the padded box; the image's own pad
@@ -587,6 +609,19 @@ mod tests {
         let s = smudge_for(&style().key("Langford", (6, 0), (6, 6)));
         let top_row_max = (0..s.width).map(|x| s.rgba.get_pixel(x, 0).0[3]).max().unwrap();
         assert_eq!(top_row_max, 0, "top edge should be fully transparent");
+    }
+
+    #[test]
+    fn overlong_names_fade_out_at_the_width_limit() {
+        let mut key = style().key("Julian Ashford and a very long group chat name", (12, 12), (0, 0));
+        let full = smudge_for(&key);
+        key.max_width = 80;
+        let cut = smudge_for(&key);
+        assert!(full.width > 80 && cut.width == 80, "{} {}", full.width, cut.width);
+        let last_col_max = (0..cut.height).map(|y| cut.rgba.get_pixel(cut.width - 1, y).0[3]).max().unwrap();
+        assert_eq!(last_col_max, 0, "right edge should be fully transparent");
+        let mid_col_max = (0..cut.height).map(|y| cut.rgba.get_pixel(40, y).0[3]).max().unwrap();
+        assert!(mid_col_max > 20, "middle should still have ink: {mid_col_max}");
     }
 
     #[test]
