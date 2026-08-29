@@ -217,6 +217,10 @@ pub struct AppRoot {
     /// Fetched inline message images, keyed by AMS object id.
     msg_images: HashMap<String, Arc<gpui::Image>>,
     msg_images_requested: std::collections::HashSet<String>,
+    /// Full-resolution renditions, fetched when an image is expanded.
+    msg_images_full: HashMap<String, Arc<gpui::Image>>,
+    msg_image_full_dims: HashMap<String, (f32, f32)>,
+    msg_images_full_requested: std::collections::HashSet<String>,
     /// Bundled Microsoft/Teams reaction emoji images, keyed by reaction key.
     reaction_images: HashMap<String, Arc<gpui::Image>>,
     /// Animated standalone-emoji images (CDN sprite strips transcoded to GIF),
@@ -599,6 +603,9 @@ impl AppRoot {
             avatars_requested: std::collections::HashSet::new(),
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
+            msg_images_full: HashMap::new(),
+            msg_image_full_dims: HashMap::new(),
+            msg_images_full_requested: std::collections::HashSet::new(),
             reaction_images: load_reaction_images(),
             emoji_anim: HashMap::new(),
             emoji_anim_requested: std::collections::HashSet::new(),
@@ -1423,6 +1430,43 @@ impl AppRoot {
                 },
             );
         }
+    }
+
+    /// Fetch the full-resolution rendition of an image for the lightbox (the
+    /// inline `imgo` view is downscaled). Cached on disk like the inline one.
+    fn fetch_message_image_fullsize(&mut self, oid: String, cx: &mut Context<Self>) {
+        if oid.is_empty() || !self.msg_images_full_requested.insert(oid.clone()) {
+            return;
+        }
+        let key = format!("msgimg-full-{oid}");
+        if let Some(bytes) = store::load_image(&key) {
+            if let Some(dims) = image_dimensions(&bytes) {
+                self.msg_image_full_dims.insert(oid.clone(), dims);
+            }
+            let fmt = guess_image_format(&bytes);
+            self.msg_images_full.insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+            return;
+        }
+        let client = self.client.clone();
+        let fetch_id = oid.clone();
+        self.spawn_api(
+            cx,
+            async move { client.fetch_object_image_fullsize(&fetch_id).await },
+            move |this, result, cx| match result {
+                Ok(Some(bytes)) => {
+                    store::save_image(&key, &bytes);
+                    reflow_log(&format!("msg image loaded (network, fullsize) {oid}"));
+                    if let Some(dims) = image_dimensions(&bytes) {
+                        this.msg_image_full_dims.insert(oid.clone(), dims);
+                    }
+                    let fmt = guess_image_format(&bytes);
+                    this.msg_images_full.insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                    cx.notify();
+                }
+                Ok(None) => log::info!("no full-size rendition for image {oid}; keeping the inline one"),
+                Err(e) => log::warn!("full-size image {oid}: {e:#}"),
+            },
+        );
     }
 
     /// Fetch inline message images we haven't requested yet.
@@ -3585,6 +3629,7 @@ impl AppRoot {
                                 this.lightbox = Some(oid1.clone());
                                 this.lightbox_zoom = 1.0;
                                 this.lightbox_pan = (0., 0.);
+                                this.fetch_message_image_fullsize(oid1.clone(), cx);
                                 cx.notify();
                             }))
                             .w(px(w))
@@ -4485,11 +4530,15 @@ impl AppRoot {
     /// 20x), dragging pans, clicking the image toggles fit/2x, clicking the
     /// backdrop dismisses.
     fn render_lightbox(&self, oid: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let image = self.msg_images.get(oid).cloned();
+        // The full-resolution rendition once it's here; the inline one until then.
+        let (image, dims) = match self.msg_images_full.get(oid) {
+            Some(full) => (Some(full.clone()), self.msg_image_full_dims.get(oid).copied()),
+            None => (self.msg_images.get(oid).cloned(), self.msg_image_dims.get(oid).copied()),
+        };
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
         // Fit the intrinsic size into 92% of the window, then apply zoom.
-        let (iw, ih) = self.msg_image_dims.get(oid).copied().unwrap_or((1280., 960.));
+        let (iw, ih) = dims.unwrap_or((1280., 960.));
         let fit = (vw * 0.92 / iw).min(vh * 0.92 / ih).min(1.0);
         let scale = fit * self.lightbox_zoom;
         let (w, h) = (iw * scale, ih * scale);

@@ -316,12 +316,24 @@ impl TeamsClient {
     }
 
     /// Fetch an inline message image (AMS object) by id, via the async gateway
-    /// with the ic3 token. Returns the raw bytes (PNG/JPEG).
+    /// with the ic3 token. Returns the raw bytes (PNG/JPEG). `imgo` is the
+    /// view the web client shows inline.
     pub async fn fetch_object_image(&self, object_id: &str) -> Result<Option<Vec<u8>>> {
+        self.fetch_object_view(object_id, "imgo").await
+    }
+
+    /// The full-resolution rendition of a message image: the
+    /// `imgpsh_fullsize` view the web client fetches when an image is
+    /// expanded.
+    pub async fn fetch_object_image_fullsize(&self, object_id: &str) -> Result<Option<Vec<u8>>> {
+        self.fetch_object_view(object_id, "imgpsh_fullsize").await
+    }
+
+    async fn fetch_object_view(&self, object_id: &str, view: &str) -> Result<Option<Vec<u8>>> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let me = self.tokens.user_id().await;
         let url = format!(
-            "https://us-prod.asyncgw.teams.microsoft.com/v1/{me}/objects/{object_id}/views/imgo"
+            "https://us-prod.asyncgw.teams.microsoft.com/v1/{me}/objects/{object_id}/views/{view}?v=1"
         );
         let resp = self
             .http
