@@ -264,6 +264,10 @@ pub struct AppRoot {
     /// Newest message timestamp any other member of the open chat has read.
     /// Own messages with a numeric id `<=` this are shown as "Seen".
     read_until: Option<i64>,
+    /// Last known "read up to" per conversation, persisted, so "Seen" shows
+    /// on the first frame of an opened chat instead of popping in after the
+    /// fetch (the web client keeps these in its local store too).
+    read_until_by_conv: HashMap<String, i64>,
 
     sidebar_scroll: VirtualListScrollHandle,
     transcript_scroll: ScrollHandle,
@@ -658,6 +662,7 @@ impl AppRoot {
             messages: Vec::new(),
             last_message_id: None,
             read_until: None,
+            read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
             sidebar_scroll: VirtualListScrollHandle::new(),
             transcript_scroll: ScrollHandle::new(),
             cal_scroll: ScrollHandle::new(),
@@ -1730,7 +1735,7 @@ impl AppRoot {
         self.selected_title = title;
         self.messages.clear();
         self.last_message_id = None;
-        self.read_until = None;
+        self.read_until = self.selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
         // Show cached messages immediately, then refresh live.
         if let Some(sel) = &self.selected {
             if let Some(msgs) =
@@ -2011,12 +2016,25 @@ impl AppRoot {
                     return;
                 }
                 if let Ok(horizons) = result {
-                    this.read_until = horizons
+                    let fresh = horizons
                         .into_iter()
                         .filter(|(mri, _)| *mri != my_mri)
                         .map(|(_, ms)| ms)
                         .max();
-                    cx.notify();
+                    // Read positions only move forward; never regress a
+                    // cached "Seen" to nothing on a thin response.
+                    let merged = match (this.read_until, fresh) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (a, b) => a.or(b),
+                    };
+                    if merged != this.read_until {
+                        this.read_until = merged;
+                        if let Some(v) = merged {
+                            this.read_until_by_conv.insert(conv_for_check.clone(), v);
+                            store::save("read-horizons.json", &this.read_until_by_conv);
+                        }
+                        cx.notify();
+                    }
                 }
             },
         );
