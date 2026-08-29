@@ -340,7 +340,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: ThemePreference::Dark, meeting_window: true }
+        Self { theme: ThemePreference::System, meeting_window: true }
     }
 }
 
@@ -504,6 +504,18 @@ impl AppRoot {
         let dark = prefers_dark(prefs.theme, cx);
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         set_preference(prefs.theme, cx);
+        // "System" follows the desktop live: re-resolve when its appearance changes.
+        let this = cx.entity();
+        window
+            .observe_window_appearance(move |window, cx| {
+                this.update(cx, |app, cx| {
+                    let pref = app.prefs.theme;
+                    if pref == ThemePreference::System {
+                        app.set_theme_preference(pref, window, cx);
+                    }
+                })
+            })
+            .detach();
         let settings_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         cx.subscribe(&settings_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
