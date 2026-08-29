@@ -3084,42 +3084,21 @@ impl AppRoot {
         }
         let rendered = std::mem::take(&mut self.transcript_rendered);
         // Children were placed assuming a height (a guess for a message never
-        // laid out before). If the real height differs for something above
-        // the viewport, the content below it moved by the difference; pull
-        // the offset along so what's on screen stays put.
-        let viewport_top = self.transcript_scroll.bounds().origin.y;
-        let offset = self.transcript_scroll.offset();
-        let mut shift = 0f32;
+        // laid out before). Any difference was already absorbed by gpui's
+        // scroll anchoring in the frame it appeared; here we just learn the
+        // real heights (and log the misses).
+        let debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
         for (ix, child) in rendered.into_iter().enumerate() {
             let Some((id, key, assumed)) = child else { continue };
             if let Some(b) = self.transcript_scroll.bounds_for_item(ix) {
                 if b.size.height > px(0.) {
                     let h = f32::from(b.size.height);
-                    if (h - assumed).abs() > 0.5 {
-                        let above = b.bottom() + offset.y < viewport_top;
-                        if std::env::var_os("TEAMS_DEBUG_FRAMES").is_some() {
-                            reflow_log(&format!(
-                                "transcript remeasured child {ix}: assumed {assumed:.0} got {h:.0}, top {:.0} bottom {:.0}, offset {:.0}, viewport top {:.0} -> above={above}",
-                                f32::from(b.top()), f32::from(b.bottom()), f32::from(offset.y), f32::from(viewport_top)
-                            ));
-                        }
-                        if above {
-                            shift += h - assumed;
-                        }
+                    if debug && (h - assumed).abs() > 0.5 {
+                        reflow_log(&format!("transcript remeasured child {ix}: assumed {assumed:.0} got {h:.0}"));
                     }
                     self.transcript_heights.insert(id, (key, h));
                 }
             }
-        }
-        if shift.abs() > 0.5 && offset.y > px(-900_000.) {
-            if std::env::var_os("TEAMS_DEBUG_FRAMES").is_some() {
-                reflow_log(&format!(
-                    "transcript compensating {shift:.1} px (viewport top {:.0}, offset {:.0})",
-                    f32::from(viewport_top),
-                    f32::from(offset.y)
-                ));
-            }
-            self.transcript_scroll.set_offset(gpui::point(offset.x, offset.y - px(shift)));
         }
     }
 
@@ -3198,6 +3177,15 @@ impl AppRoot {
         // heights plus the gaps between them), not one element each: every
         // element costs layout time every frame, even an empty box.
         let mut spacer: Option<(f32, usize)> = None;
+        // Scroll anchoring (same-frame, in gpui; see `ScrollHandle::anchor_child`):
+        // the child under the top of the viewport, with the top we expect
+        // layout to give it. If content above it turns out a different size,
+        // gpui shifts the offset by the difference before positioning
+        // anything, so the view doesn't move.
+        let mut anchor: Option<(usize, f32)> = None;
+        // `(assumed top, run of spacer messages)`; a spacer child starts at
+        // the top of its first message.
+        let mut spacer_top = 0f32;
         let flush = |spacer: &mut Option<(f32, usize)>, children: &mut Vec<AnyElement>, rendered: &mut Vec<Option<(String, u64, f32)>>| {
             if let Some((h, n)) = spacer.take() {
                 let h = h + GAP * (n as f32 - 1.);
@@ -3214,11 +3202,20 @@ impl AppRoot {
             match heights[i] {
                 _ if bottom < near_top || y > near_bottom => {
                     placeholders += 1;
+                    if spacer.is_none() {
+                        spacer_top = y;
+                    }
                     let (sh, n) = spacer.unwrap_or((0., 0));
                     spacer = Some((sh + assumed, n + 1));
+                    if anchor.is_none() && y <= view_top && view_top < bottom + GAP {
+                        anchor = Some((children.len(), spacer_top));
+                    }
                 }
                 _ => {
                     flush(&mut spacer, &mut children, &mut rendered);
+                    if anchor.is_none() && y <= view_top && view_top < bottom + GAP {
+                        anchor = Some((children.len(), y));
+                    }
                     // `flex_none`: the scrolled element is a flex column, and
                     // its children must keep their content height rather than
                     // shrink to share the viewport.
@@ -3237,6 +3234,9 @@ impl AppRoot {
         }
         flush(&mut spacer, &mut children, &mut rendered);
         self.transcript_rendered = rendered;
+        if let Some((ix, top)) = anchor {
+            self.transcript_scroll.anchor_child(ix, px(top));
+        }
 
         // Off-screen measuring pass: lay out a few not-yet-measured messages
         // (nearest the view first) far above the window, so their spacers get

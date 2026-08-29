@@ -65,8 +65,10 @@ should be rare while only the transcript moves). Built with `--features frame-pr
 (draw time, interval between presented frames, invalidation-to-present) and
 `TEAMS_DEBUG_FRAMES=overlay` shows gpui's on-screen frame-time overlay.
 `GPUI_DRAW_TIMING=1` prints the draw phases (layout, prepaint, paint) to
-stderr, and `GPUI_PRESENT_MODE=fifo` (or `mailbox`, `immediate`) overrides
-the swapchain present mode, both via small gpui patches in `patches/`.
+stderr, `GPUI_PRESENT_MODE=fifo` (or `mailbox`, `immediate`) overrides the
+swapchain present mode, and `GPUI_SCROLL_ANCHOR_DEBUG=1` prints every
+same-frame scroll-anchor correction in the transcript; all via small gpui
+patches in `patches/`.
 
 - `TEAMS_VIEW=chat|teams|calendar` — initial tab.
 - `TEAMS_OPEN=<conversationId>` — open a conversation on launch.

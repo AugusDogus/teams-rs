@@ -13,6 +13,8 @@
 #                                averages of the draw phases to stderr.
 #   zed-present-mode-env.patch   `GPUI_PRESENT_MODE=fifo|mailbox|...` overrides
 #                                the swapchain present mode (frame pacing).
+#   zed-scroll-anchor.patch      `ScrollHandle::anchor_child`: same-frame scroll
+#                                anchoring when content above the view resizes.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)
