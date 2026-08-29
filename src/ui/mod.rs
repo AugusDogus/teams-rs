@@ -5,6 +5,7 @@ mod composer;
 mod look;
 mod sidebar;
 mod scroll;
+mod scroll_target;
 mod scrollbar;
 mod settings;
 pub mod streamer;

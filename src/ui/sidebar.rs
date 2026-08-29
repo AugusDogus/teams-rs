@@ -476,11 +476,11 @@ impl Render for SidebarView {
                         cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                             let handle = scroll_handle.clone();
                             let at = e.position;
-                            this.with_app(cx, |app, cx| app.start_autoscroll(handle, at, cx));
+                            this.with_app(cx, |app, cx| app.start_autoscroll(super::scroll_target::ScrollTarget::Handle(handle), at, cx));
                             cx.stop_propagation();
                         }),
                     )
-                    .child(super::scrollbar::vertical(self.scroll.base_handle(), &self.bar)),
+                    .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(self.scroll.base_handle()), &self.bar)),
             )
             .child(self.render_footer(cx))
     }

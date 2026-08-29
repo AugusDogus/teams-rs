@@ -23,7 +23,9 @@
 
 use std::time::Instant;
 
-use gpui::{point, px, Pixels, Point, ScrollDelta, ScrollHandle};
+use gpui::{point, px, Pixels, Point, ScrollDelta};
+
+use super::scroll_target::{Position, ScrollTarget};
 
 /// Chromium's `MouseWheelEvent::kWheelDelta`: pixels per wheel notch.
 const WHEEL_DELTA_PX: f32 = 120.0;
@@ -308,15 +310,21 @@ fn to_px(p: Point<f64>) -> Point<Pixels> {
 
 #[derive(Default)]
 pub struct SmoothScroll {
-    /// Offset as last drawn (what the handle held after our last tick).
-    shown: Option<Point<Pixels>>,
+    /// Offset as last drawn (what the target held after our last tick),
+    /// with the logical position it corresponded to.
+    shown: Option<(Point<Pixels>, Position)>,
     curve: Option<Curve>,
 }
 
 impl SmoothScroll {
-    /// Call from the container's `on_scroll_wheel` listener, after gpui has
-    /// applied the delta to `handle`.
-    pub fn on_wheel(&mut self, handle: &ScrollHandle, delta: &ScrollDelta) {
+    /// Call from the container's `on_scroll_wheel` listener. `gpui_applied`
+    /// says whether gpui already scrolled precise (pixel) deltas into the
+    /// target itself, as a scrolled `div` does; a list we intercept ahead of
+    /// gets them applied here.
+    pub fn on_wheel(&mut self, handle: &ScrollTarget, delta: &ScrollDelta, gpui_applied: bool) {
+        if let (ScrollDelta::Pixels(p), false) = (delta, gpui_applied) {
+            handle.scroll_by(p.y);
+        }
         let applied = handle.offset();
         // `shown` is what we saw at the last render, which runs before layout:
         // right after a programmatic jump (a chat opens and slams to the
@@ -324,7 +332,7 @@ impl SmoothScroll {
         // it as the base would aim the first notch at nothing. Clamp it to
         // the current range first.
         let max = handle.max_offset();
-        let shown = self.shown.unwrap_or(applied);
+        let shown = self.shown.map(|(s, _)| s).unwrap_or(applied);
         let shown = point(
             shown.x.clamp(-max.x.max(px(0.)), px(0.)),
             shown.y.clamp(-max.y.max(px(0.)), px(0.)),
@@ -334,7 +342,7 @@ impl SmoothScroll {
             // scrolls these as they come, and drops any running animation.
             ScrollDelta::Pixels(_) => {
                 self.curve = None;
-                self.shown = Some(applied);
+                self.shown = Some((applied, handle.position()));
             }
             ScrollDelta::Lines(lines) => {
                 // Chromium's notch is 120 px, not gpui's 3 × line height.
@@ -357,7 +365,14 @@ impl SmoothScroll {
                     wanted.x.clamp(-max.x.max(px(0.)), px(0.)),
                     wanted.y.clamp(-max.y.max(px(0.)), px(0.)),
                 ));
-                handle.set_offset(shown);
+                // gpui scrolled a `div` by the raw notch before we got here;
+                // put it back where we drew it so only the curve moves it.
+                // (An intercepted list was never moved, and `shown` is in a
+                // pixel space the list may have re-measured since.)
+                if gpui_applied {
+                    handle.set_offset(shown);
+                }
+                self.shown = Some((shown, handle.position()));
                 log::trace!("wheel notch: shown={:?} target={:?} max={:?}", shown.y, target.y, max.y);
                 match &mut self.curve {
                     Some(c) if !c.finished(c.t(now)) => c.update_target(c.t(now), target),
@@ -370,22 +385,25 @@ impl SmoothScroll {
         }
     }
 
-    /// Call once per render. Moves the handle along the curve; returns `true`
+    /// Call once per render. Moves the target along the curve; returns `true`
     /// while an animation is still in flight (request another frame).
-    pub fn tick(&mut self, handle: &ScrollHandle) -> bool {
+    pub fn tick(&mut self, handle: &ScrollTarget) -> bool {
         let current = handle.offset();
-        // Someone else moved the handle since we last drew it (a jump to the
+        let position = handle.position();
+        // Someone else moved the target since we last drew it (a jump to the
         // bottom on a new message, layout clamping after the content shrank,
         // a scrollbar drag): that wins, like a programmatic scroll aborts
-        // Chromium's animation.
-        if self.shown.is_some_and(|shown| shown != current) {
+        // Chromium's animation. Compared by logical position: a list's pixel
+        // offset also shifts when an item above the view gets measured, and
+        // that is not a move.
+        if self.shown.is_some_and(|(_, shown)| !shown.same_place(&position)) {
             if self.curve.is_some() {
-                log::trace!("wheel animation dropped: handle moved externally to {:?}", current.y);
+                log::trace!("wheel animation dropped: target moved externally to {:?}", current.y);
             }
             self.curve = None;
         }
         let Some(curve) = &self.curve else {
-            self.shown = Some(current);
+            self.shown = Some((current, position));
             return false;
         };
         let t = curve.t(Instant::now());
@@ -395,8 +413,13 @@ impl SmoothScroll {
             value.x.clamp(-max.x.max(px(0.)), px(0.)),
             value.y.clamp(-max.y.max(px(0.)), px(0.)),
         );
-        handle.set_offset(value);
-        self.shown = Some(value);
+        // Applied as a step from where we last drew, not as an absolute
+        // offset: a list's pixel offsets shift as it measures items above
+        // the view, so the curve's absolute values go stale mid-animation
+        // while its deltas stay right.
+        let shown = self.shown.map(|(s, _)| s).unwrap_or(current);
+        handle.scroll_by(value.y - shown.y);
+        self.shown = Some((value, handle.position()));
         if curve.finished(t) {
             self.curve = None;
             false

@@ -31,7 +31,9 @@
 
 use std::time::Instant;
 
-use gpui::{point, px, CursorStyle, Pixels, Point, ScrollHandle};
+use gpui::{point, px, CursorStyle, Pixels, Point};
+
+use super::scroll_target::{Position, ScrollTarget};
 
 /// Chromium's `kNoMiddleClickAutoscrollRadius`, in CSS px.
 pub const DEAD_ZONE: f32 = 15.;
@@ -57,16 +59,17 @@ enum Mode {
 }
 
 pub struct AutoScroll {
-    handle: ScrollHandle,
+    handle: ScrollTarget,
     anchor: Point<Pixels>,
     mouse: Point<Pixels>,
     last_tick: Instant,
     mode: Mode,
-    /// Exact (fractional) vertical offset the session has scrolled to, and
-    /// the whole-pixel offset last handed to the handle. When the handle no
-    /// longer holds `applied`, someone else moved it and `exact` restarts
-    /// from wherever it is now.
-    exact: Option<(f32, Pixels)>,
+    /// Exact (fractional) vertical offset the session has scrolled to, the
+    /// whole-pixel offset last handed to the target, and the logical
+    /// position that put it at. When the target is no longer at that
+    /// position, someone else moved it and `exact` restarts from wherever
+    /// it is now.
+    exact: Option<(f32, Pixels, Position)>,
     /// Running average of the interval between ticks (seconds), i.e. the
     /// frame period; caps how far a single tick may advance.
     frame_period: Option<f32>,
@@ -76,7 +79,7 @@ pub struct AutoScroll {
 const MAX_STEP_FRAMES: f32 = 1.25;
 
 impl AutoScroll {
-    pub fn start(handle: ScrollHandle, anchor: Point<Pixels>) -> Self {
+    pub fn start(handle: ScrollTarget, anchor: Point<Pixels>) -> Self {
         Self { handle, anchor, mouse: anchor, last_tick: Instant::now(), mode: Mode::Initial, exact: None, frame_period: None }
     }
 
@@ -139,17 +142,22 @@ impl AutoScroll {
             return false;
         }
         let offset = self.handle.offset();
+        let position = self.handle.position();
         let min = -f32::from(self.handle.max_offset().y).max(0.);
+        // Still where we left it (by logical position; a list's pixel offset
+        // shifts when items above get measured): keep the fraction. Else
+        // restart from the current pixel offset.
         let exact = match self.exact {
-            Some((exact, applied)) if applied == offset.y => exact,
+            Some((exact, applied, at)) if at.same_place(&position) => exact + (f32::from(offset.y) - f32::from(applied)),
             _ => f32::from(offset.y),
         };
         let (exact, applied) = step(exact, v, dt, min, scale);
-        self.exact = Some((exact, applied));
         if applied == offset.y {
+            self.exact = Some((exact, applied, position));
             return false;
         }
         self.handle.set_offset(point(offset.x, applied));
+        self.exact = Some((exact, applied, self.handle.position()));
         true
     }
 }
@@ -206,7 +214,7 @@ mod tests {
 
     #[test]
     fn release_without_leaving_the_dead_zone_toggles_a_drag_ends() {
-        let handle = ScrollHandle::new();
+        let handle = ScrollTarget::Handle(gpui::ScrollHandle::new());
         let mut a = AutoScroll::start(handle.clone(), point(px(100.), px(100.)));
         a.moved(point(px(104.), px(110.)));
         assert!(!a.released(), "still inside the dead zone: sticky");
@@ -255,7 +263,7 @@ mod tests {
 
     #[test]
     fn cursor_follows_direction() {
-        let handle = ScrollHandle::new();
+        let handle = ScrollTarget::Handle(gpui::ScrollHandle::new());
         let mut a = AutoScroll::start(handle, point(px(100.), px(100.)));
         assert_eq!(a.cursor(), CursorStyle::AllScroll);
         a.moved(point(px(100.), px(140.)));

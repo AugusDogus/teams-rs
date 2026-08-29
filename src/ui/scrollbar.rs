@@ -18,9 +18,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, point, px, quad, size, App, BorderStyle, Bounds, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Styled, Window,
+    MouseMoveEvent, MouseUpEvent, Pixels, Styled, Window,
 };
 
+use super::scroll_target::ScrollTarget;
 use crate::theme::Theme;
 
 /// Track width, and the thumb's resting and hovered widths inside it.
@@ -139,13 +140,13 @@ fn offset_for_thumb_top(track_top: Pixels, thumb_top: Pixels, geometry: &Geometr
 
 /// gpui stores the offset as a non-positive y; report a downward distance so
 /// the geometry above reads the obvious way.
-fn scrolled(handle: &ScrollHandle) -> Pixels {
+fn scrolled(handle: &ScrollTarget) -> Pixels {
     -handle.offset().y
 }
 
-fn scroll_to(handle: &ScrollHandle, offset: Pixels, max_offset: Pixels) {
+fn scroll_to(handle: &ScrollTarget, offset: Pixels, max_offset: Pixels) {
     let x = handle.offset().x;
-    handle.set_offset(point(x, -offset.clamp(Pixels::ZERO, max_offset)));
+    handle.set_offset_from_scrollbar(point(x, -offset.clamp(Pixels::ZERO, max_offset)));
 }
 
 /// One in-flight wake for the end of the reveal hold. If the content keeps
@@ -168,14 +169,14 @@ fn arm_fade_wake(state: &Rc<ScrollbarState>, view: gpui::EntityId, delay: Durati
 ///
 /// The parent must be `relative()`; this element positions itself absolutely
 /// and never participates in layout, so adding it cannot change content size.
-pub fn vertical(handle: &ScrollHandle, state: &Rc<ScrollbarState>) -> impl IntoElement {
+pub fn vertical(handle: &ScrollTarget, state: &Rc<ScrollbarState>) -> impl IntoElement {
     let handle = handle.clone();
     let state = state.clone();
     canvas(
         |_, _, _| (),
         move |track: Bounds<Pixels>, _, window: &mut Window, cx: &mut App| {
             let theme = Theme::current(cx);
-            let viewport_height = handle.bounds().size.height;
+            let viewport_height = handle.viewport().size.height;
             let max_offset = handle.max_offset().y;
             let offset = scrolled(&handle);
             let now = Instant::now();
@@ -249,6 +250,7 @@ pub fn vertical(handle: &ScrollHandle, state: &Rc<ScrollbarState>) -> impl IntoE
                     {
                         return;
                     }
+                    handle.drag_started();
                     if geometry.thumb.contains(&event.position) {
                         state.grab_offset.set(Some(f32::from(event.position.y - geometry.thumb.top())));
                     } else {
@@ -278,12 +280,14 @@ pub fn vertical(handle: &ScrollHandle, state: &Rc<ScrollbarState>) -> impl IntoE
             });
 
             window.on_mouse_event({
+                let handle = handle.clone();
                 let state = state.clone();
                 move |_: &MouseUpEvent, phase, window, _| {
                     if phase != gpui::DispatchPhase::Bubble || state.grab_offset.get().is_none() {
                         return;
                     }
                     state.grab_offset.set(None);
+                    handle.drag_ended();
                     window.refresh();
                 }
             });

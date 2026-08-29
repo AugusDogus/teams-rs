@@ -279,15 +279,15 @@ impl AppRoot {
                         .overflow_y_scroll()
                         .track_scroll(&self.settings_scroll)
                         .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
-                            this.settings_smooth.on_wheel(&this.settings_scroll, &e.delta);
+                            this.settings_smooth.on_wheel(&super::scroll_target::ScrollTarget::from(&this.settings_scroll), &e.delta, true);
                             cx.notify();
                         }))
-                        .map(|d| self.autoscroll_on_middle_click(d, &self.settings_scroll, cx))
+                        .map(|d| self.autoscroll_on_middle_click(d, &super::scroll_target::ScrollTarget::from(&self.settings_scroll), cx))
                         .pb(px(48.))
                         .px(px(32.))
                         .child(inner),
                 )
-                .child(super::scrollbar::vertical(&self.settings_scroll, &self.settings_bar)),
+                .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(&self.settings_scroll), &self.settings_bar)),
             )
     }
 
