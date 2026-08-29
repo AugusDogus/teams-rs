@@ -264,12 +264,21 @@ pub struct AppRoot {
     transcript_heights: HashMap<String, (u64, f32)>,
     /// Column width the cached heights were measured at.
     transcript_heights_width: f32,
-    /// The children rendered last frame, in order: `Some((id, content key))`
-    /// for a message, `None` for a spacer standing in for a run of offscreen
-    /// messages, so measured bounds can be read back this frame.
-    transcript_rendered: Vec<Option<(String, u64)>>,
+    /// The children rendered last frame, in order: `Some((id, content key,
+    /// height assumed when placing it))` for a message, `None` for a spacer
+    /// standing in for a run of offscreen messages, so measured bounds can
+    /// be read back this frame.
+    transcript_rendered: Vec<Option<(String, u64, f32)>>,
     /// How many of those were real elements (diagnostics).
     transcript_real: usize,
+    /// `TEAMS_DEBUG_FRAMES`: when the last render started and the running
+    /// average gap between renders, to spot frames that arrived late.
+    frame_gap: Option<(std::time::Instant, (f32, u32))>,
+    /// `TEAMS_DEBUG_FRAMES`: show the frame-gap flash until then, with its label.
+    frame_flash: Option<(std::time::Instant, String)>,
+    /// The last render asked for another frame (something was animating),
+    /// so a long gap before the next one is a stall, not idleness.
+    frame_expected: bool,
     /// `frame-profiler`: gpui's histograms as of the last log line, so each
     /// line reports the last second only.
     #[cfg(feature = "frame-profiler")]
@@ -695,6 +704,9 @@ impl AppRoot {
             transcript_heights_width: 0.,
             transcript_rendered: Vec::new(),
             transcript_real: 0,
+            frame_gap: None,
+            frame_flash: None,
+            frame_expected: false,
             frame_profile_prev: Default::default(),
             transcript_user_scrolled: false,
             transcript_at_bottom_on_leave: false,
@@ -1826,6 +1838,7 @@ impl AppRoot {
             cx.notify();
             return;
         }
+        let opened_at = std::time::Instant::now();
         self.selected = Some(id);
         self.selected_title = title;
         self.messages.clear();
@@ -1852,6 +1865,7 @@ impl AppRoot {
         self.fetch_emoji_anims(cx);
         self.load_messages(false, cx);
         self.persist_sidebar();
+        reflow_log(&format!("select_conversation took {:.1} ms ({} cached msgs)", opened_at.elapsed().as_secs_f32() * 1000., self.messages.len()));
         cx.notify();
     }
 
@@ -1890,6 +1904,7 @@ impl AppRoot {
                 if this.selected.as_deref() != Some(conv_for_check.as_str()) {
                     return;
                 }
+                let handled_at = std::time::Instant::now();
                 match result {
                     Ok(page) => {
                         if let Some(s) = page.sync_state.clone() {
@@ -2012,6 +2027,7 @@ impl AppRoot {
                         if !silent {
                             this.status = None;
                         }
+                        reflow_log(&format!("page handled in {:.1} ms", handled_at.elapsed().as_secs_f32() * 1000.));
                     }
                     Err(e) => {
                         if !silent {
@@ -2397,6 +2413,41 @@ impl AppRoot {
                 this.start_autoscroll(handle.clone(), e.position, cx);
                 cx.stop_propagation();
             }),
+        )
+    }
+
+    /// `TEAMS_DEBUG_FRAMES`: a red bar across the top with the gap that was
+    /// just seen, for a quarter second after a late frame, so dropped frames
+    /// are visible while they happen (in the spirit of react-scan's
+    /// flashes).
+    fn with_frame_hud(&mut self, root: gpui::Div, window: &mut Window) -> gpui::Div {
+        let Some((until, label)) = self.frame_flash.clone() else { return root };
+        if std::time::Instant::now() >= until {
+            self.frame_flash = None;
+            return root;
+        }
+        window.request_animation_frame();
+        root.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(4.))
+                .bg(gpui::red())
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(6.))
+                        .right(px(60.))
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(gpui::red())
+                        .text_size(px(11.))
+                        .text_color(gpui::white())
+                        .child(label),
+                ),
         )
     }
 
@@ -3386,13 +3437,27 @@ impl AppRoot {
             return;
         }
         let rendered = std::mem::take(&mut self.transcript_rendered);
+        // Children were placed assuming a height (a guess for a message never
+        // laid out before). If the real height differs for something above
+        // the viewport, the content below it moved by the difference; pull
+        // the offset along so what's on screen stays put.
+        let viewport_top = self.transcript_scroll.bounds().origin.y;
+        let offset = self.transcript_scroll.offset();
+        let mut shift = 0f32;
         for (ix, child) in rendered.into_iter().enumerate() {
-            let Some((id, key)) = child else { continue };
+            let Some((id, key, assumed)) = child else { continue };
             if let Some(b) = self.transcript_scroll.bounds_for_item(ix) {
                 if b.size.height > px(0.) {
-                    self.transcript_heights.insert(id, (key, f32::from(b.size.height)));
+                    let h = f32::from(b.size.height);
+                    if (h - assumed).abs() > 0.5 && b.bottom() + offset.y < viewport_top {
+                        shift += h - assumed;
+                    }
+                    self.transcript_heights.insert(id, (key, h));
                 }
             }
+        }
+        if shift.abs() > 0.5 && offset.y > px(-900_000.) {
+            self.transcript_scroll.set_offset(gpui::point(offset.x, offset.y - px(shift)));
         }
     }
 
@@ -3406,8 +3471,8 @@ impl AppRoot {
         const MAX_W: f32 = 900.;
         const PAD_Y: f32 = 14.;
         const GAP: f32 = 12.;
-        /// Placeholder height for a message never laid out yet, only used to
-        /// place the messages after it while deciding what's near the view.
+        /// Placeholder height for a message never laid out yet: the average
+        /// of what has been measured so far, else a typical one-liner.
         const GUESS_H: f32 = 72.;
 
         self.measure_transcript();
@@ -3426,8 +3491,12 @@ impl AppRoot {
             .zip(&keys)
             .map(|(m, key)| self.transcript_heights.get(&m.id).filter(|(k, _)| k == key).map(|(_, h)| *h))
             .collect();
+        let guess = {
+            let measured: Vec<f32> = heights.iter().flatten().copied().collect();
+            if measured.is_empty() { GUESS_H } else { measured.iter().sum::<f32>() / measured.len() as f32 }
+        };
         let total: f32 = PAD_Y * 2.
-            + heights.iter().map(|h| h.unwrap_or(GUESS_H)).sum::<f32>()
+            + heights.iter().map(|h| h.unwrap_or(guess)).sum::<f32>()
             + GAP * self.messages.len().saturating_sub(1) as f32;
         let max_scroll = (total - viewport_h).max(0.);
         let view_top = (-f32::from(self.transcript_scroll.offset().y)).clamp(0., max_scroll);
@@ -3435,14 +3504,14 @@ impl AppRoot {
 
         let last_own = self.messages.iter().rposition(|m| m.from_me);
         let mut children: Vec<AnyElement> = Vec::with_capacity(self.messages.len());
-        let mut rendered: Vec<Option<(String, u64)>> = Vec::with_capacity(self.messages.len());
+        let mut rendered: Vec<Option<(String, u64, f32)>> = Vec::with_capacity(self.messages.len());
         let mut y = PAD_Y;
         let mut placeholders = 0usize;
         // A run of consecutive offscreen messages becomes one spacer (their
         // heights plus the gaps between them), not one element each: every
         // element costs layout time every frame, even an empty box.
         let mut spacer: Option<(f32, usize)> = None;
-        let flush = |spacer: &mut Option<(f32, usize)>, children: &mut Vec<AnyElement>, rendered: &mut Vec<Option<(String, u64)>>| {
+        let flush = |spacer: &mut Option<(f32, usize)>, children: &mut Vec<AnyElement>, rendered: &mut Vec<Option<(String, u64, f32)>>| {
             if let Some((h, n)) = spacer.take() {
                 let h = h + GAP * (n as f32 - 1.);
                 children.push(div().flex_none().w_full().max_w(px(MAX_W)).h(px(h)).into_any_element());
@@ -3450,13 +3519,16 @@ impl AppRoot {
             }
         };
         for (i, (msg, key)) in self.messages.iter().zip(&keys).enumerate() {
-            let h = heights[i];
-            let bottom = y + h.unwrap_or(GUESS_H);
-            match h {
-                Some(h) if bottom < near_top || y > near_bottom => {
+            let assumed = heights[i].unwrap_or(guess);
+            let bottom = y + assumed;
+            // Out of range: a spacer, whether the height is known or a guess
+            // (a wrong guess is corrected, with the offset compensated, once
+            // the message is laid out near the view; see `measure_transcript`).
+            match heights[i] {
+                _ if bottom < near_top || y > near_bottom => {
                     placeholders += 1;
                     let (sh, n) = spacer.unwrap_or((0., 0));
-                    spacer = Some((sh + h, n + 1));
+                    spacer = Some((sh + assumed, n + 1));
                 }
                 _ => {
                     flush(&mut spacer, &mut children, &mut rendered);
@@ -3471,7 +3543,7 @@ impl AppRoot {
                             .child(self.render_message(msg, Some(i) == last_own, cx))
                             .into_any_element(),
                     );
-                    rendered.push(Some((msg.id.clone(), *key)));
+                    rendered.push(Some((msg.id.clone(), *key, assumed)));
                 }
             }
             y = bottom + GAP;
@@ -3984,6 +4056,33 @@ impl Render for AppRoot {
         let frames_debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
         let render_started = std::time::Instant::now();
         if frames_debug {
+            // A render that comes much later than the running average did
+            // so because a frame was dropped or something stalled the main
+            // thread; log it with its timestamp (the reflow log around it
+            // says what else was going on) and flash the on-screen marker.
+            // "Typical" is a running average that adapts to whatever rate the
+            // window actually runs at (the Xvfb harness manages ~20 fps),
+            // with each sample clamped so one stall doesn't skew it. Only
+            // frames that were asked for count: a pause while idle isn't a
+            // stall.
+            let expected = std::mem::take(&mut self.frame_expected);
+            if let Some((last, ema)) = self.frame_gap {
+                let gap = render_started.duration_since(last).as_secs_f32() * 1000.;
+                let (ema, count) = (ema.0, ema.1);
+                if expected && count >= 10 && gap > ema * 1.6 {
+                    let label = format!("frame gap {gap:.0} ms (typical {ema:.1})");
+                    reflow_log(&format!(
+                        "{label}; transcript {} real, autoscroll {}",
+                        self.transcript_real,
+                        self.autoscroll.is_some()
+                    ));
+                    self.frame_flash = Some((render_started + Duration::from_millis(250), label));
+                }
+                let ema = if expected { ema * 0.9 + gap.min(ema * 2.) * 0.1 } else { ema };
+                self.frame_gap = Some((render_started, (ema, count + u32::from(expected))));
+            } else {
+                self.frame_gap = Some((render_started, (16.7, 0)));
+            }
             // Frames per second while something keeps notifying (e.g. a
             // scroll animation), and the average time `render()` itself
             // takes, logged to the reflow log once a second.
@@ -4064,9 +4163,14 @@ impl Render for AppRoot {
         if animating {
             window.request_animation_frame();
         }
+        self.frame_expected = animating
+            || self.autoscroll.is_some()
+            || self.transcript_pin_until.is_some()
+            || self.sidebar_slide.is_some()
+            || self.frame_flash.is_some();
         if self.settings_page.is_some() {
             let settings = self.render_settings(window, cx);
-            let root = self.with_autoscroll(div().size_full().child(settings), cx);
+            let root = self.with_frame_hud(self.with_autoscroll(div().size_full().child(settings), cx), window);
             self.note_render_time(render_started);
             return super::chrome::window_frame(root.into_any_element(), window, cx);
         }
@@ -4130,7 +4234,7 @@ impl Render for AppRoot {
             })
             .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
             .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)));
-        let content = self.with_autoscroll(content, cx);
+        let content = self.with_frame_hud(self.with_autoscroll(content, cx), window);
         self.note_render_time(render_started);
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
