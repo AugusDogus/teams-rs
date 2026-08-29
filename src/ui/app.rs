@@ -253,6 +253,11 @@ pub struct AppRoot {
     /// The user scrolled the transcript since this conversation opened, so
     /// the fresh page must not re-pin them to the bottom.
     transcript_user_scrolled: bool,
+    /// Whether the transcript was at its bottom when the chat view was last
+    /// left (for the calendar): coming back re-mounts the transcript, whose
+    /// text settles over a few frames, and an unpinned offset would be
+    /// clamped by the shorter first layout and end up above the bottom.
+    transcript_at_bottom_on_leave: bool,
     /// Until when every frame lands at the bottom: right after a chat opens
     /// its rich-text views settle their heights over a few frames, and a
     /// one-shot scroll-to-bottom would leave the view short of the end (or
@@ -647,6 +652,7 @@ impl AppRoot {
             read_sent: None,
             transcript_offset_seen: None,
             transcript_user_scrolled: false,
+            transcript_at_bottom_on_leave: false,
             transcript_pin_until: None,
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
@@ -1726,8 +1732,13 @@ impl AppRoot {
 
     fn select_conversation(&mut self, id: String, title: String, cx: &mut Context<Self>) {
         // Selecting a conversation always returns to the chat view.
+        let was_away = self.view != AppView::Chat;
         self.view = AppView::Chat;
         if self.selected.as_deref() == Some(id.as_str()) {
+            if was_away && self.transcript_at_bottom_on_leave {
+                self.transcript_user_scrolled = false;
+                self.scroll_transcript_to_bottom(cx);
+            }
             cx.notify();
             return;
         }
@@ -2475,6 +2486,11 @@ impl AppRoot {
                     .child(
                         action("act-calendar", IconName::Calendar, "Calendar").on_click(
                             cx.listener(|this, _, _, cx| {
+                                this.transcript_at_bottom_on_leave = {
+                                    let off = this.transcript_scroll.offset().y;
+                                    let max = this.transcript_scroll.max_offset().y;
+                                    max + off < px(80.)
+                                };
                                 this.view = AppView::Calendar;
                                 this.scroll_cal_to_morning(cx);
                                 cx.notify();
