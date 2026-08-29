@@ -272,6 +272,12 @@ pub struct AppRoot {
     transcript_rendered: Vec<Option<(String, u64, f32)>>,
     /// How many of those were real elements (diagnostics).
     transcript_real: usize,
+    /// The height assumed for each message that hasn't been measured yet,
+    /// fixed when first placed. Recomputing the guess every frame (as the
+    /// running average moved) resized every unmeasured spacer at once and
+    /// shifted the content above the view by the sum, with nothing to
+    /// compensate it: a lurch on every frame of a chat's first second.
+    transcript_assumed: HashMap<String, f32>,
     /// Messages laid out off-screen last frame just to learn their heights
     /// (`(id, content key)` in order), and where their heights land.
     transcript_measuring: Vec<(String, u64)>,
@@ -733,6 +739,7 @@ impl AppRoot {
             transcript_rendered: Vec::new(),
             transcript_real: 0,
             transcript_measuring: Vec::new(),
+            transcript_assumed: HashMap::new(),
             transcript_measured: Default::default(),
             frame_gap: None,
             frame_flash: None,
@@ -3062,6 +3069,7 @@ impl AppRoot {
         let width = f32::from(self.transcript_scroll.bounds().size.width);
         if (width - self.transcript_heights_width).abs() > 0.5 {
             self.transcript_heights.clear();
+            self.transcript_assumed.clear();
             self.transcript_heights_width = width;
             self.transcript_rendered.clear();
             return;
@@ -3148,6 +3156,22 @@ impl AppRoot {
             let measured: Vec<f32> = heights.iter().flatten().copied().collect();
             if measured.is_empty() { GUESS_H } else { measured.iter().sum::<f32>() / measured.len() as f32 }
         };
+        // Each unmeasured message keeps the guess it was first placed with.
+        let heights: Vec<Option<f32>> = heights
+            .iter()
+            .zip(&self.messages)
+            .map(|(h, m)| match h {
+                Some(h) => Some(*h),
+                None => Some(*self.transcript_assumed.entry(m.id.clone()).or_insert(guess)),
+            })
+            .collect();
+        // `heights` is now fully known-or-assumed; `measured` says which.
+        let measured: Vec<bool> = self
+            .messages
+            .iter()
+            .zip(&keys)
+            .map(|(m, key)| self.transcript_heights.get(&m.id).is_some_and(|(k, _)| k == key))
+            .collect();
         let total: f32 = PAD_Y * 2.
             + heights.iter().map(|h| h.unwrap_or(guess)).sum::<f32>()
             + GAP * self.messages.len().saturating_sub(1) as f32;
@@ -3223,7 +3247,7 @@ impl AppRoot {
         const MEASURE_PER_FRAME: usize = 6;
         let column_w = (f32::from(self.transcript_scroll.bounds().size.width) - 40.).max(1.);
         let mut to_measure: Vec<usize> = (0..self.messages.len())
-            .filter(|&i| heights[i].is_none() && self.transcript_rendered.get(i).is_none_or(|_| true))
+            .filter(|&i| !measured[i])
             .filter(|&i| {
                 // Skip the ones rendered for real this frame; they measure themselves.
                 let (y0, y1) = (positions[i], positions[i] + heights[i].unwrap_or(guess));
