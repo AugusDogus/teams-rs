@@ -1570,6 +1570,7 @@ impl AppRoot {
             }
             let client = self.client.clone();
             let fetch_id = oid.clone();
+            let oid_check = oid.clone();
             self.spawn_api(
                 cx,
                 async move { client.fetch_object_image(&fetch_id).await },
@@ -1583,6 +1584,16 @@ impl AppRoot {
                         let fmt = guess_image_format(&bytes);
                         this.msg_images
                             .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                        // The image's real size replaces a placeholder: if the
+                        // user is at the bottom, keep them there.
+                        let near_bottom = {
+                            let off = this.transcript_scroll.offset().y;
+                            let max = this.transcript_scroll.max_offset().y;
+                            max + off < px(80.)
+                        };
+                        if near_bottom && this.messages.iter().any(|m| m.images.iter().any(|i| i.id == oid_check)) {
+                            this.scroll_transcript_to_bottom(cx);
+                        }
                         cx.notify();
                     }
                 },
@@ -5102,11 +5113,21 @@ fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: C
     recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
 }
 
-/// Fold a delta page of messages (only what changed) into the loaded list:
-/// edits and deletions come back under their original id and replace it;
-/// new ones are appended; the result stays in id order.
+/// Fold a delta page of messages into the loaded list: edits and deletions
+/// come back under their original id and replace it; new ones are appended;
+/// the result stays in id order. Messages older than what's loaded are
+/// dropped: a delta page can reach further back than our window, and
+/// prepending content above the viewport shifts what the user is looking at
+/// to older messages (the "scroll jumped way up" bug).
 fn merge_message_delta(mut existing: Vec<MessageVm>, delta: Vec<MessageVm>) -> Vec<MessageVm> {
+    let floor = existing.first().and_then(|m| m.id.parse::<i64>().ok());
     for m in delta {
+        let id = m.id.parse::<i64>().ok();
+        if let (Some(floor), Some(id)) = (floor, id) {
+            if id < floor && !existing.iter().any(|e| e.id == m.id) {
+                continue;
+            }
+        }
         match existing.iter_mut().find(|e| e.id == m.id) {
             Some(e) => *e = m,
             None => existing.push(m),
@@ -5709,7 +5730,9 @@ mod delta_tests {
             .remove(0)
         };
         let existing = vec![mk("100", "a"), mk("200", "b")];
-        let delta = vec![mk("300", "c"), mk("100", "a-edited")];
+        // "50" is older than anything loaded: a delta page reaching past our
+        // window must not grow content above the viewport.
+        let delta = vec![mk("300", "c"), mk("100", "a-edited"), mk("50", "ancient")];
         let merged = merge_message_delta(existing, delta);
         assert_eq!(merged.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["100", "200", "300"]);
         assert_eq!(merged[0].html, "a-edited");
