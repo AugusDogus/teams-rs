@@ -187,8 +187,12 @@ pub struct RustMedia {
     remote_speaking: Arc<AtomicBool>,
     video: Arc<Mutex<VideoState>>,
     video_tx: mpsc::Sender<VideoOut>,
-    /// Set to true to stop the running camera thread.
-    camera_stop: Arc<AtomicBool>,
+    /// Stop flag of the running camera capture, if any (each capture gets
+    /// its own, so a quick off/on can't leave two threads racing).
+    camera_stop: Mutex<Option<Arc<AtomicBool>>>,
+    /// Bumped on every camera start/stop; a capture publishes and cleans up
+    /// the preview only while it's the current generation.
+    camera_gen: Arc<std::sync::atomic::AtomicU64>,
     /// Set to true to stop the running screen-share threads.
     screen_stop: Arc<AtomicBool>,
     /// True while a screen share is running.
@@ -255,7 +259,8 @@ impl RustMedia {
         let playback: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::new()));
         let video: Arc<Mutex<VideoState>> = Arc::new(Mutex::new(VideoState::default()));
         let (video_tx, video_rx) = mpsc::channel::<VideoOut>();
-        let camera_stop = Arc::new(AtomicBool::new(false));
+        let camera_stop = Mutex::new(None);
+        let camera_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let screen_stop = Arc::new(AtomicBool::new(false));
         let sharing = Arc::new(AtomicBool::new(false));
         let keyframe_wanted = Arc::new(AtomicBool::new(false));
@@ -324,6 +329,7 @@ impl RustMedia {
             video,
             video_tx,
             camera_stop,
+            camera_gen,
             screen_stop,
             sharing,
             keyframe_wanted,
@@ -422,8 +428,13 @@ impl RustMedia {
 
     /// Start (or stop) sending the camera on [`CAMERA_SLOT`].
     pub fn set_camera(&self, on: bool, source: CameraSource) {
-        // Stop any running capture first.
-        self.camera_stop.store(true, Ordering::Relaxed);
+        let Ok(mut slot) = self.camera_stop.lock() else { return };
+        // Stop the running capture (it may still be inside a blocking frame
+        // read; the generation bump keeps its late frames off the preview).
+        if let Some(old) = slot.take() {
+            old.store(true, Ordering::Relaxed);
+        }
+        let my_gen = self.camera_gen.fetch_add(1, Ordering::Relaxed) + 1;
         if !on {
             if let Ok(mut v) = self.video.lock() {
                 v.frames.remove(&LOCAL_PREVIEW);
@@ -431,23 +442,15 @@ impl RustMedia {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
-        // Replace the stop flag so this capture has its own.
-        // (The old thread saw `true` above and exits on its next frame.)
-        let self_stop: &Arc<AtomicBool> = &self.camera_stop;
-        // Safety of replacement: we only ever swap the *contents* via a new Arc
-        // in the struct below; RustMedia is behind &self, so store into the
-        // existing Arc is not possible. Instead keep one flag and reset it.
-        std::thread::sleep(Duration::from_millis(50));
-        self_stop.store(false, Ordering::Relaxed);
-        let _ = stop;
+        *slot = Some(stop.clone());
         let video_tx = self.video_tx.clone();
         let video = self.video.clone();
-        let stop = self.camera_stop.clone();
+        let gen = self.camera_gen.clone();
         let keyframe_wanted = self.keyframe_wanted.clone();
         let _ = std::thread::Builder::new()
             .name("teams-camera".into())
             .spawn(move || {
-                if let Err(e) = camera_loop(source, video_tx, video, keyframe_wanted, stop) {
+                if let Err(e) = camera_loop(source, video_tx, video, keyframe_wanted, stop, gen, my_gen) {
                     log::warn!("camera loop ended: {e:#}");
                 }
             });
@@ -1631,13 +1634,17 @@ impl Drop for CameraPreview {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn camera_loop(
     source: CameraSource,
     video_tx: mpsc::Sender<VideoOut>,
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    gen: Arc<std::sync::atomic::AtomicU64>,
+    my_gen: u64,
 ) -> Result<()> {
+    let current = || gen.load(Ordering::Relaxed) == my_gen;
     use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, Profile, RateControlMode, UsageType};
     use openh264::formats::{RgbSliceU8, YUVBuffer};
 
@@ -1659,7 +1666,7 @@ fn camera_loop(
     let mut seq: u64 = 0;
     let mut bgra: Vec<u8> = Vec::new();
     let (mut sent_frames, mut sent_bytes, mut stats_at) = (0u32, 0usize, Instant::now());
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.load(Ordering::Relaxed) && current() {
         let (w, h, rgb_owned) = match src.next() {
             Ok(f) => f,
             Err(e) => {
@@ -1668,6 +1675,9 @@ fn camera_loop(
                 continue;
             }
         };
+        if stop.load(Ordering::Relaxed) || !current() {
+            break; // a frame that arrived after we were told to stop
+        }
         let rgb: &[u8] = &rgb_owned;
 
         // Local preview (BGRA).
@@ -1702,10 +1712,12 @@ fn camera_loop(
         }
     }
     src.stop();
-    // The preview must not outlive the camera (a frame could land after the
-    // UI's own removal).
-    if let Ok(mut v) = video.lock() {
-        v.frames.remove(&LOCAL_PREVIEW);
+    // The preview must not outlive the camera; but if a newer capture has
+    // already taken over, the preview is its to keep.
+    if current() {
+        if let Ok(mut v) = video.lock() {
+            v.frames.remove(&LOCAL_PREVIEW);
+        }
     }
     log::info!("camera stopped");
     Ok(())
