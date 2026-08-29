@@ -4,11 +4,17 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
-use crate::api::models::{FetchUsersResponse, Message, MessagesResponse, UpdatesResponse};
+use crate::api::models::{MessagesPage, FetchUsersResponse, Message, MessagesResponse, UpdatesResponse};
 use crate::auth::TokenManager;
 use crate::consts;
 
 /// Thin async client over the Teams middle-tier REST APIs.
+/// Debug trace of every request (`RUST_LOG=teams_client::api=debug`).
+fn trace_request(method: &str, url: &str) {
+    let delta = if url.contains("syncState=") { " [delta]" } else { "" };
+    log::debug!(target: "teams_client::api", "{method} {}{delta}", url.split('?').next().unwrap_or(url));
+}
+
 #[derive(Clone)]
 pub struct TeamsClient {
     http: reqwest::Client,
@@ -43,12 +49,20 @@ impl TeamsClient {
     }
 
     /// Fetch the sidebar: recent chats, joined teams, and channels.
-    /// Uses a cold-boot sync token (epoch 0) to request the full list.
-    pub async fn list_updates(&self) -> Result<UpdatesResponse> {
+    ///
+    /// Without a sync token this is a cold boot (epoch 0) returning the full
+    /// list. With the `metadata.syncToken` of a previous response it's a
+    /// delta: only the chats/teams that changed since, and no folder tree.
+    /// The web client cold-boots once per page load and polls with deltas.
+    pub async fn list_updates(&self, sync_token: Option<&str>) -> Result<UpdatesResponse> {
         let token = self.tokens.token(consts::RES_CSA).await?;
         use base64::Engine as _;
-        let sync = base64::engine::general_purpose::STANDARD
-            .encode(r#"{"ColdBootTimeEpoch":0,"ChatServiceSyncToken":""}"#);
+        let sync = match sync_token {
+            // Already the base64 `{"ChatServiceSyncToken": ...}` the server handed us.
+            Some(t) => t.to_string(),
+            None => base64::engine::general_purpose::STANDARD
+                .encode(r#"{"ColdBootTimeEpoch":0,"ChatServiceSyncToken":""}"#),
+        };
         let url = format!(
             "{}/api/csa/{}/api/v3/teams/users/me/updates\
              ?isPrefetch=false&enableMembershipSummary=true\
@@ -57,6 +71,7 @@ impl TeamsClient {
             consts::API_BASE,
             consts::REGION
         );
+        trace_request("GET", &url);
         let resp = self
             .http
             .get(&url)
@@ -79,7 +94,11 @@ impl TeamsClient {
 
     /// Fetch recent messages for a conversation, newest last.
     pub async fn get_messages(&self, conv_id: &str, page_size: u32) -> Result<Vec<Message>> {
-        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        Ok(self.get_messages_page(conv_id, page_size).await?.messages)
+    }
+
+    /// Like [`Self::get_messages`], also returning the sync URL for deltas.
+    pub async fn get_messages_page(&self, conv_id: &str, page_size: u32) -> Result<MessagesPage> {
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages\
              ?view=msnp24Equivalent|supportsMessageProperties&pageSize={}&startTime=1",
@@ -88,9 +107,21 @@ impl TeamsClient {
             encode_conv_id(conv_id),
             page_size
         );
+        self.get_messages_url(&url).await
+    }
+
+    /// Only what changed since a previous page: `sync_url` is the
+    /// `_metadata.syncState` of that page (verbatim, as the web client does).
+    pub async fn get_messages_delta(&self, sync_url: &str) -> Result<MessagesPage> {
+        self.get_messages_url(sync_url).await
+    }
+
+    async fn get_messages_url(&self, url: &str) -> Result<MessagesPage> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        trace_request("GET", url);
         let resp = self
             .http
-            .get(&url)
+            .get(url)
             .bearer_auth(token)
             .header("behavioroverride", "redirectAs404")
             .header("Accept", "application/json")
@@ -106,11 +137,15 @@ impl TeamsClient {
             serde_json::from_str(&text).context("parsing messages response")?;
         // API returns newest first; present oldest first for a chat transcript.
         parsed.messages.reverse();
-        Ok(parsed.messages)
+        Ok(MessagesPage {
+            messages: parsed.messages,
+            sync_state: parsed.metadata.and_then(|m| m.sync_state),
+        })
     }
 
     /// Fetch a public (unauthenticated) asset, e.g. Teams CDN emoji artwork.
     pub async fn fetch_public(&self, url: &str) -> Result<Vec<u8>> {
+        trace_request("GET", &url);
         let resp = self
             .http
             .get(url)
@@ -135,6 +170,7 @@ impl TeamsClient {
             consts::REGION,
             encode_conv_id(conv_id),
         );
+        trace_request("GET", &url);
         let resp = self
             .http
             .get(&url)
@@ -168,6 +204,7 @@ impl TeamsClient {
     pub async fn authorize_calling(&self) -> Result<crate::api::models::CallingAuth> {
         let token = self.tokens.token(consts::RES_MT).await?;
         let url = format!("{}/api/authsvc/v1.0/authz", consts::API_BASE);
+        trace_request("POST", &url);
         let resp = self
             .http
             .post(&url)
@@ -214,6 +251,7 @@ impl TeamsClient {
             consts::API_BASE,
             consts::REGION
         );
+        trace_request("POST", &url);
         let resp = self
             .http
             .post(&url)
@@ -335,6 +373,7 @@ impl TeamsClient {
         let url = format!(
             "https://us-prod.asyncgw.teams.microsoft.com/v1/{me}/objects/{object_id}/views/{view}?v=1"
         );
+        trace_request("GET", &url);
         let resp = self
             .http
             .get(&url)
@@ -415,6 +454,7 @@ impl TeamsClient {
             me,
             user_id,
         );
+        trace_request("GET", &url);
         let resp = self
             .http
             .get(&url)
@@ -451,6 +491,7 @@ impl TeamsClient {
             urlencode(start),
             urlencode(end),
         );
+        trace_request("GET", &url);
         let resp = self
             .http
             .get(&url)
@@ -500,6 +541,7 @@ impl TeamsClient {
             consts::REGION,
             encode_conv_id(conv_id),
         );
+        trace_request("POST", &url);
         let resp = self
             .http
             .post(&url)

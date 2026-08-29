@@ -28,7 +28,7 @@ async fn main() -> Result<()> {
     let tokens = Arc::new(TokenManager::new(session));
     let client = TeamsClient::new(tokens);
 
-    let updates = client.list_updates().await?;
+    let updates = client.list_updates(None).await?;
     println!(
         "chats={} teams={} channels={}",
         updates.chats.len(),

@@ -175,9 +175,27 @@ pub struct CalendarEvent {
 pub struct MessagesResponse {
     #[serde(default)]
     pub messages: Vec<Message>,
+    /// `_metadata.syncState`: an absolute URL that returns only what changed
+    /// since this page (the web client polls a conversation with it).
+    #[serde(default, rename = "_metadata")]
+    pub metadata: Option<MessagesMetadata>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagesMetadata {
+    #[serde(default)]
+    pub sync_state: Option<String>,
+}
+
+/// A page of messages (oldest first) plus the sync URL for the next delta.
+#[derive(Debug, Clone)]
+pub struct MessagesPage {
+    pub messages: Vec<Message>,
+    pub sync_state: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Message {
     #[serde(default)]
     pub id: String,

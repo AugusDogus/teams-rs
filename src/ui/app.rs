@@ -234,6 +234,20 @@ pub struct AppRoot {
     selected_title: String,
     messages: Vec<MessageVm>,
     last_message_id: Option<String>,
+    /// `_metadata.syncState` of the open conversation's last page: silent
+    /// polls fetch only what changed since (the web client's pattern).
+    messages_sync: Option<(String, String)>,
+    /// Sidebar sync token from the last `/updates`; polls send it back for a
+    /// delta instead of cold-booting the whole list every time.
+    updates_sync_token: Option<String>,
+    /// When the last cold-boot `/updates` ran (a periodic full resync guards
+    /// against a drifted delta chain).
+    updates_cold_at: Option<std::time::Instant>,
+    /// Object ids we've already asked the profile service about, resolved or
+    /// not, so ids it never returns aren't re-requested on every poll.
+    names_attempted: std::collections::HashSet<String>,
+    /// Last read-receipt fetch for the open conversation.
+    read_receipts_at: Option<std::time::Instant>,
     /// Newest message timestamp any other member of the open chat has read.
     /// Own messages with a numeric id `<=` this are shown as "Seen".
     read_until: Option<i64>,
@@ -601,6 +615,11 @@ impl AppRoot {
             names: HashMap::new(),
             avatars: HashMap::new(),
             avatars_requested: std::collections::HashSet::new(),
+            messages_sync: None,
+            updates_sync_token: None,
+            updates_cold_at: None,
+            names_attempted: std::collections::HashSet::new(),
+            read_receipts_at: None,
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
             msg_images_full: HashMap::new(),
@@ -1209,12 +1228,36 @@ impl AppRoot {
         let client = self.client.clone();
         let my_id = self.my_id.clone();
         let my_name = self.my_name.clone();
+        // Cold boot on the first load and every 30 minutes; deltas otherwise.
+        let cold = !silent
+            || self.updates_sync_token.is_none()
+            || self.updates_cold_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1800));
+        let sync_token = if cold { None } else { self.updates_sync_token.clone() };
+        log::debug!(target: "teams_client::api", "updates poll: {}", if cold { "cold boot" } else { "delta" });
         self.spawn_api(
             cx,
-            async move { client.list_updates().await },
+            async move { client.list_updates(sync_token.as_deref()).await },
             move |this, result, cx| {
                 match result {
                     Ok(updates) => {
+                        if let Some(t) = updates.metadata.sync_token.clone() {
+                            this.updates_sync_token = Some(t);
+                        }
+                        if cold {
+                            this.updates_cold_at = Some(std::time::Instant::now());
+                        }
+                        // A delta carries no folder tree, only the chats that
+                        // changed: fold them into what we have.
+                        if !cold && updates.conversation_folders.conversation_folders.is_empty() {
+                            this.merge_sidebar_delta(updates);
+                            this.resolve_profiles(cx);
+                            this.fetch_avatars(cx);
+                            this.backfill_previews(cx);
+                            this.prefetch_stale_chats(cx);
+                            this.persist_sidebar();
+                            cx.notify();
+                            return;
+                        }
                         let (mut folders, recent, teams) =
                             build_sidebar(&my_id, &my_name, &this.names, updates);
                         // `/updates` never hydrates some chats' last message
@@ -1352,6 +1395,7 @@ impl AppRoot {
                 }
             }
         }
+        ids.retain(|id| self.names_attempted.insert(id.clone()));
         if ids.is_empty() {
             return;
         }
@@ -1378,7 +1422,13 @@ impl AppRoot {
     /// Re-apply cached names to chat titles (1:1 partners and group members).
     fn retitle_chats(&mut self) {
         let names = self.names.clone();
+        let my_id = self.my_id.clone();
         let apply = |c: &mut ChatVm| {
+            // The self chat is titled "<name> (You)" like the official client;
+            // don't let the profile name overwrite that.
+            if c.user_id.as_deref() == Some(my_id.as_str()) {
+                return;
+            }
             if let Some(name) = c.user_id.as_ref().and_then(|u| names.get(u)) {
                 c.title = name.clone();
             } else if !c.member_ids.is_empty() {
@@ -1666,17 +1716,39 @@ impl AppRoot {
             self.status = Some("Loading messages…".into());
             cx.notify();
         }
+        // Silent refreshes of a conversation we've already paged ask only for
+        // what changed since (the page's `syncState` URL), like the web client.
+        let delta_url = if silent {
+            self.messages_sync
+                .as_ref()
+                .filter(|(c, _)| *c == conv_id)
+                .map(|(_, url)| url.clone())
+        } else {
+            None
+        };
+        let is_delta = delta_url.is_some();
         self.spawn_api(
             cx,
-            async move { client.get_messages(&conv_id, 50).await },
+            async move {
+                match delta_url {
+                    Some(url) => client.get_messages_delta(&url).await,
+                    None => client.get_messages_page(&conv_id, 50).await,
+                }
+            },
             move |this, result, cx| {
                 // Ignore results for a conversation the user already navigated away from.
                 if this.selected.as_deref() != Some(conv_for_check.as_str()) {
                     return;
                 }
                 match result {
-                    Ok(msgs) => {
-                        let fresh = build_message_list(&my_id, msgs);
+                    Ok(page) => {
+                        if let Some(s) = page.sync_state.clone() {
+                            this.messages_sync = Some((conv_for_check.clone(), s));
+                        }
+                        let mut fresh = build_message_list(&my_id, page.messages);
+                        if is_delta {
+                            fresh = merge_message_delta(std::mem::take(&mut this.messages), std::mem::take(&mut fresh));
+                        }
                         // The API returns a sliding newest-50 window. Replacing
                         // wholesale on a silent refresh drops the oldest loaded
                         // message whenever a new one arrives, shrinking content
@@ -1702,7 +1774,6 @@ impl AppRoot {
                             this.messages = fresh;
                         }
                         this.persist_messages();
-                        this.load_read_receipts(cx);
                         this.fetch_emoji_anims(cx);
                         // Fetch avatars for message senders we don't have yet.
                         let sender_ids: Vec<String> = this
@@ -1720,6 +1791,7 @@ impl AppRoot {
                         let missing: Vec<String> = sender_ids
                             .into_iter()
                             .filter(|id| !this.names.contains_key(id))
+                            .filter(|id| this.names_attempted.insert(id.clone()))
                             .collect();
                         if !missing.is_empty() {
                             let client = this.client.clone();
@@ -1749,6 +1821,14 @@ impl AppRoot {
                         let new_last = this.messages.last().map(|m| m.time.clone());
                         let changed = new_last != this.last_message_id;
                         this.last_message_id = new_last;
+                        // Read receipts: on open, when something arrived, else
+                        // once a minute (the web client fetches them on open
+                        // and gets the rest pushed).
+                        let receipts_due = this.read_receipts_at.is_none_or(|t| t.elapsed() > Duration::from_secs(60));
+                        if !silent || changed || receipts_due {
+                            this.read_receipts_at = Some(std::time::Instant::now());
+                            this.load_read_receipts(cx);
+                        }
                         // Follow new messages only when the user is already at
                         // (or near) the bottom — never yank them out of history.
                         let near_bottom = {
@@ -1780,6 +1860,23 @@ impl AppRoot {
                 cx.notify();
             },
         );
+    }
+
+    /// Apply a delta `/updates` response: update the chats it names in place
+    /// (title, preview, time, unread), keeping a preview the delta doesn't
+    /// carry; chats we don't know yet go to the top of Recent until the next
+    /// cold boot places them in their folder.
+    fn merge_sidebar_delta(&mut self, updates: UpdatesResponse) {
+        let my_mri = format!("8:orgid:{}", self.my_id);
+        for c in &updates.chats {
+            let fresh = build_chat_vm(&my_mri, &self.my_name, c, &self.names);
+            merge_chat_delta(&mut self.folders, &mut self.recent, fresh, c.hidden);
+        }
+        if let Some(sel) = self.selected.clone() {
+            if let Some(c) = self.find_chat(&sel) {
+                self.selected_title = c.title.clone();
+            }
+        }
     }
 
     /// Some chats come back from /updates without a hydrated lastMessage (the
@@ -4815,7 +4912,7 @@ fn build_sidebar(
     // frequently marked hidden so they don't also appear under Recent).
     let mut chat_by_id: HashMap<String, ChatVm> = HashMap::new();
     for c in &updates.chats {
-        chat_by_id.insert(c.id.clone(), build_chat_vm(&my_mri, c, names));
+        chat_by_id.insert(c.id.clone(), build_chat_vm(&my_mri, my_name, c, names));
     }
 
     // Assign chats to their folders in the given order.
@@ -4922,6 +5019,52 @@ fn build_sidebar(
     (folders, recent, teams)
 }
 
+/// Fold one chat from a delta `/updates` into the sidebar: update it where it
+/// lives (keeping a preview the delta doesn't carry and a title the delta
+/// can't name), or add it to the top of Recent when it's new. Recent stays
+/// newest-first.
+fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: ChatVm, hidden: bool) {
+    let mut found = false;
+    for existing in folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(recent.iter_mut()) {
+        if existing.id != fresh.id {
+            continue;
+        }
+        found = true;
+        existing.unread = fresh.unread;
+        if !fresh.preview.is_empty() {
+            existing.preview = fresh.preview.clone();
+            existing.last_time = fresh.last_time.clone();
+        }
+        if !fresh.title.is_empty() && !matches!(fresh.title.as_str(), "Direct chat" | "Group chat") {
+            existing.title = fresh.title.clone();
+        }
+        if fresh.user_id.is_some() {
+            existing.user_id = fresh.user_id.clone();
+        }
+        if !fresh.member_ids.is_empty() {
+            existing.member_ids = fresh.member_ids.clone();
+        }
+    }
+    if !found && !hidden {
+        recent.insert(0, fresh);
+    }
+    recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+}
+
+/// Fold a delta page of messages (only what changed) into the loaded list:
+/// edits and deletions come back under their original id and replace it;
+/// new ones are appended; the result stays in id order.
+fn merge_message_delta(mut existing: Vec<MessageVm>, delta: Vec<MessageVm>) -> Vec<MessageVm> {
+    for m in delta {
+        match existing.iter_mut().find(|e| e.id == m.id) {
+            Some(e) => *e = m,
+            None => existing.push(m),
+        }
+    }
+    existing.sort_by_key(|m| m.id.parse::<i64>().unwrap_or(i64::MAX));
+    existing
+}
+
 /// Build a placeholder chat for a folder item with no entry in the chat list.
 fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
     let is_self = conv_id == "48:notes" || conv_id.starts_with("48:");
@@ -4945,7 +5088,23 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
     }
 }
 
-fn build_chat_vm(my_mri: &str, c: &Chat, names: &HashMap<String, String>) -> ChatVm {
+fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, String>) -> ChatVm {
+    // The notes/self chat: ours, titled like the official client.
+    if c.id.starts_with("48:") {
+        let mut vm = synthesize_chat(&c.id, my_mri.strip_prefix("8:orgid:").unwrap_or(""), my_name);
+        vm.unread = !c.is_read;
+        if let Some(m) = c.last_message.as_ref() {
+            if let Some(content) = m.content.as_deref() {
+                let mut s = format!("You: {}", html_to_text(content).replace('\n', " "));
+                if s.chars().count() > 80 {
+                    s = s.chars().take(80).collect::<String>() + "…";
+                }
+                vm.preview = s;
+                vm.last_time = m.compose_time.clone();
+            }
+        }
+        return vm;
+    }
     let last = c.last_message.as_ref();
     let other_mri = if c.is_one_on_one {
         c.members
@@ -5420,5 +5579,88 @@ fn guess_image_format(bytes: &[u8]) -> gpui::ImageFormat {
         gpui::ImageFormat::Webp
     } else {
         gpui::ImageFormat::Jpeg
+    }
+}
+
+#[cfg(test)]
+mod delta_tests {
+    use super::*;
+
+    fn chat(id: &str, preview: &str, time: Option<&str>) -> ChatVm {
+        ChatVm {
+            id: id.into(),
+            title: "T".into(),
+            preview: preview.into(),
+            unread: false,
+            user_id: None,
+            member_ids: Vec::new(),
+            last_time: time.map(String::from),
+        }
+    }
+
+    #[test]
+    fn delta_updates_parse_and_fold_into_the_sidebar() {
+        // A real delta `/updates` response: two changed chats, no folder tree.
+        let updates: UpdatesResponse =
+            serde_json::from_str(include_str!("../../tests/fixtures/updates_delta.json")).expect("parse");
+        assert!(updates.conversation_folders.conversation_folders.is_empty());
+        assert_eq!(updates.chats.len(), 2);
+        assert!(updates.metadata.sync_token.is_some());
+
+        let my_mri = "8:orgid:4f49b3d7-33bf-411d-b945-3c521eb05b76";
+        let names = HashMap::new();
+        let mut folders = vec![FolderVm {
+            id: "f".into(),
+            name: "Larkspur".into(),
+            chats: vec![chat(&updates.chats[1].id, "old preview", Some("2026-01-01T00:00:00Z"))],
+        }];
+        let mut recent = vec![chat("19:other@thread.v2", "x", Some("2026-08-01T00:00:00Z"))];
+        for c in &updates.chats {
+            let fresh = build_chat_vm(my_mri, "Me", c, &names);
+            merge_chat_delta(&mut folders, &mut recent, fresh, c.hidden);
+        }
+        // The foldered chat was updated in place (not duplicated into Recent).
+        assert_eq!(folders[0].chats.len(), 1);
+        assert_eq!(folders[0].chats[0].id, updates.chats[1].id);
+        assert_eq!(folders[0].chats[0].title, "Larkspur Design Review");
+        assert!(recent.iter().all(|c| c.id != updates.chats[1].id));
+        // The other changed chat is hidden (foldered chats are), so it isn't
+        // surfaced in Recent; an unknown visible chat is, newest-first.
+        assert!(updates.chats[0].hidden);
+        assert!(recent.iter().all(|c| c.id != updates.chats[0].id));
+        merge_chat_delta(&mut folders, &mut recent, chat("19:new@thread.v2", "hello", Some("2026-08-28T00:00:00Z")), false);
+        assert_eq!(recent[0].id, "19:new@thread.v2");
+        assert!(recent.windows(2).all(|w| w[0].last_time >= w[1].last_time));
+    }
+
+    #[test]
+    fn delta_with_empty_preview_keeps_the_existing_one() {
+        let mut folders = vec![FolderVm { id: "f".into(), name: "F".into(), chats: vec![chat("48:notes", "You: hi", Some("2026-08-01T00:00:00Z"))] }];
+        let mut recent = Vec::new();
+        merge_chat_delta(&mut folders, &mut recent, chat("48:notes", "", None), false);
+        assert_eq!(folders[0].chats[0].preview, "You: hi");
+        assert_eq!(folders[0].chats[0].last_time.as_deref(), Some("2026-08-01T00:00:00Z"));
+    }
+
+    #[test]
+    fn message_delta_replaces_edits_and_appends_new_in_order() {
+        let mk = |id: &str, html: &str| {
+            build_message_list(
+                "me",
+                vec![Message {
+                    id: id.into(),
+                    kind: Some("Message".into()),
+                    content: Some(html.into()),
+                    messagetype: Some("RichText/Html".into()),
+                    ..Default::default()
+                }],
+            )
+            .remove(0)
+        };
+        let existing = vec![mk("100", "a"), mk("200", "b")];
+        let delta = vec![mk("300", "c"), mk("100", "a-edited")];
+        let merged = merge_message_delta(existing, delta);
+        assert_eq!(merged.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["100", "200", "300"]);
+        assert_eq!(merged[0].html, "a-edited");
     }
 }

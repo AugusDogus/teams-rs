@@ -1,0 +1,196 @@
+{
+ "chats": [
+  {
+   "id": "19:fixture-group@thread.v2",
+   "members": [
+    {
+     "mri": "8:orgid:67b5363f-dc60-458b-83ab-f7a8063b8a7e",
+     "objectId": "67b5363f-dc60-458b-83ab-f7a8063b8a7e"
+    },
+    {
+     "mri": "8:orgid:8d4a3daa-ec28-4321-8b47-8a54fb25faf2",
+     "objectId": "8d4a3daa-ec28-4321-8b47-8a54fb25faf2"
+    },
+    {
+     "mri": "8:orgid:4f49b3d7-33bf-411d-b945-3c521eb05b76",
+     "objectId": "4f49b3d7-33bf-411d-b945-3c521eb05b76"
+    },
+    {
+     "mri": "8:orgid:77a3ebbe-1ff4-4069-b26e-b88c3ad8df4d",
+     "objectId": "77a3ebbe-1ff4-4069-b26e-b88c3ad8df4d"
+    }
+   ],
+   "title": null,
+   "isRead": true,
+   "isOneOnOne": false,
+   "lastMessage": {
+    "content": null,
+    "imDisplayName": null,
+    "composeTime": null,
+    "messageType": null
+   },
+   "isLastMessageFromMe": false,
+   "hidden": true,
+   "chatType": "chat"
+  },
+  {
+   "id": "19:meeting_MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAx@thread.v2",
+   "members": [
+    {
+     "mri": "8:orgid:ea870ff2-367a-4db3-9675-da5ad6f9e358",
+     "objectId": "ea870ff2-367a-4db3-9675-da5ad6f9e358"
+    },
+    {
+     "mri": "8:orgid:67b5363f-dc60-458b-83ab-f7a8063b8a7e",
+     "objectId": "67b5363f-dc60-458b-83ab-f7a8063b8a7e"
+    },
+    {
+     "mri": "8:orgid:a6a333f8-91b5-4a11-8a52-5cb29a269b7b",
+     "objectId": "a6a333f8-91b5-4a11-8a52-5cb29a269b7b"
+    },
+    {
+     "mri": "8:orgid:4f49b3d7-33bf-411d-b945-3c521eb05b76",
+     "objectId": "4f49b3d7-33bf-411d-b945-3c521eb05b76"
+    }
+   ],
+   "title": "Larkspur Design Review",
+   "isRead": true,
+   "isOneOnOne": false,
+   "lastMessage": {
+    "content": "<URIObject type=\"File.1\" uri=\"https://larkspur.example/recordings/design-review.mp4\"><Title>Design review</Title><OriginalName v=\"Design review.mp4\"/><RecordingStatus>Success</RecordingStatus></URIObject>",
+    "imDisplayName": "",
+    "composeTime": "2026-07-10T18:40:06.6880000Z",
+    "messageType": "RichText/Media_CallRecording"
+   },
+   "isLastMessageFromMe": false,
+   "hidden": false,
+   "chatType": "meeting"
+  }
+ ],
+ "teams": [],
+ "channels": [],
+ "conversationFolders": {
+  "folderHierarchyVersion": 1700000000000,
+  "conversationFolders": [],
+  "conversationFolderOrder": [
+   "00000000-0000-4000-8000-000000000030~00000000-0000-4000-8000-000000000031~0",
+   "00000000-0000-4000-8000-000000000011",
+   "00000000-0000-4000-8000-000000000030~00000000-0000-4000-8000-000000000031~2",
+   "00000000-0000-4000-8000-000000000013",
+   "00000000-0000-4000-8000-000000000014",
+   "00000000-0000-4000-8000-000000000015",
+   "00000000-0000-4000-8000-000000000030~00000000-0000-4000-8000-000000000031~6",
+   "00000000-0000-4000-8000-000000000030~00000000-0000-4000-8000-000000000031~7",
+   "00000000-0000-4000-8000-000000000030~00000000-0000-4000-8000-000000000031~8",
+   "00000000-0000-4000-8000-000000000030~00000000-0000-4000-8000-000000000031~9",
+   "00000000-0000-4000-8000-000000000030~00000000-0000-4000-8000-000000000031~10"
+  ],
+  "migratedPinnedToFavorites": true,
+  "migratedEngageCommunities": true,
+  "lastEngageDeletionSyncToken": "fixture-deletion-cursor",
+  "isPartialResponse": false,
+  "supportedSlicesMetadata": {
+   "commonSliceHierarchyVersion": 2,
+   "isEnabled": true,
+   "slicesMetadata": {
+    "slice-activities-mentions": {
+     "id": "slice-activities-mentions",
+     "defaultGesture": "AlwaysShowWhenNonEmpty",
+     "supportedGestures": [
+      "AlwaysShowWhenNonEmpty",
+      "ShowIfUnread"
+     ],
+     "currentReleaseVersion": 1,
+     "isEnabled": true
+    },
+    "slice-activities-mentions-group": {
+     "id": "slice-activities-mentions-group",
+     "defaultGesture": "Hide",
+     "supportedGestures": [
+      "ShowIfUnread",
+      "AlwaysShowWhenNonEmpty",
+      "Hide"
+     ],
+     "currentReleaseVersion": 1,
+     "isEnabled": true
+    },
+    "slice-activities-mentions-tag": {
+     "id": "slice-activities-mentions-tag",
+     "defaultGesture": "AlwaysShowWhenNonEmpty",
+     "supportedGestures": [
+      "AlwaysShowWhenNonEmpty",
+      "ShowIfUnread"
+     ],
+     "currentReleaseVersion": 1,
+     "isEnabled": true
+    },
+    "slice-activities-replies": {
+     "id": "slice-activities-replies",
+     "defaultGesture": "AlwaysShowWhenNonEmpty",
+     "supportedGestures": [
+      "AlwaysShowWhenNonEmpty",
+      "ShowIfUnread"
+     ],
+     "currentReleaseVersion": 1,
+     "isEnabled": true
+    },
+    "slice-discover": {
+     "id": "slice-discover",
+     "defaultGesture": "AlwaysShowWhenNonEmpty",
+     "supportedGestures": [
+      "Hide",
+      "AlwaysShowWhenNonEmpty"
+     ],
+     "currentReleaseVersion": 1,
+     "isEnabled": true
+    },
+    "slice-drafts": {
+     "id": "slice-drafts",
+     "defaultGesture": "AlwaysShowWhenNonEmpty",
+     "supportedGestures": [
+      "AlwaysShowWhenNonEmpty",
+      "Hide"
+     ],
+     "currentReleaseVersion": 1,
+     "isEnabled": true
+    },
+    "slice-reminders": {
+     "id": "slice-reminders",
+     "defaultGesture": "AlwaysShowWhenNonEmpty",
+     "supportedGestures": [
+      "AlwaysShowWhenNonEmpty",
+      "ShowIfUnread"
+     ],
+     "currentReleaseVersion": 2,
+     "isEnabled": true
+    },
+    "slice-saved": {
+     "id": "slice-saved",
+     "defaultGesture": "AlwaysShowWhenNonEmpty",
+     "supportedGestures": [
+      "AlwaysShowWhenNonEmpty",
+      "Hide"
+     ],
+     "currentReleaseVersion": 1,
+     "isEnabled": true
+    },
+    "slice-vip": {
+     "id": "slice-vip",
+     "defaultGesture": "AlwaysShowWhenNonEmpty",
+     "supportedGestures": [
+      "AlwaysShowWhenNonEmpty",
+      "ShowIfUnread"
+     ],
+     "currentReleaseVersion": 2,
+     "isEnabled": true
+    }
+   }
+  }
+ },
+ "metadata": {
+  "syncToken": "fixture-sync-cursor",
+  "forwardSyncToken": null,
+  "isPartialData": false,
+  "hasMoreChats": false
+ }
+}
