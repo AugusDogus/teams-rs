@@ -1215,8 +1215,28 @@ impl AppRoot {
             move |this, result, cx| {
                 match result {
                     Ok(updates) => {
-                        let (folders, recent, teams) =
+                        let (mut folders, recent, teams) =
                             build_sidebar(&my_id, &my_name, &this.names, updates);
+                        // `/updates` never hydrates some chats' last message
+                        // (the "48:notes" self-chat), so a rebuild would blank
+                        // their preview and time until the backfill refills
+                        // them a second later: a visible flicker every poll.
+                        // Keep what the previous build (or backfill) had.
+                        let previous: HashMap<String, (String, Option<String>)> = this
+                            .folders
+                            .iter()
+                            .flat_map(|f| f.chats.iter())
+                            .filter(|c| !c.preview.is_empty())
+                            .map(|c| (c.id.clone(), (c.preview.clone(), c.last_time.clone())))
+                            .collect();
+                        for c in folders.iter_mut().flat_map(|f| f.chats.iter_mut()) {
+                            if c.preview.is_empty() {
+                                if let Some((preview, last_time)) = previous.get(&c.id) {
+                                    c.preview = preview.clone();
+                                    c.last_time = last_time.clone();
+                                }
+                            }
+                        }
                         this.folders = folders;
                         this.recent = recent;
                         this.teams = teams;
