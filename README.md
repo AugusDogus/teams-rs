@@ -58,7 +58,10 @@ layout helpers. The sidebar is built on `v_virtual_list` rather than the
 
 Frame diagnostics: `TEAMS_DEBUG_FRAMES=1` logs frames per second (and the
 time spent building each frame) to `~/.cache/teams-client/reflow.log` once a
-second. Built with `--features frame-profiler` it adds gpui's own numbers
+second, logs every frame that arrived late (with a red flash across the top
+of the window while it happens), and outlines the sidebar and composer in
+orange for a moment whenever they re-render (they are cached views, so that
+should be rare while only the transcript moves). Built with `--features frame-profiler` it adds gpui's own numbers
 (draw time, interval between presented frames, invalidation-to-present) and
 `TEAMS_DEBUG_FRAMES=overlay` shows gpui's on-screen frame-time overlay.
 `GPUI_DRAW_TIMING=1` prints the draw phases (layout, prepaint, paint) to
