@@ -212,6 +212,15 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   web client), which silently ended all call notifications four minutes in;
   both Trouter connections now ping every 30 s.
 
+- [x] **Meeting window + settings.** Preferences persist in
+  `~/.cache/teams-client/prefs.json` (`ui::app::Prefs`: theme, "open meetings
+  in a separate window", default on) behind a settings popover on the
+  sidebar gear. With the setting on, the pre-join and the call surface render
+  in their own "Teams meeting" window (`ui::app::CallWindow`, a thin view that
+  observes the app and calls its render functions); opening is deferred out
+  of the app's own update, closing is deferred out of the window's own
+  handlers, and the window's close button leaves the call.
+
 Remaining:
 - [ ] Multiple remote cameras at once. The SFU answers port 0 for every
   `main-video` section after the first, whatever we tried: 4 sections with

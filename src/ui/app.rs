@@ -285,6 +285,16 @@ pub struct AppRoot {
     call_speaker_device: Option<String>,
     /// The in-call device popover, when open (device lists loaded on open).
     call_devices: Option<CallDevices>,
+    /// User preferences (theme, meeting window).
+    prefs: Prefs,
+    /// The settings popover above the sidebar gear, when open.
+    settings_open: bool,
+    /// The separate meeting window, while one is open.
+    call_window: Option<gpui::WindowHandle<gpui_component::Root>>,
+    /// Set between asking for the meeting window and it existing (opening is
+    /// deferred: the window's first frame renders our surface, which can't
+    /// happen while we're mid-update).
+    call_window_opening: bool,
     /// Whether we're sharing our screen in the active call.
     call_sharing: bool,
     /// When Share was last pressed: the button stays "on" while the desktop's
@@ -313,6 +323,61 @@ enum DevicePicker {
     Mic,
     Speaker,
     Camera,
+}
+
+/// User preferences, persisted as `prefs.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    /// Dark theme (`None` = not chosen yet: dark).
+    pub dark: Option<bool>,
+    /// Open meetings/calls in their own window instead of over the main one.
+    pub meeting_window: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self { dark: None, meeting_window: true }
+    }
+}
+
+impl Prefs {
+    fn load() -> Self {
+        store::load::<Prefs>("prefs.json").unwrap_or_default()
+    }
+
+    fn save(&self) {
+        store::save("prefs.json", self);
+    }
+}
+
+/// The window a meeting lives in when [`Prefs::meeting_window`] is on: a thin
+/// view that renders the app's pre-join/call surface and repaints with it.
+pub struct CallWindow {
+    app: Entity<AppRoot>,
+}
+
+impl CallWindow {
+    fn new(app: Entity<AppRoot>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        Self { app }
+    }
+}
+
+impl Render for CallWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app = self.app.clone();
+        let content = app.update(cx, |app, cx| {
+            if app.prejoin.is_some() {
+                app.render_prejoin(window, cx)
+            } else if app.call.is_some() {
+                app.render_call_overlay(window, cx)
+            } else {
+                div().into_any_element()
+            }
+        });
+        super::chrome::window_frame(content, window, cx)
+    }
 }
 
 /// The in-call "Devices" popover: current mic/speaker lists.
@@ -432,8 +497,10 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        CpntTheme::change(ThemeMode::Dark, Some(window), cx);
-        set_preference(ThemePreference::Dark, cx);
+        let prefs = Prefs::load();
+        let dark = prefs.dark.unwrap_or(true);
+        CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
+        set_preference(if dark { ThemePreference::Dark } else { ThemePreference::Light }, cx);
 
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type a message, press Enter"));
@@ -487,7 +554,7 @@ impl AppRoot {
             my_id,
             my_name,
             focus_handle: cx.focus_handle(),
-            dark: true,
+            dark,
             view: match std::env::var("TEAMS_VIEW").as_deref() {
                 Ok("calendar") => AppView::Calendar,
                 _ => AppView::Chat,
@@ -546,6 +613,10 @@ impl AppRoot {
             call_mic_device: None,
             call_speaker_device: None,
             call_devices: None,
+            prefs,
+            settings_open: false,
+            call_window: None,
+            call_window_opening: false,
             call_sharing: false,
             call_share_requested: None,
             video_images: HashMap::new(),
@@ -686,6 +757,7 @@ impl AppRoot {
             return;
         }
         self.prejoin = Some(PreJoin::new(url, cx));
+        self.open_call_window(cx);
         self.start_call_tick(cx);
         cx.notify();
     }
@@ -717,6 +789,7 @@ impl AppRoot {
 
     fn cancel_prejoin(&mut self, cx: &mut Context<Self>) {
         self.prejoin = None;
+        self.close_call_window(cx);
         cx.notify();
     }
 
@@ -789,6 +862,7 @@ impl AppRoot {
                 let _ = this.update(cx, |this, cx| {
                     this.call = None;
                     this.call_connected_at = None;
+                    this.close_call_window(cx);
                     cx.notify();
                 });
                 break;
@@ -808,6 +882,7 @@ impl AppRoot {
         self.call_share_requested = None;
         self.call_devices = None;
         self.video_images.clear();
+        self.close_call_window(cx);
         cx.notify();
     }
 
@@ -1819,7 +1894,129 @@ impl AppRoot {
         };
         CpntTheme::change(mode, Some(window), cx);
         set_preference(pref, cx);
+        self.prefs.dark = Some(self.dark);
+        self.prefs.save();
         cx.notify();
+    }
+
+    fn toggle_meeting_window_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.meeting_window = !self.prefs.meeting_window;
+        self.prefs.save();
+        cx.notify();
+    }
+
+    /// Settings popover: theme and meeting-window switches.
+    fn render_settings_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let row = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            h_flex()
+                .id(id)
+                .h(px(34.))
+                .px(px(10.))
+                .gap(px(10.))
+                .items_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|d| d.bg(t.overlay))
+                .child(div().flex_1().text_size(px(13.)).text_color(t.text).child(label))
+                .child(
+                    // A small switch.
+                    div()
+                        .w(px(30.))
+                        .h(px(18.))
+                        .rounded_full()
+                        .bg(if on { t.accent } else { t.overlay_strong })
+                        .flex()
+                        .items_center()
+                        .when(on, |d| d.justify_end())
+                        .px(px(2.))
+                        .child(div().size(px(14.)).rounded_full().bg(gpui::white())),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    f(this, window, cx);
+                }))
+        };
+        v_flex()
+            .id("settings-popover")
+            .w(px(300.))
+            .p(px(6.))
+            .rounded(px(10.))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().px(px(10.)).pt(px(6.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child("Settings"))
+            .child(row("pref-dark", "Dark theme", self.dark, cx, |this, window, cx| this.toggle_theme(window, cx)))
+            .child(row("pref-meeting-window", "Open meetings in a separate window", self.prefs.meeting_window, cx, |this, _, cx| {
+                this.toggle_meeting_window_pref(cx)
+            }))
+            .into_any_element()
+    }
+
+    /// Open the separate meeting window (when the preference is on) hosting
+    /// the pre-join/call surface; a no-op if it's already open.
+    fn open_call_window(&mut self, cx: &mut Context<Self>) {
+        if !self.prefs.meeting_window || self.call_window.is_some() || self.call_window_opening {
+            return;
+        }
+        self.call_window_opening = true;
+        let app = cx.entity();
+        cx.defer(move |cx| {
+            let opened = Self::open_call_window_now(app.clone(), cx);
+            app.update(cx, |this, cx| {
+                this.call_window_opening = false;
+                this.call_window = opened;
+                cx.notify();
+            });
+        });
+    }
+
+    fn open_call_window_now(app: Entity<AppRoot>, cx: &mut App) -> Option<gpui::WindowHandle<gpui_component::Root>> {
+        let options = gpui::WindowOptions {
+            window_bounds: Some(gpui::WindowBounds::centered(size(px(1000.), px(680.)), cx)),
+            titlebar: None,
+            window_decorations: Some(gpui::WindowDecorations::Client),
+            window_background: gpui::WindowBackgroundAppearance::Transparent,
+            window_min_size: Some(size(px(640.), px(440.))),
+            app_id: Some("teams-client".into()),
+            ..Default::default()
+        };
+        match cx.open_window(options, |window, cx| {
+            window.set_window_title("Teams meeting");
+            let view = cx.new(|cx| CallWindow::new(app.clone(), cx));
+            cx.new(|cx| {
+                gpui_component::Root::new(view, window, cx)
+                    .bordered(false)
+                    .bg(gpui::transparent_black())
+            })
+        }) {
+            Ok(handle) => Some(handle),
+            Err(e) => {
+                log::warn!("meeting window: {e}; showing the call in the main window");
+                None
+            }
+        }
+    }
+
+    /// Close the separate meeting window, if open.
+    fn close_call_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.call_window.take() {
+            // Deferred: this often runs from a handler inside that very window
+            // (its close button), where the window can't be updated again.
+            cx.defer(move |cx| {
+                if let Err(e) = handle.update(cx, |_, window, _| window.remove_window()) {
+                    log::debug!("meeting window already gone: {e}");
+                }
+            });
+        }
+    }
+
+    /// Whether the meeting surface lives (or is about to live) in its own window.
+    fn call_in_own_window(&self) -> bool {
+        self.call_window.is_some() || self.call_window_opening
     }
 
     fn is_expanded(&self, key: &str) -> bool {
@@ -2201,16 +2398,37 @@ impl AppRoot {
             .border_color(t.border)
             .child(
                 div()
-                    .id("open-settings")
-                    .size(px(26.))
-                    .rounded(px(6.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|e| e.bg(t.overlay))
-                    .child(Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_theme(window, cx))),
+                    .relative()
+                    .child(
+                        div()
+                            .id("open-settings")
+                            .size(px(26.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|e| e.bg(t.overlay))
+                            .when(self.settings_open, |e| e.bg(t.overlay))
+                            .child(Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.settings_open = !this.settings_open;
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.settings_open, |d| {
+                        d.child(
+                            gpui::deferred(
+                                gpui::anchored()
+                                    .anchor(gpui::Anchor::BottomLeft)
+                                    .offset(gpui::point(px(0.), px(-34.)))
+                                    .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                                    .child(self.render_settings_popover(cx)),
+                            )
+                            .with_priority(10),
+                        )
+                    }),
             )
             .child(div().flex_1())
             .child(avatar)
@@ -3139,8 +3357,17 @@ impl Render for AppRoot {
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
-            .when(self.call.is_some(), |d| d.child(self.render_call_overlay(window, cx)))
-            .when(self.prejoin.is_some(), |d| d.child(self.render_prejoin(window, cx)));
+            .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
+            .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.settings_open {
+                        this.settings_open = false;
+                        cx.notify();
+                    }
+                }),
+            );
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
 }
@@ -3657,9 +3884,29 @@ impl AppRoot {
             );
         }
 
+        let own_window = self.call_in_own_window();
         div()
             .id("prejoin-backdrop")
             .track_focus(&pre.focus)
+            // In its own window the backdrop doubles as the titlebar: drag to
+            // move, with window controls top-right (close = cancel).
+            .when(own_window, |d| {
+                d.on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = true))
+                    .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = false))
+                    .on_mouse_move(cx.listener(|this, _, window, _| {
+                        if this.titlebar_move_armed {
+                            this.titlebar_move_armed = false;
+                            window.start_window_move();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(9.))
+                            .right(px(12.))
+                            .child(window_controls_with(window, CloseAction::CancelPrejoin, cx)),
+                    )
+            })
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 match ev.keystroke.key.as_str() {
                     "escape" => {
@@ -3682,7 +3929,9 @@ impl AppRoot {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(gpui::black().opacity(0.55))
+            // Over the main window: a dim scrim. As a window of its own: the
+            // app canvas (the window itself is transparent for the chrome).
+            .bg(if own_window { t.canvas } else { gpui::black().opacity(0.55) })
             .flex()
             .items_center()
             .justify_center()
@@ -4089,7 +4338,11 @@ impl AppRoot {
                             .child(icon("users", 14., t.text_tertiary))
                             .child(div().text_size(px(12.)).text_color(t.text_tertiary).mr(px(12.)).child(format!("{count}"))),
                     )
-                    .child(window_controls(window, cx)),
+                    .child(window_controls_with(
+                        window,
+                        if self.call_in_own_window() { CloseAction::EndCall } else { CloseAction::Window },
+                        cx,
+                    )),
             )
             // Stage (shared screen, when someone is sharing) + tiles. `min_h_0`
             // lets the stage shrink to what's left above the control bar
@@ -4990,7 +5243,22 @@ fn overlay_row(
 /// Window controls (minimize / maximize-or-restore / close), right-aligned like
 /// GNOME. Styled after Waku's: transparent at rest, subtle circular hover, soft
 /// red hover on close.
+/// What the close button of a window-controls strip does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloseAction {
+    /// Close the window.
+    Window,
+    /// Leave the call (and close its window).
+    EndCall,
+    /// Cancel the pre-join (and close its window).
+    CancelPrejoin,
+}
+
 fn window_controls(window: &Window, cx: &mut Context<AppRoot>) -> impl IntoElement {
+    window_controls_with(window, CloseAction::Window, cx)
+}
+
+fn window_controls_with(window: &Window, close: CloseAction, cx: &mut Context<AppRoot>) -> impl IntoElement {
     let t = Theme::current(cx);
     let button = |id: &'static str, icon: IconName| {
         div()
@@ -5027,7 +5295,11 @@ fn window_controls(window: &Window, cx: &mut Context<AppRoot>) -> impl IntoEleme
         .child(
             button("wc-close", IconName::WindowClose)
                 .hover(move |d| d.bg(t.danger_soft))
-                .on_click(cx.listener(|_, _, window, _| window.remove_window())),
+                .on_click(cx.listener(move |this, _, window, cx| match close {
+                    CloseAction::Window => window.remove_window(),
+                    CloseAction::EndCall => this.end_call(cx),
+                    CloseAction::CancelPrejoin => this.cancel_prejoin(cx),
+                })),
         )
 }
 
