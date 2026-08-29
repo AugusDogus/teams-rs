@@ -290,15 +290,25 @@ impl AppRoot {
     fn render_general_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
         let meeting_window = self.prefs.meeting_window;
-        let toggle = toggle_switch("meeting-window-toggle", meeting_window, theme, cx, |this, _, cx| this.toggle_meeting_window_pref(cx));
+        let read_receipts = self.prefs.read_receipts;
+        let meeting_toggle = toggle_switch("meeting-window-toggle", meeting_window, theme, cx, |this, _, cx| this.toggle_meeting_window_pref(cx));
+        let receipts_toggle = toggle_switch("read-receipts-toggle", read_receipts, theme, cx, |this, _, cx| this.toggle_read_receipts_pref(cx));
         card(
             theme,
-            vec![setting_row(
-                theme,
-                "Open meetings in a separate window",
-                "Meetings and calls get their own window, so the chat stays where it is. Off, they show over the main window.",
-                toggle.into_any_element(),
-            )],
+            vec![
+                setting_row(
+                    theme,
+                    "Open meetings in a separate window",
+                    "Meetings and calls get their own window, so the chat stays where it is. Off, they show over the main window.",
+                    meeting_toggle.into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Read receipts",
+                    "Let people know when you've seen their messages, and mark chats you read here as read in your other Teams clients.",
+                    receipts_toggle.into_any_element(),
+                ),
+            ],
         )
         .into_any_element()
     }

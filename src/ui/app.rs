@@ -248,6 +248,8 @@ pub struct AppRoot {
     names_attempted: std::collections::HashSet<String>,
     /// Last read-receipt fetch for the open conversation.
     read_receipts_at: Option<std::time::Instant>,
+    /// (conversation, message id) of the last consumption horizon we sent.
+    read_sent: Option<(String, String)>,
     /// Newest message timestamp any other member of the open chat has read.
     /// Own messages with a numeric id `<=` this are shown as "Seen".
     read_until: Option<i64>,
@@ -360,11 +362,14 @@ pub struct Prefs {
     pub theme: ThemePreference,
     /// Open meetings/calls in their own window instead of over the main one.
     pub meeting_window: bool,
+    /// Tell the service what we've read (others then see "Seen"); off means
+    /// chats we read here stay unread elsewhere.
+    pub read_receipts: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: ThemePreference::System, meeting_window: true }
+        Self { theme: ThemePreference::System, meeting_window: true, read_receipts: true }
     }
 }
 
@@ -620,6 +625,7 @@ impl AppRoot {
             updates_cold_at: None,
             names_attempted: std::collections::HashSet::new(),
             read_receipts_at: None,
+            read_sent: None,
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
             msg_images_full: HashMap::new(),
@@ -1835,6 +1841,9 @@ impl AppRoot {
                             this.read_receipts_at = Some(std::time::Instant::now());
                             this.load_read_receipts(cx);
                         }
+                        if !silent || changed {
+                            this.mark_open_conversation_read(cx);
+                        }
                         // Follow new messages only when the user is already at
                         // (or near) the bottom — never yank them out of history.
                         let near_bottom = {
@@ -2101,6 +2110,42 @@ impl AppRoot {
         self.prefs.meeting_window = !self.prefs.meeting_window;
         self.prefs.save();
         cx.notify();
+    }
+
+    pub(super) fn toggle_read_receipts_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.read_receipts = !self.prefs.read_receipts;
+        self.prefs.save();
+        if self.prefs.read_receipts {
+            self.mark_open_conversation_read(cx);
+        }
+        cx.notify();
+    }
+
+    /// Send our consumption horizon for the open conversation (its newest
+    /// message), once per new message; the web client does this whenever a
+    /// chat is open and new messages show.
+    fn mark_open_conversation_read(&mut self, cx: &mut Context<Self>) {
+        if !self.prefs.read_receipts {
+            return;
+        }
+        let Some(conv_id) = self.selected.clone() else { return };
+        let Some(last) = self.messages.last() else { return };
+        let Ok(id) = last.id.parse::<i64>() else { return };
+        let key = (conv_id.clone(), last.id.clone());
+        if self.read_sent.as_ref() == Some(&key) {
+            return;
+        }
+        self.read_sent = Some(key);
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.set_consumption_horizon(&conv_id, id).await },
+            |_, result, _| {
+                if let Err(e) = result {
+                    log::warn!("read receipt not sent: {e:#}");
+                }
+            },
+        );
     }
 
     /// Open the separate meeting window (when the preference is on) hosting
