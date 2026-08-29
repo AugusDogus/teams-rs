@@ -35,7 +35,7 @@ use crate::store;
 use crate::theme::{prefers_dark, set_preference, Theme, ThemePreference};
 use super::scroll::SmoothScroll;
 use super::settings::SettingsPage;
-use crate::util::{html_to_text, short_time, Preview, PreviewIcon};
+use crate::util::{html_to_text, short_time, split_reply, Preview, PreviewIcon, ReplyContext};
 
 /// How many Recent chats to reveal per "Show more" click.
 const RECENT_PAGE: usize = 20;
@@ -157,6 +157,9 @@ struct MessageVm {
     /// rendered large and animated, like Teams.
     #[serde(default)]
     standalone_emoji: Option<String>,
+    /// The quoted message this one replies to, drawn as a card above the body.
+    #[serde(default)]
+    reply: Option<ReplyContext>,
 }
 
 /// One rendered row of the (virtualized) sidebar list.
@@ -266,6 +269,9 @@ pub struct AppRoot {
     /// Streamer mode: how to smudge mentions in message bodies (needs the
     /// window, so it's refreshed at the top of each render).
     body_smudge: Option<super::streamer::SmudgeStyle>,
+    /// Streamer mode: every person's name we know of, longest first, for
+    /// finding names in plain text (quoted replies flatten mentions to text).
+    known_names: Vec<String>,
     /// Until when every frame lands at the bottom: right after a chat opens
     /// its rich-text views settle their heights over a few frames, and a
     /// one-shot scroll-to-bottom would leave the view short of the end (or
@@ -666,6 +672,7 @@ impl AppRoot {
             transcript_at_bottom_on_leave: false,
             frame_counter: None,
             body_smudge: None,
+            known_names: Vec::new(),
             transcript_pin_until: None,
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
@@ -1702,9 +1709,11 @@ impl AppRoot {
         }
     }
 
-    /// Render a round avatar: the real profile picture if fetched, else a
-    /// colored disc of initials. The color is keyed by `color_key` (a user id
-    /// where possible) so distinct people never collide.
+    /// Render a round avatar: the real profile picture if fetched (blurred in
+    /// streamer mode), else a colored disc of initials. The color is keyed by
+    /// `color_key` (a user id where possible) so distinct people never
+    /// collide. `name` is shown as given: callers pass [`Self::shown_name`]
+    /// / [`Self::avatar_title`] for people so streamer mode scrambles it.
     fn avatar_el(
         &self,
         name: &str,
@@ -1718,11 +1727,18 @@ impl AppRoot {
             .size(px(size))
             .rounded_full()
             .overflow_hidden();
-        let image = if self.prefs.streamer_mode { None } else { user_id.and_then(|u| self.avatars.get(u)).cloned() };
-        if let Some(image) = image {
-            return base
-                .child(gpui::img(image).size_full().rounded_full())
-                .into_any_element();
+        if let Some(image) = user_id.and_then(|u| self.avatars.get(u)) {
+            if self.prefs.streamer_mode {
+                if let Some(blurred) = super::streamer::blurred_avatar(image, size) {
+                    return base
+                        .child(gpui::img(blurred).size_full().rounded_full())
+                        .into_any_element();
+                }
+            } else {
+                return base
+                    .child(gpui::img(image.clone()).size_full().rounded_full())
+                    .into_any_element();
+            }
         }
         let (bg, fg) = avatar_colors(color_key);
         base.flex()
@@ -2241,6 +2257,105 @@ impl AppRoot {
         }
     }
 
+    /// Names of everyone we know of: message senders, people in 1:1 and
+    /// unnamed group chats, resolved ids, and ourselves. Longest first so a
+    /// scan matches "Mary Restivo" before "Mary".
+    fn collect_known_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        names.push(self.my_name.clone());
+        names.extend(self.messages.iter().map(|m| m.sender.clone()));
+        names.extend(self.messages.iter().filter_map(|m| m.reply.as_ref()).map(|r| r.author.clone()));
+        names.extend(self.names.values().cloned());
+        for chat in self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter()) {
+            if chat.user_id.is_some() {
+                names.push(chat.title.trim_end_matches(" (You)").to_string());
+            } else if !chat.member_ids.is_empty() {
+                names.extend(chat.title.split(", ").map(str::to_string));
+            }
+        }
+        names.retain(|n| n.split_whitespace().count() >= 2);
+        names.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+        names.dedup();
+        names
+    }
+
+    /// Plain text with any known person's name smudged (streamer mode);
+    /// otherwise just the text. Word-wraps like text does.
+    fn text_with_names(&self, text: &str) -> AnyElement {
+        if !self.prefs.streamer_mode {
+            return text.to_string().into_any_element();
+        }
+        let mut row = div().flex().flex_wrap().items_baseline();
+        let mut rest = text;
+        let mut word = String::new();
+        while !rest.is_empty() {
+            let at_boundary = word.is_empty();
+            let hit = at_boundary
+                .then(|| {
+                    self.known_names.iter().find(|n| {
+                        rest.starts_with(n.as_str())
+                            && rest[n.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric())
+                    })
+                })
+                .flatten();
+            if let Some(name) = hit {
+                row = row.child(self.name_el(name));
+                rest = &rest[name.len()..];
+                continue;
+            }
+            let c = rest.chars().next().unwrap_or(' ');
+            word.push(c);
+            rest = &rest[c.len_utf8()..];
+            if c.is_whitespace() {
+                row = row.child(std::mem::take(&mut word));
+            }
+        }
+        if !word.is_empty() {
+            row = row.child(word);
+        }
+        row.into_any_element()
+    }
+
+    /// The quoted message a reply answers: author and a preview, in a card.
+    fn render_reply_card(&self, reply: &ReplyContext, t: Theme) -> AnyElement {
+        let mut preview: String = reply.preview.chars().take(200).collect();
+        if preview.len() < reply.preview.len() {
+            preview.push('…');
+        }
+        v_flex()
+            .w_full()
+            .mb(px(6.))
+            .pl(px(10.))
+            .pr(px(8.))
+            .py(px(5.))
+            .gap(px(1.))
+            .rounded(px(8.))
+            .bg(t.inset)
+            .border_l_2()
+            .border_color(t.accent)
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_secondary)
+                    .child(self.name_el(&reply.author)),
+            )
+            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.text_with_names(&preview)))
+            .into_any_element()
+    }
+
+    /// A person's name as it may be shown in plain text: scrambled in
+    /// streamer mode (for initials of people without a known id).
+    fn shown_name(&self, name: &str) -> String {
+        if self.prefs.streamer_mode { super::streamer::scramble(name) } else { name.to_string() }
+    }
+
+    /// A chat's title for its initials: scrambled in streamer mode when the
+    /// title is people's names (a named group's title isn't anyone's name).
+    fn avatar_title(&self, chat: &ChatVm) -> String {
+        if chat_title_is_people(chat) { self.shown_name(&chat.title) } else { chat.title.clone() }
+    }
+
     /// A chat's title, smudged in streamer mode when the title is made of
     /// people's names (1:1 chats and unnamed groups); named groups, channels
     /// and teams keep their titles.
@@ -2610,7 +2725,7 @@ impl AppRoot {
             results = results.child(overlay_section_label("Chats", t));
             for c in chat_matches {
                 let color_key = c.user_id.clone().unwrap_or_else(|| c.id.clone());
-                let avatar = self.avatar_el(&c.title, &color_key, c.user_id.as_deref(), 26., cx);
+                let avatar = self.avatar_el(&self.avatar_title(&c), &color_key, c.user_id.as_deref(), 26., cx);
                 let (id, title) = (c.id.clone(), c.title.clone());
                 results = results.child(
                     overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, self.chat_title_el(&c), None, t)
@@ -2624,7 +2739,7 @@ impl AppRoot {
         if !self.people_results.is_empty() {
             results = results.child(overlay_section_label("People", t));
             for p in &self.people_results {
-                let avatar = self.avatar_el(&p.display_name, &p.object_id, Some(&p.object_id), 26., cx);
+                let avatar = self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 26., cx);
                 let person = p.clone();
                 results = results.child(
                     overlay_row(
@@ -2657,7 +2772,7 @@ impl AppRoot {
                 results = results.child(
                     overlay_row(
                         SharedString::from(format!("sr-m-{}", conv)),
-                        self.avatar_el(&sender, &conv, None, 26., cx),
+                        self.avatar_el(&self.shown_name(&sender), &conv, None, 26., cx),
                         title,
                         Some(subtitle.as_str()),
                         t,
@@ -2730,7 +2845,7 @@ impl AppRoot {
     fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let me = self.my_id.clone();
-        let avatar = self.avatar_el(&self.my_name, &me, Some(&me), 24., cx);
+        let avatar = self.avatar_el(&self.shown_name(&self.my_name), &me, Some(&me), 24., cx);
         h_flex()
             .h(px(44.))
             .px(px(12.))
@@ -3051,7 +3166,7 @@ impl AppRoot {
         }
 
         let color_key = chat.user_id.clone().unwrap_or_else(|| chat.id.clone());
-        let avatar = self.avatar_el(&chat.title, &color_key, chat.user_id.as_deref(), 32., cx);
+        let avatar = self.avatar_el(&self.avatar_title(chat), &color_key, chat.user_id.as_deref(), 32., cx);
         h_flex()
             .id(SharedString::from(format!("c-{}", chat.id)))
             .w_full()
@@ -3664,6 +3779,7 @@ impl Render for AppRoot {
             let family = window.text_style().font().family;
             super::streamer::SmudgeStyle::new(window, &family, 400., gpui::FontStyle::Normal, 14., 14. * 1.5, t.text)
         });
+        self.known_names = if self.prefs.streamer_mode { self.collect_known_names() } else { Vec::new() };
         if self.pending_clear {
             self.pending_clear = false;
             self.input
@@ -3838,6 +3954,7 @@ impl AppRoot {
                                 .py(px(8.))
                                 .text_size(px(14.))
                                 .text_color(t.text)
+                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                                 .child(body)
                                 .into_any_element()
                         })
@@ -3879,7 +3996,7 @@ impl AppRoot {
 
         // Incoming: avatar on the left, sender + time header, then body.
         let avatar = self.avatar_el(
-            &msg.sender,
+            &self.shown_name(&msg.sender),
             msg.sender_id.as_deref().unwrap_or(&msg.sender),
             msg.sender_id.as_deref(),
             32.,
@@ -3928,6 +4045,7 @@ impl AppRoot {
                             .py(px(8.))
                             .text_size(px(14.))
                             .text_color(t.text)
+                            .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                             .child(body)
                             .into_any_element()
                     })
@@ -4274,7 +4392,7 @@ impl AppRoot {
             cx,
         );
 
-        let avatar = self.avatar_el(&self.my_name, &self.my_id, Some(&self.my_id), 72., cx);
+        let avatar = self.avatar_el(&self.shown_name(&self.my_name), &self.my_id, Some(&self.my_id), 72., cx);
         let title = pre.title.clone();
 
         // Level meter: 24 cells, filled by level, accent when speaking.
@@ -4636,7 +4754,7 @@ impl AppRoot {
                             .child(label),
                     ),
                 None => {
-                    let avatar = self.avatar_el(&name, &id, user_id.as_deref(), avatar_size, cx);
+                    let avatar = self.avatar_el(&self.shown_name(&name), &id, user_id.as_deref(), avatar_size, cx);
                     base.flex().flex_col().items_center().justify_center().gap(px(if has_stage { 4. } else { 10. })).child(avatar).child(label)
                 }
             }
@@ -5522,6 +5640,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
         .filter_map(|m| {
             let content = m.content.clone().unwrap_or_default();
             let (html, images) = process_message_html(&content);
+            let (html, reply) = split_reply(&html);
             // Skip messages with neither visible text nor images (control
             // markup). Emoji-only messages have no text but keep their inline
             // `<img>` emoji, so they must survive this filter.
@@ -5557,6 +5676,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 images,
                 forwarded: m.forward_context(),
                 standalone_emoji,
+                reply,
             })
         })
         .collect()

@@ -1,5 +1,7 @@
-//! Streamer mode: people's names are drawn blurred, as if behind frosted
-//! glass, so a screen recording doesn't leak who you talk to.
+//! Streamer mode: people's names are scrambled and drawn blurred, as if
+//! behind frosted glass, so a screen recording doesn't leak who you talk to.
+//! Profile pictures are blurred too. The blur radii follow Tailwind's
+//! `blur-xs` (4 px) for text and `blur-sm` (8 px) for pictures.
 //!
 //! GPUI has no blur filter, so the blur is rendered on the CPU once per
 //! distinct (name, font, size, colour, scale): the name is shaped and
@@ -26,11 +28,39 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 
-/// Blur radius (sigma) as a fraction of the font size; ~2.5 px at 14 px.
-const SIGMA_EM: f32 = 0.26;
+/// CSS `blur(4px)` (Tailwind `blur-xs`): the Gaussian sigma for text, in
+/// CSS px (scaled to device pixels by the window's scale factor).
+const TEXT_BLUR_PX: f32 = 4.0;
+/// CSS `blur(8px)` (Tailwind `blur-sm`) for profile pictures.
+const AVATAR_BLUR_PX: f32 = 8.0;
 /// Blurring spreads the ink thin; scale alpha back up so the smudge reads
 /// at about the weight of the text it replaces.
 const ALPHA_GAIN: f32 = 2.4;
+
+/// A stand-in name with the same shape as `name` (word lengths, case,
+/// punctuation) but different letters, fixed per name so the same person
+/// always scrambles the same way. "Augie Luebbers" → "Ulbrk Dlkppkzh"-ish.
+pub fn scramble(name: &str) -> String {
+    let mut state = name
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+        | 1;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    name.chars()
+        .map(|c| match c {
+            'a'..='z' => (b'a' + (next() % 26) as u8) as char,
+            'A'..='Z' => (b'A' + (next() % 26) as u8) as char,
+            '0'..='9' => (b'0' + (next() % 10) as u8) as char,
+            c if c.is_alphabetic() => (b'a' + (next() % 26) as u8) as char,
+            c => c,
+        })
+        .collect()
+}
 
 /// Everything that decides what a smudge looks like, in device pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,16 +100,21 @@ impl SmudgeStyle {
 
     /// Blur sigma in device pixels.
     fn sigma(&self) -> f32 {
-        (self.font_size * SIGMA_EM).max(0.8)
+        TEXT_BLUR_PX * self.scale
     }
 
     /// Key for a smudge with `pad_x`/`pad_y` device pixels of margin around
-    /// the text box for the blur to bleed into.
-    fn key(&self, text: &str, pad_x: u32, pad_y: u32) -> Key {
+    /// the text box for the blur to bleed into, and `feather_x`/`feather_y`
+    /// pixels over which the edges fade out (for boxes too small to hold
+    /// the whole blur, so it never ends in a hard line).
+    fn key(&self, text: &str, pad: (u32, u32), feather: (u32, u32)) -> Key {
         Key {
             text: text.to_string(),
-            pad_x,
-            pad_y,
+            pad_x: pad.0,
+            pad_y: pad.1,
+            feather_x: feather.0,
+            feather_y: feather.1,
+            sigma_c: (self.sigma() * 100.).round() as u32,
             family: self.family.clone(),
             weight: self.weight,
             italic: self.italic,
@@ -99,6 +134,9 @@ struct Key {
     text: String,
     pad_x: u32,
     pad_y: u32,
+    feather_x: u32,
+    feather_y: u32,
+    sigma_c: u32,
     family: String,
     weight: u16,
     italic: bool,
@@ -197,7 +235,7 @@ fn smudge_for(key: &Key) -> Arc<Smudge> {
 fn rasterize(key: &Key) -> Smudge {
     let font_size = key.font_size_c as f32 / 100.;
     let line_height = key.line_height_c as f32 / 100.;
-    let sigma = (font_size * SIGMA_EM).max(0.8);
+    let sigma = (key.sigma_c as f32 / 100.).max(0.5);
     let (pad_x, pad_y) = (key.pad_x, key.pad_y);
 
     let mut guard = FONTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -253,10 +291,24 @@ fn rasterize(key: &Key) -> Smudge {
     let [r, g, b, a] = key.color;
     let mut rgba = RgbaImage::new(width, height);
     for (i, p) in rgba.pixels_mut().enumerate() {
-        let alpha = (blurred[i] * ALPHA_GAIN).min(1.) * (a as f32 / 255.);
+        let (x, y) = ((i as u32 % width) as f32, (i as u32 / width) as f32);
+        let edge = edge_fade(x, width as f32, key.feather_x as f32) * edge_fade(y, height as f32, key.feather_y as f32);
+        let alpha = (blurred[i] * ALPHA_GAIN).min(1.) * (a as f32 / 255.) * edge;
         *p = image::Rgba([r, g, b, (alpha * 255.).round() as u8]);
     }
     Smudge { pad_x, pad_y, width, height, rgba, png: OnceLock::new(), render: OnceLock::new() }
+}
+
+/// 0 at the edges rising smoothly to 1 `feather` px in; 1 everywhere when
+/// `feather` is 0.
+fn edge_fade(v: f32, extent: f32, feather: f32) -> f32 {
+    if feather <= 0. {
+        return 1.;
+    }
+    // Edge pixels are fully transparent; `feather` px in it is fully opaque.
+    let d = v.min(extent - 1. - v).max(0.) / feather;
+    let t = d.min(1.);
+    t * t * (3. - 2. * t)
 }
 
 /// Separable Gaussian blur of a single-channel image.
@@ -298,7 +350,7 @@ fn gaussian_blur(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
 /// takes the same width as the plain text would, so layout doesn't shift
 /// when the mode is toggled.
 pub fn redacted(text: impl Into<SharedString>) -> AnyElement {
-    let text: SharedString = text.into();
+    let text: SharedString = scramble(&text.into()).into();
     let for_paint = text.clone();
     div()
         .relative()
@@ -311,7 +363,7 @@ pub fn redacted(text: impl Into<SharedString>) -> AnyElement {
                     let style = SmudgeStyle::from_window(window);
                     // Painted at an offset, so the blur can bleed freely.
                     let pad = (style.sigma() * 3.).ceil() as u32;
-                    (smudge_for(&style.key(&for_paint, pad, pad)), style.scale)
+                    (smudge_for(&style.key(&for_paint, (pad, pad), (0, 0))), style.scale)
                 },
                 |bounds, (smudge, scale), window, _cx| {
                     let (pad_x, pad_y) = (smudge.pad_x as f32 / scale, smudge.pad_y as f32 / scale);
@@ -329,7 +381,7 @@ pub fn redacted(text: impl Into<SharedString>) -> AnyElement {
 }
 
 /// Replace every Teams mention (`<span itemtype="http://schema.skype.com/Mention" …>Name</span>`)
-/// in a message body with an inline image of the smudged name.
+/// in a message body with an inline image of the scrambled, smudged name.
 pub fn redact_mentions(html: &str, style: &SmudgeStyle) -> String {
     const MENTION: &str = "schema.skype.com/Mention";
     let mut out = String::with_capacity(html.len());
@@ -361,9 +413,12 @@ pub fn redact_mentions(html: &str, style: &SmudgeStyle) -> String {
 fn mention_img(name: &str, style: &SmudgeStyle) -> String {
     // Inline, the image *is* the layout box: keep it the line's height and
     // only a little wider than the text, so the line doesn't grow and word
-    // gaps stay word-sized. The blur is clipped at the box; the tails are
-    // faint enough that this doesn't show.
-    let key = style.key(name, style.sigma().ceil() as u32, 0);
+    // gaps stay word-sized. The blur can't all fit, so the edges fade out
+    // instead of being cut.
+    let name = scramble(name);
+    let pad_x = (style.sigma() * 1.5).ceil() as u32;
+    let feather_y = (style.line_height * 0.3).ceil() as u32;
+    let key = style.key(&name, (pad_x, 0), (pad_x, feather_y));
     let smudge = smudge_for(&key);
     let url = format!("{URL_ORIGIN}{:016x}.png", key.hash64());
     with_registry(|r| {
@@ -375,6 +430,51 @@ fn mention_img(name: &str, style: &SmudgeStyle) -> String {
     // child of a block (<p>, <div>) as a block of its own, but one inside an
     // inline element flows with the text.
     format!(r#"<span><img src="{url}" width="{w:.1}" height="{h:.1}" alt=""></span>"#)
+}
+
+/// A profile picture blurred like CSS `blur(8px)` would at `display_px`
+/// logical pixels wide, cached per picture.
+pub fn blurred_avatar(picture: &Arc<gpui::Image>, display_px: f32) -> Option<Arc<RenderImage>> {
+    static CACHE: Mutex<Option<HashMap<(u64, u32), Arc<RenderImage>>>> = Mutex::new(None);
+    let key = (picture.id, (display_px * 10.).round() as u32);
+    {
+        let guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = guard.as_ref().and_then(|m| m.get(&key)) {
+            return Some(hit.clone());
+        }
+    }
+    let decoded = image::load_from_memory(&picture.bytes).ok()?.into_rgba8();
+    let (w, h) = (decoded.width() as usize, decoded.height() as usize);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    // The blur is specified at display size; scale it to the source.
+    let sigma = AVATAR_BLUR_PX * (w as f32 / display_px.max(1.));
+    let mut planes: Vec<Vec<f32>> = (0..4).map(|_| vec![0f32; w * h]).collect();
+    for (i, p) in decoded.pixels().enumerate() {
+        let a = p.0[3] as f32 / 255.;
+        // Premultiplied so transparent pixels don't bleed their colour.
+        planes[0][i] = p.0[0] as f32 / 255. * a;
+        planes[1][i] = p.0[1] as f32 / 255. * a;
+        planes[2][i] = p.0[2] as f32 / 255. * a;
+        planes[3][i] = a;
+    }
+    let planes: Vec<Vec<f32>> = planes.iter().map(|pl| gaussian_blur(pl, w, h, sigma)).collect();
+    let mut bgra = RgbaImage::new(w as u32, h as u32);
+    for (i, px) in bgra.pixels_mut().enumerate() {
+        let a = planes[3][i];
+        let un = |v: f32| if a > 0. { ((v / a).clamp(0., 1.) * 255.).round() as u8 } else { 0 };
+        // RenderImage wants BGRA with straight alpha.
+        *px = image::Rgba([un(planes[2][i]), un(planes[1][i]), un(planes[0][i]), (a * 255.).round() as u8]);
+    }
+    let out = Arc::new(RenderImage::new(vec![Frame::new(bgra)]));
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    if map.len() >= 512 {
+        map.clear();
+    }
+    map.insert(key, out.clone());
+    Some(out)
 }
 
 /// PNG bytes for a smudge URL handed out by [`redact_mentions`].
@@ -448,8 +548,31 @@ mod tests {
     }
 
     #[test]
+    fn scrambles_keep_shape_and_are_stable() {
+        let a = scramble("Augie Luebbers");
+        assert_eq!(a, scramble("Augie Luebbers"));
+        assert_ne!(a, "Augie Luebbers");
+        assert_eq!(a.len(), "Augie Luebbers".len());
+        assert_eq!(a.chars().nth(5), Some(' '));
+        assert!(a.chars().next().unwrap().is_ascii_uppercase());
+        assert!(a.chars().nth(1).unwrap().is_ascii_lowercase());
+        assert_ne!(scramble("Julian Ashford"), scramble("Julian Ostrosky"));
+        assert_eq!(scramble("J. (You)").matches(['.', '(', ')']).count(), 3);
+    }
+
+    #[test]
+    fn feathered_edges_fade_to_nothing() {
+        assert_eq!(edge_fade(0., 20., 4.), 0.);
+        assert_eq!(edge_fade(10., 20., 4.), 1.);
+        assert_eq!(edge_fade(10., 20., 0.), 1.);
+        let s = smudge_for(&style().key("Langford", (6, 0), (6, 6)));
+        let top_row_max = (0..s.width).map(|x| s.rgba.get_pixel(x, 0).0[3]).max().unwrap();
+        assert_eq!(top_row_max, 0, "top edge should be fully transparent");
+    }
+
+    #[test]
     fn smudge_has_ink_and_blur_margin() {
-        let s = smudge_for(&style().key("Julian Ashford", 8, 8));
+        let s = smudge_for(&style().key("Julian Ashford", (8, 8), (0, 0)));
         assert_eq!((s.pad_x, s.pad_y), (8, 8));
         assert_eq!(s.height, 20 + 16);
         assert!(s.width > 16 + 40, "width {}", s.width);

@@ -10,6 +10,58 @@ pub enum PreviewIcon {
     File,
 }
 
+/// The quoted message a reply is answering, lifted out of the body's
+/// `<blockquote itemtype="http://schema.skype.com/Reply">`.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ReplyContext {
+    pub author: String,
+    /// The author's org id (from the `8:orgid:<id>` MRI), if given.
+    pub author_id: Option<String>,
+    /// Plain-text preview of the quoted message.
+    pub preview: String,
+}
+
+/// Split a Teams reply body into the quoted message and the reply itself.
+/// Messages without a reply quote come back unchanged with `None`.
+pub fn split_reply(html: &str) -> (String, Option<ReplyContext>) {
+    const OPEN: &str = "<blockquote";
+    const CLOSE: &str = "</blockquote>";
+    let Some(start) = html.find(OPEN) else { return (html.to_string(), None) };
+    let Some(tag_end) = html[start..].find('>') else { return (html.to_string(), None) };
+    let tag = &html[start..start + tag_end + 1];
+    if !tag.contains("schema.skype.com/Reply") {
+        return (html.to_string(), None);
+    }
+    let inner_start = start + tag_end + 1;
+    let Some(close) = html[inner_start..].find(CLOSE) else { return (html.to_string(), None) };
+    let inner = &html[inner_start..inner_start + close];
+    let author_tag = inner.find("<strong").and_then(|i| {
+        let end = inner[i..].find("</strong>")?;
+        Some(&inner[i..i + end])
+    });
+    let author = author_tag.map(html_to_text).unwrap_or_default().trim().to_string();
+    let author_id = author_tag
+        .and_then(|t| attr_values(t, "itemid").into_iter().next())
+        .and_then(|mri| mri.strip_prefix("8:orgid:").map(str::to_string));
+    let preview = inner
+        .find("itemprop=\"preview\"")
+        .and_then(|i| {
+            let from = inner[i..].find('>')? + i + 1;
+            let to = inner[from..].find("</p>")? + from;
+            Some(&inner[from..to])
+        })
+        .map(html_to_text)
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut rest = String::with_capacity(html.len());
+    rest.push_str(&html[..start]);
+    rest.push_str(&html[inner_start + close + CLOSE.len()..]);
+    let rest = rest.trim_start_matches(['\r', '\n']).to_string();
+    (rest, Some(ReplyContext { author, author_id, preview }))
+}
+
 /// One-line sidebar preview of a message body.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Preview {
@@ -35,6 +87,9 @@ impl Preview {
 
     fn of(html: &str) -> Preview {
         let text = |t: &str| Preview { icon: None, text: t.to_string() };
+        // A reply previews as what was said, not what it quotes.
+        let (html, _) = split_reply(html);
+        let html = html.as_str();
         let plain = html_to_text(html).replace('\n', " ");
         let plain = plain.trim();
         if !plain.is_empty() {
@@ -172,5 +227,26 @@ mod preview_tests {
         assert_eq!(p(r#"<img itemtype="http://schema.skype.com/Giphy" src="https://giphy.com/x.gif">"#), (None, "GIF".into()));
         assert_eq!(p(""), (None, String::new()));
         assert_eq!(Preview::line("<img src='a'>", true).text, "You: Image");
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::{split_reply, Preview};
+
+    const REPLY: &str = "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"1770831062762\">\r\n<strong itemprop=\"mri\" itemid=\"8:orgid:67b5363f-dc60-458b-83ab-f7a8063b8a7e\">Julian Ashford (External)</strong><span itemprop=\"time\" itemid=\"1770831062762\"></span>\r\n<p itemprop=\"preview\">Mary Restivo when I close out a bug\r\ncan I delete it?</p>\r\n</blockquote>\r\n<p>Yes that works&nbsp;</p>";
+
+    #[test]
+    fn reply_quote_is_split_from_the_body() {
+        let (body, reply) = split_reply(REPLY);
+        let reply = reply.expect("reply");
+        assert_eq!(reply.author, "Julian Ashford (External)");
+        assert_eq!(reply.author_id.as_deref(), Some("67b5363f-dc60-458b-83ab-f7a8063b8a7e"));
+        assert_eq!(reply.preview, "Mary Restivo when I close out a bug can I delete it?");
+        assert_eq!(body, "<p>Yes that works&nbsp;</p>");
+        assert_eq!(Preview::line(REPLY, false).text, "Yes that works");
+        let (same, none) = split_reply("<p>plain</p>");
+        assert_eq!(same, "<p>plain</p>");
+        assert!(none.is_none());
     }
 }
