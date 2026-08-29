@@ -17,6 +17,12 @@
 //! - A frame's delta of 0.1 px or less is dropped, as Chromium's fling
 //!   controller drops it (`kMinInertialScrollDelta`; cc ignores such deltas
 //!   too), so the very lowest speeds move slightly less than the curve says.
+//! - Motion is frame-paced: each tick advances by the velocity times the
+//!   *typical* frame interval (a running average), never by a long gap. A
+//!   dropped frame therefore delays the motion by a frame instead of
+//!   jumping to catch up, which at crawl speeds (a pixel every few frames)
+//!   is the difference between a steady tick and a visible hitch. Chromium
+//!   integrates against wall-clock time, but it also doesn't drop frames.
 //! - The applied offset is always a whole device pixel (Chromium snaps
 //!   scroll offsets the same way). The fractional position lives in the
 //!   session; without this, at crawl speeds text (positioned to a quarter
@@ -61,11 +67,17 @@ pub struct AutoScroll {
     /// longer holds `applied`, someone else moved it and `exact` restarts
     /// from wherever it is now.
     exact: Option<(f32, Pixels)>,
+    /// Running average of the interval between ticks (seconds), i.e. the
+    /// frame period; caps how far a single tick may advance.
+    frame_period: Option<f32>,
 }
+
+/// A tick may advance by at most this many typical frame periods.
+const MAX_STEP_FRAMES: f32 = 1.25;
 
 impl AutoScroll {
     pub fn start(handle: ScrollHandle, anchor: Point<Pixels>) -> Self {
-        Self { handle, anchor, mouse: anchor, last_tick: Instant::now(), mode: Mode::Initial, exact: None }
+        Self { handle, anchor, mouse: anchor, last_tick: Instant::now(), mode: Mode::Initial, exact: None, frame_period: None }
     }
 
     /// Whether the middle button is still down.
@@ -122,6 +134,7 @@ impl AutoScroll {
         if v == 0. || dt == 0. {
             return false;
         }
+        let dt = paced_step(&mut self.frame_period, dt);
         if (v * dt).abs() <= MIN_FRAME_DELTA {
             return false;
         }
@@ -139,6 +152,23 @@ impl AutoScroll {
         self.handle.set_offset(point(offset.x, applied));
         true
     }
+}
+
+/// Fold `dt` into the running frame period and return the step to use:
+/// `dt` itself when it's an ordinary frame, else capped at
+/// `MAX_STEP_FRAMES` typical periods (a dropped frame delays the motion
+/// rather than jumping). Ticks that come faster than usual (an extra
+/// render mid-frame) don't drag the average down.
+fn paced_step(period: &mut Option<f32>, dt: f32) -> f32 {
+    let Some(p) = *period else {
+        *period = Some(dt);
+        return dt;
+    };
+    let step = dt.min(p * MAX_STEP_FRAMES);
+    if dt <= p * MAX_STEP_FRAMES {
+        *period = Some(p * 0.9 + dt * 0.1);
+    }
+    step
 }
 
 /// Advance the exact offset by `-v * dt` (clamped to `[min, 0]`) and snap
@@ -205,6 +235,22 @@ mod tests {
         // Clamped at the end of the content.
         let (e, a) = step(-999.9, 1000., 0.1, -1000., 1.);
         assert_eq!((e, f32::from(a)), (-1000., -1000.));
+    }
+
+    #[test]
+    fn a_late_frame_is_capped_instead_of_catching_up() {
+        let mut period = None;
+        let f = 1. / 60.;
+        for _ in 0..20 {
+            assert!((paced_step(&mut period, f) - f).abs() < 1e-6);
+        }
+        // A frame that arrives two periods late advances by at most 1.25.
+        let step = paced_step(&mut period, 2. * f);
+        assert!((step - 1.25 * f).abs() < 1e-6, "{step}");
+        // ...and doesn't pull the average up.
+        assert!((period.unwrap() - f).abs() < 1e-4);
+        // A quick extra tick is used as-is.
+        assert!((paced_step(&mut period, f / 4.) - f / 4.).abs() < 1e-6);
     }
 
     #[test]

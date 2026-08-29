@@ -264,9 +264,10 @@ pub struct AppRoot {
     transcript_heights: HashMap<String, (u64, f32)>,
     /// Column width the cached heights were measured at.
     transcript_heights_width: f32,
-    /// `(id, content key)` of the children rendered last frame, in order,
-    /// so their measured bounds can be read back this frame.
-    transcript_rendered: Vec<(String, u64)>,
+    /// The children rendered last frame, in order: `Some((id, content key))`
+    /// for a message, `None` for a spacer standing in for a run of offscreen
+    /// messages, so measured bounds can be read back this frame.
+    transcript_rendered: Vec<Option<(String, u64)>>,
     /// How many of those were real elements (diagnostics).
     transcript_real: usize,
     /// `frame-profiler`: gpui's histograms as of the last log line, so each
@@ -3385,7 +3386,8 @@ impl AppRoot {
             return;
         }
         let rendered = std::mem::take(&mut self.transcript_rendered);
-        for (ix, (id, key)) in rendered.into_iter().enumerate() {
+        for (ix, child) in rendered.into_iter().enumerate() {
+            let Some((id, key)) = child else { continue };
             if let Some(b) = self.transcript_scroll.bounds_for_item(ix) {
                 if b.size.height > px(0.) {
                     self.transcript_heights.insert(id, (key, f32::from(b.size.height)));
@@ -3433,31 +3435,48 @@ impl AppRoot {
 
         let last_own = self.messages.iter().rposition(|m| m.from_me);
         let mut children: Vec<AnyElement> = Vec::with_capacity(self.messages.len());
-        let mut rendered = Vec::with_capacity(self.messages.len());
+        let mut rendered: Vec<Option<(String, u64)>> = Vec::with_capacity(self.messages.len());
         let mut y = PAD_Y;
         let mut placeholders = 0usize;
+        // A run of consecutive offscreen messages becomes one spacer (their
+        // heights plus the gaps between them), not one element each: every
+        // element costs layout time every frame, even an empty box.
+        let mut spacer: Option<(f32, usize)> = None;
+        let flush = |spacer: &mut Option<(f32, usize)>, children: &mut Vec<AnyElement>, rendered: &mut Vec<Option<(String, u64)>>| {
+            if let Some((h, n)) = spacer.take() {
+                let h = h + GAP * (n as f32 - 1.);
+                children.push(div().flex_none().w_full().max_w(px(MAX_W)).h(px(h)).into_any_element());
+                rendered.push(None);
+            }
+        };
         for (i, (msg, key)) in self.messages.iter().zip(&keys).enumerate() {
             let h = heights[i];
             let bottom = y + h.unwrap_or(GUESS_H);
-            // `flex_none`: the scrolled element is a flex column, and its
-            // children must keep their content height rather than shrink to
-            // share the viewport.
-            let el = match h {
+            match h {
                 Some(h) if bottom < near_top || y > near_bottom => {
                     placeholders += 1;
-                    div().flex_none().w_full().max_w(px(MAX_W)).h(px(h)).into_any_element()
+                    let (sh, n) = spacer.unwrap_or((0., 0));
+                    spacer = Some((sh + h, n + 1));
                 }
-                _ => div()
-                    .flex_none()
-                    .w_full()
-                    .max_w(px(MAX_W))
-                    .child(self.render_message(msg, Some(i) == last_own, cx))
-                    .into_any_element(),
-            };
-            children.push(el);
-            rendered.push((msg.id.clone(), *key));
+                _ => {
+                    flush(&mut spacer, &mut children, &mut rendered);
+                    // `flex_none`: the scrolled element is a flex column, and
+                    // its children must keep their content height rather than
+                    // shrink to share the viewport.
+                    children.push(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .max_w(px(MAX_W))
+                            .child(self.render_message(msg, Some(i) == last_own, cx))
+                            .into_any_element(),
+                    );
+                    rendered.push(Some((msg.id.clone(), *key)));
+                }
+            }
             y = bottom + GAP;
         }
+        flush(&mut spacer, &mut children, &mut rendered);
         self.transcript_rendered = rendered;
         self.transcript_real = self.messages.len() - placeholders;
 
