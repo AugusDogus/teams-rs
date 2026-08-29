@@ -2373,7 +2373,11 @@ impl AppRoot {
         );
 
         // Waku-style action row (icon + label), used for New / Search / Calendar.
+        let calendar_active = self.view == AppView::Calendar;
         let action = move |id: &'static str, ic: IconName, label: &'static str| {
+            // The calendar row is the "selected" one while the calendar view
+            // is up (the chat rows drop their highlight then).
+            let selected = id == "act-calendar" && calendar_active;
             div()
                 .id(id)
                 .h(px(32.))
@@ -2383,6 +2387,7 @@ impl AppRoot {
                 .items_center()
                 .gap(px(10.))
                 .cursor_pointer()
+                .when(selected, |e| e.bg(t.sidebar_item_background))
                 .hover(|e| e.bg(t.sidebar_item_background))
                 .child(
                     div()
@@ -2948,7 +2953,7 @@ impl AppRoot {
 
     fn render_conv_row(&self, chat: &ChatVm, channel: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
-        let is_sel = self.selected.as_deref() == Some(chat.id.as_str());
+        let is_sel = self.view == AppView::Chat && self.selected.as_deref() == Some(chat.id.as_str());
         let id = chat.id.clone();
         let title = chat.title.clone();
 
