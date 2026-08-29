@@ -14,6 +14,14 @@
 //!   consumed.
 //! - Chromium draws no anchor marker on Linux; the cursor is the feedback:
 //!   `all-scroll` inside the dead zone, `n-resize`/`s-resize` while moving.
+//! - A frame's delta of 0.1 px or less is dropped, as Chromium's fling
+//!   controller drops it (`kMinInertialScrollDelta`; cc ignores such deltas
+//!   too), so the very lowest speeds move slightly less than the curve says.
+//! - The applied offset is always a whole device pixel (Chromium snaps
+//!   scroll offsets the same way). The fractional position lives in the
+//!   session; without this, at crawl speeds text (positioned to a quarter
+//!   pixel) and quads (snapped to whole pixels) creep out of step and the
+//!   content judders.
 
 use std::time::Instant;
 
@@ -21,6 +29,11 @@ use gpui::{point, px, CursorStyle, Pixels, Point, ScrollHandle};
 
 /// Chromium's `kNoMiddleClickAutoscrollRadius`, in CSS px.
 pub const DEAD_ZONE: f32 = 15.;
+/// Chromium's `kMinInertialScrollDelta` (fling controller) and cc's
+/// `kScrollEpsilon`: a frame whose scroll delta is at most this many px is
+/// dropped, not carried over, so at the lowest speeds (high refresh rates,
+/// pointer just outside the dead zone) nothing moves at all.
+const MIN_FRAME_DELTA: f32 = 0.1;
 /// `kExponent` and `kMultiplier` from blink's autoscroll controller, and the
 /// `kConstantMultiplier` from `ui::FixedVelocityCurve` (per second).
 const EXPONENT: f32 = 2.2;
@@ -43,11 +56,16 @@ pub struct AutoScroll {
     mouse: Point<Pixels>,
     last_tick: Instant,
     mode: Mode,
+    /// Exact (fractional) vertical offset the session has scrolled to, and
+    /// the whole-pixel offset last handed to the handle. When the handle no
+    /// longer holds `applied`, someone else moved it and `exact` restarts
+    /// from wherever it is now.
+    exact: Option<(f32, Pixels)>,
 }
 
 impl AutoScroll {
     pub fn start(handle: ScrollHandle, anchor: Point<Pixels>) -> Self {
-        Self { handle, anchor, mouse: anchor, last_tick: Instant::now(), mode: Mode::Initial }
+        Self { handle, anchor, mouse: anchor, last_tick: Instant::now(), mode: Mode::Initial, exact: None }
     }
 
     /// Whether the middle button is still down.
@@ -95,23 +113,40 @@ impl AutoScroll {
         }
     }
 
-    /// Scroll for the time since the last tick. `true` if the offset moved.
-    pub fn tick(&mut self, now: Instant) -> bool {
+    /// Scroll for the time since the last tick; `scale` is the window's
+    /// device scale factor, for pixel snapping. `true` if the offset moved.
+    pub fn tick(&mut self, now: Instant, scale: f32) -> bool {
         let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.1);
         self.last_tick = now;
         let v = self.velocity();
         if v == 0. || dt == 0. {
             return false;
         }
-        let offset = self.handle.offset();
-        let max = self.handle.max_offset();
-        let y = (offset.y - px(v * dt)).clamp(-max.y.max(px(0.)), px(0.));
-        if y == offset.y {
+        if (v * dt).abs() <= MIN_FRAME_DELTA {
             return false;
         }
-        self.handle.set_offset(point(offset.x, y));
+        let offset = self.handle.offset();
+        let min = -f32::from(self.handle.max_offset().y).max(0.);
+        let exact = match self.exact {
+            Some((exact, applied)) if applied == offset.y => exact,
+            _ => f32::from(offset.y),
+        };
+        let (exact, applied) = step(exact, v, dt, min, scale);
+        self.exact = Some((exact, applied));
+        if applied == offset.y {
+            return false;
+        }
+        self.handle.set_offset(point(offset.x, applied));
         true
     }
+}
+
+/// Advance the exact offset by `-v * dt` (clamped to `[min, 0]`) and snap
+/// it to the device pixel grid for display.
+fn step(exact: f32, v: f32, dt: f32, min: f32, scale: f32) -> (f32, Pixels) {
+    let exact = (exact - v * dt).clamp(min, 0.);
+    let applied = px((exact * scale).round() / scale);
+    (exact, applied)
 }
 
 /// Signed scroll speed (px/s) for a pointer `distance` px from the anchor
@@ -150,6 +185,26 @@ mod tests {
         b.moved(point(px(100.), px(160.)));
         b.moved(point(px(100.), px(100.)));
         assert!(b.released(), "left the dead zone once while held: a drag, over on release");
+    }
+
+    #[test]
+    fn offsets_are_snapped_to_device_pixels_without_losing_the_fraction() {
+        // 0.3 px per tick at 1x: nothing shows for three ticks, then 1 px.
+        let mut exact = 0.;
+        let mut shown = Vec::new();
+        for _ in 0..4 {
+            let (e, a) = step(exact, 30., 0.01, -1000., 1.);
+            exact = e;
+            shown.push(f32::from(a));
+        }
+        assert_eq!(shown, vec![-0., -1., -1., -1.]);
+        assert!((exact + 1.2).abs() < 1e-5, "{exact}");
+        // At 2x the grid is half a logical pixel.
+        let (_, a) = step(0., 30., 0.01, -1000., 2.);
+        assert_eq!(f32::from(a), -0.5);
+        // Clamped at the end of the content.
+        let (e, a) = step(-999.9, 1000., 0.1, -1000., 1.);
+        assert_eq!((e, f32::from(a)), (-1000., -1000.));
     }
 
     #[test]

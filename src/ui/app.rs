@@ -3897,7 +3897,7 @@ impl Render for AppRoot {
         }
         // Middle-click autoscroll: step it every frame while a session runs.
         if let Some(auto) = &mut self.autoscroll {
-            if auto.tick(std::time::Instant::now()) {
+            if auto.tick(std::time::Instant::now(), window.scale_factor()) {
                 self.transcript_user_scrolled = true;
             }
             window.request_animation_frame();
