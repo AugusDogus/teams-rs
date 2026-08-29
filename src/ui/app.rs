@@ -257,6 +257,16 @@ pub struct AppRoot {
     read_receipts_at: Option<std::time::Instant>,
     /// Transcript offset at the previous render, to log unexplained jumps.
     transcript_offset_seen: Option<(f32, f32)>,
+    /// Windowing of the transcript: each message's laid-out height from the
+    /// last frame it was rendered, keyed by id with a content key, so
+    /// messages far outside the viewport can be drawn as fixed-height
+    /// placeholders instead of being laid out every frame.
+    transcript_heights: HashMap<String, (u64, f32)>,
+    /// Column width the cached heights were measured at.
+    transcript_heights_width: f32,
+    /// `(id, content key)` of the children rendered last frame, in order,
+    /// so their measured bounds can be read back this frame.
+    transcript_rendered: Vec<(String, u64)>,
     /// The user scrolled the transcript since this conversation opened, so
     /// the fresh page must not re-pin them to the bottom.
     transcript_user_scrolled: bool,
@@ -672,6 +682,9 @@ impl AppRoot {
             read_receipts_at: None,
             read_sent: None,
             transcript_offset_seen: None,
+            transcript_heights: HashMap::new(),
+            transcript_heights_width: 0.,
+            transcript_rendered: Vec::new(),
             transcript_user_scrolled: false,
             transcript_at_bottom_on_leave: false,
             frame_counter: None,
@@ -3332,7 +3345,46 @@ impl AppRoot {
         Some(read_until >= id)
     }
 
-    fn render_transcript(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Everything about a message that decides its laid-out height (at a
+    /// given column width), so a cached height is trusted only while the
+    /// message looks the same.
+    fn message_height_key(&self, msg: &MessageVm) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        msg.html.len().hash(&mut h);
+        msg.reactions.len().hash(&mut h);
+        msg.reply.is_some().hash(&mut h);
+        msg.standalone_emoji.is_some().hash(&mut h);
+        msg.forwarded.is_some().hash(&mut h);
+        for img in &msg.images {
+            self.msg_image_dims.get(&img.id).map(|d| (d.0.to_bits(), d.1.to_bits())).hash(&mut h);
+            self.msg_images.contains_key(&img.id).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Read back the heights the last frame's layout gave the transcript's
+    /// children (the scroll handle records them), and drop the cache when
+    /// the column width changed.
+    fn measure_transcript(&mut self) {
+        let width = f32::from(self.transcript_scroll.bounds().size.width);
+        if (width - self.transcript_heights_width).abs() > 0.5 {
+            self.transcript_heights.clear();
+            self.transcript_heights_width = width;
+            self.transcript_rendered.clear();
+            return;
+        }
+        let rendered = std::mem::take(&mut self.transcript_rendered);
+        for (ix, (id, key)) in rendered.into_iter().enumerate() {
+            if let Some(b) = self.transcript_scroll.bounds_for_item(ix) {
+                if b.size.height > px(0.) {
+                    self.transcript_heights.insert(id, (key, f32::from(b.size.height)));
+                }
+            }
+        }
+    }
+
+    fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let has_selection = self.selected.is_some();
         let sending = self.sending;
@@ -3340,10 +3392,61 @@ impl AppRoot {
         // Cap and center the conversation column so it doesn't sprawl on wide
         // monitors (Teams does the same).
         const MAX_W: f32 = 900.;
-        let mut list = v_flex().w_full().max_w(px(MAX_W)).px(px(20.)).py(px(14.)).gap(px(12.));
+        const PAD_Y: f32 = 14.;
+        const GAP: f32 = 12.;
+        /// Placeholder height for a message never laid out yet, only used to
+        /// place the messages after it while deciding what's near the view.
+        const GUESS_H: f32 = 72.;
+
+        self.measure_transcript();
+        // What's near the viewport, in content coordinates (y down from the
+        // top of the scrolled content). Anything within a viewport's height
+        // above or below is rendered for real; the rest are placeholders.
+        let viewport_h = f32::from(self.transcript_scroll.bounds().size.height).max(1.);
+        let keys: Vec<u64> = self.messages.iter().map(|m| self.message_height_key(m)).collect();
+        let heights: Vec<Option<f32>> = self
+            .messages
+            .iter()
+            .zip(&keys)
+            .map(|(m, key)| self.transcript_heights.get(&m.id).filter(|(k, _)| k == key).map(|(_, h)| *h))
+            .collect();
+        let total: f32 = PAD_Y * 2.
+            + heights.iter().map(|h| h.unwrap_or(GUESS_H)).sum::<f32>()
+            + GAP * self.messages.len().saturating_sub(1) as f32;
+        let max_scroll = (total - viewport_h).max(0.);
+        let view_top = (-f32::from(self.transcript_scroll.offset().y)).clamp(0., max_scroll);
+        let (near_top, near_bottom) = (view_top - viewport_h, view_top + 2. * viewport_h);
+
         let last_own = self.messages.iter().rposition(|m| m.from_me);
-        for (i, msg) in self.messages.iter().enumerate() {
-            list = list.child(self.render_message(msg, Some(i) == last_own, cx));
+        let mut children: Vec<AnyElement> = Vec::with_capacity(self.messages.len());
+        let mut rendered = Vec::with_capacity(self.messages.len());
+        let mut y = PAD_Y;
+        let mut placeholders = 0usize;
+        for (i, (msg, key)) in self.messages.iter().zip(&keys).enumerate() {
+            let h = heights[i];
+            let bottom = y + h.unwrap_or(GUESS_H);
+            // `flex_none`: the scrolled element is a flex column, and its
+            // children must keep their content height rather than shrink to
+            // share the viewport.
+            let el = match h {
+                Some(h) if bottom < near_top || y > near_bottom => {
+                    placeholders += 1;
+                    div().flex_none().w_full().max_w(px(MAX_W)).h(px(h)).into_any_element()
+                }
+                _ => div()
+                    .flex_none()
+                    .w_full()
+                    .max_w(px(MAX_W))
+                    .child(self.render_message(msg, Some(i) == last_own, cx))
+                    .into_any_element(),
+            };
+            children.push(el);
+            rendered.push((msg.id.clone(), *key));
+            y = bottom + GAP;
+        }
+        self.transcript_rendered = rendered;
+        if std::env::var_os("TEAMS_DEBUG_FRAMES").is_some() && placeholders > 0 {
+            reflow_log(&format!("transcript window: {} real, {} placeholders", self.messages.len() - placeholders, placeholders));
         }
 
         v_flex()
@@ -3356,18 +3459,27 @@ impl AppRoot {
                     .flex_1()
                     .min_h_0()
                     .child(
+                        // The messages are direct children of the scrolled
+                        // element so the scroll handle records each one's
+                        // bounds (see `measure_transcript`).
                         div()
                             .id("transcript")
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.transcript_scroll)
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .px(px(20.))
+                            .py(px(PAD_Y))
+                            .gap(px(GAP))
                             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
                                 this.transcript_user_scrolled = true;
                                 this.transcript_smooth.on_wheel(&this.transcript_scroll, &e.delta);
                                 cx.notify();
                             }))
                             .map(|d| self.autoscroll_on_middle_click(d, &self.transcript_scroll, cx))
-                            .child(div().w_full().flex().justify_center().child(list)),
+                            .children(children),
                     )
                     .child(super::scrollbar::vertical(&self.transcript_scroll, &self.transcript_bar))
                     // Right-click → Copy for selected message text. The text is
