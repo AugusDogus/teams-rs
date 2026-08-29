@@ -1993,7 +1993,7 @@ impl AppRoot {
                         return;
                     };
                     let prefix = if last.from_me { "You: " } else { "" };
-                    let mut s = format!("{prefix}{}", html_to_text(&last.html).replace('\n', " "));
+                    let mut s = format!("{prefix}{}", crate::util::preview_text(&last.html));
                     if s.chars().count() > 80 {
                         s = s.chars().take(80).collect::<String>() + "…";
                     }
@@ -5272,7 +5272,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         vm.unread = !c.is_read;
         if let Some(m) = c.last_message.as_ref() {
             if let Some(content) = m.content.as_deref() {
-                let mut s = format!("You: {}", html_to_text(content).replace('\n', " "));
+                let mut s = format!("You: {}", crate::util::preview_text(content));
                 if s.chars().count() > 80 {
                     s = s.chars().take(80).collect::<String>() + "…";
                 }
@@ -5354,9 +5354,8 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         });
     let preview = last
         .and_then(|m| m.content.as_deref())
-        .map(html_to_text)
-        .map(|t| {
-            let one_line = t.replace('\n', " ");
+        .map(crate::util::preview_text)
+        .map(|one_line| {
             let prefix = if c.is_last_message_from_me { "You: " } else { "" };
             let mut s = format!("{prefix}{one_line}");
             if s.chars().count() > 80 {
