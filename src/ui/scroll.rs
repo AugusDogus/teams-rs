@@ -352,6 +352,9 @@ impl SmoothScroll {
                 log::trace!("wheel notch: shown={:?} target={:?} max={:?}", shown.y, target.y, max.y);
                 match &mut self.curve {
                     Some(c) if !c.finished(c.t(now)) => c.update_target(c.t(now), target),
+                    // Nothing to do at the boundary (Chromium returns early on
+                    // a zero delta rather than start a 200 ms animation of nothing).
+                    _ if to_px(to_f64(shown)) == to_px(target) => {}
                     _ => self.curve = Some(Curve::new(to_f64(shown), target, now)),
                 }
             }
@@ -361,14 +364,30 @@ impl SmoothScroll {
     /// Call once per render. Moves the handle along the curve; returns `true`
     /// while an animation is still in flight (request another frame).
     pub fn tick(&mut self, handle: &ScrollHandle) -> bool {
+        let current = handle.offset();
+        // Someone else moved the handle since we last drew it (a jump to the
+        // bottom on a new message, layout clamping after the content shrank,
+        // a scrollbar drag): that wins, like a programmatic scroll aborts
+        // Chromium's animation.
+        if self.shown.is_some_and(|shown| shown != current) {
+            if self.curve.is_some() {
+                log::trace!("wheel animation dropped: handle moved externally to {:?}", current.y);
+            }
+            self.curve = None;
+        }
         let Some(curve) = &self.curve else {
-            self.shown = Some(handle.offset());
+            self.shown = Some(current);
             return false;
         };
         let t = curve.t(Instant::now());
+        let max = handle.max_offset();
         let value = to_px(curve.value(t));
+        let value = point(
+            value.x.clamp(-max.x.max(px(0.)), px(0.)),
+            value.y.clamp(-max.y.max(px(0.)), px(0.)),
+        );
         handle.set_offset(value);
-        self.shown = Some(handle.offset());
+        self.shown = Some(value);
         if curve.finished(t) {
             self.curve = None;
             false
@@ -413,6 +432,21 @@ mod tests {
             let y = c.value(c.t(at(start, ms + 13))).y;
             assert!((y - expected).abs() < 2.0, "{ms} ms: {y} vs Edge {expected}");
         }
+    }
+
+    #[test]
+    fn zero_delta_retarget_stops_the_animation() {
+        // Into the boundary: the clamped target equals the running target, so
+        // Chromium's UpdateTarget leaves the curve alone; then a reverse notch
+        // starts a fresh segment from where we are.
+        let start = Instant::now();
+        let mut c = Curve::new(point(0.0, 0.0), point(0.0, -120.0), start);
+        c.update_target(c.t(at(start, 50)), point(0.0, -120.0));
+        assert_eq!(c.target.y, -120.0);
+        c.update_target(c.t(at(start, 80)), point(0.0, 0.0));
+        let y80 = c.value(c.t(at(start, 80))).y;
+        assert!(y80 < 0.0 && y80 > -120.0, "starts from the current position, got {y80}");
+        assert_eq!(c.value(c.t(at(start, 500))).y, 0.0);
     }
 
     #[test]
