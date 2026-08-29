@@ -337,10 +337,19 @@ impl SmoothScroll {
                     Some(c) if !c.finished(c.t(now)) => to_px(c.target),
                     _ => shown,
                 };
-                // Clamp the target to the scrollable range via the handle.
-                handle.set_offset(base + notch_delta);
-                let target = to_f64(handle.offset());
+                // Clamp the target to the scrollable range ourselves: the
+                // handle only clamps at layout, so an unclamped target would
+                // run past the end and the way back would first have to eat
+                // that phantom distance (a burst into the end, then a reverse,
+                // felt dead for several notches).
+                let max = handle.max_offset();
+                let wanted = base + notch_delta;
+                let target = to_f64(point(
+                    wanted.x.clamp(-max.x.max(px(0.)), px(0.)),
+                    wanted.y.clamp(-max.y.max(px(0.)), px(0.)),
+                ));
                 handle.set_offset(shown);
+                log::trace!("wheel notch: shown={:?} target={:?} max={:?}", shown.y, target.y, max.y);
                 match &mut self.curve {
                     Some(c) if !c.finished(c.t(now)) => c.update_target(c.t(now), target),
                     _ => self.curve = Some(Curve::new(to_f64(shown), target, now)),
