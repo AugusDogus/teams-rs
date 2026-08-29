@@ -6,19 +6,20 @@ use anyhow::Result;
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
 use gpui::prelude::FluentBuilder as _;
-use std::rc::Rc;
 
 use gpui::{
     div, hsla, px, size, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    FontWeight, Hsla, InteractiveElement, IntoElement, ListSizingBehavior, ParentElement, Pixels,
-    Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement, Styled, Window,
+    FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use super::look::Look;
 use super::scrollbar::ScrollbarState;
+use super::sidebar::{SidebarData, SidebarView};
 use gpui_component::text::TextView;
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{
-    h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _,
+    h_flex, v_flex, Icon, IconName, InteractiveElementExt as _,
     Theme as CpntTheme, ThemeMode, VirtualListScrollHandle,
 };
 
@@ -39,7 +40,7 @@ use super::settings::SettingsPage;
 use crate::util::{html_to_text, short_time, split_reply, Preview, PreviewIcon, ReplyContext};
 
 /// How many Recent chats to reveal per "Show more" click.
-const RECENT_PAGE: usize = 20;
+pub(super) const RECENT_PAGE: usize = 20;
 
 /// Sidebar width, and its Waku-style slide (200ms, ease-out-quint).
 const SIDEBAR_W: f32 = 280.0;
@@ -75,22 +76,22 @@ enum AppView {
     Calendar,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-struct ChatVm {
-    id: String,
-    title: String,
-    preview: String,
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct ChatVm {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) preview: String,
     /// Drawn before the preview's text when the last message was media.
     #[serde(default)]
-    preview_icon: Option<PreviewIcon>,
-    unread: bool,
+    pub(super) preview_icon: Option<PreviewIcon>,
+    pub(super) unread: bool,
     /// The person's AAD object id for 1:1 chats (used for avatar + stable color).
-    user_id: Option<String>,
+    pub(super) user_id: Option<String>,
     /// Other members' object ids, for naming/avataring unnamed group chats.
-    member_ids: Vec<String>,
+    pub(super) member_ids: Vec<String>,
     /// ISO timestamp of the last message, for the relative-age label.
     #[serde(default)]
-    last_time: Option<String>,
+    pub(super) last_time: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -164,14 +165,14 @@ struct MessageVm {
 }
 
 /// One rendered row of the (virtualized) sidebar list.
-#[derive(Clone)]
-enum SideRow {
+#[derive(Clone, PartialEq)]
+pub(super) enum SideRow {
     /// Small-caps section divider (PINNED, Larkspur, RECENT, TEAMS AND CHANNELS…).
-    Section { key: String, label: String },
+    Section { key: String, label: String, expanded: bool },
     /// A chat or direct message.
     Conv(ChatVm),
     /// An expandable team row.
-    Team { id: String, name: String },
+    Team { id: String, name: String, expanded: bool },
     /// A channel nested under a team.
     Channel(ChatVm),
     /// A "Show more" affordance for the Recent list.
@@ -219,7 +220,7 @@ pub struct AppRoot {
     /// flicker across sidebar rebuilds, and to name group chats by members).
     names: HashMap<String, String>,
     /// Fetched profile pictures, keyed by user object id.
-    avatars: HashMap<String, Arc<gpui::Image>>,
+    avatars: Arc<HashMap<String, Arc<gpui::Image>>>,
     avatars_requested: std::collections::HashSet<String>,
     /// Fetched inline message images, keyed by AMS object id.
     msg_images: HashMap<String, Arc<gpui::Image>>,
@@ -235,7 +236,6 @@ pub struct AppRoot {
     emoji_anim: HashMap<String, Arc<gpui::Image>>,
     emoji_anim_requested: std::collections::HashSet<String>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
-    side_rows: Vec<SideRow>,
 
     selected: Option<String>,
     selected_title: String,
@@ -319,10 +319,14 @@ pub struct AppRoot {
     read_until_by_conv: HashMap<String, i64>,
 
     sidebar_scroll: VirtualListScrollHandle,
+    /// The sidebar, a cached child view fed by [`AppRoot::sidebar_data`].
+    sidebar: Entity<SidebarView>,
+    /// The sidebar list offset as of the last render, to refresh the view
+    /// when a wheel animation or autoscroll moves it.
+    sidebar_offset_seen: Pixels,
     transcript_scroll: ScrollHandle,
     cal_scroll: ScrollHandle,
     /// Overlay scrollbar state per surface.
-    sidebar_bar: std::rc::Rc<ScrollbarState>,
     transcript_bar: std::rc::Rc<ScrollbarState>,
     pub(super) settings_bar: std::rc::Rc<ScrollbarState>,
     /// Eased wheel scrolling per container.
@@ -618,6 +622,22 @@ impl AppRoot {
                 })
             })
             .detach();
+        let sidebar_scroll = VirtualListScrollHandle::new();
+        let sidebar_bar = ScrollbarState::new();
+        let sidebar = {
+            let app = cx.entity().downgrade();
+            let empty = SidebarData {
+                rows: Vec::new(),
+                selected: None,
+                chat_view: true,
+                calendar_active: false,
+                look: Look { streamer: prefs.streamer_mode, avatars: Arc::new(HashMap::new()) },
+                my_id: my_id.clone(),
+                my_name: my_name.clone(),
+            };
+            let scroll = sidebar_scroll.clone();
+            cx.new(move |_| SidebarView::new(app, empty, scroll, sidebar_bar))
+        };
         let settings_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         cx.subscribe(&settings_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -691,7 +711,7 @@ impl AppRoot {
             cal_anchor: chrono::Local::now().date_naive(),
             expanded: HashMap::new(),
             names: HashMap::new(),
-            avatars: HashMap::new(),
+            avatars: Arc::new(HashMap::new()),
             avatars_requested: std::collections::HashSet::new(),
             messages_sync: None,
             updates_sync_token: None,
@@ -722,17 +742,17 @@ impl AppRoot {
             reaction_images: load_reaction_images(),
             emoji_anim: HashMap::new(),
             emoji_anim_requested: std::collections::HashSet::new(),
-            side_rows: Vec::new(),
             selected: None,
             selected_title: "Select a chat".into(),
             messages: Vec::new(),
             last_message_id: None,
             read_until: None,
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
-            sidebar_scroll: VirtualListScrollHandle::new(),
+            sidebar_scroll: sidebar_scroll.clone(),
+            sidebar,
+            sidebar_offset_seen: px(0.),
             transcript_scroll: ScrollHandle::new(),
             cal_scroll: ScrollHandle::new(),
-            sidebar_bar: ScrollbarState::new(),
             transcript_bar: ScrollbarState::new(),
             settings_bar: ScrollbarState::new(),
             autoscroll: None,
@@ -1584,7 +1604,7 @@ impl AppRoot {
             let key = format!("avatar-{uid}");
             if let Some(bytes) = store::load_image(&key) {
                 let fmt = guess_image_format(&bytes);
-                self.avatars
+                Arc::make_mut(&mut self.avatars)
                     .insert(uid.clone(), Arc::new(gpui::Image::from_bytes(fmt, bytes)));
                 if store::image_age(&key).is_some_and(|age| age < Duration::from_secs(7 * 24 * 3600)) {
                     continue;
@@ -1600,7 +1620,7 @@ impl AppRoot {
                         store::save_image(&format!("avatar-{uid}"), &bytes);
                         let fmt = guess_image_format(&bytes);
                         let image = Arc::new(gpui::Image::from_bytes(fmt, bytes));
-                        this.avatars.insert(uid, image);
+                        Arc::make_mut(&mut this.avatars).insert(uid, image);
                         cx.notify();
                     }
                 },
@@ -1750,47 +1770,15 @@ impl AppRoot {
         }
     }
 
-    /// Render a round avatar: the real profile picture if fetched (blurred in
-    /// streamer mode), else a colored disc of initials. The color is keyed by
-    /// `color_key` (a user id where possible) so distinct people never
-    /// collide. `name` is shown as given: callers pass [`Self::shown_name`]
-    /// / [`Self::avatar_title`] for people so streamer mode scrambles it.
-    fn avatar_el(
-        &self,
-        name: &str,
-        color_key: &str,
-        user_id: Option<&str>,
-        size: f32,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let base = div()
-            .flex_shrink_0()
-            .size(px(size))
-            .rounded_full()
-            .overflow_hidden();
-        if let Some(image) = user_id.and_then(|u| self.avatars.get(u)) {
-            if self.prefs.streamer_mode {
-                if let Some(blurred) = super::streamer::blurred_avatar(image, size) {
-                    return base
-                        .child(gpui::img(blurred).size_full().rounded_full())
-                        .into_any_element();
-                }
-            } else {
-                return base
-                    .child(gpui::img(image.clone()).size_full().rounded_full())
-                    .into_any_element();
-            }
-        }
-        let (bg, fg) = avatar_colors(color_key);
-        base.flex()
-            .items_center()
-            .justify_center()
-            .bg(bg)
-            .text_color(fg)
-            .text_size(px((size * 0.4).max(9.)))
-            .font_weight(FontWeight::BOLD)
-            .child(initials(name))
-            .into_any_element()
+    /// The current [`Look`] (streamer mode + loaded pictures) for drawing
+    /// people and names; cheap to build (an `Arc` clone).
+    fn look(&self) -> Look {
+        Look { streamer: self.prefs.streamer_mode, avatars: self.avatars.clone() }
+    }
+
+    /// See [`Look::avatar_el`].
+    fn avatar_el(&self, name: &str, color_key: &str, user_id: Option<&str>, size: f32, _cx: &mut Context<Self>) -> AnyElement {
+        self.look().avatar_el(name, color_key, user_id, size)
     }
 
     fn find_chat(&self, id: &str) -> Option<&ChatVm> {
@@ -1827,7 +1815,7 @@ impl AppRoot {
         }
     }
 
-    fn select_conversation(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+    pub(super) fn select_conversation(&mut self, id: String, title: String, cx: &mut Context<Self>) {
         // Selecting a conversation always returns to the chat view.
         let was_away = self.view != AppView::Chat;
         self.view = AppView::Chat;
@@ -2200,7 +2188,7 @@ impl AppRoot {
         );
     }
 
-    fn open_search(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_search(&mut self, cx: &mut Context<Self>) {
         self.search_open = true;
         cx.notify();
     }
@@ -2258,7 +2246,7 @@ impl AppRoot {
                     move |this, result, cx| {
                         if let Ok(Some(bytes)) = result {
                             let fmt = guess_image_format(&bytes);
-                            this.avatars
+                            Arc::make_mut(&mut this.avatars)
                                 .insert(uid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
                             cx.notify();
                         }
@@ -2277,6 +2265,7 @@ impl AppRoot {
         self.dark = prefers_dark(pref, cx);
         CpntTheme::change(if self.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         set_preference(pref, cx);
+        self.refresh_child_views(cx);
         cx.notify();
     }
 
@@ -2292,14 +2281,9 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// A person's name as shown in the UI: plain text, or a smudge in
-    /// streamer mode. Inherits the caller's text style.
+    /// See [`Look::name_el`].
     fn name_el(&self, name: &str) -> AnyElement {
-        if self.prefs.streamer_mode {
-            super::streamer::redacted(name.to_string())
-        } else {
-            name.to_string().into_any_element()
-        }
+        self.look().name_el(name)
     }
 
     /// Names of everyone we know of: message senders, people in 1:1 and
@@ -2399,7 +2383,7 @@ impl AppRoot {
 
     /// Begin a middle-click autoscroll session on `handle`, anchored at `at`
     /// (window coordinates).
-    fn start_autoscroll(&mut self, handle: ScrollHandle, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn start_autoscroll(&mut self, handle: ScrollHandle, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.autoscroll = Some(AutoScroll::start(handle, at));
         cx.notify();
     }
@@ -2487,29 +2471,19 @@ impl AppRoot {
         })
     }
 
-    /// How a box holding a name clips: truncating normally, but in streamer
-    /// mode the smudge clips itself (its blur must spill past the text box),
-    /// so the parent only keeps the text on one line.
+    /// See [`Look::name_clip`].
     fn name_clip<E: Styled>(&self, e: E) -> E {
-        clip_name(e, self.prefs.streamer_mode)
+        self.look().name_clip(e)
     }
 
-    /// A person's name as it may be shown in plain text: scrambled in
-    /// streamer mode (for initials of people without a known id).
+    /// See [`Look::shown_name`].
     fn shown_name(&self, name: &str) -> String {
-        if self.prefs.streamer_mode { super::streamer::scramble(name) } else { name.to_string() }
+        self.look().shown_name(name)
     }
 
-    /// A chat's title for its initials: scrambled in streamer mode (group and
-    /// team names can identify an employer as surely as a person's name).
-    fn avatar_title(&self, chat: &ChatVm) -> String {
-        self.shown_name(&chat.title)
-    }
-
-    /// A chat's title, smudged in streamer mode: people's names, and group,
-    /// channel and team names alike.
+    /// See [`Look::chat_title_el`].
     fn chat_title_el(&self, chat: &ChatVm) -> AnyElement {
-        self.name_el(&chat.title)
+        self.look().chat_title_el(chat)
     }
 
     pub(super) fn toggle_read_receipts_pref(&mut self, cx: &mut Context<Self>) {
@@ -2621,7 +2595,7 @@ impl AppRoot {
 
     /// `default` must match what the row's renderer assumes for an unset key,
     /// otherwise the first click just writes the current state (a visual no-op).
-    fn toggle(&mut self, key: &str, default: bool, cx: &mut Context<Self>) {
+    pub(super) fn toggle(&mut self, key: &str, default: bool, cx: &mut Context<Self>) {
         let cur = self.expanded_or(key, default);
         self.expanded.insert(key.to_string(), !cur);
         self.persist_sidebar();
@@ -2629,6 +2603,77 @@ impl AppRoot {
     }
 
     /// Flatten the chat sidebar tree into virtualizable rows.
+    /// The sidebar as a cached child view: push this frame's snapshot (it
+    /// re-renders only if that changed), nudge it when its list moved, and in
+    /// `TEAMS_DEBUG_FRAMES` mode outline it for a moment after it re-rendered,
+    /// react-scan style, so cache misses are visible.
+    fn render_sidebar_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let data = self.sidebar_data();
+        let offset = self.sidebar_scroll.base_handle().offset().y;
+        let moved = offset != self.sidebar_offset_seen;
+        self.sidebar_offset_seen = offset;
+        self.sidebar.update(cx, |v, cx| {
+            v.set_data(data, cx);
+            if moved {
+                v.refresh(cx);
+            }
+        });
+        let debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
+        let rendered_recently = debug && self.sidebar.read(cx).last_render.elapsed() < Duration::from_millis(300);
+        div()
+            .relative()
+            .w(px(SIDEBAR_W))
+            .h_full()
+            .flex_none()
+            .child(self.sidebar.clone().cached(gpui::StyleRefinement::default().w(px(SIDEBAR_W)).h_full()))
+            .when(rendered_recently, |d| {
+                d.child(div().absolute().inset_0().border_2().border_color(gpui::rgba(0xff5500cc)))
+            })
+            .into_any_element()
+    }
+
+    /// The sidebar's snapshot for this frame; see [`SidebarView`].
+    fn sidebar_data(&self) -> SidebarData {
+        SidebarData {
+            rows: self.sidebar_rows(),
+            selected: self.selected.clone(),
+            chat_view: self.view == AppView::Chat,
+            calendar_active: self.view == AppView::Calendar,
+            look: self.look(),
+            my_id: self.my_id.clone(),
+            my_name: self.my_name.clone(),
+        }
+    }
+
+    pub(super) fn show_more_recent(&mut self, cx: &mut Context<Self>) {
+        self.recent_shown += RECENT_PAGE;
+        cx.notify();
+    }
+
+    pub(super) fn collapse_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_slide = Some(WidthTween::new(self.sidebar_rendered_width));
+        self.sidebar_collapsed = true;
+        cx.notify();
+    }
+
+    pub(super) fn show_calendar(&mut self, cx: &mut Context<Self>) {
+        self.transcript_leaving();
+        self.view = AppView::Calendar;
+        self.scroll_cal_to_morning(cx);
+        cx.notify();
+    }
+
+    pub(super) fn sidebar_wheel(&mut self, delta: &gpui::ScrollDelta, cx: &mut Context<Self>) {
+        self.sidebar_smooth.on_wheel(self.sidebar_scroll.base_handle(), delta);
+        cx.notify();
+    }
+
+    /// Child views render from snapshots and read the theme as a global, so
+    /// a palette change has to tell them.
+    fn refresh_child_views(&self, cx: &mut Context<Self>) {
+        self.sidebar.update(cx, |v, cx| v.refresh(cx));
+    }
+
     fn sidebar_rows(&self) -> Vec<SideRow> {
         let mut rows = Vec::new();
 
@@ -2636,6 +2681,7 @@ impl AppRoot {
             rows.push(SideRow::Section {
                 key: f.id.clone(),
                 label: f.name.clone(),
+                expanded: self.is_expanded(&f.id),
             });
             if self.is_expanded(&f.id) {
                 rows.extend(f.chats.iter().cloned().map(SideRow::Conv));
@@ -2644,6 +2690,7 @@ impl AppRoot {
         rows.push(SideRow::Section {
             key: "__recent".into(),
             label: "Recent".into(),
+            expanded: self.is_expanded("__recent"),
         });
         if self.is_expanded("__recent") {
             rows.extend(
@@ -2663,12 +2710,14 @@ impl AppRoot {
             rows.push(SideRow::Section {
                 key: "__teams".into(),
                 label: "Teams and channels".into(),
+                expanded: self.expanded_or("__teams", true),
             });
             if self.expanded_or("__teams", true) {
                 for t in &self.teams {
                     rows.push(SideRow::Team {
                         id: t.id.clone(),
                         name: t.name.clone(),
+                        expanded: self.expanded_or(&t.id, false),
                     });
                     if self.expanded_or(&t.id, false) {
                         rows.extend(t.channels.iter().cloned().map(SideRow::Channel));
@@ -2677,176 +2726,6 @@ impl AppRoot {
             }
         }
         rows
-    }
-
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::current(cx);
-        self.side_rows = self.sidebar_rows();
-        let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
-            self.side_rows
-                .iter()
-                .map(|r| match r {
-                    SideRow::Section { .. } => size(px(280.), px(30.)),
-                    SideRow::Conv(_) => size(px(280.), px(52.)),
-                    SideRow::Team { .. } => size(px(280.), px(38.)),
-                    SideRow::Channel(_) => size(px(280.), px(32.)),
-                    SideRow::ShowMore { .. } => size(px(280.), px(34.)),
-                })
-                .collect(),
-        );
-
-        // Waku-style action row (icon + label), used for New / Search / Calendar.
-        let calendar_active = self.view == AppView::Calendar;
-        let action = move |id: &'static str, ic: IconName, label: &'static str| {
-            // The calendar row is the "selected" one while the calendar view
-            // is up (the chat rows drop their highlight then).
-            let selected = id == "act-calendar" && calendar_active;
-            div()
-                .id(id)
-                .h(px(32.))
-                .px(px(4.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .cursor_pointer()
-                .when(selected, |e| e.bg(t.sidebar_item_background))
-                .hover(|e| e.bg(t.sidebar_item_background))
-                .child(
-                    div()
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(ic).size(px(15.)).text_color(t.text_secondary)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(t.text_secondary)
-                        .child(label),
-                )
-        };
-
-        v_flex()
-            .w(px(280.))
-            .h_full()
-            .flex_none()
-            .bg(t.sidebar)
-            .border_r_1()
-            .border_color(t.sidebar_border)
-            // Header: window controls (traffic lights) + draggable title + collapse.
-            .child(
-                h_flex()
-                    .h(px(44.))
-                    .px(px(12.))
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .id("collapse-sidebar")
-                            .size(px(26.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|e| e.bg(t.overlay))
-                            .child(
-                                Icon::new(IconName::PanelLeft)
-                                    .size(px(16.))
-                                    .text_color(t.text_tertiary),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar_slide =
-                                    Some(WidthTween::new(this.sidebar_rendered_width));
-                                this.sidebar_collapsed = true;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("sidebar-drag")
-                            .flex_1()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text)
-                            .on_double_click(cx.listener(|_, _, window, cx| {
-                                window.zoom_window();
-                                cx.notify();
-                            }))
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, _| this.titlebar_move_armed = true),
-                            )
-                            .on_mouse_up(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, _| this.titlebar_move_armed = false),
-                            )
-                            .on_mouse_move(cx.listener(|this, _, window, _| {
-                                if this.titlebar_move_armed {
-                                    this.titlebar_move_armed = false;
-                                    window.start_window_move();
-                                }
-                            }))
-                            .child("Teams"),
-                    )
-                    
-            )
-            // New / Search / Calendar action rows.
-            .child(
-                v_flex()
-                    .px(px(10.))
-                    .gap(px(1.))
-                    .child(
-                        action("act-new", IconName::Plus, "New chat")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_search(cx))),
-                    )
-                    .child(
-                        action("act-search", IconName::Search, "Search")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_search(cx))),
-                    )
-                    .child(
-                        action("act-calendar", IconName::Calendar, "Calendar").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.transcript_leaving();
-                                this.view = AppView::Calendar;
-                                this.scroll_cal_to_morning(cx);
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            )
-            // Virtualized chat / teams list.
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        // The scrollbar overlays the list's viewport, so the
-                        // list must span the full sidebar width for the thumb
-                        // to hug the edge — rows carry the horizontal padding.
-                        v_virtual_list(cx.entity(), "sidebar", sizes, move |this, range, w, cx| {
-                            range.map(|i| this.render_side_row(i, w, cx)).collect::<Vec<_>>()
-                        })
-                        .size_full()
-                        .with_sizing_behavior(ListSizingBehavior::Auto)
-                        .track_scroll(&self.sidebar_scroll),
-                    )
-                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
-                        this.sidebar_smooth.on_wheel(this.sidebar_scroll.base_handle(), &e.delta);
-                        cx.notify();
-                    }))
-                    .map(|d| self.autoscroll_on_middle_click(d, self.sidebar_scroll.base_handle(), cx))
-                    .child(super::scrollbar::vertical(self.sidebar_scroll.base_handle(), &self.sidebar_bar)),
-            )
-            .child(self.render_sidebar_footer(cx))
     }
 
     /// Waku-style search / new-chat command palette overlay.
@@ -2871,7 +2750,7 @@ impl AppRoot {
             results = results.child(overlay_section_label("Chats", t));
             for c in chat_matches {
                 let color_key = c.user_id.clone().unwrap_or_else(|| c.id.clone());
-                let avatar = self.avatar_el(&self.avatar_title(&c), &color_key, c.user_id.as_deref(), 26., cx);
+                let avatar = self.avatar_el(&self.look().avatar_title(&c), &color_key, c.user_id.as_deref(), 26., cx);
                 let (id, title) = (c.id.clone(), c.title.clone());
                 results = results.child(
                     overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, self.chat_title_el(&c), None, t, self.prefs.streamer_mode)
@@ -2988,34 +2867,6 @@ impl AppRoot {
                             .child(results),
                     ),
             )
-    }
-
-    fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::current(cx);
-        let me = self.my_id.clone();
-        let avatar = self.avatar_el(&self.shown_name(&self.my_name), &me, Some(&me), 24., cx);
-        h_flex()
-            .h(px(44.))
-            .px(px(12.))
-            .items_center()
-            .gap(px(8.))
-            .border_t_1()
-            .border_color(t.border)
-            .child(
-                div()
-                    .id("open-settings")
-                    .size(px(26.))
-                    .rounded(px(6.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|e| e.bg(t.overlay))
-                    .child(Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_settings(SettingsPage::General, cx))),
-            )
-            .child(div().flex_1())
-            .child(avatar)
     }
 
     /// Main-pane top bar: current title on the left, actions on the right.
@@ -3164,239 +3015,6 @@ impl AppRoot {
                 )))
             })
             .child(window_controls(window, cx))
-    }
-
-    fn render_side_row(&self, ix: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = Theme::current(cx);
-        let Some(row) = self.side_rows.get(ix).cloned() else {
-            return div().into_any_element();
-        };
-        // Rows carry the sidebar's horizontal padding themselves so the
-        // virtual list (and its scrollbar) can span the full sidebar width.
-        let inner: AnyElement = match row {
-            SideRow::Section { key, label } => {
-                let expanded = self.expanded_or(&key, true);
-                div()
-                    .id(SharedString::from(format!("h-{key}")))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .cursor_pointer()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text_tertiary)
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, true, cx)))
-                    .child(
-                        Icon::new(if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(px(12.))
-                        .text_color(t.text_ghost),
-                    )
-                    .child(label)
-                    .into_any_element()
-            }
-            SideRow::Conv(chat) => self.render_conv_row(&chat, false, cx),
-            SideRow::Channel(chat) => self.render_conv_row(&chat, true, cx),
-            SideRow::ShowMore { remaining } => {
-                let next = remaining.min(RECENT_PAGE);
-                div()
-                    .id("show-more-recent")
-                    .w_full()
-                    .h(px(32.))
-                    .pl(px(40.))
-                    .pr(px(8.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(7.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .text_color(t.accent)
-                    .hover(|d| d.bg(t.sidebar_item_background))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.recent_shown += RECENT_PAGE;
-                        cx.notify();
-                    }))
-                    .child(format!("Show {next} more"))
-                    .into_any_element()
-            }
-            SideRow::Team { id, name } => {
-                let expanded = self.expanded_or(&id, false);
-                let (bg, fg) = avatar_colors(&id);
-                h_flex()
-                    .id(SharedString::from(format!("t-{id}")))
-                    .w_full()
-                    .h(px(36.))
-                    .px(px(6.))
-                    .gap(px(6.))
-                    .rounded(px(7.))
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(t.sidebar_item_background))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, false, cx)))
-                    .child(
-                        Icon::new(if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(px(12.))
-                        .text_color(t.text_ghost),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(20.))
-                            .rounded(px(5.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(bg)
-                            .text_color(fg)
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(initials(&self.shown_name(&name))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .map(|d| self.name_clip(d))
-                            .text_size(px(13.))
-                            .text_color(t.text)
-                            .child(self.name_el(&name)),
-                    )
-                    .into_any_element()
-            }
-        };
-        div().size_full().px(px(10.)).child(inner).into_any_element()
-    }
-
-    fn render_conv_row(&self, chat: &ChatVm, channel: bool, cx: &mut Context<Self>) -> AnyElement {
-        let t = Theme::current(cx);
-        let is_sel = self.view == AppView::Chat && self.selected.as_deref() == Some(chat.id.as_str());
-        let id = chat.id.clone();
-        let title = chat.title.clone();
-
-        if channel {
-            let id2 = id.clone();
-            let title2 = title.clone();
-            return h_flex()
-                .id(SharedString::from(format!("ch-{}", chat.id)))
-                .w_full()
-                .h(px(30.))
-                .pl(px(30.))
-                .pr(px(8.))
-                .gap(px(6.))
-                .rounded(px(7.))
-                .items_center()
-                .cursor_pointer()
-                .when(is_sel, |d| d.bg(t.sidebar_item_background))
-                .hover(|d| d.bg(t.sidebar_item_background))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_conversation(id2.clone(), title2.clone(), cx)
-                }))
-                .child(div().text_size(px(13.)).text_color(t.text_ghost).child("#"))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .map(|d| self.name_clip(d))
-                        .text_size(px(13.))
-                        .text_color(t.text_secondary)
-                        .child(self.chat_title_el(chat)),
-                )
-                .into_any_element();
-        }
-
-        let color_key = chat.user_id.clone().unwrap_or_else(|| chat.id.clone());
-        let avatar = self.avatar_el(&self.avatar_title(chat), &color_key, chat.user_id.as_deref(), 32., cx);
-        h_flex()
-            .id(SharedString::from(format!("c-{}", chat.id)))
-            .w_full()
-            .h(px(52.))
-            .px(px(8.))
-            .gap(px(10.))
-            .rounded(px(7.))
-            .items_center()
-            .cursor_pointer()
-            .when(is_sel, |d| d.bg(t.sidebar_item_background))
-            .hover(|d| d.bg(t.sidebar_item_background))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_conversation(id.clone(), title.clone(), cx)
-            }))
-            .child(avatar)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(
-                        div()
-                            .map(|d| self.name_clip(d))
-                            .text_size(px(13.5))
-                            .text_color(t.text)
-                            .when(chat.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(self.chat_title_el(chat)),
-                    )
-                    .child(match chat.preview_icon {
-                        None => div()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .text_color(t.text_tertiary)
-                            .child(chat.preview.clone()),
-                        Some(kind) => {
-                            // "You: " stays in front of the icon.
-                            let (prefix, rest) = chat
-                                .preview
-                                .strip_prefix("You: ")
-                                .map(|r| ("You: ", r))
-                                .unwrap_or(("", chat.preview.as_str()));
-                            let name = match kind {
-                                PreviewIcon::Image => "image",
-                                PreviewIcon::File => "paperclip",
-                            };
-                            h_flex()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(3.))
-                                .text_size(px(12.5))
-                                .text_color(t.text_tertiary)
-                                .when(!prefix.is_empty(), |d| d.child(div().flex_none().child(prefix)))
-                                .child(icon(name, 13., t.text_tertiary))
-                                .child(div().min_w_0().truncate().child(rest.to_string()))
-                        }
-                    }),
-            )
-            .child(
-                v_flex()
-                    .flex_shrink_0()
-                    .h(px(36.))
-                    .items_end()
-                    .justify_between()
-                    .child(if chat.unread {
-                        div()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(t.accent)
-                            .into_any_element()
-                    } else {
-                        div().into_any_element()
-                    })
-                    .children(
-                        chat.last_time
-                            .as_deref()
-                            .and_then(rel_time)
-                            .map(|age| {
-                                div().text_size(px(11.)).text_color(t.text_ghost).child(age)
-                            }),
-                    ),
-            )
-            .into_any_element()
     }
 
     /// `Some(true)` if the other member has read `msg`, `Some(false)` if merely
@@ -4217,13 +3835,7 @@ impl Render for AppRoot {
                                 .h_full()
                                 .flex_none()
                                 .overflow_hidden()
-                                .child(
-                                    div()
-                                        .w(px(SIDEBAR_W))
-                                        .h_full()
-                                        .flex_none()
-                                        .child(self.render_sidebar(cx)),
-                                ),
+                                .child(self.render_sidebar_view(cx)),
                         )
                     })
                     .child(main),
@@ -5966,7 +5578,7 @@ fn is_meeting_link(url: &str) -> bool {
 }
 
 /// Compact relative age like Waku's sidebar: "now", "5m", "2h", "3d", "4w".
-fn rel_time(iso: &str) -> Option<String> {
+pub(super) fn rel_time(iso: &str) -> Option<String> {
     let then = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
     let secs = (chrono::Utc::now() - then.with_timezone(&chrono::Utc)).num_seconds();
     Some(match secs {
@@ -6104,7 +5716,7 @@ fn escape_html(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn initials(title: &str) -> String {
+pub(super) fn initials(title: &str) -> String {
     let mut out = String::new();
     for word in title.split_whitespace().take(2) {
         if let Some(c) = word.chars().next() {
@@ -6119,7 +5731,7 @@ fn initials(title: &str) -> String {
 
 /// A stable (background, foreground) color pair derived from a key (a user id
 /// where available, so two people with the same initials still differ).
-fn avatar_colors(seed: &str) -> (Hsla, Hsla) {
+pub(super) fn avatar_colors(seed: &str) -> (Hsla, Hsla) {
     // FNV-1a for a good spread across the hue circle.
     let hash = seed
         .bytes()
@@ -6185,7 +5797,7 @@ fn frame_profile_summary(_window: &Window, _prev: &mut ()) -> String {
 }
 
 /// See `AppRoot::name_clip`.
-fn clip_name<E: Styled>(e: E, streamer: bool) -> E {
+pub(super) fn clip_name<E: Styled>(e: E, streamer: bool) -> E {
     if streamer {
         e.whitespace_nowrap()
     } else {

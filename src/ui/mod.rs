@@ -1,6 +1,8 @@
 mod app;
 mod autoscroll;
 mod chrome;
+mod look;
+mod sidebar;
 mod scroll;
 mod scrollbar;
 mod settings;

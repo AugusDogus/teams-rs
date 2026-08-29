@@ -1,0 +1,99 @@
+//! How people and names are drawn, shared by the app's views: round avatars
+//! (picture, or coloured initials) and names as plain text or, in streamer
+//! mode, scrambled smudges. A `Look` is a cheap snapshot of the two inputs
+//! (the mode, and the loaded pictures), so views rendered outside `AppRoot`
+//! can draw the same thing without reading the app.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::prelude::*;
+use gpui::{div, px, AnyElement, FontWeight, Styled};
+
+use super::app::{avatar_colors, clip_name, initials, ChatVm};
+
+#[derive(Clone)]
+pub struct Look {
+    pub streamer: bool,
+    /// Profile pictures by user id.
+    pub avatars: Arc<HashMap<String, Arc<gpui::Image>>>,
+}
+
+impl PartialEq for Look {
+    fn eq(&self, other: &Self) -> bool {
+        self.streamer == other.streamer && Arc::ptr_eq(&self.avatars, &other.avatars)
+    }
+}
+
+impl Look {
+    /// Render a round avatar: the real profile picture if fetched (blurred in
+    /// streamer mode), else a colored disc of initials. The color is keyed by
+    /// `color_key` (a user id where possible) so distinct people never
+    /// collide. `name` is shown as given: pass [`Self::shown_name`] /
+    /// [`Self::avatar_title`] for people so streamer mode scrambles it.
+    pub fn avatar_el(&self, name: &str, color_key: &str, user_id: Option<&str>, size: f32) -> AnyElement {
+        let base = div()
+            .flex_shrink_0()
+            .size(px(size))
+            .rounded_full()
+            .overflow_hidden();
+        if let Some(image) = user_id.and_then(|u| self.avatars.get(u)) {
+            if self.streamer {
+                if let Some(blurred) = super::streamer::blurred_avatar(image, size) {
+                    return base
+                        .child(gpui::img(blurred).size_full().rounded_full())
+                        .into_any_element();
+                }
+            } else {
+                return base
+                    .child(gpui::img(image.clone()).size_full().rounded_full())
+                    .into_any_element();
+            }
+        }
+        let (bg, fg) = avatar_colors(color_key);
+        base.flex()
+            .items_center()
+            .justify_center()
+            .bg(bg)
+            .text_color(fg)
+            .text_size(px((size * 0.4).max(9.)))
+            .font_weight(FontWeight::BOLD)
+            .child(initials(name))
+            .into_any_element()
+    }
+
+    /// A person's name as shown in the UI: plain text, or a smudge in
+    /// streamer mode. Inherits the caller's text style.
+    pub fn name_el(&self, name: &str) -> AnyElement {
+        if self.streamer {
+            super::streamer::redacted(name.to_string())
+        } else {
+            name.to_string().into_any_element()
+        }
+    }
+
+    /// A person's name as it may be shown in plain text: scrambled in
+    /// streamer mode (for initials of people without a known id).
+    pub fn shown_name(&self, name: &str) -> String {
+        if self.streamer { super::streamer::scramble(name) } else { name.to_string() }
+    }
+
+    /// A chat's title for its initials: scrambled in streamer mode (group and
+    /// team names can identify an employer as surely as a person's name).
+    pub fn avatar_title(&self, chat: &ChatVm) -> String {
+        self.shown_name(&chat.title)
+    }
+
+    /// A chat's title, smudged in streamer mode: people's names, and group,
+    /// channel and team names alike.
+    pub fn chat_title_el(&self, chat: &ChatVm) -> AnyElement {
+        self.name_el(&chat.title)
+    }
+
+    /// How a box holding a name clips: truncating normally, but in streamer
+    /// mode the smudge clips itself (its blur must spill past the text box),
+    /// so the parent only keeps the text on one line.
+    pub fn name_clip<E: Styled>(&self, e: E) -> E {
+        clip_name(e, self.streamer)
+    }
+}
