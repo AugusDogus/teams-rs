@@ -113,9 +113,15 @@ Requires a Rust nightly toolchain (pinned in `rust-toolchain.toml`) and the
 WebKitGTK / GTK 3 development libraries.
 
 ```sh
+scripts/vendor-zed.sh   # once: fetch the pinned zed revision + apply patches/
 cargo build
 cargo run
 ```
+
+`gpui` is built from `vendor/zed` (the same revision `Cargo.lock` pins) with
+the small patches in `patches/` applied; `Cargo.toml`'s `[patch]` section
+does the redirect. Re-run the script if the pinned revision or a patch
+changes.
 
 On first launch a sign-in window opens. Log in normally (password, MFA, etc.).
 Once MSAL stores its tokens the window closes and the client starts. The session

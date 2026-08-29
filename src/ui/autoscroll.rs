@@ -89,9 +89,9 @@ impl AutoScroll {
         } else if v < 0. {
             CursorStyle::ResizeUp
         } else {
-            // Chromium: `all-scroll`; gpui has no such style, and this area
-            // only scrolls vertically, so the two-headed vertical arrow.
-            CursorStyle::ResizeUpDown
+            // `CursorStyle::AllScroll` is our gpui patch (patches/), the
+            // CSS `all-scroll` cursor Chromium shows here.
+            CursorStyle::AllScroll
         }
     }
 
@@ -156,7 +156,7 @@ mod tests {
     fn cursor_follows_direction() {
         let handle = ScrollHandle::new();
         let mut a = AutoScroll::start(handle, point(px(100.), px(100.)));
-        assert_eq!(a.cursor(), CursorStyle::ResizeUpDown);
+        assert_eq!(a.cursor(), CursorStyle::AllScroll);
         a.moved(point(px(100.), px(140.)));
         assert_eq!(a.cursor(), CursorStyle::ResizeDown);
         a.moved(point(px(100.), px(40.)));

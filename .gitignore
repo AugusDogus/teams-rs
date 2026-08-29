@@ -3,3 +3,4 @@ target/
 *.session
 .env
 secrets/
+vendor/zed/

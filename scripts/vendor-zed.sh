@@ -1,0 +1,36 @@
+#!/bin/sh
+# Fetch the exact zed revision this project builds gpui from, and apply our
+# local gpui patches on top. `Cargo.toml`'s `[patch]` section points every
+# zed crate at the result (vendor/zed), so run this once after cloning and
+# again whenever the pinned revision or patches/ change. Already-applied
+# patches are left alone, so re-running doesn't touch files (or trigger a
+# gpui rebuild).
+#
+# Patches:
+#   zed-all-scroll-cursor.patch  CursorStyle::AllScroll (CSS `all-scroll`),
+#                                used by middle-click autoscroll.
+set -eu
+cd "$(dirname "$0")/.."
+REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)
+if [ -z "$REV" ]; then
+    # Once the [patch] is in effect the lock records path sources; the
+    # pinned revision then lives here.
+    REV=$(sed -n 's/^# zed-rev: \([0-9a-f]*\).*/\1/p' Cargo.toml | head -1)
+fi
+[ -n "$REV" ] || { echo "could not find the pinned zed revision (Cargo.lock or '# zed-rev:' in Cargo.toml)" >&2; exit 1; }
+if [ ! -d vendor/zed/.git ]; then
+    git init -q vendor/zed
+    git -C vendor/zed remote add origin https://github.com/zed-industries/zed.git
+fi
+if [ "$(git -C vendor/zed rev-parse HEAD 2>/dev/null || true)" != "$REV" ]; then
+    git -C vendor/zed fetch -q --depth 1 origin "$REV"
+    git -C vendor/zed checkout -q --force FETCH_HEAD
+    git -C vendor/zed clean -qfd
+fi
+for p in patches/zed-*.patch; do
+    if git -C vendor/zed apply --check --reverse "../../$p" 2>/dev/null; then
+        continue  # already applied
+    fi
+    git -C vendor/zed apply "../../$p"
+done
+echo "vendor/zed at $REV, $(ls patches/zed-*.patch | wc -l | tr -d ' ') patch(es) applied"

@@ -265,8 +265,9 @@ pub struct AppRoot {
     /// text settles over a few frames, and an unpinned offset would be
     /// clamped by the shorter first layout and end up above the bottom.
     transcript_at_bottom_on_leave: bool,
-    /// `TEAMS_DEBUG_FRAMES`: (window start, renders in it).
-    frame_counter: Option<(std::time::Instant, u32)>,
+    /// `TEAMS_DEBUG_FRAMES`: (window start, renders in it, ms spent in
+    /// `render()` building the element tree).
+    frame_counter: Option<(std::time::Instant, u32, f32)>,
     /// Streamer mode: how to smudge mentions in message bodies (needs the
     /// window, so it's refreshed at the top of each render).
     body_smudge: Option<super::streamer::SmudgeStyle>,
@@ -2348,6 +2349,14 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// `TEAMS_DEBUG_FRAMES`: add this render's element-building time to the
+    /// running average.
+    fn note_render_time(&mut self, started: std::time::Instant) {
+        if let Some((_, _, ms)) = &mut self.frame_counter {
+            *ms += started.elapsed().as_secs_f32() * 1000.;
+        }
+    }
+
     /// Begin a middle-click autoscroll session on `handle`, anchored at `at`
     /// (window coordinates).
     fn start_autoscroll(&mut self, handle: ScrollHandle, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
@@ -3829,18 +3838,23 @@ impl Focusable for AppRoot {
 
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::env::var_os("TEAMS_DEBUG_FRAMES").is_some() {
+        let frames_debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
+        let render_started = std::time::Instant::now();
+        if frames_debug {
             // Frames per second while something keeps notifying (e.g. a
-            // scroll animation), logged to the reflow log once a second.
-            let now = std::time::Instant::now();
-            let (since, count) = self.frame_counter.get_or_insert((now, 0));
+            // scroll animation), and the average time `render()` itself
+            // takes, logged to the reflow log once a second.
+            let now = render_started;
+            let (since, count, ms) = self.frame_counter.get_or_insert((now, 0, 0.));
             *count += 1;
             if now.duration_since(*since) >= Duration::from_secs(1) {
-                reflow_log(&format!("frames/s {}", *count));
+                reflow_log(&format!("frames/s {} (render avg {:.1} ms)", *count, *ms / (*count as f32).max(1.)));
                 *since = now;
                 *count = 0;
+                *ms = 0.;
             }
         }
+
         self.body_smudge = self.prefs.streamer_mode.then(|| {
             let t = Theme::current(cx);
             let family = window.text_style().font().family;
@@ -3899,6 +3913,7 @@ impl Render for AppRoot {
         if self.settings_page.is_some() {
             let settings = self.render_settings(window, cx);
             let root = self.with_autoscroll(div().size_full().child(settings), cx);
+            self.note_render_time(render_started);
             return super::chrome::window_frame(root.into_any_element(), window, cx);
         }
         let t = Theme::current(cx);
@@ -3962,6 +3977,7 @@ impl Render for AppRoot {
             .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
             .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)));
         let content = self.with_autoscroll(content, cx);
+        self.note_render_time(render_started);
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
 }
