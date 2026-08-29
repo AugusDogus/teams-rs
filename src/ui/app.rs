@@ -2221,8 +2221,8 @@ impl AppRoot {
                         .with_sizing_behavior(ListSizingBehavior::Auto)
                         .track_scroll(&self.sidebar_scroll),
                     )
-                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
-                        this.sidebar_smooth.on_wheel(this.sidebar_scroll.base_handle());
+                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+                        this.sidebar_smooth.on_wheel(this.sidebar_scroll.base_handle(), &e.delta);
                         cx.notify();
                     }))
                     .child(Scrollbar::vertical(&self.sidebar_scroll)),
@@ -2791,8 +2791,8 @@ impl AppRoot {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.transcript_scroll)
-                            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
-                                this.transcript_smooth.on_wheel(&this.transcript_scroll);
+                            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+                                this.transcript_smooth.on_wheel(&this.transcript_scroll, &e.delta);
                                 cx.notify();
                             }))
                             .child(div().w_full().flex().justify_center().child(list)),
@@ -3067,8 +3067,8 @@ impl AppRoot {
                     .flex_1()
                     .overflow_y_scroll()
                     .track_scroll(&self.cal_scroll)
-                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
-                        this.cal_smooth.on_wheel(&this.cal_scroll);
+                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+                        this.cal_smooth.on_wheel(&this.cal_scroll, &e.delta);
                         cx.notify();
                     }))
                     .child(grid),

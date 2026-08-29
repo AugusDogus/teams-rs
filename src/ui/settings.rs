@@ -276,8 +276,8 @@ impl AppRoot {
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(&self.settings_scroll)
-                        .on_scroll_wheel(cx.listener(|this, _, _, cx| {
-                            this.settings_smooth.on_wheel(&this.settings_scroll);
+                        .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+                            this.settings_smooth.on_wheel(&this.settings_scroll, &e.delta);
                             cx.notify();
                         }))
                         .pb(px(48.))
