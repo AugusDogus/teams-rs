@@ -32,7 +32,8 @@ use crate::ui::icons::icon;
 use gpui::StyledImage as _;
 use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
-use crate::theme::{set_preference, Theme, ThemePreference};
+use crate::theme::{prefers_dark, set_preference, Theme, ThemePreference};
+use super::settings::SettingsPage;
 use crate::util::{html_to_text, short_time};
 
 /// How many Recent chats to reveal per "Show more" click.
@@ -196,7 +197,7 @@ pub struct AppRoot {
     my_name: String,
     focus_handle: FocusHandle,
 
-    dark: bool,
+    pub(super) dark: bool,
     view: AppView,
 
     folders: Vec<FolderVm>,
@@ -265,7 +266,7 @@ pub struct AppRoot {
     sidebar_rendered_width: f32,
     /// Set on titlebar mouse-down; the window move starts on the next
     /// mouse-move, so an in-place double-click still delivers click events.
-    titlebar_move_armed: bool,
+    pub(super) titlebar_move_armed: bool,
 
     sending: bool,
     pending_clear: bool,
@@ -286,9 +287,12 @@ pub struct AppRoot {
     /// The in-call device popover, when open (device lists loaded on open).
     call_devices: Option<CallDevices>,
     /// User preferences (theme, meeting window).
-    prefs: Prefs,
-    /// The settings popover above the sidebar gear, when open.
-    settings_open: bool,
+    pub(super) prefs: Prefs,
+    /// The settings page, when it's showing instead of the app.
+    pub(super) settings_page: Option<SettingsPage>,
+    pub(super) settings_search: Entity<InputState>,
+    pub(super) settings_scroll: ScrollHandle,
+    pub(super) settings_theme_menu_open: bool,
     /// The separate meeting window, while one is open.
     call_window: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// Set between asking for the meeting window and it existing (opening is
@@ -329,15 +333,14 @@ enum DevicePicker {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    /// Dark theme (`None` = not chosen yet: dark).
-    pub dark: Option<bool>,
+    pub theme: ThemePreference,
     /// Open meetings/calls in their own window instead of over the main one.
     pub meeting_window: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { dark: None, meeting_window: true }
+        Self { theme: ThemePreference::Dark, meeting_window: true }
     }
 }
 
@@ -498,9 +501,16 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Self {
         let prefs = Prefs::load();
-        let dark = prefs.dark.unwrap_or(true);
+        let dark = prefers_dark(prefs.theme, cx);
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
-        set_preference(if dark { ThemePreference::Dark } else { ThemePreference::Light }, cx);
+        set_preference(prefs.theme, cx);
+        let settings_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        cx.subscribe(&settings_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
 
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type a message, press Enter"));
@@ -614,7 +624,10 @@ impl AppRoot {
             call_speaker_device: None,
             call_devices: None,
             prefs,
-            settings_open: false,
+            settings_page: None,
+            settings_search,
+            settings_scroll: ScrollHandle::new(),
+            settings_theme_menu_open: false,
             call_window: None,
             call_window_opening: false,
             call_sharing: false,
@@ -1885,75 +1898,20 @@ impl AppRoot {
         self.select_conversation(id, person.display_name.clone(), cx);
     }
 
-    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dark = !self.dark;
-        let (mode, pref) = if self.dark {
-            (ThemeMode::Dark, ThemePreference::Dark)
-        } else {
-            (ThemeMode::Light, ThemePreference::Light)
-        };
-        CpntTheme::change(mode, Some(window), cx);
-        set_preference(pref, cx);
-        self.prefs.dark = Some(self.dark);
+    /// Apply and persist a theme choice.
+    pub(super) fn set_theme_preference(&mut self, pref: ThemePreference, window: &mut Window, cx: &mut Context<Self>) {
+        self.prefs.theme = pref;
         self.prefs.save();
+        self.dark = prefers_dark(pref, cx);
+        CpntTheme::change(if self.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
+        set_preference(pref, cx);
         cx.notify();
     }
 
-    fn toggle_meeting_window_pref(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_meeting_window_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.meeting_window = !self.prefs.meeting_window;
         self.prefs.save();
         cx.notify();
-    }
-
-    /// Settings popover: theme and meeting-window switches.
-    fn render_settings_popover(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = Theme::current(cx);
-        let row = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-            h_flex()
-                .id(id)
-                .h(px(34.))
-                .px(px(10.))
-                .gap(px(10.))
-                .items_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(|d| d.bg(t.overlay))
-                .child(div().flex_1().text_size(px(13.)).text_color(t.text).child(label))
-                .child(
-                    // A small switch.
-                    div()
-                        .w(px(30.))
-                        .h(px(18.))
-                        .rounded_full()
-                        .bg(if on { t.accent } else { t.overlay_strong })
-                        .flex()
-                        .items_center()
-                        .when(on, |d| d.justify_end())
-                        .px(px(2.))
-                        .child(div().size(px(14.)).rounded_full().bg(gpui::white())),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    f(this, window, cx);
-                }))
-        };
-        v_flex()
-            .id("settings-popover")
-            .w(px(300.))
-            .p(px(6.))
-            .rounded(px(10.))
-            .bg(t.raised)
-            .border_1()
-            .border_color(t.border_strong)
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().px(px(10.)).pt(px(6.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child("Settings"))
-            .child(row("pref-dark", "Dark theme", self.dark, cx, |this, window, cx| this.toggle_theme(window, cx)))
-            .child(row("pref-meeting-window", "Open meetings in a separate window", self.prefs.meeting_window, cx, |this, _, cx| {
-                this.toggle_meeting_window_pref(cx)
-            }))
-            .into_any_element()
     }
 
     /// Open the separate meeting window (when the preference is on) hosting
@@ -2398,37 +2356,16 @@ impl AppRoot {
             .border_color(t.border)
             .child(
                 div()
-                    .relative()
-                    .child(
-                        div()
-                            .id("open-settings")
-                            .size(px(26.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|e| e.bg(t.overlay))
-                            .when(self.settings_open, |e| e.bg(t.overlay))
-                            .child(Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.settings_open = !this.settings_open;
-                                cx.notify();
-                            })),
-                    )
-                    .when(self.settings_open, |d| {
-                        d.child(
-                            gpui::deferred(
-                                gpui::anchored()
-                                    .anchor(gpui::Anchor::BottomLeft)
-                                    .offset(gpui::point(px(0.), px(-34.)))
-                                    .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                                    .child(self.render_settings_popover(cx)),
-                            )
-                            .with_priority(10),
-                        )
-                    }),
+                    .id("open-settings")
+                    .size(px(26.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|e| e.bg(t.overlay))
+                    .child(Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings(SettingsPage::General, cx))),
             )
             .child(div().flex_1())
             .child(avatar)
@@ -3299,6 +3236,10 @@ impl Render for AppRoot {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
 
+        if self.settings_page.is_some() {
+            let settings = self.render_settings(window, cx);
+            return super::chrome::window_frame(settings, window, cx);
+        }
         let t = Theme::current(cx);
         let body = match self.view {
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
@@ -3359,15 +3300,7 @@ impl Render for AppRoot {
             })
             .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
             .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.settings_open {
-                        this.settings_open = false;
-                        cx.notify();
-                    }
-                }),
-            );
+;
         super::chrome::window_frame(content.into_any_element(), window, cx)
     }
 }
@@ -5245,7 +5178,7 @@ fn overlay_row(
 /// red hover on close.
 /// What the close button of a window-controls strip does.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CloseAction {
+pub(super) enum CloseAction {
     /// Close the window.
     Window,
     /// Leave the call (and close its window).
@@ -5258,7 +5191,7 @@ fn window_controls(window: &Window, cx: &mut Context<AppRoot>) -> impl IntoEleme
     window_controls_with(window, CloseAction::Window, cx)
 }
 
-fn window_controls_with(window: &Window, close: CloseAction, cx: &mut Context<AppRoot>) -> impl IntoElement {
+pub(super) fn window_controls_with(window: &Window, close: CloseAction, cx: &mut Context<AppRoot>) -> impl IntoElement {
     let t = Theme::current(cx);
     let button = |id: &'static str, icon: IconName| {
         div()

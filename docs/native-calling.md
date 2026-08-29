@@ -214,7 +214,9 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
 
 - [x] **Meeting window + settings.** Preferences persist in
   `~/.cache/teams-client/prefs.json` (`ui::app::Prefs`: theme, "open meetings
-  in a separate window", default on) behind a settings popover on the
+  in a separate window", default on; theme System/Light/Dark) behind a
+  settings page ported from Waku's layout (`ui::settings`: sidebar with
+  Back, search and pages; content column of raised cards), opened from the
   sidebar gear. With the setting on, the pre-join and the call surface render
   in their own "Teams meeting" window (`ui::app::CallWindow`, a thin view that
   observes the app and calls its render functions); opening is deferred out

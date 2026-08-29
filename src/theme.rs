@@ -4,11 +4,28 @@
 
 use gpui::{hsla, rgb, transparent_black, App, Global, Hsla, WindowAppearance};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ThemePreference {
     System,
     Light,
     Dark,
+}
+
+impl ThemePreference {
+    pub const ALL: [ThemePreference; 3] = [ThemePreference::System, ThemePreference::Light, ThemePreference::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemePreference::System => "System",
+            ThemePreference::Light => "Light",
+            ThemePreference::Dark => "Dark",
+        }
+    }
+}
+
+/// Whether `pref` means dark right now (system appearance for `System`).
+pub fn prefers_dark(pref: ThemePreference, cx: &App) -> bool {
+    resolves_to_dark(pref, cx.window_appearance())
 }
 
 #[derive(Clone, Copy)]
