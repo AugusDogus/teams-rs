@@ -2368,10 +2368,9 @@ impl AppRoot {
     }
 
     /// Window-level plumbing for autoscroll: track the pointer, end the
-    /// session on release (drag) or on the next click (sticky), and draw the
-    /// anchor marker.
+    /// session on release (drag) or on the next click (sticky), and show
+    /// Chromium's panning cursor over everything while it runs.
     fn with_autoscroll(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        let t = Theme::current(cx);
         root.on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
             if let Some(auto) = &mut this.autoscroll {
                 auto.moved(e.position);
@@ -2397,7 +2396,11 @@ impl AppRoot {
                 cx.notify();
             }
         }))
-        .when_some(self.autoscroll.as_ref(), |d, auto| d.child(autoscroll_anchor(auto.anchor(), t)))
+        .when_some(self.autoscroll.as_ref(), |d, auto| {
+            // A full-window layer on top so the panning cursor wins over
+            // whatever is under the pointer, as Chromium's cursor override does.
+            d.child(div().absolute().inset_0().cursor(auto.cursor()))
+        })
     }
 
     /// How a box holding a name clips: truncating normally, but in streamer
@@ -5866,31 +5869,6 @@ fn overlay_section_label(label: &'static str, t: Theme) -> impl IntoElement {
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text_tertiary)
         .child(label)
-}
-
-/// The autoscroll anchor marker: a ring with a dot and up/down chevrons,
-/// centred on the click.
-fn autoscroll_anchor(at: gpui::Point<Pixels>, t: Theme) -> AnyElement {
-    const SIZE: f32 = 28.;
-    gpui::deferred(
-        gpui::anchored()
-            .position(at - gpui::point(px(SIZE / 2.), px(SIZE / 2.)))
-            .child(
-                v_flex()
-                    .size(px(SIZE))
-                    .rounded_full()
-                    .bg(t.overlay_strong)
-                    .border_1()
-                    .border_color(t.border_strong)
-                    .items_center()
-                    .justify_between()
-                    .py(px(2.))
-                    .child(icon("chevron-up", 9., t.text_secondary))
-                    .child(div().size(px(4.)).rounded_full().bg(t.text))
-                    .child(icon("chevron-down", 9., t.text_secondary)),
-            ),
-    )
-    .into_any_element()
 }
 
 /// See `AppRoot::name_clip`.
