@@ -3745,7 +3745,7 @@ impl AppRoot {
                                     .overflow_hidden()
                                     .border_2()
                                     .border_color(if speaking && mic_on { t.accent } else { gpui::transparent_black() })
-                                    .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover))
+                                    .child(gpui::img(img).size_full().rounded(px(8.)).object_fit(gpui::ObjectFit::Cover))
                                     .into_any_element(),
                                 None => div()
                                     .rounded_full()
@@ -3962,8 +3962,10 @@ impl AppRoot {
                 .relative()
                 .overflow_hidden();
             match video {
+                // `overflow_hidden` clips to the rectangle, not the rounded
+                // border; the image has to carry the (inner) radius itself.
                 Some(img) => base
-                    .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover))
+                    .child(gpui::img(img).size_full().rounded(px(10.)).object_fit(gpui::ObjectFit::Cover))
                     .child(
                         div()
                             .absolute()
@@ -4140,7 +4142,7 @@ impl AppRoot {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(gpui::img(img).w(px(fw * scale)).h(px(fh * scale)).object_fit(gpui::ObjectFit::Fill))
+                                .child(gpui::img(img).w(px(fw * scale)).h(px(fh * scale)).rounded(px(12.)).object_fit(gpui::ObjectFit::Fill))
                                 .child(
                                     div()
                                         .absolute()
