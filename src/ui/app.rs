@@ -263,6 +263,9 @@ pub struct AppRoot {
     transcript_at_bottom_on_leave: bool,
     /// `TEAMS_DEBUG_FRAMES`: (window start, renders in it).
     frame_counter: Option<(std::time::Instant, u32)>,
+    /// Streamer mode: how to smudge mentions in message bodies (needs the
+    /// window, so it's refreshed at the top of each render).
+    body_smudge: Option<super::streamer::SmudgeStyle>,
     /// Until when every frame lands at the bottom: right after a chat opens
     /// its rich-text views settle their heights over a few frames, and a
     /// one-shot scroll-to-bottom would leave the view short of the end (or
@@ -662,6 +665,7 @@ impl AppRoot {
             transcript_user_scrolled: false,
             transcript_at_bottom_on_leave: false,
             frame_counter: None,
+            body_smudge: None,
             transcript_pin_until: None,
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
@@ -3655,6 +3659,11 @@ impl Render for AppRoot {
                 *count = 0;
             }
         }
+        self.body_smudge = self.prefs.streamer_mode.then(|| {
+            let t = Theme::current(cx);
+            let family = window.text_style().font().family;
+            super::streamer::SmudgeStyle::new(window, &family, 400., gpui::FontStyle::Normal, 14., 14. * 1.5, t.text)
+        });
         if self.pending_clear {
             self.pending_clear = false;
             self.input
@@ -3775,7 +3784,11 @@ impl AppRoot {
     ) -> AnyElement {
         let t = Theme::current(cx);
         let entity = cx.entity();
-        let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), msg.html.clone())
+        let html = match &self.body_smudge {
+            Some(style) => super::streamer::redact_mentions(&msg.html, style),
+            None => msg.html.clone(),
+        };
+        let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), html)
             .selectable(true)
             .on_link_click(move |url, _, _, cx| {
                 if is_meeting_link(url) {

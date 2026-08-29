@@ -8240,6 +8240,7 @@ dependencies = [
  "audiopus",
  "base64",
  "chrono",
+ "cosmic-text",
  "cpal",
  "directories",
  "env_logger",

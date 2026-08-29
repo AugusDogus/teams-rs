@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use teams_client::ui::icons::AppAssets;
+use teams_client::ui::streamer::SmudgeHttp;
 
 use teams_client::api::TeamsClient;
 use teams_client::auth::{interactive_login, Session, TokenManager};
@@ -69,7 +70,7 @@ fn main() -> Result<()> {
         // Remote images (inline Fluent emoji from the Teams CDN) render through
         // gpui's image element, which needs an HTTP client to fetch URIs.
         match reqwest_client::ReqwestClient::user_agent("teams-client") {
-            Ok(http) => cx.set_http_client(Arc::new(http)),
+            Ok(http) => cx.set_http_client(Arc::new(SmudgeHttp::wrap(Arc::new(http)))),
             Err(e) => log::warn!(
                 "no HTTP client for remote images; inline emoji will fall back to text: {e}"
             ),
