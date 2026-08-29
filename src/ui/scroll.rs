@@ -318,7 +318,17 @@ impl SmoothScroll {
     /// applied the delta to `handle`.
     pub fn on_wheel(&mut self, handle: &ScrollHandle, delta: &ScrollDelta) {
         let applied = handle.offset();
+        // `shown` is what we saw at the last render, which runs before layout:
+        // right after a programmatic jump (a chat opens and slams to the
+        // bottom with a huge offset) it can be the unclamped value, and using
+        // it as the base would aim the first notch at nothing. Clamp it to
+        // the current range first.
+        let max = handle.max_offset();
         let shown = self.shown.unwrap_or(applied);
+        let shown = point(
+            shown.x.clamp(-max.x.max(px(0.)), px(0.)),
+            shown.y.clamp(-max.y.max(px(0.)), px(0.)),
+        );
         match delta {
             // Precise deltas (trackpad, high-resolution wheel): Chromium
             // scrolls these as they come, and drops any running animation.
@@ -342,7 +352,6 @@ impl SmoothScroll {
                 // run past the end and the way back would first have to eat
                 // that phantom distance (a burst into the end, then a reverse,
                 // felt dead for several notches).
-                let max = handle.max_offset();
                 let wanted = base + notch_delta;
                 let target = to_f64(point(
                     wanted.x.clamp(-max.x.max(px(0.)), px(0.)),

@@ -248,6 +248,17 @@ pub struct AppRoot {
     names_attempted: std::collections::HashSet<String>,
     /// Last read-receipt fetch for the open conversation.
     read_receipts_at: Option<std::time::Instant>,
+    /// Transcript offset at the previous render, to log unexplained jumps.
+    transcript_offset_seen: Option<(f32, f32)>,
+    /// The user scrolled the transcript since this conversation opened, so
+    /// the fresh page must not re-pin them to the bottom.
+    transcript_user_scrolled: bool,
+    /// Until when every frame lands at the bottom: right after a chat opens
+    /// its rich-text views settle their heights over a few frames, and a
+    /// one-shot scroll-to-bottom would leave the view short of the end (or
+    /// snap it there later). Anchoring the bottom for a moment lets the
+    /// content grow upward instead.
+    transcript_pin_until: Option<std::time::Instant>,
     /// (conversation, message id) of the last consumption horizon we sent.
     read_sent: Option<(String, String)>,
     /// Newest message timestamp any other member of the open chat has read.
@@ -626,6 +637,9 @@ impl AppRoot {
             names_attempted: std::collections::HashSet::new(),
             read_receipts_at: None,
             read_sent: None,
+            transcript_offset_seen: None,
+            transcript_user_scrolled: false,
+            transcript_pin_until: None,
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
             msg_images_full: HashMap::new(),
@@ -1718,6 +1732,12 @@ impl AppRoot {
                 self.messages = msgs;
             }
         }
+        // Size the cached transcript's images from disk now, so the cached
+        // frame already has the real layout and the fresh page doesn't grow
+        // it (that growth, plus the re-pin, read as a scroll snap on open).
+        let image_ids: Vec<String> = self.messages.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect();
+        self.fetch_message_images(image_ids, cx);
+        self.transcript_user_scrolled = false;
         // Land at the bottom on the very first frame of the new conversation —
         // without this the old chat's scroll offset shows for a split second
         // before the deferred scroll kicks in.
@@ -1769,6 +1789,15 @@ impl AppRoot {
                             this.messages_sync = Some((conv_for_check.clone(), s));
                         }
                         let mut fresh = build_message_list(&my_id, page.messages);
+                        reflow_log(&format!(
+                            "page arrived silent={silent} delta={is_delta}: had {} msgs [{}..{}], fresh {} [{}..{}]",
+                            this.messages.len(),
+                            this.messages.first().map(|m| m.id.as_str()).unwrap_or("-"),
+                            this.messages.last().map(|m| m.id.as_str()).unwrap_or("-"),
+                            fresh.len(),
+                            fresh.first().map(|m| m.id.as_str()).unwrap_or("-"),
+                            fresh.last().map(|m| m.id.as_str()).unwrap_or("-"),
+                        ));
                         if is_delta {
                             fresh = merge_message_delta(std::mem::take(&mut this.messages), std::mem::take(&mut fresh));
                         }
@@ -1870,7 +1899,7 @@ impl AppRoot {
                         // there. Browsing users often start scrolling up within
                         // the ~500ms before this refresh lands — yanking them
                         // back down reads as a random scroll jump.
-                        if near_bottom && (!silent || changed) {
+                        if near_bottom && !this.transcript_user_scrolled && (!silent || changed) {
                             this.scroll_transcript_to_bottom(cx);
                         }
                         if !silent {
@@ -1991,8 +2020,9 @@ impl AppRoot {
     /// layout, so the first painted frame is already at the bottom instead of
     /// briefly showing the previous scroll position), then corrected exactly
     /// one tick later once the list has laid out.
-    fn scroll_transcript_to_bottom(&self, cx: &mut Context<Self>) {
+    fn scroll_transcript_to_bottom(&mut self, cx: &mut Context<Self>) {
         reflow_log("scroll_to_bottom slam");
+        self.transcript_pin_until = Some(std::time::Instant::now() + Duration::from_millis(1500));
         self.transcript_scroll
             .set_offset(gpui::point(px(0.), px(-1_000_000.)));
         cx.spawn(async move |this, cx| {
@@ -3015,6 +3045,7 @@ impl AppRoot {
                             .overflow_y_scroll()
                             .track_scroll(&self.transcript_scroll)
                             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+                                this.transcript_user_scrolled = true;
                                 this.transcript_smooth.on_wheel(&this.transcript_scroll, &e.delta);
                                 cx.notify();
                             }))
@@ -3493,6 +3524,34 @@ impl Render for AppRoot {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
 
+        // Bottom anchoring after a jump to the bottom (see `transcript_pin_until`).
+        if let Some(until) = self.transcript_pin_until {
+            if self.transcript_user_scrolled || std::time::Instant::now() > until {
+                self.transcript_pin_until = None;
+            } else {
+                self.transcript_scroll.scroll_to_bottom();
+                window.request_animation_frame();
+            }
+        }
+        // Diagnostics: a transcript offset that moved a lot between two
+        // renders without a wheel animation is a scroll reset; log it with
+        // the range so the cause can be traced in reflow.log.
+        {
+            let off = f32::from(self.transcript_scroll.offset().y);
+            let max = f32::from(self.transcript_scroll.max_offset().y);
+            if let Some((prev_off, prev_max)) = self.transcript_offset_seen {
+                let moved = (off - prev_off).abs();
+                if moved > 300.0 && off > -900_000.0 && prev_off > -900_000.0 {
+                    reflow_log(&format!(
+                        "transcript offset moved {prev_off:.0} -> {off:.0} (max {prev_max:.0} -> {max:.0}) without wheel"
+                    ));
+                }
+                if (max - prev_max).abs() > 100.0 {
+                    reflow_log(&format!("transcript content height changed: max {prev_max:.0} -> {max:.0} ({} msgs, {} images sized)", self.messages.len(), self.msg_image_dims.len()));
+                }
+            }
+            self.transcript_offset_seen = Some((off, max));
+        }
         // Step any eased wheel scroll; keep frames coming while one is live.
         let animating = self.sidebar_smooth.tick(self.sidebar_scroll.base_handle())
             | self.transcript_smooth.tick(&self.transcript_scroll)
