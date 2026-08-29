@@ -202,6 +202,16 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   that stays silent for 6 s (the SFU answers with its cached keyframe).
   Test hooks: `PROBE_CAMERA_TOGGLE=<s>`, `TEAMS_DEBUG_SIGNAL_VIDEO_ONCE`.
 
+- [x] **Cameras toggled mid-call; long calls.** Two findings from a live
+  test with the web client toggling its camera: (1) the SFU only tells a
+  sender to start on a *new* subscription, so a slot must be released
+  (`sourceId: -1`, the web client's `MSI.unsubscribe`) when its source goes
+  `recvonly` and subscribed again when it comes back; a plain re-request
+  answers `ok` but nothing flows. (2) Trouter closes a socket after ~200 s
+  without a client `ping` event (`5:N+::{"name":"ping"}`, every 40 s in the
+  web client), which silently ended all call notifications four minutes in;
+  both Trouter connections now ping every 30 s.
+
 Remaining:
 - [ ] Multiple remote cameras at once. The SFU answers port 0 for every
   `main-video` section after the first, whatever we tried: 4 sections with

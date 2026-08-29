@@ -81,8 +81,23 @@ async fn connect_once(
         .context("trouter websocket connect failed")?;
     log::info!("trouter: websocket connected");
 
-    while let Some(msg) = ws.next().await {
-        let msg = msg.context("trouter websocket read")?;
+    // Client-side `ping` events keep the socket open (Trouter drops it after
+    // ~200 s without one; the web client pings every 40 s).
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(30));
+    ping.tick().await;
+    let mut ping_id: u64 = 100;
+    loop {
+        let msg = tokio::select! {
+            m = ws.next() => match m {
+                Some(m) => m.context("trouter websocket read")?,
+                None => break,
+            },
+            _ = ping.tick() => {
+                ping_id += 1;
+                ws.send(Message::Text(format!("5:{ping_id}+::{{\"name\":\"ping\"}}"))).await?;
+                continue;
+            }
+        };
         let text = match msg {
             Message::Text(t) => t,
             Message::Ping(p) => {

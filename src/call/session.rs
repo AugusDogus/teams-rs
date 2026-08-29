@@ -891,6 +891,9 @@ fn publish_roster(
     );
 }
 
+/// `sourceId` that releases a receive slot (the web client's `MSI.unsubscribe`).
+const UNSUBSCRIBE: i64 = -1;
+
 /// Which remote sources we've asked the SFU to put on our receive slots.
 #[derive(Default)]
 struct Subscriptions {
@@ -955,12 +958,18 @@ fn reconcile_subscriptions(
         .max_by_key(|(_, s)| *s)
         .or_else(|| roster.get(me).filter(|p| p.active).and_then(|p| p.video_source.map(|s| (p.id.clone(), s))));
     if let (Some(msid), true) = (subs.camera_msid.as_deref(), want_video != subs.video) {
-        match &want_video {
-            Some((_, source)) => {
-                subs.seq += 1;
-                send_source_request(call, CAMERA_SLOT, msid, *source, subs.seq);
-            }
-            None => drop_frame(call, CAMERA_SLOT),
+        // Release the slot first: the SFU only tells a sender to start on a
+        // *new* subscription, so a source that stopped and came back (a
+        // camera toggled off/on) never restarts unless we unsubscribe in
+        // between, as the web client does (sourceId -1).
+        if subs.video.is_some() {
+            subs.seq += 1;
+            send_source_request(call, CAMERA_SLOT, msid, UNSUBSCRIBE, subs.seq);
+            drop_frame(call, CAMERA_SLOT);
+        }
+        if let Some((_, source)) = &want_video {
+            subs.seq += 1;
+            send_source_request(call, CAMERA_SLOT, msid, *source, subs.seq);
         }
         subs.video = want_video;
         changed = true;
@@ -971,12 +980,14 @@ fn reconcile_subscriptions(
         roster.values().filter(|p| p.active).find_map(|p| p.share_source)
     };
     if let (Some(msid), true) = (subs.share_msid.as_deref(), want_share != subs.share) {
-        match want_share {
-            Some(source) => {
-                subs.seq += 1;
-                send_source_request(call, SHARE_SLOT, msid, source, subs.seq);
-            }
-            None => drop_frame(call, SHARE_SLOT),
+        if subs.share.is_some() {
+            subs.seq += 1;
+            send_source_request(call, SHARE_SLOT, msid, UNSUBSCRIBE, subs.seq);
+            drop_frame(call, SHARE_SLOT);
+        }
+        if let Some(source) = want_share {
+            subs.seq += 1;
+            send_source_request(call, SHARE_SLOT, msid, source, subs.seq);
         }
         subs.share = want_share;
     }
@@ -1243,8 +1254,40 @@ pub(crate) async fn connect_calling_trouter(
     // 200 response (a type-3 frame echoing the request's correlation headers), or
     // the media controller reports "Invoke Transport Api failed". Type-5 socket.io
     // events take a bare `6:::` ack.
+    // Trouter expects a client `ping` event within the `timeout` from the
+    // connect URL (40 s); without one it closes the socket after ~200 s and
+    // every call notification after that is lost.
     tokio::spawn(async move {
-        while let Some(Ok(msg)) = ws.next().await {
+        let mut ping = tokio::time::interval(Duration::from_secs(30));
+        ping.tick().await;
+        let mut ping_id: u64 = 100;
+        loop {
+            let msg = tokio::select! {
+                m = ws.next() => match m {
+                    Some(Ok(m)) => m,
+                    Some(Err(e)) => {
+                        log::warn!("calling trouter read: {e}");
+                        break;
+                    }
+                    None => break,
+                },
+                _ = ping.tick() => {
+                    ping_id += 1;
+                    if let Err(e) = ws.send(Message::Text(format!("5:{ping_id}+::{{\"name\":\"ping\"}}"))).await {
+                        log::warn!("calling trouter ping: {e}");
+                        break;
+                    }
+                    continue;
+                }
+            };
+            if let Message::Ping(p) = &msg {
+                let _ = ws.send(Message::Pong(p.clone())).await;
+                continue;
+            }
+            if matches!(msg, Message::Close(_)) {
+                log::info!("calling trouter: server closed connection");
+                break;
+            }
             if let Message::Text(t) = msg {
                 let mut p = t.splitn(4, ':');
                 let ptype = p.next().unwrap_or("");
