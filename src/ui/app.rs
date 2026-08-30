@@ -384,6 +384,8 @@ pub struct AppRoot {
     reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     /// Open per-message overflow ("…") menu: `(message index, position)`.
     msg_menu: Option<(usize, gpui::Point<Pixels>)>,
+    /// Open sidebar chat menu: `(chat id, unread, position)`.
+    sidebar_menu: Option<(String, bool, gpui::Point<Pixels>)>,
     /// Message being replied to, shown as a chip over the composer.
     composing_reply: Option<ReplyTo>,
     /// Id of our message being edited in the composer.
@@ -831,6 +833,7 @@ impl AppRoot {
             hovered_msg: None,
             reaction_picker: None,
             msg_menu: None,
+            sidebar_menu: None,
             composing_reply: None,
             editing_msg: None,
             pending_prefill: None,
@@ -3891,6 +3894,70 @@ impl AppRoot {
         cx.notify();
     }
 
+    pub(super) fn open_sidebar_menu(&mut self, id: String, unread: bool, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.sidebar_menu = Some((id, unread, pos));
+        cx.notify();
+    }
+
+    /// The sidebar chat's right-click menu, themed like the message menus.
+    fn render_sidebar_menu(&self, id: String, unread: bool, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(160.));
+        menu = menu.child(if unread {
+            div()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child("Mark as read")
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.sidebar_menu = None;
+                        this.mark_chat_read(&id, cx);
+                    }),
+                )
+        } else {
+            div()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .text_color(t.text_ghost)
+                .child("Mark as read")
+        });
+        div()
+            .id("sidebar-menu-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.sidebar_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .position(pos)
+                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                        .child(
+                            menu.bg(t.raised)
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .occlude(),
+                        ),
+                )
+                .with_priority(60),
+            )
+    }
+
     fn open_msg_menu(&mut self, ix: usize, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.reaction_picker = None;
         self.msg_menu = Some((ix, pos));
@@ -3975,7 +4042,9 @@ impl AppRoot {
                 }
             }))
             .absolute()
-            .top(px(0.))
+            // Mostly above the bubble (its own hover keeps it alive out
+            // there), overlapping only the top quarter or so.
+            .top(px(-10.))
             .right(px(0.))
             .gap(px(1.))
             .p(px(3.))
@@ -4754,9 +4823,12 @@ impl Render for AppRoot {
                 if ks.modifiers.control && ks.key == "k" {
                     this.open_search(cx);
                     cx.stop_propagation();
-                } else if ks.key == "escape" && (this.reaction_picker.is_some() || this.msg_menu.is_some()) {
+                } else if ks.key == "escape"
+                    && (this.reaction_picker.is_some() || this.msg_menu.is_some() || this.sidebar_menu.is_some())
+                {
                     this.reaction_picker = None;
                     this.msg_menu = None;
+                    this.sidebar_menu = None;
                     cx.notify();
                     cx.stop_propagation();
                 } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some()) && !this.search_open && this.event_modal.is_none() {
@@ -4790,6 +4862,7 @@ impl Render for AppRoot {
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
             .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
             .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, window, cx)))
+            .when_some(self.sidebar_menu.clone(), |d, (id, unread, pos)| d.child(self.render_sidebar_menu(id, unread, pos, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
