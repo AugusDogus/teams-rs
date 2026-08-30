@@ -4,3 +4,4 @@ target/
 .env
 secrets/
 vendor/zed/
+*.har
