@@ -299,8 +299,6 @@ impl AppRoot {
         let receipts_toggle = toggle_switch("read-receipts-toggle", read_receipts, theme, cx, |this, _, cx| this.toggle_read_receipts_pref(cx));
         let streamer_mode = self.prefs.streamer_mode;
         let streamer_toggle = toggle_switch("streamer-mode-toggle", streamer_mode, theme, cx, |this, _, cx| this.toggle_streamer_mode_pref(cx));
-        let invert_scroll = self.prefs.invert_scroll;
-        let invert_toggle = toggle_switch("invert-scroll-toggle", invert_scroll, theme, cx, |this, _, cx| this.toggle_invert_scroll_pref(cx));
         card(
             theme,
             vec![
@@ -321,12 +319,6 @@ impl AppRoot {
                     "Streamer mode",
                     "Blur people's names and show initials instead of profile pictures, so a stream or recording doesn't reveal who you talk to.",
                     streamer_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Invert scroll direction",
-                    "Scroll the content the way the wheel or your fingers move, like a touch screen, instead of the other way round.",
-                    invert_toggle.into_any_element(),
                 ),
             ],
         )

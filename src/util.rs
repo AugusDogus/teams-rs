@@ -135,6 +135,23 @@ fn attr_values(html: &str, name: &str) -> Vec<String> {
 /// Convert a Teams HTML message body into readable plain text. This is a
 /// deliberately small pass: strip tags, decode the handful of entities Teams
 /// emits, and collapse whitespace. Rich rendering can come later.
+/// Every `href="…"` in a snippet of message HTML, in order (entity-decoded
+/// enough for a URL: `&amp;` back to `&`).
+pub fn hrefs(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("href=\"") {
+        let after = &rest[i + 6..];
+        let Some(end) = after.find('"') else { break };
+        let url = &after[..end];
+        if !url.is_empty() {
+            out.push(url.replace("&amp;", "&"));
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
 pub fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut chars = html.chars().peekable();

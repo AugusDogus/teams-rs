@@ -342,6 +342,9 @@ pub struct AppRoot {
     search: Entity<InputState>,
     search_query: String,
     search_open: bool,
+    /// Message index under the pointer when a right-click opened the
+    /// transcript's context menu (set by the item, cleared each right-down).
+    context_msg: Option<usize>,
     /// AMS object id of the message image expanded in the lightbox overlay.
     lightbox: Option<String>,
     /// Lightbox zoom factor: 1.0 = fit-to-window, up to 8x.
@@ -444,14 +447,11 @@ pub struct Prefs {
     /// Hide who you talk to: names are smudged and profile pictures give way
     /// to initials, for screen sharing or recording.
     pub streamer_mode: bool,
-    /// Wheel and trackpad move the content the way they move ("natural"
-    /// scrolling) instead of the view.
-    pub invert_scroll: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: ThemePreference::System, meeting_window: true, read_receipts: true, streamer_mode: false, invert_scroll: false }
+        Self { theme: ThemePreference::System, meeting_window: true, read_receipts: true, streamer_mode: false }
     }
 }
 
@@ -759,14 +759,15 @@ impl AppRoot {
             transcript_bar: ScrollbarState::new(),
             settings_bar: ScrollbarState::new(),
             autoscroll: None,
-            sidebar_smooth: SmoothScroll::new(prefs.invert_scroll),
-            transcript_smooth: SmoothScroll::new(prefs.invert_scroll),
-            cal_smooth: SmoothScroll::new(prefs.invert_scroll),
-            settings_smooth: SmoothScroll::new(prefs.invert_scroll),
+            sidebar_smooth: SmoothScroll::default(),
+            transcript_smooth: SmoothScroll::default(),
+            cal_smooth: SmoothScroll::default(),
+            settings_smooth: SmoothScroll::default(),
             input,
             search,
             search_query: String::new(),
             search_open: false,
+            context_msg: None,
             lightbox: None,
             lightbox_zoom: 1.0,
             lightbox_pan: (0., 0.),
@@ -2242,14 +2243,6 @@ impl AppRoot {
         cx.notify();
     }
 
-    pub(super) fn toggle_invert_scroll_pref(&mut self, cx: &mut Context<Self>) {
-        self.prefs.invert_scroll = !self.prefs.invert_scroll;
-        self.prefs.save();
-        for smooth in [&mut self.sidebar_smooth, &mut self.transcript_smooth, &mut self.cal_smooth, &mut self.settings_smooth] {
-            smooth.invert = self.prefs.invert_scroll;
-        }
-        cx.notify();
-    }
 
     /// See [`Look::name_el`].
     fn name_el(&self, name: &str) -> AnyElement {
@@ -3040,7 +3033,7 @@ impl AppRoot {
             // a typical height until measured, so the scroll range and the
             // scrollbar are sensible before the history is laid out.
             self.transcript_list.reset_with_uniform_height(new.len(), px(Self::TYPICAL_MESSAGE_H));
-            self.transcript_smooth = SmoothScroll::new(self.prefs.invert_scroll);
+            self.transcript_smooth = SmoothScroll::default();
             if std::env::var_os("TEAMS_DEBUG_LIST").is_some() {
                 eprintln!("list reset: {} items, max_offset_for_scrollbar={:?}", new.len(), self.transcript_list.max_offset_for_scrollbar().y);
             }
@@ -3082,6 +3075,12 @@ impl AppRoot {
             .flex()
             .justify_center()
             .pb(px(GAP))
+            // Which message a right-click lands on, for the context menu
+            // (which is built on this same mouse-down, at the container).
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, _, _, _| this.context_msg = Some(ix)),
+            )
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, is_last_own, cx)))
             .into_any_element()
     }
@@ -3157,25 +3156,60 @@ impl AppRoot {
                     )
                     .child(wheel_capture)
                     .child(super::scrollbar::vertical(&target, &self.transcript_bar))
+                    // The capture phase runs container-first, so this clears
+                    // before the message under the pointer records itself and
+                    // the menu (bubble, registered earliest, so last) is built.
+                    .capture_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, _, _| {
+                        if e.button == gpui::MouseButton::Right {
+                            this.context_msg = None;
+                        }
+                    }))
                     // Right-click → Copy for selected message text. The text is
                     // captured when the menu opens: the later left-click on the
                     // menu item clears the window selection before any action
                     // could read it, so dispatching Copy would copy nothing.
-                    .context_menu(|menu, window, cx| {
-                        let text = gpui_base::TextSelection::selected_text(window, cx)
-                            .trim()
-                            .to_string();
-                        let enabled = !text.is_empty();
-                        let mut item = gpui_component::menu::PopupMenuItem::new("Copy")
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    text.clone(),
-                                ));
+                    .context_menu({
+                        let app = cx.entity();
+                        move |menu, window, cx| {
+                            use gpui_component::menu::PopupMenuItem;
+                            let text = gpui_base::TextSelection::selected_text(window, cx)
+                                .trim()
+                                .to_string();
+                            let (msg_text, link) = {
+                                let this = app.read(cx);
+                                let msg = this.context_msg.and_then(|ix| this.messages.get(ix));
+                                (
+                                    msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default(),
+                                    msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next()),
+                                )
+                            };
+                            let mut item = PopupMenuItem::new("Copy").on_click({
+                                let text = text.clone();
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                                }
                             });
-                        if !enabled {
-                            item = item.disabled(true);
+                            if text.is_empty() {
+                                item = item.disabled(true);
+                            }
+                            let mut menu = menu.item(item);
+                            let mut whole = PopupMenuItem::new("Copy message").on_click({
+                                let msg_text = msg_text.clone();
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(msg_text.clone()));
+                                }
+                            });
+                            if msg_text.is_empty() {
+                                whole = whole.disabled(true);
+                            }
+                            menu = menu.item(whole);
+                            if let Some(url) = link {
+                                menu = menu.item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
+                                }));
+                            }
+                            menu
                         }
-                        menu.item(item)
                     }),
             )
             .child(self.render_composer_view(has_selection, sending, cx))
@@ -3754,6 +3788,17 @@ impl Render for AppRoot {
             .relative()
             .bg(t.canvas)
             .text_color(t.text)
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                let ks = &ev.keystroke;
+                if ks.modifiers.control && ks.key == "k" {
+                    this.open_search(cx);
+                    cx.stop_propagation();
+                } else if ks.key == "escape" && this.search_open {
+                    this.close_search(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 h_flex()
                     .size_full()
@@ -3796,7 +3841,20 @@ impl AppRoot {
         };
         let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), html)
             .selectable(true)
-            .on_link_click(move |url, _, _, cx| {
+            .on_link_click(move |url, event, _, cx| {
+                // A right-click is for the context menu, not a visit (without
+                // this it joined meetings); left and middle open, like a
+                // browser.
+                let activates = match event {
+                    gpui::ClickEvent::Mouse(c) => {
+                        matches!(c.up.button, gpui::MouseButton::Left | gpui::MouseButton::Middle)
+                    }
+                    gpui::ClickEvent::Keyboard(_) => true,
+                    gpui::ClickEvent::Touch(t) => !t.long_press,
+                };
+                if !activates {
+                    return;
+                }
                 if is_meeting_link(url) {
                     entity.update(cx, |this, cx| this.start_call(url, cx));
                 } else {
