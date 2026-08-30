@@ -16,6 +16,7 @@ use gpui::{
     ListSizingBehavior, ParentElement, Pixels, Render, SharedString, Size,
     StatefulInteractiveElement, Styled, WeakEntity, Window,
 };
+use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _, VirtualListScrollHandle};
 
 use super::app::{rel_time, AppRoot, ChatVm, SideRow, RECENT_PAGE};
@@ -212,6 +213,9 @@ impl SidebarView {
 
         let color_key = chat.user_id.clone().unwrap_or_else(|| chat.id.clone());
         let avatar = look.avatar_el(&look.avatar_title(chat), &color_key, chat.user_id.as_deref(), 32.);
+        let menu_app = self.app.clone();
+        let menu_id = chat.id.clone();
+        let menu_unread = chat.unread;
         h_flex()
             .id(SharedString::from(format!("c-{}", chat.id)))
             .w_full()
@@ -277,7 +281,19 @@ impl SidebarView {
                     .items_end()
                     .justify_between()
                     .child(if chat.unread {
-                        div().size(px(7.)).rounded_full().bg(t.accent).into_any_element()
+                        div().size(px(7.)).rounded_full().bg(t.accent)// The context menu wraps the element, so it goes last in the chain.
+            .context_menu(move |menu, _, _| {
+                let app = menu_app.clone();
+                let id = menu_id.clone();
+                let mut item = PopupMenuItem::new("Mark as read").on_click(move |_, _, cx| {
+                    let _ = app.update(cx, |this, cx| this.mark_chat_read(&id, cx));
+                });
+                if !menu_unread {
+                    item = item.disabled(true);
+                }
+                menu.item(item)
+            })
+            .into_any_element()
                     } else {
                         div().into_any_element()
                     })

@@ -95,6 +95,9 @@ pub(super) struct ChatVm {
     /// ISO timestamp of the last message, for the relative-age label.
     #[serde(default)]
     pub(super) last_time: Option<String>,
+    /// Id of the last message, for marking the chat read.
+    #[serde(default)]
+    pub(super) last_id: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1780,6 +1783,47 @@ impl AppRoot {
         self.look().avatar_el(name, color_key, user_id, size)
     }
 
+    fn set_chat_unread(&mut self, id: &str, unread: bool) {
+        for c in self
+            .folders
+            .iter_mut()
+            .flat_map(|f| f.chats.iter_mut())
+            .chain(self.recent.iter_mut())
+            .chain(self.teams.iter_mut().flat_map(|t| t.channels.iter_mut()))
+        {
+            if c.id == id {
+                c.unread = unread;
+            }
+        }
+    }
+
+    /// Sidebar "Mark as read": clear the badge, and move our consumption
+    /// horizon to the chat's last message (that is what makes it read in
+    /// every other Teams client) unless read receipts are off, in which case
+    /// the badge clears here only, like reading it here does.
+    pub(super) fn mark_chat_read(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.set_chat_unread(id, false);
+        cx.notify();
+        if !self.prefs.read_receipts {
+            return;
+        }
+        let Some(last) = self.find_chat(id).and_then(|c| c.last_id.clone()) else {
+            return;
+        };
+        let Ok(last) = last.parse::<i64>() else { return };
+        let conv_id = id.to_string();
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.set_consumption_horizon(&conv_id, last).await },
+            |_, result, _| {
+                if let Err(e) = result {
+                    log::warn!("mark as read not sent: {e:#}");
+                }
+            },
+        );
+    }
+
     fn find_chat(&self, id: &str) -> Option<&ChatVm> {
         self.folders
             .iter()
@@ -1824,6 +1868,10 @@ impl AppRoot {
             return;
         }
         let opened_at = std::time::Instant::now();
+        // Opening a chat reads it: clear the badge now instead of waiting a
+        // sidebar refresh round-trip (the receipt itself goes out once the
+        // fresh page lands, in `mark_open_conversation_read`).
+        self.set_chat_unread(&id, false);
         self.selected = Some(id);
         self.selected_title = title;
         self.messages.clear();
@@ -5338,6 +5386,7 @@ fn build_sidebar(
                     user_id: None,
                     member_ids: Vec::new(),
                     last_time: None,
+                    last_id: None,
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -5368,6 +5417,9 @@ fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: C
         }
         found = true;
         existing.unread = fresh.unread;
+        if fresh.last_id.is_some() {
+            existing.last_id = fresh.last_id.clone();
+        }
         if !fresh.preview.is_empty() {
             existing.preview = fresh.preview.clone();
             existing.preview_icon = fresh.preview_icon;
@@ -5434,6 +5486,7 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         user_id: is_self.then(|| my_id.to_string()),
         member_ids: Vec::new(),
         last_time: None,
+        last_id: None,
     }
 }
 
@@ -5443,6 +5496,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         let mut vm = synthesize_chat(&c.id, my_mri.strip_prefix("8:orgid:").unwrap_or(""), my_name);
         vm.unread = !c.is_read;
         if let Some(m) = c.last_message.as_ref() {
+            vm.last_id = m.id.clone();
             if let Some(content) = m.content.as_deref() {
                 let p = Preview::line(content, true);
                 vm.preview = p.text;
@@ -5535,6 +5589,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         user_id,
         member_ids,
         last_time: last.and_then(|m| m.compose_time.clone()),
+        last_id: last.and_then(|m| m.id.clone()),
     }
 }
 
@@ -6029,6 +6084,7 @@ mod delta_tests {
             user_id: None,
             member_ids: Vec::new(),
             last_time: time.map(String::from),
+            last_id: None,
         }
     }
 

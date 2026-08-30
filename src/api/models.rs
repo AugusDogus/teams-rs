@@ -96,6 +96,10 @@ pub struct Member {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LastMessage {
+    /// The message's id (a millisecond timestamp), what a consumption
+    /// horizon ("read up to here") points at.
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(default)]
     pub content: Option<String>,
     #[serde(default)]
