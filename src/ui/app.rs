@@ -2705,6 +2705,15 @@ impl AppRoot {
         self.call_window.is_some() || self.call_window_opening
     }
 
+    /// Whether something is drawn over the transcript that should get the
+    /// wheel (and other input) instead of it.
+    fn transcript_covered(&self) -> bool {
+        self.lightbox.is_some()
+            || self.search_open
+            || self.event_modal.is_some()
+            || ((self.call.is_some() || self.prejoin.is_some()) && !self.call_in_own_window())
+    }
+
     fn is_expanded(&self, key: &str) -> bool {
         self.expanded.get(key).copied().unwrap_or(true)
     }
@@ -3405,6 +3414,14 @@ impl AppRoot {
                     let target = target.clone();
                     window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, window, cx| {
                         if phase != gpui::DispatchPhase::Capture || !bounds.contains(&e.position) {
+                            return;
+                        }
+                        // An overlay above the transcript (the image lightbox,
+                        // search, an event card, a call surface) owns the
+                        // wheel: this capture listener fires regardless of
+                        // what's on top, and stealing the event scrolled and
+                        // zoomed the chat behind the overlay.
+                        if app.read(cx).transcript_covered() {
                             return;
                         }
                         let e = e.clone();
