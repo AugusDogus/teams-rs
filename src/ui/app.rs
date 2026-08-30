@@ -402,6 +402,8 @@ pub struct AppRoot {
     /// When the pointer left the hovered message (grace window before the
     /// reactor bar unmounts, so travelling onto it never loses it).
     hover_gone_at: Option<std::time::Instant>,
+    /// Last frame's [`Self::hover_pinned_now`], to notice an overlay closing.
+    hover_pinned: bool,
     /// Calendar event whose details card is open.
     event_modal: Option<EventVm>,
     /// AMS object id of the message image expanded in the lightbox overlay.
@@ -841,6 +843,7 @@ impl AppRoot {
             reaction_art_requested: HashSet::new(),
             hover_bar: false,
             hover_gone_at: None,
+            hover_pinned: false,
             event_modal: None,
             lightbox: None,
             lightbox_zoom: 1.0,
@@ -3877,9 +3880,23 @@ impl AppRoot {
             if changed {
                 cx.notify();
             }
-        } else if self.hovered_msg == Some(ix) && !self.hover_bar && self.hover_gone_at.is_none() {
+        } else if self.hovered_msg == Some(ix) && !self.hover_bar && self.hover_gone_at.is_none() && !self.hover_pinned_now() {
             self.hover_gone_at = Some(std::time::Instant::now());
             cx.notify();
+        }
+    }
+
+    /// An overlay belonging to the hovered message (its overflow menu or
+    /// reaction picker) is open: its scrim takes the pointer, but the bar
+    /// should stay put under it, like Discord's.
+    fn hover_pinned_now(&self) -> bool {
+        let Some(ix) = self.hovered_msg else { return false };
+        if matches!(self.msg_menu, Some((menu_ix, _)) if menu_ix == ix) {
+            return true;
+        }
+        match (&self.reaction_picker, self.messages.get(ix)) {
+            (Some((id, _)), Some(m)) => *id == m.id,
+            _ => false,
         }
     }
 
@@ -3889,7 +3906,7 @@ impl AppRoot {
         self.hover_bar = hovered && self.hovered_msg == Some(ix);
         if hovered {
             self.hover_gone_at = None;
-        } else if self.hovered_msg == Some(ix) && self.hover_gone_at.is_none() {
+        } else if self.hovered_msg == Some(ix) && self.hover_gone_at.is_none() && !self.hover_pinned_now() {
             // Grace; cancelled by the next move over the bubble or the bar.
             self.hover_gone_at = Some(std::time::Instant::now());
         }
@@ -4110,7 +4127,9 @@ impl AppRoot {
             gpui::MouseButton::Left,
             cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 this.reaction_picker = None;
-                this.msg_menu = Some((ix, e.position));
+                // Just below the bar, so the menu doesn't cover the bar it
+                // came from (the bar stays pinned while the menu is open).
+                this.msg_menu = Some((ix, e.position + gpui::point(px(0.), px(18.))));
                 cx.notify();
             }),
         ));
@@ -4753,9 +4772,18 @@ impl Render for AppRoot {
         }
 
         // Reactor-bar hover grace: unmount only after the pointer has been
-        // off both the bubble and the bar for a beat.
+        // off both the bubble and the bar for a beat. While the message's
+        // menu or picker is open the bar is pinned; when that closes, the
+        // grace starts (a move over the bubble or bar re-arms it).
+        let pinned = self.hover_pinned_now();
+        if self.hover_pinned && !pinned && self.hovered_msg.is_some() && self.hover_gone_at.is_none() {
+            self.hover_gone_at = Some(std::time::Instant::now());
+        }
+        self.hover_pinned = pinned;
         if let Some(gone) = self.hover_gone_at {
-            if gone.elapsed() > Duration::from_millis(250) {
+            if pinned {
+                self.hover_gone_at = None;
+            } else if gone.elapsed() > Duration::from_millis(250) {
                 self.hover_gone_at = None;
                 self.hover_bar = false;
                 self.hovered_msg = None;
