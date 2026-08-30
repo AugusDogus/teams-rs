@@ -3001,6 +3001,9 @@ impl AppRoot {
         h.finish()
     }
 
+    /// Height assumed for a message the list hasn't measured yet.
+    const TYPICAL_MESSAGE_H: f32 = 80.;
+
     /// Bring the list's items in line with `messages`: splice the changed
     /// run (an appended page, prepended history, or a whole new chat) and
     /// re-measure messages whose content changed in place (an image that
@@ -3020,7 +3023,19 @@ impl AppRoot {
             .count();
         let old_mid = prefix..old.len() - suffix;
         let new_mid = new.len() - suffix - prefix;
-        if !old_mid.is_empty() || new_mid > 0 {
+        if prefix == 0 && suffix == 0 {
+            // A different conversation: start over, with every item carrying
+            // a typical height until measured, so the scroll range and the
+            // scrollbar are sensible before the history is laid out.
+            self.transcript_list.reset_with_uniform_height(new.len(), px(Self::TYPICAL_MESSAGE_H));
+            self.transcript_smooth = SmoothScroll::default();
+            if std::env::var_os("TEAMS_DEBUG_LIST").is_some() {
+                eprintln!("list reset: {} items, max_offset_for_scrollbar={:?}", new.len(), self.transcript_list.max_offset_for_scrollbar().y);
+            }
+        } else if !old_mid.is_empty() || new_mid > 0 {
+            if std::env::var_os("TEAMS_DEBUG_LIST").is_some() {
+                eprintln!("list splice: {old_mid:?} -> {new_mid} (prefix {prefix}, suffix {suffix}, old {} new {})", old.len(), new.len());
+            }
             self.transcript_list.splice(old_mid, new_mid);
         }
         for i in 0..prefix {
@@ -5488,7 +5503,7 @@ pub(super) fn rel_time(iso: &str) -> Option<String> {
 }
 
 fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
-    msgs.into_iter()
+    let mut vms: Vec<MessageVm> = msgs.into_iter()
         .filter(|m| {
             matches!(m.kind.as_deref(), Some("Message"))
                 && matches!(m.messagetype.as_deref(), Some("RichText/Html") | Some("Text"))
@@ -5535,7 +5550,13 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 reply,
             })
         })
-        .collect()
+        .collect();
+    // One order everywhere (ids are arrival timestamps): the service lists
+    // near-simultaneous messages in a slightly different order than
+    // `merge_message_delta` does, and a reorder between a cached page and a
+    // fresh one would otherwise read as a block of messages replaced.
+    vms.sort_by_key(|m| m.id.parse::<i64>().unwrap_or(i64::MAX));
+    vms
 }
 
 /// Normalize a Teams reaction key to one we have a bundled image for.

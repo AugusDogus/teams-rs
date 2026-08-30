@@ -7,7 +7,7 @@
 //! helpers therefore detect "someone else moved it" through
 //! [`ScrollTarget::position`], a logical position that heights don't affect.
 
-use gpui::{point, px, ListState, Pixels, Point, ScrollHandle};
+use gpui::{point, px, FollowMode, ListState, Pixels, Point, ScrollHandle};
 
 #[derive(Clone)]
 pub enum ScrollTarget {
@@ -56,20 +56,14 @@ impl ScrollTarget {
         }
     }
 
-    /// How far the content can scroll (positive), as far as is known. A
-    /// list with unmeasured items reports an unbounded range so callers
-    /// don't clamp against a height that is still growing; the list clamps
-    /// itself at its real ends.
+    /// How far the content can scroll (positive). For a list this is from
+    /// measured heights plus the size hints of unmeasured items (a whole
+    /// chat is loaded with a uniform hint), so it's an estimate that firms
+    /// up as items get measured; the list clamps itself at its real ends.
     pub fn max_offset(&self) -> Point<Pixels> {
         match self {
             ScrollTarget::Handle(h) => h.max_offset(),
-            ScrollTarget::List(l) => {
-                if l.is_scrolled_to_end().is_none() {
-                    point(px(0.), px(1.0e7))
-                } else {
-                    l.max_offset_for_scrollbar()
-                }
-            }
+            ScrollTarget::List(l) => l.max_offset_for_scrollbar(),
         }
     }
 
@@ -97,6 +91,11 @@ impl ScrollTarget {
                 // smaller ones wait for the animation to catch up.
                 let wanted = px(f32::from(offset.y).round());
                 if wanted == current || (l.is_following_tail() && wanted - current < px(2.)) {
+                    return;
+                }
+                if Self::list_at_end(l, wanted) {
+                    // The end proper, and keep following new messages.
+                    l.set_follow_mode(FollowMode::Tail);
                     return;
                 }
                 // Not `ListState::scroll_by`: at the end of a bottom-aligned
@@ -155,7 +154,22 @@ impl ScrollTarget {
     pub fn set_offset_from_scrollbar(&self, offset: Point<Pixels>) {
         match self {
             ScrollTarget::Handle(h) => h.set_offset(offset),
-            ScrollTarget::List(l) => l.set_offset_from_scrollbar(offset),
+            ScrollTarget::List(l) => {
+                if Self::list_at_end(l, offset.y) {
+                    l.set_follow_mode(FollowMode::Tail);
+                } else {
+                    l.set_offset_from_scrollbar(offset);
+                }
+            }
         }
+    }
+
+    /// Whether an offset means "the end" of a list. The list's own range
+    /// includes its padding, which `max_offset_for_scrollbar` leaves out,
+    /// so an offset at our maximum would otherwise stop a few pixels short
+    /// of the end and never resume following the tail.
+    fn list_at_end(l: &ListState, offset_y: Pixels) -> bool {
+        let max = l.max_offset_for_scrollbar().y;
+        max > px(0.) && -offset_y >= max - px(2.)
     }
 }
