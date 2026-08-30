@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -397,6 +397,8 @@ pub struct AppRoot {
     /// How often each reaction key has been used here; the hover bar shows
     /// the top three. Persisted.
     reaction_usage: HashMap<String, u32>,
+    /// Reaction keys whose Fluent artwork has been asked of the CDN.
+    reaction_art_requested: HashSet<String>,
     /// Calendar event whose details card is open.
     event_modal: Option<EventVm>,
     /// AMS object id of the message image expanded in the lightbox overlay.
@@ -833,6 +835,7 @@ impl AppRoot {
             editing_msg: None,
             pending_prefill: None,
             reaction_usage: store::load("reaction-usage.json").unwrap_or_default(),
+            reaction_art_requested: HashSet::new(),
             event_modal: None,
             lightbox: None,
             lightbox_zoom: 1.0,
@@ -3765,46 +3768,79 @@ impl AppRoot {
             return div().into_any_element();
         };
         let is_last_own = self.transcript_last_own == Some(ix);
-        let toolbar = (self.hovered_msg == Some(ix)).then(|| self.render_msg_toolbar(ix, cx));
+        // The inter-message gap lives inside the message's bubble column
+        // (see `render_message`), where the hover bar floats.
+        let _ = GAP;
         div()
-            .id(ix)
             .w_full()
             .flex()
             .justify_center()
-            // The gap belongs to the item's own top so the hover bar can
-            // float in it (padding still counts as hoverable bounds) instead
-            // of covering the bubble.
-            .pt(px(GAP))
-            // The Discord-style hover bar: shown while the pointer is over
-            // this item (state, not style, so its buttons only exist then).
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                let next = if *hovered {
-                    Some(ix)
-                } else if this.hovered_msg == Some(ix) {
-                    None
-                } else {
-                    return;
-                };
-                if this.hovered_msg != next {
-                    this.hovered_msg = next;
-                    cx.notify();
-                }
-            }))
             // Which message a right-click lands on, for the context menu
             // (which is built on this same mouse-down, at the container).
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, _, _, _| this.context_msg = Some(ix)),
             )
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(MAX_W))
-                    .relative()
-                    .child(self.render_message(msg, is_last_own, cx))
-                    .children(toolbar),
-            )
+            .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own, cx)))
             .into_any_element()
+    }
+
+    /// Track which message the pointer is over (its bubble column, not the
+    /// whole row), for the hover bar.
+    fn note_hover(&mut self, ix: usize, hovered: bool, cx: &mut Context<Self>) {
+        let next = if hovered {
+            Some(ix)
+        } else if self.hovered_msg == Some(ix) {
+            None
+        } else {
+            return;
+        };
+        if self.hovered_msg != next {
+            self.hovered_msg = next;
+            cx.notify();
+        }
+    }
+
+    /// Fetch Fluent artwork for reaction keys with no bundled image, from
+    /// the same CDN as the emoji animations (a static 40 px frame, drawn at
+    /// badge size), cached on disk.
+    fn fetch_reaction_art(&mut self, cx: &mut Context<Self>) {
+        let keys: Vec<String> = self
+            .messages
+            .iter()
+            .flat_map(|m| m.reactions.iter().map(|(k, ..)| k.clone()))
+            .filter(|k| !self.reaction_images.contains_key(k))
+            .collect();
+        for key in keys {
+            if !self.reaction_art_requested.insert(key.clone()) {
+                continue;
+            }
+            let cache_key = format!("reaction-{key}");
+            if let Some(bytes) = store::load_image(&cache_key) {
+                self.reaction_images
+                    .insert(key, Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)));
+                continue;
+            }
+            let client = self.client.clone();
+            let fetch_key = key.clone();
+            self.spawn_api(
+                cx,
+                async move {
+                    let url = format!(
+                        "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{fetch_key}/default/40_f.png"
+                    );
+                    client.fetch_public(&url).await
+                },
+                move |this, result, cx| {
+                    if let Ok(bytes) = result {
+                        store::save_image(&cache_key, &bytes);
+                        this.reaction_images
+                            .insert(key.clone(), Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)));
+                        cx.notify();
+                    }
+                },
+            );
+        }
     }
 
     /// The three most-used reaction keys, for the hover bar.
@@ -3835,8 +3871,8 @@ impl AppRoot {
         };
         let mut bar = h_flex()
             .absolute()
-            .top(px(-8.))
-            .right(px(8.))
+            .top(px(0.))
+            .right(px(0.))
             .gap(px(1.))
             .p(px(3.))
             .rounded(px(8.))
@@ -3896,7 +3932,9 @@ impl AppRoot {
                 cx.notify();
             }),
         ));
-        bar.into_any_element()
+        // Paint after siblings: the bar is inserted before the bubble in its
+        // column, and would otherwise draw underneath it.
+        gpui::deferred(bar).with_priority(30).into_any_element()
     }
 
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3904,6 +3942,7 @@ impl AppRoot {
         let sending = self.sending;
 
         self.reconcile_transcript_list();
+        self.fetch_reaction_art(cx);
         if std::mem::take(&mut self.transcript_reset) {
             self.transcript_list.set_follow_mode(FollowMode::Tail);
         }
@@ -4727,9 +4766,14 @@ impl AppRoot {
     fn render_message(
         &self,
         msg: &MessageVm,
+        ix: usize,
         is_last_own: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The hover "reactor" bar floats in this message's own top padding,
+        // anchored to the bubble column so hovering beside the bubble does
+        // nothing.
+        let toolbar = (self.hovered_msg == Some(ix)).then(|| self.render_msg_toolbar(ix, cx));
         let t = Theme::current(cx);
         let entity = cx.entity();
         let html = match &self.body_smudge {
@@ -4774,6 +4818,11 @@ impl AppRoot {
                 .justify_end()
                 .child(
                     v_flex()
+                        .id(("own-msg", ix))
+                        .relative()
+                        .pt(px(12.))
+                        .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
+                        .children(toolbar)
                         .max_w(px(560.))
                         .items_end()
                         .gap(px(2.))
@@ -4851,10 +4900,14 @@ impl AppRoot {
             .w_full()
             .gap(px(10.))
             .items_start()
-            .child(div().pt(px(2.)).child(avatar))
+            .child(div().pt(px(14.)).child(avatar))
             .child(
                 v_flex()
-                    .flex_1()
+                    .id(("in-msg", ix))
+                    .relative()
+                    .pt(px(12.))
+                    .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
+                    .children(toolbar)
                     .min_w_0()
                     .items_start()
                     .gap(px(3.))

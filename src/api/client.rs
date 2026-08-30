@@ -307,10 +307,9 @@ impl TeamsClient {
         Ok(())
     }
 
-    /// Add (`on = true`) or clear our reaction `key` on a message. The web
-    /// client PUTs the message's `emotions` property with the reaction key
-    /// and the click's timestamp; a value of 0 takes the reaction back.
-    pub async fn set_reaction(&self, conv_id: &str, message_id: &str, key: &str, on: bool) -> Result<()> {
+    /// Remove our reaction `key` from a message. DELETE is what official
+    /// clients do; a PUT of value 0 leaves a phantom entry they keep showing.
+    pub async fn delete_reaction(&self, conv_id: &str, message_id: &str, key: &str) -> Result<()> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name=emotions",
@@ -319,8 +318,41 @@ impl TeamsClient {
             encode_conv_id(conv_id),
             message_id
         );
-        let value = if on { chrono::Utc::now().timestamp_millis() } else { 0 };
-        let body = serde_json::json!({ "emotions": { "key": key, "value": value } });
+        let body = serde_json::json!({ "emotions": { "key": key } });
+        trace_request("DELETE", &url);
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("reaction delete failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("reaction delete returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    /// Add (`on = true`) or remove our reaction `key` on a message. Adding
+    /// PUTs the `emotions` property with the key and the click's timestamp;
+    /// removal goes through [`Self::delete_reaction`].
+    pub async fn set_reaction(&self, conv_id: &str, message_id: &str, key: &str, on: bool) -> Result<()> {
+        if !on {
+            return self.delete_reaction(conv_id, message_id, key).await;
+        }
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name=emotions",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+            message_id
+        );
+        let body = serde_json::json!({ "emotions": { "key": key, "value": chrono::Utc::now().timestamp_millis() } });
         trace_request("PUT", &url);
         let resp = self
             .http
