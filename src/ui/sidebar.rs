@@ -211,8 +211,7 @@ impl SidebarView {
                 .into_any_element();
         }
 
-        let color_key = chat.user_id.clone().unwrap_or_else(|| chat.id.clone());
-        let avatar = look.avatar_el(&look.avatar_title(chat), &color_key, chat.user_id.as_deref(), 32.);
+        let avatar = look.chat_avatar_el(chat, 32.);
         let menu_app = self.app.clone();
         let menu_id = chat.id.clone();
         let menu_unread = chat.unread;

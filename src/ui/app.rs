@@ -2839,8 +2839,7 @@ impl AppRoot {
         if !chat_matches.is_empty() {
             results = results.child(overlay_section_label("Chats", t));
             for c in chat_matches {
-                let color_key = c.user_id.clone().unwrap_or_else(|| c.id.clone());
-                let avatar = self.avatar_el(&self.look().avatar_title(&c), &color_key, c.user_id.as_deref(), 26., cx);
+                let avatar = self.look().chat_avatar_el(&c, 26.);
                 let (id, title) = (c.id.clone(), c.title.clone());
                 results = results.child(
                     overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, self.chat_title_el(&c), None, t, self.prefs.streamer_mode)
@@ -5608,10 +5607,9 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         .and_then(|m| m.strip_prefix("8:orgid:"))
         .map(|s| s.to_string());
 
-    // Other members' object ids — only for *unnamed* group chats, which we name
-    // and re-title from their members.
-    let has_title = c.title.as_deref().map(|t| !t.is_empty()).unwrap_or(false);
-    let member_ids: Vec<String> = if c.is_one_on_one || has_title {
+    // Other members' object ids: group chats show them as overlapped
+    // avatars, and unnamed ones are also named from them.
+    let member_ids: Vec<String> = if c.is_one_on_one {
         Vec::new()
     } else {
         c.members
@@ -5846,11 +5844,6 @@ fn build_event(e: CalendarEvent) -> EventVm {
     }
 }
 
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
 
 pub(super) fn initials(title: &str) -> String {
     let mut out = String::new();

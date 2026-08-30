@@ -84,6 +84,40 @@ impl Look {
         self.shown_name(&chat.title)
     }
 
+    /// A chat's avatar. Group chats with known members get two overlapping
+    /// member avatars, like Teams; everything else a single disc (picture,
+    /// or initials from the title).
+    pub fn chat_avatar_el(&self, chat: &ChatVm, size: f32) -> AnyElement {
+        if chat.user_id.is_none() && chat.member_ids.len() >= 2 {
+            // Group titles are the members' names joined with ", ", so the
+            // discs' initials line up with the ids' owners where unnamed;
+            // for a named group the picture wins anyway when loaded.
+            let names: Vec<&str> = chat.title.split(", ").collect();
+            let d = size * 0.68;
+            let back = self.avatar_el(
+                &self.shown_name(names.get(1).copied().unwrap_or("?")),
+                &chat.member_ids[1],
+                Some(&chat.member_ids[1]),
+                d,
+            );
+            let front = self.avatar_el(
+                &self.shown_name(names.first().copied().unwrap_or("?")),
+                &chat.member_ids[0],
+                Some(&chat.member_ids[0]),
+                d,
+            );
+            return div()
+                .flex_shrink_0()
+                .size(px(size))
+                .relative()
+                .child(div().absolute().top_0().right_0().child(back))
+                .child(div().absolute().bottom_0().left_0().child(front))
+                .into_any_element();
+        }
+        let color_key = chat.user_id.clone().unwrap_or_else(|| chat.id.clone());
+        self.avatar_el(&self.avatar_title(chat), &color_key, chat.user_id.as_deref(), size)
+    }
+
     /// A chat's title, smudged in streamer mode: people's names, and group,
     /// channel and team names alike.
     pub fn chat_title_el(&self, chat: &ChatVm) -> AnyElement {
