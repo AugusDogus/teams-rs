@@ -165,8 +165,8 @@ struct MessageVm {
     html: String,
     time: String,
     from_me: bool,
-    /// `(emoji, count)` reaction badges.
-    reactions: Vec<(String, usize)>,
+    /// `(emoji, count, mine)` reaction badges.
+    reactions: Vec<(String, usize, bool)>,
     /// AMS object ids of inline images in this message.
     images: Vec<MsgImage>,
     /// Present if this message was forwarded from elsewhere.
@@ -1877,6 +1877,41 @@ impl AppRoot {
         );
     }
 
+    /// Add or take back our `key` reaction on a message: apply locally at
+    /// once, tell the service, then silently refresh to converge.
+    pub(super) fn toggle_reaction(&mut self, msg_id: &str, key: &str, on: bool, cx: &mut Context<Self>) {
+        let Some(conv_id) = self.selected.clone() else { return };
+        if let Some(msg) = self.messages.iter_mut().find(|m| m.id == msg_id) {
+            match msg.reactions.iter_mut().find(|(k, ..)| k == key) {
+                Some((_, count, mine)) => {
+                    if on && !*mine {
+                        *count += 1;
+                        *mine = true;
+                    } else if !on && *mine {
+                        *count = count.saturating_sub(1);
+                        *mine = false;
+                    }
+                }
+                None if on => msg.reactions.push((key.to_string(), 1, true)),
+                None => {}
+            }
+            msg.reactions.retain(|(_, count, _)| *count > 0);
+            cx.notify();
+        }
+        let client = self.client.clone();
+        let (msg_id, key) = (msg_id.to_string(), key.to_string());
+        self.spawn_api(
+            cx,
+            async move { client.set_reaction(&conv_id, &msg_id, &key, on).await },
+            |this, result, cx| {
+                if let Err(e) = result {
+                    log::warn!("reaction not saved: {e:#}");
+                }
+                this.load_messages(true, cx);
+            },
+        );
+    }
+
     fn set_chat_unread(&mut self, id: &str, unread: bool) {
         for c in self
             .folders
@@ -3290,7 +3325,7 @@ impl AppRoot {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         msg.html.len().hash(&mut h);
-        msg.reactions.len().hash(&mut h);
+        msg.reactions.hash(&mut h);
         msg.reply.is_some().hash(&mut h);
         msg.standalone_emoji.is_some().hash(&mut h);
         msg.forwarded.is_some().hash(&mut h);
@@ -3488,14 +3523,42 @@ impl AppRoot {
                             let text = gpui_base::TextSelection::selected_text(window, cx)
                                 .trim()
                                 .to_string();
-                            let (msg_text, link) = {
+                            let (msg_id, msg_text, link, reactions) = {
                                 let this = app.read(cx);
                                 let msg = this.context_msg.and_then(|ix| this.messages.get(ix));
                                 (
+                                    msg.map(|m| m.id.clone()),
                                     msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default(),
                                     msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next()),
+                                    msg.map(|m| m.reactions.clone()).unwrap_or_default(),
                                 )
                             };
+                            // Nothing under the pointer and nothing selected:
+                            // no menu at all (an empty menu is not shown).
+                            let Some(msg_id) = msg_id else {
+                                if text.is_empty() {
+                                    return menu;
+                                }
+                                return menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                                }));
+                            };
+                            let mut menu = menu;
+                            for (key, label) in
+                                [("like", "👍 Like"), ("heart", "❤️ Heart"), ("laugh", "😂 Laugh"), ("surprised", "😮 Surprised"), ("sad", "😢 Sad"), ("angry", "😠 Angry")]
+                            {
+                                let mine = reactions.iter().any(|(k, _, mine)| k == key && *mine);
+                                menu = menu.item(
+                                    PopupMenuItem::new(label).checked(mine).on_click({
+                                        let app = app.clone();
+                                        let msg_id = msg_id.clone();
+                                        move |_, _, cx| {
+                                            app.update(cx, |this, cx| this.toggle_reaction(&msg_id, key, !mine, cx));
+                                        }
+                                    }),
+                                );
+                            }
+                            menu = menu.separator();
                             let mut item = PopupMenuItem::new("Copy").on_click({
                                 let text = text.clone();
                                 move |_, _, cx| {
@@ -4249,7 +4312,7 @@ impl AppRoot {
                                 div()
                                     .mt(px(-11.))
                                     .pr(px(8.))
-                                    .child(render_reactions(&msg.reactions, &self.reaction_images, t)),
+                                    .child(render_reactions(&msg.reactions, &self.reaction_images, t, &cx.entity(), &msg.id)),
                             )
                         })
                         .child(
@@ -4338,7 +4401,7 @@ impl AppRoot {
                             div()
                                 .mt(px(-11.))
                                 .ml(px(8.))
-                                .child(render_reactions(&msg.reactions, &self.reaction_images, t)),
+                                .child(render_reactions(&msg.reactions, &self.reaction_images, t, &cx.entity(), &msg.id)),
                         )
                     }),
             )
@@ -5447,26 +5510,37 @@ impl AppRoot {
 }
 
 /// Render reaction badges (Fluent emoji image + count) as a small row.
+/// Clicking a badge toggles your own reaction of that kind; yours is tinted.
 fn render_reactions(
-    reactions: &[(String, usize)],
+    reactions: &[(String, usize, bool)],
     images: &HashMap<String, Arc<gpui::Image>>,
     t: Theme,
+    app: &Entity<AppRoot>,
+    msg_id: &str,
 ) -> impl IntoElement {
     let mut row = h_flex().gap(px(4.));
-    for (key, count) in reactions {
+    for (key, count, mine) in reactions {
         let badge = h_flex()
             .gap(px(3.))
             .items_center()
             .px(px(6.))
             .py(px(1.))
             .rounded(px(10.))
+            .cursor_pointer()
             .bg(t.sidebar_item_background)
             .border_1()
-            .border_color(t.border);
+            .border_color(if *mine { t.accent } else { t.border });
         let badge = match images.get(key) {
             Some(image) => badge.child(gpui::img(image.clone()).size(px(15.))),
             None => badge.child(div().text_size(px(13.)).child(reaction_fallback(key))),
         };
+        let badge = badge.on_mouse_down(gpui::MouseButton::Left, {
+            let app = app.clone();
+            let (msg_id, key, mine) = (msg_id.to_string(), key.clone(), *mine);
+            move |_, _, cx| {
+                app.update(cx, |this, cx| this.toggle_reaction(&msg_id, &key, !mine, cx));
+            }
+        });
         row = row.child(badge.when(*count > 1, |d| {
             d.child(
                 div()
@@ -5937,9 +6011,9 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
             let reactions = m
-                .reactions()
+                .reactions(&format!("8:orgid:{my_id}"))
                 .into_iter()
-                .map(|(key, count)| (reaction_key(&key), count))
+                .map(|(key, count, mine)| (reaction_key(&key), count, mine))
                 .collect();
             let standalone_emoji = if images.is_empty() && html_to_text(&html).trim().is_empty() {
                 let mut hits = html.match_indices("/emoticons/");

@@ -371,8 +371,11 @@ impl Message {
         })
     }
 
-    /// Reactions as `(reaction_key, count)` pairs (e.g. `("like", 2)`).
-    pub fn reactions(&self) -> Vec<(String, usize)> {
+    /// Reactions as `(reaction_key, count, mine)` triples, `mine` for
+    /// `my_mri`'s own. A user entry with `value: "0"` is a taken-back
+    /// reaction: the service keeps the entry as a tombstone (that is also
+    /// how a reaction is removed, see `TeamsClient::set_reaction`).
+    pub fn reactions(&self, my_mri: &str) -> Vec<(String, usize, bool)> {
         let Some(emotions) = self
             .properties
             .as_ref()
@@ -385,8 +388,19 @@ impl Message {
             .iter()
             .filter_map(|e| {
                 let key = e.get("key")?.as_str()?.to_string();
-                let count = e.get("users").and_then(|u| u.as_array()).map_or(0, |u| u.len());
-                (count > 0).then_some((key, count))
+                let users: Vec<&serde_json::Value> = e
+                    .get("users")
+                    .and_then(|u| u.as_array())
+                    .map(|u| {
+                        u.iter()
+                            .filter(|user| user.get("value").and_then(|v| v.as_str()) != Some("0"))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mine = users
+                    .iter()
+                    .any(|user| user.get("mri").and_then(|m| m.as_str()) == Some(my_mri));
+                (!users.is_empty()).then_some((key, users.len(), mine))
             })
             .collect()
     }

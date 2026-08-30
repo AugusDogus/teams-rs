@@ -270,6 +270,38 @@ impl TeamsClient {
         Ok(())
     }
 
+    /// Add (`on = true`) or clear our reaction `key` on a message. The web
+    /// client PUTs the message's `emotions` property with the reaction key
+    /// and the click's timestamp; a value of 0 takes the reaction back.
+    pub async fn set_reaction(&self, conv_id: &str, message_id: &str, key: &str, on: bool) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name=emotions",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+            message_id
+        );
+        let value = if on { chrono::Utc::now().timestamp_millis() } else { 0 };
+        let body = serde_json::json!({ "emotions": { "key": key, "value": value } });
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("reaction request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("reaction request returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
     /// Resolve display names for a batch of user MRIs (e.g. `8:orgid:<guid>`).
     /// Returns a map from MRI to display name; MRIs with no profile are omitted.
     pub async fn fetch_profiles(&self, mris: &[String]) -> Result<HashMap<String, String>> {
