@@ -278,8 +278,8 @@ impl AppRoot {
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(&self.settings_scroll)
-                        .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
-                            this.settings_smooth.on_wheel(&super::scroll_target::ScrollTarget::from(&this.settings_scroll), &e.delta, true);
+                        .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                            this.settings_smooth.on_wheel(&super::scroll_target::ScrollTarget::from(&this.settings_scroll), e, window.viewport_size(), true);
                             cx.notify();
                         }))
                         .map(|d| self.autoscroll_on_middle_click(d, &super::scroll_target::ScrollTarget::from(&self.settings_scroll), cx))

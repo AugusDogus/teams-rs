@@ -13,6 +13,9 @@
 #                                averages of the draw phases to stderr.
 #   zed-present-mode-env.patch   `GPUI_PRESENT_MODE=fifo|mailbox|...` overrides
 #                                the swapchain present mode (frame pacing).
+#   zed-wayland-axis-stop.patch  Wayland `wl_pointer.axis_stop` (fingers off
+#                                the trackpad) becomes a zero-delta wheel event
+#                                with `TouchPhase::Ended`, for momentum.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)

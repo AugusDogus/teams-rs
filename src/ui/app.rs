@@ -2621,8 +2621,8 @@ impl AppRoot {
         cx.notify();
     }
 
-    pub(super) fn sidebar_wheel(&mut self, delta: &gpui::ScrollDelta, cx: &mut Context<Self>) {
-        self.sidebar_smooth.on_wheel(&ScrollTarget::from(self.sidebar_scroll.base_handle()), delta, true);
+    pub(super) fn sidebar_wheel(&mut self, e: &gpui::ScrollWheelEvent, window: gpui::Size<Pixels>, cx: &mut Context<Self>) {
+        self.sidebar_smooth.on_wheel(&ScrollTarget::from(self.sidebar_scroll.base_handle()), e, window, true);
         cx.notify();
     }
 
@@ -3092,13 +3092,14 @@ impl AppRoot {
                 move |bounds, _, window, _| {
                     let app = app.clone();
                     let target = target.clone();
-                    window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, _, cx| {
+                    window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, window, cx| {
                         if phase != gpui::DispatchPhase::Capture || !bounds.contains(&e.position) {
                             return;
                         }
-                        let delta = e.delta;
+                        let e = e.clone();
+                        let size = window.viewport_size();
                         app.update(cx, |this, cx| {
-                            this.transcript_smooth.on_wheel(&target, &delta, false);
+                            this.transcript_smooth.on_wheel(&target, &e, size, false);
                             cx.notify();
                         });
                         cx.stop_propagation();
@@ -3416,8 +3417,8 @@ impl AppRoot {
                     .flex_1()
                     .overflow_y_scroll()
                     .track_scroll(&self.cal_scroll)
-                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
-                        this.cal_smooth.on_wheel(&ScrollTarget::from(&this.cal_scroll), &e.delta, true);
+                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                        this.cal_smooth.on_wheel(&ScrollTarget::from(&this.cal_scroll), e, window.viewport_size(), true);
                         cx.notify();
                     }))
                     .map(|d| self.autoscroll_on_middle_click(d, &ScrollTarget::from(&self.cal_scroll), cx))

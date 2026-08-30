@@ -467,9 +467,10 @@ impl Render for SidebarView {
                         .with_sizing_behavior(ListSizingBehavior::Auto)
                         .track_scroll(&self.scroll),
                     )
-                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
-                        let delta = e.delta;
-                        this.with_app(cx, |app, cx| app.sidebar_wheel(&delta, cx));
+                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                        let e = e.clone();
+                        let size = window.viewport_size();
+                        this.with_app(cx, |app, cx| app.sidebar_wheel(&e, size, cx));
                     }))
                     .on_mouse_down(
                         gpui::MouseButton::Middle,

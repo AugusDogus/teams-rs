@@ -20,11 +20,14 @@
 //!
 //! gpui applies each wheel delta to the handle before any listener runs, so
 //! `on_wheel` puts the handle back where it was drawn and takes over.
+//!
+//! Trackpad swipes keep going after the fingers lift: see [`super::fling`].
 
 use std::time::Instant;
 
-use gpui::{point, px, Pixels, Point, ScrollDelta};
+use gpui::{point, px, Pixels, Point, ScrollDelta, ScrollWheelEvent, Size, TouchPhase};
 
+use super::fling;
 use super::scroll_target::{Position, ScrollTarget};
 
 /// Chromium's `MouseWheelEvent::kWheelDelta`: pixels per wheel notch.
@@ -47,7 +50,7 @@ const EPSILON: f64 = 0.01;
 const EASE_IN_OUT: (f64, f64, f64, f64) = (0.42, 0.0, 0.58, 1.0);
 
 /// `ui/gfx/geometry/cubic_bezier.cc`: solve y for x on a CSS cubic bezier.
-struct CubicBezier {
+pub(super) struct CubicBezier {
     ax: f64,
     bx: f64,
     cx: f64,
@@ -61,7 +64,7 @@ impl CubicBezier {
     const BEZIER_EPSILON: f64 = 1e-7;
     const MAX_NEWTON_ITERATIONS: usize = 4;
 
-    fn new(p1x: f64, p1y: f64, p2x: f64, p2y: f64) -> Self {
+    pub(super) fn new(p1x: f64, p1y: f64, p2x: f64, p2y: f64) -> Self {
         let cx = 3.0 * p1x;
         let bx = 3.0 * (p2x - p1x) - cx;
         let ax = 1.0 - cx - bx;
@@ -138,7 +141,7 @@ impl CubicBezier {
     }
 
     /// `Solve`: y at x, for x in [0, 1].
-    fn solve(&self, x: f64) -> f64 {
+    pub(super) fn solve(&self, x: f64) -> f64 {
         let x = x.clamp(0.0, 1.0);
         self.sample_y(self.solve_curve_x(x, Self::BEZIER_EPSILON))
     }
@@ -314,14 +317,40 @@ pub struct SmoothScroll {
     /// with the logical position it corresponded to.
     shown: Option<(Point<Pixels>, Position)>,
     curve: Option<Curve>,
+    /// Trackpad momentum in flight.
+    fling: Option<fling::Curve>,
+    finger: fling::Sampler,
+    booster: fling::Booster,
 }
 
 impl SmoothScroll {
     /// Call from the container's `on_scroll_wheel` listener. `gpui_applied`
     /// says whether gpui already scrolled precise (pixel) deltas into the
     /// target itself, as a scrolled `div` does; a list we intercept ahead of
-    /// gets them applied here.
-    pub fn on_wheel(&mut self, handle: &ScrollTarget, delta: &ScrollDelta, gpui_applied: bool) {
+    /// gets them applied here. `window` is the window's size: a fling is
+    /// capped at three window heights, like Chromium's root viewport.
+    pub fn on_wheel(&mut self, handle: &ScrollTarget, e: &ScrollWheelEvent, window: Size<Pixels>, gpui_applied: bool) {
+        let now = Instant::now();
+        if e.touch_phase == TouchPhase::Ended {
+            self.fingers_lifted(handle, window, now);
+            return;
+        }
+        let delta = &e.delta;
+        // Any real input lands on top of a fling and takes over from it.
+        if self.fling.take().is_some() {
+            self.booster.fling_interrupted(now);
+        }
+        match delta {
+            ScrollDelta::Pixels(p) => {
+                let dy = f64::from(f32::from(p.y));
+                self.finger.record(dy, now);
+                self.booster.scroll_update(dy, now);
+            }
+            ScrollDelta::Lines(_) => {
+                self.finger.interrupt(now);
+                self.booster.reset();
+            }
+        }
         if let (ScrollDelta::Pixels(p), false) = (delta, gpui_applied) {
             handle.scroll_by(p.y);
         }
@@ -385,6 +414,25 @@ impl SmoothScroll {
         }
     }
 
+    /// The trackpad's fingers came off: start momentum from their speed.
+    fn fingers_lifted(&mut self, handle: &ScrollTarget, window: Size<Pixels>, now: Instant) {
+        let (velocity, last_frame) = self.finger.lift(now);
+        if velocity == 0.0 {
+            // Chromium: a zero-velocity fling start ends whatever was running
+            // and forgets any boost.
+            self.fling = None;
+            self.booster.reset();
+            return;
+        }
+        let (velocity, boost) = self.booster.fling_start(velocity, now);
+        let bounding = f64::from(f32::from(window.height));
+        let curve = fling::Curve::new(velocity, bounding, boost, last_frame.unwrap_or(now));
+        log::trace!("fling: {velocity:.0} px/s over {:.0} px in {:.2} s", curve.distance(), curve.duration());
+        self.fling = Some(curve);
+        self.curve = None;
+        self.shown = Some((handle.offset(), handle.position()));
+    }
+
     /// Call once per render. Moves the target along the curve; returns `true`
     /// while an animation is still in flight (request another frame).
     pub fn tick(&mut self, handle: &ScrollTarget) -> bool {
@@ -397,28 +445,56 @@ impl SmoothScroll {
         // offset also shifts when an item above the view gets measured, and
         // that is not a move.
         if self.shown.is_some_and(|(_, shown)| !shown.same_place(&position)) {
-            if self.curve.is_some() {
+            if self.curve.is_some() || self.fling.is_some() {
                 log::trace!("wheel animation dropped: target moved externally to {:?}", current.y);
             }
             self.curve = None;
+            self.fling = None;
+            self.booster.reset();
+        }
+        let max = handle.max_offset();
+        let shown = self.shown.map(|(s, _)| s).unwrap_or(current);
+        let now = Instant::now();
+        if let Some(fling) = &mut self.fling {
+            let step = fling.step(now);
+            let velocity = fling.velocity();
+            return match step {
+                fling::Step::Hold => true,
+                fling::Step::Done => {
+                    self.fling = None;
+                    self.booster.reset();
+                    self.shown = Some((current, position));
+                    false
+                }
+                fling::Step::Move(d) => {
+                    let wanted = shown.y + px(d as f32);
+                    let value = point(shown.x, wanted.clamp(-max.y.max(px(0.)), px(0.)));
+                    if value.y == shown.y {
+                        // Ran into the end of the content: nothing left to
+                        // coast through.
+                        self.fling = None;
+                        self.booster.reset();
+                        self.shown = Some((current, position));
+                        return false;
+                    }
+                    Self::step_to(handle, shown, value);
+                    self.shown = Some((value, handle.position()));
+                    self.booster.observe_progress(velocity);
+                    true
+                }
+            };
         }
         let Some(curve) = &self.curve else {
             self.shown = Some((current, position));
             return false;
         };
-        let t = curve.t(Instant::now());
-        let max = handle.max_offset();
+        let t = curve.t(now);
         let value = to_px(curve.value(t));
         let value = point(
             value.x.clamp(-max.x.max(px(0.)), px(0.)),
             value.y.clamp(-max.y.max(px(0.)), px(0.)),
         );
-        // Applied as a step from where we last drew, not as an absolute
-        // offset: a list's pixel offsets shift as it measures items above
-        // the view, so the curve's absolute values go stale mid-animation
-        // while its deltas stay right.
-        let shown = self.shown.map(|(s, _)| s).unwrap_or(current);
-        handle.scroll_by(value.y - shown.y);
+        Self::step_to(handle, shown, value);
         self.shown = Some((value, handle.position()));
         if curve.finished(t) {
             self.curve = None;
@@ -426,6 +502,20 @@ impl SmoothScroll {
         } else {
             true
         }
+    }
+
+    /// Move from the offset we last drew to `value`. Applied as a step, not
+    /// an absolute offset: a list's pixel offsets shift as it measures items
+    /// above the view, so an animation's absolute values go stale while its
+    /// deltas stay right. A list holds whole pixels, so its step is the
+    /// difference of the rounded values (a run of sub-pixel steps would
+    /// otherwise each round away to nothing).
+    fn step_to(handle: &ScrollTarget, shown: Point<Pixels>, value: Point<Pixels>) {
+        let step = match handle {
+            ScrollTarget::Handle(_) => value.y - shown.y,
+            ScrollTarget::List(_) => px(f32::from(value.y).round() - f32::from(shown.y).round()),
+        };
+        handle.scroll_by(step);
     }
 }
 
