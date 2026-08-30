@@ -2257,7 +2257,7 @@ impl AppRoot {
         if text.is_empty() {
             return;
         }
-        let html = format!("<p>{}</p>", escape_html(&text));
+        let html = crate::util::compose_html(&text);
         self.pending_clear = true;
         self.sending = true;
         cx.notify();

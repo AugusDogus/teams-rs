@@ -135,6 +135,110 @@ fn attr_values(html: &str, name: &str) -> Vec<String> {
 /// Convert a Teams HTML message body into readable plain text. This is a
 /// deliberately small pass: strip tags, decode the handful of entities Teams
 /// emits, and collapse whitespace. Rich rendering can come later.
+
+/// Escape text for embedding in message HTML.
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The composer's markdown-lite, rendered to the HTML Teams speaks:
+/// `**bold**`, `*italic*` / `_italic_`, `~~strikethrough~~`, `` `code` ``,
+/// and bare `http(s)://` URLs become links. Everything unmatched stays
+/// literal, and URLs are never reformatted (underscores in a link are part
+/// of the link, not italics).
+pub fn compose_html(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    // Code spans first: nothing inside them formats.
+    while let Some(i) = rest.find('`') {
+        if let Some(j) = rest[i + 1..].find('`').filter(|j| *j > 0) {
+            out.push_str(&linkify(&rest[..i]));
+            out.push_str("<code>");
+            out.push_str(&escape(&rest[i + 1..i + 1 + j]));
+            out.push_str("</code>");
+            rest = &rest[i + j + 2..];
+        } else {
+            break;
+        }
+    }
+    out.push_str(&linkify(rest));
+    format!("<p>{}</p>", out.replace('\n', "<br>"))
+}
+
+/// Split out URLs (left untouched, wrapped in `<a>`), format the rest.
+fn linkify(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    loop {
+        let start = match (rest.find("http://"), rest.find("https://")) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let Some(i) = start else { break };
+        out.push_str(&marks(&rest[..i]));
+        let tail = &rest[i..];
+        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+        let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        if url.len() <= "https://".len() {
+            // A bare scheme with nothing after it: not a link.
+            out.push_str(&marks(&tail[..end]));
+            rest = &tail[end..];
+            continue;
+        }
+        let href = escape(url).replace('"', "%22");
+        out.push_str(&format!("<a href=\"{href}\">{href}</a>"));
+        rest = &tail[url.len()..];
+    }
+    out.push_str(&marks(rest));
+    out
+}
+
+fn marks(s: &str) -> String {
+    let s = escape(s);
+    let s = wrap_pairs(&s, "**", "strong", false);
+    let s = wrap_pairs(&s, "~~", "s", false);
+    let s = wrap_pairs(&s, "_", "em", true);
+    wrap_pairs(&s, "*", "em", false)
+}
+
+/// Wrap `delim`-delimited spans in `<tag>`: an opener has content right
+/// after it, a closer content right before it, and unmatched delimiters stay
+/// literal. With `word_bound`, a delimiter inside a word never opens or
+/// closes (snake_case survives).
+fn wrap_pairs(s: &str, delim: &str, tag: &str, word_bound: bool) -> String {
+    let mut out = String::new();
+    let mut open: Option<usize> = None;
+    let mut i = 0;
+    while i < s.len() {
+        if !s.is_char_boundary(i) || !s[i..].starts_with(delim) {
+            let c = s[i..].chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
+            continue;
+        }
+        let before = s[..i].chars().next_back();
+        let after = s[i + delim.len()..].chars().next();
+        let can_close = open.is_some_and(|start| out.len() > start)
+            && matches!(before, Some(c) if !c.is_whitespace())
+            && (!word_bound || !matches!(after, Some(c) if c.is_alphanumeric()));
+        let can_open = matches!(after, Some(c) if !c.is_whitespace())
+            && (!word_bound || !matches!(before, Some(c) if c.is_alphanumeric()));
+        if can_close {
+            let inner = out.split_off(open.take().unwrap());
+            out.push_str(&format!("<{tag}>{inner}</{tag}>"));
+        } else if open.is_none() && can_open {
+            open = Some(out.len());
+        } else {
+            out.push_str(delim);
+        }
+        i += delim.len();
+    }
+    if let Some(start) = open {
+        out.insert_str(start, delim);
+    }
+    out
+}
+
 /// Every `href="…"` in a snippet of message HTML, in order (entity-decoded
 /// enough for a URL: `&amp;` back to `&`).
 pub fn hrefs(html: &str) -> Vec<String> {
@@ -265,5 +369,44 @@ mod reply_tests {
         let (same, none) = split_reply("<p>plain</p>");
         assert_eq!(same, "<p>plain</p>");
         assert!(none.is_none());
+    }
+}
+
+#[cfg(test)]
+mod compose_tests {
+    use super::compose_html;
+
+    #[test]
+    fn marks_render_and_unmatched_stay_literal() {
+        assert_eq!(compose_html("**bold** and *it* and _it_ and ~~gone~~"),
+            "<p><strong>bold</strong> and <em>it</em> and <em>it</em> and <s>gone</s></p>");
+        assert_eq!(compose_html("2 ** 3 and a_b_c and *dangling"),
+            "<p>2 ** 3 and a_b_c and *dangling</p>");
+        assert_eq!(compose_html("a * b * c"), "<p>a * b * c</p>");
+    }
+
+    #[test]
+    fn code_spans_do_not_format_inside() {
+        assert_eq!(compose_html("run `cargo **test**` now"),
+            "<p>run <code>cargo **test**</code> now</p>");
+        assert_eq!(compose_html("`<b>`"), "<p><code>&lt;b&gt;</code></p>");
+        assert_eq!(compose_html("a ` b"), "<p>a ` b</p>");
+    }
+
+    #[test]
+    fn urls_link_and_never_reformat() {
+        assert_eq!(compose_html("see https://x.dev/a_b?q=1&r=2."),
+            "<p>see <a href=\"https://x.dev/a_b?q=1&amp;r=2\">https://x.dev/a_b?q=1&amp;r=2</a>.</p>");
+        assert_eq!(compose_html("(https://a.io)"),
+            "<p>(<a href=\"https://a.io\">https://a.io</a>)</p>");
+        assert_eq!(compose_html("http:// is not a link"),
+            "<p>http:// is not a link</p>");
+    }
+
+    #[test]
+    fn html_is_escaped_and_bold_survives_next_to_links() {
+        assert_eq!(compose_html("<b>hi</b>"), "<p>&lt;b&gt;hi&lt;/b&gt;</p>");
+        assert_eq!(compose_html("**a** https://x.io **b**"),
+            "<p><strong>a</strong> <a href=\"https://x.io\">https://x.io</a> <strong>b</strong></p>");
     }
 }
