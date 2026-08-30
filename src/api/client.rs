@@ -270,6 +270,43 @@ impl TeamsClient {
         Ok(())
     }
 
+    /// Edit one of our messages in place: PUT the new HTML over the old id.
+    pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let user_id = self.tokens.user_id().await;
+        let display_name = self.tokens.display_name().await.unwrap_or_default();
+        let body = serde_json::json!({
+            "content": html,
+            "messagetype": "RichText/Html",
+            "contenttype": "Text",
+            "imdisplayname": display_name,
+            "from": format!("8:orgid:{user_id}"),
+        });
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+            message_id
+        );
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("edit request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("edit returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
     /// Add (`on = true`) or clear our reaction `key` on a message. The web
     /// client PUTs the message's `emotions` property with the reaction key
     /// and the click's timestamp; a value of 0 takes the reaction back.
@@ -578,6 +615,10 @@ impl TeamsClient {
 
     /// Send an HTML message to a conversation. Returns on 201.
     pub async fn send_message(&self, conv_id: &str, html: &str) -> Result<()> {
+        self.post_message(conv_id, html, serde_json::json!({})).await
+    }
+
+    async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value) -> Result<()> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
         let display_name = self.tokens.display_name().await.unwrap_or_default();
@@ -597,7 +638,7 @@ impl TeamsClient {
             "from": from,
             "composetime": now,
             "originalarrivaltime": now,
-            "properties": {},
+            "properties": properties,
         });
 
         let url = format!(

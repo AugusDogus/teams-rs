@@ -29,6 +29,11 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/video-off.svg", include_bytes!("../../assets/icons/video-off.svg")),
     ("icons/volume-2.svg", include_bytes!("../../assets/icons/volume-2.svg")),
     ("icons/x.svg", include_bytes!("../../assets/icons/x.svg")),
+    ("icons/pencil.svg", include_bytes!("../../assets/icons/pencil.svg")),
+    ("icons/reply.svg", include_bytes!("../../assets/icons/reply.svg")),
+    ("icons/forward.svg", include_bytes!("../../assets/icons/forward.svg")),
+    ("icons/more-horizontal.svg", include_bytes!("../../assets/icons/more-horizontal.svg")),
+    ("icons/smile-plus.svg", include_bytes!("../../assets/icons/smile-plus.svg")),
 ];
 
 /// Asset source that serves our embedded icons and falls back to gpui-component's

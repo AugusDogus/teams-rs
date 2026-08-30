@@ -114,12 +114,14 @@ struct TeamVm {
     channels: Vec<ChatVm>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum SearchMode {
     /// Chats, people, and messages.
     All,
     /// People only, for starting a new chat.
     People,
+    /// Chats only; picking one forwards this message id to it.
+    Forward(String),
 }
 
 #[derive(Clone)]
@@ -178,6 +180,16 @@ struct MessageVm {
     /// The quoted message this one replies to, drawn as a card above the body.
     #[serde(default)]
     reply: Option<ReplyContext>,
+}
+
+/// What a composed reply quotes, for the chip over the composer and the
+/// blockquote the message is sent with.
+#[derive(Clone)]
+struct ReplyTo {
+    id: String,
+    author: String,
+    mri: String,
+    preview: String,
 }
 
 /// One rendered row of the (virtualized) sidebar list.
@@ -370,6 +382,21 @@ pub struct AppRoot {
     /// Message index under the pointer when a right-click opened the
     /// transcript's context menu (set by the item, cleared each right-down).
     context_msg: Option<usize>,
+    /// Message index under the pointer, for the hover action bar.
+    hovered_msg: Option<usize>,
+    /// Open reaction emoji picker: `(message id, anchor position)`.
+    reaction_picker: Option<(String, gpui::Point<Pixels>)>,
+    /// Open per-message overflow ("…") menu: `(message index, position)`.
+    msg_menu: Option<(usize, gpui::Point<Pixels>)>,
+    /// Message being replied to, shown as a chip over the composer.
+    composing_reply: Option<ReplyTo>,
+    /// Id of our message being edited in the composer.
+    editing_msg: Option<String>,
+    /// Text to put in the composer on the next frame (needs the window).
+    pending_prefill: Option<String>,
+    /// How often each reaction key has been used here; the hover bar shows
+    /// the top three. Persisted.
+    reaction_usage: HashMap<String, u32>,
     /// Calendar event whose details card is open.
     event_modal: Option<EventVm>,
     /// AMS object id of the message image expanded in the lightbox overlay.
@@ -799,6 +826,13 @@ impl AppRoot {
             search_mode: SearchMode::All,
             search_focus_pending: false,
             context_msg: None,
+            hovered_msg: None,
+            reaction_picker: None,
+            msg_menu: None,
+            composing_reply: None,
+            editing_msg: None,
+            pending_prefill: None,
+            reaction_usage: store::load("reaction-usage.json").unwrap_or_default(),
             event_modal: None,
             lightbox: None,
             lightbox_zoom: 1.0,
@@ -1881,6 +1915,10 @@ impl AppRoot {
     /// once, tell the service, then silently refresh to converge.
     pub(super) fn toggle_reaction(&mut self, msg_id: &str, key: &str, on: bool, cx: &mut Context<Self>) {
         let Some(conv_id) = self.selected.clone() else { return };
+        if on {
+            *self.reaction_usage.entry(key.to_string()).or_insert(0) += 1;
+            store::save("reaction-usage.json", &self.reaction_usage);
+        }
         if let Some(msg) = self.messages.iter_mut().find(|m| m.id == msg_id) {
             match msg.reactions.iter_mut().find(|(k, ..)| k == key) {
                 Some((_, count, mine)) => {
@@ -1910,6 +1948,286 @@ impl AppRoot {
                 this.load_messages(true, cx);
             },
         );
+    }
+
+    pub(super) fn start_edit(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(msg) = self.messages.get(ix) else { return };
+        if !msg.from_me {
+            return;
+        }
+        self.composing_reply = None;
+        self.editing_msg = Some(msg.id.clone());
+        // Lossy for rich formatting: the composer edits plain markdown-lite.
+        self.pending_prefill = Some(html_to_text(&msg.html).trim().to_string());
+        self.msg_menu = None;
+        cx.notify();
+    }
+
+    pub(super) fn start_reply(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(msg) = self.messages.get(ix) else { return };
+        self.editing_msg = None;
+        let author = if msg.from_me { self.my_name.clone() } else { msg.sender.clone() };
+        let mri = format!("8:orgid:{}", msg.sender_id.clone().unwrap_or_else(|| self.my_id.clone()));
+        let preview: String = html_to_text(&msg.html).trim().chars().take(150).collect();
+        self.composing_reply = Some(ReplyTo { id: msg.id.clone(), author, mri, preview });
+        self.msg_menu = None;
+        cx.notify();
+    }
+
+    /// Forward: the search overlay narrowed to chats; picking one sends the
+    /// message's HTML there. (No original-sender attribution yet: the service
+    /// rejects `originalMessageContext` on plain sends.)
+    pub(super) fn start_forward(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(msg) = self.messages.get(ix) else { return };
+        self.search_open = true;
+        self.search_mode = SearchMode::Forward(msg.id.clone());
+        self.search_focus_pending = true;
+        self.msg_menu = None;
+        cx.notify();
+    }
+
+    fn forward_to(&mut self, conv_id: String, msg_id: &str, cx: &mut Context<Self>) {
+        let html = self.messages.iter().find(|m| m.id == msg_id).map(|m| m.html.clone());
+        self.close_search(cx);
+        let Some(html) = html else { return };
+        let same = self.selected.as_deref() == Some(conv_id.as_str());
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.send_message(&conv_id, &html).await },
+            move |this, result, cx| match result {
+                Ok(()) => {
+                    this.status = None;
+                    if same {
+                        this.load_messages(true, cx);
+                    }
+                }
+                Err(e) => this.status = Some(format!("Forward failed: {e}")),
+            },
+        );
+        self.status = Some("Forwarding…".into());
+        cx.notify();
+    }
+
+    /// The any-emoji reaction picker, anchored where the smiley was clicked.
+    fn render_reaction_picker(&self, msg_id: String, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let mine: Vec<String> = self
+            .messages
+            .iter()
+            .find(|m| m.id == msg_id)
+            .map(|m| m.reactions.iter().filter(|(_, _, mine)| *mine).map(|(k, ..)| k.clone()).collect())
+            .unwrap_or_default();
+        let mut grid = v_flex().p(px(6.)).gap(px(2.));
+        for row in REACTION_SET.chunks(8) {
+            let mut r = h_flex().gap(px(2.));
+            for (key, glyph) in row {
+                let on = mine.iter().any(|k| k == key);
+                r = r.child(
+                    div()
+                        .size(px(32.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_size(px(18.))
+                        .when(on, |d| d.bg(hover_bg))
+                        .hover(move |d| d.bg(hover_bg))
+                        .child(*glyph)
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener({
+                                let msg_id = msg_id.clone();
+                                move |this, _, _, cx| {
+                                    this.reaction_picker = None;
+                                    this.toggle_reaction(&msg_id, key, !on, cx);
+                                }
+                            }),
+                        ),
+                );
+            }
+            grid = grid.child(r);
+        }
+        div()
+            .id("reaction-picker-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.reaction_picker = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .position(pos)
+                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                        .child(
+                            grid.bg(t.raised)
+                                .rounded(px(10.))
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .occlude()
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                        ),
+                )
+                .with_priority(60),
+            )
+    }
+
+    /// The "…" overflow menu for a message.
+    fn render_msg_menu(&self, ix: usize, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let msg = self.messages.get(ix);
+        let from_me = msg.map(|m| m.from_me).unwrap_or(false);
+        let msg_text = msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default();
+        let link = msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next());
+        let row = move |label: &str| {
+            div()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(label.to_string())
+        };
+        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(160.));
+        if from_me {
+            menu = menu.child(row("Edit message").on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.msg_menu = None;
+                    this.start_edit(ix, cx);
+                }),
+            ));
+        } else {
+            menu = menu.child(row("Reply").on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.msg_menu = None;
+                    this.start_reply(ix, cx);
+                }),
+            ));
+        }
+        menu = menu.child(row("Forward").on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.msg_menu = None;
+                this.start_forward(ix, cx);
+            }),
+        ));
+        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        menu = menu.child(row("Copy message").on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.msg_menu = None;
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(msg_text.clone()));
+                cx.notify();
+            }),
+        ));
+        if let Some(url) = link {
+            menu = menu.child(row("Copy link").on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.msg_menu = None;
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
+                    cx.notify();
+                }),
+            ));
+        }
+        div()
+            .id("msg-menu-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.msg_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .position(pos)
+                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                        .child(
+                            menu.bg(t.raised)
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .occlude(),
+                        ),
+                )
+                .with_priority(60),
+            )
+    }
+
+    /// Chip over the composer while editing or replying.
+    fn render_compose_context(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = Theme::current(cx);
+        let (label, detail): (&str, AnyElement) = if self.editing_msg.is_some() {
+            ("Editing message", div().into_any_element())
+        } else if let Some(r) = &self.composing_reply {
+            ("Replying to", {
+                let preview: String = r.preview.chars().take(80).collect();
+                h_flex()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.name_el(&r.author)))
+                    .child(div().min_w_0().truncate().text_color(t.text_tertiary).child(preview))
+                    .into_any_element()
+            })
+        } else {
+            return None;
+        };
+        Some(
+            h_flex()
+                .mx(px(20.))
+                .mb(px(-6.))
+                .px(px(12.))
+                .py(px(6.))
+                .gap(px(6.))
+                .items_center()
+                .rounded_t(px(8.))
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .text_size(px(12.5))
+                .text_color(t.text_secondary)
+                .child(label.to_string())
+                .child(div().flex_1().min_w_0().child(detail))
+                .child(
+                    div()
+                        .id("compose-ctx-cancel")
+                        .size(px(20.))
+                        .rounded(px(5.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay))
+                        .child(icon("x", 12., t.text_tertiary))
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_compose_context(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn cancel_compose_context(&mut self, cx: &mut Context<Self>) {
+        if self.editing_msg.take().is_some() {
+            self.pending_clear = true;
+        }
+        self.composing_reply = None;
+        cx.notify();
     }
 
     fn set_chat_unread(&mut self, id: &str, unread: bool) {
@@ -2313,11 +2631,38 @@ impl AppRoot {
         if text.is_empty() {
             return;
         }
-        let html = crate::util::compose_html(&text);
+        let body = crate::util::compose_html(&text);
         self.pending_clear = true;
         self.sending = true;
         cx.notify();
         let client = self.client.clone();
+        if let Some(edit_id) = self.editing_msg.take() {
+            self.spawn_api(
+                cx,
+                async move { client.edit_message(&conv_id, &edit_id, &body).await },
+                |this, result, cx| {
+                    this.sending = false;
+                    match result {
+                        Ok(()) => this.load_messages(true, cx),
+                        Err(e) => this.status = Some(format!("Edit failed: {e}")),
+                    }
+                    cx.notify();
+                },
+            );
+            return;
+        }
+        let html = match self.composing_reply.take() {
+            // The quote block official clients render as a reply card (the
+            // exact shape they send; see `split_reply`'s test fixture).
+            Some(r) => format!(
+                "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"{id}\">\r\n<strong itemprop=\"mri\" itemid=\"{mri}\">{author}</strong><span itemprop=\"time\" itemid=\"{id}\"></span>\r\n<p itemprop=\"preview\">{preview}</p>\r\n</blockquote>\r\n{body}",
+                id = r.id,
+                mri = r.mri,
+                author = escape_text(&r.author),
+                preview = escape_text(&r.preview),
+            ),
+            None => body,
+        };
         self.spawn_api(
             cx,
             async move { client.send_message(&conv_id, &html).await },
@@ -2349,6 +2694,7 @@ impl AppRoot {
 
     fn close_search(&mut self, cx: &mut Context<Self>) {
         self.search_open = false;
+        self.search_mode = SearchMode::All;
         self.search_query.clear();
         self.people_results.clear();
         self.message_hits.clear();
@@ -2898,6 +3244,10 @@ impl AppRoot {
         let t = Theme::current(cx);
         let q = self.search_query.trim().to_lowercase();
         let people_only = self.search_mode == SearchMode::People;
+        let forward_msg = match &self.search_mode {
+            SearchMode::Forward(id) => Some(id.clone()),
+            _ => None,
+        };
 
         let chat_matches: Vec<ChatVm> = self
             .folders
@@ -2918,16 +3268,25 @@ impl AppRoot {
             for c in chat_matches {
                 let avatar = self.look().chat_avatar_el(&c, 26.);
                 let (id, title) = (c.id.clone(), c.title.clone());
+                let fwd = forward_msg.clone();
                 results = results.child(
                     overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, self.chat_title_el(&c), None, t, self.prefs.streamer_mode)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.close_search(cx);
-                            this.select_conversation(id.clone(), title.clone(), cx);
+                            match &fwd {
+                                Some(msg_id) => {
+                                    let msg_id = msg_id.clone();
+                                    this.forward_to(id.clone(), &msg_id, cx);
+                                }
+                                None => {
+                                    this.close_search(cx);
+                                    this.select_conversation(id.clone(), title.clone(), cx);
+                                }
+                            }
                         })),
                 );
             }
         }
-        if !self.people_results.is_empty() {
+        if !self.people_results.is_empty() && forward_msg.is_none() {
             results = results.child(overlay_section_label("People", t));
             for p in &self.people_results {
                 let avatar = self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 26., cx);
@@ -2945,7 +3304,7 @@ impl AppRoot {
                 );
             }
         }
-        if !self.message_hits.is_empty() && !people_only {
+        if !self.message_hits.is_empty() && !people_only && forward_msg.is_none() {
             results = results.child(overlay_section_label("Messages", t));
             for hit in &self.message_hits {
                 let preview = html_to_text(&hit.preview).replace('\n', " ");
@@ -3033,7 +3392,13 @@ impl AppRoot {
                                 div()
                                     .text_size(px(11.))
                                     .text_color(t.text_ghost)
-                                    .child(if people_only { "new chat · esc closes" } else { "esc closes" }),
+                                    .child(if forward_msg.is_some() {
+                                        "forward to · esc closes"
+                                    } else if people_only {
+                                        "new chat · esc closes"
+                                    } else {
+                                        "esc closes"
+                                    }),
                             ),
                     )
                     .child(
@@ -3400,19 +3765,138 @@ impl AppRoot {
             return div().into_any_element();
         };
         let is_last_own = self.transcript_last_own == Some(ix);
+        let toolbar = (self.hovered_msg == Some(ix)).then(|| self.render_msg_toolbar(ix, cx));
         div()
+            .id(ix)
             .w_full()
             .flex()
             .justify_center()
-            .pb(px(GAP))
+            // The gap belongs to the item's own top so the hover bar can
+            // float in it (padding still counts as hoverable bounds) instead
+            // of covering the bubble.
+            .pt(px(GAP))
+            // The Discord-style hover bar: shown while the pointer is over
+            // this item (state, not style, so its buttons only exist then).
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let next = if *hovered {
+                    Some(ix)
+                } else if this.hovered_msg == Some(ix) {
+                    None
+                } else {
+                    return;
+                };
+                if this.hovered_msg != next {
+                    this.hovered_msg = next;
+                    cx.notify();
+                }
+            }))
             // Which message a right-click lands on, for the context menu
             // (which is built on this same mouse-down, at the container).
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, _, _, _| this.context_msg = Some(ix)),
             )
-            .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, is_last_own, cx)))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(MAX_W))
+                    .relative()
+                    .child(self.render_message(msg, is_last_own, cx))
+                    .children(toolbar),
+            )
             .into_any_element()
+    }
+
+    /// The three most-used reaction keys, for the hover bar.
+    fn top_reactions(&self) -> Vec<&'static str> {
+        let mut keys: Vec<&'static str> = REACTION_SET.iter().map(|(k, _)| *k).collect();
+        keys.sort_by_key(|k| std::cmp::Reverse(self.reaction_usage.get(*k).copied().unwrap_or(0)));
+        keys.truncate(3);
+        keys
+    }
+
+    /// Discord's "reactor": top reactions, any-emoji picker, edit or reply,
+    /// forward, and the overflow menu, floated over the hovered message.
+    fn render_msg_toolbar(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(msg) = self.messages.get(ix) else { return div().into_any_element() };
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let msg_id = msg.id.clone();
+        let from_me = msg.from_me;
+        let btn = move || {
+            div()
+                .size(px(26.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+        };
+        let mut bar = h_flex()
+            .absolute()
+            .top(px(-8.))
+            .right(px(8.))
+            .gap(px(1.))
+            .p(px(3.))
+            .rounded(px(8.))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong);
+        for key in self.top_reactions() {
+            let mine = msg.reactions.iter().any(|(k, _, m)| k == key && *m);
+            bar = bar.child(
+                btn()
+                    .when(mine, |d| d.bg(hover_bg))
+                    .text_size(px(15.))
+                    .child(reaction_fallback(key))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener({
+                            let msg_id = msg_id.clone();
+                            move |this, _, _, cx| this.toggle_reaction(&msg_id, key, !mine, cx)
+                        }),
+                    ),
+            );
+        }
+        bar = bar.child(
+            btn().child(icon("smile-plus", 15., t.text_secondary)).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener({
+                    let msg_id = msg_id.clone();
+                    move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        this.msg_menu = None;
+                        this.reaction_picker = Some((msg_id.clone(), e.position));
+                        cx.notify();
+                    }
+                }),
+            ),
+        );
+        bar = bar.child(div().w(px(1.)).h(px(16.)).my_auto().bg(t.border));
+        if from_me {
+            bar = bar.child(btn().child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| this.start_edit(ix, cx)),
+            ));
+        } else {
+            bar = bar.child(btn().child(icon("reply", 15., t.text_secondary)).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| this.start_reply(ix, cx)),
+            ));
+        }
+        bar = bar.child(btn().child(icon("forward", 15., t.text_secondary)).on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| this.start_forward(ix, cx)),
+        ));
+        bar = bar.child(btn().child(icon("more-horizontal", 15., t.text_secondary)).on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                this.reaction_picker = None;
+                this.msg_menu = Some((ix, e.position));
+                cx.notify();
+            }),
+        ));
+        bar.into_any_element()
     }
 
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3588,6 +4072,7 @@ impl AppRoot {
                         }
                     }),
             )
+            .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
             .child(self.render_composer_view(has_selection, sending, cx))
     }
 
@@ -4120,6 +4605,10 @@ impl Render for AppRoot {
             self.input
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
+        if let Some(text) = self.pending_prefill.take() {
+            self.input
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
+        }
 
         // Middle-click autoscroll: step it every frame while a session runs.
         if let Some(auto) = &mut self.autoscroll {
@@ -4187,6 +4676,14 @@ impl Render for AppRoot {
                 if ks.modifiers.control && ks.key == "k" {
                     this.open_search(cx);
                     cx.stop_propagation();
+                } else if ks.key == "escape" && (this.reaction_picker.is_some() || this.msg_menu.is_some()) {
+                    this.reaction_picker = None;
+                    this.msg_menu = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some()) && !this.search_open && this.event_modal.is_none() {
+                    this.cancel_compose_context(cx);
+                    cx.stop_propagation();
                 } else if ks.key == "escape" && this.event_modal.is_some() {
                     this.event_modal = None;
                     cx.notify();
@@ -4213,6 +4710,8 @@ impl Render for AppRoot {
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
+            .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
+            .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
@@ -6059,16 +6558,45 @@ fn reaction_key(key: &str) -> String {
     .to_string()
 }
 
+/// Reaction keys the picker offers (Teams emoticon keys) with the glyphs we
+/// draw them as (the six classic ones have bundled artwork that wins in
+/// badges). The service accepts any key; official clients render the ones
+/// from their emoticon catalog.
+const REACTION_SET: &[(&str, &str)] = &[
+    ("like", "👍"),
+    ("heart", "❤️"),
+    ("laugh", "😆"),
+    ("surprised", "😮"),
+    ("sad", "😢"),
+    ("angry", "😠"),
+    ("party", "🎉"),
+    ("cool", "😎"),
+    ("wink", "😉"),
+    ("cry", "😭"),
+    ("clap", "👏"),
+    ("fire", "🔥"),
+    ("smile", "🙂"),
+    ("kiss", "😘"),
+    ("tongueout", "😛"),
+    ("smirk", "😏"),
+    ("speechless", "😶"),
+    ("shocked", "😱"),
+    ("facepalm", "🤦"),
+    ("eyeroll", "🙄"),
+    ("praying", "🙏"),
+    ("muscle", "💪"),
+    ("dance", "💃"),
+    ("hearteyes", "😍"),
+];
+
 /// Unicode fallback for a reaction key (used if the bundled image is missing).
+/// Escape text embedded into message HTML (a reply quote's author/preview).
+fn escape_text(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
 fn reaction_fallback(key: &str) -> &'static str {
-    match key {
-        "heart" => "❤️",
-        "laugh" => "😂",
-        "surprised" => "😮",
-        "sad" => "😢",
-        "angry" => "😠",
-        _ => "👍",
-    }
+    REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| *g).unwrap_or("👍")
 }
 
 /// Load the bundled Teams/Fluent reaction emoji images.
