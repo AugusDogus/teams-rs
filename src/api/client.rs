@@ -137,9 +137,11 @@ impl TeamsClient {
             serde_json::from_str(&text).context("parsing messages response")?;
         // API returns newest first; present oldest first for a chat transcript.
         parsed.messages.reverse();
+        let metadata = parsed.metadata.unwrap_or_default();
         Ok(MessagesPage {
             messages: parsed.messages,
-            sync_state: parsed.metadata.and_then(|m| m.sync_state),
+            sync_state: metadata.sync_state,
+            backward_link: metadata.backward_link,
         })
     }
 

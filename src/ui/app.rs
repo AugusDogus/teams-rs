@@ -250,6 +250,12 @@ pub struct AppRoot {
     /// `_metadata.syncState` of the open conversation's last page: silent
     /// polls fetch only what changed since (the web client's pattern).
     messages_sync: Option<(String, String)>,
+    /// URL of the page of older history before what's loaded, for the open
+    /// conversation; `None` when the top of the history is loaded (or not
+    /// known yet). From `_metadata.backwardLink`.
+    messages_back: Option<(String, String)>,
+    /// An older page is in flight; don't ask for another.
+    messages_back_loading: bool,
     /// Sidebar sync token from the last `/updates`; polls send it back for a
     /// delta instead of cold-booting the whole list every time.
     updates_sync_token: Option<String>,
@@ -723,6 +729,8 @@ impl AppRoot {
             avatars: Arc::new(HashMap::new()),
             avatars_requested: std::collections::HashSet::new(),
             messages_sync: None,
+            messages_back: None,
+            messages_back_loading: false,
             updates_sync_token: None,
             updates_cold_at: None,
             names_attempted: std::collections::HashSet::new(),
@@ -1783,6 +1791,71 @@ impl AppRoot {
         self.look().avatar_el(name, color_key, user_id, size)
     }
 
+    /// The transcript is showing its oldest loaded messages: fetch the page
+    /// of history before them and splice it in above (the scroll helpers
+    /// re-anchor across the splice, so a running fling coasts on).
+    fn load_older_messages(&mut self, cx: &mut Context<Self>) {
+        if self.messages_back_loading {
+            return;
+        }
+        let Some((conv_id, url)) = self.messages_back.clone() else { return };
+        if self.selected.as_deref() != Some(conv_id.as_str()) {
+            return;
+        }
+        self.messages_back_loading = true;
+        let my_id = self.my_id.clone();
+        let client = self.client.clone();
+        let conv_for_check = conv_id.clone();
+        self.spawn_api(
+            cx,
+            async move { client.get_messages_delta(&url).await },
+            move |this, result, cx| {
+                this.messages_back_loading = false;
+                if this.selected.as_deref() != Some(conv_for_check.as_str()) {
+                    return;
+                }
+                match result {
+                    Ok(page) => {
+                        let older = build_message_list(&my_id, page.messages);
+                        reflow_log(&format!(
+                            "older page arrived: {} msgs [{}..{}], backward={}",
+                            older.len(),
+                            older.first().map(|m| m.id.as_str()).unwrap_or("-"),
+                            older.last().map(|m| m.id.as_str()).unwrap_or("-"),
+                            page.backward_link.is_some(),
+                        ));
+                        // The next-older page, or the end of the history.
+                        this.messages_back = match (&page.backward_link, older.is_empty()) {
+                            (Some(u), false) => Some((conv_for_check.clone(), u.clone())),
+                            _ => None,
+                        };
+                        if older.is_empty() {
+                            return;
+                        }
+                        // Prepend what we don't already have.
+                        let mut merged: Vec<MessageVm> = older
+                            .into_iter()
+                            .filter(|m| !this.messages.iter().any(|e| e.id == m.id))
+                            .collect();
+                        if merged.is_empty() {
+                            return;
+                        }
+                        let image_ids: Vec<String> =
+                            merged.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect();
+                        let sender_ids: Vec<String> = merged.iter().filter_map(|m| m.sender_id.clone()).collect();
+                        merged.append(&mut this.messages);
+                        merged.sort_by_key(|m| m.id.parse::<i64>().unwrap_or(i64::MAX));
+                        this.messages = merged;
+                        this.fetch_message_images(image_ids, cx);
+                        this.fetch_avatars_for(sender_ids, cx);
+                        cx.notify();
+                    }
+                    Err(e) => log::warn!("older messages page failed: {e:#}"),
+                }
+            },
+        );
+    }
+
     fn set_chat_unread(&mut self, id: &str, unread: bool) {
         for c in self
             .folders
@@ -1939,6 +2012,11 @@ impl AppRoot {
                     Ok(page) => {
                         if let Some(s) = page.sync_state.clone() {
                             this.messages_sync = Some((conv_for_check.clone(), s));
+                        }
+                        // A full page names the page before it; a delta knows
+                        // nothing about history, so it leaves ours alone.
+                        if !is_delta {
+                            this.messages_back = page.backward_link.clone().map(|u| (conv_for_check.clone(), u));
                         }
                         let mut fresh = build_message_list(&my_id, page.messages);
                         reflow_log(&format!(
@@ -3140,6 +3218,16 @@ impl AppRoot {
         self.reconcile_transcript_list();
         if std::mem::take(&mut self.transcript_reset) {
             self.transcript_list.set_follow_mode(FollowMode::Tail);
+        }
+        // Endless history: nearing the top of what is loaded pulls the page
+        // before it (15 items is about two viewports of headroom). Only once
+        // the user has left the tail: a short chat sits with its first item
+        // in view and would otherwise page its whole history in.
+        if !self.messages.is_empty()
+            && !self.transcript_list.is_following_tail()
+            && self.transcript_list.logical_scroll_top().item_ix < 15
+        {
+            self.load_older_messages(cx);
         }
         let target = ScrollTarget::from(&self.transcript_list);
 

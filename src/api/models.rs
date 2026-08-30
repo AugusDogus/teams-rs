@@ -190,13 +190,18 @@ pub struct MessagesResponse {
 pub struct MessagesMetadata {
     #[serde(default)]
     pub sync_state: Option<String>,
+    /// Absolute URL for the page of *older* messages before this one.
+    #[serde(default)]
+    pub backward_link: Option<String>,
 }
 
-/// A page of messages (oldest first) plus the sync URL for the next delta.
+/// A page of messages (oldest first) plus the sync URL for the next delta
+/// and the URL for the page of older history before it.
 #[derive(Debug, Clone)]
 pub struct MessagesPage {
     pub messages: Vec<Message>,
     pub sync_state: Option<String>,
+    pub backward_link: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
