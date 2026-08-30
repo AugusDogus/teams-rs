@@ -454,7 +454,7 @@ impl Render for SidebarView {
                     .gap(px(1.))
                     .child(
                         action("act-new", IconName::Plus, "New chat")
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_search(cx)))),
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
                     )
                     .child(
                         action("act-search", IconName::Search, "Search")

@@ -114,6 +114,14 @@ struct TeamVm {
     channels: Vec<ChatVm>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchMode {
+    /// Chats, people, and messages.
+    All,
+    /// People only, for starting a new chat.
+    People,
+}
+
 #[derive(Clone)]
 struct EventVm {
     subject: String,
@@ -353,6 +361,12 @@ pub struct AppRoot {
     search: Entity<InputState>,
     search_query: String,
     search_open: bool,
+    /// What the search overlay is for: everything, or starting a chat
+    /// (people only).
+    search_mode: SearchMode,
+    /// Focus the overlay's input on the next frame (opening code has no
+    /// window in hand).
+    search_focus_pending: bool,
     /// Message index under the pointer when a right-click opened the
     /// transcript's context menu (set by the item, cleared each right-down).
     context_msg: Option<usize>,
@@ -782,6 +796,8 @@ impl AppRoot {
             search,
             search_query: String::new(),
             search_open: false,
+            search_mode: SearchMode::All,
+            search_focus_pending: false,
             context_msg: None,
             event_modal: None,
             lightbox: None,
@@ -2283,6 +2299,16 @@ impl AppRoot {
 
     pub(super) fn open_search(&mut self, cx: &mut Context<Self>) {
         self.search_open = true;
+        self.search_mode = SearchMode::All;
+        self.search_focus_pending = true;
+        cx.notify();
+    }
+
+    /// The "New chat" flow: the same overlay narrowed to people.
+    pub(super) fn open_new_chat(&mut self, cx: &mut Context<Self>) {
+        self.search_open = true;
+        self.search_mode = SearchMode::People;
+        self.search_focus_pending = true;
         cx.notify();
     }
 
@@ -2827,6 +2853,7 @@ impl AppRoot {
     fn render_search_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let q = self.search_query.trim().to_lowercase();
+        let people_only = self.search_mode == SearchMode::People;
 
         let chat_matches: Vec<ChatVm> = self
             .folders
@@ -2838,6 +2865,7 @@ impl AppRoot {
             .take(8)
             .cloned()
             .collect();
+        let chat_matches = if people_only { Vec::new() } else { chat_matches };
         let has_chats = !chat_matches.is_empty();
 
         let mut results = v_flex().p(px(6.)).gap(px(1.));
@@ -2873,7 +2901,7 @@ impl AppRoot {
                 );
             }
         }
-        if !self.message_hits.is_empty() {
+        if !self.message_hits.is_empty() && !people_only {
             results = results.child(overlay_section_label("Messages", t));
             for hit in &self.message_hits {
                 let preview = html_to_text(&hit.preview).replace('\n', " ");
@@ -2905,17 +2933,19 @@ impl AppRoot {
                 );
             }
         }
-        let empty = !has_chats && self.people_results.is_empty() && self.message_hits.is_empty();
+        let empty = !has_chats
+            && self.people_results.is_empty()
+            && (people_only || self.message_hits.is_empty());
         if empty {
             results = results.child(
                 div()
                     .p(px(16.))
                     .text_size(px(13.))
                     .text_color(t.text_tertiary)
-                    .child(if q.is_empty() {
-                        "Type to search messages, people, and chats"
-                    } else {
-                        "No matches"
+                    .child(match (q.is_empty(), people_only) {
+                        (true, true) => "Type a name to start a chat",
+                        (true, false) => "Type to search messages, people, and chats",
+                        (false, _) => "No matches",
                     }),
             );
         }
@@ -2949,8 +2979,18 @@ impl AppRoot {
                             .items_center()
                             .border_b_1()
                             .border_color(t.border)
-                            .child(Icon::new(IconName::Search).size(px(16.)).text_color(t.text_tertiary))
-                            .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
+                            .child(
+                                Icon::new(if people_only { IconName::Plus } else { IconName::Search })
+                                    .size(px(16.))
+                                    .text_color(t.text_tertiary),
+                            )
+                            .child(div().flex_1().child(Input::new(&self.search).appearance(false)))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(t.text_ghost)
+                                    .child(if people_only { "new chat · esc closes" } else { "esc closes" }),
+                            ),
                     )
                     .child(
                         div()
@@ -4052,6 +4092,10 @@ impl Render for AppRoot {
         };
         self.sidebar_rendered_width = width;
 
+        if self.search_open && std::mem::take(&mut self.search_focus_pending) {
+            let handle = self.search.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         let content = div()
             .size_full()
             .relative()
