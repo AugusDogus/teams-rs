@@ -6,6 +6,8 @@ mod fling;
 mod look;
 mod sidebar;
 mod scroll;
+#[cfg(test)]
+mod scroll_list_tests;
 mod scroll_target;
 mod scrollbar;
 mod settings;

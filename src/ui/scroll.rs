@@ -388,12 +388,7 @@ impl SmoothScroll {
         // bottom with a huge offset) it can be the unclamped value, and using
         // it as the base would aim the first notch at nothing. Clamp it to
         // the current range first.
-        let max = handle.max_offset();
-        let shown = self.shown.map(|(s, _)| s).unwrap_or(applied);
-        let shown = point(
-            shown.x.clamp(-max.x.max(px(0.)), px(0.)),
-            shown.y.clamp(-max.y.max(px(0.)), px(0.)),
-        );
+        let shown = handle.clamp(self.shown.map(|(s, _)| s).unwrap_or(applied));
         match delta {
             // Precise deltas (trackpad, high-resolution wheel): Chromium
             // scrolls these as they come, and drops any running animation.
@@ -417,11 +412,7 @@ impl SmoothScroll {
                 // run past the end and the way back would first have to eat
                 // that phantom distance (a burst into the end, then a reverse,
                 // felt dead for several notches).
-                let wanted = base + notch_delta;
-                let target = to_f64(point(
-                    wanted.x.clamp(-max.x.max(px(0.)), px(0.)),
-                    wanted.y.clamp(-max.y.max(px(0.)), px(0.)),
-                ));
+                let target = to_f64(handle.clamp(base + notch_delta));
                 // gpui scrolled a `div` by the raw notch before we got here;
                 // put it back where we drew it so only the curve moves it.
                 // (An intercepted list was never moved, and `shown` is in a
@@ -430,7 +421,7 @@ impl SmoothScroll {
                     handle.set_offset(shown);
                 }
                 self.shown = Some((shown, handle.position()));
-                log::trace!("wheel notch: shown={:?} target={:?} max={:?}", shown.y, target.y, max.y);
+                log::trace!("wheel notch: shown={:?} target={:?}", shown.y, target.y);
                 match &mut self.curve {
                     Some(c) if !c.finished(c.t(now)) => c.update_target(c.t(now), target),
                     // Nothing to do at the boundary (Chromium returns early on
@@ -493,7 +484,6 @@ impl SmoothScroll {
             self.fling = None;
             self.booster.reset();
         }
-        let max = handle.max_offset();
         let shown = self.shown.map(|(s, _)| s).unwrap_or(current);
         let now = Instant::now();
         if let Some(fling) = &mut self.fling {
@@ -508,18 +498,17 @@ impl SmoothScroll {
                     false
                 }
                 fling::Step::Move(d) => {
-                    let wanted = shown.y + px(d as f32);
-                    let value = point(shown.x, wanted.clamp(-max.y.max(px(0.)), px(0.)));
-                    if value.y == shown.y {
-                        // Ran into the end of the content: nothing left to
-                        // coast through.
-                        self.fling = None;
-                        self.booster.reset();
-                        self.shown = Some((current, position));
-                        return false;
-                    }
+                    let value = handle.clamp(point(shown.x, shown.y + px(d as f32)));
                     Self::step_to(handle, shown, value);
                     self.shown = Some((value, handle.position()));
+                    if Self::hit_end(handle, value.y - shown.y) {
+                        // Ran into the end of the content: nothing left to
+                        // coast through.
+                        log::trace!("fling ended at the content's edge");
+                        self.fling = None;
+                        self.booster.reset();
+                        return false;
+                    }
                     self.booster.observe_progress(velocity);
                     true
                 }
@@ -530,19 +519,21 @@ impl SmoothScroll {
             return false;
         };
         let t = curve.t(now);
-        let value = to_px(curve.value(t));
-        let value = point(
-            value.x.clamp(-max.x.max(px(0.)), px(0.)),
-            value.y.clamp(-max.y.max(px(0.)), px(0.)),
-        );
+        let value = handle.clamp(to_px(curve.value(t)));
         Self::step_to(handle, shown, value);
         self.shown = Some((value, handle.position()));
-        if curve.finished(t) {
+        if curve.finished(t) || Self::hit_end(handle, value.y - shown.y) {
             self.curve = None;
             false
         } else {
             true
         }
+    }
+
+    /// Whether a step of `step` (offset space: positive is up) has run into
+    /// the end of the content in its direction.
+    fn hit_end(handle: &ScrollTarget, step: Pixels) -> bool {
+        (step > px(0.) && handle.at_top()) || (step < px(0.) && handle.at_end())
     }
 
     /// Move from the offset we last drew to `value`. Applied as a step, not

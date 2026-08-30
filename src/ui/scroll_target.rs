@@ -67,6 +67,43 @@ impl ScrollTarget {
         }
     }
 
+    /// Clamp an offset to the scrollable range. Only a `div`'s: a list
+    /// clamps itself at its real ends, and its pixel range covers just what
+    /// it has measured (items above the view get measured as the scroll
+    /// reaches them), so clamping to it would stop an animation at the edge
+    /// of the measured part rather than at the content's top.
+    pub fn clamp(&self, offset: Point<Pixels>) -> Point<Pixels> {
+        match self {
+            ScrollTarget::Handle(h) => {
+                let max = h.max_offset();
+                point(
+                    offset.x.clamp(-max.x.max(px(0.)), px(0.)),
+                    offset.y.clamp(-max.y.max(px(0.)), px(0.)),
+                )
+            }
+            ScrollTarget::List(_) => offset,
+        }
+    }
+
+    /// Scrolled to the very top of the content.
+    pub fn at_top(&self) -> bool {
+        match self {
+            ScrollTarget::Handle(h) => h.offset().y >= px(0.),
+            ScrollTarget::List(l) => {
+                let top = l.logical_scroll_top();
+                top.item_ix == 0 && top.offset_in_item <= px(0.)
+            }
+        }
+    }
+
+    /// Scrolled to the very end of the content.
+    pub fn at_end(&self) -> bool {
+        match self {
+            ScrollTarget::Handle(h) => -h.offset().y >= h.max_offset().y,
+            ScrollTarget::List(l) => l.is_following_tail() || Self::list_at_end(l, l.scroll_px_offset_for_scrollbar().y),
+        }
+    }
+
     /// The scrolled element's on-screen bounds.
     pub fn viewport(&self) -> gpui::Bounds<Pixels> {
         match self {
