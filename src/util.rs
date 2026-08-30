@@ -194,26 +194,40 @@ fn linkify(s: &str) -> String {
 }
 
 fn marks(s: &str) -> String {
+    // Discord's ordering: the longest marker wins, so *** is bold italic and
+    // __ is underline before _ can read as italics.
     let s = escape(s);
-    let s = wrap_pairs(&s, "**", "strong", false);
-    let s = wrap_pairs(&s, "~~", "s", false);
-    let s = wrap_pairs(&s, "_", "em", true);
-    wrap_pairs(&s, "*", "em", false)
+    let s = wrap_pairs(&s, "***", "<strong><em>", "</em></strong>", false);
+    let s = wrap_pairs(&s, "**", "<strong>", "</strong>", false);
+    let s = wrap_pairs(&s, "~~", "<s>", "</s>", false);
+    let s = wrap_pairs(&s, "__", "<u>", "</u>", false);
+    let s = wrap_pairs(&s, "_", "<em>", "</em>", true);
+    wrap_pairs(&s, "*", "<em>", "</em>", false)
 }
 
-/// Wrap `delim`-delimited spans in `<tag>`: an opener has content right
-/// after it, a closer content right before it, and unmatched delimiters stay
-/// literal. With `word_bound`, a delimiter inside a word never opens or
-/// closes (snake_case survives).
-fn wrap_pairs(s: &str, delim: &str, tag: &str, word_bound: bool) -> String {
+/// Wrap `delim`-delimited spans in `open`/`close` tags: an opener has
+/// content right after it, a closer content right before it, and unmatched
+/// delimiters stay literal. With `word_bound`, a delimiter inside a word
+/// never opens or closes (snake_case survives).
+fn wrap_pairs(s: &str, delim: &str, open_tag: &str, close_tag: &str, word_bound: bool) -> String {
     let mut out = String::new();
     let mut open: Option<usize> = None;
     let mut i = 0;
+    let mark = delim.chars().next().unwrap();
     while i < s.len() {
         if !s.is_char_boundary(i) || !s[i..].starts_with(delim) {
             let c = s[i..].chars().next().unwrap();
             out.push(c);
             i += c.len_utf8();
+            continue;
+        }
+        // Delimiter runs pair whole: a lone `_` never splits a `__`, and
+        // `**` never eats two thirds of `***` (Discord and CommonMark both
+        // treat a run as one marker).
+        let run = s[i..].chars().take_while(|c| *c == mark).count();
+        if run != delim.len() || s[..i].ends_with(mark) {
+            out.push_str(&s[i..i + run]);
+            i += run;
             continue;
         }
         let before = s[..i].chars().next_back();
@@ -225,7 +239,7 @@ fn wrap_pairs(s: &str, delim: &str, tag: &str, word_bound: bool) -> String {
             && (!word_bound || !matches!(before, Some(c) if c.is_alphanumeric()));
         if can_close {
             let inner = out.split_off(open.take().unwrap());
-            out.push_str(&format!("<{tag}>{inner}</{tag}>"));
+            out.push_str(&format!("{open_tag}{inner}{close_tag}"));
         } else if open.is_none() && can_open {
             open = Some(out.len());
         } else {
@@ -383,6 +397,14 @@ mod compose_tests {
         assert_eq!(compose_html("2 ** 3 and a_b_c and *dangling"),
             "<p>2 ** 3 and a_b_c and *dangling</p>");
         assert_eq!(compose_html("a * b * c"), "<p>a * b * c</p>");
+    }
+
+    #[test]
+    fn discords_longer_markers_win() {
+        assert_eq!(compose_html("***both***"), "<p><strong><em>both</em></strong></p>");
+        assert_eq!(compose_html("__under__"), "<p><u>under</u></p>");
+        assert_eq!(compose_html("__*both*__"), "<p><u><em>both</em></u></p>");
+        assert_eq!(compose_html("__dangling and _it_"), "<p>__dangling and <em>it</em></p>");
     }
 
     #[test]
