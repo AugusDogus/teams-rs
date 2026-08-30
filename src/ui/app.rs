@@ -114,9 +114,11 @@ struct TeamVm {
     channels: Vec<ChatVm>,
 }
 
+#[derive(Clone)]
 struct EventVm {
     subject: String,
     location: String,
+    organizer: String,
     online: bool,
     start: Option<chrono::DateTime<chrono::Local>>,
     end: Option<chrono::DateTime<chrono::Local>>,
@@ -354,6 +356,8 @@ pub struct AppRoot {
     /// Message index under the pointer when a right-click opened the
     /// transcript's context menu (set by the item, cleared each right-down).
     context_msg: Option<usize>,
+    /// Calendar event whose details card is open.
+    event_modal: Option<EventVm>,
     /// AMS object id of the message image expanded in the lightbox overlay.
     lightbox: Option<String>,
     /// Lightbox zoom factor: 1.0 = fit-to-window, up to 8x.
@@ -779,6 +783,7 @@ impl AppRoot {
             search_query: String::new(),
             search_open: false,
             context_msg: None,
+            event_modal: None,
             lightbox: None,
             lightbox_zoom: 1.0,
             lightbox_pan: (0., 0.),
@@ -2958,6 +2963,122 @@ impl AppRoot {
             )
     }
 
+    fn open_event(&mut self, e: EventVm, cx: &mut Context<Self>) {
+        self.event_modal = Some(e);
+        cx.notify();
+    }
+
+    /// Details card for a clicked calendar event: when, where, who, join.
+    fn render_event_modal(&self, e: &EventVm, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let when = if e.all_day {
+            e.start
+                .map(|s| format!("{} · all day", s.format("%A, %B %-d")))
+                .unwrap_or_default()
+        } else {
+            match (e.start, e.end) {
+                (Some(s), Some(en)) => format!("{} – {}", s.format("%A, %B %-d · %-I:%M %p"), en.format("%-I:%M %p")),
+                (Some(s), None) => s.format("%A, %B %-d · %-I:%M %p").to_string(),
+                _ => String::new(),
+            }
+        };
+        div()
+            .id("event-modal")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(gpui::black().opacity(0.45))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.event_modal = None;
+                cx.notify();
+            }))
+            .child(
+                v_flex()
+                    .w(px(420.))
+                    .bg(t.raised)
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .p(px(20.))
+                    .gap(px(8.))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .map(|d| self.name_clip(d))
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.name_el(&e.subject)),
+                    )
+                    .when(!when.is_empty(), |d| {
+                        d.child(div().text_size(px(13.)).text_color(t.text_secondary).child(when))
+                    })
+                    .when(!e.location.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .map(|c| self.name_clip(c))
+                                .text_size(px(13.))
+                                .text_color(t.text_secondary)
+                                .child(self.name_el(&e.location)),
+                        )
+                    })
+                    .when(!e.organizer.is_empty(), |d| {
+                        d.child(
+                            h_flex()
+                                .gap(px(4.))
+                                .text_size(px(13.))
+                                .text_color(t.text_tertiary)
+                                .child("Organized by")
+                                .child(div().text_color(t.text_secondary).child(self.name_el(&e.organizer))),
+                        )
+                    })
+                    .when(e.online && e.join_url.is_none(), |d| {
+                        d.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("Online meeting"))
+                    })
+                    .when_some(e.join_url.clone(), |d, url| {
+                        let url_copy = url.clone();
+                        d.child(
+                            h_flex()
+                                .gap(px(8.))
+                                .pt(px(8.))
+                                .child(
+                                    div()
+                                        .id("ev-join")
+                                        .px(px(14.))
+                                        .py(px(6.))
+                                        .rounded(px(7.))
+                                        .bg(t.accent)
+                                        .text_color(gpui::white())
+                                        .text_size(px(13.))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.event_modal = None;
+                                            this.start_call(&url, cx);
+                                        }))
+                                        .child("Join"),
+                                )
+                                .child(
+                                    div()
+                                        .id("ev-copy-link")
+                                        .px(px(14.))
+                                        .py(px(6.))
+                                        .rounded(px(7.))
+                                        .border_1()
+                                        .border_color(t.border_strong)
+                                        .text_size(px(13.))
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url_copy.clone()));
+                                        })
+                                        .child("Copy link"),
+                                ),
+                        )
+                    }),
+            )
+    }
+
     /// Main-pane top bar: current title on the left, actions on the right.
     fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
@@ -3480,7 +3601,16 @@ impl AppRoot {
                 .border_color(t.border);
             for e in self.events_on(day).into_iter().filter(|e| e.all_day) {
                 any_allday = true;
-                cell = cell.child(allday_chip(e, &t, self.prefs.streamer_mode));
+                let ev = e.clone();
+                cell = cell.child(
+                    div()
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| this.open_event(ev.clone(), cx)),
+                        )
+                        .child(allday_chip(e, &t, self.prefs.streamer_mode)),
+                );
             }
             allday_cells.push(cell.into_any_element());
         }
@@ -3658,6 +3788,7 @@ impl AppRoot {
                 );
                 let evs = self.events_on(day);
                 for e in evs.iter().take(3) {
+                    let ev = (*e).clone();
                     cell = cell.child(
                         div()
                             .map(|d| self.name_clip(d))
@@ -3666,6 +3797,11 @@ impl AppRoot {
                             .rounded_sm()
                             .bg(t.sidebar_item_background)
                             .text_color(t.text_secondary)
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| this.open_event(ev.clone(), cx)),
+                            )
                             .child(self.name_el(&e.subject)),
                     );
                 }
@@ -3737,7 +3873,8 @@ fn event_block(
         e.location.clone()
     };
     let compact = height < 34.0;
-    let join = e.join_url.clone();
+    let ev = e.clone();
+    let app = app.clone();
     v_flex()
         .absolute()
         .top(px(top))
@@ -3745,12 +3882,9 @@ fn event_block(
         .right(px(3.))
         .h(px(height))
         .overflow_hidden()
-        .when(join.is_some(), |d| d.cursor_pointer())
-        .when_some(join, |d, url| {
-            let app = app.clone();
-            d.on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                app.update(cx, |this, cx| this.start_call(&url, cx));
-            })
+        .cursor_pointer()
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+            app.update(cx, |this, cx| this.open_event(ev.clone(), cx));
         })
         .px_1()
         .py(px(1.))
@@ -3929,6 +4063,10 @@ impl Render for AppRoot {
                 if ks.modifiers.control && ks.key == "k" {
                     this.open_search(cx);
                     cx.stop_propagation();
+                } else if ks.key == "escape" && this.event_modal.is_some() {
+                    this.event_modal = None;
+                    cx.notify();
+                    cx.stop_propagation();
                 } else if ks.key == "escape" && this.search_open {
                     this.close_search(cx);
                     cx.stop_propagation();
@@ -3950,6 +4088,7 @@ impl Render for AppRoot {
                     .child(main),
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
+            .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
@@ -5836,6 +5975,7 @@ fn build_event(e: CalendarEvent) -> EventVm {
     EventVm {
         subject: e.subject.unwrap_or_else(|| "(no subject)".into()),
         location: e.location.unwrap_or_default(),
+        organizer: e.organizer_name.unwrap_or_default(),
         online: e.is_online_meeting,
         start,
         end,
