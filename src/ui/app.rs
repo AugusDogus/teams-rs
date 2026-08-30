@@ -399,6 +399,11 @@ pub struct AppRoot {
     reaction_usage: HashMap<String, u32>,
     /// Reaction keys whose Fluent artwork has been asked of the CDN.
     reaction_art_requested: HashSet<String>,
+    /// The pointer is over the floating reactor bar itself.
+    hover_bar: bool,
+    /// When the pointer left the hovered message (grace window before the
+    /// reactor bar unmounts, so travelling onto it never loses it).
+    hover_gone_at: Option<std::time::Instant>,
     /// Calendar event whose details card is open.
     event_modal: Option<EventVm>,
     /// AMS object id of the message image expanded in the lightbox overlay.
@@ -836,6 +841,8 @@ impl AppRoot {
             pending_prefill: None,
             reaction_usage: store::load("reaction-usage.json").unwrap_or_default(),
             reaction_art_requested: HashSet::new(),
+            hover_bar: false,
+            hover_gone_at: None,
             event_modal: None,
             lightbox: None,
             lightbox_zoom: 1.0,
@@ -2027,6 +2034,10 @@ impl AppRoot {
             let mut r = h_flex().gap(px(2.));
             for (key, glyph) in row {
                 let on = mine.iter().any(|k| k == key);
+                let face: AnyElement = match self.reaction_images.get(*key) {
+                    Some(img) => gpui::img(img.clone()).size(px(20.)).into_any_element(),
+                    None => div().text_size(px(18.)).child(*glyph).into_any_element(),
+                };
                 r = r.child(
                     div()
                         .size(px(32.))
@@ -2035,10 +2046,9 @@ impl AppRoot {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .text_size(px(18.))
                         .when(on, |d| d.bg(hover_bg))
                         .hover(move |d| d.bg(hover_bg))
-                        .child(*glyph)
+                        .child(face)
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener({
@@ -3785,20 +3795,34 @@ impl AppRoot {
             .into_any_element()
     }
 
-    /// Track which message the pointer is over (its bubble column, not the
-    /// whole row), for the hover bar.
+    /// Track which message's bubble the pointer is over. Leaving starts a
+    /// short grace window instead of unmounting the reactor bar at once, so
+    /// the pointer can travel onto the parts of the bar that stick out past
+    /// the bubble (hover intent, the moral equivalent of a safe triangle).
     fn note_hover(&mut self, ix: usize, hovered: bool, cx: &mut Context<Self>) {
-        let next = if hovered {
-            Some(ix)
-        } else if self.hovered_msg == Some(ix) {
-            None
-        } else {
-            return;
-        };
-        if self.hovered_msg != next {
-            self.hovered_msg = next;
+        if hovered {
+            if self.hovered_msg != Some(ix) {
+                self.hover_bar = false;
+                self.hovered_msg = Some(ix);
+            }
+            self.hover_gone_at = None;
+            cx.notify();
+        } else if self.hovered_msg == Some(ix) && !self.hover_bar && self.hover_gone_at.is_none() {
+            self.hover_gone_at = Some(std::time::Instant::now());
             cx.notify();
         }
+    }
+
+    /// The pointer entered or left the reactor bar itself: while on it, the
+    /// bar stays regardless of the bubble's hover state.
+    fn note_bar_hover(&mut self, ix: usize, hovered: bool, cx: &mut Context<Self>) {
+        self.hover_bar = hovered && self.hovered_msg == Some(ix);
+        if hovered {
+            self.hover_gone_at = None;
+        } else if self.hovered_msg == Some(ix) && self.hover_gone_at.is_none() {
+            self.hover_gone_at = Some(std::time::Instant::now());
+        }
+        cx.notify();
     }
 
     /// Fetch Fluent artwork for reaction keys with no bundled image, from
@@ -3809,6 +3833,7 @@ impl AppRoot {
             .messages
             .iter()
             .flat_map(|m| m.reactions.iter().map(|(k, ..)| k.clone()))
+            .chain(REACTION_SET.iter().map(|(k, _)| k.to_string()))
             .filter(|k| !self.reaction_images.contains_key(k))
             .collect();
         for key in keys {
@@ -3870,6 +3895,8 @@ impl AppRoot {
                 .hover(move |d| d.bg(hover_bg))
         };
         let mut bar = h_flex()
+            .id(("msg-bar", ix))
+            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_bar_hover(ix, *h, cx)))
             .absolute()
             .top(px(0.))
             .right(px(0.))
@@ -3881,11 +3908,14 @@ impl AppRoot {
             .border_color(t.border_strong);
         for key in self.top_reactions() {
             let mine = msg.reactions.iter().any(|(k, _, m)| k == key && *m);
+            let face: AnyElement = match self.reaction_images.get(key) {
+                Some(img) => gpui::img(img.clone()).size(px(16.)).into_any_element(),
+                None => div().text_size(px(15.)).child(reaction_fallback(key)).into_any_element(),
+            };
             bar = bar.child(
                 btn()
                     .when(mine, |d| d.bg(hover_bg))
-                    .text_size(px(15.))
-                    .child(reaction_fallback(key))
+                    .child(face)
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener({
@@ -4649,6 +4679,17 @@ impl Render for AppRoot {
                 .update(cx, |state, cx| state.set_value(&text, window, cx));
         }
 
+        // Reactor-bar hover grace: unmount only after the pointer has been
+        // off both the bubble and the bar for a beat.
+        if let Some(gone) = self.hover_gone_at {
+            if gone.elapsed() > Duration::from_millis(250) {
+                self.hover_gone_at = None;
+                self.hover_bar = false;
+                self.hovered_msg = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
         // Middle-click autoscroll: step it every frame while a session runs.
         if let Some(auto) = &mut self.autoscroll {
             auto.tick(std::time::Instant::now(), window.scale_factor());
