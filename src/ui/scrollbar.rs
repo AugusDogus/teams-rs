@@ -119,11 +119,13 @@ fn geometry(
         .min(track_height);
     let travel = (track_height - thumb_height).max(Pixels::ZERO);
     let progress = (offset / max_offset).clamp(0.0, 1.0);
+    // Whole pixels: a thumb creeping along at a fraction of a pixel a frame
+    // (a slow autoscroll) would otherwise shimmer as its edges get
+    // anti-aliased differently every frame.
+    let thumb_top = px(f32::from(track.top() + travel * progress).round());
+    let thumb_height = px(f32::from(thumb_height).round());
     Some(Geometry {
-        thumb: Bounds::new(
-            point(track.right() - thumb_width - px(TRACK_INSET), track.top() + travel * progress),
-            size(thumb_width, thumb_height),
-        ),
+        thumb: Bounds::new(point(track.right() - thumb_width - px(TRACK_INSET), thumb_top), size(thumb_width, thumb_height)),
         travel,
         max_offset,
     })

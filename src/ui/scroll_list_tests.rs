@@ -55,10 +55,16 @@ fn frame() {
     std::thread::sleep(Duration::from_millis(16));
 }
 
-/// A fresh transcript of `items` messages, drawn once at its end.
-fn transcript(cx: &mut VisualTestContext, items: usize) -> ListState {
+/// A fresh transcript of `items` messages, drawn once at its end. With
+/// `hints`, every unmeasured item counts as 80 px (the app's typical
+/// height) in the list's pixel range; without, as nothing at all.
+fn transcript(cx: &mut VisualTestContext, items: usize, hints: bool) -> ListState {
     let state = ListState::new(0, ListAlignment::Bottom, px(600.));
-    state.reset_with_uniform_height(items, px(80.));
+    if hints {
+        state.reset_with_uniform_height(items, px(80.));
+    } else {
+        state.reset(items);
+    }
     draw(cx, &state);
     state
 }
@@ -90,10 +96,9 @@ fn run_out(cx: &mut VisualTestContext, state: &ListState, smooth: &mut SmoothScr
     (start.elapsed(), frames)
 }
 
-#[gpui::test]
-fn a_fling_coasts_through_items_that_get_measured_on_the_way(cx: &mut TestAppContext) {
+fn fling_coasts_through_items_measured_on_the_way(cx: &mut TestAppContext, hints: bool) {
     let cx = cx.add_empty_window();
-    let state = transcript(cx, 300);
+    let state = transcript(cx, 300, hints);
     let mut smooth = SmoothScroll::default();
     swipe_up(cx, &state, &mut smooth, 6);
     let from = state.logical_scroll_top();
@@ -109,9 +114,58 @@ fn a_fling_coasts_through_items_that_get_measured_on_the_way(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_fling_coasts_through_hinted_items(cx: &mut TestAppContext) {
+    fling_coasts_through_items_measured_on_the_way(cx, true);
+}
+
+#[gpui::test]
+fn a_fling_coasts_through_items_with_no_hint_at_all(cx: &mut TestAppContext) {
+    fling_coasts_through_items_measured_on_the_way(cx, false);
+}
+
+#[gpui::test]
+fn the_first_layout_keeps_the_height_hints(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let state = transcript(cx, 300, true);
+    // 300 × 80 less the viewport, give or take the items measured in view
+    // and overdraw at their real heights.
+    let max = f32::from(state.max_offset_for_scrollbar().y);
+    assert!((max - (300. * 80. - 600.)).abs() < 1500., "range collapsed to {max}");
+}
+
+/// A slow, steady climb (a middle-click autoscroll) through unmeasured
+/// items: the scrollbar's inputs should move steadily too, not jump as each
+/// item's real height replaces the estimate. (Without hints this jumps by
+/// 28 px a frame.)
+#[gpui::test]
+fn the_scroll_range_holds_steady_while_items_get_measured(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let state = transcript(cx, 300, true);
+    let target = ScrollTarget::from(&state);
+    let track = 600.;
+    let mut last: Option<(f32, f32)> = None;
+    let mut worst_jump = 0.0f32;
+    for _ in 0..150 {
+        target.scroll_by(px(10.));
+        draw(cx, &state);
+        let max = f32::from(target.max_offset().y);
+        let progress = -f32::from(target.offset().y) / max;
+        let thumb_h = track * 600. / (600. + max);
+        if let Some((p, h)) = last {
+            // Thumb top and height on a 600 px track; 10 px of content is
+            // 0.25 px of thumb, anything visible is measurement noise.
+            let jump = ((progress - p) * track).abs().max((thumb_h - h).abs());
+            worst_jump = worst_jump.max(jump);
+        }
+        last = Some((progress, thumb_h));
+    }
+    assert!(worst_jump < 3.0, "thumb jumped {worst_jump:.1} px on a 600 px track");
+}
+
+#[gpui::test]
 fn wheel_notches_keep_climbing_into_unmeasured_items(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
-    let state = transcript(cx, 300);
+    let state = transcript(cx, 300, true);
     let target = ScrollTarget::from(&state);
     let mut smooth = SmoothScroll::default();
     let notch = ScrollWheelEvent { delta: ScrollDelta::Lines(point(0., 3.)), ..finger(0.) };
@@ -134,7 +188,7 @@ fn wheel_notches_keep_climbing_into_unmeasured_items(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_fling_stops_at_the_top_of_the_content(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
-    let state = transcript(cx, 12);
+    let state = transcript(cx, 12, true);
     let mut smooth = SmoothScroll::default();
     swipe_up(cx, &state, &mut smooth, 6);
     let (ran, _) = run_out(cx, &state, &mut smooth);

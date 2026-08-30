@@ -16,6 +16,10 @@
 #   zed-wayland-axis-stop.patch  Wayland `wl_pointer.axis_stop` (fingers off
 #                                the trackpad) becomes a zero-delta wheel event
 #                                with `TouchPhase::Ended`, for momentum.
+#   zed-list-keep-hints.patch    `list` keeps item height hints (and old
+#                                measurements, as hints) across its first
+#                                layout and width changes instead of zeroing
+#                                them, so the scroll range and scrollbar hold.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)
