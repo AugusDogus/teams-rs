@@ -444,11 +444,14 @@ pub struct Prefs {
     /// Hide who you talk to: names are smudged and profile pictures give way
     /// to initials, for screen sharing or recording.
     pub streamer_mode: bool,
+    /// Wheel and trackpad move the content the way they move ("natural"
+    /// scrolling) instead of the view.
+    pub invert_scroll: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: ThemePreference::System, meeting_window: true, read_receipts: true, streamer_mode: false }
+        Self { theme: ThemePreference::System, meeting_window: true, read_receipts: true, streamer_mode: false, invert_scroll: false }
     }
 }
 
@@ -756,10 +759,10 @@ impl AppRoot {
             transcript_bar: ScrollbarState::new(),
             settings_bar: ScrollbarState::new(),
             autoscroll: None,
-            sidebar_smooth: SmoothScroll::default(),
-            transcript_smooth: SmoothScroll::default(),
-            cal_smooth: SmoothScroll::default(),
-            settings_smooth: SmoothScroll::default(),
+            sidebar_smooth: SmoothScroll::new(prefs.invert_scroll),
+            transcript_smooth: SmoothScroll::new(prefs.invert_scroll),
+            cal_smooth: SmoothScroll::new(prefs.invert_scroll),
+            settings_smooth: SmoothScroll::new(prefs.invert_scroll),
             input,
             search,
             search_query: String::new(),
@@ -2239,6 +2242,15 @@ impl AppRoot {
         cx.notify();
     }
 
+    pub(super) fn toggle_invert_scroll_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.invert_scroll = !self.prefs.invert_scroll;
+        self.prefs.save();
+        for smooth in [&mut self.sidebar_smooth, &mut self.transcript_smooth, &mut self.cal_smooth, &mut self.settings_smooth] {
+            smooth.invert = self.prefs.invert_scroll;
+        }
+        cx.notify();
+    }
+
     /// See [`Look::name_el`].
     fn name_el(&self, name: &str) -> AnyElement {
         self.look().name_el(name)
@@ -3028,7 +3040,7 @@ impl AppRoot {
             // a typical height until measured, so the scroll range and the
             // scrollbar are sensible before the history is laid out.
             self.transcript_list.reset_with_uniform_height(new.len(), px(Self::TYPICAL_MESSAGE_H));
-            self.transcript_smooth = SmoothScroll::default();
+            self.transcript_smooth = SmoothScroll::new(self.prefs.invert_scroll);
             if std::env::var_os("TEAMS_DEBUG_LIST").is_some() {
                 eprintln!("list reset: {} items, max_offset_for_scrollbar={:?}", new.len(), self.transcript_list.max_offset_for_scrollbar().y);
             }
@@ -3037,6 +3049,10 @@ impl AppRoot {
                 eprintln!("list splice: {old_mid:?} -> {new_mid} (prefix {prefix}, suffix {suffix}, old {} new {})", old.len(), new.len());
             }
             self.transcript_list.splice(old_mid, new_mid);
+            // Items spliced in above the view shift the list's item indices
+            // and pixel offsets under a running wheel curve or fling (older
+            // messages loading in while a swipe coasts up); keep it going.
+            self.transcript_smooth.rebase(&ScrollTarget::from(&self.transcript_list));
         }
         for i in 0..prefix {
             if old[i].1 != new[i].1 {

@@ -195,6 +195,13 @@ struct Curve {
 }
 
 impl Curve {
+    /// The offsets it runs between moved by `dy` while nothing scrolled
+    /// (content spliced in above the view).
+    fn shift(&mut self, dy: f64) {
+        self.initial.y += dy;
+        self.target.y += dy;
+    }
+
     fn new(initial: Point<f64>, target: Point<f64>, now: Instant) -> Self {
         let delta = point(target.x - initial.x, target.y - initial.y);
         Self {
@@ -311,6 +318,14 @@ fn to_px(p: Point<f64>) -> Point<Pixels> {
     point(px(p.x as f32), px(p.y as f32))
 }
 
+/// The same wheel movement the other way ("natural" scrolling).
+fn inverted(delta: &ScrollDelta) -> ScrollDelta {
+    match delta {
+        ScrollDelta::Pixels(p) => ScrollDelta::Pixels(point(-p.x, -p.y)),
+        ScrollDelta::Lines(l) => ScrollDelta::Lines(point(-l.x, -l.y)),
+    }
+}
+
 #[derive(Default)]
 pub struct SmoothScroll {
     /// Offset as last drawn (what the target held after our last tick),
@@ -321,9 +336,16 @@ pub struct SmoothScroll {
     fling: Option<fling::Curve>,
     finger: fling::Sampler,
     booster: fling::Booster,
+    /// Scroll the content the way the wheel or fingers move ("natural"
+    /// scrolling) instead of the view.
+    pub invert: bool,
 }
 
 impl SmoothScroll {
+    pub fn new(invert: bool) -> Self {
+        Self { invert, ..Self::default() }
+    }
+
     /// Call from the container's `on_scroll_wheel` listener. `gpui_applied`
     /// says whether gpui already scrolled precise (pixel) deltas into the
     /// target itself, as a scrolled `div` does; a list we intercept ahead of
@@ -335,7 +357,13 @@ impl SmoothScroll {
             self.fingers_lifted(handle, window, now);
             return;
         }
-        let delta = &e.delta;
+        let delta = if self.invert { inverted(&e.delta) } else { e.delta };
+        let delta = &delta;
+        if let (ScrollDelta::Pixels(p), true, true) = (delta, gpui_applied, self.invert) {
+            // gpui scrolled the raw delta into the div already: back that out
+            // and apply the inverted one, in a single step.
+            handle.scroll_by(p.y + p.y);
+        }
         // Any real input lands on top of a fling and takes over from it.
         if self.fling.take().is_some() {
             self.booster.fling_interrupted(now);
@@ -412,6 +440,19 @@ impl SmoothScroll {
                 }
             }
         }
+    }
+
+    /// Content changed above the view (older messages spliced into a list):
+    /// the target's pixel offsets and item indices moved though nothing
+    /// scrolled. Re-anchor to where it is now without dropping a running
+    /// animation, which would otherwise read the change as an external
+    /// move and stop dead.
+    pub fn rebase(&mut self, handle: &ScrollTarget) {
+        let offset = handle.offset();
+        if let (Some((shown, _)), Some(curve)) = (self.shown, &mut self.curve) {
+            curve.shift(f64::from(f32::from(offset.y - shown.y)));
+        }
+        self.shown = Some((offset, handle.position()));
     }
 
     /// The trackpad's fingers came off: start momentum from their speed.
@@ -526,6 +567,29 @@ mod tests {
 
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn inverting_flips_both_kinds_of_delta() {
+        match inverted(&ScrollDelta::Pixels(point(px(1.), px(-8.)))) {
+            ScrollDelta::Pixels(p) => assert_eq!(p, point(px(-1.), px(8.))),
+            other => panic!("{other:?}"),
+        }
+        match inverted(&ScrollDelta::Lines(point(0., 3.))) {
+            ScrollDelta::Lines(l) => assert_eq!(l, point(0., -3.)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_shifted_curve_keeps_its_progress() {
+        let start = Instant::now();
+        let mut c = Curve::new(point(0.0, 0.0), point(0.0, -120.0), start);
+        let before = c.value(c.t(at(start, 100))).y;
+        c.shift(-500.0);
+        let after = c.value(c.t(at(start, 100))).y;
+        assert!((after - (before - 500.0)).abs() < 1e-9);
+        assert_eq!(c.value(c.t(at(start, 300))).y, -620.0);
     }
 
     #[test]
