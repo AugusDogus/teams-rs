@@ -19,7 +19,6 @@ use super::look::Look;
 use super::scrollbar::ScrollbarState;
 use super::sidebar::{SidebarData, SidebarView};
 use gpui_component::text::TextView;
-use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{
     h_flex, v_flex, Icon, IconName, InteractiveElementExt as _,
     Theme as CpntTheme, ThemeMode, VirtualListScrollHandle,
@@ -379,9 +378,6 @@ pub struct AppRoot {
     /// Focus the overlay's input on the next frame (opening code has no
     /// window in hand).
     search_focus_pending: bool,
-    /// Message index under the pointer when a right-click opened the
-    /// transcript's context menu (set by the item, cleared each right-down).
-    context_msg: Option<usize>,
     /// Message index under the pointer, for the hover action bar.
     hovered_msg: Option<usize>,
     /// Open reaction emoji picker: `(message id, anchor position)`.
@@ -832,7 +828,6 @@ impl AppRoot {
             search_open: false,
             search_mode: SearchMode::All,
             search_focus_pending: false,
-            context_msg: None,
             hovered_msg: None,
             reaction_picker: None,
             msg_menu: None,
@@ -2093,8 +2088,9 @@ impl AppRoot {
             )
     }
 
-    /// The "…" overflow menu for a message.
-    fn render_msg_menu(&self, ix: usize, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The per-message menu: the "…" overflow button and right-click both
+    /// open it (our own panel, themed like the rest of the app).
+    fn render_msg_menu(&self, ix: usize, pos: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let msg = self.messages.get(ix);
@@ -2111,7 +2107,76 @@ impl AppRoot {
                 .hover(move |d| d.bg(hover_bg))
                 .child(label.to_string())
         };
-        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(160.));
+        let selection = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
+        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(170.));
+        // Quick reactions up top, like Discord's context menu.
+        {
+            let msg_id = msg.map(|m| m.id.clone()).unwrap_or_default();
+            let msg_rx: Vec<(String, bool)> = msg
+                .map(|m| m.reactions.iter().map(|(k, _, mine)| (k.clone(), *mine)).collect())
+                .unwrap_or_default();
+            let mut r = h_flex().gap(px(2.)).px(px(4.)).py(px(2.));
+            for key in self.top_reactions() {
+                let mine = msg_rx.iter().any(|(k, m)| k == key && *m);
+                let face: AnyElement = match self.reaction_images.get(key) {
+                    Some(img) => gpui::img(img.clone()).size(px(18.)).into_any_element(),
+                    None => div().text_size(px(16.)).child(reaction_fallback(key)).into_any_element(),
+                };
+                let id2 = msg_id.clone();
+                r = r.child(
+                    div()
+                        .size(px(30.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(mine, |d| d.bg(hover_bg))
+                        .hover(move |d| d.bg(hover_bg))
+                        .child(face)
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.msg_menu = None;
+                                this.toggle_reaction(&id2, key, !mine, cx);
+                            }),
+                        ),
+                );
+            }
+            let ppos = pos;
+            r = r.child(
+                div()
+                    .size(px(30.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(icon("smile-plus", 15., t.text_secondary))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            let Some((ix, _)) = this.msg_menu.take() else { return };
+                            if let Some(m) = this.messages.get(ix) {
+                                this.reaction_picker = Some((m.id.clone(), ppos));
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            );
+            menu = menu.child(r).child(div().h(px(1.)).my(px(2.)).bg(t.border));
+        }
+        if !selection.is_empty() {
+            menu = menu.child(row("Copy").on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.msg_menu = None;
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(selection.clone()));
+                    cx.notify();
+                }),
+            ));
+        }
         if from_me {
             menu = menu.child(row("Edit message").on_mouse_down(
                 gpui::MouseButton::Left,
@@ -3785,12 +3850,6 @@ impl AppRoot {
             .w_full()
             .flex()
             .justify_center()
-            // Which message a right-click lands on, for the context menu
-            // (which is built on this same mouse-down, at the container).
-            .on_mouse_down(
-                gpui::MouseButton::Right,
-                cx.listener(move |this, _, _, _| this.context_msg = Some(ix)),
-            )
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own, cx)))
             .into_any_element()
     }
@@ -3801,12 +3860,18 @@ impl AppRoot {
     /// the bubble (hover intent, the moral equivalent of a safe triangle).
     fn note_hover(&mut self, ix: usize, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
+            // Also driven by every mouse move over the bubble: hover events
+            // only fire on transitions, so returning from the bar to the
+            // bubble (which never un-hovered) needs the moves to re-arm.
+            let changed = self.hovered_msg != Some(ix) || self.hover_gone_at.is_some();
             if self.hovered_msg != Some(ix) {
                 self.hover_bar = false;
                 self.hovered_msg = Some(ix);
             }
             self.hover_gone_at = None;
-            cx.notify();
+            if changed {
+                cx.notify();
+            }
         } else if self.hovered_msg == Some(ix) && !self.hover_bar && self.hover_gone_at.is_none() {
             self.hover_gone_at = Some(std::time::Instant::now());
             cx.notify();
@@ -3820,8 +3885,15 @@ impl AppRoot {
         if hovered {
             self.hover_gone_at = None;
         } else if self.hovered_msg == Some(ix) && self.hover_gone_at.is_none() {
+            // Grace; cancelled by the next move over the bubble or the bar.
             self.hover_gone_at = Some(std::time::Instant::now());
         }
+        cx.notify();
+    }
+
+    fn open_msg_menu(&mut self, ix: usize, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.reaction_picker = None;
+        self.msg_menu = Some((ix, pos));
         cx.notify();
     }
 
@@ -3897,6 +3969,11 @@ impl AppRoot {
         let mut bar = h_flex()
             .id(("msg-bar", ix))
             .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_bar_hover(ix, *h, cx)))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if !this.hover_bar || this.hover_gone_at.is_some() {
+                    this.note_bar_hover(ix, true, cx);
+                }
+            }))
             .absolute()
             .top(px(0.))
             .right(px(0.))
@@ -4057,89 +4134,10 @@ impl AppRoot {
                     )
                     .child(wheel_capture)
                     .child(super::scrollbar::vertical(&target, &self.transcript_bar))
-                    // The capture phase runs container-first, so this clears
-                    // before the message under the pointer records itself and
-                    // the menu (bubble, registered earliest, so last) is built.
-                    .capture_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, _, _| {
-                        if e.button == gpui::MouseButton::Right {
-                            this.context_msg = None;
-                        }
-                    }))
                     // Right-click → Copy for selected message text. The text is
                     // captured when the menu opens: the later left-click on the
                     // menu item clears the window selection before any action
                     // could read it, so dispatching Copy would copy nothing.
-                    .context_menu({
-                        let app = cx.entity();
-                        move |menu, window, cx| {
-                            use gpui_component::menu::PopupMenuItem;
-                            let text = gpui_base::TextSelection::selected_text(window, cx)
-                                .trim()
-                                .to_string();
-                            let (msg_id, msg_text, link, reactions) = {
-                                let this = app.read(cx);
-                                let msg = this.context_msg.and_then(|ix| this.messages.get(ix));
-                                (
-                                    msg.map(|m| m.id.clone()),
-                                    msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default(),
-                                    msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next()),
-                                    msg.map(|m| m.reactions.clone()).unwrap_or_default(),
-                                )
-                            };
-                            // Nothing under the pointer and nothing selected:
-                            // no menu at all (an empty menu is not shown).
-                            let Some(msg_id) = msg_id else {
-                                if text.is_empty() {
-                                    return menu;
-                                }
-                                return menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                                }));
-                            };
-                            let mut menu = menu;
-                            for (key, label) in
-                                [("like", "👍 Like"), ("heart", "❤️ Heart"), ("laugh", "😂 Laugh"), ("surprised", "😮 Surprised"), ("sad", "😢 Sad"), ("angry", "😠 Angry")]
-                            {
-                                let mine = reactions.iter().any(|(k, _, mine)| k == key && *mine);
-                                menu = menu.item(
-                                    PopupMenuItem::new(label).checked(mine).on_click({
-                                        let app = app.clone();
-                                        let msg_id = msg_id.clone();
-                                        move |_, _, cx| {
-                                            app.update(cx, |this, cx| this.toggle_reaction(&msg_id, key, !mine, cx));
-                                        }
-                                    }),
-                                );
-                            }
-                            menu = menu.separator();
-                            let mut item = PopupMenuItem::new("Copy").on_click({
-                                let text = text.clone();
-                                move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                                }
-                            });
-                            if text.is_empty() {
-                                item = item.disabled(true);
-                            }
-                            let mut menu = menu.item(item);
-                            let mut whole = PopupMenuItem::new("Copy message").on_click({
-                                let msg_text = msg_text.clone();
-                                move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(msg_text.clone()));
-                                }
-                            });
-                            if msg_text.is_empty() {
-                                whole = whole.disabled(true);
-                            }
-                            menu = menu.item(whole);
-                            if let Some(url) = link {
-                                menu = menu.item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
-                                }));
-                            }
-                            menu
-                        }
-                    }),
             )
             .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
             .child(self.render_composer_view(has_selection, sending, cx))
@@ -4791,7 +4789,7 @@ impl Render for AppRoot {
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
             .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
-            .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, cx)))
+            .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, window, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
@@ -4859,10 +4857,8 @@ impl AppRoot {
                 .justify_end()
                 .child(
                     v_flex()
-                        .id(("own-msg", ix))
                         .relative()
                         .pt(px(12.))
-                        .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
                         .children(toolbar)
                         .max_w(px(560.))
                         .items_end()
@@ -4870,7 +4866,16 @@ impl AppRoot {
                         .when_some(msg.forwarded.as_ref(), |d, fwd| {
                             d.child(self.render_forward_header(fwd, cx))
                         })
-                        .child(if let Some(key) = &msg.standalone_emoji {
+                        .child(
+                            div()
+                                .id(("hz", ix))
+                                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
+                                .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Right,
+                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, cx)),
+                                )
+                                .child(if let Some(key) = &msg.standalone_emoji {
                             // Fixed 40x40 slot whether the animated artwork has
                             // loaded yet or not, so the swap never reflows the
                             // transcript.
@@ -4892,7 +4897,8 @@ impl AppRoot {
                                 .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                                 .child(body)
                                 .into_any_element()
-                        })
+                        }),
+                        )
                         .children(self.render_msg_images(msg, &t, cx))
                         .when(!msg.reactions.is_empty(), |d| {
                             // Overlap the badge onto the bubble's bottom edge,
@@ -4944,10 +4950,8 @@ impl AppRoot {
             .child(div().pt(px(14.)).child(avatar))
             .child(
                 v_flex()
-                    .id(("in-msg", ix))
                     .relative()
                     .pt(px(12.))
-                    .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
                     .children(toolbar)
                     .min_w_0()
                     .items_start()
@@ -4973,7 +4977,16 @@ impl AppRoot {
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
                     })
-                    .child(if let Some(key) = &msg.standalone_emoji {
+                    .child(
+                        div()
+                            .id(("hz-in", ix))
+                            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
+                            .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, cx)),
+                            )
+                            .child(if let Some(key) = &msg.standalone_emoji {
                         standalone_emoji_el(&msg.id, key, anim)
                     } else {
                         div()
@@ -4987,7 +5000,8 @@ impl AppRoot {
                             .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                             .child(body)
                             .into_any_element()
-                    })
+                    }),
+                    )
                     .children(self.render_msg_images(msg, &t, cx))
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(
