@@ -67,6 +67,9 @@ should be rare while only the transcript moves). Built with `--features frame-pr
 `GPUI_DRAW_TIMING=1` prints the draw phases (layout, prepaint, paint) to
 stderr, and `GPUI_PRESENT_MODE=fifo` (or `mailbox`, `immediate`) overrides
 the swapchain present mode, both via small gpui patches in `patches/`.
+`RUST_LOG=teams_client::ui::scroll=trace` logs each trackpad fling's starting
+velocity, distance and duration (momentum needs the Wayland backend: the
+`zed-wayland-axis-stop.patch` gpui patch reports the fingers lifting).
 
 - `TEAMS_VIEW=chat|teams|calendar` — initial tab.
 - `TEAMS_OPEN=<conversationId>` — open a conversation on launch.
