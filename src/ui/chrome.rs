@@ -15,11 +15,13 @@ use crate::theme::Theme;
 const CLIENT_FRAME_INSET: f32 = 10.0;
 const CLIENT_FRAME_ROUNDING: f32 = 10.0;
 
-/// Wrap `content` in the client-drawn frame when needed.
+/// Wrap `content` in the client-drawn frame when needed. Also where every
+/// window picks up the resolved UI font (see [`crate::theme::ui_font`]).
 pub fn window_frame(content: AnyElement, window: &mut Window, cx: &App) -> AnyElement {
+    let font = crate::theme::ui_font(cx);
     let Decorations::Client { tiling } = window.window_decorations() else {
         window.set_client_inset(px(0.0));
-        return content;
+        return div().size_full().font_family(font).child(content).into_any_element();
     };
 
     let inset = px(CLIENT_FRAME_INSET);
@@ -71,6 +73,7 @@ pub fn window_frame(content: AnyElement, window: &mut Window, cx: &App) -> AnyEl
         .id("client-window-backdrop")
         .relative()
         .size_full()
+        .font_family(font)
         .bg(transparent_black())
         .when(!tiling.top, |backdrop| backdrop.pt(inset))
         .when(!tiling.bottom, |backdrop| backdrop.pb(inset))

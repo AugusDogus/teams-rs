@@ -181,6 +181,49 @@ fn resolves_to_dark(pref: ThemePreference, appearance: WindowAppearance) -> bool
 pub fn init(cx: &mut App) {
     let dark = resolves_to_dark(ThemePreference::System, cx.window_appearance());
     cx.set_global(ActiveTheme(if dark { Theme::dark() } else { Theme::light() }));
+    cx.set_global(UiFont(resolve_ui_font(cx)));
+}
+
+/// The UI font family every window renders with.
+///
+/// gpui's Linux default maps ".SystemUIFont" to "IBM Plex Sans", which is
+/// rarely installed; with no such family, every text run falls back on its
+/// own, so identical characters land in different fonts depending on their
+/// neighbours (asterisks around a word came out at two different heights).
+/// Resolve a family that actually exists once at startup: fontconfig's
+/// sans-serif choice if gpui can see it, else the first of a few common
+/// desktop fonts.
+pub struct UiFont(pub gpui::SharedString);
+
+impl gpui::Global for UiFont {}
+
+pub fn ui_font(cx: &App) -> gpui::SharedString {
+    cx.try_global::<UiFont>()
+        .map(|f| f.0.clone())
+        .unwrap_or_else(|| ".SystemUIFont".into())
+}
+
+fn resolve_ui_font(cx: &App) -> gpui::SharedString {
+    let installed = cx.text_system().all_font_names();
+    let fontconfig = std::process::Command::new("fc-match")
+        .args(["-f", "%{family}", "sans-serif"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let candidates = fontconfig
+        .iter()
+        .map(|s| s.as_str())
+        .chain(["Adwaita Sans", "Inter", "Cantarell", "Noto Sans", "DejaVu Sans", "Liberation Sans"]);
+    for cand in candidates {
+        if let Some(hit) = installed.iter().find(|f| f.as_str() == cand) {
+            log::info!("ui font: {hit}");
+            return hit.clone().into();
+        }
+    }
+    log::warn!("ui font: none of the preferred families are installed; leaving gpui's default");
+    ".SystemUIFont".into()
 }
 
 /// Switch the active palette.
