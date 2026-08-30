@@ -2084,6 +2084,7 @@ impl AppRoot {
                                 .border_1()
                                 .border_color(t.border_strong)
                                 .occlude()
+                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
                         ),
                 )
@@ -2245,7 +2246,8 @@ impl AppRoot {
                                 .rounded(px(8.))
                                 .border_1()
                                 .border_color(t.border_strong)
-                                .occlude(),
+                                .occlude()
+                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())),
                         ),
                 )
                 .with_priority(60),
@@ -3951,7 +3953,8 @@ impl AppRoot {
                                 .rounded(px(8.))
                                 .border_1()
                                 .border_color(t.border_strong)
-                                .occlude(),
+                                .occlude()
+                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())),
                         ),
                 )
                 .with_priority(60),
@@ -4040,6 +4043,9 @@ impl AppRoot {
                 if !this.hover_bar || this.hover_gone_at.is_some() {
                     this.note_bar_hover(ix, true, cx);
                 }
+                // Deferred overlays don't get gpui's hover-style repaint on
+                // their own; redraw so the button under the pointer lights up.
+                cx.notify();
             }))
             .absolute()
             // Mostly above the bubble (its own hover keeps it alive out
