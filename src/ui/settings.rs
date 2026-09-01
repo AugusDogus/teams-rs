@@ -217,6 +217,31 @@ impl AppRoot {
             )
             .child(div().h(px(18.)))
             .child(div().px(px(12.)).child(navigation))
+            .child(div().flex_1())
+            // A back button exactly where the sidebar's gear sits, so a
+            // stray click on Settings is undone without moving the mouse.
+            .child(
+                div()
+                    .h(px(44.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .id("settings-back-footer")
+                            .size(px(26.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|e| e.bg(theme.overlay))
+                            .child(icon("arrow-left", 15., theme.text_tertiary))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+                    ),
+            )
     }
 
     /// A titlebar strip the window can be dragged by (double-click zooms).
