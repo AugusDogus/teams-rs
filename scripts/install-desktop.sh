@@ -26,5 +26,12 @@ done
 mkdir -p "$ICONS/scalable/apps"
 cp assets/branding/teams.svg "$ICONS/scalable/apps/teams-client.svg"
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" || true
-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$ICONS" 2>/dev/null || true
+# A stale icon-theme.cache hides the new icon from launchers and the shell
+# (a generic icon until something rescans). Regenerate it, and when that
+# fails (unrelated broken icons in the theme make the builder bail), drop
+# the outdated cache: with none present, lookups scan the directories.
+if command -v gtk-update-icon-cache >/dev/null; then
+  gtk-update-icon-cache -q -f -t "$ICONS" 2>/dev/null \
+    || { [ "$ICONS/icon-theme.cache" -ot "$ICONS" ] && rm -f "$ICONS/icon-theme.cache"; } || true
+fi
 echo "installed $APPS/teams-client.desktop (Exec=$BIN) and the teams-client icon"
