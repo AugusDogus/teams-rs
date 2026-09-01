@@ -181,25 +181,6 @@ impl AppRoot {
             .bg(theme.sidebar)
             .child(self.settings_drag_region("settings-sidebar-titlebar", cx).h(px(12.)))
             .child(
-                div().px(px(12.)).child(
-                    div()
-                        .id("settings-back")
-                        .h(px(34.))
-                        .px(px(9.))
-                        .rounded(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .cursor_pointer()
-                        .text_size(px(13.))
-                        .text_color(theme.text_secondary)
-                        .hover(|e| e.bg(theme.overlay))
-                        .child(icon("arrow-left", 15., theme.text_tertiary))
-                        .child("Back")
-                        .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-                ),
-            )
-            .child(
                 div().px(px(12.)).pt(px(8.)).child(
                     div()
                         .h(px(32.))
@@ -218,27 +199,32 @@ impl AppRoot {
             .child(div().h(px(18.)))
             .child(div().px(px(12.)).child(navigation))
             .child(div().flex_1())
-            // A back button exactly where the sidebar's gear sits, so a
-            // stray click on Settings is undone without moving the mouse.
+            // The Back row lives down here, starting where the sidebar's
+            // gear sits, so a stray click on Settings is undone without
+            // moving the mouse.
             .child(
                 div()
                     .h(px(44.))
-                    .px(px(12.))
+                    .px(px(9.))
                     .flex()
                     .items_center()
                     .border_t_1()
                     .border_color(theme.border)
                     .child(
                         div()
-                            .id("settings-back-footer")
-                            .size(px(26.))
-                            .rounded(px(6.))
+                            .id("settings-back")
+                            .h(px(34.))
+                            .px(px(9.))
+                            .rounded(px(8.))
                             .flex()
                             .items_center()
-                            .justify_center()
+                            .gap(px(9.))
                             .cursor_pointer()
+                            .text_size(px(13.))
+                            .text_color(theme.text_secondary)
                             .hover(|e| e.bg(theme.overlay))
                             .child(icon("arrow-left", 15., theme.text_tertiary))
+                            .child("Back")
                             .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
                     ),
             )
