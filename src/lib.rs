@@ -28,4 +28,9 @@ pub mod consts {
     pub const RES_MT: &str = "https://api.spaces.skype.com/.default";
     /// OAuth resource for substrate search (people search).
     pub const RES_SUBSTRATE: &str = "https://substrate.office.com/.default";
+    /// OAuth resource for the presence service (`/ups`: availability, status
+    /// message, work location).
+    pub const RES_PRESENCE: &str = "https://presence.teams.microsoft.com/.default";
+    /// OAuth resource for Microsoft Graph (calendars, event details, RSVPs).
+    pub const RES_GRAPH: &str = "https://graph.microsoft.com/.default";
 }

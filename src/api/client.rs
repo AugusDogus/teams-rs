@@ -371,6 +371,382 @@ impl TeamsClient {
         Ok(())
     }
 
+    // ---- Presence (`/ups`) ----
+
+    async fn ups_put(&self, path: &str, body: Option<serde_json::Value>) -> Result<()> {
+        let token = self.tokens.token(consts::RES_PRESENCE).await?;
+        let url = format!("{}/ups/noam/v1/{}", consts::API_BASE, path);
+        trace_request("PUT", &url);
+        let mut req = self.http.put(&url).bearer_auth(token);
+        req = match body {
+            Some(b) => req.json(&b),
+            // The official client resets with an empty PUT (no body at all).
+            None => req.header("Content-Length", "0"),
+        };
+        let resp = req.send().await.context("presence request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("presence request {path} returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    /// Presence for a batch of users (`8:orgid:…` MRIs), ours included.
+    pub async fn get_presence(&self, mris: &[String]) -> Result<Vec<crate::api::models::PresenceEntry>> {
+        let token = self.tokens.token(consts::RES_PRESENCE).await?;
+        let url = format!("{}/ups/noam/v1/presence/getpresence/", consts::API_BASE);
+        trace_request("POST", &url);
+        let body: Vec<serde_json::Value> = mris.iter().map(|m| serde_json::json!({ "mri": m })).collect();
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .context("presence request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading presence body")?;
+        if !status.is_success() {
+            bail!("getpresence returned {status}: {}", truncate(&text));
+        }
+        serde_json::from_str(&text).context("parsing presence response")
+    }
+
+    /// Force our availability ("Available", "Busy", "DoNotDisturb",
+    /// "BeRightBack", "Away", "Offline"), optionally until `expires_at`
+    /// (RFC 3339). "Offline" is sent with the "OffWork" activity, as the
+    /// official client does.
+    pub async fn set_availability(&self, availability: &str, expires_at: Option<&str>) -> Result<()> {
+        let mut body = serde_json::json!({ "availability": availability });
+        if availability == "Offline" {
+            body["activity"] = serde_json::Value::from("OffWork");
+        }
+        if let Some(t) = expires_at {
+            body["desiredExpirationTime"] = serde_json::Value::from(t);
+        }
+        self.ups_put("me/forceavailability/", Some(body)).await
+    }
+
+    /// Back to the availability the service works out on its own.
+    pub async fn reset_availability(&self) -> Result<()> {
+        self.ups_put("me/forceavailability/", None).await
+    }
+
+    /// Set the status message (plain text; wrapped in `<p>` like the official
+    /// client) until `expires_at`, or clear it with an empty message.
+    pub async fn publish_note(&self, message: &str, expires_at: Option<&str>) -> Result<()> {
+        let body = if message.is_empty() {
+            serde_json::json!({ "message": "" })
+        } else {
+            let escaped = message.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            serde_json::json!({
+                "message": format!("<p>{escaped}</p>"),
+                "expiry": expires_at.unwrap_or("9999-12-31T06:00:00.000Z"),
+            })
+        };
+        self.ups_put("me/publishnote", Some(body)).await
+    }
+
+    /// Work location: 1 = Office, 2 = Remote, 0 = cleared; `expires_at`
+    /// is when it lapses (the official client uses the end of the day).
+    pub async fn set_work_location(&self, location: u8, expires_at: Option<&str>) -> Result<()> {
+        let mut body = serde_json::json!({ "location": location });
+        if let Some(t) = expires_at {
+            body["expirationTime"] = serde_json::Value::from(t);
+        }
+        self.ups_put("me/workLocation/", Some(body)).await
+    }
+
+    // ---- Conversation folders (pinning, custom folders, ordering) ----
+
+    pub async fn get_folders(&self) -> Result<crate::api::models::FoldersResponse> {
+        let token = self.tokens.token(consts::RES_CSA).await?;
+        let url = format!(
+            "{}/api/csa/{}/api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true",
+            consts::API_BASE,
+            consts::REGION
+        );
+        trace_request("GET", &url);
+        let resp = self.http.get(&url).bearer_auth(token).send().await.context("folders request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading folders body")?;
+        if !status.is_success() {
+            bail!("folders returned {status}: {}", truncate(&text));
+        }
+        serde_json::from_str(&text).context("parsing folders response")
+    }
+
+    /// Apply folder actions (`AddItem`, `RemoveItem`, `ReorderItems`…),
+    /// echoing the hierarchy version from the last read; returns the new
+    /// tree.
+    pub async fn folder_actions(
+        &self,
+        version: u64,
+        actions: Vec<serde_json::Value>,
+    ) -> Result<crate::api::models::FoldersResponse> {
+        let token = self.tokens.token(consts::RES_CSA).await?;
+        let url = format!(
+            "{}/api/csa/{}/api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true",
+            consts::API_BASE,
+            consts::REGION
+        );
+        let body = serde_json::json!({
+            "folderHierarchyVersion": version,
+            "supportsAdditionalSystemGeneratedFolders": true,
+            "supportsSliceItems": true,
+            "actions": actions,
+        });
+        trace_request("POST", &url);
+        let resp = self.http.post(&url).bearer_auth(token).json(&body).send().await.context("folders request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading folders body")?;
+        if !status.is_success() {
+            bail!("folder action returned {status}: {}", truncate(&text));
+        }
+        serde_json::from_str(&text).context("parsing folders response")
+    }
+
+    // ---- Conversation properties (mark unread, mute, hide) ----
+
+    /// PUT one property of a conversation (`…/properties?name=<name>`).
+    pub async fn set_conversation_property(&self, conv_id: &str, name: &str, value: serde_json::Value) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/properties?name={}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+            name
+        );
+        let body = serde_json::json!({ name: value });
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("conversation property request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("property {name} returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    /// Mark a chat unread: the bookmark "0;<now>;0" is what the official
+    /// client writes.
+    pub async fn mark_unread(&self, conv_id: &str) -> Result<()> {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.set_conversation_property(conv_id, "consumptionHorizonBookmark", serde_json::Value::from(format!("0;{now};0")))
+            .await
+    }
+
+    /// Mute (`alerts` "false") or unmute a chat.
+    pub async fn set_muted(&self, conv_id: &str, muted: bool) -> Result<()> {
+        self.set_conversation_property(conv_id, "alerts", serde_json::Value::from(if muted { "false" } else { "true" }))
+            .await
+    }
+
+    /// Hide a chat from the list (it comes back when a message arrives).
+    pub async fn hide_chat(&self, conv_id: &str) -> Result<()> {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.set_conversation_property(conv_id, "unpinnedTime", serde_json::Value::from(now)).await?;
+        self.set_conversation_property(conv_id, "historyHiddenTime", serde_json::Value::from(now.to_string())).await
+    }
+
+    // ---- Messages: forward, delete ----
+
+    /// Forward messages to other chats through the service's own forward
+    /// call (which is what carries the "Forwarded" attribution).
+    pub async fn forward_messages(&self, source_conv: &str, message_ids: &[String], targets: &[String]) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let user_id = self.tokens.user_id().await;
+        let display_name = self.tokens.display_name().await.unwrap_or_default();
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/forward",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(source_conv)
+        );
+        let first_target = targets.first().cloned().unwrap_or_default();
+        let body = serde_json::json!({
+            "targetThreadIds": targets,
+            "messageIds": message_ids,
+            "additionalMessage": {
+                "id": "-1",
+                "type": "Message",
+                "conversationid": first_target,
+                "conversationLink": format!("blah/{first_target}"),
+                "from": format!("8:orgid:{user_id}"),
+                "fromUserId": format!("8:orgid:{user_id}"),
+                "composetime": now,
+                "originalarrivaltime": now,
+                "content": "",
+                "messagetype": "RichText/Html",
+                "contenttype": "Text",
+                "imdisplayname": display_name,
+                "clientmessageid": format!("{}", rand_i64()),
+                "callId": "",
+                "state": 0,
+                "version": "0",
+                "amsreferences": [],
+                "properties": { "importance": "", "subject": "", "title": "", "cards": "[]", "links": "[]", "mentions": "[]", "onbehalfof": null, "policyViolation": null, "formatVariant": "TEAMS" },
+                "crossPostChannels": []
+            },
+            "templateId": "basic_forward_message_template",
+        });
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("forward request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("forward returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    /// Delete one of our messages (a soft delete, like the official client).
+    pub async fn delete_message(&self, conv_id: &str, message_id: &str) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}?behavior=softDelete",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+            message_id
+        );
+        trace_request("DELETE", &url);
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .send()
+            .await
+            .context("delete request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("delete returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    // ---- User properties (recent reactions) ----
+
+    /// Our user properties (`recentReactions` among them: the official
+    /// client's most-recently-used reaction keys, newest first).
+    pub async fn get_user_properties(&self) -> Result<serde_json::Value> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!("{}/api/chatsvc/{}/v1/users/ME/properties", consts::API_BASE, consts::REGION);
+        trace_request("GET", &url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .send()
+            .await
+            .context("user properties request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading user properties")?;
+        if !status.is_success() {
+            bail!("user properties returned {status}: {}", truncate(&text));
+        }
+        serde_json::from_str(&text).context("parsing user properties")
+    }
+
+    pub async fn set_recent_reactions(&self, keys: &[String]) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!("{}/api/chatsvc/{}/v1/users/ME/properties?name=recentReactions", consts::API_BASE, consts::REGION);
+        let body = serde_json::json!({ "recentReactions": serde_json::to_string(keys)? });
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("recent reactions request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("recent reactions returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    // ---- Microsoft Graph: calendars beyond the Teams feed ----
+
+    async fn graph_get(&self, path_and_query: &str) -> Result<String> {
+        let token = self.tokens.token(consts::RES_GRAPH).await?;
+        let url = format!("https://graph.microsoft.com/v1.0/{path_and_query}");
+        trace_request("GET", &url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("Prefer", "outlook.timezone=\"UTC\"")
+            .send()
+            .await
+            .context("graph request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading graph body")?;
+        if !status.is_success() {
+            bail!("graph {path_and_query} returned {status}: {}", truncate(&text));
+        }
+        Ok(text)
+    }
+
+    /// Every calendar we can see: ours, plus shared ones (a department's).
+    pub async fn graph_calendars(&self) -> Result<Vec<crate::api::models::GraphCalendar>> {
+        let text = self.graph_get("me/calendars?$select=id,name,owner,isDefaultCalendar&$top=50").await?;
+        let list: crate::api::models::GraphList<crate::api::models::GraphCalendar> =
+            serde_json::from_str(&text).context("parsing graph calendars")?;
+        Ok(list.value)
+    }
+
+    /// Events of one calendar between two RFC 3339 instants (UTC).
+    pub async fn graph_calendar_view(&self, calendar_id: &str, start: &str, end: &str) -> Result<Vec<crate::api::models::GraphEvent>> {
+        let path = format!(
+            "me/calendars/{}/calendarView?startDateTime={}&endDateTime={}&$top=200&$select=id,subject,bodyPreview,organizer,responseStatus,isOnlineMeeting,isAllDay,start,end,location,onlineMeeting,seriesMasterId",
+            urlencode(calendar_id),
+            urlencode(start),
+            urlencode(end)
+        );
+        let text = self.graph_get(&path).await?;
+        let list: crate::api::models::GraphList<crate::api::models::GraphEvent> =
+            serde_json::from_str(&text).context("parsing graph calendar view")?;
+        Ok(list.value)
+    }
+
+    /// One event with attendees, responses and the HTML body.
+    pub async fn graph_event(&self, event_id: &str) -> Result<crate::api::models::GraphEvent> {
+        let path = format!(
+            "me/events/{}?$select=id,subject,body,bodyPreview,organizer,attendees,responseStatus,isOnlineMeeting,isAllDay,start,end,location,onlineMeeting,seriesMasterId,webLink",
+            urlencode(event_id)
+        );
+        let text = self.graph_get(&path).await?;
+        serde_json::from_str(&text).context("parsing graph event")
+    }
+
     /// Resolve display names for a batch of user MRIs (e.g. `8:orgid:<guid>`).
     /// Returns a map from MRI to display name; MRIs with no profile are omitted.
     pub async fn fetch_profiles(&self, mris: &[String]) -> Result<HashMap<String, String>> {

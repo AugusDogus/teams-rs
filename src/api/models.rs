@@ -429,3 +429,190 @@ impl Message {
             .collect()
     }
 }
+
+// ---- Presence: /ups/{region}/v1 ----
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PresenceEntry {
+    #[serde(default)]
+    pub mri: String,
+    #[serde(default)]
+    pub presence: Option<Presence>,
+}
+
+/// A user's presence as the service reports it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Presence {
+    /// "Available", "Busy", "DoNotDisturb", "BeRightBack", "Away", "Offline",
+    /// "PresenceUnknown".
+    #[serde(default)]
+    pub availability: Option<String>,
+    /// A finer activity ("InACall", "Presenting", "OffWork", …).
+    #[serde(default)]
+    pub activity: Option<String>,
+    #[serde(default)]
+    pub note: Option<PresenceNote>,
+    #[serde(default)]
+    pub work_location: Option<WorkLocation>,
+    #[serde(default)]
+    pub last_active_time: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceNote {
+    /// HTML; empty when there is no status message.
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub expiry: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkLocation {
+    /// "Office" or "Remote".
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub expiry: Option<String>,
+}
+
+// ---- Conversation folders: /api/csa .../conversationFolders ----
+
+/// The folder tree with the version the service wants echoed on writes.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldersResponse {
+    #[serde(default)]
+    pub folder_hierarchy_version: u64,
+    #[serde(default)]
+    pub conversation_folders: Vec<Folder>,
+}
+
+// ---- Microsoft Graph: calendars and events ----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct GraphList<T> {
+    #[serde(default)]
+    pub value: Vec<T>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphCalendar {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub is_default_calendar: bool,
+    #[serde(default)]
+    pub owner: Option<GraphEmail>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphEmail {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub address: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphResponseStatus {
+    /// "none", "organizer", "tentativelyAccepted", "accepted", "declined",
+    /// "notResponded".
+    #[serde(default)]
+    pub response: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphAttendee {
+    /// "required", "optional", "resource".
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub status: GraphResponseStatus,
+    #[serde(default)]
+    pub email_address: GraphEmail,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphBody {
+    #[serde(default)]
+    pub content_type: String,
+    #[serde(default)]
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphDateTime {
+    #[serde(default)]
+    pub date_time: String,
+    #[serde(default)]
+    pub time_zone: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphRecipient {
+    #[serde(default)]
+    pub email_address: GraphEmail,
+}
+
+/// An event with the detail the Teams calendar feed leaves out.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphEvent {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub body_preview: String,
+    #[serde(default)]
+    pub body: Option<GraphBody>,
+    #[serde(default)]
+    pub organizer: Option<GraphRecipient>,
+    #[serde(default)]
+    pub attendees: Vec<GraphAttendee>,
+    #[serde(default)]
+    pub response_status: GraphResponseStatus,
+    #[serde(default)]
+    pub is_online_meeting: bool,
+    #[serde(default)]
+    pub is_all_day: bool,
+    #[serde(default)]
+    pub start: Option<GraphDateTime>,
+    #[serde(default)]
+    pub end: Option<GraphDateTime>,
+    #[serde(default)]
+    pub location: Option<GraphLocation>,
+    #[serde(default)]
+    pub online_meeting: Option<GraphOnlineMeeting>,
+    #[serde(default)]
+    pub series_master_id: Option<String>,
+    #[serde(default)]
+    pub web_link: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphLocation {
+    #[serde(default)]
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphOnlineMeeting {
+    #[serde(default)]
+    pub join_url: Option<String>,
+}

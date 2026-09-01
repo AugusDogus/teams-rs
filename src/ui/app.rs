@@ -191,6 +191,16 @@ struct MessageVm {
     reply: Option<ReplyContext>,
 }
 
+/// The sidebar chat menu's subject and the state its items reflect.
+#[derive(Clone)]
+struct SidebarMenu {
+    id: String,
+    unread: bool,
+    pinned: bool,
+    muted: bool,
+    pos: gpui::Point<Pixels>,
+}
+
 /// What a composed reply quotes, for the chip over the composer and the
 /// blockquote the message is sent with.
 #[derive(Clone)]
@@ -394,8 +404,11 @@ pub struct AppRoot {
     reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     /// Open per-message overflow ("…") menu: `(message index, position)`.
     msg_menu: Option<(usize, gpui::Point<Pixels>)>,
-    /// Open sidebar chat menu: `(chat id, unread, position)`.
-    sidebar_menu: Option<(String, bool, gpui::Point<Pixels>)>,
+    /// Open sidebar chat menu.
+    sidebar_menu: Option<SidebarMenu>,
+    /// The conversation folder tree (pinning, custom folders, the system
+    /// "MutedChats" folder), with the version writes must echo.
+    folders_state: Option<crate::api::models::FoldersResponse>,
     /// Message being replied to, shown as a chip over the composer.
     composing_reply: Option<ReplyTo>,
     /// Id of our message being edited in the composer.
@@ -853,6 +866,7 @@ impl AppRoot {
             reaction_picker: None,
             msg_menu: None,
             sidebar_menu: None,
+            folders_state: None,
             composing_reply: None,
             editing_msg: None,
             pending_prefill: None,
@@ -989,6 +1003,7 @@ impl AppRoot {
         })
         .detach();
         this.load_updates(false, cx);
+        this.refresh_folders(cx);
         // If we restored an open conversation, refresh it and jump to the end.
         if this.selected.is_some() {
             this.load_messages(true, cx);
@@ -2007,9 +2022,30 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// Forward: the search overlay narrowed to chats; picking one sends the
-    /// message's HTML there. (No original-sender attribution yet: the service
-    /// rejects `originalMessageContext` on plain sends.)
+    /// Delete one of our messages (soft delete, like the official client),
+    /// dropping it locally at once.
+    pub(super) fn delete_own_message(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(msg) = self.messages.get(ix) else { return };
+        if !msg.from_me {
+            return;
+        }
+        let Some(conv_id) = self.selected.clone() else { return };
+        let id = msg.id.clone();
+        self.messages.retain(|m| m.id != id);
+        self.persist_messages();
+        cx.notify();
+        let client = self.client.clone();
+        self.spawn_api(cx, async move { client.delete_message(&conv_id, &id).await }, |this, result, cx| match result {
+            Ok(()) => this.load_messages(true, cx),
+            Err(e) => {
+                this.status = Some(format!("Delete failed: {e}"));
+                this.load_messages(true, cx);
+            }
+        });
+    }
+
+    /// Forward: the search overlay narrowed to chats; picking one forwards the
+    /// message through the service's own forward call.
     pub(super) fn start_forward(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(msg) = self.messages.get(ix) else { return };
         self.search_open = true;
@@ -2020,14 +2056,14 @@ impl AppRoot {
     }
 
     fn forward_to(&mut self, conv_id: String, msg_id: &str, cx: &mut Context<Self>) {
-        let html = self.messages.iter().find(|m| m.id == msg_id).map(|m| m.html.clone());
         self.close_search(cx);
-        let Some(html) = html else { return };
+        let Some(source) = self.selected.clone() else { return };
         let same = self.selected.as_deref() == Some(conv_id.as_str());
         let client = self.client.clone();
+        let msg_id = msg_id.to_string();
         self.spawn_api(
             cx,
-            async move { client.send_message(&conv_id, &html).await },
+            async move { client.forward_messages(&source, &[msg_id], &[conv_id]).await },
             move |this, result, cx| match result {
                 Ok(()) => {
                     this.status = None;
@@ -2212,6 +2248,13 @@ impl AppRoot {
                 cx.listener(move |this, _, _, cx| {
                     this.msg_menu = None;
                     this.start_edit(ix, cx);
+                }),
+            ));
+            menu = menu.child(row("Delete message").text_color(t.danger).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.msg_menu = None;
+                    this.delete_own_message(ix, cx);
                 }),
             ));
         } else {
@@ -4323,16 +4366,139 @@ impl AppRoot {
     }
 
     pub(super) fn open_sidebar_menu(&mut self, id: String, unread: bool, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        self.sidebar_menu = Some((id, unread, pos));
+        let pinned = self.is_pinned(&id);
+        let muted = self.is_muted(&id);
+        self.sidebar_menu = Some(SidebarMenu { id, unread, pinned, muted, pos });
         cx.notify();
     }
 
+    // ---- Conversation folders: pinning and the muted-chats folder ----
+
+    fn refresh_folders(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.spawn_api(cx, async move { client.get_folders().await }, |this, result, cx| match result {
+            Ok(f) => {
+                this.folders_state = Some(f);
+                cx.notify();
+            }
+            Err(e) => log::warn!("folders: {e:#}"),
+        });
+    }
+
+    /// The folder "Pin" adds to: the one named "Pinned" if the user has it,
+    /// else the Favorites folder (the official client's default pin target).
+    fn pinned_folder_id(&self) -> Option<String> {
+        let folders = &self.folders_state.as_ref()?.conversation_folders;
+        folders
+            .iter()
+            .find(|f| f.name.as_deref() == Some("Pinned"))
+            .or_else(|| folders.iter().find(|f| f.folder_type.as_deref() == Some("Favorites")))
+            .map(|f| f.id.clone())
+    }
+
+    fn folder_has(&self, folder_id: &str, conv_id: &str) -> bool {
+        self.folders_state
+            .as_ref()
+            .and_then(|s| s.conversation_folders.iter().find(|f| f.id == folder_id))
+            .is_some_and(|f| f.conversation_folder_items.iter().any(|i| i.conversation_id == conv_id))
+    }
+
+    fn is_pinned(&self, conv_id: &str) -> bool {
+        self.pinned_folder_id().is_some_and(|fid| self.folder_has(&fid, conv_id))
+    }
+
+    fn is_muted(&self, conv_id: &str) -> bool {
+        self.folders_state
+            .as_ref()
+            .and_then(|s| s.conversation_folders.iter().find(|f| f.folder_type.as_deref() == Some("MutedChats")))
+            .is_some_and(|f| f.conversation_folder_items.iter().any(|i| i.conversation_id == conv_id))
+    }
+
+    /// Pin or unpin: add to / remove from the pin folder, then refresh the
+    /// sidebar from a full `/updates` (deltas don't carry the folder tree).
+    fn toggle_pin(&mut self, conv_id: &str, cx: &mut Context<Self>) {
+        let Some(state) = self.folders_state.as_ref() else {
+            self.status = Some("Folders haven't loaded yet; try again in a moment.".into());
+            cx.notify();
+            return;
+        };
+        let Some(folder_id) = self.pinned_folder_id() else {
+            self.status = Some("No pin folder on this account (the official client creates one on first pin).".into());
+            cx.notify();
+            return;
+        };
+        let action = if self.is_pinned(conv_id) { "RemoveItem" } else { "AddItem" };
+        let version = state.folder_hierarchy_version;
+        let actions = vec![serde_json::json!({ "action": action, "folderId": folder_id, "itemId": conv_id })];
+        self.run_folder_actions(version, actions, cx);
+    }
+
+    fn run_folder_actions(&mut self, version: u64, actions: Vec<serde_json::Value>, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.spawn_api(cx, async move { client.folder_actions(version, actions).await }, |this, result, cx| match result {
+            Ok(f) => {
+                this.folders_state = Some(f);
+                this.updates_sync_token = None;
+                this.load_updates(true, cx);
+            }
+            Err(e) => {
+                this.status = Some(format!("Couldn't update folders: {e}"));
+                cx.notify();
+            }
+        });
+    }
+
+    fn mark_chat_unread(&mut self, conv_id: &str, cx: &mut Context<Self>) {
+        self.set_chat_unread(conv_id, true);
+        if self.selected.as_deref() == Some(conv_id) {
+            // Reading it here would flip it straight back.
+            self.read_sent = None;
+        }
+        cx.notify();
+        let client = self.client.clone();
+        let id = conv_id.to_string();
+        self.spawn_api(cx, async move { client.mark_unread(&id).await }, |this, result, cx| {
+            if let Err(e) = result {
+                this.status = Some(format!("Couldn't mark unread: {e}"));
+                cx.notify();
+            }
+        });
+    }
+
+    fn toggle_chat_mute(&mut self, conv_id: &str, cx: &mut Context<Self>) {
+        let muted = !self.is_muted(conv_id);
+        let client = self.client.clone();
+        let id = conv_id.to_string();
+        self.spawn_api(cx, async move { client.set_muted(&id, muted).await }, |this, result, cx| match result {
+            Ok(()) => this.refresh_folders(cx),
+            Err(e) => {
+                this.status = Some(format!("Couldn't change mute: {e}"));
+                cx.notify();
+            }
+        });
+    }
+
+    fn hide_chat(&mut self, conv_id: &str, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let id = conv_id.to_string();
+        self.spawn_api(cx, async move { client.hide_chat(&id).await }, |this, result, cx| match result {
+            Ok(()) => {
+                this.updates_sync_token = None;
+                this.load_updates(true, cx);
+            }
+            Err(e) => {
+                this.status = Some(format!("Couldn't hide chat: {e}"));
+                cx.notify();
+            }
+        });
+    }
+
     /// The sidebar chat's right-click menu, themed like the message menus.
-    fn render_sidebar_menu(&self, id: String, unread: bool, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar_menu(&self, m: SidebarMenu, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(160.));
-        menu = menu.child(if unread {
+        let pos = m.pos;
+        let row = move |label: &str| {
             div()
                 .px(px(10.))
                 .py(px(5.))
@@ -4340,23 +4506,56 @@ impl AppRoot {
                 .text_size(px(13.))
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
-                .child("Mark as read")
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.sidebar_menu = None;
+                .child(label.to_string())
+        };
+        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(170.));
+        {
+            let id = m.id.clone();
+            menu = menu.child(row(if m.pinned { "Unpin" } else { "Pin" }).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.sidebar_menu = None;
+                    this.toggle_pin(&id, cx);
+                }),
+            ));
+        }
+        {
+            let id = m.id.clone();
+            let unread = m.unread;
+            menu = menu.child(row(if unread { "Mark as read" } else { "Mark as unread" }).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.sidebar_menu = None;
+                    if unread {
                         this.mark_chat_read(&id, cx);
-                    }),
-                )
-        } else {
-            div()
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .text_color(t.text_ghost)
-                .child("Mark as read")
-        });
+                    } else {
+                        this.mark_chat_unread(&id, cx);
+                    }
+                }),
+            ));
+        }
+        {
+            let id = m.id.clone();
+            menu = menu.child(row(if m.muted { "Unmute" } else { "Mute" }).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.sidebar_menu = None;
+                    this.toggle_chat_mute(&id, cx);
+                }),
+            ));
+        }
+        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        {
+            let id = m.id.clone();
+            menu = menu.child(row("Hide").on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.sidebar_menu = None;
+                    this.hide_chat(&id, cx);
+                }),
+            ));
+        }
+        let menu = menu;
         div()
             .id("sidebar-menu-scrim")
             .absolute()
@@ -5338,7 +5537,7 @@ impl Render for AppRoot {
             .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
             .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
             .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, window, cx)))
-            .when_some(self.sidebar_menu.clone(), |d, (id, unread, pos)| d.child(self.render_sidebar_menu(id, unread, pos, cx)))
+            .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
