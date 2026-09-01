@@ -147,6 +147,9 @@ struct EventVm {
     chat_id: Option<String>,
     /// The invite body as plain text (meeting id, passcode, dial-in…).
     body_preview: String,
+    /// Which calendar it came from when not the user's own default one (a
+    /// shared department calendar, a colleague's).
+    calendar: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -524,6 +527,19 @@ pub struct AppRoot {
     event_modal: Option<EventVm>,
     /// Calendar event whose flyout is open (single click), and where.
     event_flyout: Option<(EventVm, gpui::Point<Pixels>)>,
+    /// Every calendar Graph shows us (ours plus shared ones).
+    graph_calendars: Vec<crate::api::models::GraphCalendar>,
+    /// Graph event details (attendees, full body) by event id.
+    event_details: HashMap<String, crate::api::models::GraphEvent>,
+    /// Event ids whose details are being fetched.
+    event_details_pending: HashSet<String>,
+    /// The "Calendars" toggle menu in the calendar toolbar.
+    calendars_menu: Option<gpui::Point<Pixels>>,
+    /// Events from shared calendars, merged into `events` on load.
+    shared_events: Vec<EventVm>,
+    /// The default calendar's events (the Teams feed), kept apart so a
+    /// shared calendar's reload doesn't drop them.
+    own_events: Vec<EventVm>,
     /// AMS object id of the message image expanded in the lightbox overlay.
     lightbox: Option<String>,
     /// Lightbox zoom factor: 1.0 = fit-to-window, up to 8x.
@@ -626,11 +642,21 @@ pub struct Prefs {
     /// Hide who you talk to: names are smudged and profile pictures give way
     /// to initials, for screen sharing or recording.
     pub streamer_mode: bool,
+    /// Graph calendar ids ticked in the calendar's "Calendars" menu (every
+    /// calendar but the default one starts unticked).
+    #[serde(default)]
+    pub shown_calendars: Vec<String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: ThemePreference::System, meeting_window: true, read_receipts: true, streamer_mode: false }
+        Self {
+            theme: ThemePreference::System,
+            meeting_window: true,
+            read_receipts: true,
+            streamer_mode: false,
+            shown_calendars: Vec::new(),
+        }
     }
 }
 
@@ -985,6 +1011,12 @@ impl AppRoot {
             bar_zone: Default::default(),
             event_modal: None,
             event_flyout: None,
+            graph_calendars: Vec::new(),
+            event_details: HashMap::new(),
+            event_details_pending: HashSet::new(),
+            calendars_menu: None,
+            shared_events: Vec::new(),
+            own_events: Vec::new(),
             lightbox: None,
             lightbox_zoom: 1.0,
             lightbox_pan: (0., 0.),
@@ -1682,18 +1714,130 @@ impl AppRoot {
         let start = start_d.and_hms_opt(0, 0, 0).unwrap().and_utc().to_rfc3339();
         let end = end_d.and_hms_opt(0, 0, 0).unwrap().and_utc().to_rfc3339();
         let client = self.client.clone();
+        let (s2, e2) = (start.clone(), end.clone());
         self.spawn_api(
             cx,
             async move { client.list_calendar(&start, &end).await },
             |this, result, cx| {
                 if let Ok(events) = result {
-                    let mut events: Vec<EventVm> = events.into_iter().map(build_event).collect();
-                    events.sort_by_key(|e| e.start);
-                    this.events = events;
-                    cx.notify();
+                    this.own_events = events.into_iter().map(build_event).collect();
+                    this.merge_events(cx);
                 }
             },
         );
+        if self.graph_calendars.is_empty() {
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.graph_calendars().await }, move |this, result, cx| match result {
+                Ok(cals) => {
+                    this.graph_calendars = cals;
+                    this.load_shared_calendars(&s2, &e2, cx);
+                }
+                Err(e) => log::warn!("graph calendars: {e:#}"),
+            });
+        } else {
+            self.load_shared_calendars(&s2, &e2, cx);
+        }
+    }
+
+    /// Whether a Graph calendar is drawn: the default one always; every
+    /// other one (holidays, birthdays, a department's, a colleague's shared
+    /// calendar) only once ticked in the "Calendars" menu. Graph has no
+    /// "selected in Outlook" flag to inherit, and a colleague's shared
+    /// calendar drawn by default buries your own.
+    fn calendar_shown(&self, c: &crate::api::models::GraphCalendar) -> bool {
+        c.is_default_calendar || self.prefs.shown_calendars.contains(&c.id)
+    }
+
+    fn load_shared_calendars(&mut self, start: &str, end: &str, cx: &mut Context<Self>) {
+        let wanted: Vec<(String, String)> = self
+            .graph_calendars
+            .iter()
+            .filter(|c| !c.is_default_calendar && self.calendar_shown(c))
+            .map(|c| (c.id.clone(), c.name.clone()))
+            .collect();
+        if wanted.is_empty() {
+            self.shared_events.clear();
+            self.merge_events(cx);
+            return;
+        }
+        let client = self.client.clone();
+        let (start, end) = (start.to_string(), end.to_string());
+        self.spawn_api(
+            cx,
+            async move {
+                let mut all = Vec::new();
+                for (id, name) in wanted {
+                    match client.graph_calendar_view(&id, &start, &end).await {
+                        Ok(events) => all.extend(events.into_iter().map(|e| build_event_from_graph(e, &name))),
+                        Err(e) => log::warn!("calendar {name}: {e:#}"),
+                    }
+                }
+                Ok::<_, anyhow::Error>(all)
+            },
+            |this, result, cx| {
+                if let Ok(events) = result {
+                    this.shared_events = events;
+                    this.merge_events(cx);
+                }
+            },
+        );
+    }
+
+    fn merge_events(&mut self, cx: &mut Context<Self>) {
+        let mut events: Vec<EventVm> = self.own_events.iter().cloned().collect();
+        // A shared calendar can hold the same meeting we were invited to;
+        // don't draw it twice.
+        let extra: Vec<EventVm> = self
+            .shared_events
+            .iter()
+            .filter(|s| !self.own_events.iter().any(|o| o.id == s.id))
+            .cloned()
+            .collect();
+        events.extend(extra);
+        events.sort_by_key(|e| e.start);
+        self.events = events;
+        cx.notify();
+    }
+
+    fn toggle_calendar(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(c) = self.graph_calendars.iter().find(|c| c.id == id).cloned() else { return };
+        let shown = self.calendar_shown(&c);
+        self.prefs.shown_calendars.retain(|x| *x != id);
+        if !shown {
+            self.prefs.shown_calendars.push(id);
+        }
+        self.prefs.save();
+        self.load_calendar(cx);
+    }
+
+    /// Fetch an event's attendees and full body from Graph, once.
+    fn ensure_event_detail(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.event_details.contains_key(id) || !self.event_details_pending.insert(id.to_string()) {
+            return;
+        }
+        let client = self.client.clone();
+        let key = id.to_string();
+        self.spawn_api(cx, async move { client.graph_event(&key).await }, |this, result, cx| match result {
+            Ok(detail) => {
+                this.event_details_pending.remove(&detail.id);
+                this.event_details.insert(detail.id.clone(), detail);
+                cx.notify();
+            }
+            Err(e) => log::warn!("event detail: {e:#}"),
+        });
+    }
+
+    /// "Accepted 3, Didn't respond 3" for an event whose details are in.
+    fn event_response_summary(&self, id: &str) -> Option<String> {
+        let d = self.event_details.get(id)?;
+        let counts: Vec<String> = ["Accepted", "Tentative", "Declined", "Didn't respond"]
+            .iter()
+            .filter_map(|g| {
+                let n = d.attendees.iter().filter(|a| response_group(&a.status.response) == *g).count();
+                (n > 0).then(|| format!("{g} {n}"))
+            })
+            .collect();
+        (!counts.is_empty()).then(|| counts.join(", "))
     }
 
     fn cal_shift(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -3676,8 +3820,87 @@ impl AppRoot {
             )
     }
 
+    /// The "Calendars" menu: tick which Graph calendars are drawn.
+    fn render_calendars_menu(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(220.));
+        for c in &self.graph_calendars {
+            let shown = self.calendar_shown(c);
+            let id = c.id.clone();
+            let owner = c.owner.as_ref().map(|o| o.name.clone()).unwrap_or_default();
+            menu = menu.child(
+                h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .text_size(px(13.))
+                    .when(c.is_default_calendar, |d| d.text_color(t.text_tertiary))
+                    .when(!c.is_default_calendar, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
+                    .child(
+                        div()
+                            .size(px(14.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(if shown { t.accent } else { t.border_strong })
+                            .when(shown, |d| d.bg(t.accent))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(shown, |d| d.child(icon("check", 10., gpui::white()))),
+                    )
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(div().map(|d| self.name_clip(d)).child(self.name_el(&c.name)))
+                            .when(!owner.is_empty() && owner != c.name, |d| {
+                                d.child(div().text_size(px(11.)).text_color(t.text_tertiary).child(self.name_el(&owner)))
+                            }),
+                    )
+                    .when(!c.is_default_calendar, |d| {
+                        d.on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| this.toggle_calendar(id.clone(), cx)),
+                        )
+                    }),
+            );
+        }
+        div()
+            .id("calendars-menu-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.calendars_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .position(pos + gpui::point(px(0.), px(12.)))
+                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                        .child(
+                            menu.bg(t.raised)
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .occlude()
+                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                        ),
+                )
+                .with_priority(60),
+            )
+    }
+
     fn open_event(&mut self, e: EventVm, cx: &mut Context<Self>) {
         self.event_flyout = None;
+        self.ensure_event_detail(&e.id, cx);
         self.event_modal = Some(e);
         cx.notify();
     }
@@ -3688,6 +3911,7 @@ impl AppRoot {
         match click {
             gpui::ClickEvent::Mouse(c) if c.up.click_count >= 2 => self.open_event(e, cx),
             gpui::ClickEvent::Mouse(c) => {
+                self.ensure_event_detail(&e.id, cx);
                 self.event_flyout = Some((e, c.up.position));
                 cx.notify();
             }
@@ -3849,8 +4073,17 @@ impl AppRoot {
             .when(!e.organizer.is_empty(), |d| {
                 d.child(row(
                     "users",
-                    h_flex().gap(px(4.)).child(self.name_el(&e.organizer)).child("invited you.").into_any_element(),
+                    v_flex()
+                        .gap(px(1.))
+                        .child(h_flex().gap(px(4.)).child(self.name_el(&e.organizer)).child("invited you."))
+                        .when_some(self.event_response_summary(&e.id), |d, s| {
+                            d.child(div().text_size(px(12.)).text_color(t.text_tertiary).child(s))
+                        })
+                        .into_any_element(),
                 ))
+            })
+            .when_some(e.calendar.clone(), |d, cal| {
+                d.child(row("map-pin", div().text_color(t.text_tertiary).child(format!("Calendar: {cal}")).into_any_element()))
             })
             .child(row(
                 "check",
@@ -4047,17 +4280,34 @@ impl AppRoot {
                 );
             }
         }
-        for line in &body_lines {
-            let strong = line == "Dial in by phone" || line.starts_with("For organizers");
-            body = body.child(
-                div()
-                    .when(strong, |d| d.font_weight(FontWeight::SEMIBOLD).pt(px(6.)))
-                    .text_color(t.text_secondary)
-                    .child(line.clone()),
-            );
-        }
-        if body_lines.is_empty() && !e.online {
-            body = body.child(div().text_color(t.text_tertiary).child("No details in the invitation."));
+        let detail = self.event_details.get(&e.id);
+        match detail.and_then(|d| d.body.as_ref()).filter(|b| b.content_type.eq_ignore_ascii_case("html") && !b.content.trim().is_empty()) {
+            // The whole invitation, as Graph hands it over.
+            Some(b) => {
+                let html = match &self.body_smudge {
+                    Some(style) => super::streamer::redact_mentions(&b.content, style),
+                    None => b.content.clone(),
+                };
+                body = body.child(
+                    div()
+                        .text_color(t.text_secondary)
+                        .child(TextView::html(SharedString::from(format!("ev-{}", e.id)), html).selectable(true)),
+                );
+            }
+            None => {
+                for line in &body_lines {
+                    let strong = line == "Dial in by phone" || line.starts_with("For organizers");
+                    body = body.child(
+                        div()
+                            .when(strong, |d| d.font_weight(FontWeight::SEMIBOLD).pt(px(6.)))
+                            .text_color(t.text_secondary)
+                            .child(line.clone()),
+                    );
+                }
+                if body_lines.is_empty() && !e.online {
+                    body = body.child(div().text_color(t.text_tertiary).child("No details in the invitation."));
+                }
+            }
         }
 
         let tracking = v_flex()
@@ -4081,12 +4331,39 @@ impl AppRoot {
             })
             .child(div().text_size(px(12.)).text_color(t.text_tertiary).pt(px(4.)).child("Attendees"))
             .child(div().text_size(px(13.)).child(format!("You responded \"{resp}\"")))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(t.text_ghost)
-                    .child("The attendee list isn't part of the calendar feed yet."),
-            );
+            .map(|panel| match detail {
+                None => panel.child(div().text_size(px(12.)).text_color(t.text_ghost).child("Loading attendees…")),
+                Some(d) => {
+                    let mut panel = panel;
+                    for group in ["Accepted", "Tentative", "Declined", "Didn't respond"] {
+                        let members: Vec<&crate::api::models::GraphAttendee> =
+                            d.attendees.iter().filter(|a| response_group(&a.status.response) == group).collect();
+                        if members.is_empty() {
+                            continue;
+                        }
+                        panel = panel.child(
+                            div().pt(px(6.)).text_size(px(12.)).text_color(t.text_secondary).child(format!("{group}: {}", members.len())),
+                        );
+                        for a in members {
+                            let name = a.email_address.name.clone();
+                            panel = panel.child(
+                                h_flex()
+                                    .gap(px(8.))
+                                    .items_center()
+                                    .py(px(2.))
+                                    .child(self.look().avatar_el(&self.shown_name(&name), &a.email_address.address, None, 26.))
+                                    .child(
+                                        v_flex()
+                                            .min_w_0()
+                                            .child(div().map(|x| self.name_clip(x)).text_size(px(13.)).child(self.name_el(&name)))
+                                            .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(if a.kind == "optional" { "Optional" } else { "Required" })),
+                                    ),
+                            );
+                        }
+                    }
+                    panel
+                }
+            });
 
         div()
             .id("event-modal")
@@ -4315,6 +4592,15 @@ impl AppRoot {
                         cx.notify();
                     },
                 )))
+                .when(!self.graph_calendars.is_empty(), |d| {
+                    d.child(div().w(px(8.))).child(pill("cal-list", "Calendars", self.calendars_menu.is_some()).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                            this.calendars_menu = Some(e.position);
+                            cx.notify();
+                        }),
+                    ))
+                })
             })
             .child(window_controls(window, cx))
     }
@@ -5485,22 +5771,41 @@ impl AppRoot {
                 );
             }
             col = col.child(lines);
-            // Timed events.
-            for e in self.events_on(day).into_iter().filter(|e| !e.all_day) {
-                let Some(s) = e.start else { continue };
-                let sf = s.hour() as f32 + s.minute() as f32 / 60.0;
-                let ef = e
-                    .end
-                    .map(|en| {
-                        if en.date_naive() == day {
-                            en.hour() as f32 + en.minute() as f32 / 60.0
-                        } else {
-                            24.0
-                        }
-                    })
-                    .unwrap_or(sf + 0.5)
-                    .max(sf + 0.25);
-                col = col.child(event_block(e, &t, sf * HOUR_H, ((ef - sf) * HOUR_H).max(18.0), &app, self.prefs.streamer_mode));
+            // Timed events, overlapping ones side by side: each cluster of
+            // mutually overlapping events shares the column's width.
+            let mut timed: Vec<(f32, f32, &EventVm)> = self
+                .events_on(day)
+                .into_iter()
+                .filter(|e| !e.all_day)
+                .filter_map(|e| {
+                    let s = e.start?;
+                    let sf = s.hour() as f32 + s.minute() as f32 / 60.0;
+                    let ef = e
+                        .end
+                        .map(|en| {
+                            if en.date_naive() == day {
+                                en.hour() as f32 + en.minute() as f32 / 60.0
+                            } else {
+                                24.0
+                            }
+                        })
+                        .unwrap_or(sf + 0.5)
+                        .max(sf + 0.25);
+                    Some((sf, ef, e))
+                })
+                .collect();
+            timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            for (lane, lanes, (sf, ef, e)) in lay_out_lanes(&timed) {
+                col = col.child(event_block(
+                    e,
+                    &t,
+                    sf * HOUR_H,
+                    ((ef - sf) * HOUR_H).max(18.0),
+                    lane,
+                    lanes,
+                    &app,
+                    self.prefs.streamer_mode,
+                ));
             }
             // Live "now" line.
             if is_today {
@@ -5663,15 +5968,54 @@ fn allday_chip(e: &EventVm, t: &Theme, streamer: bool) -> AnyElement {
 
 /// An event positioned within a day column: `top`/`height` are pixel offsets
 /// from the top of the 24-hour grid.
+/// Assign each (start, end, event) a lane within its cluster of overlapping
+/// events, returning `(lane, lanes in cluster, item)`. Input sorted by start.
+fn lay_out_lanes<T: Copy>(items: &[(f32, f32, T)]) -> Vec<(usize, usize, (f32, f32, T))> {
+    let mut out: Vec<(usize, usize, (f32, f32, T))> = Vec::with_capacity(items.len());
+    let mut cluster_start = 0;
+    let mut lane_ends: Vec<f32> = Vec::new();
+    for (i, &(s, e, item)) in items.iter().enumerate() {
+        // No lane still busy at this start: the previous cluster is done.
+        if !lane_ends.is_empty() && lane_ends.iter().all(|end| *end <= s) {
+            let lanes = lane_ends.len();
+            for entry in &mut out[cluster_start..] {
+                entry.1 = lanes;
+            }
+            cluster_start = i;
+            lane_ends.clear();
+        }
+        let lane = match lane_ends.iter().position(|end| *end <= s) {
+            Some(l) => {
+                lane_ends[l] = e;
+                l
+            }
+            None => {
+                lane_ends.push(e);
+                lane_ends.len() - 1
+            }
+        };
+        out.push((lane, 1, (s, e, item)));
+    }
+    let lanes = lane_ends.len().max(1);
+    for entry in &mut out[cluster_start..] {
+        entry.1 = lanes;
+    }
+    out
+}
+
 fn event_block(
     e: &EventVm,
     t: &Theme,
     top: f32,
     height: f32,
+    lane: usize,
+    lanes: usize,
     app: &Entity<AppRoot>,
     streamer: bool,
 ) -> AnyElement {
-    let mut bg = t.accent;
+    // Shared calendars get the second hue so they read apart from your own.
+    let hue = if e.calendar.is_some() { t.success } else { t.accent };
+    let mut bg = hue;
     bg.a = 0.16;
     let time = e
         .start
@@ -5685,12 +6029,13 @@ fn event_block(
     let compact = height < 34.0;
     let ev = e.clone();
     let app = app.clone();
+    let lanes = lanes.max(1) as f32;
     v_flex()
         .id(SharedString::from(format!("evb-{}", e.id)))
         .absolute()
         .top(px(top))
-        .left(px(3.))
-        .right(px(3.))
+        .left(gpui::relative(lane as f32 / lanes))
+        .w(gpui::relative(1.0 / lanes))
         .h(px(height))
         .overflow_hidden()
         .cursor_pointer()
@@ -5712,7 +6057,7 @@ fn event_block(
         .rounded(px(5.))
         .bg(bg)
         .border_l_2()
-        .border_color(t.accent)
+        .border_color(hue)
         .child(
             div()
                 .map(|d| clip_name(d, streamer))
@@ -5930,13 +6275,15 @@ impl Render for AppRoot {
                         || this.msg_menu.is_some()
                         || this.sidebar_menu.is_some()
                         || this.event_flyout.is_some()
-                        || this.presence_menu.is_some())
+                        || this.presence_menu.is_some()
+                        || this.calendars_menu.is_some())
                 {
                     this.reaction_picker = None;
                     this.msg_menu = None;
                     this.sidebar_menu = None;
                     this.event_flyout = None;
                     this.presence_menu = None;
+                    this.calendars_menu = None;
                     this.status_editing = false;
                     cx.notify();
                     cx.stop_propagation();
@@ -5974,6 +6321,7 @@ impl Render for AppRoot {
             .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, window, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
+            .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
@@ -7964,6 +8312,63 @@ fn build_event(e: CalendarEvent) -> EventVm {
         response: e.my_response_type,
         chat_id: e.skype_teams_data_object.and_then(|d| d.cid),
         body_preview: e.body_preview.unwrap_or_default(),
+        calendar: None,
+    }
+}
+
+/// A Graph event (from a shared calendar) in the calendar's terms.
+fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar: &str) -> EventVm {
+    let parse = |dt: &Option<crate::api::models::GraphDateTime>| {
+        let dt = dt.as_ref()?;
+        // Graph gives "2026-09-01T14:00:00.0000000" in the zone we asked for
+        // (UTC via the Prefer header).
+        let naive = chrono::NaiveDateTime::parse_from_str(&dt.date_time, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
+        Some(naive.and_utc().with_timezone(&chrono::Local))
+    };
+    let start = parse(&e.start);
+    let end = parse(&e.end);
+    let join_url = e.online_meeting.as_ref().and_then(|m| m.join_url.clone());
+    let chat_id = join_url.as_deref().and_then(thread_from_meetup_link);
+    EventVm {
+        id: e.id.clone(),
+        subject: if e.subject.is_empty() { "(no subject)".into() } else { e.subject.clone() },
+        location: e.location.as_ref().map(|l| l.display_name.clone()).unwrap_or_default(),
+        organizer: e.organizer.as_ref().map(|o| o.email_address.name.clone()).unwrap_or_default(),
+        online: e.is_online_meeting,
+        start,
+        end,
+        all_day: e.is_all_day || matches!((start, end), (Some(s), Some(en)) if (en - s) >= chrono::Duration::hours(22)),
+        join_url,
+        series: e.series_master_id.is_some(),
+        response: Some(match e.response_status.response.as_str() {
+            "accepted" => "Accepted",
+            "tentativelyAccepted" => "TentativelyAccepted",
+            "declined" => "Declined",
+            "organizer" => "Organizer",
+            _ => "NotResponded",
+        }
+        .to_string()),
+        chat_id,
+        body_preview: e.body_preview.clone(),
+        calendar: Some(calendar.to_string()),
+    }
+}
+
+/// The meeting thread id inside a classic `/l/meetup-join/<thread>/…` link.
+fn thread_from_meetup_link(url: &str) -> Option<String> {
+    let rest = url.split("/l/meetup-join/").nth(1)?;
+    let segment = rest.split(['/', '?']).next()?;
+    let decoded = segment.replace("%3a", ":").replace("%3A", ":").replace("%40", "@");
+    decoded.starts_with("19:").then_some(decoded)
+}
+
+/// How Graph words an RSVP, for grouping attendees.
+fn response_group(response: &str) -> &'static str {
+    match response {
+        "accepted" | "organizer" => "Accepted",
+        "tentativelyAccepted" => "Tentative",
+        "declined" => "Declined",
+        _ => "Didn't respond",
     }
 }
 
@@ -8370,5 +8775,22 @@ mod delta_tests {
         let merged = merge_message_delta(existing, delta);
         assert_eq!(merged.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["100", "200", "300"]);
         assert_eq!(merged[0].html, "a-edited");
+    }
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::lay_out_lanes;
+
+    #[test]
+    fn overlapping_events_share_lanes_and_clusters_reset() {
+        // A 9-10, B 9:30-10:30, C 10-11 (touches A's end, overlaps B), D 13-14 alone.
+        let items = [(9.0, 10.0, "A"), (9.5, 10.5, "B"), (10.0, 11.0, "C"), (13.0, 14.0, "D")];
+        let out = lay_out_lanes(&items);
+        let get = |name: &str| out.iter().find(|(_, _, (_, _, n))| *n == name).map(|(l, n, _)| (*l, *n)).unwrap();
+        assert_eq!(get("A"), (0, 2));
+        assert_eq!(get("B"), (1, 2));
+        assert_eq!(get("C"), (0, 2), "reuses A's lane, still in the 2-lane cluster with B");
+        assert_eq!(get("D"), (0, 1), "its own cluster, full width");
     }
 }
