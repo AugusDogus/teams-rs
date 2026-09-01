@@ -64,8 +64,13 @@ fn main() -> Result<()> {
 
     // 3. Launch the GPUI client.
     let app = gpui_platform::application().with_assets(AppAssets);
+    ensure_desktop_entry();
     app.run(move |cx| {
         gpui_component::init(cx);
+        // Who we are to the desktop: notifications carry this as their
+        // desktop-entry hint, so the shell can attribute them (and their
+        // clicks) to us.
+        cx.set_app_identity("teams-client", "Teams");
         teams_client::theme::init(cx);
         // Remote images (inline Fluent emoji from the Teams CDN) render through
         // gpui's image element, which needs an HTTP client to fetch URIs.
@@ -122,4 +127,25 @@ fn main() -> Result<()> {
     });
 
     Ok(())
+}
+
+/// Install (or refresh) a `.desktop` entry matching the windows' app id, so
+/// the desktop can attribute our windows and notifications; without one,
+/// clicking a notification leaves GNOME's "starting" spinner hanging.
+/// `Exec` points at the running binary, so `cargo run` builds count too.
+fn ensure_desktop_entry() {
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let Ok(exe) = std::env::current_exe() else { return };
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Teams\nComment=Native Microsoft Teams client\nExec={}\nStartupNotify=true\nStartupWMClass=teams-client\nCategories=Network;InstantMessaging;\n",
+        exe.display()
+    );
+    let dir = std::path::Path::new(&home).join(".local/share/applications");
+    let path = dir.join("teams-client.desktop");
+    if std::fs::read_to_string(&path).is_ok_and(|current| current == entry) {
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, entry)) {
+        log::warn!("couldn't install the desktop entry at {}: {e}", path.display());
+    }
 }

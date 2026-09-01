@@ -1,0 +1,212 @@
+diff --git a/crates/gpui_linux/src/linux/platform.rs b/crates/gpui_linux/src/linux/platform.rs
+index b134bf4..184b484 100644
+--- a/crates/gpui_linux/src/linux/platform.rs
++++ b/crates/gpui_linux/src/linux/platform.rs
+@@ -126,6 +126,7 @@ pub(crate) struct LinuxCommon {
+     pub(crate) signal: LoopSignal,
+     pub(crate) menus: Vec<OwnedMenu>,
+     app_name: Option<String>,
++    app_identifier: Option<String>,
+     system_notifications: crate::linux::system_notifications::SystemNotificationState,
+     #[cfg_attr(
+         not(all(target_os = "linux", any(feature = "wayland", feature = "x11"))),
+@@ -168,6 +169,7 @@ impl LinuxCommon {
+             signal,
+             menus: Vec::new(),
+             app_name: None,
++            app_identifier: None,
+             system_notifications: crate::linux::system_notifications::SystemNotificationState::new(
+             ),
+             wake_sender,
+@@ -566,16 +568,20 @@ impl<P: LinuxClient + 'static> Platform for LinuxPlatform<P> {
+         });
+     }
+ 
+-    fn set_app_identity(&self, _identifier: &str, name: &str) {
+-        self.inner
+-            .with_common(|common| common.app_name = Some(name.to_string()));
++    fn set_app_identity(&self, identifier: &str, name: &str) {
++        self.inner.with_common(|common| {
++            common.app_name = Some(name.to_string());
++            common.app_identifier = Some(identifier.to_string());
++        });
+     }
+ 
+     fn show_system_notification(&self, notification: gpui::SystemNotification) {
+         self.inner.with_common(|common| {
+-            common
+-                .system_notifications
+-                .show(common.app_name.as_deref(), notification)
++            common.system_notifications.show(
++                common.app_name.as_deref(),
++                common.app_identifier.as_deref(),
++                notification,
++            )
+         });
+     }
+ 
+diff --git a/crates/gpui_linux/src/linux/system_notifications.rs b/crates/gpui_linux/src/linux/system_notifications.rs
+index 3530c6f..4718a2d 100644
+--- a/crates/gpui_linux/src/linux/system_notifications.rs
++++ b/crates/gpui_linux/src/linux/system_notifications.rs
+@@ -4,6 +4,7 @@
+ use std::cell::RefCell;
+ use std::collections::HashMap;
+ use std::rc::Rc;
++use std::sync::{Mutex, OnceLock};
+ 
+ use futures::StreamExt as _;
+ use futures::channel::mpsc;
+@@ -17,6 +18,74 @@ const DEFAULT_ACTION: &str = "default";
+ 
+ type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationResponse)>>>>;
+ 
++/// Activation tokens (`org.freedesktop.Notifications.ActivationToken`) by
++/// notification id. GNOME emits one right before `ActionInvoked` when the
++/// user clicks a notification; spending it is what lets the app raise its
++/// window on Wayland, and it also ends the startup sequence the shell
++/// opened for the click (which otherwise spins as "loading" until it times
++/// out).
++static ACTIVATION_TOKENS: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
++
++/// The token of the most recently activated notification, for the next
++/// window activation to spend.
++static PENDING_ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
++
++pub(crate) fn take_activation_token() -> Option<String> {
++    PENDING_ACTIVATION_TOKEN.lock().ok()?.take()
++}
++
++fn stash_activation_token(id: u32) {
++    let token = ACTIVATION_TOKENS.lock().ok().and_then(|mut tokens| {
++        let ix = tokens.iter().position(|(t, _)| *t == id)?;
++        Some(tokens.remove(ix).1)
++    });
++    if let Some(token) = token {
++        if let Ok(mut pending) = PENDING_ACTIVATION_TOKEN.lock() {
++            *pending = Some(token);
++        }
++    }
++}
++
++/// One listener for the whole app: notification servers address the signal
++/// to us, so filtering by notification id on receipt is enough.
++fn start_activation_token_listener() {
++    static STARTED: OnceLock<()> = OnceLock::new();
++    STARTED.get_or_init(|| {
++        let spawned = std::thread::Builder::new()
++            .name("notification-tokens".to_string())
++            .spawn(|| {
++                let listen = || -> ashpd::zbus::Result<()> {
++                    ashpd::zbus::block_on(async {
++                        let connection = ashpd::zbus::Connection::session().await?;
++                        let proxy = ashpd::zbus::Proxy::new(
++                            &connection,
++                            "org.freedesktop.Notifications",
++                            "/org/freedesktop/Notifications",
++                            "org.freedesktop.Notifications",
++                        )
++                        .await?;
++                        let mut stream = proxy.receive_signal("ActivationToken").await?;
++                        while let Some(message) = stream.next().await {
++                            if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
++                                if let Ok(mut tokens) = ACTIVATION_TOKENS.lock() {
++                                    tokens.retain(|(t, _)| *t != id);
++                                    tokens.push((id, token));
++                                }
++                            }
++                        }
++                        Ok(())
++                    })
++                };
++                if let Err(error) = listen() {
++                    log::warn!("notification activation tokens unavailable: {error}");
++                }
++            });
++        if let Err(error) = spawned {
++            log::warn!("failed to spawn the notification token listener: {error}");
++        }
++    });
++}
++
+ pub(crate) struct SystemNotificationState {
+     response_sender: mpsc::UnboundedSender<SystemNotificationResponse>,
+     response_receiver: Option<mpsc::UnboundedReceiver<SystemNotificationResponse>>,
+@@ -35,11 +104,22 @@ impl SystemNotificationState {
+         }
+     }
+ 
+-    pub(crate) fn show(&self, app_name: Option<&str>, notification: SystemNotification) {
++    pub(crate) fn show(
++        &self,
++        app_name: Option<&str>,
++        app_identifier: Option<&str>,
++        notification: SystemNotification,
++    ) {
++        start_activation_token_listener();
+         let mut builder = notify_rust::Notification::new();
+         if let Some(app_name) = app_name {
+             builder.appname(app_name);
+         }
++        if let Some(identifier) = app_identifier {
++            // Lets the shell attribute the notification (name, icon, and the
++            // startup sequence of a click) to the app's desktop entry.
++            builder.hint(notify_rust::Hint::DesktopEntry(identifier.to_string()));
++        }
+         builder
+             .summary(&notification.title)
+             .body(&notification.body)
+@@ -59,7 +139,9 @@ impl SystemNotificationState {
+         let spawn_result = std::thread::Builder::new()
+             .name("system-notification".to_string())
+             .spawn(move || match built.show() {
+-                Ok(handle) => handle.wait_for_action(|action| {
++                Ok(handle) => {
++                    let notification_id = handle.id();
++                    handle.wait_for_action(|action| {
+                     let action_id = match action {
+                         // Sent by `notify-rust` when the notification closes
+                         // without being activated.
+@@ -75,10 +157,12 @@ impl SystemNotificationState {
+                             action_id
+                         }
+                     };
++                    stash_activation_token(notification_id);
+                     sender
+                         .unbounded_send(SystemNotificationResponse { tag, action_id })
+                         .ok();
+-                }),
++                    })
++                }
+                 Err(error) => log::warn!("failed to show system notification: {error}"),
+             });
+         if let Err(error) = spawn_result {
+diff --git a/crates/gpui_linux/src/linux/wayland/window.rs b/crates/gpui_linux/src/linux/wayland/window.rs
+index eb84b7f..485654c 100644
+--- a/crates/gpui_linux/src/linux/wayland/window.rs
++++ b/crates/gpui_linux/src/linux/wayland/window.rs
+@@ -1759,11 +1759,20 @@ impl PlatformWindow for WaylandWindow {
+     }
+ 
+     fn activate(&self) {
+-        // Try to request an activation token. Even though the activation is likely going to be rejected,
+-        // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
+         let state = self.borrow();
+-        if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
+-        {
++        let Some(activation) = &state.globals.activation else {
++            return;
++        };
++        // A token handed to us (a clicked notification): a real activation
++        // the compositor honours, which also closes the startup sequence the
++        // shell opened for it.
++        if let Some(token) = crate::linux::system_notifications::take_activation_token() {
++            activation.activate(token, &state.surface);
++            return;
++        }
++        // Otherwise request a token ourselves. Even though the activation is likely going to be rejected,
++        // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
++        if let Some(app_id) = state.app_id.clone() {
+             state.client.set_pending_activation(state.surface.id());
+             let token = activation.get_activation_token(&state.globals.qh, ());
+             // The serial isn't exactly important here, since the activation is probably going to be rejected anyway.

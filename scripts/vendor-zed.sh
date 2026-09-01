@@ -20,6 +20,14 @@
 #                                measurements, as hints) across its first
 #                                layout and width changes instead of zeroing
 #                                them, so the scroll range and scrollbar hold.
+#   zed-notification-activation-token.patch
+#                                Clicking a desktop notification: the
+#                                notification server's xdg-activation token is
+#                                captured and spent by the next
+#                                activate_window(), so the window really
+#                                raises on Wayland (and GNOME's startup
+#                                spinner ends); notifications carry the app's
+#                                desktop-entry hint.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)
