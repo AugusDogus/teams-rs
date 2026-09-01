@@ -809,6 +809,49 @@ impl TeamsClient {
         }
         let parsed: FetchUsersResponse =
             serde_json::from_str(&text).context("parsing profile fetch response")?;
+        let mut names: HashMap<String, String> = parsed
+            .value
+            .into_iter()
+            .filter_map(|u| Some((u.mri?, u.display_name?)))
+            .collect();
+        // People from other organisations aren't in the tenant's directory:
+        // the official client asks the federated lookup for whoever is left.
+        let unresolved: Vec<String> = mris.iter().filter(|m| !names.contains_key(*m)).cloned().collect();
+        if !unresolved.is_empty() {
+            match self.fetch_federated_profiles(&unresolved).await {
+                Ok(more) => names.extend(more),
+                Err(e) => log::warn!("federated profile lookup failed: {e:#}"),
+            }
+        }
+        Ok(names)
+    }
+
+    /// Display names of people outside the tenant (`fetchFederated`, as the
+    /// web client calls it for external chat members).
+    async fn fetch_federated_profiles(&self, mris: &[String]) -> Result<HashMap<String, String>> {
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!(
+            "{}/api/mt/{}/beta/users/fetchFederated?edEnabled=false&includeDisabledAccounts=true",
+            consts::API_BASE,
+            consts::REGION
+        );
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&mris)
+            .send()
+            .await
+            .context("federated profile fetch request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading federated profile fetch body")?;
+        if !status.is_success() {
+            bail!("federated profile fetch returned {status}: {}", truncate(&text));
+        }
+        let parsed: FetchUsersResponse =
+            serde_json::from_str(&text).context("parsing federated profile fetch response")?;
         Ok(parsed
             .value
             .into_iter()
@@ -1097,6 +1140,26 @@ impl TeamsClient {
             .bearer_auth(token)
             .header("behavioroverride", "redirectAs404")
             .header("Accept", "application/json")
+            .send()
+            .await
+            .context("mt request failed")?;
+        let status = resp.status().as_u16();
+        let text = resp.text().await.context("reading mt body")?;
+        Ok((status, text))
+    }
+
+    /// A raw POST to the middle tier (probes): `path` is relative to
+    /// `/api/mt/<region>/`, version included.
+    pub async fn mt_post_raw(&self, path: &str, body: &serde_json::Value) -> Result<(u16, String)> {
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!("{}/api/mt/{}/{}", consts::API_BASE, consts::REGION, path);
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(body)
             .send()
             .await
             .context("mt request failed")?;

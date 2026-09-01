@@ -155,6 +155,9 @@ pub struct LastMessage {
     pub compose_time: Option<String>,
     #[serde(default)]
     pub message_type: Option<String>,
+    /// The sender's MRI.
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

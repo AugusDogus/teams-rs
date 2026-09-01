@@ -1317,8 +1317,53 @@ impl AppRoot {
             self.load_messages(true, cx);
         }
         if let Some(msg) = ev.message {
+            self.note_pushed_message(&ev.conversation_id, &msg, open, cx);
             self.maybe_notify(&ev.conversation_id, msg, open, cx);
         }
+    }
+
+    /// A pushed message reaches the sidebar at once: the chat's preview,
+    /// time and unread badge come from the push, and it moves to the top of
+    /// its list; a delta `/updates` follows for the rest (and for a chat
+    /// the sidebar doesn't have yet).
+    fn note_pushed_message(&mut self, conv_id: &str, msg: &crate::realtime::PushMessage, open: bool, cx: &mut Context<Self>) {
+        if !matches!(msg.message_type.as_str(), "RichText/Html" | "Text" | "RichText/Media_Card") {
+            return;
+        }
+        let from_me = msg.sender_mri == format!("8:orgid:{}", self.my_id);
+        let preview = Preview::line(&msg.content, from_me);
+        // Teams message ids are the send time in epoch milliseconds.
+        let time = msg
+            .id
+            .parse::<i64>()
+            .ok()
+            .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+            .unwrap_or_else(chrono::Utc::now)
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let mut found = false;
+        for c in self
+            .folders
+            .iter_mut()
+            .flat_map(|f| f.chats.iter_mut())
+            .chain(self.recent.iter_mut())
+            .chain(self.teams.iter_mut().flat_map(|t| t.channels.iter_mut()))
+        {
+            if c.id == conv_id {
+                found = true;
+                c.preview = preview.text.clone();
+                c.preview_icon = preview.icon;
+                c.last_time = Some(time.clone());
+                c.last_id = Some(msg.id.clone());
+                if !from_me && !(open && self.window_active) {
+                    c.unread = true;
+                }
+            }
+        }
+        if found {
+            self.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+            cx.notify();
+        }
+        self.load_updates(true, cx);
     }
 
     /// Desktop-notify a new message unless it's ours, the chat is open in an
@@ -1853,6 +1898,7 @@ impl AppRoot {
                             cx.notify();
                             return;
                         }
+                        this.learn_names_from_updates(&updates);
                         let (mut folders, recent, teams) =
                             build_sidebar(&my_id, &my_name, &this.names, updates);
                         // `/updates` never hydrates some chats' last message
@@ -2125,6 +2171,46 @@ impl AppRoot {
                 }
             },
         );
+    }
+
+    /// Names that come along with messages (Teams puts the sender's display
+    /// name on each): the only source for people the directory won't
+    /// resolve any more, such as members from a tenant that has since
+    /// dropped out of federation. Only fills gaps; profile lookups win.
+    fn learn_names<'a>(&mut self, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        let mut learned = false;
+        for (id, name) in pairs {
+            let name = name.trim();
+            if id.is_empty() || name.is_empty() || id == self.my_id || self.names.contains_key(id) {
+                continue;
+            }
+            self.names.insert(id.to_string(), name.to_string());
+            learned = true;
+        }
+        if learned {
+            self.retitle_chats();
+        }
+    }
+
+    /// See [`Self::learn_names`]: from the loaded transcript.
+    fn learn_names_from_messages(&mut self) {
+        let pairs: Vec<(String, String)> = self
+            .messages
+            .iter()
+            .filter_map(|m| m.sender_id.clone().map(|id| (id, m.sender.clone())))
+            .collect();
+        self.learn_names(pairs.iter().map(|(id, name)| (id.as_str(), name.as_str())));
+    }
+
+    /// See [`Self::learn_names`]: from each chat's last message.
+    fn learn_names_from_updates(&mut self, updates: &UpdatesResponse) {
+        let pairs: Vec<(&str, &str)> = updates
+            .chats
+            .iter()
+            .filter_map(|c| c.last_message.as_ref())
+            .filter_map(|m| Some((m.from.as_deref()?.strip_prefix("8:orgid:")?, m.im_display_name.as_deref()?)))
+            .collect();
+        self.learn_names(pairs);
     }
 
     /// Re-apply cached names to chat titles (1:1 partners and group members).
@@ -2564,6 +2650,9 @@ impl AppRoot {
         let fence = "`".repeat(longest_run.max(2) + 1);
         let markdown = format!("{fence}{fence_lang}\n{code}\n{fence}");
         let copy_text = code;
+        // Long lines scroll sideways, as in the official client, instead of wrapping.
+        let mut code_style = gpui::StyleRefinement::default().bg(gpui::transparent_black()).whitespace_nowrap();
+        code_style.overflow.x = Some(gpui::Overflow::Scroll);
         v_flex()
             .rounded(px(8.))
             .border_1()
@@ -2601,7 +2690,7 @@ impl AppRoot {
                 div().px(px(4.)).child(
                     TextView::markdown(SharedString::from(format!("m-{msg_id}-{n}")), markdown)
                         .selectable(true)
-                        .style(gpui_component::text::TextViewStyle::default().code_block(gpui::StyleRefinement::default().bg(gpui::transparent_black()))),
+                        .style(gpui_component::text::TextViewStyle::default().code_block(code_style)),
                 ),
             )
             .into_any_element()
@@ -3140,6 +3229,7 @@ impl AppRoot {
                         } else {
                             this.messages = fresh;
                         }
+                        this.learn_names_from_messages();
                         this.persist_messages();
                         this.fetch_emoji_anims(cx);
                         // Fetch avatars for message senders we don't have yet.
@@ -3228,6 +3318,7 @@ impl AppRoot {
     /// carry; chats we don't know yet go to the top of Recent until the next
     /// cold boot places them in their folder.
     fn merge_sidebar_delta(&mut self, updates: UpdatesResponse) {
+        self.learn_names_from_updates(&updates);
         let my_mri = format!("8:orgid:{}", self.my_id);
         for c in &updates.chats {
             let fresh = build_chat_vm(&my_mri, &self.my_name, c, &self.names);

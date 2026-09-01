@@ -1,6 +1,6 @@
 //! Dev utility: read-only probes through the real client, to confirm the
 //! endpoints seen in captures answer for this session and how.
-//! Usage: api-probe presence | folders | props | calendars | event <graph event id> | emoji | section <conv> [name]
+//! Usage: api-probe presence | folders | props | calendars | event <graph event id> | emoji | section <conv> [name] | names <object id>...
 
 use std::sync::Arc;
 
@@ -54,6 +54,19 @@ async fn main() -> Result<()> {
                 println!("  {:<10} {:<20} {}", a.kind, a.status.response, a.email_address.name);
             }
             println!("body: {} chars of {}", e.body.as_ref().map(|b| b.content.len()).unwrap_or(0), e.body.as_ref().map(|b| b.content_type.as_str()).unwrap_or("-"));
+        }
+        "names" => {
+            let mris: Vec<String> = std::env::args().skip(2).map(|id| format!("8:orgid:{id}")).collect();
+            for (mri, name) in client.fetch_profiles(&mris).await? {
+                println!("{mri} = {name}");
+            }
+        }
+        "federated" => {
+            let mris: Vec<String> = std::env::args().skip(2).map(|id| format!("8:orgid:{id}")).collect();
+            let (status, text) = client
+                .mt_post_raw("beta/users/fetchFederated?edEnabled=false&includeDisabledAccounts=true", &serde_json::json!(mris))
+                .await?;
+            println!("{status}\n{text}");
         }
         "emoji" => {
             let catalog = client.emoji_catalog().await?;
