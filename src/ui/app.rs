@@ -568,6 +568,10 @@ pub struct AppRoot {
     /// The status message is being typed in the avatar menu.
     status_editing: bool,
     status_input: Entity<InputState>,
+    /// The "New section" dialog: the chat it will hold, and its name box.
+    new_section_dialog: Option<String>,
+    new_section_focus_pending: bool,
+    section_name_input: Entity<InputState>,
     /// The official client's most-recently-used reaction keys, newest
     /// first, synced through the `recentReactions` user property.
     recent_reactions: Vec<String>,
@@ -958,6 +962,13 @@ impl AppRoot {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
+        let section_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Section name"));
+        cx.subscribe(&section_name_input, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.create_section(cx);
+            }
+        })
+        .detach();
         let emoji_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji"));
         cx.subscribe(&emoji_search, |this, input, event: &InputEvent, cx| match event {
             InputEvent::Change => {
@@ -1111,6 +1122,9 @@ impl AppRoot {
             duration_dialog: None,
             status_editing: false,
             status_input,
+            new_section_dialog: None,
+            new_section_focus_pending: false,
+            section_name_input,
             recent_reactions: Vec::new(),
             composing_reply: None,
             editing_msg: None,
@@ -3908,6 +3922,7 @@ impl AppRoot {
             || self.reaction_picker.is_some()
             || self.event_modal.is_some()
             || self.duration_dialog.is_some()
+            || self.new_section_dialog.is_some()
             || ((self.call.is_some() || self.prejoin.is_some()) && !self.call_in_own_window())
     }
 
@@ -5728,13 +5743,154 @@ impl AppRoot {
         }
         let version = state.folder_hierarchy_version;
         let mut actions = Vec::new();
+        // As the official client does: into the new section at its top,
+        // then out of the old one.
+        if let Some(to) = target {
+            actions.push(serde_json::json!({ "action": "AddItem", "folderId": to, "itemId": conv_id, "itemIndex": 0 }));
+        }
         if let Some(from) = current {
             actions.push(serde_json::json!({ "action": "RemoveItem", "folderId": from, "itemId": conv_id }));
         }
-        if let Some(to) = target {
-            actions.push(serde_json::json!({ "action": "AddItem", "folderId": to, "itemId": conv_id }));
-        }
         self.run_folder_actions(version, actions, cx);
+    }
+
+    /// Open the "New section" dialog for a chat.
+    fn open_new_section_dialog(&mut self, conv_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_menu = None;
+        self.section_name_input.update(cx, |state, cx| state.set_value("", window, cx));
+        self.new_section_dialog = Some(conv_id);
+        self.new_section_focus_pending = true;
+        cx.notify();
+    }
+
+    /// Create the section named in the dialog with its chat inside (taken
+    /// out of the section it was in, if any).
+    fn create_section(&mut self, cx: &mut Context<Self>) {
+        let Some(conv_id) = self.new_section_dialog.clone() else { return };
+        let name = self.section_name_input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.status = Some("Give the section a name first.".into());
+            cx.notify();
+            return;
+        }
+        let Some(state) = self.folders_state.as_ref() else {
+            self.status = Some("Sections haven't loaded yet; try again in a moment.".into());
+            cx.notify();
+            return;
+        };
+        let version = state.folder_hierarchy_version;
+        let previous = self.section_of(&conv_id);
+        self.new_section_dialog = None;
+        cx.notify();
+        let client = self.client.clone();
+        let conv = conv_id.clone();
+        self.spawn_api(cx, async move { client.create_folder(version, &name, &conv).await }, move |this, result, cx| match result {
+            Ok(f) => {
+                let version = f.folder_hierarchy_version;
+                match this.folders_state.as_mut() {
+                    Some(state) => state.merge(f),
+                    None => this.folders_state = Some(f),
+                }
+                match previous {
+                    Some(from) => this.run_folder_actions(
+                        version,
+                        vec![serde_json::json!({ "action": "RemoveItem", "folderId": from, "itemId": conv_id })],
+                        cx,
+                    ),
+                    None => {
+                        this.updates_sync_token = None;
+                        this.load_updates(true, cx);
+                    }
+                }
+            }
+            Err(e) => {
+                this.status = Some(format!("Couldn't create the section: {e}"));
+                cx.notify();
+            }
+        });
+    }
+
+    /// The "New section" dialog: a name, Cancel, Create.
+    fn render_new_section_dialog(&self, conv_id: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let chat_title = self.find_chat(&conv_id).map(|c| c.title.clone()).unwrap_or_default();
+        let button = move |text: &str, primary: bool| {
+            div()
+                .px(px(14.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if primary { t.accent } else { t.border })
+                .when(primary, |d| d.bg(t.accent).text_color(gpui::white()))
+                .when(!primary, |d| d.hover(move |d| d.bg(hover_bg)))
+                .child(text.to_string())
+        };
+        div()
+            .id("new-section-dialog")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(gpui::black().opacity(0.45))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.new_section_dialog = None;
+                cx.notify();
+            }))
+            .child(
+                v_flex()
+                    .w(px(400.))
+                    .max_w_full()
+                    .bg(t.raised)
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(div().px(px(20.)).pt(px(16.)).pb(px(4.)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("New section"))
+                    .child(
+                        div()
+                            .px(px(20.))
+                            .pb(px(10.))
+                            .text_size(px(12.))
+                            .text_color(t.text_tertiary)
+                            .child(self.text_with_names(&format!("{chat_title} will be the first chat in it."))),
+                    )
+                    .child(
+                        div()
+                            .mx(px(20.))
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(t.border)
+                            .bg(t.canvas)
+                            .child(Input::new(&self.section_name_input).appearance(false)),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .px(px(20.))
+                            .pt(px(14.))
+                            .pb(px(16.))
+                            .child(button("Cancel", false).on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.new_section_dialog = None;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(button("Create", true).on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| this.create_section(cx)),
+                            )),
+                    ),
+            )
     }
 
     fn run_folder_actions(&mut self, version: u64, actions: Vec<serde_json::Value>, cx: &mut Context<Self>) {
@@ -5952,9 +6108,26 @@ impl AppRoot {
                             ),
                     );
                 }
+                sub = sub.child(div().h(px(1.)).my(px(3.)).bg(t.border)).child(
+                    div()
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded(px(6.))
+                        .text_size(px(13.))
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        .child("New section…")
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener({
+                                let id = m.id.clone();
+                                move |this, _, window, cx| this.open_new_section_dialog(id.clone(), window, cx)
+                            }),
+                        ),
+                );
                 if m.section.is_some() {
                     let id = m.id.clone();
-                    sub = sub.child(div().h(px(1.)).my(px(3.)).bg(t.border)).child(
+                    sub = sub.child(
                         div()
                             .px(px(10.))
                             .py(px(5.))
@@ -7134,6 +7307,10 @@ impl Render for AppRoot {
             let handle = self.emoji_search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.new_section_dialog.is_some() && std::mem::take(&mut self.new_section_focus_pending) {
+            let handle = self.section_name_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         let content = div()
             .size_full()
             .relative()
@@ -7173,6 +7350,10 @@ impl Render for AppRoot {
                     this.duration_dialog = None;
                     cx.notify();
                     cx.stop_propagation();
+                } else if ks.key == "escape" && this.new_section_dialog.is_some() {
+                    this.new_section_dialog = None;
+                    cx.notify();
+                    cx.stop_propagation();
                 } else if ks.key == "escape" && this.search_open {
                     this.close_search(cx);
                     cx.stop_propagation();
@@ -7201,6 +7382,7 @@ impl Render for AppRoot {
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))
+            .when_some(self.new_section_dialog.clone(), |d, conv| d.child(self.render_new_section_dialog(conv, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))

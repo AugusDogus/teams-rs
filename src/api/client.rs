@@ -516,18 +516,23 @@ impl TeamsClient {
         version: u64,
         actions: Vec<serde_json::Value>,
     ) -> Result<crate::api::models::FoldersResponse> {
+        self.folder_request(folder_request_body(version, actions, None)).await
+    }
+
+    /// Create a section named `name` holding `conv_id` (the web client's
+    /// New section: an `AddFolder` action with the name alongside).
+    pub async fn create_folder(&self, version: u64, name: &str, conv_id: &str) -> Result<crate::api::models::FoldersResponse> {
+        let actions = vec![serde_json::json!({ "action": "AddFolder", "itemId": conv_id })];
+        self.folder_request(folder_request_body(version, actions, Some(name))).await
+    }
+
+    async fn folder_request(&self, body: serde_json::Value) -> Result<crate::api::models::FoldersResponse> {
         let token = self.tokens.token(consts::RES_CSA).await?;
         let url = format!(
             "{}/api/csa/{}/api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true",
             consts::API_BASE,
             consts::REGION
         );
-        let body = serde_json::json!({
-            "folderHierarchyVersion": version,
-            "supportsAdditionalSystemGeneratedFolders": true,
-            "supportsSliceItems": true,
-            "actions": actions,
-        });
         trace_request("POST", &url);
         let resp = self.http.post(&url).bearer_auth(token).json(&body).send().await.context("folders request failed")?;
         let status = resp.status();
@@ -1280,4 +1285,35 @@ fn rand_i64() -> i64 {
     // Mix in the address of a stack local for a little extra entropy per call.
     let salt = &nanos as *const _ as usize as u128;
     ((nanos ^ salt.rotate_left(17)) & (i64::MAX as u128)) as i64
+}
+
+/// The body of a conversation-folders write: the tree version it was
+/// based on, the actions, and for a new section its name.
+fn folder_request_body(version: u64, actions: Vec<serde_json::Value>, folder_name: Option<&str>) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "folderHierarchyVersion": version,
+        "supportsAdditionalSystemGeneratedFolders": true,
+        "supportsSliceItems": true,
+        "actions": actions,
+    });
+    if let Some(name) = folder_name {
+        body["folderName"] = serde_json::Value::from(name);
+    }
+    body
+}
+
+#[cfg(test)]
+mod folder_request_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_section_is_an_add_folder_action_with_the_name_alongside() {
+        // The web client's request, from a capture of "New section".
+        let expected: serde_json::Value = serde_json::from_str(
+            r#"{"folderHierarchyVersion":1788284488066,"supportsAdditionalSystemGeneratedFolders":true,"supportsSliceItems":true,"folderName":"Propmatic","actions":[{"action":"AddFolder","itemId":"19:a@unq.gbl.spaces"}]}"#,
+        )
+        .unwrap();
+        let actions = vec![serde_json::json!({ "action": "AddFolder", "itemId": "19:a@unq.gbl.spaces" })];
+        assert_eq!(folder_request_body(1788284488066, actions, Some("Propmatic")), expected);
+    }
 }

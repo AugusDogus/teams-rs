@@ -68,6 +68,16 @@ async fn main() -> Result<()> {
                 .await?;
             println!("{status}\n{text}");
         }
+        // Not reversible: there is no captured delete-section call.
+        "new-section" => {
+            let conv = std::env::args().nth(2).context("need <conv>")?;
+            let name = std::env::args().nth(3).context("need <name>")?;
+            let f = client.get_folders().await?;
+            let out = client.create_folder(f.folder_hierarchy_version, &name, &conv).await?;
+            for folder in &out.conversation_folders {
+                println!("{} {:?} ({} items)", folder.id, folder.name, folder.conversation_folder_items.len());
+            }
+        }
         "emoji" => {
             let catalog = client.emoji_catalog().await?;
             for c in &catalog.categories {
