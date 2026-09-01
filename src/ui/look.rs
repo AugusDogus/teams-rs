@@ -89,10 +89,10 @@ impl Look {
     /// or initials from the title).
     pub fn chat_avatar_el(&self, chat: &ChatVm, size: f32) -> AnyElement {
         if chat.user_id.is_none() && chat.member_ids.len() >= 2 {
-            // Group titles are the members' names joined with ", ", so the
-            // discs' initials line up with the ids' owners where unnamed;
-            // for a named group the picture wins anyway when loaded.
-            let names: Vec<&str> = chat.title.split(", ").collect();
+            // The members' names joined with ", ", in the ids' order, so
+            // each disc's initials are its owner's (the picture wins when
+            // loaded).
+            let names: Vec<&str> = chat.members_label.split(", ").collect();
             let d = size * 0.68;
             let back = self.avatar_el(
                 &self.shown_name(names.get(1).copied().unwrap_or("?")),

@@ -91,6 +91,15 @@ pub(super) struct ChatVm {
     pub(super) user_id: Option<String>,
     /// Other members' object ids, for naming/avataring unnamed group chats.
     pub(super) member_ids: Vec<String>,
+    /// The title came from the server (a named group, channel or 1:1)
+    /// rather than being made up from the members: never re-titled.
+    #[serde(default)]
+    pub(super) titled: bool,
+    /// The members' names joined ("A, B, C +2"), as resolved so far; a
+    /// group's title when it has no name of its own, and where the
+    /// overlapped avatars' initials come from either way.
+    #[serde(default)]
+    pub(super) members_label: String,
     /// ISO timestamp of the last message, for the relative-age label.
     #[serde(default)]
     pub(super) last_time: Option<String>,
@@ -2046,18 +2055,11 @@ impl AppRoot {
             if let Some(name) = c.user_id.as_ref().and_then(|u| names.get(u)) {
                 c.title = name.clone();
             } else if !c.member_ids.is_empty() {
-                let resolved: Vec<&str> = c
-                    .member_ids
-                    .iter()
-                    .filter_map(|id| names.get(id).map(|s| s.as_str()))
-                    .collect();
-                if !resolved.is_empty() {
-                    let shown: Vec<&str> = resolved.iter().take(3).copied().collect();
-                    let mut label = shown.join(", ");
-                    if resolved.len() > 3 {
-                        label.push_str(&format!(" +{}", resolved.len() - 3));
+                if let Some(label) = members_label(&c.member_ids, &names) {
+                    if !c.titled {
+                        c.title = label.clone();
                     }
-                    c.title = label;
+                    c.members_label = label;
                 }
             }
         };
@@ -3342,8 +3344,8 @@ impl AppRoot {
         for chat in self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter()) {
             if chat.user_id.is_some() {
                 names.push(chat.title.trim_end_matches(" (You)").to_string());
-            } else if !chat.member_ids.is_empty() {
-                names.extend(chat.title.split(", ").map(str::to_string));
+            } else if !chat.members_label.is_empty() {
+                names.extend(chat.members_label.split(", ").map(str::to_string));
             }
         }
         names.retain(|n| n.split_whitespace().count() >= 2);
@@ -5677,7 +5679,7 @@ impl AppRoot {
                                 )
                                 .size_full()
                                 .pt(px(14.))
-                                .pb(px(2.)),
+                                .pb(px(14.)),
                             ),
                     )
                     .child(wheel_capture)
@@ -8038,6 +8040,8 @@ fn build_sidebar(
                     unread: false,
                     user_id: None,
                     member_ids: Vec::new(),
+                    titled: true,
+                    members_label: String::new(),
                     last_time: None,
                     last_id: None,
                     muted: false,
@@ -8089,7 +8093,9 @@ fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: C
         }
         if !fresh.member_ids.is_empty() {
             existing.member_ids = fresh.member_ids.clone();
+            existing.members_label = fresh.members_label.clone();
         }
+        existing.titled = fresh.titled;
     }
     if !found && !hidden {
         recent.insert(0, fresh);
@@ -8141,11 +8147,31 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         unread: false,
         user_id: is_self.then(|| my_id.to_string()),
         member_ids: Vec::new(),
+        titled: true,
+        members_label: String::new(),
         last_time: None,
         last_id: None,
         muted: false,
         private_channel: false,
     }
+}
+
+/// "A, B, C +2": the first three members' names as resolved so far, with a
+/// count of the rest; `None` until any is known.
+fn members_label(member_ids: &[String], names: &HashMap<String, String>) -> Option<String> {
+    let resolved: Vec<&str> = member_ids
+        .iter()
+        .filter_map(|id| names.get(id).map(|s| s.as_str()))
+        .collect();
+    if resolved.is_empty() {
+        return None;
+    }
+    let shown: Vec<&str> = resolved.iter().take(3).copied().collect();
+    let mut label = shown.join(", ");
+    if resolved.len() > 3 {
+        label.push_str(&format!(" +{}", resolved.len() - 3));
+    }
+    Some(label)
 }
 
 fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, String>) -> ChatVm {
@@ -8192,32 +8218,16 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
     };
 
     // Group chats with no explicit title are named after their members.
-    let group_name = (!c.is_one_on_one).then(|| {
-        let resolved: Vec<&str> = member_ids
-            .iter()
-            .filter_map(|id| names.get(id).map(|s| s.as_str()))
-            .collect();
-        if resolved.is_empty() {
-            None
-        } else {
-            let shown: Vec<&str> = resolved.iter().take(3).copied().collect();
-            let mut label = shown.join(", ");
-            if resolved.len() > 3 {
-                label.push_str(&format!(" +{}", resolved.len() - 3));
-            }
-            Some(label)
-        }
-    });
+    let group_name = members_label(&member_ids, names);
+    let explicit_title = c.title.clone().filter(|t| !t.is_empty());
+    let titled = explicit_title.is_some();
 
-    let title = c
-        .title
-        .clone()
-        .filter(|t| !t.is_empty())
+    let title = explicit_title
         .or_else(|| {
             // 1:1: prefer a cached resolved name for stability across rebuilds.
             user_id.as_ref().and_then(|uid| names.get(uid).cloned())
         })
-        .or_else(|| group_name.flatten())
+        .or_else(|| group_name.clone())
         .or_else(|| {
             last.and_then(|m| {
                 if c.is_one_on_one && !c.is_last_message_from_me {
@@ -8246,6 +8256,8 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         unread: !c.is_read,
         user_id,
         member_ids,
+        titled,
+        members_label: group_name.unwrap_or_default(),
         last_time: last.and_then(|m| m.compose_time.clone()),
         last_id: last.and_then(|m| m.id.clone()),
         muted: c.is_muted,
@@ -8850,6 +8862,8 @@ mod delta_tests {
             unread: false,
             user_id: None,
             member_ids: Vec::new(),
+            titled: false,
+            members_label: String::new(),
             last_time: time.map(String::from),
             last_id: None,
             muted: false,
@@ -8890,6 +8904,27 @@ mod delta_tests {
         merge_chat_delta(&mut folders, &mut recent, chat("19:new@thread.v2", "hello", Some("2026-08-28T00:00:00Z")), false);
         assert_eq!(recent[0].id, "19:new@thread.v2");
         assert!(recent.windows(2).all(|w| w[0].last_time >= w[1].last_time));
+    }
+
+    #[test]
+    fn a_named_group_keeps_its_name_once_its_members_are_known() {
+        let updates: UpdatesResponse =
+            serde_json::from_str(include_str!("../../tests/fixtures/updates_delta.json")).expect("parse");
+        let c = &updates.chats[1];
+        let my_mri = "8:orgid:4f49b3d7-33bf-411d-b945-3c521eb05b76";
+        let names: HashMap<String, String> = c
+            .members
+            .iter()
+            .filter(|m| m.mri != my_mri)
+            .enumerate()
+            .map(|(i, m)| (m.mri.trim_start_matches("8:orgid:").to_string(), format!("Member {i}")))
+            .collect();
+        let vm = build_chat_vm(my_mri, "Me", c, &names);
+        assert_eq!(vm.title, "Larkspur Design Review");
+        assert!(vm.titled);
+        assert!(vm.member_ids.len() >= 2, "{:?}", vm.member_ids);
+        // The overlapped avatars still get the members' own initials.
+        assert!(vm.members_label.starts_with("Member 0, Member 1"), "{}", vm.members_label);
     }
 
     #[test]
