@@ -1,6 +1,6 @@
 //! Dev utility: read-only probes through the real client, to confirm the
 //! endpoints seen in captures answer for this session and how.
-//! Usage: api-probe presence | folders | props | calendars | event <graph event id> | emoji
+//! Usage: api-probe presence | folders | props | calendars | event <graph event id> | emoji | section <conv> [name]
 
 use std::sync::Arc;
 
@@ -70,27 +70,41 @@ async fn main() -> Result<()> {
             }
         }
         // Reversible writes against a chat you name (the notes chat is the
-        // safe target): pin toggles, mute toggles, mark-unread.
-        "pin" => {
+        // safe target): filing under a section, mute toggles, mark-unread.
+        "section" => {
             let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());
+            let target = std::env::args().nth(3);
             let f = client.get_folders().await?;
-            let folder = f
+            let sections: Vec<_> = f
                 .conversation_folders
                 .iter()
-                .find(|x| x.name.as_deref() == Some("Pinned"))
-                .or_else(|| f.conversation_folders.iter().find(|x| x.folder_type.as_deref() == Some("Favorites")))
-                .context("no pin folder")?;
-            let pinned = folder.conversation_folder_items.iter().any(|i| i.conversation_id == conv);
-            let action = if pinned { "RemoveItem" } else { "AddItem" };
-            let out = client
-                .folder_actions(f.folder_hierarchy_version, vec![serde_json::json!({ "action": action, "folderId": folder.id, "itemId": conv })])
-                .await?;
-            let now = out
+                .filter(|x| matches!(x.folder_type.as_deref(), Some("UserCreated" | "Favorites")))
+                .collect();
+            let current = sections.iter().find(|x| x.conversation_folder_items.iter().any(|i| i.conversation_id == conv));
+            let to = match &target {
+                Some(name) => Some(sections.iter().find(|x| x.name.as_deref() == Some(name)).context("no such section")?),
+                None => None,
+            };
+            if current.map(|c| c.id.as_str()) == to.map(|t| t.id.as_str()) {
+                println!("{conv} is already filed as asked ({target:?})");
+                return Ok(());
+            }
+            let mut actions = Vec::new();
+            if let Some(from) = current {
+                actions.push(serde_json::json!({ "action": "RemoveItem", "folderId": from.id, "itemId": conv }));
+            }
+            if let Some(to) = to {
+                actions.push(serde_json::json!({ "action": "AddItem", "folderId": to.id, "itemId": conv }));
+            }
+            println!("{conv}: {:?} -> {:?} ({} actions)", current.and_then(|c| c.name.clone()), target, actions.len());
+            let out = client.folder_actions(f.folder_hierarchy_version, actions).await?;
+            let now: Vec<_> = out
                 .conversation_folders
                 .iter()
-                .find(|x| x.id == folder.id)
-                .map(|x| x.conversation_folder_items.iter().any(|i| i.conversation_id == conv));
-            println!("{action} on {conv}: pinned now = {now:?} (version {})", out.folder_hierarchy_version);
+                .filter(|x| x.conversation_folder_items.iter().any(|i| i.conversation_id == conv))
+                .filter_map(|x| x.name.clone())
+                .collect();
+            println!("now in {now:?} (version {})", out.folder_hierarchy_version);
         }
         "mute" => {
             let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());

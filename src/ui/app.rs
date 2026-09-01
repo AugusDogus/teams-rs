@@ -285,7 +285,8 @@ fn availability_label(availability: Option<&str>) -> &'static str {
 struct SidebarMenu {
     id: String,
     unread: bool,
-    pinned: bool,
+    /// The section (folder) the chat is filed under, if any.
+    section: Option<String>,
     muted: bool,
     pos: gpui::Point<Pixels>,
 }
@@ -4959,9 +4960,9 @@ impl AppRoot {
     }
 
     pub(super) fn open_sidebar_menu(&mut self, id: String, unread: bool, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        let pinned = self.is_pinned(&id);
+        let section = self.section_of(&id);
         let muted = self.is_muted(&id);
-        self.sidebar_menu = Some(SidebarMenu { id, unread, pinned, muted, pos });
+        self.sidebar_menu = Some(SidebarMenu { id, unread, section, muted, pos });
         cx.notify();
     }
 
@@ -5262,15 +5263,26 @@ impl AppRoot {
         });
     }
 
-    /// The folder "Pin" adds to: the one named "Pinned" if the user has it,
-    /// else the Favorites folder (the official client's default pin target).
-    fn pinned_folder_id(&self) -> Option<String> {
-        let folders = &self.folders_state.as_ref()?.conversation_folders;
-        folders
+    /// The user's sections: the folders chats can be filed under (the ones
+    /// they created, and the renameable Favorites one), in the sidebar's
+    /// order (the folder service lists them differently). System folders
+    /// (recent, muted, meetings, ...) aren't sections.
+    fn sections(&self) -> Vec<(String, String)> {
+        let Some(state) = self.folders_state.as_ref() else { return Vec::new() };
+        let mut sections: Vec<(String, String)> = state
+            .conversation_folders
             .iter()
-            .find(|f| f.name.as_deref() == Some("Pinned"))
-            .or_else(|| folders.iter().find(|f| f.folder_type.as_deref() == Some("Favorites")))
-            .map(|f| f.id.clone())
+            .filter(|f| matches!(f.folder_type.as_deref(), Some("UserCreated" | "Favorites")))
+            .map(|f| (f.id.clone(), f.name.clone().unwrap_or_else(|| "Section".into())))
+            .collect();
+        let shown = |id: &str| self.folders.iter().position(|f| f.id == id).unwrap_or(usize::MAX);
+        sections.sort_by_key(|(id, _)| shown(id));
+        sections
+    }
+
+    /// The section a chat is filed under, if any.
+    fn section_of(&self, conv_id: &str) -> Option<String> {
+        self.sections().into_iter().map(|(id, _)| id).find(|id| self.folder_has(id, conv_id))
     }
 
     fn folder_has(&self, folder_id: &str, conv_id: &str) -> bool {
@@ -5278,10 +5290,6 @@ impl AppRoot {
             .as_ref()
             .and_then(|s| s.conversation_folders.iter().find(|f| f.id == folder_id))
             .is_some_and(|f| f.conversation_folder_items.iter().any(|i| i.conversation_id == conv_id))
-    }
-
-    fn is_pinned(&self, conv_id: &str) -> bool {
-        self.pinned_folder_id().is_some_and(|fid| self.folder_has(&fid, conv_id))
     }
 
     fn is_muted(&self, conv_id: &str) -> bool {
@@ -5302,22 +5310,27 @@ impl AppRoot {
         }
     }
 
-    /// Pin or unpin: add to / remove from the pin folder, then refresh the
-    /// sidebar from a full `/updates` (deltas don't carry the folder tree).
-    fn toggle_pin(&mut self, conv_id: &str, cx: &mut Context<Self>) {
+    /// File a chat under a section (taking it out of the one it's in), or
+    /// under none; then refresh the sidebar from a full `/updates` (deltas
+    /// don't carry the folder tree).
+    fn move_to_section(&mut self, conv_id: &str, target: Option<String>, cx: &mut Context<Self>) {
         let Some(state) = self.folders_state.as_ref() else {
-            self.status = Some("Folders haven't loaded yet; try again in a moment.".into());
+            self.status = Some("Sections haven't loaded yet; try again in a moment.".into());
             cx.notify();
             return;
         };
-        let Some(folder_id) = self.pinned_folder_id() else {
-            self.status = Some("No pin folder on this account (the official client creates one on first pin).".into());
-            cx.notify();
+        let current = self.section_of(conv_id);
+        if current == target {
             return;
-        };
-        let action = if self.is_pinned(conv_id) { "RemoveItem" } else { "AddItem" };
+        }
         let version = state.folder_hierarchy_version;
-        let actions = vec![serde_json::json!({ "action": action, "folderId": folder_id, "itemId": conv_id })];
+        let mut actions = Vec::new();
+        if let Some(from) = current {
+            actions.push(serde_json::json!({ "action": "RemoveItem", "folderId": from, "itemId": conv_id }));
+        }
+        if let Some(to) = target {
+            actions.push(serde_json::json!({ "action": "AddItem", "folderId": to, "itemId": conv_id }));
+        }
         self.run_folder_actions(version, actions, cx);
     }
 
@@ -5401,15 +5414,49 @@ impl AppRoot {
                 .child(label.to_string())
         };
         let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(170.));
-        {
-            let id = m.id.clone();
-            menu = menu.child(row(if m.pinned { "Unpin" } else { "Pin" }).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.sidebar_menu = None;
-                    this.toggle_pin(&id, cx);
-                }),
-            ));
+        // Sections, like the official client's "Move to": a tick on the one
+        // the chat is in; picking another moves it there.
+        let sections = self.sections();
+        if !sections.is_empty() {
+            menu = menu.child(
+                div()
+                    .px(px(10.))
+                    .pt(px(4.))
+                    .pb(px(2.))
+                    .text_size(px(11.))
+                    .text_color(t.text_tertiary)
+                    .child("Section"),
+            );
+            for (sid, name) in sections {
+                let on = m.section.as_deref() == Some(sid.as_str());
+                let id = m.id.clone();
+                menu = menu.child(
+                    row(&name)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .when(on, |d| d.child(icon("check", 13., t.accent)))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.sidebar_menu = None;
+                                this.move_to_section(&id, Some(sid.clone()), cx);
+                            }),
+                        ),
+                );
+            }
+            if m.section.is_some() {
+                let id = m.id.clone();
+                menu = menu.child(row("Remove from section").on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.sidebar_menu = None;
+                        this.move_to_section(&id, None, cx);
+                    }),
+                ));
+            }
+            menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
         }
         {
             let id = m.id.clone();
