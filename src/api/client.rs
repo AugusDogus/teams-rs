@@ -1248,10 +1248,74 @@ impl TeamsClient {
 
     /// Send an HTML message to a conversation. Returns on 201.
     pub async fn send_message(&self, conv_id: &str, html: &str) -> Result<()> {
-        self.post_message(conv_id, html, serde_json::json!({})).await
+        self.post_message(conv_id, html, serde_json::json!({}), &[]).await
     }
 
-    async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value) -> Result<()> {
+    /// Send a message whose body references uploaded AMS objects (images):
+    /// their ids ride along as `amsreferences`, as the official clients
+    /// send them.
+    pub async fn send_message_with_ams(&self, conv_id: &str, html: &str, ams_ids: &[String]) -> Result<()> {
+        self.post_message(conv_id, html, serde_json::json!({}), ams_ids).await
+    }
+
+    /// Create an AMS object shared into `conv_id` and upload the image's
+    /// bytes; the id slots into an AMSImage tag and `amsreferences`.
+    pub async fn upload_image(&self, conv_id: &str, filename: &str, bytes: Vec<u8>) -> Result<String> {
+        // AMS (asm.skype.com) authenticates with the Skype token, classic
+        // style: `Authorization: skype_token <token>`.
+        let token = self.authorize_calling().await?.skype_token;
+        let body = serde_json::json!({
+            "type": "pish/image",
+            "filename": filename,
+            "permissions": { conv_id: ["read"] },
+            "sharingv2": true,
+        });
+        // AMS derives a "platform id" from the User-Agent and rejects
+        // requests without a browser-shaped one.
+        const AMS_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0";
+        let url = "https://us-api.asm.skype.com/v1/objects";
+        trace_request("POST", url);
+        let resp = self
+            .http
+            .post(url)
+            .header("Authorization", format!("skype_token {token}"))
+            .header("x-ms-client-version", "1415/26080200620")
+            .header(reqwest::header::USER_AGENT, AMS_UA)
+            .json(&body)
+            .send()
+            .await
+            .context("image object create request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading image object response")?;
+        if !status.is_success() {
+            bail!("image object create returned {status}: {}", truncate(&text));
+        }
+        let id = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("id")?.as_str().map(str::to_string))
+            .context("image object response carried no id")?;
+        let url = format!("https://us-api.asm.skype.com/v1/objects/{id}/content/imgpsh");
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .header("Authorization", format!("skype_token {token}"))
+            .header("x-ms-client-version", "1415/26080200620")
+            .header(reqwest::header::USER_AGENT, AMS_UA)
+            .header("Content-Type", "application/octet-stream")
+            .body(bytes)
+            .send()
+            .await
+            .context("image upload request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("image upload returned {status}: {}", truncate(&text));
+        }
+        Ok(id)
+    }
+
+    async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<()> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
         let display_name = self.tokens.display_name().await.unwrap_or_default();
@@ -1259,7 +1323,7 @@ impl TeamsClient {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let client_message_id = format!("{}", rand_i64());
 
-        let body = json!({
+        let mut body = json!({
             "id": "-1",
             "type": "Message",
             "conversationid": conv_id,
@@ -1273,6 +1337,9 @@ impl TeamsClient {
             "originalarrivaltime": now,
             "properties": properties,
         });
+        if !ams_ids.is_empty() {
+            body["amsreferences"] = serde_json::json!(ams_ids);
+        }
 
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages",

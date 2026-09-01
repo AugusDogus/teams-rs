@@ -329,6 +329,14 @@ fn availability_label(availability: Option<&str>) -> &'static str {
     }
 }
 
+/// An image pasted into the composer, waiting to be sent.
+struct PendingImage {
+    bytes: Vec<u8>,
+    format: gpui::ImageFormat,
+    preview: Arc<gpui::Image>,
+    dims: Option<(f32, f32)>,
+}
+
 /// The sidebar chat menu's subject and the state its items reflect.
 #[derive(Clone)]
 struct SidebarMenu {
@@ -584,6 +592,8 @@ pub struct AppRoot {
     recent_reactions: Vec<String>,
     /// Message being replied to, shown as a chip over the composer.
     composing_reply: Option<ReplyTo>,
+    /// Images pasted into the composer, staged until Enter sends them.
+    pending_images: Vec<PendingImage>,
     /// Channels: replies per thread root, shown in the thread panel.
     channel_threads: HashMap<String, Vec<MessageVm>>,
     /// The thread panel's root message id, while open.
@@ -1149,6 +1159,7 @@ impl AppRoot {
             section_name_input,
             recent_reactions: Vec::new(),
             composing_reply: None,
+            pending_images: Vec::new(),
             channel_threads: HashMap::new(),
             open_thread: None,
             thread_input,
@@ -3168,6 +3179,7 @@ impl AppRoot {
             self.pending_clear = true;
         }
         self.composing_reply = None;
+        self.pending_images.clear();
         cx.notify();
     }
 
@@ -3585,10 +3597,10 @@ impl AppRoot {
             return;
         };
         let text = self.input.read(cx).value().trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && self.pending_images.is_empty() {
             return;
         }
-        let body = crate::util::compose_html(&text);
+        let body = if text.is_empty() { String::new() } else { crate::util::compose_html(&text) };
         self.pending_clear = true;
         self.sending = true;
         cx.notify();
@@ -3620,9 +3632,30 @@ impl AppRoot {
             ),
             None => body,
         };
+        let images: Vec<(Vec<u8>, &'static str, Option<(f32, f32)>)> = std::mem::take(&mut self.pending_images)
+            .into_iter()
+            .map(|p| (p.bytes, p.format.extension(), p.dims))
+            .collect();
         self.spawn_api(
             cx,
-            async move { client.send_message(&conv_id, &html).await },
+            async move {
+                if images.is_empty() {
+                    return client.send_message(&conv_id, &html).await;
+                }
+                // Upload each image, then send one message referencing them
+                // all (the official client's AMSImage markup).
+                let mut html = html;
+                let mut ids = Vec::new();
+                for (bytes, ext, dims) in images {
+                    let id = client.upload_image(&conv_id, &format!("image.{ext}"), bytes).await?;
+                    let (w, h) = dims.unwrap_or((300., 200.));
+                    html.push_str(&format!(
+                        "<p><img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\"></p>"
+                    ));
+                    ids.push(id);
+                }
+                client.send_message_with_ams(&conv_id, &html, &ids).await
+            },
             |this, result, cx| {
                 this.sending = false;
                 match result {
@@ -6952,6 +6985,45 @@ impl AppRoot {
         );
     }
 
+    /// Thumbnails of images staged for the next send, each removable.
+    fn render_pending_images(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let mut strip = h_flex().mx(px(20.)).mt(px(4.)).mb(px(2.)).gap(px(8.)).flex_wrap();
+        for (ix, pending) in self.pending_images.iter().enumerate() {
+            strip = strip.child(
+                div()
+                    .relative()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(t.border)
+                    .overflow_hidden()
+                    .child(gpui::img(pending.preview.clone()).h(px(64.)))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("rm-img-{ix}")))
+                            .absolute()
+                            .top(px(2.))
+                            .right(px(2.))
+                            .size(px(18.))
+                            .rounded_full()
+                            .bg(gpui::black().opacity(0.6))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .child(icon("x", 11., gpui::white()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if ix < this.pending_images.len() {
+                                    this.pending_images.remove(ix);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        strip.into_any_element()
+    }
+
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let has_selection = self.selected.is_some();
         let sending = self.sending;
@@ -7047,6 +7119,7 @@ impl AppRoot {
                     // menu item clears the window selection before any action
                     // could read it, so dispatching Copy would copy nothing.
             )
+            .children((!self.pending_images.is_empty()).then(|| self.render_pending_images(cx)))
             .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
             .child(self.render_composer_view(has_selection, sending, cx));
         div()
@@ -7801,6 +7874,31 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 }
             }))
+            // Pasted images are staged on the composer; text falls through
+            // to the input as usual.
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, _, cx| {
+                if this.selected.is_none() {
+                    return;
+                }
+                let Some(item) = cx.read_from_clipboard() else { return };
+                let images: Vec<gpui::Image> = item
+                    .into_entries()
+                    .filter_map(|entry| match entry {
+                        gpui::ClipboardEntry::Image(image) => Some(image),
+                        _ => None,
+                    })
+                    .collect();
+                if images.is_empty() {
+                    return;
+                }
+                for image in images {
+                    let preview = Arc::new(gpui::Image::from_bytes(image.format, image.bytes.clone()));
+                    let dims = image_dimensions(&image.bytes);
+                    this.pending_images.push(PendingImage { bytes: image.bytes, format: image.format, preview, dims });
+                }
+                cx.notify();
+                cx.stop_propagation();
+            }))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 let ks = &ev.keystroke;
                 if ks.modifiers.control && ks.key == "k" {
@@ -7823,7 +7921,7 @@ impl Render for AppRoot {
                     this.status_editing = false;
                     cx.notify();
                     cx.stop_propagation();
-                } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some()) && !this.search_open && this.event_modal.is_none() {
+                } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some() || !this.pending_images.is_empty()) && !this.search_open && this.event_modal.is_none() {
                     this.cancel_compose_context(cx);
                     cx.stop_propagation();
                 } else if ks.key == "escape" && this.event_modal.is_some() {

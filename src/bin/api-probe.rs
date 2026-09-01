@@ -78,6 +78,21 @@ async fn main() -> Result<()> {
                 println!("{} {:?} ({} items)", folder.id, folder.name, folder.conversation_folder_items.len());
             }
         }
+        // Sends into the chat you name (the notes chat is the safe target).
+        "send-image" => {
+            let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());
+            let path = std::env::args().nth(3).context("need <image file>")?;
+            let bytes = std::fs::read(&path)?;
+            let id = client.upload_image(&conv, "image.png", bytes).await?;
+            println!("uploaded {id}");
+            let html = format!(
+                "<p><img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"60\" height=\"40\" itemscope=\"png\" itemid=\"{id}\"></p>"
+            );
+            client.send_message_with_ams(&conv, &html, &[id.clone()]).await?;
+            println!("sent to {conv}");
+            let back = client.fetch_object_image(&id).await?;
+            println!("fetched back: {:?} bytes", back.map(|b| b.len()));
+        }
         "emoji" => {
             let catalog = client.emoji_catalog().await?;
             for c in &catalog.categories {
