@@ -33,6 +33,14 @@ pub fn load<T: DeserializeOwned>(name: &str) -> Option<T> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// How long ago the cache entry `name` was written, if it exists.
+pub fn age(name: &str) -> Option<std::time::Duration> {
+    std::fs::metadata(cache_dir().join(name))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+}
+
 /// How long ago the cached image `key` was written, if it exists.
 pub fn image_age(key: &str) -> Option<std::time::Duration> {
     std::fs::metadata(img_dir().join(conv_key(key)))

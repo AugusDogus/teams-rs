@@ -25,7 +25,7 @@ use gpui_component::{
 };
 
 use crate::api::models::{
-    CalendarEvent, Chat, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
+    CalendarEvent, Chat, EmojiCatalog, EmojiCategory, Emoticon, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
 };
 use crate::api::TeamsClient;
 use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource, VideoFrame, LOCAL_PREVIEW, LOCAL_SHARE, SHARE_SLOT};
@@ -479,6 +479,16 @@ pub struct AppRoot {
     pub(super) settings_smooth: SmoothScroll,
     input: Entity<InputState>,
     search: Entity<InputState>,
+    /// The reaction picker's search box and what's typed in it.
+    emoji_search: Entity<InputState>,
+    emoji_query: String,
+    emoji_focus_pending: bool,
+    /// The Fluent emoji catalog (the official picker's categories, in
+    /// order) and the tenant's custom emoji: cached, refreshed at startup.
+    emoji_catalog: Vec<EmojiCategory>,
+    custom_emoji: Vec<Emoticon>,
+    /// A catalog key's Unicode, drawn until its artwork arrives.
+    emoji_unicode: HashMap<String, String>,
     search_query: String,
     search_open: bool,
     /// What the search overlay is for: everything, or starting a chat
@@ -894,6 +904,16 @@ impl AppRoot {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
+        let emoji_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji"));
+        cx.subscribe(&emoji_search, |this, input, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.emoji_query = input.read(cx).value().to_string();
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => this.pick_first_emoji(cx),
+            _ => {}
+        })
+        .detach();
         cx.subscribe(&status_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.save_status_message(cx);
@@ -1015,6 +1035,12 @@ impl AppRoot {
             input,
             search,
             search_query: String::new(),
+            emoji_search,
+            emoji_query: String::new(),
+            emoji_focus_pending: false,
+            emoji_catalog: Vec::new(),
+            custom_emoji: Vec::new(),
+            emoji_unicode: HashMap::new(),
             search_open: false,
             search_mode: SearchMode::All,
             search_focus_pending: false,
@@ -1178,6 +1204,7 @@ impl AppRoot {
         this.refresh_folders(cx);
         this.refresh_presence(cx);
         this.load_recent_reactions(cx);
+        this.load_emoji_catalog(cx);
         this.load_notification_sound(cx);
         // A click on a notification brings the window forward and opens the
         // chat it was about (the tag is the conversation id).
@@ -2457,50 +2484,89 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// The any-emoji reaction picker, anchored where the smiley was clicked.
+    /// The any-emoji reaction picker: a search box over the whole Fluent
+    /// catalog and the tenant's custom emoji, sectioned like the official
+    /// client's, anchored where the smiley was clicked.
     fn render_reaction_picker(&self, msg_id: String, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let mine: Vec<String> = self
-            .messages
-            .iter()
-            .find(|m| m.id == msg_id)
-            .map(|m| m.reactions.iter().filter(|(_, _, mine)| *mine).map(|(k, ..)| k.clone()).collect())
-            .unwrap_or_default();
-        let mut grid = v_flex().p(px(6.)).gap(px(2.));
-        for row in REACTION_SET.chunks(8) {
-            let mut r = h_flex().gap(px(2.));
-            for (key, glyph) in row {
-                let on = mine.iter().any(|k| k == key);
-                let face: AnyElement = match self.reaction_images.get(*key) {
-                    Some(img) => gpui::img(img.clone()).size(px(20.)).into_any_element(),
-                    None => div().text_size(px(18.)).child(*glyph).into_any_element(),
-                };
-                r = r.child(
-                    div()
-                        .size(px(32.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .when(on, |d| d.bg(hover_bg))
-                        .hover(move |d| d.bg(hover_bg))
-                        .child(face)
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener({
-                                let msg_id = msg_id.clone();
-                                move |this, _, _, cx| {
-                                    this.reaction_picker = None;
-                                    this.toggle_reaction(&msg_id, key, !on, cx);
-                                }
-                            }),
-                        ),
-                );
+        let mine = self.my_reactions(&msg_id);
+        let rows = std::rc::Rc::new(self.emoji_picker_rows(&mine));
+        let app = cx.entity();
+        let grid = gpui::uniform_list("emoji-picker-grid", rows.len(), {
+            let rows = rows.clone();
+            move |range, _window, _cx| {
+                range
+                    .map(|ix| match &rows[ix] {
+                        PickerRow::Header(title) => div()
+                            .h(px(PICKER_ROW))
+                            .px(px(4.))
+                            .flex()
+                            .items_end()
+                            .pb(px(4.))
+                            .text_size(px(11.))
+                            .text_color(t.text_tertiary)
+                            .child(title.clone())
+                            .into_any_element(),
+                        PickerRow::Cells(cells) => {
+                            let mut r = h_flex().h(px(PICKER_ROW)).gap(px(2.));
+                            for cell in cells {
+                                let face: AnyElement = match &cell.art {
+                                    PickerArt::Image(img) => gpui::img(img.clone()).size(px(24.)).into_any_element(),
+                                    PickerArt::Cdn(url) => {
+                                        gpui::img(gpui::SharedUri::from(url.clone())).size(px(24.)).into_any_element()
+                                    }
+                                    PickerArt::Pending => div().size(px(24.)).into_any_element(),
+                                };
+                                let (app, msg_id, key, on) = (app.clone(), msg_id.clone(), cell.key.clone(), cell.on);
+                                r = r.child(
+                                    div()
+                                        .size(px(32.))
+                                        .rounded(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .when(on, |d| d.bg(hover_bg))
+                                        .hover(move |d| d.bg(hover_bg))
+                                        .child(face)
+                                        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                                            app.update(cx, |this, cx| {
+                                                this.reaction_picker = None;
+                                                this.toggle_reaction(&msg_id, &key, !on, cx);
+                                            });
+                                        }),
+                                );
+                            }
+                            r.into_any_element()
+                        }
+                    })
+                    .collect()
             }
-            grid = grid.child(r);
-        }
+        })
+        .w_full()
+        .h(px(320.));
+        let panel = v_flex()
+            .w(px(332.))
+            .bg(t.raised)
+            .rounded(px(10.))
+            .border_1()
+            .border_color(t.border_strong)
+            .occlude()
+            .child(
+                h_flex()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .gap(px(6.))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(icon("search", 14., t.text_tertiary))
+                    .child(div().flex_1().child(Input::new(&self.emoji_search).appearance(false))),
+            )
+            .child(div().p(px(6.)).child(grid))
+            .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
         div()
             .id("reaction-picker-scrim")
             .absolute()
@@ -2518,15 +2584,7 @@ impl AppRoot {
                     gpui::anchored()
                         .position(pos)
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(
-                            grid.bg(t.raised)
-                                .rounded(px(10.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .occlude()
-                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                        ),
+                        .child(panel),
                 )
                 .with_priority(60),
             )
@@ -2562,10 +2620,7 @@ impl AppRoot {
             let mut r = h_flex().gap(px(2.)).px(px(4.)).py(px(2.));
             for key in self.top_reactions() {
                 let mine = msg_rx.iter().any(|(k, m)| *k == key && *m);
-                let face: AnyElement = match self.reaction_images.get(&key) {
-                    Some(img) => gpui::img(img.clone()).size(px(18.)).into_any_element(),
-                    None => div().text_size(px(16.)).child(reaction_fallback(&key)).into_any_element(),
-                };
+                let face = self.reaction_face(&key, 18.);
                 let id2 = msg_id.clone();
                 r = r.child(
                     div()
@@ -2603,10 +2658,10 @@ impl AppRoot {
                     .child(icon("smile-plus", 15., t.text_secondary))
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
+                        cx.listener(move |this, _, window, cx| {
                             let Some((ix, _)) = this.msg_menu.take() else { return };
-                            if let Some(m) = this.messages.get(ix) {
-                                this.reaction_picker = Some((m.id.clone(), ppos));
+                            if let Some(id) = this.messages.get(ix).map(|m| m.id.clone()) {
+                                this.open_reaction_picker(id, ppos, window, cx);
                             }
                             cx.notify();
                         }),
@@ -3636,6 +3691,7 @@ impl AppRoot {
     fn transcript_covered(&self) -> bool {
         self.lightbox.is_some()
             || self.search_open
+            || self.reaction_picker.is_some()
             || self.event_modal.is_some()
             || ((self.call.is_some() || self.prejoin.is_some()) && !self.call_in_own_window())
     }
@@ -5428,16 +5484,17 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// Fetch Fluent artwork for reaction keys with no bundled image, from
-    /// the same CDN as the emoji animations (a static 40 px frame, drawn at
-    /// badge size), cached on disk.
+    /// Fetch artwork for reaction keys with no bundled image: Fluent ones
+    /// from the CDN (a static 40 px frame, drawn at badge size), custom
+    /// emoji from their AMS document; both cached on disk.
     fn fetch_reaction_art(&mut self, cx: &mut Context<Self>) {
         let keys: Vec<String> = self
             .messages
             .iter()
             .flat_map(|m| m.reactions.iter().map(|(k, ..)| k.clone()))
             .chain(REACTION_SET.iter().map(|(k, _)| k.to_string()))
-            .chain(self.recent_reactions.iter().filter(|k| !k.contains(';')).take(8).cloned())
+            .chain(self.recent_reactions.iter().take(PICKER_COLS * 2).cloned())
+            .chain(self.custom_emoji.iter().map(|e| e.id.clone()))
             .filter(|k| !self.reaction_images.contains_key(k))
             .collect();
         for key in keys {
@@ -5446,8 +5503,7 @@ impl AppRoot {
             }
             let cache_key = format!("reaction-{key}");
             if let Some(bytes) = store::load_image(&cache_key) {
-                self.reaction_images
-                    .insert(key, Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)));
+                self.reaction_images.insert(key, image_from_bytes(bytes));
                 continue;
             }
             let client = self.client.clone();
@@ -5455,28 +5511,181 @@ impl AppRoot {
             self.spawn_api(
                 cx,
                 async move {
-                    let url = format!(
-                        "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{fetch_key}/default/40_f.png"
-                    );
-                    client.fetch_public(&url).await
+                    match fetch_key.split_once(';') {
+                        Some((_, document_id)) => client
+                            .fetch_custom_emoji_image(document_id)
+                            .await?
+                            .ok_or_else(|| anyhow::anyhow!("no artwork for custom emoji {fetch_key}")),
+                        None => client.fetch_public(&emoticon_art_url(&fetch_key)).await,
+                    }
                 },
-                move |this, result, cx| {
-                    if let Ok(bytes) = result {
+                move |this, result, cx| match result {
+                    Ok(bytes) => {
                         store::save_image(&cache_key, &bytes);
-                        this.reaction_images
-                            .insert(key.clone(), Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)));
+                        this.reaction_images.insert(key.clone(), image_from_bytes(bytes));
                         cx.notify();
                     }
+                    Err(e) => log::warn!("reaction art for {key} not loaded: {e:#}"),
                 },
             );
         }
     }
 
+    /// The emoji the picker offers: the Fluent catalog from the cache, then
+    /// refreshed weekly; the tenant's custom emoji likewise, refreshed every
+    /// start (they come and go).
+    fn load_emoji_catalog(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = store::load::<EmojiCatalog>("emoji-catalog.json") {
+            self.set_emoji_catalog(c);
+        }
+        if let Some(c) = store::load::<EmojiCatalog>("custom-emoji.json") {
+            self.set_custom_emoji(c, cx);
+        }
+        let fresh = store::age("emoji-catalog.json").is_some_and(|a| a < Duration::from_secs(7 * 86_400));
+        if !fresh || self.emoji_catalog.is_empty() {
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.emoji_catalog().await }, |this, result, cx| match result {
+                Ok(c) => {
+                    store::save("emoji-catalog.json", &c);
+                    this.set_emoji_catalog(c);
+                    cx.notify();
+                }
+                Err(e) => log::warn!("emoji catalog not loaded: {e:#}"),
+            });
+        }
+        let client = self.client.clone();
+        self.spawn_api(cx, async move { client.custom_emoji().await }, |this, result, cx| match result {
+            Ok(c) => {
+                store::save("custom-emoji.json", &c);
+                this.set_custom_emoji(c, cx);
+                cx.notify();
+            }
+            Err(e) => log::warn!("custom emoji not loaded: {e:#}"),
+        });
+    }
+
+    fn set_emoji_catalog(&mut self, catalog: EmojiCatalog) {
+        self.emoji_unicode = catalog
+            .categories
+            .iter()
+            .flat_map(|c| c.emoticons.iter())
+            .filter_map(|e| e.unicode.clone().map(|u| (e.id.clone(), u)))
+            .collect();
+        self.emoji_catalog = catalog.categories;
+    }
+
+    fn set_custom_emoji(&mut self, catalog: EmojiCatalog, cx: &mut Context<Self>) {
+        self.custom_emoji = catalog
+            .categories
+            .into_iter()
+            .flat_map(|c| c.emoticons)
+            .filter(|e| !e.is_deleted)
+            .collect();
+        self.fetch_reaction_art(cx);
+    }
+
+    /// See [`reaction_face`].
+    fn reaction_face(&self, key: &str, size: f32) -> AnyElement {
+        reaction_face(&self.reaction_images, &self.emoji_unicode, key, size)
+    }
+
+    fn open_reaction_picker(&mut self, msg_id: String, pos: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.msg_menu = None;
+        self.emoji_search.update(cx, |state, cx| state.set_value("", window, cx));
+        self.emoji_query.clear();
+        self.emoji_focus_pending = true;
+        self.reaction_picker = Some((msg_id, pos));
+        cx.notify();
+    }
+
+    /// Enter in the picker's search: react with the first match.
+    fn pick_first_emoji(&mut self, cx: &mut Context<Self>) {
+        let Some((msg_id, _)) = self.reaction_picker.clone() else { return };
+        let mine = self.my_reactions(&msg_id);
+        let first = self.emoji_picker_rows(&mine).into_iter().find_map(|row| match row {
+            PickerRow::Cells(cells) => cells.into_iter().next(),
+            PickerRow::Header(_) => None,
+        });
+        if let Some(cell) = first {
+            self.reaction_picker = None;
+            self.toggle_reaction(&msg_id, &cell.key, !cell.on, cx);
+        }
+    }
+
+    /// The keys of the reactions I have on a message.
+    fn my_reactions(&self, msg_id: &str) -> Vec<String> {
+        self.messages
+            .iter()
+            .find(|m| m.id == msg_id)
+            .map(|m| m.reactions.iter().filter(|(_, _, mine)| *mine).map(|(k, ..)| k.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The picker's rows: section headers and rows of cells. Without a
+    /// query, the sections are recent, the tenant's custom emoji, and the
+    /// catalog's categories; with one, whatever matches by name, shortcut
+    /// or keyword. Before the catalog has loaded, the built-in set.
+    fn emoji_picker_rows(&self, mine: &[String]) -> Vec<PickerRow> {
+        let cell = |key: &str| PickerCell {
+            key: key.to_string(),
+            on: mine.iter().any(|k| k == key),
+            art: if key.contains(';') {
+                match self.reaction_images.get(key) {
+                    Some(img) => PickerArt::Image(img.clone()),
+                    None => PickerArt::Pending,
+                }
+            } else {
+                PickerArt::Cdn(emoticon_art_url(key))
+            },
+        };
+        let q = self.emoji_query.trim().to_lowercase();
+        let mut sections: Vec<(String, Vec<PickerCell>)> = Vec::new();
+        if q.is_empty() {
+            let recent: Vec<PickerCell> = self.recent_reactions.iter().take(PICKER_COLS * 2).map(|k| cell(k)).collect();
+            if !recent.is_empty() {
+                sections.push(("Recent".into(), recent));
+            }
+            if !self.custom_emoji.is_empty() {
+                sections.push(("Custom emoji".into(), self.custom_emoji.iter().map(|e| cell(&e.id)).collect()));
+            }
+            if self.emoji_catalog.is_empty() {
+                sections.push(("Reactions".into(), REACTION_SET.iter().map(|(k, _)| cell(k)).collect()));
+            }
+            for c in &self.emoji_catalog {
+                sections.push((c.title.clone(), c.emoticons.iter().map(|e| cell(&e.id)).collect()));
+            }
+        } else {
+            let matches = |e: &Emoticon| {
+                e.id.to_lowercase().contains(&q)
+                    || e.description.to_lowercase().contains(&q)
+                    || e.shortcuts.iter().any(|s| s.to_lowercase().contains(&q))
+                    || e.keywords.iter().any(|k| k.to_lowercase().contains(&q))
+            };
+            let found: Vec<PickerCell> = self
+                .custom_emoji
+                .iter()
+                .chain(self.emoji_catalog.iter().flat_map(|c| c.emoticons.iter()))
+                .filter(|e| matches(e))
+                .take(PICKER_COLS * 12)
+                .map(|e| cell(&e.id))
+                .collect();
+            let title = if found.is_empty() { "No matches" } else { "Results" };
+            sections.push((title.into(), found));
+        }
+        let mut rows = Vec::new();
+        for (title, cells) in sections {
+            rows.push(PickerRow::Header(title));
+            for chunk in cells.chunks(PICKER_COLS) {
+                rows.push(PickerRow::Cells(chunk.to_vec()));
+            }
+        }
+        rows
+    }
+
     /// The three reactions the hover bar offers: the official client's
-    /// recent list (custom tenant emoji, with `;` in their keys, skipped: no
-    /// artwork for those yet), topped up from local usage.
+    /// recent list, topped up from local usage.
     fn top_reactions(&self) -> Vec<String> {
-        let mut keys: Vec<String> = self.recent_reactions.iter().filter(|k| !k.contains(';')).take(3).cloned().collect();
+        let mut keys: Vec<String> = self.recent_reactions.iter().take(3).cloned().collect();
         let mut fallback: Vec<&'static str> = REACTION_SET.iter().map(|(k, _)| *k).collect();
         fallback.sort_by_key(|k| std::cmp::Reverse(self.reaction_usage.get(*k).copied().unwrap_or(0)));
         for k in fallback {
@@ -5533,10 +5742,7 @@ impl AppRoot {
             .child(zone_recorder(&self.bar_zone));
         for key in self.top_reactions() {
             let mine = msg.reactions.iter().any(|(k, _, m)| *k == key && *m);
-            let face: AnyElement = match self.reaction_images.get(&key) {
-                Some(img) => gpui::img(img.clone()).size(px(16.)).into_any_element(),
-                None => div().text_size(px(15.)).child(reaction_fallback(&key)).into_any_element(),
-            };
+            let face = self.reaction_face(&key, 16.);
             bar = bar.child(
                 btn()
                     .when(mine, |d| d.bg(hover_bg))
@@ -5555,10 +5761,9 @@ impl AppRoot {
                 gpui::MouseButton::Left,
                 cx.listener({
                     let msg_id = msg_id.clone();
-                    move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    move |this, e: &gpui::MouseDownEvent, window, cx| {
                         this.msg_menu = None;
-                        this.reaction_picker = Some((msg_id.clone(), e.position));
-                        cx.notify();
+                        this.open_reaction_picker(msg_id.clone(), e.position, window, cx);
                     }
                 }),
             ),
@@ -6398,6 +6603,10 @@ impl Render for AppRoot {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.reaction_picker.is_some() && std::mem::take(&mut self.emoji_focus_pending) {
+            let handle = self.emoji_search.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         let content = div()
             .size_full()
             .relative()
@@ -6580,7 +6789,7 @@ impl AppRoot {
                                 div()
                                     .mt(px(-11.))
                                     .pr(px(8.))
-                                    .child(render_reactions(&msg.reactions, &self.reaction_images, t, &cx.entity(), &msg.id)),
+                                    .child(render_reactions(&msg.reactions, &self.reaction_images, &self.emoji_unicode, t, &cx.entity(), &msg.id)),
                             )
                         })
                         .child(
@@ -6683,7 +6892,7 @@ impl AppRoot {
                             div()
                                 .mt(px(-11.))
                                 .ml(px(8.))
-                                .child(render_reactions(&msg.reactions, &self.reaction_images, t, &cx.entity(), &msg.id)),
+                                .child(render_reactions(&msg.reactions, &self.reaction_images, &self.emoji_unicode, t, &cx.entity(), &msg.id)),
                         )
                     }),
             )
@@ -7801,6 +8010,7 @@ impl AppRoot {
 fn render_reactions(
     reactions: &[(String, usize, bool)],
     images: &HashMap<String, Arc<gpui::Image>>,
+    unicode: &HashMap<String, String>,
     t: Theme,
     app: &Entity<AppRoot>,
     msg_id: &str,
@@ -7817,10 +8027,7 @@ fn render_reactions(
             .bg(t.sidebar_item_background)
             .border_1()
             .border_color(if *mine { t.accent } else { t.border });
-        let badge = match images.get(key) {
-            Some(image) => badge.child(gpui::img(image.clone()).size(px(15.))),
-            None => badge.child(div().text_size(px(13.)).child(reaction_fallback(key))),
-        };
+        let badge = badge.child(reaction_face(images, unicode, key, 15.));
         let badge = badge.on_mouse_down(gpui::MouseButton::Left, {
             let app = app.clone();
             let (msg_id, key, mine) = (msg_id.to_string(), key.clone(), *mine);
@@ -8274,11 +8481,7 @@ fn standalone_emoji_el(msg_id: &str, key: &str, anim: Option<Arc<gpui::Image>>) 
             .id(SharedString::from(format!("emoji-{msg_id}")))
             .size_full()
             .into_any_element(),
-        None => gpui::img(gpui::SharedUri::from(format!(
-            "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/40_f.png"
-        )))
-        .size_full()
-        .into_any_element(),
+        None => gpui::img(gpui::SharedUri::from(emoticon_art_url(key))).size_full().into_any_element(),
     };
     div().w(px(40.)).h(px(40.)).flex_none().child(inner).into_any_element()
 }
@@ -8419,6 +8622,57 @@ fn escape_text(s: &str) -> String {
 
 fn reaction_fallback(key: &str) -> &'static str {
     REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| *g).unwrap_or("👍")
+}
+
+/// A reaction key drawn at `size`: its artwork, else (custom emoji, whose
+/// art is still on its way) an empty slot, else the catalog's Unicode.
+fn reaction_face(
+    images: &HashMap<String, Arc<gpui::Image>>,
+    unicode: &HashMap<String, String>,
+    key: &str,
+    size: f32,
+) -> AnyElement {
+    match images.get(key) {
+        Some(img) => gpui::img(img.clone()).size(px(size)).into_any_element(),
+        None if key.contains(';') => div().size(px(size)).into_any_element(),
+        None => {
+            let glyph = unicode.get(key).cloned().unwrap_or_else(|| reaction_fallback(key).to_string());
+            div().text_size(px(size - 2.)).child(glyph).into_any_element()
+        }
+    }
+}
+
+/// The CDN's static 40 px frame of a Fluent emoji.
+fn emoticon_art_url(key: &str) -> String {
+    format!("https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/40_f.png")
+}
+
+/// A decoded image from PNG or GIF bytes (custom emoji come as either).
+fn image_from_bytes(bytes: Vec<u8>) -> Arc<gpui::Image> {
+    let format = if bytes.starts_with(b"GIF8") { gpui::ImageFormat::Gif } else { gpui::ImageFormat::Png };
+    Arc::new(gpui::Image::from_bytes(format, bytes))
+}
+
+const PICKER_COLS: usize = 9;
+const PICKER_ROW: f32 = 34.;
+
+#[derive(Clone)]
+enum PickerArt {
+    Image(Arc<gpui::Image>),
+    Cdn(String),
+    Pending,
+}
+
+#[derive(Clone)]
+struct PickerCell {
+    key: String,
+    on: bool,
+    art: PickerArt,
+}
+
+enum PickerRow {
+    Header(String),
+    Cells(Vec<PickerCell>),
 }
 
 /// Load the bundled Teams/Fluent reaction emoji images.

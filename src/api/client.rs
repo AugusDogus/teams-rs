@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
-use crate::api::models::{MessagesPage, FetchUsersResponse, Message, MessagesResponse, UpdatesResponse};
+use crate::api::models::{EmojiCatalog, MessagesPage, FetchUsersResponse, Message, MessagesResponse, UpdatesResponse};
 use crate::auth::TokenManager;
 use crate::consts;
 
@@ -926,6 +926,62 @@ impl TeamsClient {
         }
         let bytes = resp.bytes().await.context("reading object image")?;
         (!bytes.is_empty()).then(|| Ok(bytes.to_vec())).transpose()
+    }
+
+    // ---- Emoji catalogs ----
+
+    /// The Fluent emoji catalog the official picker shows: the public CDN's
+    /// metadata for the asset version the web client's config names
+    /// (`emoticonAssetVersion`), or a known version if the config can't be
+    /// read.
+    pub async fn emoji_catalog(&self) -> Result<EmojiCatalog> {
+        const KNOWN_VERSION: &str = "ec4576179210cde40ce5494513213583";
+        let config_url = "https://config.teams.microsoft.com/config/v1/MicrosoftTeams/1415_1.0.0.0?environment=prod&experience=react-web-client&buildType=production";
+        let version = match self.fetch_public(config_url).await {
+            Ok(body) => String::from_utf8_lossy(&body)
+                .split("\"emoticonAssetVersion\":\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .filter(|v| v.len() == 32 && v.chars().all(|c| c.is_ascii_hexdigit()))
+                .map(str::to_string)
+                .unwrap_or_else(|| KNOWN_VERSION.to_string()),
+            Err(e) => {
+                log::warn!("teams config not read, using the known emoji asset version: {e:#}");
+                KNOWN_VERSION.to_string()
+            }
+        };
+        let url = format!(
+            "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v1/metadata/{version}/en-us.json"
+        );
+        let body = self.fetch_public(&url).await?;
+        serde_json::from_slice(&body).context("parsing the emoji catalog")
+    }
+
+    /// The tenant's custom emoji: names and the AMS document ids of their
+    /// artwork.
+    pub async fn custom_emoji(&self) -> Result<EmojiCatalog> {
+        let token = self.tokens.token(consts::RES_CSA).await?;
+        let url = format!("{}/api/csa/{}/api/v1/customemoji/metadata", consts::API_BASE, consts::REGION);
+        trace_request("GET", &url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .context("custom emoji request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading custom emoji metadata")?;
+        if !status.is_success() {
+            bail!("custom emoji metadata returned {status}: {}", truncate(&text));
+        }
+        serde_json::from_str(&text).context("parsing custom emoji metadata")
+    }
+
+    /// A custom emoji's artwork (PNG, or GIF when animated): the
+    /// `imgt2_anim` rendition of its document, as the web client draws.
+    pub async fn fetch_custom_emoji_image(&self, document_id: &str) -> Result<Option<Vec<u8>>> {
+        self.fetch_object_view(document_id, "imgt2_anim").await
     }
 
     /// Search the directory for people by name (substrate suggestions).

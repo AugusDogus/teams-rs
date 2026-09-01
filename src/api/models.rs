@@ -621,3 +621,43 @@ pub struct GraphOnlineMeeting {
     #[serde(default)]
     pub join_url: Option<String>,
 }
+
+// ---- Emoji catalogs: the Fluent set and the tenant's custom emoji ----
+
+/// The picker's catalog: the CDN's Fluent metadata and the csa custom-emoji
+/// listing share this shape (the latter has one "customEmoji" category).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmojiCatalog {
+    #[serde(default)]
+    pub categories: Vec<EmojiCategory>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmojiCategory {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub emoticons: Vec<Emoticon>,
+}
+
+/// One emoji. `id` is the key reactions and message markup use; a custom
+/// emoji's is `<name>;<AMS document id>`, and its artwork is that object.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Emoticon {
+    pub id: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub shortcuts: Vec<String>,
+    #[serde(default)]
+    pub unicode: Option<String>,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub document_id: Option<String>,
+    #[serde(default)]
+    pub is_deleted: bool,
+}

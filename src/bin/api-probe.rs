@@ -1,6 +1,6 @@
 //! Dev utility: read-only probes through the real client, to confirm the
 //! endpoints seen in captures answer for this session and how.
-//! Usage: api-probe presence | folders | props | calendars | event <graph event id>
+//! Usage: api-probe presence | folders | props | calendars | event <graph event id> | emoji
 
 use std::sync::Arc;
 
@@ -54,6 +54,20 @@ async fn main() -> Result<()> {
                 println!("  {:<10} {:<20} {}", a.kind, a.status.response, a.email_address.name);
             }
             println!("body: {} chars of {}", e.body.as_ref().map(|b| b.content.len()).unwrap_or(0), e.body.as_ref().map(|b| b.content_type.as_str()).unwrap_or("-"));
+        }
+        "emoji" => {
+            let catalog = client.emoji_catalog().await?;
+            for c in &catalog.categories {
+                println!("{:<20} {} emoji", c.title, c.emoticons.len());
+            }
+            let custom = client.custom_emoji().await?;
+            for e in custom.categories.iter().flat_map(|c| c.emoticons.iter()) {
+                let art = match e.document_id.as_deref() {
+                    Some(id) => client.fetch_custom_emoji_image(id).await?.map(|b| b.len()),
+                    None => None,
+                };
+                println!("custom {:<16} deleted={} art={:?} bytes", e.description, e.is_deleted, art);
+            }
         }
         // Reversible writes against a chat you name (the notes chat is the
         // safe target): pin toggles, mute toggles, mark-unread.
