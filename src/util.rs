@@ -662,3 +662,134 @@ mod recording_tests {
         assert_eq!(Preview::line(CARD, false), Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".into() });
     }
 }
+
+/// A message body as markdown, for copying transcripts out of the app.
+/// Code blocks become fences; inline markup becomes the usual markers;
+/// links become `[text](href)`; emoji images their Unicode; other images a
+/// placeholder.
+pub fn html_to_markdown(html: &str) -> String {
+    let mut out = String::new();
+    for segment in split_code_blocks(html) {
+        match segment {
+            BodySegment::Code { language, code } => {
+                out.push('\n');
+                out.push_str("```");
+                out.push_str(language.as_deref().unwrap_or(""));
+                out.push('\n');
+                out.push_str(&code);
+                out.push_str("\n```\n");
+            }
+            BodySegment::Html(h) => out.push_str(&inline_markdown(&h)),
+        }
+    }
+    // At most one blank line in a row, and none at the edges.
+    let mut lines: Vec<&str> = out.lines().map(str::trim_end).collect();
+    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    while lines.first().is_some_and(|l| l.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+fn inline_markdown(html: &str) -> String {
+    let mut out = String::new();
+    let mut link_hrefs: Vec<Option<String>> = Vec::new();
+    let mut chars = html.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '<' => {
+                let mut tag = String::new();
+                for t in chars.by_ref() {
+                    if t == '>' {
+                        break;
+                    }
+                    tag.push(t);
+                }
+                let closing = tag.starts_with('/');
+                let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("").to_lowercase();
+                match name.as_str() {
+                    "br" => out.push('\n'),
+                    "p" | "div" if closing => out.push('\n'),
+                    "li" if !closing => out.push_str("\n- "),
+                    "ul" | "ol" if closing => out.push('\n'),
+                    "b" | "strong" => out.push_str("**"),
+                    "i" | "em" => out.push('*'),
+                    "s" | "del" | "strike" => out.push_str("~~"),
+                    "code" => out.push('`'),
+                    "a" if !closing => {
+                        let href = attr_values(&format!("<{tag}>"), "href").into_iter().next().filter(|h| !h.is_empty());
+                        if href.is_some() {
+                            out.push('[');
+                        }
+                        link_hrefs.push(href);
+                    }
+                    "a" => {
+                        if let Some(Some(href)) = link_hrefs.pop() {
+                            out.push_str(&format!("]({href})"));
+                        }
+                    }
+                    "img" => {
+                        let tag = format!("<{tag}>");
+                        match attr_values(&tag, "alt").into_iter().next().filter(|a| !a.is_empty()) {
+                            Some(alt) => out.push_str(&alt),
+                            None => out.push_str("[Image]"),
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            '&' => {
+                let mut ent = String::new();
+                while let Some(&t) = chars.peek() {
+                    if t == ';' {
+                        chars.next();
+                        break;
+                    }
+                    if ent.len() > 8 {
+                        break;
+                    }
+                    ent.push(t);
+                    chars.next();
+                }
+                out.push_str(match ent.as_str() {
+                    "amp" => "&",
+                    "lt" => "<",
+                    "gt" => ">",
+                    "quot" => "\"",
+                    "#39" | "apos" => "'",
+                    "nbsp" => " ",
+                    _ => "",
+                });
+            }
+            '\r' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod markdown_copy_tests {
+    use super::*;
+
+    #[test]
+    fn inline_markup_becomes_markdown() {
+        let html = "<p>see <strong>this</strong> and <a href=\"https://x.dev/a\">the docs</a>, <code>let x</code> <em>soon</em></p>";
+        assert_eq!(html_to_markdown(html), "see **this** and [the docs](https://x.dev/a), `let x` *soon*");
+    }
+
+    #[test]
+    fn paragraphs_lists_and_images_keep_their_shape() {
+        let html = "<p>plan:</p><ul><li>one</li><li>two</li></ul><p><img src=\"x\" alt=\"🙂\"> and <img src=\"y\"></p>";
+        assert_eq!(html_to_markdown(html), "plan:\n\n- one\n- two\n🙂 and [Image]");
+    }
+
+    #[test]
+    fn code_blocks_become_fences() {
+        let html = "<p>run</p><pre class=\"language-bash\"><code>echo hi<br>ls&nbsp;-la</code></pre>";
+        assert_eq!(html_to_markdown(html), "run\n\n```bash\necho hi\nls -la\n```");
+    }
+}

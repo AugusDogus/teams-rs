@@ -3022,11 +3022,12 @@ impl AppRoot {
             menu = menu.child(r).child(div().h(px(1.)).my(px(2.)).bg(t.border));
         }
         if !selection.is_empty() {
+            let payload = self.selection_as_markdown(&selection).unwrap_or_else(|| selection.clone());
             menu = menu.child(row("Copy").on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     this.msg_menu = None;
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(selection.clone()));
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(payload.clone()));
                     cx.notify();
                 }),
             ));
@@ -6710,6 +6711,63 @@ impl AppRoot {
         gpui::deferred(bar).with_priority(30).into_any_element()
     }
 
+    /// The messages a window selection touches, as `(first, last)` indices:
+    /// the selection's first and last lines matched against the transcript's
+    /// texts (only message bodies take part in a selection).
+    fn selection_message_range(&self, selection: &str) -> Option<(usize, usize)> {
+        let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lines: Vec<String> = selection.lines().map(norm).filter(|l| !l.is_empty()).collect();
+        let (first, last) = (lines.first()?, lines.last()?);
+        let texts: Vec<String> = self.messages.iter().map(|m| norm(&html_to_text(&m.html))).collect();
+        let start = texts.iter().position(|t| t.contains(first.as_str()))?;
+        let end = start + texts[start..].iter().position(|t| t.contains(last.as_str()))?;
+        Some((start, end))
+    }
+
+    /// A selection spanning messages, rendered as a markdown transcript
+    /// (name, time, reply/forward context, body with links and fences);
+    /// `None` within a single message, where the plain text is less
+    /// surprising.
+    fn selection_as_markdown(&self, selection: &str) -> Option<String> {
+        let (first, last) = self.selection_message_range(selection)?;
+        if first == last {
+            return None;
+        }
+        let mut out = String::new();
+        for m in &self.messages[first..=last] {
+            let name = if m.from_me { self.my_name.clone() } else { m.sender.clone() };
+            out.push_str(&format!("**{name}** · {}\n", m.time));
+            if let Some(fwd) = &m.forwarded {
+                let who = self.names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
+                let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
+                let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
+                out.push_str(&format!("> ↪ Forwarded from **{who}**{when}\n"));
+            }
+            if let Some(r) = &m.reply {
+                let preview: String = r.preview.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
+                out.push_str(&format!("> ↩ Replying to **{}**: {preview}\n", r.author));
+            }
+            match &m.recording {
+                Some(card) => {
+                    let duration = card.duration.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+                    out.push_str(&format!("[Meeting recording: {}]({}){duration}\n", card.title, card.href));
+                }
+                None => {
+                    let body = crate::util::html_to_markdown(&m.html);
+                    if !body.is_empty() {
+                        out.push_str(&body);
+                        out.push('\n');
+                    }
+                }
+            }
+            for _ in &m.images {
+                out.push_str("[Image]\n");
+            }
+            out.push('\n');
+        }
+        Some(out.trim_end().to_string())
+    }
+
     /// The "N replies" pill under a channel root, opening its thread panel.
     fn render_thread_pill(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let root = msg.thread_root.as_deref()?;
@@ -7715,6 +7773,15 @@ impl Render for AppRoot {
             .bg(t.canvas)
             .text_color(t.text)
             .track_focus(&self.focus_handle)
+            // Ahead of the focused TextView's own Copy: a selection spanning
+            // messages goes out as a markdown transcript.
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Copy, window, cx| {
+                let selection = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
+                if let Some(markdown) = this.selection_as_markdown(&selection) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 let ks = &ev.keystroke;
                 if ks.modifiers.control && ks.key == "k" {
