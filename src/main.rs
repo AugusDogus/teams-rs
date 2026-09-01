@@ -129,23 +129,33 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Install (or refresh) a `.desktop` entry matching the windows' app id, so
-/// the desktop can attribute our windows and notifications; without one,
-/// clicking a notification leaves GNOME's "starting" spinner hanging.
-/// `Exec` points at the running binary, so `cargo run` builds count too.
+/// Install (or refresh) the launcher entry matching the windows' app id,
+/// from the same template as `scripts/install-desktop.sh` (Microsoft Teams
+/// name, `Icon=teams-client`), with `Exec` pointing at the running binary
+/// so `cargo run` builds count too. Without an entry, docks and launchers
+/// have no name or icon for us, and clicking a notification leaves GNOME's
+/// "starting" spinner hanging. The scalable icon is (re)installed when
+/// missing; the script also installs the fixed-size PNGs.
 fn ensure_desktop_entry() {
     let Some(home) = std::env::var_os("HOME") else { return };
     let Ok(exe) = std::env::current_exe() else { return };
-    let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=Teams\nComment=Native Microsoft Teams client\nExec={}\nStartupNotify=true\nStartupWMClass=teams-client\nCategories=Network;InstantMessaging;\n",
-        exe.display()
-    );
-    let dir = std::path::Path::new(&home).join(".local/share/applications");
-    let path = dir.join("teams-client.desktop");
-    if std::fs::read_to_string(&path).is_ok_and(|current| current == entry) {
-        return;
+    let share = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(&home).join(".local/share"));
+    let entry = include_str!("../assets/branding/teams-client.desktop").replace("@EXEC@", &exe.display().to_string());
+    let path = share.join("applications/teams-client.desktop");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
+        if let Err(e) = std::fs::create_dir_all(share.join("applications")).and_then(|()| std::fs::write(&path, entry)) {
+            log::warn!("couldn't install the desktop entry at {}: {e}", path.display());
+        }
     }
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, entry)) {
-        log::warn!("couldn't install the desktop entry at {}: {e}", path.display());
+    let icon_dir = share.join("icons/hicolor/scalable/apps");
+    let icon = icon_dir.join("teams-client.svg");
+    if !icon.exists() {
+        if let Err(e) = std::fs::create_dir_all(&icon_dir)
+            .and_then(|()| std::fs::write(&icon, include_bytes!("../assets/branding/teams.svg")))
+        {
+            log::warn!("couldn't install the app icon at {}: {e}", icon.display());
+        }
     }
 }
