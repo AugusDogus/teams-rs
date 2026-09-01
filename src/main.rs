@@ -70,7 +70,7 @@ fn main() -> Result<()> {
         // Who we are to the desktop: notifications carry this as their
         // desktop-entry hint, so the shell can attribute them (and their
         // clicks) to us.
-        cx.set_app_identity("teams-client", "Teams");
+        cx.set_app_identity("teams-client", "Microsoft Teams");
         teams_client::theme::init(cx);
         // Remote images (inline Fluent emoji from the Teams CDN) render through
         // gpui's image element, which needs an HTTP client to fetch URIs.
