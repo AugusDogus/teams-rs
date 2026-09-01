@@ -222,25 +222,28 @@ enum PresenceDuration {
     UntilReset,
     Minutes(u64),
     Today,
+    ThisWeek,
 }
 
 impl PresenceDuration {
+    /// The "Reset status after" choices of the duration dialog.
     const CHOICES: [PresenceDuration; 5] = [
-        PresenceDuration::UntilReset,
         PresenceDuration::Minutes(30),
         PresenceDuration::Minutes(60),
         PresenceDuration::Minutes(120),
         PresenceDuration::Today,
+        PresenceDuration::ThisWeek,
     ];
 
     fn label(self) -> &'static str {
         match self {
             PresenceDuration::UntilReset => "Until reset",
-            PresenceDuration::Minutes(30) => "30 min",
+            PresenceDuration::Minutes(30) => "30 minutes",
             PresenceDuration::Minutes(60) => "1 hour",
             PresenceDuration::Minutes(120) => "2 hours",
             PresenceDuration::Minutes(_) => "Custom",
             PresenceDuration::Today => "Today",
+            PresenceDuration::ThisWeek => "This week",
         }
     }
 
@@ -250,15 +253,47 @@ impl PresenceDuration {
             PresenceDuration::UntilReset => return None,
             PresenceDuration::Minutes(m) => chrono::Utc::now() + chrono::Duration::minutes(m as i64),
             PresenceDuration::Today => end_of_local_day(),
+            PresenceDuration::ThisWeek => end_of_local_week(),
         };
         Some(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
     }
 }
 
+/// The status and duration being chosen in the "Set status duration"
+/// dialog.
+#[derive(Clone, Copy)]
+struct DurationDraft {
+    availability: &'static str,
+    reset_after: PresenceDuration,
+}
+
+/// The statuses one can set, with their labels.
+const AVAILABILITIES: [(&str, &str); 6] = [
+    ("Available", "Available"),
+    ("Busy", "Busy"),
+    ("DoNotDisturb", "Do not disturb"),
+    ("BeRightBack", "Be right back"),
+    ("Away", "Appear away"),
+    ("Offline", "Appear offline"),
+];
+
 /// 23:59:59.999 local time today, as UTC.
 fn end_of_local_day() -> chrono::DateTime<chrono::Utc> {
-    let local = chrono::Local::now().date_naive().and_hms_milli_opt(23, 59, 59, 999).unwrap_or_default();
-    local
+    end_of_local_date(chrono::Local::now().date_naive())
+}
+
+/// 23:59:59.999 local time on the coming Sunday (today, if it is one), as
+/// UTC.
+fn end_of_local_week() -> chrono::DateTime<chrono::Utc> {
+    use chrono::Datelike as _;
+    let today = chrono::Local::now().date_naive();
+    let to_sunday = 6 - today.weekday().num_days_from_monday();
+    end_of_local_date(today + chrono::Duration::days(to_sunday as i64))
+}
+
+fn end_of_local_date(date: chrono::NaiveDate) -> chrono::DateTime<chrono::Utc> {
+    date.and_hms_milli_opt(23, 59, 59, 999)
+        .unwrap_or_default()
         .and_local_timezone(chrono::Local)
         .single()
         .map(|t| t.with_timezone(&chrono::Utc))
@@ -528,7 +563,8 @@ pub struct AppRoot {
     status_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     location_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// How long the next status set should last.
-    presence_duration: PresenceDuration,
+    /// The "Set status duration" dialog, while open.
+    duration_dialog: Option<DurationDraft>,
     /// The status message is being typed in the avatar menu.
     status_editing: bool,
     status_input: Entity<InputState>,
@@ -1072,7 +1108,7 @@ impl AppRoot {
             presence_submenu: None,
             status_row_zone: Default::default(),
             location_row_zone: Default::default(),
-            presence_duration: PresenceDuration::UntilReset,
+            duration_dialog: None,
             status_editing: false,
             status_input,
             recent_reactions: Vec::new(),
@@ -3715,6 +3751,7 @@ impl AppRoot {
             || self.search_open
             || self.reaction_picker.is_some()
             || self.event_modal.is_some()
+            || self.duration_dialog.is_some()
             || ((self.call.is_some() || self.prejoin.is_some()) && !self.call_in_own_window())
     }
 
@@ -5014,10 +5051,11 @@ impl AppRoot {
         });
     }
 
-    fn set_my_availability(&mut self, availability: &'static str, cx: &mut Context<Self>) {
+    fn set_my_availability(&mut self, availability: &'static str, duration: PresenceDuration, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        let expires = self.presence_duration.expires_at();
+        let expires = duration.expires_at();
         self.presence_menu = None;
+        self.duration_dialog = None;
         self.presence_write("set status", async move { client.set_availability(availability, expires.as_deref()).await }, cx);
     }
 
@@ -5084,20 +5122,6 @@ impl AppRoot {
                 .rounded(px(6.))
                 .text_size(px(13.))
                 .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .child(label.to_string())
-        };
-        let section = |label: &str| div().px(px(10.)).pt(px(8.)).pb(px(2.)).text_size(px(11.)).text_color(t.text_tertiary).child(label.to_string());
-        let chip = move |label: &str, on: bool| {
-            div()
-                .px(px(8.))
-                .py(px(3.))
-                .rounded(px(6.))
-                .text_size(px(12.))
-                .cursor_pointer()
-                .border_1()
-                .border_color(if on { t.accent } else { t.border })
-                .when(on, |d| d.text_color(t.accent))
                 .hover(move |d| d.bg(hover_bg))
                 .child(label.to_string())
         };
@@ -5221,14 +5245,7 @@ impl AppRoot {
         let submenu = match self.presence_submenu {
             Some(PresenceSub::Status) => self.status_row_zone.get().map(|bounds| {
                 let mut sub = v_flex().p(px(4.)).gap(px(1.)).w(px(220.));
-                for (key, label) in [
-                    ("Available", "Available"),
-                    ("Busy", "Busy"),
-                    ("DoNotDisturb", "Do not disturb"),
-                    ("BeRightBack", "Be right back"),
-                    ("Away", "Appear away"),
-                    ("Offline", "Appear offline"),
-                ] {
+                for (key, label) in AVAILABILITIES {
                     let current = availability.as_deref() == Some(key);
                     sub = sub.child(
                         row("presence-choice", label)
@@ -5237,24 +5254,28 @@ impl AppRoot {
                             .child(div().size(px(8.)).rounded_full().bg(presence_color(Some(key), &t)))
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| this.set_my_availability(key, cx)),
+                                cx.listener(move |this, _, _, cx| this.set_my_availability(key, PresenceDuration::UntilReset, cx)),
                             ),
                     );
                 }
-                let mut chips = h_flex().flex_wrap().gap(px(4.)).px(px(10.)).py(px(4.));
-                for d in PresenceDuration::CHOICES {
-                    chips = chips.child(chip(d.label(), self.presence_duration == d).on_mouse_down(
+                // "Duration" opens the dialog with the current status drafted.
+                let drafted = AVAILABILITIES
+                    .iter()
+                    .find(|(key, _)| availability.as_deref() == Some(key))
+                    .map(|(key, _)| *key)
+                    .unwrap_or("Busy");
+                sub = sub
+                    .child(div().h(px(1.)).my(px(3.)).bg(t.border))
+                    .child(row("presence-duration", "Duration").on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            this.presence_duration = d;
+                            this.presence_menu = None;
+                            this.presence_submenu = None;
+                            this.duration_dialog =
+                                Some(DurationDraft { availability: drafted, reset_after: PresenceDuration::Minutes(30) });
                             cx.notify();
                         }),
-                    ));
-                }
-                sub = sub
-                    .child(section("Duration"))
-                    .child(chips)
-                    .child(div().h(px(1.)).my(px(3.)).bg(t.border))
+                    ))
                     .child(row("presence-reset", "Reset status").on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, _, cx| this.reset_my_availability(cx)),
@@ -5322,6 +5343,127 @@ impl AppRoot {
                 .with_priority(60),
             )
             .children(submenu)
+    }
+
+    /// The "Set status duration" dialog: a status and how long until it
+    /// resets, applied together by Done.
+    fn render_duration_dialog(&self, draft: DurationDraft, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let label = |text: &str| div().text_size(px(12.)).text_color(t.text_tertiary).child(text.to_string());
+        let chip = move |label: &str, on: bool| {
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if on { t.accent } else { t.border })
+                .when(on, |d| d.text_color(t.accent))
+                .hover(move |d| d.bg(hover_bg))
+                .child(label.to_string())
+        };
+        let mut statuses = h_flex().flex_wrap().gap(px(6.));
+        for (key, name) in AVAILABILITIES {
+            let on = draft.availability == key;
+            statuses = statuses.child(
+                chip(name, on)
+                    .child(div().size(px(8.)).rounded_full().bg(presence_color(Some(key), &t)))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(d) = this.duration_dialog.as_mut() {
+                                d.availability = key;
+                                cx.notify();
+                            }
+                        }),
+                    ),
+            );
+        }
+        let mut durations = h_flex().flex_wrap().gap(px(6.));
+        for choice in PresenceDuration::CHOICES {
+            durations = durations.child(chip(choice.label(), draft.reset_after == choice).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if let Some(d) = this.duration_dialog.as_mut() {
+                        d.reset_after = choice;
+                        cx.notify();
+                    }
+                }),
+            ));
+        }
+        let button = move |text: &str, primary: bool| {
+            div()
+                .px(px(14.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if primary { t.accent } else { t.border })
+                .when(primary, |d| d.bg(t.accent).text_color(gpui::white()))
+                .when(!primary, |d| d.hover(move |d| d.bg(hover_bg)))
+                .child(text.to_string())
+        };
+        div()
+            .id("duration-dialog")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(gpui::black().opacity(0.45))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.duration_dialog = None;
+                cx.notify();
+            }))
+            .child(
+                v_flex()
+                    .w(px(440.))
+                    .max_w_full()
+                    .bg(t.raised)
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .px(px(20.))
+                            .pt(px(16.))
+                            .pb(px(8.))
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Set status duration"),
+                    )
+                    .child(v_flex().px(px(20.)).py(px(6.)).gap(px(6.)).child(label("Status")).child(statuses))
+                    .child(v_flex().px(px(20.)).py(px(6.)).gap(px(6.)).child(label("Reset status after")).child(durations))
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .px(px(20.))
+                            .pt(px(12.))
+                            .pb(px(16.))
+                            .child(button("Cancel", false).on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.duration_dialog = None;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(button("Done", true).on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.set_my_availability(draft.availability, draft.reset_after, cx);
+                                }),
+                            )),
+                    ),
+            )
     }
 
     // ---- Recent reactions, synced with the official client ----
@@ -6871,6 +7013,10 @@ impl Render for AppRoot {
                     this.event_modal = None;
                     cx.notify();
                     cx.stop_propagation();
+                } else if ks.key == "escape" && this.duration_dialog.is_some() {
+                    this.duration_dialog = None;
+                    cx.notify();
+                    cx.stop_propagation();
                 } else if ks.key == "escape" && this.search_open {
                     this.close_search(cx);
                     cx.stop_propagation();
@@ -6898,6 +7044,7 @@ impl Render for AppRoot {
             .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, window, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
+            .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
