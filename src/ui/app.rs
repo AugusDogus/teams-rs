@@ -100,6 +100,9 @@ pub(super) struct ChatVm {
     /// Notifications off for this chat.
     #[serde(default)]
     pub(super) muted: bool,
+    /// A private (locked) or shared channel, drawn with a lock.
+    #[serde(default)]
+    pub(super) private_channel: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -7880,10 +7883,17 @@ fn build_sidebar(
         .filter(|t| !t.is_deleted)
         .map(|t| {
             let mut seen = std::collections::HashSet::new();
+            // Private and shared channels aren't in the team's own lists;
+            // they're in the top-level channels, keyed to the team.
+            let extra = updates
+                .channels
+                .iter()
+                .filter(|c| c.parent_team_id.as_deref() == Some(t.id.as_str()) && c.is_member);
             let mut channels: Vec<ChatVm> = t
                 .channels
                 .iter()
                 .chain(t.available_channels.iter())
+                .chain(extra)
                 .filter(|c| !c.is_deleted)
                 .filter(|c| seen.insert(c.id.clone()))
                 .map(|c| ChatVm {
@@ -7897,6 +7907,7 @@ fn build_sidebar(
                     last_time: None,
                     last_id: None,
                     muted: false,
+                    private_channel: c.channel_type != 0,
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -7999,6 +8010,7 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         last_time: None,
         last_id: None,
         muted: false,
+        private_channel: false,
     }
 }
 
@@ -8103,6 +8115,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         last_time: last.and_then(|m| m.compose_time.clone()),
         last_id: last.and_then(|m| m.id.clone()),
         muted: c.is_muted,
+        private_channel: false,
     }
 }
 
@@ -8706,6 +8719,7 @@ mod delta_tests {
             last_time: time.map(String::from),
             last_id: None,
             muted: false,
+            private_channel: false,
         }
     }
 

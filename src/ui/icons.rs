@@ -36,6 +36,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/smile-plus.svg", include_bytes!("../../assets/icons/smile-plus.svg")),
     ("icons/clock.svg", include_bytes!("../../assets/icons/clock.svg")),
     ("icons/map-pin.svg", include_bytes!("../../assets/icons/map-pin.svg")),
+    ("icons/lock.svg", include_bytes!("../../assets/icons/lock.svg")),
 ];
 
 /// Asset source that serves our embedded icons and falls back to gpui-component's

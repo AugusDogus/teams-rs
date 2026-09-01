@@ -142,6 +142,9 @@ pub struct Channel {
     pub is_member: bool,
     #[serde(default)]
     pub is_deleted: bool,
+    /// 0 standard, 1 private ("locked"), 2 shared.
+    #[serde(default)]
+    pub channel_type: i64,
 }
 
 // ---- Calendar: /api/mt .../calendarView ----

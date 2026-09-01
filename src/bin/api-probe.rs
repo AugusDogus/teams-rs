@@ -110,6 +110,69 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "team" => {
+            // Raw shape of one team in /updates (channels, private channels…).
+            let name = std::env::args().nth(2).unwrap_or_else(|| "Ask Larkspur".into());
+            let text = client.list_updates_raw().await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            println!("top-level keys: {:?}", v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()));
+            let teams = v.get("teams").and_then(|t| t.as_array()).cloned().unwrap_or_default();
+            for t in &teams {
+                if t.get("displayName").and_then(|n| n.as_str()) != Some(name.as_str()) {
+                    continue;
+                }
+                let o = t.as_object().unwrap();
+                println!("team keys: {:?}", o.keys().cloned().collect::<Vec<_>>());
+                for key in ["channels", "availableChannels", "privateChannels", "sharedChannels"] {
+                    if let Some(arr) = o.get(key).and_then(|c| c.as_array()) {
+                        println!("{key}: {}", arr.len());
+                        for c in arr {
+                            let co = c.as_object().unwrap();
+                            println!("  {} | {:?} | type={:?} private={:?} deleted={:?} membership={:?}",
+                                co.get("id").and_then(|x| x.as_str()).unwrap_or("?"),
+                                co.get("displayName").and_then(|x| x.as_str()),
+                                co.get("channelType").or(co.get("type")),
+                                co.get("isPrivate").or(co.get("isPrivateChannel")),
+                                co.get("isDeleted"),
+                                co.get("membershipType").or(co.get("isMember")).or(co.get("isFavorite")));
+                        }
+                    }
+                }
+            }
+            // Channels listed at the top level: every channel we're a member
+            // of, private ones included, keyed to their team by parentTeamId.
+            let team_id = teams
+                .iter()
+                .find(|t| t.get("displayName").and_then(|n| n.as_str()) == Some(name.as_str()))
+                .and_then(|t| t.get("id").and_then(|i| i.as_str()))
+                .map(|s| s.to_string());
+            if let Some(ch) = v.get("channels").and_then(|c| c.as_array()) {
+                println!("top-level channels: {} (this team's below)", ch.len());
+                for c in ch {
+                    let o = c.as_object().unwrap();
+                    if o.get("parentTeamId").and_then(|p| p.as_str()) != team_id.as_deref() {
+                        continue;
+                    }
+                    println!(
+                        "  {} | {:?} | channelType={:?} isMember={:?} isShared={:?} isDeleted={:?} threadType={:?}",
+                        o.get("id").and_then(|x| x.as_str()).unwrap_or("?"),
+                        o.get("displayName").and_then(|x| x.as_str()),
+                        o.get("channelType"),
+                        o.get("isMember"),
+                        o.get("isShared"),
+                        o.get("isDeleted"),
+                        o.get("threadType")
+                    );
+                    if o.get("channelType").and_then(|x| x.as_i64()).unwrap_or(0) != 0 {
+                        let id = o.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                        match client.get_messages_page(id, 5).await {
+                            Ok(page) => println!("    chatsvc messages: {} (backward={})", page.messages.len(), page.backward_link.is_some()),
+                            Err(e) => println!("    chatsvc messages failed: {e:#}"),
+                        }
+                    }
+                }
+            }
+        }
         other => println!("unknown probe {other}"),
     }
     Ok(())

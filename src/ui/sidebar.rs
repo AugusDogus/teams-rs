@@ -199,7 +199,11 @@ impl SidebarView {
                     let (id, title) = (id.clone(), title.clone());
                     this.with_app(cx, |app, cx| app.select_conversation(id, title, cx));
                 }))
-                .child(div().text_size(px(13.)).text_color(t.text_ghost).child("#"))
+                .child(if chat.private_channel {
+                    svg_icon("lock", 12., t.text_ghost).into_any_element()
+                } else {
+                    div().text_size(px(13.)).text_color(t.text_ghost).child("#").into_any_element()
+                })
                 .child(
                     div()
                         .flex_1()
