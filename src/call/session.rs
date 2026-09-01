@@ -82,8 +82,19 @@ pub enum Target {
 }
 
 impl Target {
-    /// Parse a meeting link, thread id, or MRI.
+    /// Parse a meeting link (short `/meet/<code>?p=…` or the classic
+    /// `/l/meetup-join/<thread id>/…`), a bare thread id, or an MRI.
     pub fn parse(arg: &str) -> Result<Self> {
+        if let Some(rest) = arg.split("/l/meetup-join/").nth(1) {
+            // The thread id is the first path segment, percent-encoded
+            // (`19%3ameeting_…%40thread.v2`).
+            let segment = rest.split(['/', '?']).next().unwrap_or("");
+            let thread = percent_decode(segment);
+            if thread.starts_with("19:") {
+                return Ok(Target::Thread(thread));
+            }
+            bail!("meetup-join link without a thread id: {arg}");
+        }
         if let Some(rest) = arg.split("/meet/").nth(1) {
             let (code, query) = rest.split_once('?').unwrap_or((rest, ""));
             let passcode = query
@@ -110,6 +121,50 @@ impl Target {
         match self {
             Target::Thread(t) => Some(t.clone()),
             _ => None,
+        }
+    }
+}
+
+/// Decode `%XX` escapes (enough for a thread id in a URL path).
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::Target;
+
+    #[test]
+    fn meetup_join_links_resolve_to_the_thread() {
+        let url = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_NjU4NWYyZjMtYzNlNy00Y2MyLWExNDQtNGY0MjNmNDcxM2Uz%40thread.v2/0?context=%7b%22Tid%22%3a%229b3f%22%7d";
+        match Target::parse(url).unwrap() {
+            Target::Thread(t) => assert_eq!(t, "19:meeting_NjU4NWYyZjMtYzNlNy00Y2MyLWExNDQtNGY0MjNmNDcxM2Uz@thread.v2"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn short_links_keep_code_and_passcode() {
+        match Target::parse("https://teams.microsoft.com/meet/10000000000020?p=FixtureMeeting0002").unwrap() {
+            Target::Meeting { code, passcode, .. } => {
+                assert_eq!(code, "10000000000020");
+                assert_eq!(passcode, "FixtureMeeting0002");
+            }
+            other => panic!("{other:?}"),
         }
     }
 }

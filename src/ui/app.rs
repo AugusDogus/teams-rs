@@ -1033,8 +1033,10 @@ impl AppRoot {
         if self.call.is_some() {
             return; // already in a call
         }
-        if crate::call::Target::parse(url).is_err() {
-            log::warn!("not a joinable meeting link: {url}");
+        if let Err(e) = crate::call::Target::parse(url) {
+            log::warn!("not a joinable meeting link ({e}): {url}");
+            self.status = Some("Can't join: this meeting link isn't in a form the app understands yet.".into());
+            cx.notify();
             return;
         }
         self.prejoin = Some(PreJoin::new(url, cx));
@@ -7312,7 +7314,7 @@ fn build_event(e: CalendarEvent) -> EventVm {
         start,
         end,
         all_day,
-        join_url: e.skype_teams_meeting_url.or(e.short_online_meeting_join_url),
+        join_url: e.short_online_meeting_join_url.or(e.skype_teams_meeting_url),
         series: e.series_master_id.is_some() || matches!(e.event_type.as_deref(), Some("Occurrence" | "Exception" | "SeriesMaster")),
         response: e.my_response_type,
         chat_id: e.skype_teams_data_object.and_then(|d| d.cid),
