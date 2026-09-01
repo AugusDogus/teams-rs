@@ -587,6 +587,7 @@ impl TeamsClient {
     pub async fn hide_chat(&self, conv_id: &str) -> Result<()> {
         let now = chrono::Utc::now().timestamp_millis();
         self.set_conversation_property(conv_id, "unpinnedTime", serde_json::Value::from(now)).await?;
+        self.set_conversation_property(conv_id, "hiddenTime", serde_json::Value::from(now.to_string())).await?;
         self.set_conversation_property(conv_id, "historyHiddenTime", serde_json::Value::from(now.to_string())).await
     }
 

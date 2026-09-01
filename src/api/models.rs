@@ -76,14 +76,59 @@ pub struct Chat {
     pub is_muted: bool,
     #[serde(default)]
     pub is_last_message_from_me: bool,
+    /// Set on most chats, active ones included: not "the user hid this".
     #[serde(default)]
     pub hidden: bool,
+    /// When the user hid the chat (Hide sets these; the official client
+    /// lists a hidden chat again once a newer message arrives).
+    #[serde(default, deserialize_with = "time_string")]
+    pub hidden_time: Option<String>,
+    #[serde(default, deserialize_with = "time_string")]
+    pub history_hidden_time: Option<String>,
     #[serde(default)]
     pub members: Vec<Member>,
     #[serde(default)]
     pub last_message: Option<LastMessage>,
     #[serde(default)]
     pub chat_type: Option<String>,
+}
+
+impl Chat {
+    /// Whether the chat list shows this chat: something has been said in
+    /// it, and the user hasn't hidden it since.
+    pub fn listed(&self) -> bool {
+        let has_message = self.last_message.as_ref().is_some_and(|m| m.compose_time.is_some());
+        has_message && !self.hidden_by_user()
+    }
+
+    /// Hidden by the user and nothing said since: the chat stays out of
+    /// the list until a message newer than the hide arrives.
+    pub fn hidden_by_user(&self) -> bool {
+        let Some(hidden_at) = self.hidden_time.as_deref().or(self.history_hidden_time.as_deref()) else {
+            return false;
+        };
+        let Ok(hidden_at) = chrono::DateTime::parse_from_rfc3339(hidden_at) else {
+            return false;
+        };
+        match self.last_message.as_ref().and_then(|m| m.compose_time.as_deref()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()) {
+            Some(last) => last <= hidden_at,
+            None => true,
+        }
+    }
+}
+
+/// A conversation property that is a time: an RFC 3339 string as the
+/// service writes it, or epoch milliseconds as some clients do.
+fn time_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let v: Option<serde_json::Value> = serde::Deserialize::deserialize(d)?;
+    Ok(match v {
+        Some(serde_json::Value::String(s)) if !s.is_empty() => Some(s),
+        Some(serde_json::Value::Number(n)) => n
+            .as_i64()
+            .and_then(|ms| chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms))
+            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        _ => None,
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -722,5 +767,43 @@ mod folder_tests {
             is_partial_response: false,
         });
         assert_eq!(tree.conversation_folders.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod chat_listing_tests {
+    use super::*;
+
+    fn chat(json: &str) -> Chat {
+        serde_json::from_str(json).expect("chat json")
+    }
+
+    #[test]
+    fn the_hidden_flag_alone_does_not_unlist_a_chat() {
+        let c = chat(r#"{"id":"19:a","hidden":true,"lastMessage":{"composeTime":"2026-09-01T16:06:21.188Z"}}"#);
+        assert!(c.listed());
+    }
+
+    #[test]
+    fn a_chat_hidden_after_its_last_message_stays_out_until_something_newer_arrives() {
+        let hidden = chat(
+            r#"{"id":"19:a","hiddenTime":"2026-09-01T15:08:22.7260000Z","lastMessage":{"composeTime":"2026-09-01T14:00:00.000Z"}}"#,
+        );
+        assert!(hidden.hidden_by_user());
+        assert!(!hidden.listed());
+        let revived = chat(
+            r#"{"id":"19:a","hiddenTime":"2026-09-01T15:08:22.7260000Z","lastMessage":{"composeTime":"2026-09-01T16:06:21.188Z"}}"#,
+        );
+        assert!(!revived.hidden_by_user());
+        assert!(revived.listed());
+        // Epoch-millisecond hide times (as some clients write them) count too.
+        let numeric = chat(r#"{"id":"19:a","historyHiddenTime":1788275302726,"lastMessage":{"composeTime":"2026-09-01T14:00:00.000Z"}}"#);
+        assert!(numeric.hidden_by_user());
+    }
+
+    #[test]
+    fn a_chat_with_no_timed_message_is_not_listed() {
+        assert!(!chat(r#"{"id":"19:a","lastMessage":{}}"#).listed());
+        assert!(!chat(r#"{"id":"19:a"}"#).listed());
     }
 }

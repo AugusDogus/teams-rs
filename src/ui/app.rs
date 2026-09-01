@@ -39,7 +39,7 @@ use super::autoscroll::AutoScroll;
 use super::scroll::SmoothScroll;
 use super::scroll_target::ScrollTarget;
 use super::settings::SettingsPage;
-use crate::util::{html_to_text, short_time, split_reply, Preview, PreviewIcon, ReplyContext};
+use crate::util::{html_to_text, short_time, split_reply, BodySegment, Preview, PreviewIcon, ReplyContext};
 
 /// How many Recent chats to reveal per "Show more" click.
 pub(super) const RECENT_PAGE: usize = 20;
@@ -2542,6 +2542,71 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// A message's code block, like the official client's: a header with
+    /// the language and Copy, then the code in a monospaced, selectable
+    /// block that keeps its whitespace.
+    fn render_code_block(&self, msg_id: &str, n: usize, language: Option<&str>, code: String, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover_bg = t.overlay;
+        let (label, fence_lang) = match language.map(|l| l.to_ascii_lowercase()) {
+            None => ("Plain Text".to_string(), String::new()),
+            Some(l) if matches!(l.as_str(), "plaintext" | "plain" | "text" | "txt") => ("Plain Text".to_string(), String::new()),
+            Some(l) => {
+                let mut chars = l.chars();
+                let label = match chars.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                };
+                (label, l)
+            }
+        };
+        // A fence longer than any run of backticks in the code.
+        let longest_run = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+        let fence = "`".repeat(longest_run.max(2) + 1);
+        let markdown = format!("{fence}{fence_lang}\n{code}\n{fence}");
+        let copy_text = code;
+        v_flex()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.canvas)
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .text_size(px(12.))
+                    .text_color(t.text_tertiary)
+                    .child(label)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("copy-{msg_id}-{n}")))
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child("Copy")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                                this.status = Some("Code copied.".into());
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div().px(px(4.)).child(
+                    TextView::markdown(SharedString::from(format!("m-{msg_id}-{n}")), markdown)
+                        .selectable(true)
+                        .style(gpui_component::text::TextViewStyle::default().code_block(gpui::StyleRefinement::default().bg(gpui::transparent_black()))),
+                ),
+            )
+            .into_any_element()
+    }
+
     /// The any-emoji reaction picker: a search box over the whole Fluent
     /// catalog and the tenant's custom emoji, sectioned like the official
     /// client's, anchored where the smiley was clicked.
@@ -3166,7 +3231,7 @@ impl AppRoot {
         let my_mri = format!("8:orgid:{}", self.my_id);
         for c in &updates.chats {
             let fresh = build_chat_vm(&my_mri, &self.my_name, c, &self.names);
-            merge_chat_delta(&mut self.folders, &mut self.recent, fresh, c.hidden);
+            merge_chat_delta(&mut self.folders, &mut self.recent, fresh, !c.listed());
         }
         if let Some(sel) = self.selected.clone() {
             if let Some(c) = self.find_chat(&sel) {
@@ -7075,9 +7140,7 @@ impl AppRoot {
             Some(style) => super::streamer::redact_mentions(&msg.html, style),
             None => msg.html.clone(),
         };
-        let body = TextView::html(SharedString::from(format!("m-{}", msg.id)), html)
-            .selectable(true)
-            .on_link_click(move |url, event, _, cx| {
+        let on_link = move |url: &SharedString, event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 // A right-click is for the context menu, not a visit (without
                 // this it joined meetings); left and middle open, like a
                 // browser.
@@ -7096,7 +7159,20 @@ impl AppRoot {
                 } else {
                     cx.open_url(url);
                 }
+        };
+        // Code blocks are drawn apart from the prose: the HTML renderer would
+        // flatten their whitespace and line breaks.
+        let mut body_col = v_flex().gap(px(6.));
+        for (n, segment) in crate::util::split_code_blocks(&html).into_iter().enumerate() {
+            body_col = body_col.child(match segment {
+                BodySegment::Html(h) => TextView::html(SharedString::from(format!("m-{}-{n}", msg.id)), h)
+                    .selectable(true)
+                    .on_link_click(on_link.clone())
+                    .into_any_element(),
+                BodySegment::Code { language, code } => self.render_code_block(&msg.id, n, language.as_deref(), code, &t, cx),
             });
+        }
+        let body = body_col.into_any_element();
         let receipt = is_last_own.then(|| self.is_seen(msg)).flatten();
         // Standalone emoji play their animated artwork bare (no bubble), like
         // Teams; until it loads, the static bubble below is the fallback.
@@ -8576,11 +8652,12 @@ fn build_sidebar(
         });
     }
 
-    // Everything not in a folder becomes "Recent", newest first.
+    // Everything not in a folder becomes "Recent", newest first: every
+    // chat with a message, unless the user hid it and nothing came since.
     let mut recent: Vec<(String, ChatVm)> = updates
         .chats
         .iter()
-        .filter(|c| !c.hidden && !foldered.contains(&c.id))
+        .filter(|c| c.listed() && !foldered.contains(&c.id))
         .filter_map(|c| {
             let key = c
                 .last_message
@@ -9520,16 +9597,18 @@ mod delta_tests {
         let mut recent = vec![chat("19:other@thread.v2", "x", Some("2026-08-01T00:00:00Z"))];
         for c in &updates.chats {
             let fresh = build_chat_vm(my_mri, "Me", c, &names);
-            merge_chat_delta(&mut folders, &mut recent, fresh, c.hidden);
+            merge_chat_delta(&mut folders, &mut recent, fresh, !c.listed());
         }
         // The foldered chat was updated in place (not duplicated into Recent).
         assert_eq!(folders[0].chats.len(), 1);
         assert_eq!(folders[0].chats[0].id, updates.chats[1].id);
         assert_eq!(folders[0].chats[0].title, "Larkspur Design Review");
         assert!(recent.iter().all(|c| c.id != updates.chats[1].id));
-        // The other changed chat is hidden (foldered chats are), so it isn't
-        // surfaced in Recent; an unknown visible chat is, newest-first.
-        assert!(updates.chats[0].hidden);
+        // The other changed chat has no timed message (its `hidden` flag
+        // means nothing: active chats carry it too), so it isn't surfaced in
+        // Recent; an unknown chat with one is, newest-first.
+        assert!(updates.chats[0].hidden && !updates.chats[0].hidden_by_user());
+        assert!(!updates.chats[0].listed());
         assert!(recent.iter().all(|c| c.id != updates.chats[0].id));
         merge_chat_delta(&mut folders, &mut recent, chat("19:new@thread.v2", "hello", Some("2026-08-28T00:00:00Z")), false);
         assert_eq!(recent[0].id, "19:new@thread.v2");

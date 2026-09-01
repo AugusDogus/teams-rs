@@ -432,3 +432,149 @@ mod compose_tests {
             "<p><strong>a</strong> <a href=\"https://x.io\">https://x.io</a> <strong>b</strong></p>");
     }
 }
+
+/// A message body split at Teams' code blocks
+/// (`<pre class="language-x"><code>…</code></pre>`), which the HTML
+/// renderer would otherwise flatten into a paragraph.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BodySegment {
+    Html(String),
+    Code { language: Option<String>, code: String },
+}
+
+pub fn split_code_blocks(html: &str) -> Vec<BodySegment> {
+    fn push_html(out: &mut Vec<BodySegment>, html: &str) {
+        let html = strip_code_block_placeholders(html);
+        // Nothing but empty paragraphs around a code block: no segment.
+        if html_to_text(&html).trim().is_empty() && !html.contains("<img") {
+            return;
+        }
+        out.push(BodySegment::Html(html));
+    }
+    let mut out = Vec::new();
+    let mut rest = html;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(start) = lower.find("<pre") else { break };
+        let Some(open_end) = rest[start..].find('>') else { break };
+        let tag = &rest[start..start + open_end + 1];
+        let after = &rest[start + open_end + 1..];
+        let Some(close) = after.to_ascii_lowercase().find("</pre>") else { break };
+        push_html(&mut out, &rest[..start]);
+        let language = attr_values(tag, "class")
+            .iter()
+            .flat_map(|c| c.split_whitespace())
+            .find_map(|c| c.strip_prefix("language-"))
+            .filter(|l| !l.is_empty())
+            .map(str::to_string);
+        out.push(BodySegment::Code { language, code: code_text(&after[..close]) });
+        rest = &after[close + "</pre>".len()..];
+    }
+    push_html(&mut out, rest);
+    out
+}
+
+/// Drop the empty paragraph Teams' editor leaves before a code block
+/// (`<p itemtype="http://schema.skype.com/CodeBlockEditor" …>&nbsp;</p>`).
+fn strip_code_block_placeholders(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<p ") {
+        let Some(tag_end) = rest[start..].find('>') else { break };
+        let tag = &rest[start..start + tag_end + 1];
+        if tag.contains("schema.skype.com/CodeBlockEditor") {
+            if let Some(close) = rest[start..].find("</p>") {
+                out.push_str(&rest[..start]);
+                rest = &rest[start + close + "</p>".len()..];
+                continue;
+            }
+        }
+        out.push_str(&rest[..start + tag_end + 1]);
+        rest = &rest[start + tag_end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The text of a code block's inner HTML: `<br>` is a newline, other tags
+/// are dropped, entities are decoded (`&nbsp;` is the space it stands for).
+fn code_text(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '<' => {
+                let mut tag = String::new();
+                for t in chars.by_ref() {
+                    if t == '>' {
+                        break;
+                    }
+                    tag.push(t);
+                }
+                let name = tag.trim_start_matches('/').trim_end_matches('/').trim();
+                if name.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case("br")) {
+                    out.push('\n');
+                }
+            }
+            '&' => {
+                let mut ent = String::new();
+                while let Some(&t) = chars.peek() {
+                    if t == ';' {
+                        chars.next();
+                        break;
+                    }
+                    if ent.len() > 8 {
+                        break;
+                    }
+                    ent.push(t);
+                    chars.next();
+                }
+                match ent.as_str() {
+                    "amp" => out.push('&'),
+                    "lt" => out.push('<'),
+                    "gt" => out.push('>'),
+                    "quot" => out.push('"'),
+                    "#39" | "apos" => out.push('\''),
+                    "nbsp" => out.push(' '),
+                    e => match e.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()).and_then(char::from_u32) {
+                        Some(ch) => out.push(ch),
+                        None => {
+                            out.push('&');
+                            out.push_str(e);
+                        }
+                    },
+                }
+            }
+            '\r' => {}
+            _ => out.push(c),
+        }
+    }
+    out.trim_matches('\n').to_string()
+}
+
+#[cfg(test)]
+mod code_block_tests {
+    use super::*;
+
+    const MESSAGE: &str = "<p>Adding <code>await</code> for tests.&nbsp;</p>\r\n<p>&nbsp;</p>\r\n<p></p>\r\n<p itemtype=\"http://schema.skype.com/CodeBlockEditor\" id=\"x_codeBlockEditor-1\">\r\n&nbsp;</p>\r\n<pre class=\"language-plaintext\" itemid=\"codeBlockEditor-1\"><code>reviews:<br>  path_instructions:<br> &nbsp;&nbsp; - path: &quot;**/*.test.{ts,tsx}&quot;<br><br> &nbsp;&nbsp;&nbsp;&nbsp; run on `bun:test`</code></pre>\r\n<p></p>\r\n<p>&nbsp;</p>\r\n<p>It does not block me</p>";
+
+    #[test]
+    fn a_teams_code_block_is_split_out_with_its_whitespace_intact() {
+        let segments = split_code_blocks(MESSAGE);
+        assert_eq!(segments.len(), 3, "{segments:?}");
+        assert!(matches!(&segments[0], BodySegment::Html(h) if h.contains("<code>await</code>") && !h.contains("CodeBlockEditor")));
+        assert_eq!(
+            segments[1],
+            BodySegment::Code {
+                language: Some("plaintext".into()),
+                code: "reviews:\n  path_instructions:\n    - path: \"**/*.test.{ts,tsx}\"\n\n      run on `bun:test`".into(),
+            }
+        );
+        assert!(matches!(&segments[2], BodySegment::Html(h) if h.contains("It does not block me")));
+    }
+
+    #[test]
+    fn a_message_without_code_is_one_segment() {
+        assert_eq!(split_code_blocks("<p>hi</p>"), vec![BodySegment::Html("<p>hi</p>".into())]);
+    }
+}

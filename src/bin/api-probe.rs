@@ -125,6 +125,8 @@ async fn main() -> Result<()> {
         }
         "updates-raw" => {
             let text = client.list_updates_raw().await?;
+            std::fs::write("/tmp/updates-raw.json", &text)?;
+            println!("raw payload written to /tmp/updates-raw.json");
             let v: serde_json::Value = serde_json::from_str(&text)?;
             let chats = v.get("chats").and_then(|c| c.as_array()).cloned().unwrap_or_default();
             println!("{} chats; keys of first: {:?}", chats.len(), chats.first().and_then(|c| c.as_object()).map(|o| o.keys().cloned().collect::<Vec<_>>()));
