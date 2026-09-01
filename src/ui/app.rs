@@ -404,6 +404,11 @@ pub struct AppRoot {
     hover_gone_at: Option<std::time::Instant>,
     /// Last frame's [`Self::hover_pinned_now`], to notice an overlay closing.
     hover_pinned: bool,
+    /// Painted bounds of the hovered bubble and of the reactor bar, so a
+    /// pointer that hasn't moved (no hover events) can still be tested
+    /// against them when an overlay closes or a grace runs out.
+    bubble_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    bar_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Calendar event whose details card is open.
     event_modal: Option<EventVm>,
     /// AMS object id of the message image expanded in the lightbox overlay.
@@ -844,6 +849,8 @@ impl AppRoot {
             hover_bar: false,
             hover_gone_at: None,
             hover_pinned: false,
+            bubble_zone: Default::default(),
+            bar_zone: Default::default(),
             event_modal: None,
             lightbox: None,
             lightbox_zoom: 1.0,
@@ -3886,6 +3893,14 @@ impl AppRoot {
         }
     }
 
+    /// Whether the pointer sits over the hovered bubble or the bar, from
+    /// their last painted bounds (hover events only fire on transitions, so
+    /// this is how a motionless pointer gets accounted for).
+    fn pointer_in_hover_zone(&self, window: &Window) -> bool {
+        let p = window.mouse_position();
+        self.bubble_zone.get().is_some_and(|b| b.contains(&p)) || self.bar_zone.get().is_some_and(|b| b.contains(&p))
+    }
+
     /// An overlay belonging to the hovered message (its overflow menu or
     /// reaction picker) is open: its scrim takes the pointer, but the bar
     /// should stay put under it, like Discord's.
@@ -4074,7 +4089,8 @@ impl AppRoot {
             .rounded(px(8.))
             .bg(t.raised)
             .border_1()
-            .border_color(t.border_strong);
+            .border_color(t.border_strong)
+            .child(zone_recorder(&self.bar_zone));
         for key in self.top_reactions() {
             let mine = msg.reactions.iter().any(|(k, _, m)| k == key && *m);
             let face: AnyElement = match self.reaction_images.get(key) {
@@ -4777,11 +4793,18 @@ impl Render for AppRoot {
         // grace starts (a move over the bubble or bar re-arms it).
         let pinned = self.hover_pinned_now();
         if self.hover_pinned && !pinned && self.hovered_msg.is_some() && self.hover_gone_at.is_none() {
-            self.hover_gone_at = Some(std::time::Instant::now());
+            // The overlay closed: a pointer resting on the bubble or the bar
+            // keeps it (no move, so no hover event will say so); elsewhere,
+            // the grace starts.
+            if self.pointer_in_hover_zone(window) {
+                self.hover_bar = self.bar_zone.get().is_some_and(|b| b.contains(&window.mouse_position()));
+            } else {
+                self.hover_gone_at = Some(std::time::Instant::now());
+            }
         }
         self.hover_pinned = pinned;
         if let Some(gone) = self.hover_gone_at {
-            if pinned {
+            if pinned || self.pointer_in_hover_zone(window) {
                 self.hover_gone_at = None;
             } else if gone.elapsed() > Duration::from_millis(250) {
                 self.hover_gone_at = None;
@@ -4976,6 +4999,8 @@ impl AppRoot {
                         .child(
                             div()
                                 .id(("hz", ix))
+                                .relative()
+                                .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.bubble_zone)))
                                 .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
                                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
                                 .on_mouse_down(
@@ -5087,6 +5112,8 @@ impl AppRoot {
                     .child(
                         div()
                             .id(("hz-in", ix))
+                            .relative()
+                            .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.bubble_zone)))
                             .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
                             .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
                             .on_mouse_down(
@@ -6805,6 +6832,15 @@ const REACTION_SET: &[(&str, &str)] = &[
 ];
 
 /// Unicode fallback for a reaction key (used if the bundled image is missing).
+/// An invisible layer that notes its (its parent's) painted bounds.
+fn zone_recorder(zone: &std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>) -> AnyElement {
+    let zone = zone.clone();
+    gpui::canvas(|_, _, _| (), move |bounds, _, _, _| zone.set(Some(bounds)))
+        .absolute()
+        .inset_0()
+        .into_any_element()
+}
+
 /// Escape text embedded into message HTML (a reply quote's author/preview).
 fn escape_text(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
