@@ -179,14 +179,14 @@ const GUTTER_W: f32 = 56.0;
 /// An inline (AMS) image attached to a message. `w`/`h` are the display size
 /// declared in the message HTML; they let us reserve layout space before the
 /// bytes arrive so the transcript doesn't shift when images load.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct MsgImage {
     id: String,
     w: Option<f32>,
     h: Option<f32>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 struct MessageVm {
     id: String,
     sender: String,
@@ -584,8 +584,14 @@ pub struct AppRoot {
     recent_reactions: Vec<String>,
     /// Message being replied to, shown as a chip over the composer.
     composing_reply: Option<ReplyTo>,
-    /// Channels: the thread the next send replies into (`mri` unused).
-    composing_thread: Option<ReplyTo>,
+    /// Channels: replies per thread root, shown in the thread panel.
+    channel_threads: HashMap<String, Vec<MessageVm>>,
+    /// The thread panel's root message id, while open.
+    open_thread: Option<String>,
+    thread_input: Entity<InputState>,
+    thread_focus_pending: bool,
+    thread_clear_pending: bool,
+    thread_sending: bool,
     /// Id of our message being edited in the composer.
     editing_msg: Option<String>,
     /// Text to put in the composer on the next frame (needs the window).
@@ -972,6 +978,13 @@ impl AppRoot {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
         let section_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Section name"));
+        let thread_input = cx.new(|cx| InputState::new(window, cx).placeholder("Reply in thread"));
+        cx.subscribe(&thread_input, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.send_thread_reply(cx);
+            }
+        })
+        .detach();
         cx.subscribe(&section_name_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.create_section(cx);
@@ -1136,7 +1149,12 @@ impl AppRoot {
             section_name_input,
             recent_reactions: Vec::new(),
             composing_reply: None,
-            composing_thread: None,
+            channel_threads: HashMap::new(),
+            open_thread: None,
+            thread_input,
+            thread_focus_pending: false,
+            thread_clear_pending: false,
+            thread_sending: false,
             editing_msg: None,
             pending_prefill: None,
             pending_prefill_status: None,
@@ -1790,6 +1808,9 @@ impl AppRoot {
             {
                 self.messages = msgs;
                 self.last_message_id = self.messages.last().map(|m| m.time.clone());
+                if let Some(threads) = store::load(&format!("threads-{}.json", store::conv_key(id))) {
+                    self.channel_threads = threads;
+                }
             }
         }
     }
@@ -2591,12 +2612,8 @@ impl AppRoot {
         let Some(msg) = self.messages.get(ix) else { return };
         // In a channel, replying means answering the thread, not quoting.
         if let Some(root_id) = msg.thread_root.clone() {
-            let root = self.messages.iter().find(|m| m.id == root_id).unwrap_or(msg);
-            let author = if root.from_me { self.my_name.clone() } else { root.sender.clone() };
-            let preview: String = html_to_text(&root.html).trim().chars().take(150).collect();
-            self.composing_thread = Some(ReplyTo { id: root_id, author, mri: String::new(), preview });
-            self.composing_reply = None;
-            self.editing_msg = None;
+            self.open_thread = Some(root_id);
+            self.thread_focus_pending = true;
             self.msg_menu = None;
             cx.notify();
             return;
@@ -3099,16 +3116,6 @@ impl AppRoot {
         let t = Theme::current(cx);
         let (label, detail): (&str, AnyElement) = if self.editing_msg.is_some() {
             ("Editing message", div().into_any_element())
-        } else if let Some(r) = &self.composing_thread {
-            ("Replying in thread", {
-                let preview: String = r.preview.chars().take(80).collect();
-                h_flex()
-                    .min_w_0()
-                    .gap(px(4.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.name_el(&r.author)))
-                    .child(div().min_w_0().truncate().text_color(t.text_tertiary).child(preview))
-                    .into_any_element()
-            })
         } else if let Some(r) = &self.composing_reply {
             ("Replying to", {
                 let preview: String = r.preview.chars().take(80).collect();
@@ -3160,7 +3167,6 @@ impl AppRoot {
             self.pending_clear = true;
         }
         self.composing_reply = None;
-        self.composing_thread = None;
         cx.notify();
     }
 
@@ -3249,6 +3255,8 @@ impl AppRoot {
             return;
         }
         let opened_at = std::time::Instant::now();
+        self.open_thread = None;
+        self.channel_threads.clear();
         // Opening a chat reads it: clear the badge now instead of waiting a
         // sidebar refresh round-trip (the receipt itself goes out once the
         // fresh page lands, in `mark_open_conversation_read`).
@@ -3597,11 +3605,6 @@ impl AppRoot {
             );
             return;
         }
-        // A channel thread reply goes to the chain's own conversation id.
-        let send_to = match self.composing_thread.take() {
-            Some(thread) => format!("{conv_id};messageid={}", thread.id),
-            None => conv_id.clone(),
-        };
         let html = match self.composing_reply.take() {
             // The quote block official clients render as a reply card (the
             // exact shape they send; see `split_reply`'s test fixture).
@@ -3616,7 +3619,7 @@ impl AppRoot {
         };
         self.spawn_api(
             cx,
-            async move { client.send_message(&send_to, &html).await },
+            async move { client.send_message(&conv_id, &html).await },
             |this, result, cx| {
                 this.sending = false;
                 match result {
@@ -5261,33 +5264,12 @@ impl AppRoot {
         // The inter-message gap lives inside the message's bubble column
         // (see `render_message`), where the hover bar floats.
         let _ = GAP;
-        // Channel threads: a rule between posts, replies inset under a rail.
-        let thread = msg.thread_root.clone();
-        let is_thread_reply = thread.as_deref().is_some_and(|root| root != msg.id);
-        let starts_thread = thread.is_some()
-            && ix > 0
-            && self.messages.get(ix - 1).map(|p| p.thread_root.as_deref()) != Some(thread.as_deref());
-        let t = Theme::current(cx);
-        let mut item = v_flex().w_full();
-        if starts_thread {
-            item = item.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(div().w_full().max_w(px(MAX_W)).pt(px(16.)).child(div().h(px(1.)).bg(t.border))),
-            );
-        }
-        item.child(
-            div().w_full().flex().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(MAX_W))
-                    .when(is_thread_reply, |d| d.ml(px(22.)).pl(px(14.)).border_l_2().border_color(t.border))
-                    .child(self.render_message(msg, ix, is_last_own, cx)),
-            ),
-        )
-        .into_any_element()
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own, cx)))
+            .into_any_element()
     }
 
     /// The team a channel belongs to, when the conversation is a channel.
@@ -5318,14 +5300,22 @@ impl AppRoot {
                 }
                 match result {
                     Ok(page) => {
-                        let fresh = build_thread_list(&my_id, page.posts);
-                        let changed = fresh.len() != this.messages.len()
-                            || fresh.iter().zip(&this.messages).any(|(a, b)| a.id != b.id || a.html != b.html || a.reactions != b.reactions);
+                        let (roots, threads) = build_thread_view(&my_id, page.posts);
+                        let changed = roots != this.messages || threads != this.channel_threads;
                         this.status = None;
                         if changed || !silent {
-                            let image_ids = fresh.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect();
-                            this.messages = fresh;
+                            let image_ids = roots
+                                .iter()
+                                .chain(threads.values().flatten())
+                                .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
+                                .collect();
+                            this.messages = roots;
+                            this.channel_threads = threads;
+                            if this.open_thread.as_ref().is_some_and(|root| !this.messages.iter().any(|m| &m.id == root)) {
+                                this.open_thread = None;
+                            }
                             store::save(&format!("msg-{}.json", store::conv_key(&conv_for_check)), &this.messages);
+                            store::save(&format!("threads-{}.json", store::conv_key(&conv_for_check)), &this.channel_threads);
                             this.fetch_message_images(image_ids, cx);
                             this.fetch_recording_thumbs(cx);
                             this.fetch_emoji_anims(cx);
@@ -6718,6 +6708,171 @@ impl AppRoot {
         gpui::deferred(bar).with_priority(30).into_any_element()
     }
 
+    /// The "N replies" pill under a channel root, opening its thread panel.
+    fn render_thread_pill(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let root = msg.thread_root.as_deref()?;
+        if root != msg.id {
+            return None;
+        }
+        let replies = self.channel_threads.get(root);
+        let count = replies.map(|r| r.len()).unwrap_or(0);
+        let label = match count {
+            0 => "Reply".to_string(),
+            1 => "1 reply".to_string(),
+            n => format!("{n} replies"),
+        };
+        let last_time = replies.and_then(|r| r.last()).map(|m| m.time.clone());
+        let open = self.open_thread.as_deref() == Some(root);
+        let id = msg.id.clone();
+        let hover_bg = t.overlay;
+        let pill = h_flex()
+            .id(SharedString::from(format!("th-{}", msg.id)))
+            .gap(px(6.))
+            .mt(px(4.))
+            .px(px(10.))
+            .py(px(3.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(if open { t.accent } else { t.border })
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover_bg))
+            .child(icon("reply", 13., t.accent))
+            .child(div().text_size(px(12.5)).text_color(t.accent).child(label))
+            .children(last_time.map(|time| div().text_size(px(11.)).text_color(t.text_tertiary).child(time)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_thread = Some(id.clone());
+                this.thread_focus_pending = true;
+                cx.notify();
+            }));
+        Some(pill.into_any_element())
+    }
+
+    /// One message inside the thread panel: avatar, name and time, body.
+    fn render_thread_message(&self, m: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let color_key = m.sender_id.clone().unwrap_or_else(|| m.sender.clone());
+        let name = if m.from_me { self.my_name.clone() } else { m.sender.clone() };
+        h_flex()
+            .items_start()
+            .gap(px(8.))
+            .child(div().pt(px(2.)).child(self.look().avatar_el(&self.shown_name(&name), &color_key, m.sender_id.as_deref(), 26.)))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(2.))
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .items_center()
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(self.name_el(&name)))
+                            .child(div().text_size(px(10.5)).text_color(t.text_ghost).child(m.time.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .child(TextView::html(SharedString::from(format!("tp-{}", m.id)), m.html.clone()).selectable(true)),
+                    )
+                    .children(self.render_msg_images(m, t, cx))
+                    .when(!m.reactions.is_empty(), |d| {
+                        d.child(render_reactions(&m.reactions, &self.reaction_images, &self.emoji_unicode, *t, &cx.entity(), &m.id))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// The thread panel: the root post and its replies with a reply box,
+    /// beside the feed like the official client's.
+    fn render_thread_panel(&self, root_id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let root = self.messages.iter().find(|m| m.id == root_id);
+        let replies = self.channel_threads.get(root_id);
+        let mut items = v_flex().gap(px(14.)).p(px(14.));
+        if let Some(root) = root {
+            items = items.child(self.render_thread_message(root, &t, cx));
+            if replies.is_some_and(|r| !r.is_empty()) {
+                items = items.child(div().h(px(1.)).bg(t.border));
+            }
+        }
+        for reply in replies.into_iter().flatten() {
+            items = items.child(self.render_thread_message(reply, &t, cx));
+        }
+        let hover_bg = t.overlay;
+        v_flex()
+            .w(px(400.))
+            .flex_none()
+            .h_full()
+            .border_l_1()
+            .border_color(t.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(14.))
+                    .h(px(40.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Thread"))
+                    .child(
+                        div()
+                            .id("thread-close")
+                            .p(px(4.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(icon("x", 14., t.text_secondary))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_thread = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(div().id("thread-scroll").flex_1().min_h_0().overflow_y_scroll().child(items))
+            .child(
+                div().p(px(10.)).border_t_1().border_color(t.border).child(
+                    div()
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(t.border)
+                        .bg(t.raised)
+                        .child(Input::new(&self.thread_input).appearance(false)),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// Send the thread panel's reply: to the chain's own conversation
+    /// (`…;messageid=<root>`), as classic clients post channel replies.
+    fn send_thread_reply(&mut self, cx: &mut Context<Self>) {
+        if self.thread_sending {
+            return;
+        }
+        let (Some(conv_id), Some(root)) = (self.selected.clone(), self.open_thread.clone()) else { return };
+        let text = self.thread_input.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let html = crate::util::compose_html(&text);
+        self.thread_sending = true;
+        self.thread_clear_pending = true;
+        cx.notify();
+        let client = self.client.clone();
+        let target = format!("{conv_id};messageid={root}");
+        self.spawn_api(
+            cx,
+            async move { client.send_message(&target, &html).await },
+            |this, result, cx| {
+                this.thread_sending = false;
+                match result {
+                    Ok(()) => this.load_messages(true, cx),
+                    Err(e) => this.status = Some(format!("Reply failed: {e}")),
+                }
+                cx.notify();
+            },
+        );
+    }
+
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let has_selection = self.selected.is_some();
         let sending = self.sending;
@@ -6777,7 +6932,7 @@ impl AppRoot {
             .inset_0()
         };
 
-        v_flex()
+        let column = v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -6814,7 +6969,15 @@ impl AppRoot {
                     // could read it, so dispatching Copy would copy nothing.
             )
             .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
-            .child(self.render_composer_view(has_selection, sending, cx))
+            .child(self.render_composer_view(has_selection, sending, cx));
+        div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(column)
+            .children(self.open_thread.clone().map(|root| self.render_thread_panel(&root, cx)))
     }
 
     /// The composer as a cached child view (see `render_sidebar_view` for
@@ -7530,6 +7693,13 @@ impl Render for AppRoot {
             let handle = self.section_name_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.open_thread.is_some() && std::mem::take(&mut self.thread_focus_pending) {
+            let handle = self.thread_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if std::mem::take(&mut self.thread_clear_pending) {
+            self.thread_input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
         let content = div()
             .size_full()
             .relative()
@@ -7558,7 +7728,7 @@ impl Render for AppRoot {
                     this.status_editing = false;
                     cx.notify();
                     cx.stop_propagation();
-                } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some() || this.composing_thread.is_some()) && !this.search_open && this.event_modal.is_none() {
+                } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some()) && !this.search_open && this.event_modal.is_none() {
                     this.cancel_compose_context(cx);
                     cx.stop_propagation();
                 } else if ks.key == "escape" && this.event_modal.is_some() {
@@ -7571,6 +7741,10 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 } else if ks.key == "escape" && this.new_section_dialog.is_some() {
                     this.new_section_dialog = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if ks.key == "escape" && this.open_thread.is_some() {
+                    this.open_thread = None;
                     cx.notify();
                     cx.stop_propagation();
                 } else if ks.key == "escape" && this.search_open {
@@ -7740,6 +7914,7 @@ impl AppRoot {
                                     .child(render_reactions(&msg.reactions, &self.reaction_images, &self.emoji_unicode, t, &cx.entity(), &msg.id)),
                             )
                         })
+                        .children(self.render_thread_pill(msg, &t, cx))
                         .child(
                             h_flex()
                                 .gap(px(6.))
@@ -7842,7 +8017,8 @@ impl AppRoot {
                                 .ml(px(8.))
                                 .child(render_reactions(&msg.reactions, &self.reaction_images, &self.emoji_unicode, t, &cx.entity(), &msg.id)),
                         )
-                    }),
+                    })
+                    .children(self.render_thread_pill(msg, &t, cx)),
             )
             .into_any_element()
     }
@@ -9456,24 +9632,32 @@ pub(super) fn rel_time(iso: &str) -> Option<String> {
     })
 }
 
-/// Flatten a channel's posts into the transcript: threads ordered by their
-/// latest activity (oldest thread first, newest at the bottom), each root
-/// followed by its replies; every message tagged with its thread's root.
-fn build_thread_list(my_id: &str, mut posts: Vec<crate::api::models::ChannelPost>) -> Vec<MessageVm> {
+/// A channel's posts as the threads view shows them: the feed holds only
+/// the roots (ordered by thread activity, newest at the bottom); replies
+/// live in a map for the thread panel. Every message carries its root.
+fn build_thread_view(
+    my_id: &str,
+    mut posts: Vec<crate::api::models::ChannelPost>,
+) -> (Vec<MessageVm>, HashMap<String, Vec<MessageVm>>) {
     posts.sort_by(|a, b| a.latest_message_time.cmp(&b.latest_message_time));
-    let mut out = Vec::new();
+    let mut roots = Vec::new();
+    let mut threads = HashMap::new();
     for post in posts {
         let root_id = post.id.clone();
-        let mut group: Vec<Message> = Vec::new();
-        group.extend(post.message);
-        group.extend(post.replies.into_iter().flat_map(|r| r.messages));
-        let mut vms = build_message_list(my_id, group);
-        for vm in &mut vms {
-            vm.thread_root = Some(root_id.clone());
+        let tag = |mut vms: Vec<MessageVm>| {
+            for vm in &mut vms {
+                vm.thread_root = Some(root_id.clone());
+            }
+            vms
+        };
+        let mut root = tag(build_message_list(my_id, post.message.into_iter().collect()));
+        let replies = tag(build_message_list(my_id, post.replies.into_iter().flat_map(|r| r.messages).collect()));
+        if let Some(root) = root.pop() {
+            roots.push(root);
+            threads.insert(root_id, replies);
         }
-        out.extend(vms);
     }
-    out
+    (roots, threads)
 }
 
 fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {

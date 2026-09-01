@@ -404,7 +404,7 @@ pub struct Person {
 }
 
 /// Where a forwarded message came from.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ForwardContext {
     pub sender_id: String,
     pub time: Option<String>,
