@@ -982,6 +982,27 @@ impl TeamsClient {
         (!bytes.is_empty()).then(|| Ok(bytes.to_vec())).transpose()
     }
 
+    /// A channel's posts as the official threads view shows them: each root
+    /// with all of its replies, ordered by latest activity (newest first).
+    pub async fn get_channel_posts(&self, channel_id: &str, team_id: &str) -> Result<crate::api::models::PostsResponse> {
+        let token = self.tokens.token(consts::RES_CSA).await?;
+        let url = format!(
+            "{}/api/csa/{}/api/v1/containers/{}/posts?threadedPostsOnly=true&pageSize=40&teamId={}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(channel_id),
+            team_id
+        );
+        trace_request("GET", &url);
+        let resp = self.http.get(&url).bearer_auth(token).send().await.context("channel posts request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading channel posts")?;
+        if !status.is_success() {
+            bail!("channel posts returned {status}: {}", truncate(&text));
+        }
+        serde_json::from_str(&text).context("parsing channel posts")
+    }
+
     // ---- Emoji catalogs ----
 
     /// The Fluent emoji catalog the official picker shows: the public CDN's

@@ -287,13 +287,14 @@ pub struct Message {
     pub id: String,
     #[serde(default)]
     pub from: Option<String>,
-    #[serde(default)]
+    // The aliases: the csa posts endpoints spell these camelCase.
+    #[serde(default, alias = "imDisplayName")]
     pub imdisplayname: Option<String>,
     #[serde(default)]
     pub content: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "messageType")]
     pub messagetype: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "composeTime")]
     pub composetime: Option<String>,
     #[serde(rename = "type", default)]
     pub kind: Option<String>,
@@ -809,4 +810,35 @@ mod chat_listing_tests {
         assert!(!chat(r#"{"id":"19:a","lastMessage":{}}"#).listed());
         assert!(!chat(r#"{"id":"19:a"}"#).listed());
     }
+}
+
+// ---- Channel posts (the threads view): csa containers/{id}/posts ----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostsResponse {
+    #[serde(default)]
+    pub posts: Vec<ChannelPost>,
+}
+
+/// One thread: the root message and its replies (`threadedPostsOnly=true`
+/// includes them all).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelPost {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub latest_message_time: Option<String>,
+    #[serde(default)]
+    pub message: Option<Message>,
+    #[serde(default)]
+    pub replies: Option<PostReplies>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostReplies {
+    #[serde(default)]
+    pub messages: Vec<Message>,
 }
