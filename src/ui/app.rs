@@ -210,6 +210,13 @@ struct MessageVm {
 }
 
 /// How long a status set from the avatar menu lasts.
+/// Which of the avatar menu's submenus is out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PresenceSub {
+    Status,
+    Location,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PresenceDuration {
     UntilReset,
@@ -515,6 +522,11 @@ pub struct AppRoot {
     my_presence: Option<crate::api::models::Presence>,
     /// The avatar menu (status, status message, work location, sign out).
     presence_menu: Option<gpui::Point<Pixels>>,
+    presence_submenu: Option<PresenceSub>,
+    /// Where the avatar menu's status and work-location rows were painted,
+    /// for their submenus to hang off.
+    status_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    location_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// How long the next status set should last.
     presence_duration: PresenceDuration,
     /// The status message is being typed in the avatar menu.
@@ -1057,6 +1069,9 @@ impl AppRoot {
             folders_state: None,
             my_presence: None,
             presence_menu: None,
+            presence_submenu: None,
+            status_row_zone: Default::default(),
+            location_row_zone: Default::default(),
             presence_duration: PresenceDuration::UntilReset,
             status_editing: false,
             status_input,
@@ -5043,11 +5058,15 @@ impl AppRoot {
 
     pub(super) fn open_presence_menu(&mut self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.presence_menu = Some(pos);
+        self.presence_submenu = None;
         self.status_editing = false;
         self.refresh_presence(cx);
         cx.notify();
     }
 
+    /// The avatar menu, laid out like the official client's: who and how,
+    /// then a status row and a work-location row whose submenus open beside
+    /// them on hover, the status message, and Sign out.
     fn render_presence_menu(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
@@ -5055,8 +5074,9 @@ impl AppRoot {
         let availability = presence.availability.clone();
         let note = presence.note.as_ref().map(|n| html_to_text(&n.message).trim().to_string()).unwrap_or_default();
         let location = presence.work_location.as_ref().and_then(|w| w.location.clone());
-        let row = move |label: &str| {
+        let row = move |id: &'static str, label: &str| {
             h_flex()
+                .id(id)
                 .gap(px(8.))
                 .items_center()
                 .px(px(10.))
@@ -5081,8 +5101,42 @@ impl AppRoot {
                 .hover(move |d| d.bg(hover_bg))
                 .child(label.to_string())
         };
+        let panel = |menu: gpui::Div| {
+            menu.bg(t.raised)
+                .rounded(px(10.))
+                .border_1()
+                .border_color(t.border_strong)
+                .occlude()
+                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
+        // Hovering a plain row puts any submenu away; hovering a submenu's
+        // row brings that one out.
+        let close_sub = || {
+            cx.listener(|this, hovered: &bool, _, cx| {
+                if *hovered && this.presence_submenu.is_some() {
+                    this.presence_submenu = None;
+                    cx.notify();
+                }
+            })
+        };
+        let open_sub = |which: PresenceSub| {
+            cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered && this.presence_submenu != Some(which) {
+                    this.presence_submenu = Some(which);
+                    cx.notify();
+                }
+            })
+        };
+        let toggle_sub = |which: PresenceSub| {
+            cx.listener(move |this, _, _, cx| {
+                this.presence_submenu = if this.presence_submenu == Some(which) { None } else { Some(which) };
+                cx.notify();
+            })
+        };
+        let chevron = || icon("chevron-right", 13., t.text_tertiary);
 
-        let mut menu = v_flex().p(px(4.)).gap(px(1.)).w(px(280.));
+        let mut menu = v_flex().p(px(4.)).gap(px(1.)).w(px(260.));
         // Header: who and how.
         menu = menu.child(
             h_flex()
@@ -5095,58 +5149,24 @@ impl AppRoot {
                     v_flex()
                         .min_w_0()
                         .child(div().map(|d| self.name_clip(d)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(self.name_el(&self.my_name)))
-                        .child(
-                            h_flex()
-                                .gap(px(6.))
-                                .items_center()
-                                .text_size(px(12.))
-                                .text_color(t.text_secondary)
-                                .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
-                                .child(availability_label(availability.as_deref())),
-                        ),
+                        .child(div().text_size(px(12.)).text_color(t.text_secondary).child(if note.is_empty() { "No status message".to_string() } else { note.clone() })),
                 ),
         );
         menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
-        // Statuses.
-        for (key, label) in [
-            ("Available", "Available"),
-            ("Busy", "Busy"),
-            ("DoNotDisturb", "Do not disturb"),
-            ("BeRightBack", "Be right back"),
-            ("Away", "Appear away"),
-            ("Offline", "Appear offline"),
-        ] {
-            let current = availability.as_deref() == Some(key);
-            menu = menu.child(
-                row(label)
-                    .child(div().flex_1())
-                    .when(current, |d| d.child(icon("check", 13., t.accent)))
-                    .child(div().size(px(8.)).rounded_full().bg(presence_color(Some(key), &t)))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| this.set_my_availability(key, cx)),
-                    ),
-            );
-        }
-        // Duration for the next status.
-        let mut chips = h_flex().flex_wrap().gap(px(4.)).px(px(10.)).py(px(4.));
-        for d in PresenceDuration::CHOICES {
-            chips = chips.child(chip(d.label(), self.presence_duration == d).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.presence_duration = d;
-                    cx.notify();
-                }),
-            ));
-        }
-        menu = menu.child(section("Duration")).child(chips);
-        menu = menu.child(row("Reset status").on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(|this, _, _, cx| this.reset_my_availability(cx)),
-        ));
-        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        // Status: the current one, submenu to change it.
+        let status_open = self.presence_submenu == Some(PresenceSub::Status);
+        menu = menu.child(
+            row("presence-status", availability_label(availability.as_deref()))
+                .relative()
+                .when(status_open, |d| d.bg(hover_bg))
+                .child(div().flex_1())
+                .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                .child(chevron())
+                .child(zone_recorder(&self.status_row_zone))
+                .on_hover(open_sub(PresenceSub::Status))
+                .on_mouse_down(gpui::MouseButton::Left, toggle_sub(PresenceSub::Status)),
+        );
         // Status message.
-        menu = menu.child(section("Status message"));
         if self.status_editing {
             menu = menu.child(
                 div()
@@ -5156,41 +5176,126 @@ impl AppRoot {
                     .child(div().pt(px(2.)).text_size(px(11.)).text_color(t.text_ghost).child("Enter saves · Esc cancels")),
             );
         } else {
-            if !note.is_empty() {
-                menu = menu.child(div().px(px(10.)).pb(px(2.)).text_size(px(13.)).text_color(t.text).child(note.clone()));
-            }
             let note_for_edit = note.clone();
-            menu = menu.child(row(if note.is_empty() { "Set status message" } else { "Edit status message" }).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.status_editing = true;
-                    this.pending_prefill_status = Some(note_for_edit.clone());
-                    cx.notify();
-                }),
-            ));
+            menu = menu.child(
+                row("presence-note", if note.is_empty() { "Set status message" } else { "Edit status message" })
+                    .on_hover(close_sub())
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.status_editing = true;
+                            this.presence_submenu = None;
+                            this.pending_prefill_status = Some(note_for_edit.clone());
+                            cx.notify();
+                        }),
+                    ),
+            );
             if !note.is_empty() {
-                menu = menu.child(row("Clear status message").on_mouse_down(
+                menu = menu.child(row("presence-note-clear", "Clear status message").on_hover(close_sub()).on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.clear_status_message(cx)),
                 ));
             }
         }
+        // Work location: the current one, submenu to change it.
+        let location_open = self.presence_submenu == Some(PresenceSub::Location);
+        menu = menu.child(
+            row("presence-location", "Work location")
+                .relative()
+                .when(location_open, |d| d.bg(hover_bg))
+                .child(div().flex_1())
+                .child(div().text_color(t.text_secondary).child(location.clone().unwrap_or_else(|| "Not set".into())))
+                .child(chevron())
+                .child(zone_recorder(&self.location_row_zone))
+                .on_hover(open_sub(PresenceSub::Location))
+                .on_mouse_down(gpui::MouseButton::Left, toggle_sub(PresenceSub::Location)),
+        );
         menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
-        // Work location.
-        let loc = location.as_deref();
-        let mut loc_row = h_flex().gap(px(4.)).px(px(10.)).py(px(4.));
-        for (code, label, on) in [(1u8, "Office", loc == Some("Office")), (2u8, "Remote", loc == Some("Remote")), (0u8, "Clear", false)] {
-            loc_row = loc_row.child(chip(label, on).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| this.set_my_work_location(code, cx)),
-            ));
-        }
-        menu = menu.child(section("Work location")).child(loc_row);
-        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
-        menu = menu.child(row("Sign out").text_color(t.danger).on_mouse_down(
+        menu = menu.child(row("presence-sign-out", "Sign out").text_color(t.danger).on_hover(close_sub()).on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.sign_out(cx)),
         ));
+
+        // The submenu beside its row (the row's bounds come from the frame
+        // that opened it).
+        let submenu = match self.presence_submenu {
+            Some(PresenceSub::Status) => self.status_row_zone.get().map(|bounds| {
+                let mut sub = v_flex().p(px(4.)).gap(px(1.)).w(px(220.));
+                for (key, label) in [
+                    ("Available", "Available"),
+                    ("Busy", "Busy"),
+                    ("DoNotDisturb", "Do not disturb"),
+                    ("BeRightBack", "Be right back"),
+                    ("Away", "Appear away"),
+                    ("Offline", "Appear offline"),
+                ] {
+                    let current = availability.as_deref() == Some(key);
+                    sub = sub.child(
+                        row("presence-choice", label)
+                            .child(div().flex_1())
+                            .when(current, |d| d.child(icon("check", 13., t.accent)))
+                            .child(div().size(px(8.)).rounded_full().bg(presence_color(Some(key), &t)))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| this.set_my_availability(key, cx)),
+                            ),
+                    );
+                }
+                let mut chips = h_flex().flex_wrap().gap(px(4.)).px(px(10.)).py(px(4.));
+                for d in PresenceDuration::CHOICES {
+                    chips = chips.child(chip(d.label(), self.presence_duration == d).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.presence_duration = d;
+                            cx.notify();
+                        }),
+                    ));
+                }
+                sub = sub
+                    .child(section("Duration"))
+                    .child(chips)
+                    .child(div().h(px(1.)).my(px(3.)).bg(t.border))
+                    .child(row("presence-reset", "Reset status").on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.reset_my_availability(cx)),
+                    ));
+                (bounds, sub)
+            }),
+            Some(PresenceSub::Location) => self.location_row_zone.get().map(|bounds| {
+                let loc = location.as_deref();
+                let mut sub = v_flex().p(px(4.)).gap(px(1.)).w(px(160.));
+                for (code, label, on) in [(1u8, "Office", loc == Some("Office")), (2u8, "Remote", loc == Some("Remote"))] {
+                    sub = sub.child(
+                        row("presence-location-choice", label)
+                            .child(div().flex_1())
+                            .when(on, |d| d.child(icon("check", 13., t.accent)))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| this.set_my_work_location(code, cx)),
+                            ),
+                    );
+                }
+                if loc.is_some() {
+                    sub = sub.child(div().h(px(1.)).my(px(3.)).bg(t.border)).child(
+                        row("presence-location-clear", "Clear work location").on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| this.set_my_work_location(0, cx)),
+                        ),
+                    );
+                }
+                (bounds, sub)
+            }),
+            None => None,
+        }
+        .map(|(bounds, sub)| {
+            gpui::deferred(
+                gpui::anchored()
+                    .position(gpui::point(bounds.right() - px(2.), bounds.top() - px(5.)))
+                    .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                    .child(panel(sub)),
+            )
+            .with_priority(61)
+        });
 
         div()
             .id("presence-menu-scrim")
@@ -5201,6 +5306,7 @@ impl AppRoot {
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.presence_menu = None;
+                    this.presence_submenu = None;
                     this.status_editing = false;
                     cx.notify();
                 }),
@@ -5211,18 +5317,11 @@ impl AppRoot {
                         .position(pos)
                         .anchor(gpui::Anchor::BottomLeft)
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(
-                            menu.bg(t.raised)
-                                .rounded(px(10.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .occlude()
-                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                        ),
+                        .child(panel(menu)),
                 )
                 .with_priority(60),
             )
+            .children(submenu)
     }
 
     // ---- Recent reactions, synced with the official client ----
