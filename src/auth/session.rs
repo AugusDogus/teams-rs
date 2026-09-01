@@ -48,6 +48,19 @@ impl Session {
         }
     }
 
+    /// Forget the saved session and login cookies (sign out); the next start
+    /// shows the login window again.
+    pub fn delete() -> Result<()> {
+        for path in [Self::path()?].into_iter().chain(Self::cookie_path()) {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("removing {}", path.display())),
+            }
+        }
+        Ok(())
+    }
+
     /// Persist the session, creating the config directory if needed.
     pub fn save(&self) -> Result<()> {
         let path = Self::path()?;

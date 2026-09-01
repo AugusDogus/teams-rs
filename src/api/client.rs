@@ -54,6 +54,36 @@ impl TeamsClient {
     /// list. With the `metadata.syncToken` of a previous response it's a
     /// delta: only the chats/teams that changed since, and no folder tree.
     /// The web client cold-boots once per page load and polls with deltas.
+    /// The cold-boot `/updates` payload as text (probes; fields we don't
+    /// model yet).
+    pub async fn list_updates_raw(&self) -> Result<String> {
+        let token = self.tokens.token(consts::RES_CSA).await?;
+        use base64::Engine as _;
+        let sync = base64::engine::general_purpose::STANDARD.encode(r#"{"ColdBootTimeEpoch":0,"ChatServiceSyncToken":""}"#);
+        let url = format!(
+            "{}/api/csa/{}/api/v3/teams/users/me/updates?isPrefetch=false&enableMembershipSummary=true&supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true&enableEngageCommunities=true",
+            consts::API_BASE,
+            consts::REGION
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .header("x-ms-region", consts::REGION)
+            .header("x-ms-migration", "True")
+            .header("x-ms-synctoken", sync)
+            .send()
+            .await
+            .context("updates request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading updates body")?;
+        if !status.is_success() {
+            bail!("updates returned {status}: {}", truncate(&text));
+        }
+        Ok(text)
+    }
+
     pub async fn list_updates(&self, sync_token: Option<&str>) -> Result<UpdatesResponse> {
         let token = self.tokens.token(consts::RES_CSA).await?;
         use base64::Engine as _;

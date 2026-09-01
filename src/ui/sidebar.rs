@@ -38,6 +38,8 @@ pub struct SidebarData {
     pub look: Look,
     pub my_id: String,
     pub my_name: String,
+    /// Our availability ("Available", "Busy", …), for the footer's dot.
+    pub my_availability: Option<String>,
 }
 
 pub struct SidebarView {
@@ -304,6 +306,31 @@ impl SidebarView {
         let look = &self.data.look;
         let me = self.data.my_id.clone();
         let avatar = look.avatar_el(&look.shown_name(&self.data.my_name), &me, Some(&me), 24.);
+        let dot = super::app::presence_color(self.data.my_availability.as_deref(), &t);
+        let avatar = div()
+            .id("me-avatar")
+            .relative()
+            .size(px(24.))
+            .cursor_pointer()
+            .child(avatar)
+            .child(
+                div()
+                    .absolute()
+                    .right(px(-2.))
+                    .bottom(px(-2.))
+                    .size(px(10.))
+                    .rounded_full()
+                    .bg(dot)
+                    .border_2()
+                    .border_color(t.canvas),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    let pos = e.position;
+                    this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
+                }),
+            );
         h_flex()
             .h(px(44.))
             .px(px(12.))

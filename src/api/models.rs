@@ -73,6 +73,8 @@ pub struct Chat {
     #[serde(default)]
     pub is_one_on_one: bool,
     #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default)]
     pub is_last_message_from_me: bool,
     #[serde(default)]
     pub hidden: bool,

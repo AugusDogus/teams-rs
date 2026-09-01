@@ -95,6 +95,21 @@ async fn main() -> Result<()> {
             client.mark_unread(&conv).await?;
             println!("marked {conv} unread");
         }
+        "updates-raw" => {
+            let text = client.list_updates_raw().await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            let chats = v.get("chats").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+            println!("{} chats; keys of first: {:?}", chats.len(), chats.first().and_then(|c| c.as_object()).map(|o| o.keys().cloned().collect::<Vec<_>>()));
+            for c in &chats {
+                if let Some(o) = c.as_object() {
+                    for k in ["alerts", "isMuted", "unpinnedTime", "historyHiddenTime", "consumptionHorizonBookmark", "threadProperties"] {
+                        if let Some(val) = o.get(k) {
+                            println!("  {} {k} = {}", o.get("id").and_then(|i| i.as_str()).unwrap_or("?"), val.to_string().chars().take(160).collect::<String>());
+                        }
+                    }
+                }
+            }
+        }
         other => println!("unknown probe {other}"),
     }
     Ok(())

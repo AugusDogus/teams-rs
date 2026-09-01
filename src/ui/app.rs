@@ -97,6 +97,9 @@ pub(super) struct ChatVm {
     /// Id of the last message, for marking the chat read.
     #[serde(default)]
     pub(super) last_id: Option<String>,
+    /// Notifications off for this chat.
+    #[serde(default)]
+    pub(super) muted: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -189,6 +192,77 @@ struct MessageVm {
     /// The quoted message this one replies to, drawn as a card above the body.
     #[serde(default)]
     reply: Option<ReplyContext>,
+}
+
+/// How long a status set from the avatar menu lasts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PresenceDuration {
+    UntilReset,
+    Minutes(u64),
+    Today,
+}
+
+impl PresenceDuration {
+    const CHOICES: [PresenceDuration; 5] = [
+        PresenceDuration::UntilReset,
+        PresenceDuration::Minutes(30),
+        PresenceDuration::Minutes(60),
+        PresenceDuration::Minutes(120),
+        PresenceDuration::Today,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            PresenceDuration::UntilReset => "Until reset",
+            PresenceDuration::Minutes(30) => "30 min",
+            PresenceDuration::Minutes(60) => "1 hour",
+            PresenceDuration::Minutes(120) => "2 hours",
+            PresenceDuration::Minutes(_) => "Custom",
+            PresenceDuration::Today => "Today",
+        }
+    }
+
+    /// When it lapses, RFC 3339 UTC, or `None` for "until reset".
+    fn expires_at(self) -> Option<String> {
+        let at = match self {
+            PresenceDuration::UntilReset => return None,
+            PresenceDuration::Minutes(m) => chrono::Utc::now() + chrono::Duration::minutes(m as i64),
+            PresenceDuration::Today => end_of_local_day(),
+        };
+        Some(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+    }
+}
+
+/// 23:59:59.999 local time today, as UTC.
+fn end_of_local_day() -> chrono::DateTime<chrono::Utc> {
+    let local = chrono::Local::now().date_naive().and_hms_milli_opt(23, 59, 59, 999).unwrap_or_default();
+    local
+        .and_local_timezone(chrono::Local)
+        .single()
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .unwrap_or_else(chrono::Utc::now)
+}
+
+/// The presence dot's colour for an availability.
+pub(super) fn presence_color(availability: Option<&str>, t: &Theme) -> Hsla {
+    match availability {
+        Some("Available") => hsla(0.36, 0.7, 0.42, 1.),
+        Some("Busy") | Some("DoNotDisturb") => t.danger,
+        Some("BeRightBack") | Some("Away") => hsla(0.12, 0.9, 0.5, 1.),
+        _ => t.text_ghost,
+    }
+}
+
+fn availability_label(availability: Option<&str>) -> &'static str {
+    match availability {
+        Some("Available") => "Available",
+        Some("Busy") => "Busy",
+        Some("DoNotDisturb") => "Do not disturb",
+        Some("BeRightBack") => "Be right back",
+        Some("Away") => "Away",
+        Some("Offline") => "Appear offline",
+        _ => "Unknown",
+    }
 }
 
 /// The sidebar chat menu's subject and the state its items reflect.
@@ -409,12 +483,26 @@ pub struct AppRoot {
     /// The conversation folder tree (pinning, custom folders, the system
     /// "MutedChats" folder), with the version writes must echo.
     folders_state: Option<crate::api::models::FoldersResponse>,
+    /// Our presence as the service last reported it.
+    my_presence: Option<crate::api::models::Presence>,
+    /// The avatar menu (status, status message, work location, sign out).
+    presence_menu: Option<gpui::Point<Pixels>>,
+    /// How long the next status set should last.
+    presence_duration: PresenceDuration,
+    /// The status message is being typed in the avatar menu.
+    status_editing: bool,
+    status_input: Entity<InputState>,
+    /// The official client's most-recently-used reaction keys, newest
+    /// first, synced through the `recentReactions` user property.
+    recent_reactions: Vec<String>,
     /// Message being replied to, shown as a chip over the composer.
     composing_reply: Option<ReplyTo>,
     /// Id of our message being edited in the composer.
     editing_msg: Option<String>,
     /// Text to put in the composer on the next frame (needs the window).
     pending_prefill: Option<String>,
+    /// Same for the status-message input in the avatar menu.
+    pending_prefill_status: Option<String>,
     /// How often each reaction key has been used here; the hover bar shows
     /// the top three. Persisted.
     reaction_usage: HashMap<String, u32>,
@@ -730,6 +818,7 @@ impl AppRoot {
                 look: Look { streamer: prefs.streamer_mode, avatars: Arc::new(HashMap::new()) },
                 my_id: my_id.clone(),
                 my_name: my_name.clone(),
+                my_availability: None,
             };
             let scroll = sidebar_scroll.clone();
             cx.new(move |_| SidebarView::new(app, empty, scroll, sidebar_bar))
@@ -747,6 +836,13 @@ impl AppRoot {
         let composer = cx.new(|_| ComposerView::new(input.clone()));
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
+        let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
+        cx.subscribe(&status_input, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.save_status_message(cx);
+            }
+        })
+        .detach();
 
         cx.subscribe(&input, |this, _input, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -778,6 +874,9 @@ impl AppRoot {
                     }
                     if n % 10 == 0 {
                         this.load_updates(true, cx);
+                    }
+                    if n % 20 == 0 {
+                        this.refresh_presence(cx);
                     }
                     this.poll_tick = n;
                 });
@@ -867,9 +966,16 @@ impl AppRoot {
             msg_menu: None,
             sidebar_menu: None,
             folders_state: None,
+            my_presence: None,
+            presence_menu: None,
+            presence_duration: PresenceDuration::UntilReset,
+            status_editing: false,
+            status_input,
+            recent_reactions: Vec::new(),
             composing_reply: None,
             editing_msg: None,
             pending_prefill: None,
+            pending_prefill_status: None,
             reaction_usage: store::load("reaction-usage.json").unwrap_or_default(),
             reaction_art_requested: HashSet::new(),
             hover_bar: false,
@@ -1004,6 +1110,8 @@ impl AppRoot {
         .detach();
         this.load_updates(false, cx);
         this.refresh_folders(cx);
+        this.refresh_presence(cx);
+        this.load_recent_reactions(cx);
         // If we restored an open conversation, refresh it and jump to the end.
         if this.selected.is_some() {
             this.load_messages(true, cx);
@@ -1966,6 +2074,7 @@ impl AppRoot {
         if on {
             *self.reaction_usage.entry(key.to_string()).or_insert(0) += 1;
             store::save("reaction-usage.json", &self.reaction_usage);
+            self.note_recent_reaction(key, cx);
         }
         if let Some(msg) = self.messages.iter_mut().find(|m| m.id == msg_id) {
             match msg.reactions.iter_mut().find(|(k, ..)| k == key) {
@@ -2182,10 +2291,10 @@ impl AppRoot {
                 .unwrap_or_default();
             let mut r = h_flex().gap(px(2.)).px(px(4.)).py(px(2.));
             for key in self.top_reactions() {
-                let mine = msg_rx.iter().any(|(k, m)| k == key && *m);
-                let face: AnyElement = match self.reaction_images.get(key) {
+                let mine = msg_rx.iter().any(|(k, m)| *k == key && *m);
+                let face: AnyElement = match self.reaction_images.get(&key) {
                     Some(img) => gpui::img(img.clone()).size(px(18.)).into_any_element(),
-                    None => div().text_size(px(16.)).child(reaction_fallback(key)).into_any_element(),
+                    None => div().text_size(px(16.)).child(reaction_fallback(&key)).into_any_element(),
                 };
                 let id2 = msg_id.clone();
                 r = r.child(
@@ -2201,9 +2310,12 @@ impl AppRoot {
                         .child(face)
                         .on_mouse_down(
                             gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.msg_menu = None;
-                                this.toggle_reaction(&id2, key, !mine, cx);
+                            cx.listener({
+                                let key = key.clone();
+                                move |this, _, _, cx| {
+                                    this.msg_menu = None;
+                                    this.toggle_reaction(&id2, &key, !mine, cx);
+                                }
                             }),
                         ),
                 );
@@ -3303,6 +3415,7 @@ impl AppRoot {
             look: self.look(),
             my_id: self.my_id.clone(),
             my_name: self.my_name.clone(),
+            my_availability: self.my_presence.as_ref().and_then(|p| p.availability.clone()),
         }
     }
 
@@ -4372,6 +4485,290 @@ impl AppRoot {
         cx.notify();
     }
 
+    // ---- Presence: the avatar menu ----
+
+    fn refresh_presence(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let me = format!("8:orgid:{}", self.my_id);
+        self.spawn_api(cx, async move { client.get_presence(&[me]).await }, |this, result, cx| match result {
+            Ok(entries) => {
+                this.my_presence = entries.into_iter().next().and_then(|e| e.presence);
+                cx.notify();
+            }
+            Err(e) => log::warn!("presence: {e:#}"),
+        });
+    }
+
+    /// Run a presence write, then re-read our presence.
+    fn presence_write<F>(&mut self, what: &'static str, fut: F, cx: &mut Context<Self>)
+    where
+        F: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        self.spawn_api(cx, fut, move |this, result, cx| {
+            if let Err(e) = result {
+                this.status = Some(format!("Couldn't {what}: {e}"));
+            }
+            this.refresh_presence(cx);
+        });
+    }
+
+    fn set_my_availability(&mut self, availability: &'static str, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let expires = self.presence_duration.expires_at();
+        self.presence_menu = None;
+        self.presence_write("set status", async move { client.set_availability(availability, expires.as_deref()).await }, cx);
+    }
+
+    fn reset_my_availability(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.presence_menu = None;
+        self.presence_write("reset status", async move { client.reset_availability().await }, cx);
+    }
+
+    fn save_status_message(&mut self, cx: &mut Context<Self>) {
+        let text = self.status_input.read(cx).value().trim().to_string();
+        self.status_editing = false;
+        let client = self.client.clone();
+        self.presence_write("set the status message", async move { client.publish_note(&text, None).await }, cx);
+    }
+
+    fn clear_status_message(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.presence_write("clear the status message", async move { client.publish_note("", None).await }, cx);
+    }
+
+    /// 1 = Office, 2 = Remote, 0 = clear; set ones lapse at the end of the day.
+    fn set_my_work_location(&mut self, location: u8, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let expires = (location != 0).then(|| end_of_local_day().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        self.presence_write("set the work location", async move { client.set_work_location(location, expires.as_deref()).await }, cx);
+    }
+
+    fn sign_out(&mut self, cx: &mut Context<Self>) {
+        match crate::auth::Session::delete() {
+            Ok(()) => cx.quit(),
+            Err(e) => {
+                self.status = Some(format!("Couldn't sign out: {e}"));
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn open_presence_menu(&mut self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.presence_menu = Some(pos);
+        self.status_editing = false;
+        self.refresh_presence(cx);
+        cx.notify();
+    }
+
+    fn render_presence_menu(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let presence = self.my_presence.clone().unwrap_or_default();
+        let availability = presence.availability.clone();
+        let note = presence.note.as_ref().map(|n| html_to_text(&n.message).trim().to_string()).unwrap_or_default();
+        let location = presence.work_location.as_ref().and_then(|w| w.location.clone());
+        let row = move |label: &str| {
+            h_flex()
+                .gap(px(8.))
+                .items_center()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(label.to_string())
+        };
+        let section = |label: &str| div().px(px(10.)).pt(px(8.)).pb(px(2.)).text_size(px(11.)).text_color(t.text_tertiary).child(label.to_string());
+        let chip = move |label: &str, on: bool| {
+            div()
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if on { t.accent } else { t.border })
+                .when(on, |d| d.text_color(t.accent))
+                .hover(move |d| d.bg(hover_bg))
+                .child(label.to_string())
+        };
+
+        let mut menu = v_flex().p(px(4.)).gap(px(1.)).w(px(280.));
+        // Header: who and how.
+        menu = menu.child(
+            h_flex()
+                .gap(px(10.))
+                .items_center()
+                .px(px(10.))
+                .py(px(8.))
+                .child(self.look().avatar_el(&self.shown_name(&self.my_name), &self.my_id, Some(&self.my_id), 36.))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .child(div().map(|d| self.name_clip(d)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(self.name_el(&self.my_name)))
+                        .child(
+                            h_flex()
+                                .gap(px(6.))
+                                .items_center()
+                                .text_size(px(12.))
+                                .text_color(t.text_secondary)
+                                .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                                .child(availability_label(availability.as_deref())),
+                        ),
+                ),
+        );
+        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        // Statuses.
+        for (key, label) in [
+            ("Available", "Available"),
+            ("Busy", "Busy"),
+            ("DoNotDisturb", "Do not disturb"),
+            ("BeRightBack", "Be right back"),
+            ("Away", "Appear away"),
+            ("Offline", "Appear offline"),
+        ] {
+            let current = availability.as_deref() == Some(key);
+            menu = menu.child(
+                row(label)
+                    .child(div().flex_1())
+                    .when(current, |d| d.child(icon("check", 13., t.accent)))
+                    .child(div().size(px(8.)).rounded_full().bg(presence_color(Some(key), &t)))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.set_my_availability(key, cx)),
+                    ),
+            );
+        }
+        // Duration for the next status.
+        let mut chips = h_flex().flex_wrap().gap(px(4.)).px(px(10.)).py(px(4.));
+        for d in PresenceDuration::CHOICES {
+            chips = chips.child(chip(d.label(), self.presence_duration == d).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.presence_duration = d;
+                    cx.notify();
+                }),
+            ));
+        }
+        menu = menu.child(section("Duration")).child(chips);
+        menu = menu.child(row("Reset status").on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.reset_my_availability(cx)),
+        ));
+        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        // Status message.
+        menu = menu.child(section("Status message"));
+        if self.status_editing {
+            menu = menu.child(
+                div()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .child(Input::new(&self.status_input))
+                    .child(div().pt(px(2.)).text_size(px(11.)).text_color(t.text_ghost).child("Enter saves · Esc cancels")),
+            );
+        } else {
+            if !note.is_empty() {
+                menu = menu.child(div().px(px(10.)).pb(px(2.)).text_size(px(13.)).text_color(t.text).child(note.clone()));
+            }
+            let note_for_edit = note.clone();
+            menu = menu.child(row(if note.is_empty() { "Set status message" } else { "Edit status message" }).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.status_editing = true;
+                    this.pending_prefill_status = Some(note_for_edit.clone());
+                    cx.notify();
+                }),
+            ));
+            if !note.is_empty() {
+                menu = menu.child(row("Clear status message").on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.clear_status_message(cx)),
+                ));
+            }
+        }
+        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        // Work location.
+        let loc = location.as_deref();
+        let mut loc_row = h_flex().gap(px(4.)).px(px(10.)).py(px(4.));
+        for (code, label, on) in [(1u8, "Office", loc == Some("Office")), (2u8, "Remote", loc == Some("Remote")), (0u8, "Clear", false)] {
+            loc_row = loc_row.child(chip(label, on).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| this.set_my_work_location(code, cx)),
+            ));
+        }
+        menu = menu.child(section("Work location")).child(loc_row);
+        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        menu = menu.child(row("Sign out").text_color(t.danger).on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.sign_out(cx)),
+        ));
+
+        div()
+            .id("presence-menu-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.presence_menu = None;
+                    this.status_editing = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .position(pos)
+                        .anchor(gpui::Anchor::BottomLeft)
+                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                        .child(
+                            menu.bg(t.raised)
+                                .rounded(px(10.))
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .occlude()
+                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                        ),
+                )
+                .with_priority(60),
+            )
+    }
+
+    // ---- Recent reactions, synced with the official client ----
+
+    fn load_recent_reactions(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.spawn_api(cx, async move { client.get_user_properties().await }, |this, result, cx| {
+            if let Ok(props) = result {
+                if let Some(list) = props.get("recentReactions").and_then(|r| r.as_str()) {
+                    if let Ok(keys) = serde_json::from_str::<Vec<String>>(list) {
+                        this.recent_reactions = keys;
+                        cx.notify();
+                    }
+                }
+            }
+        });
+    }
+
+    /// A reaction was used: move it to the front of the recent list and
+    /// tell the service (the official client shows the same list).
+    fn note_recent_reaction(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.recent_reactions.retain(|k| k != key);
+        self.recent_reactions.insert(0, key.to_string());
+        self.recent_reactions.truncate(48);
+        let keys = self.recent_reactions.clone();
+        let client = self.client.clone();
+        self.spawn_api(cx, async move { client.set_recent_reactions(&keys).await }, |_, result, _| {
+            if let Err(e) = result {
+                log::warn!("recent reactions not saved: {e:#}");
+            }
+        });
+    }
+
     // ---- Conversation folders: pinning and the muted-chats folder ----
 
     fn refresh_folders(&mut self, cx: &mut Context<Self>) {
@@ -4408,10 +4805,21 @@ impl AppRoot {
     }
 
     fn is_muted(&self, conv_id: &str) -> bool {
-        self.folders_state
-            .as_ref()
-            .and_then(|s| s.conversation_folders.iter().find(|f| f.folder_type.as_deref() == Some("MutedChats")))
-            .is_some_and(|f| f.conversation_folder_items.iter().any(|i| i.conversation_id == conv_id))
+        self.find_chat(conv_id).is_some_and(|c| c.muted)
+    }
+
+    fn set_chat_muted(&mut self, id: &str, muted: bool) {
+        for c in self
+            .folders
+            .iter_mut()
+            .flat_map(|f| f.chats.iter_mut())
+            .chain(self.recent.iter_mut())
+            .chain(self.teams.iter_mut().flat_map(|t| t.channels.iter_mut()))
+        {
+            if c.id == id {
+                c.muted = muted;
+            }
+        }
     }
 
     /// Pin or unpin: add to / remove from the pin folder, then refresh the
@@ -4467,11 +4875,15 @@ impl AppRoot {
 
     fn toggle_chat_mute(&mut self, conv_id: &str, cx: &mut Context<Self>) {
         let muted = !self.is_muted(conv_id);
+        self.set_chat_muted(conv_id, muted);
+        cx.notify();
         let client = self.client.clone();
         let id = conv_id.to_string();
-        self.spawn_api(cx, async move { client.set_muted(&id, muted).await }, |this, result, cx| match result {
-            Ok(()) => this.refresh_folders(cx),
+        let id_back = id.clone();
+        self.spawn_api(cx, async move { client.set_muted(&id, muted).await }, move |this, result, cx| match result {
+            Ok(()) => this.load_updates(true, cx),
             Err(e) => {
+                this.set_chat_muted(&id_back, !muted);
                 this.status = Some(format!("Couldn't change mute: {e}"));
                 cx.notify();
             }
@@ -4601,6 +5013,7 @@ impl AppRoot {
             .iter()
             .flat_map(|m| m.reactions.iter().map(|(k, ..)| k.clone()))
             .chain(REACTION_SET.iter().map(|(k, _)| k.to_string()))
+            .chain(self.recent_reactions.iter().filter(|k| !k.contains(';')).take(8).cloned())
             .filter(|k| !self.reaction_images.contains_key(k))
             .collect();
         for key in keys {
@@ -4635,11 +5048,21 @@ impl AppRoot {
         }
     }
 
-    /// The three most-used reaction keys, for the hover bar.
-    fn top_reactions(&self) -> Vec<&'static str> {
-        let mut keys: Vec<&'static str> = REACTION_SET.iter().map(|(k, _)| *k).collect();
-        keys.sort_by_key(|k| std::cmp::Reverse(self.reaction_usage.get(*k).copied().unwrap_or(0)));
-        keys.truncate(3);
+    /// The three reactions the hover bar offers: the official client's
+    /// recent list (custom tenant emoji, with `;` in their keys, skipped: no
+    /// artwork for those yet), topped up from local usage.
+    fn top_reactions(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.recent_reactions.iter().filter(|k| !k.contains(';')).take(3).cloned().collect();
+        let mut fallback: Vec<&'static str> = REACTION_SET.iter().map(|(k, _)| *k).collect();
+        fallback.sort_by_key(|k| std::cmp::Reverse(self.reaction_usage.get(*k).copied().unwrap_or(0)));
+        for k in fallback {
+            if keys.len() >= 3 {
+                break;
+            }
+            if !keys.iter().any(|x| x == k) {
+                keys.push(k.to_string());
+            }
+        }
         keys
     }
 
@@ -4685,10 +5108,10 @@ impl AppRoot {
             .border_color(t.border_strong)
             .child(zone_recorder(&self.bar_zone));
         for key in self.top_reactions() {
-            let mine = msg.reactions.iter().any(|(k, _, m)| k == key && *m);
-            let face: AnyElement = match self.reaction_images.get(key) {
+            let mine = msg.reactions.iter().any(|(k, _, m)| *k == key && *m);
+            let face: AnyElement = match self.reaction_images.get(&key) {
                 Some(img) => gpui::img(img.clone()).size(px(16.)).into_any_element(),
-                None => div().text_size(px(15.)).child(reaction_fallback(key)).into_any_element(),
+                None => div().text_size(px(15.)).child(reaction_fallback(&key)).into_any_element(),
             };
             bar = bar.child(
                 btn()
@@ -4697,8 +5120,8 @@ impl AppRoot {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener({
-                            let msg_id = msg_id.clone();
-                            move |this, _, _, cx| this.toggle_reaction(&msg_id, key, !mine, cx)
+                            let (msg_id, key) = (msg_id.clone(), key.clone());
+                            move |this, _, _, cx| this.toggle_reaction(&msg_id, &key, !mine, cx)
                         }),
                     ),
             );
@@ -5402,6 +5825,12 @@ impl Render for AppRoot {
             self.input
                 .update(cx, |state, cx| state.set_value(&text, window, cx));
         }
+        if let Some(text) = self.pending_prefill_status.take() {
+            let handle = self.status_input.read(cx).focus_handle(cx);
+            self.status_input
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
+            window.focus(&handle, cx);
+        }
 
         // Reactor-bar hover grace: unmount only after the pointer has been
         // off both the bubble and the bar for a beat. While the message's
@@ -5497,12 +5926,18 @@ impl Render for AppRoot {
                     this.open_search(cx);
                     cx.stop_propagation();
                 } else if ks.key == "escape"
-                    && (this.reaction_picker.is_some() || this.msg_menu.is_some() || this.sidebar_menu.is_some() || this.event_flyout.is_some())
+                    && (this.reaction_picker.is_some()
+                        || this.msg_menu.is_some()
+                        || this.sidebar_menu.is_some()
+                        || this.event_flyout.is_some()
+                        || this.presence_menu.is_some())
                 {
                     this.reaction_picker = None;
                     this.msg_menu = None;
                     this.sidebar_menu = None;
                     this.event_flyout = None;
+                    this.presence_menu = None;
+                    this.status_editing = false;
                     cx.notify();
                     cx.stop_propagation();
                 } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some()) && !this.search_open && this.event_modal.is_none() {
@@ -5538,6 +5973,7 @@ impl Render for AppRoot {
             .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
             .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, window, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
+            .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
@@ -7112,6 +7548,7 @@ fn build_sidebar(
                     member_ids: Vec::new(),
                     last_time: None,
                     last_id: None,
+                    muted: false,
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -7142,6 +7579,7 @@ fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: C
         }
         found = true;
         existing.unread = fresh.unread;
+        existing.muted = fresh.muted;
         if fresh.last_id.is_some() {
             existing.last_id = fresh.last_id.clone();
         }
@@ -7212,6 +7650,7 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         member_ids: Vec::new(),
         last_time: None,
         last_id: None,
+        muted: false,
     }
 }
 
@@ -7220,6 +7659,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
     if c.id.starts_with("48:") {
         let mut vm = synthesize_chat(&c.id, my_mri.strip_prefix("8:orgid:").unwrap_or(""), my_name);
         vm.unread = !c.is_read;
+        vm.muted = c.is_muted;
         if let Some(m) = c.last_message.as_ref() {
             vm.last_id = m.id.clone();
             if let Some(content) = m.content.as_deref() {
@@ -7314,6 +7754,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         member_ids,
         last_time: last.and_then(|m| m.compose_time.clone()),
         last_id: last.and_then(|m| m.id.clone()),
+        muted: c.is_muted,
     }
 }
 
@@ -7859,6 +8300,7 @@ mod delta_tests {
             member_ids: Vec::new(),
             last_time: time.map(String::from),
             last_id: None,
+            muted: false,
         }
     }
 
