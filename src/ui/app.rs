@@ -287,6 +287,8 @@ struct SidebarMenu {
     unread: bool,
     /// The section (folder) the chat is filed under, if any.
     section: Option<String>,
+    /// The "Move to section" submenu is out.
+    sections_open: bool,
     muted: bool,
     pos: gpui::Point<Pixels>,
 }
@@ -546,6 +548,9 @@ pub struct AppRoot {
     /// against them when an overlay closes or a grace runs out.
     bubble_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     bar_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// Where the sidebar menu's "Move to section" row was painted, for the
+    /// submenu to hang off.
+    section_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Calendar event whose full details dialog is open (double-click).
     event_modal: Option<EventVm>,
     /// Calendar event whose flyout is open (single click), and where.
@@ -1067,6 +1072,7 @@ impl AppRoot {
             hover_pinned: false,
             bubble_zone: Default::default(),
             bar_zone: Default::default(),
+            section_row_zone: Default::default(),
             event_modal: None,
             event_flyout: None,
             graph_calendars: Vec::new(),
@@ -4962,7 +4968,7 @@ impl AppRoot {
     pub(super) fn open_sidebar_menu(&mut self, id: String, unread: bool, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         let section = self.section_of(&id);
         let muted = self.is_muted(&id);
-        self.sidebar_menu = Some(SidebarMenu { id, unread, section, muted, pos });
+        self.sidebar_menu = Some(SidebarMenu { id, unread, section, sections_open: false, muted, pos });
         cx.notify();
     }
 
@@ -5338,7 +5344,11 @@ impl AppRoot {
         let client = self.client.clone();
         self.spawn_api(cx, async move { client.folder_actions(version, actions).await }, |this, result, cx| match result {
             Ok(f) => {
-                this.folders_state = Some(f);
+                // The response carries only the folders the actions touched.
+                match this.folders_state.as_mut() {
+                    Some(state) => state.merge(f),
+                    None => this.folders_state = Some(f),
+                }
                 this.updates_sync_token = None;
                 this.load_updates(true, cx);
             }
@@ -5399,12 +5409,15 @@ impl AppRoot {
     }
 
     /// The sidebar chat's right-click menu, themed like the message menus.
+    /// Sections sit behind "Move to section", a submenu that opens beside
+    /// the row on hover and closes when another row is hovered.
     fn render_sidebar_menu(&self, m: SidebarMenu, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let pos = m.pos;
-        let row = move |label: &str| {
+        let row = move |id: &'static str, label: &str| {
             div()
+                .id(id)
                 .px(px(10.))
                 .py(px(5.))
                 .rounded(px(6.))
@@ -5413,80 +5426,86 @@ impl AppRoot {
                 .hover(move |d| d.bg(hover_bg))
                 .child(label.to_string())
         };
+        // Hovering any plain row puts the submenu away.
+        let close_sections = || {
+            cx.listener(|this, hovered: &bool, _, cx| {
+                if let Some(m) = this.sidebar_menu.as_mut() {
+                    if *hovered && m.sections_open {
+                        m.sections_open = false;
+                        cx.notify();
+                    }
+                }
+            })
+        };
         let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(170.));
-        // Sections, like the official client's "Move to": a tick on the one
-        // the chat is in; picking another moves it there.
         let sections = self.sections();
         if !sections.is_empty() {
             menu = menu.child(
-                div()
-                    .px(px(10.))
-                    .pt(px(4.))
-                    .pb(px(2.))
-                    .text_size(px(11.))
-                    .text_color(t.text_tertiary)
-                    .child("Section"),
+                row("sidebar-menu-sections", "Move to section")
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .when(m.sections_open, |d| d.bg(hover_bg))
+                    .child(icon("chevron-right", 13., t.text_tertiary))
+                    .child(zone_recorder(&self.section_row_zone))
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if let Some(m) = this.sidebar_menu.as_mut() {
+                            if *hovered && !m.sections_open {
+                                m.sections_open = true;
+                                cx.notify();
+                            }
+                        }
+                    }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(m) = this.sidebar_menu.as_mut() {
+                                m.sections_open = !m.sections_open;
+                                cx.notify();
+                            }
+                        }),
+                    ),
             );
-            for (sid, name) in sections {
-                let on = m.section.as_deref() == Some(sid.as_str());
-                let id = m.id.clone();
-                menu = menu.child(
-                    row(&name)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.))
-                        .when(on, |d| d.child(icon("check", 13., t.accent)))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.sidebar_menu = None;
-                                this.move_to_section(&id, Some(sid.clone()), cx);
-                            }),
-                        ),
-                );
-            }
-            if m.section.is_some() {
-                let id = m.id.clone();
-                menu = menu.child(row("Remove from section").on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.sidebar_menu = None;
-                        this.move_to_section(&id, None, cx);
-                    }),
-                ));
-            }
-            menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
         }
         {
             let id = m.id.clone();
             let unread = m.unread;
-            menu = menu.child(row(if unread { "Mark as read" } else { "Mark as unread" }).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.sidebar_menu = None;
-                    if unread {
-                        this.mark_chat_read(&id, cx);
-                    } else {
-                        this.mark_chat_unread(&id, cx);
-                    }
-                }),
-            ));
+            menu = menu.child(
+                row("sidebar-menu-read", if unread { "Mark as read" } else { "Mark as unread" })
+                    .on_hover(close_sections())
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.sidebar_menu = None;
+                            if unread {
+                                this.mark_chat_read(&id, cx);
+                            } else {
+                                this.mark_chat_unread(&id, cx);
+                            }
+                        }),
+                    ),
+            );
         }
         {
             let id = m.id.clone();
-            menu = menu.child(row(if m.muted { "Unmute" } else { "Mute" }).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.sidebar_menu = None;
-                    this.toggle_chat_mute(&id, cx);
-                }),
-            ));
+            menu = menu.child(
+                row("sidebar-menu-mute", if m.muted { "Unmute" } else { "Mute" })
+                    .on_hover(close_sections())
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.sidebar_menu = None;
+                            this.toggle_chat_mute(&id, cx);
+                        }),
+                    ),
+            );
         }
         menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
         {
             let id = m.id.clone();
-            menu = menu.child(row("Hide").on_mouse_down(
+            menu = menu.child(row("sidebar-menu-hide", "Hide").on_hover(close_sections()).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     this.sidebar_menu = None;
@@ -5494,7 +5513,77 @@ impl AppRoot {
                 }),
             ));
         }
-        let menu = menu;
+        let panel = |menu: gpui::Div| {
+            menu.bg(t.raised)
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.border_strong)
+                .occlude()
+                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+        };
+
+        // The submenu, beside the row it hangs off (its bounds come from the
+        // frame that opened it).
+        let submenu = (m.sections_open && !sections.is_empty())
+            .then(|| self.section_row_zone.get())
+            .flatten()
+            .map(|row_bounds| {
+                let mut sub = v_flex().p(px(4.)).gap(px(1.)).min_w(px(150.));
+                for (sid, name) in sections {
+                    let on = m.section.as_deref() == Some(sid.as_str());
+                    let id = m.id.clone();
+                    sub = sub.child(
+                        div()
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(6.))
+                            .text_size(px(13.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(name)
+                            .when(on, |d| d.child(icon("check", 13., t.accent)))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.sidebar_menu = None;
+                                    this.move_to_section(&id, Some(sid.clone()), cx);
+                                }),
+                            ),
+                    );
+                }
+                if m.section.is_some() {
+                    let id = m.id.clone();
+                    sub = sub.child(div().h(px(1.)).my(px(3.)).bg(t.border)).child(
+                        div()
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(6.))
+                            .text_size(px(13.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child("Remove from section")
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.sidebar_menu = None;
+                                    this.move_to_section(&id, None, cx);
+                                }),
+                            ),
+                    );
+                }
+                gpui::deferred(
+                    gpui::anchored()
+                        .position(gpui::point(row_bounds.right() - px(2.), row_bounds.top() - px(5.)))
+                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                        .child(panel(sub)),
+                )
+                .with_priority(61)
+            });
+
         div()
             .id("sidebar-menu-scrim")
             .absolute()
@@ -5512,17 +5601,11 @@ impl AppRoot {
                     gpui::anchored()
                         .position(pos)
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(
-                            menu.bg(t.raised)
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .occlude()
-                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())),
-                        ),
+                        .child(panel(menu)),
                 )
                 .with_priority(60),
             )
+            .children(submenu)
     }
 
     fn open_msg_menu(&mut self, ix: usize, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {

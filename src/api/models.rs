@@ -494,6 +494,27 @@ pub struct FoldersResponse {
     pub folder_hierarchy_version: u64,
     #[serde(default)]
     pub conversation_folders: Vec<Folder>,
+    /// A write's response carries only the folders it touched.
+    #[serde(default)]
+    pub is_partial_response: bool,
+}
+
+impl FoldersResponse {
+    /// Fold a write's (partial) response into the full tree: the touched
+    /// folders replace their old versions, the rest stay.
+    pub fn merge(&mut self, update: FoldersResponse) {
+        self.folder_hierarchy_version = update.folder_hierarchy_version;
+        if !update.is_partial_response {
+            self.conversation_folders = update.conversation_folders;
+            return;
+        }
+        for folder in update.conversation_folders {
+            match self.conversation_folders.iter_mut().find(|f| f.id == folder.id) {
+                Some(existing) => *existing = folder,
+                None => self.conversation_folders.push(folder),
+            }
+        }
+    }
 }
 
 // ---- Microsoft Graph: calendars and events ----
@@ -660,4 +681,46 @@ pub struct Emoticon {
     pub document_id: Option<String>,
     #[serde(default)]
     pub is_deleted: bool,
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    fn folder(id: &str, items: &[&str]) -> Folder {
+        Folder {
+            id: id.into(),
+            name: Some(id.into()),
+            folder_type: Some("UserCreated".into()),
+            is_expanded: true,
+            conversation_folder_items: items.iter().map(|c| FolderItem { conversation_id: c.to_string() }).collect(),
+        }
+    }
+
+    #[test]
+    fn a_write_response_replaces_only_the_folders_it_carries() {
+        let mut tree = FoldersResponse {
+            folder_hierarchy_version: 1,
+            conversation_folders: vec![folder("Pinned", &["a"]), folder("ARKE", &["b"])],
+            is_partial_response: false,
+        };
+        tree.merge(FoldersResponse {
+            folder_hierarchy_version: 2,
+            conversation_folders: vec![folder("Pinned", &[])],
+            is_partial_response: true,
+        });
+        assert_eq!(tree.folder_hierarchy_version, 2);
+        let names: Vec<_> = tree.conversation_folders.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(names, ["Pinned", "ARKE"]);
+        assert!(tree.conversation_folders[0].conversation_folder_items.is_empty());
+        assert_eq!(tree.conversation_folders[1].conversation_folder_items.len(), 1);
+
+        // A full response is the new truth.
+        tree.merge(FoldersResponse {
+            folder_hierarchy_version: 3,
+            conversation_folders: vec![folder("ARKE", &["b", "c"])],
+            is_partial_response: false,
+        });
+        assert_eq!(tree.conversation_folders.len(), 1);
+    }
 }
