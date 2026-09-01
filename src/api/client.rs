@@ -982,15 +982,32 @@ impl TeamsClient {
         (!bytes.is_empty()).then(|| Ok(bytes.to_vec())).transpose()
     }
 
-    /// A channel's posts as the official threads view shows them: each root
-    /// with all of its replies, ordered by latest activity (newest first).
+    /// A channel's posts as the official threads view shows them. Two
+    /// queries, as the web client makes them: `modality=conversational`
+    /// lists every root (`threadedPostsOnly` alone drops posts nobody has
+    /// answered), `threadedPostsOnly=true` carries each answered chain's
+    /// replies. Merged by post id.
     pub async fn get_channel_posts(&self, channel_id: &str, team_id: &str) -> Result<crate::api::models::PostsResponse> {
+        let roots = self.channel_posts_page(channel_id, team_id, "modality=conversational").await?;
+        let threaded = self.channel_posts_page(channel_id, team_id, "threadedPostsOnly=true").await?;
+        let mut merged = roots;
+        for post in threaded.posts {
+            match merged.posts.iter_mut().find(|p| p.id == post.id) {
+                Some(existing) => *existing = post,
+                None => merged.posts.push(post),
+            }
+        }
+        Ok(merged)
+    }
+
+    async fn channel_posts_page(&self, channel_id: &str, team_id: &str, query: &str) -> Result<crate::api::models::PostsResponse> {
         let token = self.tokens.token(consts::RES_CSA).await?;
         let url = format!(
-            "{}/api/csa/{}/api/v1/containers/{}/posts?threadedPostsOnly=true&pageSize=40&teamId={}",
+            "{}/api/csa/{}/api/v1/containers/{}/posts?{}&pageSize=40&teamId={}",
             consts::API_BASE,
             consts::REGION,
             encode_conv_id(channel_id),
+            query,
             team_id
         );
         trace_request("GET", &url);

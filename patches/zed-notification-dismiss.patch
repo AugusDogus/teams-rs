@@ -1,0 +1,95 @@
+diff --git a/crates/gpui_linux/src/linux/system_notifications.rs b/crates/gpui_linux/src/linux/system_notifications.rs
+index 4718a2d..e0d05e2 100644
+--- a/crates/gpui_linux/src/linux/system_notifications.rs
++++ b/crates/gpui_linux/src/linux/system_notifications.rs
+@@ -30,6 +30,23 @@ static ACTIVATION_TOKENS: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+ /// window activation to spend.
+ static PENDING_ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
+ 
++/// Live notifications by caller tag, with the server-assigned id
++/// `CloseNotification` needs; a re-shown tag replaces its entry.
++static SHOWN_NOTIFICATIONS: Mutex<Vec<(SharedString, u32)>> = Mutex::new(Vec::new());
++
++fn remember_notification(tag: &SharedString, id: u32) {
++    if let Ok(mut shown) = SHOWN_NOTIFICATIONS.lock() {
++        shown.retain(|(t, _)| t != tag);
++        shown.push((tag.clone(), id));
++    }
++}
++
++fn forget_notification(id: u32) {
++    if let Ok(mut shown) = SHOWN_NOTIFICATIONS.lock() {
++        shown.retain(|(_, i)| *i != id);
++    }
++}
++
+ pub(crate) fn take_activation_token() -> Option<String> {
+     PENDING_ACTIVATION_TOKEN.lock().ok()?.take()
+ }
+@@ -141,6 +158,7 @@ impl SystemNotificationState {
+             .spawn(move || match built.show() {
+                 Ok(handle) => {
+                     let notification_id = handle.id();
++                    remember_notification(&tag, notification_id);
+                     handle.wait_for_action(|action| {
+                     let action_id = match action {
+                         // Sent by `notify-rust` when the notification closes
+@@ -159,9 +177,12 @@ impl SystemNotificationState {
+                     };
+                     stash_activation_token(notification_id);
+                     sender
+-                        .unbounded_send(SystemNotificationResponse { tag, action_id })
++                        .unbounded_send(SystemNotificationResponse { tag: tag.clone(), action_id })
+                         .ok();
+-                    })
++                    });
++                    // `wait_for_action` returns once the notification is gone
++                    // (activated, dismissed, or closed by us).
++                    forget_notification(notification_id);
+                 }
+                 Err(error) => log::warn!("failed to show system notification: {error}"),
+             });
+@@ -170,10 +191,39 @@ impl SystemNotificationState {
+         }
+     }
+ 
+-    pub(crate) fn dismiss(&self, _tag: &str) {
+-        // The XDG notifications protocol only allows closing via the
+-        // server-assigned id on a live handle, which `wait_for_action`
+-        // consumes; stale notifications simply age out of the shade.
++    pub(crate) fn dismiss(&self, tag: &str) {
++        // The protocol closes by server-assigned id; ours are remembered as
++        // notifications are shown. Off the UI thread: closing connects to
++        // the session bus.
++        let id = SHOWN_NOTIFICATIONS.lock().ok().and_then(|mut shown| {
++            let ix = shown.iter().position(|(t, _)| t.as_ref() == tag)?;
++            Some(shown.remove(ix).1)
++        });
++        let Some(id) = id else { return };
++        let spawned = std::thread::Builder::new()
++            .name("notification-dismiss".to_string())
++            .spawn(move || {
++                let close = || -> ashpd::zbus::Result<()> {
++                    ashpd::zbus::block_on(async {
++                        let connection = ashpd::zbus::Connection::session().await?;
++                        let proxy = ashpd::zbus::Proxy::new(
++                            &connection,
++                            "org.freedesktop.Notifications",
++                            "/org/freedesktop/Notifications",
++                            "org.freedesktop.Notifications",
++                        )
++                        .await?;
++                        proxy.call_method("CloseNotification", &(id)).await?;
++                        Ok(())
++                    })
++                };
++                if let Err(error) = close() {
++                    log::warn!("couldn't close notification {id}: {error}");
++                }
++            });
++        if let Err(error) = spawned {
++            log::warn!("failed to spawn the notification-dismiss thread: {error}");
++        }
+     }
+ 
+     pub(crate) fn on_response(

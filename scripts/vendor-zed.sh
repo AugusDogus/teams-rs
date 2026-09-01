@@ -20,6 +20,10 @@
 #                                measurements, as hints) across its first
 #                                layout and width changes instead of zeroing
 #                                them, so the scroll range and scrollbar hold.
+#   zed-notification-dismiss.patch
+#                                dismiss_system_notification() really closes
+#                                the notification: server ids are remembered
+#                                per tag and closed via CloseNotification.
 #   zed-notification-activation-token.patch
 #                                Clicking a desktop notification: the
 #                                notification server's xdg-activation token is

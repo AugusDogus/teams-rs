@@ -3255,6 +3255,8 @@ impl AppRoot {
             return;
         }
         let opened_at = std::time::Instant::now();
+        // Opening the chat answers its notification.
+        cx.dismiss_system_notification(&id);
         self.open_thread = None;
         self.channel_threads.clear();
         // Opening a chat reads it: clear the badge now instead of waiting a
@@ -7602,7 +7604,14 @@ impl Render for AppRoot {
             window.focus(&handle, cx);
         }
 
-        self.window_active = window.is_window_active();
+        let was_active = std::mem::replace(&mut self.window_active, window.is_window_active());
+        // Coming back to the window with a chat open answers that chat's
+        // notification, as clicking it would have.
+        if self.window_active && !was_active {
+            if let Some(open) = self.selected.clone() {
+                cx.dismiss_system_notification(&open);
+            }
+        }
         // Reactor-bar hover grace: unmount only after the pointer has been
         // off both the bubble and the bar for a beat. While the message's
         // menu or picker is open the bar is pinned; when that closes, the
@@ -9633,13 +9642,14 @@ pub(super) fn rel_time(iso: &str) -> Option<String> {
 }
 
 /// A channel's posts as the threads view shows them: the feed holds only
-/// the roots (ordered by thread activity, newest at the bottom); replies
-/// live in a map for the thread panel. Every message carries its root.
+/// the roots, in the order they were posted (ids are timestamps; replies
+/// bump the pill's time, not the post); replies live in a map for the
+/// thread panel. Every message carries its root.
 fn build_thread_view(
     my_id: &str,
     mut posts: Vec<crate::api::models::ChannelPost>,
 ) -> (Vec<MessageVm>, HashMap<String, Vec<MessageVm>>) {
-    posts.sort_by(|a, b| a.latest_message_time.cmp(&b.latest_message_time));
+    posts.sort_by_key(|p| p.id.parse::<i64>().unwrap_or(i64::MAX));
     let mut roots = Vec::new();
     let mut threads = HashMap::new();
     for post in posts {
