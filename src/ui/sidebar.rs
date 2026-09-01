@@ -271,6 +271,7 @@ impl SidebarView {
                             let name = match kind {
                                 PreviewIcon::Image => "image",
                                 PreviewIcon::File => "paperclip",
+                                PreviewIcon::Video => "video",
                             };
                             h_flex()
                                 .min_w_0()

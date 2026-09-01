@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub enum PreviewIcon {
     Image,
     File,
+    Video,
 }
 
 /// The quoted message a reply is answering, lifted out of the body's
@@ -90,6 +91,10 @@ impl Preview {
         // A reply previews as what was said, not what it quotes.
         let (html, _) = split_reply(html);
         let html = html.as_str();
+        // Recording cards' inner text is "<title>Play"; name them instead.
+        if html.contains("Video.2/CallRecording") {
+            return Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".to_string() };
+        }
         let plain = html_to_text(html).replace('\n', " ");
         let plain = plain.trim();
         if !plain.is_empty() {
@@ -576,5 +581,84 @@ mod code_block_tests {
     #[test]
     fn a_message_without_code_is_one_segment() {
         assert_eq!(split_code_blocks("<p>hi</p>"), vec![BodySegment::Html("<p>hi</p>".into())]);
+    }
+}
+
+/// A meeting or call recording message (`RichText/Media_CallRecording`):
+/// what its `URIObject` carries for the tile the official client draws.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingCard {
+    pub title: String,
+    /// The SharePoint/OneDrive playback link.
+    pub href: String,
+    /// AMS object id of the thumbnail (fetched authed, like message images).
+    pub thumbnail_id: Option<String>,
+    /// "36:11" style.
+    pub duration: Option<String>,
+}
+
+/// `None` for interim chunk messages (no playback link yet): the finished
+/// recording arrives as its own message.
+pub fn parse_recording_card(content: &str) -> Option<RecordingCard> {
+    if !content.contains("Video.2/CallRecording") {
+        return None;
+    }
+    let between = |open: &str, close: &str| -> Option<&str> {
+        let start = content.find(open)? + open.len();
+        let end = content[start..].find(close)? + start;
+        Some(&content[start..end])
+    };
+    let href = between("<a href=\"", "\"").filter(|h| !h.is_empty())?.to_string();
+    let title = between("<Title>", "</Title>")
+        .map(html_to_text)
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| "Meeting recording".to_string());
+    let thumbnail_id = attr_values(content, "url_thumbnail")
+        .into_iter()
+        .find(|u| !u.is_empty())
+        .and_then(|u| Some(u.split("/objects/").nth(1)?.split('/').next()?.to_string()));
+    let duration = attr_values(content, "duration").into_iter().find_map(|d| pretty_duration(&d));
+    Some(RecordingCard { title, href, thumbnail_id, duration })
+}
+
+/// "0:36:11.96" -> "36:11", "1:02:03" stays hours-first.
+fn pretty_duration(raw: &str) -> Option<String> {
+    let whole = raw.split('.').next()?;
+    let parts: Vec<&str> = whole.split(':').collect();
+    let [hours, minutes, seconds] = parts.as_slice() else {
+        return Some(whole.to_string());
+    };
+    let (hours, minutes): (u32, u32) = (hours.parse().ok()?, minutes.parse().ok()?);
+    Some(if hours > 0 { format!("{hours}:{minutes:02}:{seconds}") } else { format!("{minutes}:{seconds}") })
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+
+    const CARD: &str = "<URIObject format_version=\"1.1\" type=\"Video.2/CallRecording.1\" url_thumbnail=\"https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-cus-d11-d5f49c5d6b8859eb6a52e462c9270530/views/thumbnail_small\" uri=\"\" version=\"1.0\"><RecordingStatus status=\"Success\" code=\"200\" /><Title>ChatGPT Ads</Title><a href=\"https://example-my.sharepoint.com/:v:/g/personal/k/IQBSe2aw\">Play</a><RecordingContent contentTypes=\"Recording+Transcript\" timestamp=\"2026-08-28T19:07:27Z\" duration=\"0:36:11.96\" canVideoExpire=\"True\"></RecordingContent></URIObject>";
+
+    #[test]
+    fn a_finished_recording_parses_into_a_card() {
+        assert_eq!(
+            parse_recording_card(CARD),
+            Some(RecordingCard {
+                title: "ChatGPT Ads".into(),
+                href: "https://example-my.sharepoint.com/:v:/g/personal/k/IQBSe2aw".into(),
+                thumbnail_id: Some("0-cus-d11-d5f49c5d6b8859eb6a52e462c9270530".into()),
+                duration: Some("36:11".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn an_interim_chunk_with_no_link_is_not_a_card() {
+        let interim = CARD.replace("https://example-my.sharepoint.com/:v:/g/personal/k/IQBSe2aw", "");
+        assert_eq!(parse_recording_card(&interim), None);
+    }
+
+    #[test]
+    fn recordings_preview_as_such() {
+        assert_eq!(Preview::line(CARD, false), Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".into() });
     }
 }

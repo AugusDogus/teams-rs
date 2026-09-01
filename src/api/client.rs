@@ -949,6 +949,11 @@ impl TeamsClient {
         self.fetch_object_view(object_id, "imgo").await
     }
 
+    /// A recording's small thumbnail rendition.
+    pub async fn fetch_object_thumbnail(&self, object_id: &str) -> Result<Option<Vec<u8>>> {
+        self.fetch_object_view(object_id, "thumbnail_small").await
+    }
+
     /// The full-resolution rendition of a message image: the
     /// `imgpsh_fullsize` view the web client fetches when an image is
     /// expanded.

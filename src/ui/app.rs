@@ -39,7 +39,7 @@ use super::autoscroll::AutoScroll;
 use super::scroll::SmoothScroll;
 use super::scroll_target::ScrollTarget;
 use super::settings::SettingsPage;
-use crate::util::{html_to_text, short_time, split_reply, BodySegment, Preview, PreviewIcon, ReplyContext};
+use crate::util::{html_to_text, short_time, split_reply, BodySegment, Preview, PreviewIcon, RecordingCard, ReplyContext};
 
 /// How many Recent chats to reveal per "Show more" click.
 pub(super) const RECENT_PAGE: usize = 20;
@@ -200,6 +200,9 @@ struct MessageVm {
     images: Vec<MsgImage>,
     /// Present if this message was forwarded from elsewhere.
     forwarded: Option<ForwardContext>,
+    /// A meeting/call recording, drawn as a playable tile.
+    #[serde(default)]
+    recording: Option<RecordingCard>,
     /// The emoticon key when the message is a single emoji and nothing else;
     /// rendered large and animated, like Teams.
     #[serde(default)]
@@ -1212,6 +1215,7 @@ impl AppRoot {
                 .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
                 .collect();
             this.fetch_message_images(image_ids, cx);
+            this.fetch_recording_thumbs(cx);
             this.fetch_emoji_anims(cx);
         }
         this.start_realtime(cx);
@@ -2513,6 +2517,7 @@ impl AppRoot {
                         merged.sort_by_key(|m| m.id.parse::<i64>().unwrap_or(i64::MAX));
                         this.messages = merged;
                         this.fetch_message_images(image_ids, cx);
+                        this.fetch_recording_thumbs(cx);
                         this.fetch_avatars_for(sender_ids, cx);
                         cx.notify();
                     }
@@ -2640,6 +2645,91 @@ impl AppRoot {
         );
         self.status = Some("Forwarding…".into());
         cx.notify();
+    }
+
+    /// A meeting recording message as the official client's tile: the
+    /// thumbnail under a play badge, then the title and duration; clicking
+    /// opens the recording in the browser (SharePoint plays it there).
+    fn render_recording_card(&self, msg_id: &str, card: &RecordingCard, t: &Theme, _cx: &mut Context<Self>) -> AnyElement {
+        let thumb = card.thumbnail_id.as_ref().and_then(|id| self.msg_images.get(id)).cloned();
+        let href = card.href.clone();
+        let mut tile = div()
+            .id(SharedString::from(format!("rec-{msg_id}")))
+            .relative()
+            .w(px(340.))
+            .h(px(190.))
+            .rounded(px(8.))
+            .overflow_hidden()
+            .bg(t.overlay)
+            .cursor_pointer()
+            .on_click(move |_, _, cx| cx.open_url(&href));
+        tile = match thumb {
+            Some(img) => tile.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover)),
+            None => tile.child(div().size_full().flex().items_center().justify_center().child(icon("video", 28., t.text_ghost))),
+        };
+        tile = tile.child(
+            div().absolute().inset_0().flex().items_center().justify_center().child(
+                div()
+                    .size(px(44.))
+                    .rounded_full()
+                    .bg(gpui::black().opacity(0.55))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().text_size(px(16.)).text_color(gpui::white()).child("▶")),
+            ),
+        );
+        v_flex()
+            .gap(px(6.))
+            .child(tile)
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .text_size(px(13.))
+                    .child(icon("video", 14., t.text_secondary))
+                    .child(self.text_with_names(&card.title))
+                    .children(
+                        card.duration
+                            .clone()
+                            .map(|d| div().text_size(px(12.)).text_color(t.text_tertiary).child(d)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Fetch the thumbnails of the loaded transcript's recording cards: AMS
+    /// objects like message images, through their thumbnail rendition.
+    fn fetch_recording_thumbs(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .messages
+            .iter()
+            .filter_map(|m| m.recording.as_ref()?.thumbnail_id.clone())
+            .collect();
+        for oid in ids {
+            if !self.msg_images_requested.insert(oid.clone()) {
+                continue;
+            }
+            if let Some(bytes) = store::load_image(&format!("msgimg-{oid}")) {
+                let fmt = guess_image_format(&bytes);
+                self.msg_images.insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                continue;
+            }
+            let client = self.client.clone();
+            let fetch_id = oid.clone();
+            self.spawn_api(
+                cx,
+                async move { client.fetch_object_thumbnail(&fetch_id).await },
+                move |this, result, cx| {
+                    if let Ok(Some(bytes)) = result {
+                        store::save_image(&format!("msgimg-{oid}"), &bytes);
+                        let fmt = guess_image_format(&bytes);
+                        this.msg_images.insert(oid.clone(), Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                        cx.notify();
+                    }
+                },
+            );
+        }
     }
 
     /// A message's code block, like the official client's: a header with
@@ -3151,6 +3241,7 @@ impl AppRoot {
         // it (that growth, plus the re-pin, read as a scroll snap on open).
         let image_ids: Vec<String> = self.messages.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect();
         self.fetch_message_images(image_ids, cx);
+        self.fetch_recording_thumbs(cx);
         // The next render replaces the list's items and lands at the end.
         self.transcript_reset = true;
         self.fetch_emoji_anims(cx);
@@ -3289,6 +3380,7 @@ impl AppRoot {
                                 .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
                                 .collect();
                         this.fetch_message_images(image_ids, cx);
+                        this.fetch_recording_thumbs(cx);
                         let new_last = this.messages.last().map(|m| m.time.clone());
                         let changed = new_last != this.last_message_id;
                         this.last_message_id = new_last;
@@ -7442,17 +7534,21 @@ impl AppRoot {
         };
         // Code blocks are drawn apart from the prose: the HTML renderer would
         // flatten their whitespace and line breaks.
-        let mut body_col = v_flex().gap(px(6.));
-        for (n, segment) in crate::util::split_code_blocks(&html).into_iter().enumerate() {
-            body_col = body_col.child(match segment {
-                BodySegment::Html(h) => TextView::html(SharedString::from(format!("m-{}-{n}", msg.id)), h)
-                    .selectable(true)
-                    .on_link_click(on_link.clone())
-                    .into_any_element(),
-                BodySegment::Code { language, code } => self.render_code_block(&msg.id, n, language.as_deref(), code, &t, cx),
-            });
-        }
-        let body = body_col.into_any_element();
+        let body = if let Some(card) = &msg.recording {
+            self.render_recording_card(&msg.id, card, &t, cx)
+        } else {
+            let mut body_col = v_flex().gap(px(6.));
+            for (n, segment) in crate::util::split_code_blocks(&html).into_iter().enumerate() {
+                body_col = body_col.child(match segment {
+                    BodySegment::Html(h) => TextView::html(SharedString::from(format!("m-{}-{n}", msg.id)), h)
+                        .selectable(true)
+                        .on_link_click(on_link.clone())
+                        .into_any_element(),
+                    BodySegment::Code { language, code } => self.render_code_block(&msg.id, n, language.as_deref(), code, &t, cx),
+                });
+            }
+            body_col.into_any_element()
+        };
         let receipt = is_last_own.then(|| self.is_seen(msg)).flatten();
         // Standalone emoji play their animated artwork bare (no bubble), like
         // Teams; until it loads, the static bubble below is the fallback.
@@ -9244,16 +9340,25 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
     let mut vms: Vec<MessageVm> = msgs.into_iter()
         .filter(|m| {
             matches!(m.kind.as_deref(), Some("Message"))
-                && matches!(m.messagetype.as_deref(), Some("RichText/Html") | Some("Text"))
+                && matches!(
+                    m.messagetype.as_deref(),
+                    Some("RichText/Html") | Some("Text") | Some("RichText/Media_CallRecording")
+                )
         })
         .filter_map(|m| {
             let content = m.content.clone().unwrap_or_default();
+            let is_recording = matches!(m.messagetype.as_deref(), Some("RichText/Media_CallRecording"));
+            let recording = is_recording.then(|| crate::util::parse_recording_card(&content)).flatten();
+            if is_recording && recording.is_none() {
+                // An interim chunk with nothing to play yet.
+                return None;
+            }
             let (html, images) = process_message_html(&content);
             let (html, reply) = split_reply(&html);
             // Skip messages with neither visible text nor images (control
             // markup). Emoji-only messages have no text but keep their inline
             // `<img>` emoji, so they must survive this filter.
-            if html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img")
+            if recording.is_none() && html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img")
             {
                 return None;
             }
@@ -9284,6 +9389,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 reactions,
                 images,
                 forwarded: m.forward_context(),
+                recording,
                 standalone_emoji,
                 reply,
             })
