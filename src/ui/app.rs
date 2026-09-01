@@ -6711,14 +6711,14 @@ impl AppRoot {
         gpui::deferred(bar).with_priority(30).into_any_element()
     }
 
-    /// The messages a window selection touches, as `(first, last)` indices:
-    /// the selection's first and last lines matched against the transcript's
-    /// texts (only message bodies take part in a selection).
-    fn selection_message_range(&self, selection: &str) -> Option<(usize, usize)> {
+    /// The messages of `list` a window selection touches, as `(first,
+    /// last)` indices: the selection's first and last lines matched against
+    /// the messages' texts (only message bodies take part in a selection).
+    fn selection_range_in(list: &[&MessageVm], selection: &str) -> Option<(usize, usize)> {
         let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         let lines: Vec<String> = selection.lines().map(norm).filter(|l| !l.is_empty()).collect();
         let (first, last) = (lines.first()?, lines.last()?);
-        let texts: Vec<String> = self.messages.iter().map(|m| norm(&html_to_text(&m.html))).collect();
+        let texts: Vec<String> = list.iter().map(|m| norm(&html_to_text(&m.html))).collect();
         let start = texts.iter().position(|t| t.contains(first.as_str()))?;
         let end = start + texts[start..].iter().position(|t| t.contains(last.as_str()))?;
         Some((start, end))
@@ -6727,45 +6727,64 @@ impl AppRoot {
     /// A selection spanning messages, rendered as a markdown transcript
     /// (name, time, reply/forward context, body with links and fences);
     /// `None` within a single message, where the plain text is less
-    /// surprising.
+    /// surprising. The open thread panel's messages are tried first, then
+    /// the feed.
     fn selection_as_markdown(&self, selection: &str) -> Option<String> {
-        let (first, last) = self.selection_message_range(selection)?;
-        if first == last {
-            return None;
+        let thread: Vec<&MessageVm> = self
+            .open_thread
+            .as_ref()
+            .map(|root| {
+                self.messages
+                    .iter()
+                    .filter(|m| &m.id == root)
+                    .chain(self.channel_threads.get(root).into_iter().flatten())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let feed: Vec<&MessageVm> = self.messages.iter().collect();
+        for list in [&thread, &feed] {
+            let Some((first, last)) = Self::selection_range_in(list, selection) else { continue };
+            if first == last {
+                return None;
+            }
+            let blocks: Vec<String> = list[first..=last].iter().map(|m| self.message_markdown(m)).collect();
+            return Some(blocks.join("\n").trim_end().to_string());
         }
+        None
+    }
+
+    /// One message's block of the copied markdown transcript.
+    fn message_markdown(&self, m: &MessageVm) -> String {
         let mut out = String::new();
-        for m in &self.messages[first..=last] {
-            let name = if m.from_me { self.my_name.clone() } else { m.sender.clone() };
-            out.push_str(&format!("**{name}** · {}\n", m.time));
-            if let Some(fwd) = &m.forwarded {
-                let who = self.names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
-                let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
-                let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
-                out.push_str(&format!("> ↪ Forwarded from **{who}**{when}\n"));
-            }
-            if let Some(r) = &m.reply {
-                let preview: String = r.preview.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
-                out.push_str(&format!("> ↩ Replying to **{}**: {preview}\n", r.author));
-            }
-            match &m.recording {
-                Some(card) => {
-                    let duration = card.duration.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
-                    out.push_str(&format!("[Meeting recording: {}]({}){duration}\n", card.title, card.href));
-                }
-                None => {
-                    let body = crate::util::html_to_markdown(&m.html);
-                    if !body.is_empty() {
-                        out.push_str(&body);
-                        out.push('\n');
-                    }
-                }
-            }
-            for _ in &m.images {
-                out.push_str("[Image]\n");
-            }
-            out.push('\n');
+        let name = if m.from_me { self.my_name.clone() } else { m.sender.clone() };
+        out.push_str(&format!("**{name}** · {}\n", m.time));
+        if let Some(fwd) = &m.forwarded {
+            let who = self.names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
+            let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
+            let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
+            out.push_str(&format!("> ↪ Forwarded from **{who}**{when}\n"));
         }
-        Some(out.trim_end().to_string())
+        if let Some(r) = &m.reply {
+            let preview: String = r.preview.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
+            out.push_str(&format!("> ↩ Replying to **{}**: {preview}\n", r.author));
+        }
+        match &m.recording {
+            Some(card) => {
+                let duration = card.duration.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+                out.push_str(&format!("[Meeting recording: {}]({}){duration}\n", card.title, card.href));
+            }
+            None => {
+                let body = crate::util::html_to_markdown(&m.html);
+                if !body.is_empty() {
+                    out.push_str(&body);
+                    out.push('\n');
+                }
+            }
+        }
+        for _ in &m.images {
+            out.push_str("[Image]\n");
+        }
+        out
     }
 
     /// The "N replies" pill under a channel root, opening its thread panel.
