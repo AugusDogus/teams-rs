@@ -3300,7 +3300,9 @@ impl AppRoot {
                             this.read_receipts_at = Some(std::time::Instant::now());
                             this.load_read_receipts(cx);
                         }
-                        if !silent || changed {
+                        // A restored chat's first load counts as an open,
+                        // read_sent being empty until the first send.
+                        if !silent || changed || this.read_sent.is_none() {
                             this.mark_open_conversation_read(cx);
                         }
                         // New messages: the list follows its tail on its own
@@ -3832,9 +3834,14 @@ impl AppRoot {
             return;
         }
         let Some(conv_id) = self.selected.clone() else { return };
-        let Some(last) = self.messages.last() else { return };
-        let Ok(id) = last.id.parse::<i64>() else { return };
-        let key = (conv_id.clone(), last.id.clone());
+        // The chat's true last message can be newer than the newest rendered
+        // one (recording cards and other system messages aren't rendered):
+        // read up to whichever is newest, or the chat comes back unread on
+        // the next cold boot.
+        let rendered = self.messages.last().and_then(|m| m.id.parse::<i64>().ok());
+        let listed = self.find_chat(&conv_id).and_then(|c| c.last_id.as_deref()?.parse::<i64>().ok());
+        let Some(id) = rendered.max(listed) else { return };
+        let key = (conv_id.clone(), id.to_string());
         if self.read_sent.as_ref() == Some(&key) {
             return;
         }
