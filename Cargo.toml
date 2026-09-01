@@ -53,6 +53,8 @@ str0m = { version = "0.23", default-features = false, features = ["openssl", "ve
 # PipeWire host so device lists are the real PipeWire nodes (not every ALSA PCM)
 # and streams can target a chosen device. Falls back to ALSA where PipeWire is absent.
 cpal = { version = "0.18", features = ["pipewire"] }
+# The notification sound (Teams' own mp3 from its CDN), decoded in Rust.
+symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
 openh264 = "0.9"

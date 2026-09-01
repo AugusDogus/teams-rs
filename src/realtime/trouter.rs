@@ -27,6 +27,21 @@ use crate::consts;
 #[derive(Debug, Clone)]
 pub struct TrouterEvent {
     pub conversation_id: String,
+    /// The message itself when the push was a new message (not an edit,
+    /// reaction or read receipt), for notifying without a round trip.
+    pub message: Option<PushMessage>,
+}
+
+/// What a new-message push carries that a notification needs.
+#[derive(Debug, Clone)]
+pub struct PushMessage {
+    pub id: String,
+    pub sender_name: String,
+    /// `8:orgid:<id>` of the sender.
+    pub sender_mri: String,
+    /// The message HTML.
+    pub content: String,
+    pub message_type: String,
 }
 
 const CLIENT_VERSION: &str = "1415/26080200616";
@@ -154,10 +169,8 @@ async fn connect_once(
                 if !id.is_empty() {
                     ws.send(Message::Text(format!("6:::{id}"))).await.ok();
                 }
-                if let Some(conv) = parse_new_message(data) {
-                    let _ = tx.unbounded_send(TrouterEvent {
-                        conversation_id: conv,
-                    });
+                if let Some((conv, message)) = parse_new_message(data) {
+                    let _ = tx.unbounded_send(TrouterEvent { conversation_id: conv, message });
                 }
             }
             _ => {}
@@ -204,7 +217,7 @@ async fn register(tokens: &Arc<TokenManager>, epid: &str, surl: &str) -> Result<
 /// Parse a `3:::` push envelope and return the conversation id if it is a new
 /// message. The envelope is `{url, body: "<json string>"}`, where the inner
 /// body has `resourceType` and a `resource` with a `conversationLink`.
-fn parse_new_message(data: &str) -> Option<String> {
+fn parse_new_message(data: &str) -> Option<(String, Option<PushMessage>)> {
     let envelope: serde_json::Value = serde_json::from_str(data).ok()?;
     let body_str = envelope.get("body")?.as_str()?;
     let body: serde_json::Value = serde_json::from_str(body_str).ok()?;
@@ -213,6 +226,15 @@ fn parse_new_message(data: &str) -> Option<String> {
         return None;
     }
     let resource = body.get("resource")?;
+    let text = |k: &str| resource.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let message = (rt == "NewMessage").then(|| PushMessage {
+        id: text("id"),
+        sender_name: text("imdisplayname"),
+        // `from` is a contacts URL ending in the MRI.
+        sender_mri: text("from").rsplit('/').next().unwrap_or("").to_string(),
+        content: text("content"),
+        message_type: text("messagetype"),
+    });
     // Prefer the explicit conversation link, then `to`, then `conversationid`.
     let conv = resource
         .get("conversationLink")
@@ -231,7 +253,43 @@ fn parse_new_message(data: &str) -> Option<String> {
                 .and_then(|t| t.as_str())
                 .map(|s| s.to_string())
         })?;
-    Some(conv)
+    Some((conv, message))
+}
+
+#[cfg(test)]
+mod push_tests {
+    use super::parse_new_message;
+
+    #[test]
+    fn a_new_message_push_yields_the_message() {
+        let inner = serde_json::json!({
+            "resourceType": "NewMessage",
+            "resource": {
+                "id": "1788275351664",
+                "conversationLink": "https://x/v1/users/ME/conversations/19:abc@thread.v2",
+                "from": "https://x/v1/users/ME/contacts/8:orgid:1111",
+                "imdisplayname": "Henry Langford",
+                "messagetype": "RichText/Html",
+                "content": "<p>hello</p>"
+            }
+        });
+        let envelope = serde_json::json!({ "url": "u", "body": inner.to_string() });
+        let (conv, msg) = parse_new_message(&envelope.to_string()).unwrap();
+        assert_eq!(conv, "19:abc@thread.v2");
+        let msg = msg.unwrap();
+        assert_eq!(msg.sender_name, "Henry Langford");
+        assert_eq!(msg.sender_mri, "8:orgid:1111");
+        assert_eq!(msg.content, "<p>hello</p>");
+    }
+
+    #[test]
+    fn an_update_push_carries_no_message() {
+        let inner = serde_json::json!({ "resourceType": "MessageUpdate", "resource": { "conversationid": "19:abc@thread.v2" } });
+        let envelope = serde_json::json!({ "url": "u", "body": inner.to_string() });
+        let (conv, msg) = parse_new_message(&envelope.to_string()).unwrap();
+        assert_eq!(conv, "19:abc@thread.v2");
+        assert!(msg.is_none());
+    }
 }
 
 fn urlencode(s: &str) -> String {

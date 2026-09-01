@@ -299,6 +299,10 @@ impl AppRoot {
         let receipts_toggle = toggle_switch("read-receipts-toggle", read_receipts, theme, cx, |this, _, cx| this.toggle_read_receipts_pref(cx));
         let streamer_mode = self.prefs.streamer_mode;
         let streamer_toggle = toggle_switch("streamer-mode-toggle", streamer_mode, theme, cx, |this, _, cx| this.toggle_streamer_mode_pref(cx));
+        let notifications = self.prefs.notifications;
+        let notifications_toggle = toggle_switch("notifications-toggle", notifications, theme, cx, |this, _, cx| this.toggle_notifications_pref(cx));
+        let notification_sound = self.prefs.notification_sound;
+        let sound_toggle = toggle_switch("notification-sound-toggle", notification_sound, theme, cx, |this, _, cx| this.toggle_notification_sound_pref(cx));
         card(
             theme,
             vec![
@@ -313,6 +317,18 @@ impl AppRoot {
                     "Read receipts",
                     "Let people know when you've seen their messages, and mark chats you read here as read in your other Teams clients.",
                     receipts_toggle.into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Notifications",
+                    "A desktop notification for each new message that isn't in the chat you're looking at; click it to jump there. Muted chats and Do not disturb stay quiet.",
+                    notifications_toggle.into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Notification sound",
+                    "Play Teams' notification sound along with the notification.",
+                    sound_toggle.into_any_element(),
                 ),
                 setting_row(
                     theme,

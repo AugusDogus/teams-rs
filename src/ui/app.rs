@@ -543,6 +543,13 @@ pub struct AppRoot {
     /// The default calendar's events (the Teams feed), kept apart so a
     /// shared calendar's reload doesn't drop them.
     own_events: Vec<EventVm>,
+    /// Whether our window is the active one (no notification for the open
+    /// chat while it is).
+    window_active: bool,
+    /// The decoded notification sound, once fetched.
+    notify_sound: Option<Arc<crate::notify::Sound>>,
+    /// Our main window, to bring it forward from a notification click.
+    window_handle: gpui::AnyWindowHandle,
     /// AMS object id of the message image expanded in the lightbox overlay.
     lightbox: Option<String>,
     /// Lightbox zoom factor: 1.0 = fit-to-window, up to 8x.
@@ -649,6 +656,16 @@ pub struct Prefs {
     /// calendar but the default one starts unticked).
     #[serde(default)]
     pub shown_calendars: Vec<String>,
+    /// Desktop notifications for new messages.
+    #[serde(default = "default_true")]
+    pub notifications: bool,
+    /// Play Teams' notification sound with them.
+    #[serde(default = "default_true")]
+    pub notification_sound: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Prefs {
@@ -659,6 +676,8 @@ impl Default for Prefs {
             read_receipts: true,
             streamer_mode: false,
             shown_calendars: Vec::new(),
+            notifications: true,
+            notification_sound: true,
         }
     }
 }
@@ -1020,6 +1039,9 @@ impl AppRoot {
             calendars_menu: None,
             shared_events: Vec::new(),
             own_events: Vec::new(),
+            window_active: true,
+            notify_sound: None,
+            window_handle: window.window_handle(),
             lightbox: None,
             lightbox_zoom: 1.0,
             lightbox_pan: (0., 0.),
@@ -1147,6 +1169,22 @@ impl AppRoot {
         this.refresh_folders(cx);
         this.refresh_presence(cx);
         this.load_recent_reactions(cx);
+        this.load_notification_sound(cx);
+        // A click on a notification brings the window forward and opens the
+        // chat it was about (the tag is the conversation id).
+        let me = cx.entity().downgrade();
+        cx.on_system_notification_response(move |response, cx| {
+            let conv = response.tag.to_string();
+            cx.activate(true);
+            let _ = me.update(cx, |this, cx| {
+                let handle = this.window_handle;
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                let title = this.find_chat(&conv).map(|c| c.title.clone()).unwrap_or_else(|| "Chat".into());
+                this.view = AppView::Chat;
+                this.settings_page = None;
+                this.select_conversation(conv, title, cx);
+            });
+        });
         // If we restored an open conversation, refresh it and jump to the end.
         if this.selected.is_some() {
             this.load_messages(true, cx);
@@ -1180,9 +1218,92 @@ impl AppRoot {
 
     fn on_trouter_event(&mut self, ev: TrouterEvent, cx: &mut Context<Self>) {
         // Refresh the open conversation immediately when it gets a new message.
-        if self.selected.as_deref() == Some(ev.conversation_id.as_str()) {
+        let open = self.selected.as_deref() == Some(ev.conversation_id.as_str());
+        if open {
             self.load_messages(true, cx);
         }
+        if let Some(msg) = ev.message {
+            self.maybe_notify(&ev.conversation_id, msg, open, cx);
+        }
+    }
+
+    /// Desktop-notify a new message unless it's ours, the chat is open in an
+    /// active window, the chat is muted, we're on Do not disturb, or the
+    /// user turned notifications off. `TEAMS_NO_NOTIFY=1` disables them
+    /// outright (headless runs).
+    fn maybe_notify(&self, conv_id: &str, msg: crate::realtime::PushMessage, open: bool, cx: &mut Context<Self>) {
+        if !self.prefs.notifications || std::env::var_os("TEAMS_NO_NOTIFY").is_some() {
+            return;
+        }
+        if msg.sender_mri == format!("8:orgid:{}", self.my_id) {
+            return;
+        }
+        if open && self.window_active {
+            return;
+        }
+        if !matches!(msg.message_type.as_str(), "RichText/Html" | "Text" | "RichText/Media_Card") {
+            return;
+        }
+        if self.is_muted(conv_id) {
+            return;
+        }
+        if self.my_presence.as_ref().and_then(|p| p.availability.as_deref()) == Some("DoNotDisturb") {
+            return;
+        }
+        let chat = self.find_chat(conv_id);
+        let group = chat.is_some_and(|c| c.user_id.is_none() && c.member_ids.len() >= 2);
+        let sender = if msg.sender_name.is_empty() { "Someone".to_string() } else { msg.sender_name.clone() };
+        let title = match chat {
+            Some(c) if group || c.user_id.is_none() => format!("{sender} in {}", c.title),
+            _ => sender.clone(),
+        };
+        let mut body: String = html_to_text(&msg.content).trim().replace('\n', " ");
+        if body.is_empty() {
+            body = "Sent a message".into();
+        }
+        if body.chars().count() > 160 {
+            body = body.chars().take(157).collect::<String>() + "…";
+        }
+        // The tag is the conversation id: a newer message replaces the last
+        // notification for the same chat, and the click handler knows where
+        // to go.
+        cx.show_system_notification(gpui::SystemNotification {
+            tag: SharedString::from(conv_id.to_string()),
+            title: SharedString::from(title),
+            body: SharedString::from(body),
+            actions: Vec::new(),
+        });
+        if self.prefs.notification_sound {
+            if let Some(sound) = &self.notify_sound {
+                sound.play();
+            }
+        }
+    }
+
+    /// Fetch Teams' notification sound once (disk-cached) and decode it.
+    fn load_notification_sound(&mut self, cx: &mut Context<Self>) {
+        if let Some(bytes) = store::load_image("notification-sound.mp3") {
+            match crate::notify::Sound::from_mp3(bytes) {
+                Ok(s) => self.notify_sound = Some(Arc::new(s)),
+                Err(e) => log::warn!("notification sound: {e:#}"),
+            }
+            return;
+        }
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move { client.fetch_public(crate::notify::SOUND_URL).await },
+            |this, result, _| match result {
+                Ok(bytes) => {
+                    store::save_image("notification-sound.mp3", &bytes);
+                    match crate::notify::Sound::from_mp3(bytes) {
+                        Ok(s) => this.notify_sound = Some(Arc::new(s)),
+                        Err(e) => log::warn!("notification sound: {e:#}"),
+                    }
+                }
+                Err(e) => log::warn!("notification sound: {e:#}"),
+            },
+        );
     }
 
     /// A meeting link was activated: open the pre-join screen (devices, mute)
@@ -3181,6 +3302,18 @@ impl AppRoot {
 
     pub(super) fn toggle_meeting_window_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.meeting_window = !self.prefs.meeting_window;
+        self.prefs.save();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_notifications_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.notifications = !self.prefs.notifications;
+        self.prefs.save();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_notification_sound_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.notification_sound = !self.prefs.notification_sound;
         self.prefs.save();
         cx.notify();
     }
@@ -6180,6 +6313,7 @@ impl Render for AppRoot {
             window.focus(&handle, cx);
         }
 
+        self.window_active = window.is_window_active();
         // Reactor-bar hover grace: unmount only after the pointer has been
         // off both the bubble and the bar for a beat. While the message's
         // menu or picker is open the bar is pinned; when that closes, the
@@ -8808,3 +8942,4 @@ mod lane_tests {
         assert_eq!(get("D"), (0, 1), "its own cluster, full width");
     }
 }
+

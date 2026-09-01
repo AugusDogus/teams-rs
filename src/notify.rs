@@ -1,0 +1,142 @@
+//! Desktop-notification support: the notification sound (Teams' own, from
+//! its CDN, decoded once) and playing it through the default output device.
+//! The notifications themselves go through gpui's system-notification API
+//! (XDG notifications over D-Bus on Linux).
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+
+/// Teams' basic notification sound, as the web client fetches it.
+pub const SOUND_URL: &str =
+    "https://teams.public.onecdn.static.microsoft/evergreen-assets/audio/00_teams_basic_notification_r4_default.mp3";
+
+/// A decoded sound: interleaved f32 samples.
+pub struct Sound {
+    samples: Arc<Vec<f32>>,
+    rate: u32,
+    channels: u16,
+}
+
+impl Sound {
+    /// Decode an mp3.
+    pub fn from_mp3(bytes: Vec<u8>) -> Result<Self> {
+        use symphonia::core::audio::SampleBuffer;
+        use symphonia::core::codecs::DecoderOptions;
+        use symphonia::core::formats::FormatOptions;
+        use symphonia::core::io::MediaSourceStream;
+        use symphonia::core::meta::MetadataOptions;
+        use symphonia::core::probe::Hint;
+
+        let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+        let mut hint = Hint::new();
+        hint.with_extension("mp3");
+        let probed = symphonia::default::get_probe()
+            .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+            .context("not an audio file the decoder recognises")?;
+        let mut format = probed.format;
+        let track = format.default_track().context("no audio track")?;
+        let track_id = track.id;
+        let rate = track.codec_params.sample_rate.unwrap_or(44_100);
+        let channels = track.codec_params.channels.map(|c| c.count() as u16).unwrap_or(2);
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&track.codec_params, &DecoderOptions::default())
+            .context("no decoder for the track")?;
+        let mut samples: Vec<f32> = Vec::new();
+        let mut buf: Option<SampleBuffer<f32>> = None;
+        loop {
+            let packet = match format.next_packet() {
+                Ok(p) => p,
+                Err(symphonia::core::errors::Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(symphonia::core::errors::Error::ResetRequired) => break,
+                Err(e) => return Err(e).context("reading audio packet"),
+            };
+            if packet.track_id() != track_id {
+                continue;
+            }
+            match decoder.decode(&packet) {
+                Ok(audio) => {
+                    let sb = buf.get_or_insert_with(|| SampleBuffer::new(audio.capacity() as u64, *audio.spec()));
+                    sb.copy_interleaved_ref(audio);
+                    samples.extend_from_slice(sb.samples());
+                }
+                Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
+                Err(e) => return Err(e).context("decoding audio"),
+            }
+        }
+        if samples.is_empty() {
+            anyhow::bail!("the sound decoded to nothing");
+        }
+        Ok(Self { samples: Arc::new(samples), rate, channels })
+    }
+
+    pub fn duration(&self) -> std::time::Duration {
+        let frames = self.samples.len() as f64 / self.channels.max(1) as f64;
+        std::time::Duration::from_secs_f64(frames / self.rate as f64)
+    }
+
+    /// Play once through the default output device, on its own thread (the
+    /// stream lives until the sound has been heard).
+    pub fn play(&self) {
+        let samples = self.samples.clone();
+        let (rate, channels) = (self.rate, self.channels);
+        let duration = self.duration();
+        std::thread::Builder::new()
+            .name("notification-sound".into())
+            .spawn(move || {
+                if let Err(e) = play_blocking(samples, rate, channels, duration) {
+                    log::warn!("notification sound: {e:#}");
+                }
+            })
+            .ok();
+    }
+}
+
+fn play_blocking(samples: Arc<Vec<f32>>, rate: u32, channels: u16, duration: std::time::Duration) -> Result<()> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let host = cpal::default_host();
+    let device = host.default_output_device().context("no output device")?;
+    let config = device.default_output_config().context("output config")?;
+    let out_rate = config.sample_rate() as f64;
+    let out_channels = config.channels() as usize;
+    let in_channels = channels.max(1) as usize;
+    let step = rate as f64 / out_rate;
+    // Position in input frames, advanced per output frame (linear resample).
+    let mut pos = 0.0f64;
+    let frames_in = samples.len() / in_channels;
+    let stream = device.build_output_stream(
+        config.config(),
+        move |out: &mut [f32], _| {
+            for frame in out.chunks_mut(out_channels) {
+                let i = pos.floor() as usize;
+                let frac = (pos - i as f64) as f32;
+                for (c, slot) in frame.iter_mut().enumerate() {
+                    let ic = c.min(in_channels - 1);
+                    let a = samples.get(i * in_channels + ic).copied().unwrap_or(0.0);
+                    let b = samples.get((i + 1) * in_channels + ic).copied().unwrap_or(a);
+                    *slot = if i < frames_in { a + (b - a) * frac } else { 0.0 };
+                }
+                pos += step;
+            }
+        },
+        |e| log::warn!("notification sound stream: {e}"),
+        None,
+    )?;
+    stream.play()?;
+    std::thread::sleep(duration + std::time::Duration::from_millis(150));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Sound;
+
+    #[test]
+    fn decodes_the_cached_teams_sound_if_present() {
+        // The sound is fetched at runtime; the test only runs against a copy
+        // dropped next to the build (see README's dev notes).
+        let Ok(bytes) = std::fs::read("/tmp/teams-notification.mp3") else { return };
+        let s = Sound::from_mp3(bytes).expect("decodes");
+        assert!(s.duration().as_millis() > 200, "{:?}", s.duration());
+    }
+}
