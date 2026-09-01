@@ -6224,12 +6224,17 @@ impl AppRoot {
                 .gap(px(6.))
                 .items_center()
                 .child(
-                    div()
+                    // A row, not a block: as block children the name and
+                    // "(You)" stacked on two lines with the second one
+                    // hanging left.
+                    h_flex()
+                        .gap(px(4.))
+                        .items_center()
+                        .min_w_0()
                         .text_size(px(if has_stage { 11. } else { 13. }))
                         .text_color(t.text)
-                        .map(|d| self.name_clip(d))
-                        .child(self.name_el(&name))
-                        .when(is_me, |d| d.child(" (You)")),
+                        .child(div().min_w_0().map(|d| self.name_clip(d)).child(self.name_el(&name)))
+                        .when(is_me, |d| d.child(div().flex_none().text_color(t.text_secondary).child("(You)"))),
                 )
                 .when(show_mute, |d| d.child(icon("mic-off", 13., t.danger)));
             let base = div()
