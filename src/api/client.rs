@@ -616,6 +616,35 @@ impl TeamsClient {
         start: &str,
         end: &str,
     ) -> Result<Vec<crate::api::models::CalendarEvent>> {
+        let text = self.list_calendar_raw(start, end).await?;
+        let parsed: crate::api::models::CalendarResponse =
+            serde_json::from_str(&text).context("parsing calendar response")?;
+        Ok(parsed.value)
+    }
+
+    /// Probe helper: GET `…/api/mt/{region}/v2.0/{path}` with the MT token,
+    /// returning the status and body without interpreting either.
+    pub async fn mt_get_raw(&self, path: &str) -> Result<(u16, String)> {
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!("{}/api/mt/{}/v2.0/{}", consts::API_BASE, consts::REGION, path);
+        trace_request("GET", &url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .context("mt request failed")?;
+        let status = resp.status().as_u16();
+        let text = resp.text().await.context("reading mt body")?;
+        Ok((status, text))
+    }
+
+    /// The calendar view's raw JSON (for probes and for fields we don't
+    /// model yet).
+    pub async fn list_calendar_raw(&self, start: &str, end: &str) -> Result<String> {
         let token = self.tokens.token(consts::RES_MT).await?;
         let url = format!(
             "{}/api/mt/{}/v2.0/me/calendars/default/calendarView\
@@ -640,9 +669,7 @@ impl TeamsClient {
         if !status.is_success() {
             bail!("calendar request returned {status}: {}", truncate(&text));
         }
-        let parsed: crate::api::models::CalendarResponse =
-            serde_json::from_str(&text).context("parsing calendar response")?;
-        Ok(parsed.value)
+        Ok(text)
     }
 
     /// Send an HTML message to a conversation. Returns on 201.

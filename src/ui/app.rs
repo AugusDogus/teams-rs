@@ -125,6 +125,8 @@ enum SearchMode {
 
 #[derive(Clone)]
 struct EventVm {
+    /// The service's object id (unique per occurrence).
+    id: String,
     subject: String,
     location: String,
     organizer: String,
@@ -134,6 +136,14 @@ struct EventVm {
     all_day: bool,
     /// Teams meeting join link, when the event is an online meeting.
     join_url: Option<String>,
+    /// Part of a recurring series.
+    series: bool,
+    /// Our RSVP as the service words it ("Accepted", "Declined", …).
+    response: Option<String>,
+    /// The meeting chat's conversation id, for the Chat button.
+    chat_id: Option<String>,
+    /// The invite body as plain text (meeting id, passcode, dial-in…).
+    body_preview: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -409,8 +419,10 @@ pub struct AppRoot {
     /// against them when an overlay closes or a grace runs out.
     bubble_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     bar_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
-    /// Calendar event whose details card is open.
+    /// Calendar event whose full details dialog is open (double-click).
     event_modal: Option<EventVm>,
+    /// Calendar event whose flyout is open (single click), and where.
+    event_flyout: Option<(EventVm, gpui::Point<Pixels>)>,
     /// AMS object id of the message image expanded in the lightbox overlay.
     lightbox: Option<String>,
     /// Lightbox zoom factor: 1.0 = fit-to-window, up to 8x.
@@ -852,6 +864,7 @@ impl AppRoot {
             bubble_zone: Default::default(),
             bar_zone: Default::default(),
             event_modal: None,
+            event_flyout: None,
             lightbox: None,
             lightbox_zoom: 1.0,
             lightbox_pan: (0., 0.),
@@ -3506,24 +3519,417 @@ impl AppRoot {
     }
 
     fn open_event(&mut self, e: EventVm, cx: &mut Context<Self>) {
+        self.event_flyout = None;
         self.event_modal = Some(e);
         cx.notify();
     }
 
-    /// Details card for a clicked calendar event: when, where, who, join.
+    /// A click on a calendar event: single opens the flyout beside it,
+    /// double the full dialog (like Teams).
+    fn event_clicked(&mut self, e: EventVm, click: &gpui::ClickEvent, cx: &mut Context<Self>) {
+        match click {
+            gpui::ClickEvent::Mouse(c) if c.up.click_count >= 2 => self.open_event(e, cx),
+            gpui::ClickEvent::Mouse(c) => {
+                self.event_flyout = Some((e, c.up.position));
+                cx.notify();
+            }
+            _ => self.open_event(e, cx),
+        }
+    }
+
+    /// Open the meeting's chat thread from an event.
+    fn open_event_chat(&mut self, e: &EventVm, cx: &mut Context<Self>) {
+        let Some(cid) = e.chat_id.clone() else { return };
+        self.event_flyout = None;
+        self.event_modal = None;
+        self.select_conversation(cid, e.subject.clone(), cx);
+    }
+
+    fn event_when(e: &EventVm) -> String {
+        if e.all_day {
+            return e.start.map(|s| format!("{} · all day", s.format("%a %-m/%-d/%Y"))).unwrap_or_default();
+        }
+        match (e.start, e.end) {
+            (Some(s), Some(en)) => format!("{} – {}", s.format("%a %-m/%-d/%Y %-I:%M %p"), en.format("%-I:%M %p")),
+            (Some(s), None) => s.format("%a %-m/%-d/%Y %-I:%M %p").to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// The single-click flyout: title, Join/Chat, time, place, organizer,
+    /// your response, and an expand button for the full dialog.
+    fn render_event_flyout(&self, e: EventVm, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let (resp, resp_ok) = response_label(e.response.as_deref());
+        let row = |icon_name: &'static str, body: AnyElement| {
+            h_flex()
+                .gap(px(10.))
+                .items_center()
+                .py(px(6.))
+                .child(icon(icon_name, 15., t.text_tertiary))
+                .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).child(body))
+        };
+        let e_expand = e.clone();
+        let e_join = e.clone();
+        let e_chat = e.clone();
+        let panel = v_flex()
+            .w(px(380.))
+            .p(px(16.))
+            .gap(px(4.))
+            .bg(t.raised)
+            .rounded(px(10.))
+            .border_1()
+            .border_color(t.border_strong)
+            .occlude()
+            .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    // A double-click's second press may land on the panel
+                    // itself: that still means "open the full dialog".
+                    if e.click_count >= 2 {
+                        if let Some((ev, _)) = this.event_flyout.take() {
+                            this.open_event(ev, cx);
+                        }
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Calendar"))
+                    .child(
+                        div()
+                            .id("ev-expand")
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(icon("maximize-2", 13., t.text_secondary))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_event(e_expand.clone(), cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .map(|d| self.name_clip(d))
+                    .pt(px(4.))
+                    .pb(px(10.))
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.name_el(&e.subject)),
+            )
+            .when(e.join_url.is_some() || e.chat_id.is_some(), |d| {
+                d.child(
+                    h_flex()
+                        .gap(px(8.))
+                        .pb(px(10.))
+                        .when_some(e.join_url.clone(), |d, url| {
+                            d.child(
+                                h_flex()
+                                    .id("ev-fly-join")
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .px(px(14.))
+                                    .py(px(6.))
+                                    .rounded(px(7.))
+                                    .bg(t.accent)
+                                    .text_color(gpui::white())
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .cursor_pointer()
+                                    .child(icon("video", 14., gpui::white()))
+                                    .child("Join")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.event_flyout = None;
+                                        let _ = &e_join;
+                                        this.start_call(&url, cx);
+                                    })),
+                            )
+                        })
+                        .when(e.chat_id.is_some(), |d| {
+                            d.child(
+                                h_flex()
+                                    .id("ev-fly-chat")
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .px(px(14.))
+                                    .py(px(6.))
+                                    .rounded(px(7.))
+                                    .border_1()
+                                    .border_color(t.border_strong)
+                                    .text_size(px(13.))
+                                    .cursor_pointer()
+                                    .hover(move |d| d.bg(hover_bg))
+                                    .child("Chat")
+                                    .on_click(cx.listener(move |this, _, _, cx| this.open_event_chat(&e_chat, cx))),
+                            )
+                        }),
+                )
+            })
+            .child(row(
+                "clock",
+                h_flex()
+                    .gap(px(8.))
+                    .child(Self::event_when(&e))
+                    .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻")))
+                    .into_any_element(),
+            ))
+            .child(row(
+                "map-pin",
+                if e.location.is_empty() {
+                    div().text_color(t.text_tertiary).child("No location added").into_any_element()
+                } else {
+                    div().map(|d| self.name_clip(d)).child(self.name_el(&e.location)).into_any_element()
+                },
+            ))
+            .when(!e.organizer.is_empty(), |d| {
+                d.child(row(
+                    "users",
+                    h_flex().gap(px(4.)).child(self.name_el(&e.organizer)).child("invited you.").into_any_element(),
+                ))
+            })
+            .child(row(
+                "check",
+                div()
+                    .text_color(if resp_ok { t.accent } else { t.text_secondary })
+                    .child(resp)
+                    .into_any_element(),
+            ));
+        div()
+            .id("event-flyout-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    // The second click of a double-click on the event lands
+                    // here (the flyout opened on the first): open the full
+                    // dialog, as Teams does; any other click just closes.
+                    match this.event_flyout.take() {
+                        Some((ev, _)) if e.click_count >= 2 => this.open_event(ev, cx),
+                        _ => cx.notify(),
+                    }
+                }),
+            )
+            .child(
+                gpui::deferred(
+                    gpui::anchored()
+                        // Beside the pointer, not under it: the panel must
+                        // not swallow the second press of a double-click.
+                        .position(pos + gpui::point(px(18.), px(-12.)))
+                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                        .child(panel),
+                )
+                .with_priority(60),
+            )
+    }
+
+    /// The double-click dialog: Teams' full event view, as far as the
+    /// calendar feed goes (no attendee list: that needs the official
+    /// client's per-event API, which we haven't captured yet).
     fn render_event_modal(&self, e: &EventVm, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let when = if e.all_day {
-            e.start
-                .map(|s| format!("{} · all day", s.format("%A, %B %-d")))
-                .unwrap_or_default()
-        } else {
-            match (e.start, e.end) {
-                (Some(s), Some(en)) => format!("{} – {}", s.format("%A, %B %-d · %-I:%M %p"), en.format("%-I:%M %p")),
-                (Some(s), None) => s.format("%A, %B %-d · %-I:%M %p").to_string(),
-                _ => String::new(),
-            }
+        let hover_bg = t.overlay;
+        let (resp, resp_ok) = response_label(e.response.as_deref());
+        let label = |text: &str| div().w(px(96.)).flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(text.to_string());
+        let detail_row = |name: &str, body: AnyElement| {
+            h_flex().gap(px(12.)).items_start().py(px(5.)).child(label(name)).child(div().flex_1().min_w_0().text_size(px(13.5)).child(body))
         };
+        // The invite body, minus its horizontal rules and the two lines the
+        // Join button already stands for.
+        let body_lines: Vec<String> = e
+            .body_preview
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty() && !l.chars().all(|c| c == '_'))
+            .filter(|l| !l.starts_with("Microsoft Teams") && l != "Join the meeting now")
+            .collect();
+        let e_join = e.clone();
+        let e_chat = e.clone();
+        let join_url = e.join_url.clone();
+
+        let mut toolbar = h_flex().gap(px(8.)).items_center().px(px(16.)).py(px(10.)).border_b_1().border_color(t.border);
+        toolbar = toolbar.child(
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(t.border)
+                .text_size(px(13.))
+                .text_color(if resp_ok { t.accent } else { t.text_secondary })
+                .when(resp_ok, |d| d.child(icon("check", 13., t.accent)))
+                .child(resp),
+        );
+        toolbar = toolbar.child(div().flex_1());
+        if let Some(url) = join_url.clone() {
+            toolbar = toolbar.child(
+                h_flex()
+                    .id("ev-dlg-join")
+                    .gap(px(6.))
+                    .items_center()
+                    .px(px(14.))
+                    .py(px(6.))
+                    .rounded(px(7.))
+                    .bg(t.accent)
+                    .text_color(gpui::white())
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .child(icon("video", 14., gpui::white()))
+                    .child("Join")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.event_modal = None;
+                        let _ = &e_join;
+                        this.start_call(&url, cx);
+                    })),
+            );
+        }
+        if e.chat_id.is_some() {
+            toolbar = toolbar.child(
+                h_flex()
+                    .id("ev-dlg-chat")
+                    .px(px(14.))
+                    .py(px(6.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child("Chat")
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_event_chat(&e_chat, cx))),
+            );
+        }
+        if let Some(url) = join_url.clone() {
+            toolbar = toolbar.child(
+                div()
+                    .id("ev-dlg-copy")
+                    .px(px(14.))
+                    .py(px(6.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child("Copy link")
+                    .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))),
+            );
+        }
+
+        let details = v_flex()
+            .p(px(16.))
+            .gap(px(2.))
+            .rounded(px(8.))
+            .bg(t.canvas)
+            .border_1()
+            .border_color(t.border)
+            .child(
+                div()
+                    .map(|d| self.name_clip(d))
+                    .pb(px(8.))
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.name_el(&e.subject)),
+            )
+            .when(!e.organizer.is_empty(), |d| d.child(detail_row("Organizer", self.name_el(&e.organizer))))
+            .child(detail_row(
+                "When",
+                h_flex()
+                    .gap(px(8.))
+                    .child(Self::event_when(e))
+                    .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻")))
+                    .into_any_element(),
+            ))
+            .child(detail_row(
+                "Where",
+                if e.location.is_empty() {
+                    div().text_color(t.text_tertiary).child("No location added").into_any_element()
+                } else {
+                    div().map(|d| self.name_clip(d)).child(self.name_el(&e.location)).into_any_element()
+                },
+            ))
+            .child(detail_row(
+                "Teams meeting",
+                div().text_color(if e.online { t.text } else { t.text_tertiary }).child(if e.online { "Yes" } else { "No" }).into_any_element(),
+            ));
+
+        let mut body = v_flex()
+            .p(px(16.))
+            .gap(px(6.))
+            .rounded(px(8.))
+            .bg(t.canvas)
+            .border_1()
+            .border_color(t.border)
+            .text_size(px(13.5));
+        if e.online {
+            body = body.child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Microsoft Teams"));
+            if let Some(url) = join_url.clone() {
+                body = body.child(
+                    div()
+                        .id("ev-dlg-join-link")
+                        .text_color(t.accent)
+                        .underline()
+                        .cursor_pointer()
+                        .child("Join the meeting now")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.event_modal = None;
+                            this.start_call(&url, cx);
+                        })),
+                );
+            }
+        }
+        for line in &body_lines {
+            let strong = line == "Dial in by phone" || line.starts_with("For organizers");
+            body = body.child(
+                div()
+                    .when(strong, |d| d.font_weight(FontWeight::SEMIBOLD).pt(px(6.)))
+                    .text_color(t.text_secondary)
+                    .child(line.clone()),
+            );
+        }
+        if body_lines.is_empty() && !e.online {
+            body = body.child(div().text_color(t.text_tertiary).child("No details in the invitation."));
+        }
+
+        let tracking = v_flex()
+            .w(px(240.))
+            .flex_none()
+            .p(px(16.))
+            .gap(px(10.))
+            .rounded(px(8.))
+            .bg(t.canvas)
+            .border_1()
+            .border_color(t.border)
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Tracking"))
+            .when(!e.organizer.is_empty(), |d| {
+                d.child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Organizer")).child(
+                    h_flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(self.look().avatar_el(&self.shown_name(&e.organizer), &e.organizer, None, 28.))
+                        .child(div().text_size(px(13.)).child(self.name_el(&e.organizer))),
+                )
+            })
+            .child(div().text_size(px(12.)).text_color(t.text_tertiary).pt(px(4.)).child("Attendees"))
+            .child(div().text_size(px(13.)).child(format!("You responded \"{resp}\"")))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(t.text_ghost)
+                    .child("The attendee list isn't part of the calendar feed yet."),
+            );
+
         div()
             .id("event-modal")
             .absolute()
@@ -3539,85 +3945,71 @@ impl AppRoot {
             }))
             .child(
                 v_flex()
-                    .w(px(420.))
+                    .w(px(960.))
+                    .max_w_full()
+                    .max_h(px(720.))
                     .bg(t.raised)
                     .rounded(px(12.))
                     .border_1()
                     .border_color(t.border_strong)
-                    .p(px(20.))
-                    .gap(px(8.))
+                    .overflow_hidden()
+                    .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
-                        div()
-                            .map(|d| self.name_clip(d))
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.name_el(&e.subject)),
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(16.))
+                            .h(px(40.))
+                            .border_b_1()
+                            .border_color(t.border)
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .gap(px(4.))
+                                    .text_size(px(13.))
+                                    .text_color(t.text_secondary)
+                                    .child(div().map(|d| self.name_clip(d)).child(self.name_el(&e.subject)))
+                                    .child(if e.series { " - Event instance - Calendar" } else { " - Event - Calendar" }),
+                            )
+                            .child(
+                                div()
+                                    .id("ev-dlg-close")
+                                    .size(px(26.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |d| d.bg(hover_bg))
+                                    .child(icon("x", 14., t.text_secondary))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.event_modal = None;
+                                        cx.notify();
+                                    })),
+                            ),
                     )
-                    .when(!when.is_empty(), |d| {
-                        d.child(div().text_size(px(13.)).text_color(t.text_secondary).child(when))
-                    })
-                    .when(!e.location.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .map(|c| self.name_clip(c))
-                                .text_size(px(13.))
-                                .text_color(t.text_secondary)
-                                .child(self.name_el(&e.location)),
-                        )
-                    })
-                    .when(!e.organizer.is_empty(), |d| {
-                        d.child(
-                            h_flex()
-                                .gap(px(4.))
-                                .text_size(px(13.))
-                                .text_color(t.text_tertiary)
-                                .child("Organized by")
-                                .child(div().text_color(t.text_secondary).child(self.name_el(&e.organizer))),
-                        )
-                    })
-                    .when(e.online && e.join_url.is_none(), |d| {
-                        d.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("Online meeting"))
-                    })
-                    .when_some(e.join_url.clone(), |d, url| {
-                        let url_copy = url.clone();
-                        d.child(
-                            h_flex()
-                                .gap(px(8.))
-                                .pt(px(8.))
-                                .child(
-                                    div()
-                                        .id("ev-join")
-                                        .px(px(14.))
-                                        .py(px(6.))
-                                        .rounded(px(7.))
-                                        .bg(t.accent)
-                                        .text_color(gpui::white())
-                                        .text_size(px(13.))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.event_modal = None;
-                                            this.start_call(&url, cx);
-                                        }))
-                                        .child("Join"),
-                                )
-                                .child(
-                                    div()
-                                        .id("ev-copy-link")
-                                        .px(px(14.))
-                                        .py(px(6.))
-                                        .rounded(px(7.))
-                                        .border_1()
-                                        .border_color(t.border_strong)
-                                        .text_size(px(13.))
-                                        .cursor_pointer()
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url_copy.clone()));
-                                        })
-                                        .child("Copy link"),
-                                ),
-                        )
-                    }),
+                    .child(toolbar)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .items_start()
+                            .gap(px(12.))
+                            .p(px(12.))
+                            .child(
+                                v_flex()
+                                    .id("ev-dlg-main")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .overflow_y_scroll()
+                                    .gap(px(12.))
+                                    .child(details)
+                                    .child(body),
+                            )
+                            .child(tracking),
+                    ),
             )
     }
 
@@ -4386,11 +4778,17 @@ impl AppRoot {
                 let ev = e.clone();
                 cell = cell.child(
                     div()
+                        .id(SharedString::from(format!("eva-{}", e.id)))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| this.open_event(ev.clone(), cx)),
-                        )
+                        .on_mouse_down(gpui::MouseButton::Left, {
+                            let ev = ev.clone();
+                            cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                if e.click_count >= 2 {
+                                    this.open_event(ev.clone(), cx);
+                                }
+                            })
+                        })
+                        .on_click(cx.listener(move |this, c: &gpui::ClickEvent, _, cx| this.event_clicked(ev.clone(), c, cx)))
                         .child(allday_chip(e, &t, self.prefs.streamer_mode)),
                 );
             }
@@ -4573,6 +4971,7 @@ impl AppRoot {
                     let ev = (*e).clone();
                     cell = cell.child(
                         div()
+                            .id(SharedString::from(format!("evm-{}", e.id)))
                             .map(|d| self.name_clip(d))
                             .text_size(px(11.))
                             .px_1()
@@ -4580,10 +4979,15 @@ impl AppRoot {
                             .bg(t.sidebar_item_background)
                             .text_color(t.text_secondary)
                             .cursor_pointer()
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| this.open_event(ev.clone(), cx)),
-                            )
+                            .on_mouse_down(gpui::MouseButton::Left, {
+                                let ev = ev.clone();
+                                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                    if e.click_count >= 2 {
+                                        this.open_event(ev.clone(), cx);
+                                    }
+                                })
+                            })
+                            .on_click(cx.listener(move |this, c: &gpui::ClickEvent, _, cx| this.event_clicked(ev.clone(), c, cx)))
                             .child(self.name_el(&e.subject)),
                     );
                 }
@@ -4658,6 +5062,7 @@ fn event_block(
     let ev = e.clone();
     let app = app.clone();
     v_flex()
+        .id(SharedString::from(format!("evb-{}", e.id)))
         .absolute()
         .top(px(top))
         .left(px(3.))
@@ -4665,8 +5070,18 @@ fn event_block(
         .h(px(height))
         .overflow_hidden()
         .cursor_pointer()
-        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-            app.update(cx, |this, cx| this.open_event(ev.clone(), cx));
+        // A double-click's second press can land before the flyout from the
+        // first has painted; take it here as well as at the flyout's scrim.
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let (app, ev) = (app.clone(), ev.clone());
+            move |e: &gpui::MouseDownEvent, _, cx| {
+                if e.click_count >= 2 {
+                    app.update(cx, |this, cx| this.open_event(ev.clone(), cx));
+                }
+            }
+        })
+        .on_click(move |c: &gpui::ClickEvent, _, cx| {
+            app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
         .px_1()
         .py(px(1.))
@@ -4881,11 +5296,12 @@ impl Render for AppRoot {
                     this.open_search(cx);
                     cx.stop_propagation();
                 } else if ks.key == "escape"
-                    && (this.reaction_picker.is_some() || this.msg_menu.is_some() || this.sidebar_menu.is_some())
+                    && (this.reaction_picker.is_some() || this.msg_menu.is_some() || this.sidebar_menu.is_some() || this.event_flyout.is_some())
                 {
                     this.reaction_picker = None;
                     this.msg_menu = None;
                     this.sidebar_menu = None;
+                    this.event_flyout = None;
                     cx.notify();
                     cx.stop_propagation();
                 } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some()) && !this.search_open && this.event_modal.is_none() {
@@ -4917,6 +5333,7 @@ impl Render for AppRoot {
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
+            .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
             .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
             .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, window, cx)))
             .when_some(self.sidebar_menu.clone(), |d, (id, unread, pos)| d.child(self.render_sidebar_menu(id, unread, pos, cx)))
@@ -6887,6 +7304,7 @@ fn build_event(e: CalendarEvent) -> EventVm {
         _ => false,
     };
     EventVm {
+        id: e.object_id.clone().unwrap_or_else(|| format!("{:?}-{:?}", e.subject, e.start_time)),
         subject: e.subject.unwrap_or_else(|| "(no subject)".into()),
         location: e.location.unwrap_or_default(),
         organizer: e.organizer_name.unwrap_or_default(),
@@ -6895,6 +7313,21 @@ fn build_event(e: CalendarEvent) -> EventVm {
         end,
         all_day,
         join_url: e.skype_teams_meeting_url.or(e.short_online_meeting_join_url),
+        series: e.series_master_id.is_some() || matches!(e.event_type.as_deref(), Some("Occurrence" | "Exception" | "SeriesMaster")),
+        response: e.my_response_type,
+        chat_id: e.skype_teams_data_object.and_then(|d| d.cid),
+        body_preview: e.body_preview.unwrap_or_default(),
+    }
+}
+
+/// How an RSVP reads in the UI.
+fn response_label(response: Option<&str>) -> (&'static str, bool) {
+    match response {
+        Some("Accepted") => ("Accepted", true),
+        Some("TentativelyAccepted") => ("Tentative", true),
+        Some("Declined") => ("Declined", false),
+        Some("Organizer") => ("Organizer", true),
+        _ => ("Not responded", false),
     }
 }
 

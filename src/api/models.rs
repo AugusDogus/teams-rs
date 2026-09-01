@@ -171,6 +171,30 @@ pub struct CalendarEvent {
     pub skype_teams_meeting_url: Option<String>,
     #[serde(default)]
     pub short_online_meeting_join_url: Option<String>,
+    #[serde(default)]
+    pub object_id: Option<String>,
+    #[serde(default)]
+    pub series_master_id: Option<String>,
+    /// "SingleInstance", "Occurrence", "Exception", "SeriesMaster".
+    #[serde(default)]
+    pub event_type: Option<String>,
+    /// "Accepted", "TentativelyAccepted", "Declined", "NotResponded",
+    /// "Organizer".
+    #[serde(default)]
+    pub my_response_type: Option<String>,
+    #[serde(default)]
+    pub body_preview: Option<String>,
+    /// The meeting's chat thread, among other things.
+    #[serde(default)]
+    pub skype_teams_data_object: Option<SkypeTeamsData>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkypeTeamsData {
+    /// The meeting chat's conversation id (`19:meeting_…@thread.v2`).
+    #[serde(default)]
+    pub cid: Option<String>,
 }
 
 // ---- Messages: /api/chatsvc .../messages (lowercase) ----
