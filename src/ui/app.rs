@@ -7657,6 +7657,14 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let msg_id = msg.id.clone();
         let from_me = msg.from_me;
+        // The bar hangs off the bubble's right edge, like the official
+        // client's, unless the bubble is narrower than the bar: an incoming
+        // "ok" near the left would push it out of the transcript. Then it
+        // hangs off the left edge instead. Width from the button count.
+        let buttons = self.top_reactions().len() + 3 + usize::from(from_me);
+        let bar_w = buttons as f32 * 26. + (buttons.saturating_sub(1)) as f32 * 1. + 8.;
+        let bubble_w = self.msg_hover.anchor_zone.get().map(|b| f32::from(b.size.width)).unwrap_or(f32::MAX);
+        let from_right = from_me || bubble_w >= bar_w;
         // Feedback on press, not release: a pressed button dims at once.
         let btn = move |id: &'static str| {
             div()
@@ -7686,7 +7694,7 @@ impl AppRoot {
             // our own): mostly above the bubble (its own hover keeps it
             // alive out there), overlapping only its top 10 px.
             .top(px(-22.))
-            .right(px(0.))
+            .map(|d| if from_right { d.right(px(0.)) } else { d.left(px(0.)) })
             .gap(px(1.))
             .p(px(3.))
             .rounded(px(8.))
