@@ -686,6 +686,11 @@ pub struct AppRoot {
     /// against them when an overlay closes or a grace runs out.
     bubble_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     bar_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// Painted bounds of the transcript column: the reactor bar is deferred
+    /// (drawn above everything, outside the list's clip), so it is withheld
+    /// when it would land over the header, and the hover zones stop at the
+    /// column's edges.
+    transcript_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Where the sidebar menu's "Move to section" row was painted, for the
     /// submenu to hang off.
     section_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
@@ -1270,6 +1275,7 @@ impl AppRoot {
             hover_pinned: false,
             bubble_zone: Default::default(),
             bar_zone: Default::default(),
+            transcript_zone: Default::default(),
             section_row_zone: Default::default(),
             event_modal: None,
             event_flyout: None,
@@ -5931,6 +5937,11 @@ impl AppRoot {
     /// this is how a motionless pointer gets accounted for).
     fn pointer_in_hover_zone(&self, window: &Window) -> bool {
         let p = window.mouse_position();
+        // A bubble half-scrolled under the header still reports its full
+        // bounds; only the part inside the column counts.
+        if self.transcript_zone.get().is_some_and(|z| !z.contains(&p)) {
+            return false;
+        }
         self.bubble_zone.get().is_some_and(|b| b.contains(&p)) || self.bar_zone.get().is_some_and(|b| b.contains(&p))
     }
 
@@ -7877,6 +7888,7 @@ impl AppRoot {
                             ),
                     )
                     .child(wheel_capture)
+                    .child(zone_recorder(&self.transcript_zone))
                     .child(super::scrollbar::vertical(&target, &self.transcript_bar))
                     // Under the lightbox the toast is drawn by the lightbox
                     // itself, above its backdrop.
@@ -8830,7 +8842,20 @@ impl AppRoot {
         // anchored to the bubble column so hovering beside the bubble does
         // nothing.
         // Deferred, so it would draw over the lightbox: not while that's open.
-        let toolbar = (self.hovered_msg == Some(ix) && self.lightbox.is_none()).then(|| self.render_msg_toolbar(ix, cx));
+        // The bar sits 10 px above the bubble; when that would be over the
+        // header (the bubble scrolled partly under it) it's withheld, since
+        // as a deferred element nothing clips it there.
+        let bar_fits = self
+            .bubble_zone
+            .get()
+            .zip(self.transcript_zone.get())
+            .is_none_or(|(bubble, column)| bubble.origin.y - px(10.) >= column.origin.y);
+        let toolbar = (self.hovered_msg == Some(ix) && self.lightbox.is_none() && bar_fits).then(|| self.render_msg_toolbar(ix, cx));
+        if self.hovered_msg == Some(ix) && toolbar.is_none() {
+            // No bar painted this frame: its old bounds must not keep the
+            // hover alive.
+            self.bar_zone.set(None);
+        }
         let t = Theme::current(cx);
         let entity = cx.entity();
         let html = match &self.body_smudge {
