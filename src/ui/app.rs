@@ -699,6 +699,9 @@ pub struct AppRoot {
     endpoint_id: String,
     thread_input: Entity<TextareaState>,
     thread_focus_pending: bool,
+    /// Focus the composer at the next render: a chat was just opened, so
+    /// typing should go straight into it.
+    composer_focus_pending: bool,
     thread_clear_pending: bool,
     thread_sending: bool,
     /// Id of our message being edited in the composer.
@@ -1304,6 +1307,7 @@ impl AppRoot {
             endpoint_id: String::new(),
             thread_input,
             thread_focus_pending: false,
+            composer_focus_pending: false,
             thread_clear_pending: false,
             thread_sending: false,
             editing_msg: None,
@@ -3515,9 +3519,11 @@ impl AppRoot {
     }
 
     pub(super) fn select_conversation(&mut self, id: String, title: String, cx: &mut Context<Self>) {
-        // Selecting a conversation always returns to the chat view.
+        // Selecting a conversation always returns to the chat view, with
+        // the composer ready to type into.
         let was_away = self.view != AppView::Chat;
         self.view = AppView::Chat;
+        self.composer_focus_pending = true;
         if self.selected.as_deref() == Some(id.as_str()) {
             if was_away {
                 self.transcript_returned(cx);
@@ -8987,6 +8993,10 @@ impl Render for AppRoot {
         }
         if self.open_thread.is_some() && std::mem::take(&mut self.thread_focus_pending) {
             let handle = self.thread_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if self.view == AppView::Chat && !self.search_open && std::mem::take(&mut self.composer_focus_pending) {
+            let handle = self.input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
         if std::mem::take(&mut self.thread_clear_pending) {
