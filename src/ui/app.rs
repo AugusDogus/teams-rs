@@ -191,6 +191,10 @@ struct MsgImage {
     id: String,
     w: Option<f32>,
     h: Option<f32>,
+    /// A picture hosted elsewhere (a Giphy GIF, say): drawn straight from
+    /// its URL, with `id` being that URL; not an AMS object.
+    #[serde(default)]
+    url: Option<String>,
 }
 
 /// A message to land on once its conversation is loaded.
@@ -2595,7 +2599,8 @@ impl AppRoot {
     /// Fetch inline message images we haven't requested yet.
     fn fetch_message_images(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         for oid in ids {
-            if oid.is_empty() || !self.msg_images_requested.insert(oid.clone()) {
+            // Remote pictures are drawn from their URL by gpui itself.
+            if oid.is_empty() || oid.starts_with("http") || !self.msg_images_requested.insert(oid.clone()) {
                 continue;
             }
             // AMS objects are immutable per id: a cached copy never goes stale,
@@ -9519,6 +9524,21 @@ impl AppRoot {
                     .or_else(|| self.msg_image_dims.get(&im.id).copied())
                     .map(fit)
                     .unwrap_or((380., 240.));
+                if let Some(url) = &im.url {
+                    // Fetched, decoded and (for a GIF) animated by gpui's
+                    // image loader; sized from the tag's declared size.
+                    return Some(
+                        div()
+                            .w(px(w))
+                            .h(px(h))
+                            .mt(px(4.))
+                            .rounded(px(8.))
+                            .overflow_hidden()
+                            .bg(t.sidebar_item_background)
+                            .child(gpui::img(gpui::SharedUri::from(url.clone())).size_full().object_fit(gpui::ObjectFit::Contain))
+                            .into_any_element(),
+                    );
+                }
                 let oid1 = im.id.clone();
                 let oid2 = im.id.clone();
                 match self.msg_images.get(&im.id) {
@@ -10607,11 +10627,26 @@ fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
                 id,
                 w: dim("width"),
                 h: dim("height"),
+                url: None,
+            });
+        } else if let Some(src) = attr(tag, "src").filter(|s| s.starts_with("https://") || s.starts_with("http://")) {
+            // A picture hosted elsewhere (Giphy GIFs come this way).
+            let dim = |name| attr(tag, name).and_then(|v| v.parse::<f32>().ok());
+            images.push(MsgImage {
+                id: src.clone(),
+                w: dim("width"),
+                h: dim("height"),
+                url: Some(src),
             });
         }
         rest = &rest[start + end + 1..];
     }
     out.push_str(rest);
+    if !images.is_empty() {
+        // The composer wraps an inserted picture in empty paragraphs; with
+        // the picture drawn on its own, they'd be blank lines in the bubble.
+        out = out.replace("<p>&nbsp;</p>", "");
+    }
     let mut html = rewrite_emoticon_spans(&out);
     // Emoji-only messages render large, like Teams does.
     if html_to_text(&html).trim().is_empty() && html.contains("/emoticons/") {

@@ -189,6 +189,16 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "html" => {
+            // Raw content of the newest messages in a chat that mention a substring.
+            let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());
+            let needle = std::env::args().nth(3).unwrap_or_default();
+            let msgs = client.get_messages(&conv, 50).await?;
+            for m in msgs.iter().filter(|m| m.content.as_deref().unwrap_or("").contains(&needle)) {
+                println!("--- {} {:?}\n{}", m.id, m.messagetype, m.content.as_deref().unwrap_or(""));
+                if let Some(p) = &m.properties { println!("props keys: {:?}", p.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
+            }
+        }
         "forwarded" => {
             // The raw originalMessageContext of forwarded messages in a chat.
             let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());
