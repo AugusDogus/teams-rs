@@ -9526,7 +9526,10 @@ impl AppRoot {
                     .unwrap_or((380., 240.));
                 if let Some(url) = &im.url {
                     // Fetched, decoded and (for a GIF) animated by gpui's
-                    // image loader; sized from the tag's declared size.
+                    // image loader; sized from the tag's declared size. The
+                    // id matters: the frame index is element state, and
+                    // gpui only steps (and requests frames for) an image
+                    // that has one.
                     return Some(
                         div()
                             .w(px(w))
@@ -9535,7 +9538,12 @@ impl AppRoot {
                             .rounded(px(8.))
                             .overflow_hidden()
                             .bg(t.sidebar_item_background)
-                            .child(gpui::img(gpui::SharedUri::from(url.clone())).size_full().object_fit(gpui::ObjectFit::Contain))
+                            .child(
+                                gpui::img(gpui::SharedUri::from(url.clone()))
+                                    .id(SharedString::from(format!("remote-{}", im.id)))
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            )
                             .into_any_element(),
                     );
                 }
