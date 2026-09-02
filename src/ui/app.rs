@@ -558,6 +558,10 @@ pub struct AppRoot {
     transcript_smooth: SmoothScroll,
     cal_smooth: SmoothScroll,
     pub(super) settings_smooth: SmoothScroll,
+    /// The thread panel's reply list: eased wheel and middle-click
+    /// autoscroll, like every other scroller.
+    thread_scroll: ScrollHandle,
+    thread_smooth: SmoothScroll,
     input: Entity<TextareaState>,
     search: Entity<InputState>,
     /// The reaction picker's search box and what's typed in it.
@@ -1205,6 +1209,8 @@ impl AppRoot {
             transcript_smooth: SmoothScroll::default(),
             cal_smooth: SmoothScroll::default(),
             settings_smooth: SmoothScroll::default(),
+            thread_scroll: ScrollHandle::new(),
+            thread_smooth: SmoothScroll::default(),
             input,
             search,
             search_query: String::new(),
@@ -3493,12 +3499,17 @@ impl AppRoot {
         self.messages.clear();
         self.last_message_id = None;
         self.read_until = self.selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
-        // Show cached messages immediately, then refresh live.
+        // Show cached messages immediately, then refresh live. A channel's
+        // threads (its replies) are cached alongside, so an open thread
+        // panel is full at once too.
         if let Some(sel) = &self.selected {
             if let Some(msgs) =
                 store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(sel)))
             {
                 self.messages = msgs;
+            }
+            if let Some(threads) = store::load(&format!("threads-{}.json", store::conv_key(sel))) {
+                self.channel_threads = threads;
             }
         }
         // Size the cached transcript's images from disk now, so the cached
@@ -7603,7 +7614,20 @@ impl AppRoot {
                             })),
                     ),
             )
-            .child(div().id("thread-scroll").flex_1().min_h_0().overflow_y_scroll().child(items))
+            .child(
+                div()
+                    .id("thread-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.thread_scroll)
+                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                        this.thread_smooth.on_wheel(&ScrollTarget::from(&this.thread_scroll), e, window.viewport_size(), true);
+                        cx.notify();
+                    }))
+                    .map(|d| self.autoscroll_on_middle_click(d, &ScrollTarget::from(&self.thread_scroll), cx))
+                    .child(items),
+            )
             .child(
                 div().p(px(10.)).border_t_1().border_color(t.border).child(
                     div()
@@ -8566,7 +8590,8 @@ impl Render for AppRoot {
         let animating = self.sidebar_smooth.tick(&ScrollTarget::from(self.sidebar_scroll.base_handle()))
             | self.transcript_smooth.tick(&ScrollTarget::from(&self.transcript_list))
             | self.cal_smooth.tick(&ScrollTarget::from(&self.cal_scroll))
-            | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll));
+            | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
+            | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll));
         if animating {
             window.request_animation_frame();
         }
@@ -8887,6 +8912,10 @@ impl AppRoot {
                         .pt(px(12.))
                         .children(toolbar)
                         .max_w(px(560.))
+                        // Narrow transcripts (thread panel open): shrink and
+                        // wrap rather than overflow off the left edge.
+                        .min_w_0()
+                        .max_w_full()
                         .items_end()
                         .gap(px(2.))
                         .when_some(msg.forwarded.as_ref(), |d, fwd| {
@@ -8896,6 +8925,8 @@ impl AppRoot {
                             div()
                                 .id(("hz", ix))
                                 .relative()
+                                .min_w_0()
+                                .max_w_full()
                                 .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.bubble_zone)))
                                 .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
                                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
