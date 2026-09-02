@@ -5847,8 +5847,10 @@ impl AppRoot {
                 }
             }))
             // Occluding: a press inside it selects its names, never the
-            // bubble text painted behind it.
+            // bubble text painted behind it. It covers the label too (the
+            // bridge), so it carries the label's pointer cursor.
             .occlude()
+            .cursor_pointer()
             .child(if self.seen_hover.instant() {
                 list.into_any_element()
             } else {
@@ -5992,6 +5994,7 @@ impl AppRoot {
                 }
             }))
             .occlude()
+            .cursor_pointer()
             .child(if self.reaction_hover.instant() {
                 list.into_any_element()
             } else {
