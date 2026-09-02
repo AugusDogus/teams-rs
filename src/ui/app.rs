@@ -538,6 +538,11 @@ pub struct AppRoot {
     /// on the first frame of an opened chat instead of popping in after the
     /// fetch (the web client keeps these in its local store too).
     read_until_by_conv: HashMap<String, i64>,
+    /// Each other member's read position in the open conversation (object
+    /// id to message id), behind the "Seen by" list on a group's receipt.
+    read_by_member: HashMap<String, i64>,
+    /// The pointer is over the "Seen" receipt (its list is out).
+    seen_hover: bool,
 
     sidebar_scroll: VirtualListScrollHandle,
     /// The sidebar, a cached child view fed by [`AppRoot::sidebar_data`].
@@ -1201,6 +1206,8 @@ impl AppRoot {
             last_message_id: None,
             read_until: None,
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
+            read_by_member: HashMap::new(),
+            seen_hover: false,
             sidebar_scroll: sidebar_scroll.clone(),
             sidebar,
             composer,
@@ -3504,6 +3511,8 @@ impl AppRoot {
         self.messages.clear();
         self.last_message_id = None;
         self.read_until = self.selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
+        self.read_by_member.clear();
+        self.seen_hover = false;
         // Show cached messages immediately, then refresh live. A channel's
         // threads (its replies) are cached alongside, so an open thread
         // panel is full at once too.
@@ -3794,6 +3803,21 @@ impl AppRoot {
                     return;
                 }
                 if let Ok(horizons) = result {
+                    let mut members_changed = false;
+                    for (mri, ms) in &horizons {
+                        if *mri == my_mri {
+                            continue;
+                        }
+                        let id = mri.strip_prefix("8:orgid:").unwrap_or(mri).to_string();
+                        let entry = this.read_by_member.entry(id).or_insert(0);
+                        if *ms > *entry {
+                            *entry = *ms;
+                            members_changed = true;
+                        }
+                    }
+                    if members_changed {
+                        cx.notify();
+                    }
                     let fresh = horizons
                         .into_iter()
                         .filter(|(mri, _)| *mri != my_mri)
@@ -5728,6 +5752,46 @@ impl AppRoot {
 
     /// `Some(true)` if the other member has read `msg`, `Some(false)` if merely
     /// delivered, or `None` if we have no read-position data yet.
+    /// The "Seen by" list over a group's receipt: everyone whose read
+    /// position covers the message, with their avatars.
+    fn render_seen_by(&self, people: &[(String, String)], t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = v_flex()
+            .p(px(4.))
+            .gap(px(1.))
+            .min_w(px(180.))
+            .bg(t.raised)
+            .rounded(px(8.))
+            .border_1()
+            .border_color(t.border_strong)
+            .text_color(t.text)
+            .child(
+                div()
+                    .px(px(8.))
+                    .pt(px(4.))
+                    .pb(px(2.))
+                    .text_size(px(11.))
+                    .text_color(t.text_tertiary)
+                    .child(format!("Seen by {}", people.len())),
+            );
+        for (id, name) in people {
+            list = list.child(
+                h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .child(self.avatar_el(&self.shown_name(name), id, Some(id), 18., cx))
+                    .child(div().min_w_0().map(|d| self.name_clip(d)).text_size(px(12.5)).whitespace_nowrap().child(self.name_el(name))),
+            );
+        }
+        div()
+            .absolute()
+            .bottom(px(16.))
+            .right(px(0.))
+            .child(super::motion::pop_in("seen-by-in", list, 0., 4.))
+            .into_any_element()
+    }
+
     fn is_seen(&self, msg: &MessageVm) -> Option<bool> {
         let read_until = self.read_until?;
         let id = msg.id.parse::<i64>().ok()?;
@@ -8905,6 +8969,21 @@ impl AppRoot {
             body_col.into_any_element()
         };
         let receipt = is_last_own.then(|| self.is_seen(msg)).flatten();
+        // In a group, who has read this far (a 1:1 needs no list).
+        let seen_by: Vec<(String, String)> = match (receipt, self.selected.as_deref().and_then(|id| self.find_chat(id))) {
+            (Some(true), Some(chat)) if chat.user_id.is_none() && chat.member_ids.len() >= 2 => {
+                let id_ms = msg.id.parse::<i64>().unwrap_or(i64::MAX);
+                let mut people: Vec<(String, String)> = chat
+                    .member_ids
+                    .iter()
+                    .filter(|id| self.read_by_member.get(*id).is_some_and(|ms| *ms >= id_ms))
+                    .map(|id| (id.clone(), self.names.get(id).cloned().unwrap_or_else(|| "Unknown".into())))
+                    .collect();
+                people.sort_by_key(|(_, name)| name.to_lowercase());
+                people
+            }
+            _ => Vec::new(),
+        };
         // Standalone emoji play their animated artwork bare (no bubble), like
         // Teams; until it loads, the static bubble below is the fallback.
         let anim = msg
@@ -9031,8 +9110,23 @@ impl AppRoot {
                                     } else {
                                         ("Sent", t.text_ghost)
                                     };
+                                    let listed = !seen_by.is_empty();
                                     d.child(
-                                        div().text_size(px(10.)).text_color(color).child(label),
+                                        div()
+                                            .id(("seen", ix))
+                                            .relative()
+                                            .text_size(px(10.))
+                                            .text_color(color)
+                                            .child(label)
+                                            .when(listed, |d| {
+                                                d.on_hover(cx.listener(|this, h: &bool, _, cx| {
+                                                    this.seen_hover = *h;
+                                                    cx.notify();
+                                                }))
+                                            })
+                                            .when(listed && self.seen_hover, |d| {
+                                                d.child(self.render_seen_by(&seen_by, &t, cx))
+                                            }),
                                     )
                                 }),
                         ),
