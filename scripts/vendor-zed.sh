@@ -32,6 +32,12 @@
 #                                raises on Wayland (and GNOME's startup
 #                                spinner ends); notifications carry the app's
 #                                desktop-entry hint.
+#   zed-wayland-clipboard-image.patch
+#                                write_to_clipboard() on Wayland offers each
+#                                image entry's mime type (text ones only when
+#                                there is text) and serves the image bytes on
+#                                request, so "Copy image" works; before, only
+#                                text was ever offered or sent.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)

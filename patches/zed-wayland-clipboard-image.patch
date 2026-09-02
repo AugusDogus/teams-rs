@@ -1,0 +1,64 @@
+diff --git a/crates/gpui_linux/src/linux/wayland/client.rs b/crates/gpui_linux/src/linux/wayland/client.rs
+index 6bfa5c8..aa408e6 100644
+--- a/crates/gpui_linux/src/linux/wayland/client.rs
++++ b/crates/gpui_linux/src/linux/wayland/client.rs
+@@ -1244,6 +1244,19 @@ impl LinuxClient for WaylandClient {
+             return;
+         };
+         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
++            // Offer only what the item can serve: text mime types when it has
++            // text, and each image entry's own mime type.
++            let has_text = item.text().is_some();
++            let image_mime_types: Vec<String> = item
++                .entries()
++                .iter()
++                .filter_map(|entry| match entry {
++                    gpui::ClipboardEntry::Image(image) => {
++                        Some(image.format.mime_type().to_string())
++                    }
++                    _ => None,
++                })
++                .collect();
+             state.clipboard.set(item);
+             let Some(serial) = state.serial_tracker.selection_serial() else {
+                 log::warn!(
+@@ -1253,8 +1266,13 @@ impl LinuxClient for WaylandClient {
+             };
+             let data_source = data_device_manager
+                 .create_data_source(&state.globals.qh, DataSourceKind::Clipboard);
+-            for mime_type in TEXT_MIME_TYPES {
+-                data_source.offer(mime_type.to_string());
++            if has_text {
++                for mime_type in TEXT_MIME_TYPES {
++                    data_source.offer(mime_type.to_string());
++                }
++            }
++            for mime_type in image_mime_types {
++                data_source.offer(mime_type);
+             }
+             data_source.offer(state.clipboard.self_mime());
+             data_device.set_selection(Some(&data_source), serial.as_raw());
+diff --git a/crates/gpui_linux/src/linux/wayland/clipboard.rs b/crates/gpui_linux/src/linux/wayland/clipboard.rs
+index 57ecd93..c94f6df 100644
+--- a/crates/gpui_linux/src/linux/wayland/clipboard.rs
++++ b/crates/gpui_linux/src/linux/wayland/clipboard.rs
+@@ -180,8 +180,17 @@ impl Clipboard {
+         self.self_mime.clone()
+     }
+ 
+-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
+-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
++    pub fn send(&self, mime_type: String, fd: OwnedFd) {
++        let Some(contents) = self.contents.as_ref() else {
++            return;
++        };
++        let image = contents.entries().iter().find_map(|entry| match entry {
++            ClipboardEntry::Image(image) if image.format.mime_type() == mime_type => Some(image),
++            _ => None,
++        });
++        if let Some(image) = image {
++            self.send_bytes(fd, image.bytes.clone());
++        } else if let Some(text) = contents.text() {
+             self.send_bytes(fd, text.as_bytes().to_owned());
+         }
+     }

@@ -584,6 +584,9 @@ pub struct AppRoot {
     reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     /// Open per-message overflow ("…") menu: `(message index, position)`.
     msg_menu: Option<(usize, gpui::Point<Pixels>)>,
+    /// AMS object id of the image the message menu was opened on, if any
+    /// (adds "Copy image").
+    menu_image: Option<String>,
     /// Open sidebar chat menu.
     sidebar_menu: Option<SidebarMenu>,
     /// The conversation folder tree (pinning, custom folders, the system
@@ -1206,6 +1209,7 @@ impl AppRoot {
             hovered_msg: None,
             reaction_picker: None,
             msg_menu: None,
+            menu_image: None,
             sidebar_menu: None,
             folders_state: None,
             my_presence: None,
@@ -3088,6 +3092,10 @@ impl AppRoot {
         let from_me = msg.map(|m| m.from_me).unwrap_or(false);
         let msg_text = msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default();
         let link = msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next());
+        // The full-resolution rendition when it's already here, else the inline one.
+        let image = self.menu_image.as_ref().and_then(|oid| {
+            self.msg_images_full.get(oid).or_else(|| self.msg_images.get(oid)).cloned()
+        });
         let row = move |label: &str| {
             div()
                 .id(SharedString::from(format!("msg-menu-{label}")))
@@ -3203,6 +3211,16 @@ impl AppRoot {
             }),
         ));
         menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        if let Some(image) = image {
+            menu = menu.child(row("Copy image").on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.msg_menu = None;
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+                    cx.notify();
+                }),
+            ));
+        }
         menu = menu.child(row("Copy message").on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
@@ -6875,9 +6893,10 @@ impl AppRoot {
             .children(submenu)
     }
 
-    fn open_msg_menu(&mut self, ix: usize, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_msg_menu(&mut self, ix: usize, pos: gpui::Point<Pixels>, image: Option<String>, cx: &mut Context<Self>) {
         self.reaction_picker = None;
         self.msg_menu = Some((ix, pos));
+        self.menu_image = image;
         cx.notify();
     }
 
@@ -7200,6 +7219,7 @@ impl AppRoot {
                 // Just below the bar, so the menu doesn't cover the bar it
                 // came from (the bar stays pinned while the menu is open).
                 this.msg_menu = Some((ix, e.position + gpui::point(px(0.), px(18.))));
+                this.menu_image = None;
                 cx.notify();
             }),
         ));
@@ -7352,7 +7372,7 @@ impl AppRoot {
                             .text_size(px(13.5))
                             .child(TextView::html(SharedString::from(format!("tp-{}", m.id)), m.html.clone()).selectable(true)),
                     )
-                    .children(self.render_msg_images(m, t, cx))
+                    .children(self.render_msg_images(m, t, None, cx))
                     .when(!m.reactions.is_empty(), |d| {
                         d.child(render_reactions(&m.reactions, &self.reaction_images, &self.emoji_unicode, *t, &cx.entity(), &m.id))
                     }),
@@ -8668,7 +8688,7 @@ impl AppRoot {
         // Images go inside the bubble under the text, or stand alone when
         // there is no text; a little air above them either way.
         let images: Vec<AnyElement> = self
-            .render_msg_images(msg, &t, cx)
+            .render_msg_images(msg, &t, Some(ix), cx)
             .into_iter()
             .map(|img| div().pt(px(6.)).child(img).into_any_element())
             .collect();
@@ -8699,7 +8719,7 @@ impl AppRoot {
                                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
                                 .on_mouse_down(
                                     gpui::MouseButton::Right,
-                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, cx)),
+                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, None, cx)),
                                 )
                                 .child(
                                     v_flex()
@@ -8826,7 +8846,7 @@ impl AppRoot {
                             .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
-                                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, cx)),
+                                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, None, cx)),
                             )
                             .child(
                                 v_flex()
@@ -8908,6 +8928,7 @@ impl AppRoot {
         &self,
         msg: &MessageVm,
         t: &Theme,
+        menu_ix: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         msg.images
@@ -8930,6 +8951,7 @@ impl AppRoot {
                     .map(fit)
                     .unwrap_or((380., 240.));
                 let oid1 = im.id.clone();
+                let oid2 = im.id.clone();
                 match self.msg_images.get(&im.id) {
                     Some(image) => Some(
                         div()
@@ -8942,6 +8964,19 @@ impl AppRoot {
                                 this.fetch_message_image_fullsize(oid1.clone(), cx);
                                 cx.notify();
                             }))
+                            // Right-click on the picture itself: the message
+                            // menu, with "Copy image" for this one. Handled
+                            // here so the bubble's own handler doesn't reopen
+                            // it without the image.
+                            .when_some(menu_ix, |d, ix| {
+                                d.on_mouse_down(
+                                    gpui::MouseButton::Right,
+                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                        this.open_msg_menu(ix, e.position, Some(oid2.clone()), cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                            })
                             .w(px(w))
                             .h(px(h))
                             .mt(px(4.))
