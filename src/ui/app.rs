@@ -89,6 +89,10 @@ pub(super) struct ChatVm {
     #[serde(default)]
     pub(super) preview_icon: Option<PreviewIcon>,
     pub(super) unread: bool,
+    /// Where I'd read up to, per the service (message arrival time in
+    /// ms): the "new messages" divider goes after it.
+    #[serde(default)]
+    pub(super) read_until: Option<i64>,
     /// The person's AAD object id for 1:1 chats (used for avatar + stable color).
     pub(super) user_id: Option<String>,
     /// Other members' object ids, for naming/avataring unnamed group chats.
@@ -205,6 +209,9 @@ struct MessageVm {
     /// A meeting/call recording, drawn as a playable tile.
     #[serde(default)]
     recording: Option<RecordingCard>,
+    /// The compose time as sent (RFC 3339), for the day separators.
+    #[serde(default)]
+    iso: String,
     /// Channels: the id of the thread (root post) this message belongs to;
     /// the root's own id on the root itself.
     #[serde(default)]
@@ -603,6 +610,10 @@ pub struct AppRoot {
     /// Text (an emoji) to insert into the composer on the next frame, which
     /// has the window the input needs.
     composer_insert_pending: Option<String>,
+    /// The "new messages" line: drawn before the first message from someone
+    /// else newer than this (the read position when the chat was opened
+    /// unread), until the next chat is opened.
+    unread_divider_after: Option<i64>,
     /// Channels: replies per thread root, shown in the thread panel.
     channel_threads: HashMap<String, Vec<MessageVm>>,
     /// The thread panel's root message id, while open.
@@ -1194,6 +1205,7 @@ impl AppRoot {
             composing_reply: None,
             pending_images: Vec::new(),
             composer_insert_pending: None,
+            unread_divider_after: None,
             channel_threads: HashMap::new(),
             open_thread: None,
             thread_slide: None,
@@ -2916,7 +2928,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let mine = self.my_reactions(&msg_id);
-        let rows = std::rc::Rc::new(self.emoji_picker_rows(&mine));
+        let rows = std::rc::Rc::new(self.emoji_picker_rows(&mine, msg_id == COMPOSER_PICKER));
         let app = cx.entity();
         let grid = gpui::uniform_list("emoji-picker-grid", rows.len(), {
             let rows = rows.clone();
@@ -3346,6 +3358,9 @@ impl AppRoot {
         // Opening a chat reads it: clear the badge now instead of waiting a
         // sidebar refresh round-trip (the receipt itself goes out once the
         // fresh page lands, in `mark_open_conversation_read`).
+        // Where to draw the "new messages" line: the read position of a chat
+        // opened while unread.
+        self.unread_divider_after = self.find_chat(&id).filter(|c| c.unread).and_then(|c| c.read_until);
         self.set_chat_unread(&id, false);
         self.selected = Some(id);
         self.selected_title = title;
@@ -5374,10 +5389,35 @@ impl AppRoot {
         // The inter-message gap lives inside the message's bubble column
         // (see `render_message`), where the hover bar floats.
         let _ = GAP;
-        div()
+        let t = Theme::current(cx);
+        let prev = ix.checked_sub(1).and_then(|p| self.messages.get(p));
+        // A day label above the first message of each day.
+        let day = day_label(&msg.iso);
+        let new_day = day.is_some() && prev.map(|p| day_label(&p.iso)) != Some(day.clone());
+        // The "new messages" line before the first message from someone else
+        // past where the chat had been read.
+        let msg_at = msg.id.parse::<i64>().unwrap_or(0);
+        let unread_line = self.unread_divider_after.is_some_and(|after| {
+            !msg.from_me
+                && msg_at > after
+                && prev.is_none_or(|p| p.id.parse::<i64>().unwrap_or(0) <= after || p.from_me)
+        });
+        let divider = |label: String, color: gpui::Hsla| {
+            h_flex()
+                .w_full()
+                .max_w(px(MAX_W))
+                .items_center()
+                .gap(px(10.))
+                .pt(px(14.))
+                .child(div().flex_1().h(px(1.)).bg(color))
+                .child(div().text_size(px(11.)).text_color(color).child(label))
+                .child(div().flex_1().h(px(1.)).bg(color))
+        };
+        v_flex()
             .w_full()
-            .flex()
-            .justify_center()
+            .items_center()
+            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_ghost)))
+            .when(unread_line, |col| col.child(divider("New messages".into(), t.accent)))
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own, cx)))
             .into_any_element()
     }
@@ -6623,7 +6663,7 @@ impl AppRoot {
     fn pick_first_emoji(&mut self, cx: &mut Context<Self>) {
         let Some((msg_id, _)) = self.reaction_picker.clone() else { return };
         let mine = self.my_reactions(&msg_id);
-        let first = self.emoji_picker_rows(&mine).into_iter().find_map(|row| match row {
+        let first = self.emoji_picker_rows(&mine, msg_id == COMPOSER_PICKER).into_iter().find_map(|row| match row {
             PickerRow::Cells(cells) => cells.into_iter().next(),
             PickerRow::Header(_) => None,
         });
@@ -6650,7 +6690,7 @@ impl AppRoot {
     /// query, the sections are recent, the tenant's custom emoji, and the
     /// catalog's categories; with one, whatever matches by name, shortcut
     /// or keyword. Before the catalog has loaded, the built-in set.
-    fn emoji_picker_rows(&self, mine: &[String]) -> Vec<PickerRow> {
+    fn emoji_picker_rows(&self, mine: &[String], for_composer: bool) -> Vec<PickerRow> {
         let cell = |key: &str| PickerCell {
             key: key.to_string(),
             on: mine.iter().any(|k| k == key),
@@ -6665,12 +6705,16 @@ impl AppRoot {
         };
         let q = self.emoji_query.trim().to_lowercase();
         let mut sections: Vec<(String, Vec<PickerCell>)> = Vec::new();
+        // Custom emoji are pictures, not characters: they can react to a
+        // message but can't be typed into one.
+        let usable = |key: &str| !for_composer || !key.contains(';');
         if q.is_empty() {
-            let recent: Vec<PickerCell> = self.recent_reactions.iter().take(PICKER_COLS * 2).map(|k| cell(k)).collect();
+            let recent: Vec<PickerCell> =
+                self.recent_reactions.iter().filter(|k| usable(k)).take(PICKER_COLS * 2).map(|k| cell(k)).collect();
             if !recent.is_empty() {
                 sections.push(("Recent".into(), recent));
             }
-            if !self.custom_emoji.is_empty() {
+            if !self.custom_emoji.is_empty() && !for_composer {
                 sections.push(("Custom emoji".into(), self.custom_emoji.iter().map(|e| cell(&e.id)).collect()));
             }
             if self.emoji_catalog.is_empty() {
@@ -6689,6 +6733,7 @@ impl AppRoot {
             let found: Vec<PickerCell> = self
                 .custom_emoji
                 .iter()
+                .filter(|_| !for_composer)
                 .chain(self.emoji_catalog.iter().flat_map(|c| c.emoticons.iter()))
                 .filter(|e| matches(e))
                 .take(PICKER_COLS * 12)
@@ -7181,6 +7226,7 @@ impl AppRoot {
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let has_selection = self.selected.is_some();
         let sending = self.sending;
+        let t = Theme::current(cx);
         // The thread panel slides open like the sidebar; frames keep coming
         // through `frame_expected` while the tween is live.
         let thread_w = match self.thread_slide.as_ref().and_then(|s| s.width_toward(THREAD_PANEL_W)) {
@@ -7277,6 +7323,33 @@ impl AppRoot {
                     )
                     .child(wheel_capture)
                     .child(super::scrollbar::vertical(&target, &self.transcript_bar))
+                    // Scrolled up into history: a way back to the newest.
+                    .when(!self.messages.is_empty() && !self.transcript_list.is_following_tail(), |d| {
+                        let hover_bg = t.overlay;
+                        d.child(
+                            div()
+                                .id("jump-to-latest")
+                                .absolute()
+                                .bottom(px(12.))
+                                .right(px(28.))
+                                .size(px(34.))
+                                .rounded_full()
+                                .bg(t.raised)
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |d| d.bg(hover_bg))
+                                .active(|d| d.opacity(0.65))
+                                .child(icon("chevron-down", 16., t.text_secondary))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.transcript_list.set_follow_mode(FollowMode::Tail);
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     // Right-click → Copy for selected message text. The text is
                     // captured when the menu opens: the later left-click on the
                     // menu item clears the window selection before any action
@@ -9766,6 +9839,7 @@ fn build_sidebar(
                     preview: if c.is_general { "general".into() } else { String::new() },
                     preview_icon: None,
                     unread: false,
+                    read_until: None,
                     user_id: None,
                     member_ids: Vec::new(),
                     titled: true,
@@ -9873,6 +9947,7 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         preview: String::new(),
         preview_icon: None,
         unread: false,
+        read_until: None,
         user_id: is_self.then(|| my_id.to_string()),
         member_ids: Vec::new(),
         titled: true,
@@ -9982,6 +10057,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         preview: preview.text,
         preview_icon: preview.icon,
         unread: !c.is_read,
+        read_until: c.consumption_horizon.as_ref().map(|h| h.original_arrival_time).filter(|t| *t > 0),
         user_id,
         member_ids,
         titled,
@@ -10013,6 +10089,23 @@ fn is_meeting_link(url: &str) -> bool {
     url.contains("teams.microsoft.com/l/meetup-join")
         || url.contains("teams.microsoft.com/meet/")
         || url.contains("teams.live.com/meet")
+}
+
+/// The day a message was sent, as the transcript's separators label it:
+/// "Today", "Yesterday", else "Mon, Sep 1" (with the year once it's not
+/// this one).
+fn day_label(iso: &str) -> Option<String> {
+    let sent = chrono::DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&chrono::Local).date_naive();
+    let today = chrono::Local::now().date_naive();
+    Some(if sent == today {
+        "Today".to_string()
+    } else if sent == today.pred_opt().unwrap_or(today) {
+        "Yesterday".to_string()
+    } else if sent.format("%Y").to_string() == today.format("%Y").to_string() {
+        sent.format("%a, %b %-d").to_string()
+    } else {
+        sent.format("%b %-d, %Y").to_string()
+    })
 }
 
 /// Compact relative age like Waku's sidebar: "now", "5m", "2h", "3d", "4w".
@@ -10106,6 +10199,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 sender_id: m.from_user_id(),
                 html,
                 time: m.composetime.as_deref().map(short_time).unwrap_or_default(),
+                iso: m.composetime.clone().unwrap_or_default(),
                 from_me,
                 reactions,
                 images,
@@ -10675,6 +10769,7 @@ mod delta_tests {
             preview: preview.into(),
             preview_icon: None,
             unread: false,
+            read_until: None,
             user_id: None,
             member_ids: Vec::new(),
             titled: false,

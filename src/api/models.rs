@@ -70,6 +70,9 @@ pub struct Chat {
     pub title: Option<String>,
     #[serde(default)]
     pub is_read: bool,
+    /// Where I've read up to (the message's arrival time in ms).
+    #[serde(default)]
+    pub consumption_horizon: Option<ChatReadHorizon>,
     #[serde(default)]
     pub is_one_on_one: bool,
     #[serde(default)]
@@ -531,6 +534,14 @@ pub struct WorkLocation {
     pub location: Option<String>,
     #[serde(default)]
     pub expiry: Option<String>,
+}
+
+/// A chat's own read position in `/updates` (`consumptionHorizon`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReadHorizon {
+    #[serde(default)]
+    pub original_arrival_time: i64,
 }
 
 // ---- Conversation folders: /api/csa .../conversationFolders ----
