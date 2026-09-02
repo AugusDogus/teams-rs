@@ -36,7 +36,7 @@ use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
 use crate::theme::{prefers_dark, set_preference, Theme, ThemePreference};
 use super::autoscroll::AutoScroll;
-use super::hover_intent::{zone_recorder, HoverIntent, Tick};
+use super::hover_intent::{zone_recorder, HoverIntent, Tick, Zone};
 use super::scroll::SmoothScroll;
 use super::scroll_target::ScrollTarget;
 use super::settings::SettingsPage;
@@ -193,6 +193,18 @@ struct MsgImage {
     h: Option<f32>,
 }
 
+/// A message to land on once its conversation is loaded.
+#[derive(Clone)]
+struct PendingJump {
+    conv: String,
+    id: String,
+    /// How many older pages may still be fetched looking for it.
+    pages_left: u8,
+}
+
+/// How long a jumped-to message stays highlighted.
+const FLASH: Duration = Duration::from_millis(1600);
+
 #[derive(Serialize, Deserialize, PartialEq)]
 struct MessageVm {
     id: String,
@@ -203,6 +215,9 @@ struct MessageVm {
     from_me: bool,
     /// `(emoji, count, mine)` reaction badges.
     reactions: Vec<(String, usize, bool)>,
+    /// Who reacted, by reaction key (object ids).
+    #[serde(default)]
+    reaction_users: HashMap<String, Vec<String>>,
     /// AMS object ids of inline images in this message.
     images: Vec<MsgImage>,
     /// Present if this message was forwarded from elsewhere.
@@ -545,6 +560,18 @@ pub struct AppRoot {
     /// The "Seen by" list over a group's receipt: anchor is the "Seen"
     /// label, panel the list.
     seen_hover: HoverIntent,
+    /// The "who reacted" list over a reaction badge, and which badge
+    /// (message id, reaction key) it belongs to.
+    reaction_hover: HoverIntent,
+    reaction_hover_key: Option<(String, String)>,
+    /// A message to scroll to once its conversation has loaded (a forward
+    /// header's link), paging back through history to find it.
+    pending_jump: Option<PendingJump>,
+    /// A message just jumped to, highlighted briefly so it stands out.
+    flash_msg: Option<(String, std::time::Instant)>,
+    /// Painted bounds of the header's members button: its menu opens from
+    /// the button, wherever on it the click landed.
+    members_btn_zone: Zone,
 
     sidebar_scroll: VirtualListScrollHandle,
     /// The sidebar, a cached child view fed by [`AppRoot::sidebar_data`].
@@ -1200,7 +1227,13 @@ impl AppRoot {
             read_until: None,
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
             read_by_member: HashMap::new(),
-            seen_hover: HoverIntent::default(),
+            // The list touches its label, so it needs hardly any grace.
+            seen_hover: HoverIntent::default().with_grace(Duration::from_millis(80)),
+            reaction_hover: HoverIntent::default().with_grace(Duration::from_millis(80)),
+            reaction_hover_key: None,
+            pending_jump: None,
+            flash_msg: None,
+            members_btn_zone: Zone::default(),
             sidebar_scroll: sidebar_scroll.clone(),
             sidebar,
             composer,
@@ -3501,6 +3534,9 @@ impl AppRoot {
         self.read_until = self.selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
         self.read_by_member.clear();
         self.seen_hover.reset();
+        self.reaction_hover.reset();
+        self.reaction_hover_key = None;
+        self.flash_msg = None;
         // Show cached messages immediately, then refresh live. A channel's
         // threads (its replies) are cached alongside, so an open thread
         // panel is full at once too.
@@ -5328,10 +5364,24 @@ impl AppRoot {
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.65))
+                .relative()
+                .child(zone_recorder(&self.members_btn_zone))
                 .child(icon("users", 14., t.text_tertiary))
                 .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(format!("{count}")))
+                // The click is the button's: not a titlebar press (which
+                // would arm a window move) nor half of a titlebar double
+                // click (which would zoom the window).
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
-                    this.members_menu = Some(e.position());
+                    cx.stop_propagation();
+                    // From the button's bottom-left corner, wherever on it
+                    // the click landed.
+                    this.members_menu = Some(
+                        this.members_btn_zone
+                            .get()
+                            .map(|b| gpui::point(b.origin.x, b.origin.y + b.size.height + px(4.)))
+                            .unwrap_or_else(|| e.position()),
+                    );
                     this.refresh_presence(cx);
                     cx.notify();
                 }))
@@ -5768,7 +5818,7 @@ impl AppRoot {
                     .px(px(8.))
                     .py(px(3.))
                     .child(self.avatar_el(&self.shown_name(name), id, Some(id), 18., cx))
-                    .child(div().map(|d| self.name_clip(d)).text_size(px(12.5)).whitespace_nowrap().child(self.name_el(name))),
+                    .child(div().map(|d| self.name_clip(d)).text_size(px(12.5)).whitespace_nowrap().child(self.selectable_name(id, name))),
             );
         }
         // The wrapper reaches down over the label itself (the bottom
@@ -5788,6 +5838,190 @@ impl AppRoot {
             }))
             .child(super::motion::pop_in("seen-by-in", list, 0., 4.))
             .into_any_element()
+    }
+
+    /// A person's name that can be selected and copied (the smudge in
+    /// streamer mode can't be, and shouldn't).
+    fn selectable_name(&self, id: &str, name: &str) -> AnyElement {
+        if self.look().streamer {
+            return self.name_el(name);
+        }
+        TextView::html(SharedString::from(format!("name-{id}")), escape_text(name))
+            .selectable(true)
+            .into_any_element()
+    }
+
+    /// Reaction badges under a message; hovering one lists who reacted.
+    fn render_reactions(&self, msg: &MessageVm, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut row = h_flex().gap(px(4.));
+        for (key, count, mine) in &msg.reactions {
+            let open = self.reaction_hover.is_open()
+                && self.reaction_hover_key.as_ref().is_some_and(|(m, k)| *m == msg.id && k == key);
+            let people: Vec<(String, String)> = msg
+                .reaction_users
+                .get(key)
+                .map(|ids| {
+                    ids.iter()
+                        .map(|id| {
+                            let name = if *id == self.my_id {
+                                "You".to_string()
+                            } else {
+                                self.names.get(id).cloned().unwrap_or_else(|| "Unknown".into())
+                            };
+                            (id.clone(), name)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (toggle_msg, toggle_key, was_mine) = (msg.id.clone(), key.clone(), *mine);
+            let (hover_msg, hover_key) = (msg.id.clone(), key.clone());
+            let (move_msg, move_key) = (msg.id.clone(), key.clone());
+            let badge = h_flex()
+                .id(SharedString::from(format!("rx-{}-{}", msg.id, key)))
+                .relative()
+                .gap(px(3.))
+                .items_center()
+                .px(px(6.))
+                .py(px(1.))
+                .rounded(px(10.))
+                .cursor_pointer()
+                .bg(t.sidebar_item_background)
+                .border_1()
+                .border_color(if *mine { t.accent } else { t.border })
+                .child(reaction_face(&self.reaction_images, &self.emoji_unicode, key, 15.))
+                .when(*count > 1, |d| {
+                    d.child(div().text_size(px(12.)).text_color(t.text_tertiary).child(count.to_string()))
+                })
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| this.toggle_reaction(&toggle_msg, &toggle_key, !was_mine, cx)),
+                )
+                .when(!people.is_empty(), |d| {
+                    d.on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_reaction_hover(&hover_msg, &hover_key, *h, cx)))
+                        .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_reaction_hover(&move_msg, &move_key, true, cx)))
+                })
+                .when(open, |d| {
+                    d.child(zone_recorder(&self.reaction_hover.anchor_zone))
+                        .child(self.render_reaction_people(key, &people, &t, cx))
+                });
+            row = row.child(badge);
+        }
+        row
+    }
+
+    fn note_reaction_hover(&mut self, msg_id: &str, key: &str, hovered: bool, cx: &mut Context<Self>) {
+        let same = self.reaction_hover_key.as_ref().is_some_and(|(m, k)| m == msg_id && k == key);
+        if hovered {
+            let mut changed = false;
+            if !same {
+                self.reaction_hover_key = Some((msg_id.to_string(), key.to_string()));
+                self.reaction_hover.reset();
+                changed = true;
+            }
+            changed |= self.reaction_hover.note_anchor(true, false);
+            if changed {
+                cx.notify();
+            }
+        } else if same && self.reaction_hover.note_anchor(false, false) {
+            cx.notify();
+        }
+    }
+
+    /// The list over a reaction badge: who reacted with it.
+    fn render_reaction_people(&self, key: &str, people: &[(String, String)], t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = v_flex()
+            .p(px(4.))
+            .gap(px(1.))
+            .bg(t.raised)
+            .rounded(px(8.))
+            .border_1()
+            .border_color(t.border_strong)
+            .text_color(t.text)
+            .child(
+                h_flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .px(px(8.))
+                    .pt(px(4.))
+                    .pb(px(2.))
+                    .child(reaction_face(&self.reaction_images, &self.emoji_unicode, key, 14.))
+                    .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(format!("{}", people.len()))),
+            );
+        for (id, name) in people {
+            list = list.child(
+                h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .child(self.avatar_el(&self.shown_name(name), id, Some(id), 18., cx))
+                    .child(div().map(|d| self.name_clip(d)).text_size(px(12.5)).whitespace_nowrap().child(self.selectable_name(id, name))),
+            );
+        }
+        // Reaches down over the badge (the bottom padding): no gap on the
+        // way up, and its own hover keeps it open once there.
+        div()
+            .id("reaction-people")
+            .absolute()
+            .bottom(px(0.))
+            .left(px(0.))
+            .pb(px(24.))
+            .child(zone_recorder(&self.reaction_hover.panel_zone))
+            .on_hover(cx.listener(|this, h: &bool, _, cx| {
+                if this.reaction_hover.note_panel(*h, false) {
+                    cx.notify();
+                }
+            }))
+            .child(super::motion::pop_in("reaction-people-in", list, 0., 4.))
+            .into_any_element()
+    }
+
+    /// Open `conv` and land on `msg_id` (a forwarded message's original).
+    fn jump_to_message(&mut self, conv: String, msg_id: Option<String>, title: String, cx: &mut Context<Self>) {
+        self.select_conversation(conv.clone(), title, cx);
+        self.pending_jump = msg_id.map(|id| PendingJump { conv, id, pages_left: 8 });
+        cx.notify();
+    }
+
+    /// Once per frame while a jump is pending: scroll to the message when
+    /// it's loaded (one message of context above it, and a flash), else
+    /// fetch the next older page, up to a limit.
+    fn advance_pending_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(jump) = self.pending_jump.clone() else { return };
+        if self.selected.as_deref() != Some(jump.conv.as_str()) {
+            self.pending_jump = None;
+            return;
+        }
+        // Not before the fresh page has landed and the list has settled on
+        // its end; the reset would undo the scroll.
+        if self.transcript_reset || self.loading_messages_since.is_some() || self.messages_back_loading {
+            window.request_animation_frame();
+            return;
+        }
+        if let Some(ix) = self.messages.iter().position(|m| m.id == jump.id) {
+            self.transcript_list
+                .scroll_to(gpui::ListOffset { item_ix: ix.saturating_sub(1), offset_in_item: px(0.) });
+            self.flash_msg = Some((jump.id, std::time::Instant::now()));
+            self.pending_jump = None;
+            window.request_animation_frame();
+        } else if jump.pages_left > 0 && self.messages_back.is_some() {
+            self.pending_jump = Some(PendingJump { pages_left: jump.pages_left - 1, ..jump });
+            self.load_older_messages(cx);
+        } else {
+            self.pending_jump = None;
+            self.status = Some("The original message is further back than the loaded history".into());
+        }
+    }
+
+    /// A translucent accent wash over a just-jumped-to bubble, fading out.
+    fn flash_overlay(&self, msg_id: &str, t: &Theme) -> Option<AnyElement> {
+        let (id, at) = self.flash_msg.as_ref()?;
+        if id != msg_id {
+            return None;
+        }
+        let k = (at.elapsed().as_secs_f32() / FLASH.as_secs_f32()).clamp(0., 1.);
+        let wash = gpui::Hsla { a: 0.35 * (1. - k), ..t.accent };
+        Some(div().absolute().inset_0().rounded(px(12.)).bg(wash).into_any_element())
     }
 
     fn is_seen(&self, msg: &MessageVm) -> Option<bool> {
@@ -7633,7 +7867,7 @@ impl AppRoot {
                     )
                     .children(self.render_msg_images(m, t, cx))
                     .when(!m.reactions.is_empty(), |d| {
-                        d.child(render_reactions(&m.reactions, &self.reaction_images, &self.emoji_unicode, *t, &cx.entity(), &m.id))
+                        d.child(self.render_reactions(m, *t, cx))
                     }),
             )
             .into_any_element()
@@ -8645,6 +8879,17 @@ impl Render for AppRoot {
         if self.seen_hover.tick(false, pointer, clip) == Tick::Waiting {
             window.request_animation_frame();
         }
+        if self.reaction_hover.tick(false, pointer, clip) == Tick::Waiting {
+            window.request_animation_frame();
+        }
+        self.advance_pending_jump(window, cx);
+        if let Some((_, at)) = self.flash_msg {
+            if at.elapsed() > FLASH {
+                self.flash_msg = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
         // Middle-click autoscroll: step it every frame while a session runs.
         if let Some(auto) = &mut self.autoscroll {
             auto.tick(std::time::Instant::now(), window.scale_factor());
@@ -9041,6 +9286,8 @@ impl AppRoot {
                                                     .text_color(t.text)
                                                     .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                                                     .child(body)
+                                                    .relative()
+                                                    .children(self.flash_overlay(&msg.id, &t))
                                                     // Images sent with text sit inside the bubble,
                                                     // under it, as the official client lays them out.
                                                     .children(bubble_images)
@@ -9060,7 +9307,7 @@ impl AppRoot {
                                 div()
                                     .mt(px(-11.))
                                     .pr(px(8.))
-                                    .child(render_reactions(&msg.reactions, &self.reaction_images, &self.emoji_unicode, t, &cx.entity(), &msg.id)),
+                                    .child(self.render_reactions(msg, t, cx)),
                             )
                         })
                         .children(self.render_thread_pill(msg, &t, cx))
@@ -9181,6 +9428,8 @@ impl AppRoot {
                                                 .text_color(t.text)
                                                 .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                                                 .child(body)
+                                                    .relative()
+                                                    .children(self.flash_overlay(&msg.id, &t))
                                                 .children(bubble_images)
                                                 .into_any_element()
                                         })
@@ -9194,7 +9443,7 @@ impl AppRoot {
                             div()
                                 .mt(px(-11.))
                                 .ml(px(8.))
-                                .child(render_reactions(&msg.reactions, &self.reaction_images, &self.emoji_unicode, t, &cx.entity(), &msg.id)),
+                                .child(self.render_reactions(msg, t, cx)),
                         )
                     })
                     .children(self.render_thread_pill(msg, &t, cx)),
@@ -9221,6 +9470,7 @@ impl AppRoot {
             format!("↪ Forwarded from {name} · {when}")
         };
         let thread = fwd.thread_id.clone();
+        let target = fwd.message_id.clone();
         let name2 = name.clone();
         div()
             .id(SharedString::from(format!("fwd-{}", fwd.sender_id)))
@@ -9230,7 +9480,7 @@ impl AppRoot {
                 d.cursor_pointer().hover(|d| d.text_color(t.accent)).on_click(cx.listener(
                     move |this, _, _, cx| {
                         if let Some(tid) = thread.clone() {
-                            this.select_conversation(tid, name2.clone(), cx);
+                            this.jump_to_message(tid, target.clone(), name2.clone(), cx);
                         }
                     },
                 ))
@@ -10330,46 +10580,6 @@ impl AppRoot {
 
 /// Render reaction badges (Fluent emoji image + count) as a small row.
 /// Clicking a badge toggles your own reaction of that kind; yours is tinted.
-fn render_reactions(
-    reactions: &[(String, usize, bool)],
-    images: &HashMap<String, Arc<gpui::Image>>,
-    unicode: &HashMap<String, String>,
-    t: Theme,
-    app: &Entity<AppRoot>,
-    msg_id: &str,
-) -> impl IntoElement {
-    let mut row = h_flex().gap(px(4.));
-    for (key, count, mine) in reactions {
-        let badge = h_flex()
-            .gap(px(3.))
-            .items_center()
-            .px(px(6.))
-            .py(px(1.))
-            .rounded(px(10.))
-            .cursor_pointer()
-            .bg(t.sidebar_item_background)
-            .border_1()
-            .border_color(if *mine { t.accent } else { t.border });
-        let badge = badge.child(reaction_face(images, unicode, key, 15.));
-        let badge = badge.on_mouse_down(gpui::MouseButton::Left, {
-            let app = app.clone();
-            let (msg_id, key, mine) = (msg_id.to_string(), key.clone(), *mine);
-            move |_, _, cx| {
-                app.update(cx, |this, cx| this.toggle_reaction(&msg_id, &key, !mine, cx));
-            }
-        });
-        row = row.child(badge.when(*count > 1, |d| {
-            d.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(t.text_tertiary)
-                    .child(count.to_string()),
-            )
-        }));
-    }
-    row
-}
-
 /// Prepare Teams message HTML for the native renderer and collect inline image
 /// object ids. Emoji images become their Unicode `alt`; AMS/asyncgw images are
 /// removed from the text (their object id is returned so they can be fetched and
@@ -10932,6 +11142,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 iso: m.composetime.clone().unwrap_or_default(),
                 from_me,
                 reactions,
+                reaction_users: m.reaction_users().into_iter().collect(),
                 images,
                 forwarded: m.forward_context(),
                 recording,

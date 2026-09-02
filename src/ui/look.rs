@@ -93,6 +93,26 @@ impl Look {
             // each disc's initials are its owner's (the picture wins when
             // loaded).
             let names: Vec<&str> = chat.members_label.split(", ").collect();
+            if chat.member_ids.len() >= 3 {
+                // Three discs: one below, two above.
+                let d = size * 0.58;
+                let disc = |i: usize| {
+                    self.avatar_el(
+                        &self.shown_name(names.get(i).copied().unwrap_or("?")),
+                        &chat.member_ids[i],
+                        Some(&chat.member_ids[i]),
+                        d,
+                    )
+                };
+                return div()
+                    .flex_shrink_0()
+                    .size(px(size))
+                    .relative()
+                    .child(div().absolute().top_0().left_0().child(disc(1)))
+                    .child(div().absolute().top_0().right_0().child(disc(2)))
+                    .child(div().absolute().bottom_0().left(px((size - d) / 2.)).child(disc(0)))
+                    .into_any_element();
+            }
             let d = size * 0.68;
             let back = self.avatar_el(
                 &self.shown_name(names.get(1).copied().unwrap_or("?")),

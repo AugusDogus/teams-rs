@@ -416,6 +416,8 @@ pub struct ForwardContext {
     pub sender_id: String,
     pub time: Option<String>,
     pub thread_id: Option<String>,
+    /// The original message's id in that thread.
+    pub message_id: Option<String>,
 }
 
 /// A message that matched a full-text search.
@@ -453,7 +455,42 @@ impl Message {
                 .get("originalThreadId")
                 .and_then(|t| t.as_str())
                 .map(|s| s.to_string()),
+            message_id: ctx.get("messageId").and_then(|m| match m {
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                serde_json::Value::String(s) => Some(s.clone()),
+                _ => None,
+            }),
         })
+    }
+
+    /// Who reacted, per reaction key: object ids, in the service's order.
+    pub fn reaction_users(&self) -> Vec<(String, Vec<String>)> {
+        let Some(emotions) = self
+            .properties
+            .as_ref()
+            .and_then(|p| p.get("emotions"))
+            .and_then(|e| e.as_array())
+        else {
+            return Vec::new();
+        };
+        emotions
+            .iter()
+            .filter_map(|e| {
+                let key = e.get("key")?.as_str()?.to_string();
+                let users: Vec<String> = e
+                    .get("users")
+                    .and_then(|u| u.as_array())
+                    .map(|u| {
+                        u.iter()
+                            .filter(|user| user.get("value").and_then(|v| v.as_str()) != Some("0"))
+                            .filter_map(|user| user.get("mri").and_then(|m| m.as_str()))
+                            .map(|mri| mri.strip_prefix("8:orgid:").unwrap_or(mri).to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (!users.is_empty()).then_some((key, users))
+            })
+            .collect()
     }
 
     /// Reactions as `(reaction_key, count, mine)` triples, `mine` for

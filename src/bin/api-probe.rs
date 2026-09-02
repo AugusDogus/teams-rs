@@ -189,6 +189,14 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "forwarded" => {
+            // The raw originalMessageContext of forwarded messages in a chat.
+            let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());
+            let msgs = client.get_messages(&conv, 50).await?;
+            for m in msgs.iter().filter(|m| m.properties.as_ref().is_some_and(|p| p.get("originalMessageContext").is_some())) {
+                println!("{} {}", m.id, m.properties.as_ref().and_then(|p| p.get("originalMessageContext")).map(|c| c.to_string()).unwrap_or_default());
+            }
+        }
         "updates-raw" => {
             let text = client.list_updates_raw().await?;
             std::fs::write("/tmp/updates-raw.json", &text)?;

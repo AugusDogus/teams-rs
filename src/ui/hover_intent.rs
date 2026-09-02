@@ -40,8 +40,9 @@ pub enum Tick {
     Closed,
 }
 
-#[derive(Default)]
 pub struct HoverIntent {
+    /// How long the pointer may be off both before the panel closes.
+    grace: Duration,
     /// The pointer is over the anchor, as last reported.
     anchor: bool,
     /// The pointer is over the panel itself.
@@ -54,10 +55,31 @@ pub struct HoverIntent {
     pub panel_zone: Zone,
 }
 
+impl Default for HoverIntent {
+    fn default() -> Self {
+        Self {
+            grace: Self::GRACE,
+            anchor: false,
+            panel: false,
+            gone_at: None,
+            pinned_last: false,
+            anchor_zone: Zone::default(),
+            panel_zone: Zone::default(),
+        }
+    }
+}
+
 impl HoverIntent {
-    /// How long the pointer may be off both anchor and panel before the
-    /// panel closes.
+    /// The default grace: long enough for the pointer to cross a gap onto a
+    /// panel that sticks out past its anchor.
     pub const GRACE: Duration = Duration::from_millis(250);
+
+    /// A shorter (or longer) grace: a panel that touches its anchor needs
+    /// almost none.
+    pub fn with_grace(mut self, grace: Duration) -> Self {
+        self.grace = grace;
+        self
+    }
 
     /// The panel should be showing: the pointer is on the anchor or the
     /// panel, or has only just left.
@@ -148,7 +170,7 @@ impl HoverIntent {
         if pinned || in_zone {
             self.gone_at = None;
             Tick::Idle
-        } else if gone.elapsed() > Self::GRACE {
+        } else if gone.elapsed() > self.grace {
             self.reset();
             Tick::Closed
         } else {
