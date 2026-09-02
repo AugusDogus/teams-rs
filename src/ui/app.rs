@@ -605,6 +605,8 @@ pub struct AppRoot {
     /// The settings toggle flipped most recently and when, for its knob's
     /// slide.
     pub(super) toggle_flipped: Option<(&'static str, std::time::Instant)>,
+    /// Our trouter endpoint id, which presence is registered under.
+    endpoint_id: String,
     thread_input: Entity<InputState>,
     thread_focus_pending: bool,
     thread_clear_pending: bool,
@@ -1059,6 +1061,12 @@ impl AppRoot {
                     if n % 20 == 0 {
                         this.refresh_presence(cx);
                     }
+                    // Keep our presence endpoint fresh (every five minutes);
+                    // Busy while a call is up.
+                    if n % 100 == 0 && n > 0 {
+                        let activity = if this.call.is_some() { "InACall" } else { "Available" };
+                        this.register_presence_endpoint(activity, cx);
+                    }
                     this.poll_tick = n;
                 });
                 if alive.is_err() {
@@ -1171,6 +1179,7 @@ impl AppRoot {
             open_thread: None,
             thread_slide: None,
             toggle_flipped: None,
+            endpoint_id: String::new(),
             thread_input,
             thread_focus_pending: false,
             thread_clear_pending: false,
@@ -1352,6 +1361,26 @@ impl AppRoot {
         this
     }
 
+    /// Tell the presence service this client is an online endpoint (see
+    /// `TeamsClient::register_presence_endpoint`). Re-sent periodically and
+    /// when our activity changes; without it the account sits at Away.
+    fn register_presence_endpoint(&mut self, activity: &'static str, cx: &mut Context<Self>) {
+        if self.endpoint_id.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let epid = self.endpoint_id.clone();
+        let availability = if activity == "InACall" { "Busy" } else { "Available" };
+        self.spawn_api(
+            cx,
+            async move { client.register_presence_endpoint(&epid, availability, activity).await },
+            |this, result, cx| match result {
+                Ok(()) => this.refresh_presence(cx),
+                Err(e) => log::warn!("presence endpoint not registered: {e:#}"),
+            },
+        );
+    }
+
     /// Start the Trouter push client and drain its events on the UI thread.
     /// Real-time updates augment polling; if the socket fails, polling covers it.
     fn start_realtime(&mut self, cx: &mut Context<Self>) {
@@ -1359,7 +1388,9 @@ impl AppRoot {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<TrouterEvent>();
         let tokens = self.client.tokens().clone();
         let epid = uuid::Uuid::new_v4().to_string();
+        self.endpoint_id = epid.clone();
         self.rt.spawn(run_trouter(tokens, epid, tx));
+        self.register_presence_endpoint("Available", cx);
         cx.spawn(async move |this, cx| {
             while let Some(ev) = rx.next().await {
                 if this

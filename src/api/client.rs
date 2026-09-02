@@ -422,6 +422,40 @@ impl TeamsClient {
         Ok(())
     }
 
+    /// Register this client as a presence endpoint, keyed by the trouter
+    /// endpoint id, so the service counts us as online: its activity is
+    /// reported by "Transport" (the live trouter connection), and without
+    /// an endpoint the account reads as Away no matter what availability
+    /// was forced. The web client PUTs this right after registering with
+    /// trouter, and again when its activity changes (a call).
+    pub async fn register_presence_endpoint(&self, endpoint_id: &str, availability: &str, activity: &str) -> Result<()> {
+        let token = self.tokens.token(consts::RES_PRESENCE).await?;
+        let url = format!("{}/ups/noam/v1/me/endpoints/", consts::API_BASE);
+        let body = serde_json::json!({
+            "id": endpoint_id,
+            "availability": availability,
+            "activity": activity,
+            "activityReporting": "Transport",
+            "deviceType": "Web",
+        });
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(token)
+            .header("x-ms-endpoint-id", endpoint_id)
+            .json(&body)
+            .send()
+            .await
+            .context("presence endpoint request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("presence endpoint returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
     /// Presence for a batch of users (`8:orgid:…` MRIs), ours included.
     pub async fn get_presence(&self, mris: &[String]) -> Result<Vec<crate::api::models::PresenceEntry>> {
         let token = self.tokens.token(consts::RES_PRESENCE).await?;
