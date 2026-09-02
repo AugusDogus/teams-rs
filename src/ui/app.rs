@@ -7874,6 +7874,36 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 }
             }))
+            // Files dropped onto the window: images are staged on the
+            // composer like pasted ones.
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                if this.selected.is_none() {
+                    return;
+                }
+                let mut skipped = 0usize;
+                for path in paths.paths() {
+                    let is_image = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"));
+                    let bytes = is_image.then(|| std::fs::read(path).ok()).flatten();
+                    match bytes {
+                        Some(bytes) => {
+                            let format = guess_image_format(&bytes);
+                            let preview = Arc::new(gpui::Image::from_bytes(format, bytes.clone()));
+                            let dims = image_dimensions(&bytes);
+                            this.pending_images.push(PendingImage { bytes, format, preview, dims });
+                        }
+                        None => skipped += 1,
+                    }
+                }
+                if skipped > 0 {
+                    this.status = Some(format!(
+                        "{skipped} file(s) skipped: only images can be sent so far (other files go through OneDrive, which isn't wired up yet)."
+                    ));
+                }
+                cx.notify();
+            }))
             // Pasted images are staged on the composer; text falls through
             // to the input as usual.
             .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, _, cx| {
