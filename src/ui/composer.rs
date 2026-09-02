@@ -1,15 +1,21 @@
 //! The message composer (the input box under the transcript) as its own
-//! view: a textarea that wraps and grows with the message. `AppRoot` pushes
-//! the two flags it needs.
+//! view: a textarea that wraps and grows with the message, with emoji,
+//! attach and send buttons beside it. `AppRoot` pushes the two flags it
+//! needs and handles the actions.
 
 use std::time::Instant;
 
-use gpui::{div, px, Context, Entity, IntoElement, ParentElement, Render, Styled, Window};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{div, px, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, WeakEntity, Window};
 use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::{h_flex, v_flex};
 
+use super::app::AppRoot;
+use super::icons::icon;
 use crate::theme::Theme;
 
 pub struct ComposerView {
+    app: WeakEntity<AppRoot>,
     input: Entity<TextareaState>,
     /// A conversation is open (otherwise there is nothing to compose into).
     visible: bool,
@@ -19,8 +25,8 @@ pub struct ComposerView {
 }
 
 impl ComposerView {
-    pub fn new(input: Entity<TextareaState>) -> Self {
-        Self { input, visible: false, sending: false, last_render: Instant::now() }
+    pub fn new(app: WeakEntity<AppRoot>, input: Entity<TextareaState>) -> Self {
+        Self { app, input, visible: false, sending: false, last_render: Instant::now() }
     }
 
     pub fn set_state(&mut self, visible: bool, sending: bool, cx: &mut Context<Self>) {
@@ -34,6 +40,10 @@ impl ComposerView {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         cx.notify();
     }
+
+    fn with_app(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut AppRoot, &mut Context<AppRoot>)) {
+        let _ = self.app.update(cx, f);
+    }
 }
 
 /// Matches the transcript column's cap.
@@ -46,21 +56,85 @@ impl Render for ComposerView {
         if !self.visible {
             return div().into_any_element();
         }
+        let has_text = !self.input.read(cx).value().trim().is_empty();
+        let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_images()));
+        let hover_bg = t.overlay;
+        let button = |id: &'static str, name: &'static str, color: gpui::Hsla| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.65))
+                .child(icon(name, 16., color))
+        };
         div()
             .w_full()
             .flex()
             .justify_center()
             .child(
-                div().w_full().max_w(px(MAX_W)).px(px(16.)).pt(px(4.)).pb(px(14.)).child(
-                    div()
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(t.border_strong)
-                        .bg(t.composer)
-                        .px(px(12.))
-                        .py(px(6.))
-                        .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
-                ),
+                v_flex()
+                    .w_full()
+                    .max_w(px(MAX_W))
+                    .px(px(16.))
+                    .pt(px(4.))
+                    .pb(px(if has_text { 6. } else { 14. }))
+                    .child(
+                        h_flex()
+                            .items_end()
+                            .gap(px(4.))
+                            .rounded(px(12.))
+                            .border_1()
+                            .border_color(t.border_strong)
+                            .bg(t.composer)
+                            .pl(px(12.))
+                            .pr(px(6.))
+                            .py(px(4.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .py(px(2.))
+                                    .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap(px(2.))
+                                    .child(button("composer-emoji", "smile-plus", t.text_secondary).on_click(cx.listener(
+                                        |this, e: &gpui::ClickEvent, window, cx| {
+                                            let pos = e.position();
+                                            this.with_app(cx, move |app, cx| app.open_composer_emoji(pos, window, cx));
+                                        },
+                                    )))
+                                    .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
+                                        |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
+                                    )))
+                                    .child(
+                                        button("composer-send", "send", if can_send { t.accent } else { t.text_ghost })
+                                            .when(!can_send, |d| d.cursor_default())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if can_send {
+                                                    this.with_app(cx, |app, cx| app.send_current_message(cx));
+                                                }
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .when(has_text, |col| {
+                        col.child(
+                            div()
+                                .pt(px(4.))
+                                .pl(px(6.))
+                                .text_size(px(11.))
+                                .text_color(t.text_ghost)
+                                .child("Enter to send · Shift+Enter for a new line"),
+                        )
+                    }),
             )
             .into_any_element()
     }

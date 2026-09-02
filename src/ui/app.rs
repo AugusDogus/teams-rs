@@ -331,6 +331,10 @@ fn availability_label(availability: Option<&str>) -> &'static str {
     }
 }
 
+/// The reaction picker's target id when it is picking for the composer
+/// (inserting into the message) rather than reacting to a message.
+const COMPOSER_PICKER: &str = "__composer";
+
 /// An image pasted into the composer, waiting to be sent.
 struct PendingImage {
     bytes: Vec<u8>,
@@ -596,6 +600,9 @@ pub struct AppRoot {
     composing_reply: Option<ReplyTo>,
     /// Images pasted into the composer, staged until Enter sends them.
     pending_images: Vec<PendingImage>,
+    /// Text (an emoji) to insert into the composer on the next frame, which
+    /// has the window the input needs.
+    composer_insert_pending: Option<String>,
     /// Channels: replies per thread root, shown in the thread panel.
     channel_threads: HashMap<String, Vec<MessageVm>>,
     /// The thread panel's root message id, while open.
@@ -999,7 +1006,10 @@ impl AppRoot {
                     .auto_grow(1, 8)
                     .submit_on_enter(true)
             });
-        let composer = cx.new(|_| ComposerView::new(input.clone()));
+        let composer = {
+            let app = cx.entity().downgrade();
+            cx.new(|_| ComposerView::new(app, input.clone()))
+        };
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
@@ -1183,6 +1193,7 @@ impl AppRoot {
             recent_reactions: Vec::new(),
             composing_reply: None,
             pending_images: Vec::new(),
+            composer_insert_pending: None,
             channel_threads: HashMap::new(),
             open_thread: None,
             thread_slide: None,
@@ -2947,7 +2958,11 @@ impl AppRoot {
                                         .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                                             app.update(cx, |this, cx| {
                                                 this.reaction_picker = None;
-                                                this.toggle_reaction(&msg_id, &key, !on, cx);
+                                                if msg_id == COMPOSER_PICKER {
+                                                    this.insert_emoji_into_composer(&key, cx);
+                                                } else {
+                                                    this.toggle_reaction(&msg_id, &key, !on, cx);
+                                                }
                                             });
                                         }),
                                 );
@@ -3645,7 +3660,7 @@ impl AppRoot {
         );
     }
 
-    fn send_current_message(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn send_current_message(&mut self, cx: &mut Context<Self>) {
         if self.sending {
             return;
         }
@@ -6614,7 +6629,11 @@ impl AppRoot {
         });
         if let Some(cell) = first {
             self.reaction_picker = None;
-            self.toggle_reaction(&msg_id, &cell.key, !cell.on, cx);
+            if msg_id == COMPOSER_PICKER {
+                self.insert_emoji_into_composer(&cell.key, cx);
+            } else {
+                self.toggle_reaction(&msg_id, &cell.key, !cell.on, cx);
+            }
         }
     }
 
@@ -7053,6 +7072,71 @@ impl AppRoot {
                 cx.notify();
             },
         );
+    }
+
+    /// Stage image files on the composer (dropped or picked); other kinds
+    /// are skipped with a note, since files go through OneDrive, which
+    /// isn't wired up.
+    fn stage_files(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let mut skipped = 0usize;
+        for path in paths {
+            let is_image = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"));
+            let bytes = is_image.then(|| std::fs::read(path).ok()).flatten();
+            match bytes {
+                Some(bytes) => {
+                    let format = guess_image_format(&bytes);
+                    let preview = Arc::new(gpui::Image::from_bytes(format, bytes.clone()));
+                    let dims = image_dimensions(&bytes);
+                    self.pending_images.push(PendingImage { bytes, format, preview, dims });
+                }
+                None => skipped += 1,
+            }
+        }
+        if skipped > 0 {
+            self.status = Some(format!(
+                "{skipped} file(s) skipped: only images can be sent so far (other files go through OneDrive, which isn't wired up yet)."
+            ));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn has_pending_images(&self) -> bool {
+        !self.pending_images.is_empty()
+    }
+
+    /// The composer's attach button: a file picker, staged like a drop.
+    pub(super) fn pick_files_to_send(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_none() {
+            return;
+        }
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = this.update(cx, |this, cx| this.stage_files(&paths, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// The composer's emoji button: the same picker as reactions, inserting
+    /// the emoji into the message instead.
+    pub(super) fn open_composer_emoji(&mut self, pos: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_reaction_picker(COMPOSER_PICKER.to_string(), pos, window, cx);
+    }
+
+    /// Insert an emoji (by catalog key) into the composer at the cursor.
+    fn insert_emoji_into_composer(&mut self, key: &str, cx: &mut Context<Self>) {
+        let glyph = self.emoji_unicode.get(key).cloned().unwrap_or_else(|| reaction_fallback(key).to_string());
+        self.composer_insert_pending = Some(glyph);
+        cx.notify();
     }
 
     /// Thumbnails of images staged for the next send, each removable.
@@ -7940,6 +8024,11 @@ impl Render for AppRoot {
         if std::mem::take(&mut self.thread_clear_pending) {
             self.thread_input.update(cx, |state, cx| state.set_value("", window, cx));
         }
+        if let Some(text) = self.composer_insert_pending.take() {
+            self.input.update(cx, |state, cx| state.insert(text, window, cx));
+            let handle = self.input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         let content = div()
             .size_full()
             .relative()
@@ -7958,32 +8047,9 @@ impl Render for AppRoot {
             // Files dropped onto the window: images are staged on the
             // composer like pasted ones.
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                if this.selected.is_none() {
-                    return;
+                if this.selected.is_some() {
+                    this.stage_files(paths.paths(), cx);
                 }
-                let mut skipped = 0usize;
-                for path in paths.paths() {
-                    let is_image = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"));
-                    let bytes = is_image.then(|| std::fs::read(path).ok()).flatten();
-                    match bytes {
-                        Some(bytes) => {
-                            let format = guess_image_format(&bytes);
-                            let preview = Arc::new(gpui::Image::from_bytes(format, bytes.clone()));
-                            let dims = image_dimensions(&bytes);
-                            this.pending_images.push(PendingImage { bytes, format, preview, dims });
-                        }
-                        None => skipped += 1,
-                    }
-                }
-                if skipped > 0 {
-                    this.status = Some(format!(
-                        "{skipped} file(s) skipped: only images can be sent so far (other files go through OneDrive, which isn't wired up yet)."
-                    ));
-                }
-                cx.notify();
             }))
             // Pasted images are staged on the composer; text falls through
             // to the input as usual.
