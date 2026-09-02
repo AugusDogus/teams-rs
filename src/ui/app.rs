@@ -5214,7 +5214,11 @@ impl AppRoot {
         );
         let mut rows = v_flex().id("members-list").gap(px(1.)).overflow_y_scroll().max_h(px(370.));
         for (id, name) in people {
-            let availability = self.presence_by_id.get(&id).cloned();
+            let availability = if id == self.my_id {
+                self.my_presence.as_ref().and_then(|p| p.availability.clone())
+            } else {
+                self.presence_by_id.get(&id).cloned()
+            };
             rows = rows.child(
                 h_flex()
                     .gap(px(8.))
