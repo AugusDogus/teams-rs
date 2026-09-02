@@ -8114,7 +8114,10 @@ impl AppRoot {
                             // the transcript (percentage caps collapse here since
                             // the parent's width is content-determined).
                             div()
-                                .max_w(px(560.))
+                                // Lists report min-content width inside an
+                                // auto-sized bubble (every word wraps); pin
+                                // list-bearing bubbles to the cap instead.
+                                .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
                                 .rounded(px(12.))
                                 .bg(t.raised)
                                 .px(px(12.))
@@ -8220,7 +8223,7 @@ impl AppRoot {
                         standalone_emoji_el(&msg.id, key, anim)
                     } else {
                         div()
-                            .max_w(px(560.))
+                            .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
                             .rounded(px(12.))
                             .bg(t.raised)
                             .px(px(12.))
