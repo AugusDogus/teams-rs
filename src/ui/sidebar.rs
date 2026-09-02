@@ -43,6 +43,8 @@ pub struct SidebarData {
     pub my_availability: Option<String>,
     /// Others' availability by object id, for the dots on 1:1 rows.
     pub presence: HashMap<String, String>,
+    /// The chat list is being (re)loaded, and has been for a moment.
+    pub loading: bool,
 }
 
 pub struct SidebarView {
@@ -499,7 +501,10 @@ impl Render for SidebarView {
                                     window.start_window_move();
                                 }
                             }))
-                            .child("Teams"),
+                            .child("Teams")
+                            .when(self.data.loading, |d| {
+                                d.child(div().ml(px(8.)).child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
+                            }),
                     ),
             )
             // New / Search / Calendar action rows.

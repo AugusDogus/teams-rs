@@ -584,6 +584,11 @@ pub struct AppRoot {
     reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     /// Open per-message overflow ("…") menu: `(message index, position)`.
     msg_menu: Option<(usize, gpui::Point<Pixels>)>,
+    /// When a visible (non-silent) load of the chat list or of the open
+    /// conversation began; the header and sidebar show a quiet glyph once
+    /// it has run for a moment.
+    loading_chats_since: Option<std::time::Instant>,
+    loading_messages_since: Option<std::time::Instant>,
     /// The image menu (right-click on a picture, inline or in the lightbox):
     /// AMS object id and where to anchor it.
     image_menu: Option<(String, gpui::Point<Pixels>)>,
@@ -1022,6 +1027,7 @@ impl AppRoot {
                 my_name: my_name.clone(),
                 my_availability: None,
                 presence: HashMap::new(),
+                loading: false,
             };
             let scroll = sidebar_scroll.clone();
             cx.new(move |_| SidebarView::new(app, empty, scroll, sidebar_bar))
@@ -1287,7 +1293,9 @@ impl AppRoot {
             titlebar_move_armed: false,
             sending: false,
             pending_clear: false,
-            status: Some("Loading…".into()),
+            status: None,
+            loading_chats_since: None,
+            loading_messages_since: None,
             poll_tick: 0,
             call: None,
             call_muted: false,
@@ -2021,9 +2029,20 @@ impl AppRoot {
         }
     }
 
+    /// Mark a visible load as begun and arrange a redraw once it has run
+    /// long enough to show, so the glyph appears without any other event.
+    fn begin_loading(since: &mut Option<std::time::Instant>, cx: &mut Context<Self>) {
+        *since = Some(std::time::Instant::now());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(super::motion::LOADING_DELAY + Duration::from_millis(10)).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
     fn load_updates(&mut self, silent: bool, cx: &mut Context<Self>) {
         if !silent {
-            self.status = Some("Loading chats…".into());
+            Self::begin_loading(&mut self.loading_chats_since, cx);
             cx.notify();
         }
         let client = self.client.clone();
@@ -2122,7 +2141,7 @@ impl AppRoot {
                             }
                         }
                         if !silent {
-                            this.status = None;
+                            this.loading_chats_since = None;
                         }
                         this.resolve_profiles(cx);
                         this.fetch_avatars(cx);
@@ -2130,7 +2149,12 @@ impl AppRoot {
                         this.prefetch_stale_chats(cx);
                         this.persist_sidebar();
                     }
-                    Err(e) => this.status = Some(format!("Failed to load chats: {e}")),
+                    Err(e) => {
+                        if !silent {
+                            this.loading_chats_since = None;
+                        }
+                        this.status = Some(format!("Failed to load chats: {e}"));
+                    }
                 }
                 cx.notify();
             },
@@ -3506,7 +3530,7 @@ impl AppRoot {
         let my_id = self.my_id.clone();
         let client = self.client.clone();
         if !silent {
-            self.status = Some("Loading messages…".into());
+            Self::begin_loading(&mut self.loading_messages_since, cx);
             cx.notify();
         }
         // Silent refreshes of a conversation we've already paged ask only for
@@ -3653,12 +3677,13 @@ impl AppRoot {
                             this.messages.len()
                         ));
                         if !silent {
-                            this.status = None;
+                            this.loading_messages_since = None;
                         }
                         reflow_log(&format!("page handled in {:.1} ms", handled_at.elapsed().as_secs_f32() * 1000.));
                     }
                     Err(e) => {
                         if !silent {
+                            this.loading_messages_since = None;
                             this.status = Some(format!("Failed to load messages: {e}"));
                         }
                     }
@@ -4325,6 +4350,7 @@ impl AppRoot {
             my_name: self.my_name.clone(),
             my_availability: self.my_presence.as_ref().and_then(|p| p.availability.clone()),
             presence: self.presence_by_id.clone(),
+            loading: super::motion::past_delay(self.loading_chats_since),
         }
     }
 
@@ -5580,7 +5606,10 @@ impl AppRoot {
                         }
                     }))
                     .child(title)
-                    .children(self.render_header_extra(cx)),
+                    .children(self.render_header_extra(cx))
+                    .when(self.view == AppView::Chat && super::motion::past_delay(self.loading_messages_since), |d| {
+                        d.child(div().ml(px(10.)).child(super::motion::spinner("header-loading", 14., t.text_tertiary)))
+                    }),
             )
             .when(self.view == AppView::Calendar, |bar| {
                 let pill = |id: &'static str, label: &'static str, selected: bool| {
@@ -5804,7 +5833,7 @@ impl AppRoot {
     /// generic transcript sync turns that into a splice.
     fn load_channel_posts(&mut self, conv_id: String, team_id: String, silent: bool, cx: &mut Context<Self>) {
         if !silent {
-            self.status = Some("Loading posts…".into());
+            Self::begin_loading(&mut self.loading_messages_since, cx);
             cx.notify();
         }
         let my_id = self.my_id.clone();
@@ -5821,7 +5850,9 @@ impl AppRoot {
                     Ok(page) => {
                         let (roots, threads) = build_thread_view(&my_id, page.posts);
                         let changed = roots != this.messages || threads != this.channel_threads;
-                        this.status = None;
+                        if !silent {
+                            this.loading_messages_since = None;
+                        }
                         if changed || !silent {
                             let image_ids = roots
                                 .iter()
@@ -5849,6 +5880,9 @@ impl AppRoot {
                         cx.notify();
                     }
                     Err(e) => {
+                        if !silent {
+                            this.loading_messages_since = None;
+                        }
                         this.status = Some(format!("Couldn't load posts: {e}"));
                         cx.notify();
                     }

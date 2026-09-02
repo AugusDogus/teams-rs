@@ -17,9 +17,9 @@
 //! something arrived rather than switched on.
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui::{px, Animation, AnimationExt as _, AnyElement, Element, IntoElement, Styled};
+use gpui::{percentage, px, Animation, AnimationExt as _, AnyElement, Element, Hsla, IntoElement, Styled, Transformation};
 
 use super::scroll::CubicBezier;
 
@@ -90,6 +90,33 @@ pub fn modal_in<E: Element + Styled>(id: impl Into<gpui::ElementId>, overlay: E)
             } else {
                 overlay.pt(px(16.0 * (1.0 - t)))
             }
+        })
+        .into_any_element()
+}
+
+/// How long a load may take before anything shows for it: quick ones
+/// finish unannounced rather than flashing an indicator.
+pub const LOADING_DELAY: Duration = Duration::from_millis(250);
+
+/// Whether a load that began at `since` has run long enough to show.
+pub fn past_delay(since: Option<Instant>) -> bool {
+    since.is_some_and(|at| at.elapsed() >= LOADING_DELAY)
+}
+
+/// A small, quiet activity glyph: a three-quarter ring turning once a
+/// second. Under reduced motion it breathes in place instead of turning.
+pub fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: Hsla) -> AnyElement {
+    let glyph = super::icons::icon("loader-circle", size, color);
+    if reduced() {
+        return glyph
+            .with_animation(id, Animation::new(Duration::from_millis(1400)).repeat(), |glyph, t| {
+                glyph.opacity(0.35 + 0.65 * (1.0 - (2.0 * t - 1.0).abs()))
+            })
+            .into_any_element();
+    }
+    glyph
+        .with_animation(id, Animation::new(Duration::from_millis(1000)).repeat(), |glyph, t| {
+            glyph.with_transformation(Transformation::rotate(percentage(t)))
         })
         .into_any_element()
 }
