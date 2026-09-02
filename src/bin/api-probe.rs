@@ -161,6 +161,34 @@ async fn main() -> Result<()> {
             client.mark_unread(&conv).await?;
             println!("marked {conv} unread");
         }
+        "delete-test" => {
+            // What a soft-deleted message looks like afterwards, in the
+            // conversation's messages and in /updates. Writes to the notes
+            // chat only.
+            let conv = "48:notes";
+            client.send_message(conv, "<p>probe delete test</p>").await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let msgs = client.get_messages(conv, 3).await?;
+            let newest = msgs.iter().max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("no messages")?;
+            println!("before delete: id={} type={:?} content={:?}", newest.id, newest.messagetype, newest.content);
+            let id = newest.id.clone();
+            client.delete_message(conv, &id).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let msgs = client.get_messages(conv, 3).await?;
+            for m in msgs.iter().filter(|m| m.id == id) {
+                println!("after delete: id={} type={:?} content={:?} properties={}", m.id, m.messagetype, m.content, m.properties.as_ref().map(|p| p.to_string()).unwrap_or_default());
+            }
+            if !msgs.iter().any(|m| m.id == id) {
+                println!("after delete: message {id} gone from the page; newest now {:?}", msgs.iter().map(|m| m.id.as_str()).max());
+            }
+            let text = client.list_updates_raw().await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            for c in v.get("chats").and_then(|c| c.as_array()).into_iter().flatten() {
+                if c.get("id").and_then(|i| i.as_str()) == Some(conv) {
+                    println!("updates chat: lastMessage={}", c.get("lastMessage").map(|l| l.to_string()).unwrap_or("absent".into()));
+                }
+            }
+        }
         "updates-raw" => {
             let text = client.list_updates_raw().await?;
             std::fs::write("/tmp/updates-raw.json", &text)?;

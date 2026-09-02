@@ -2791,13 +2791,47 @@ impl AppRoot {
         let id = msg.id.clone();
         self.messages.retain(|m| m.id != id);
         self.persist_messages();
+        // The sidebar row follows at once: the transcript's newest remaining
+        // message is what the service will report as the last one.
+        let newest = self.messages.last().map(|m| (Preview::line(&m.html, m.from_me), m.id.clone(), m.iso.clone()));
+        for c in self
+            .folders
+            .iter_mut()
+            .flat_map(|f| f.chats.iter_mut())
+            .chain(self.recent.iter_mut())
+            .chain(self.teams.iter_mut().flat_map(|t| t.channels.iter_mut()))
+            .filter(|c| c.id == conv_id)
+        {
+            match &newest {
+                Some((p, last_id, iso)) => {
+                    c.preview = p.text.clone();
+                    c.preview_icon = p.icon;
+                    c.last_id = Some(last_id.clone());
+                    if !iso.is_empty() {
+                        c.last_time = Some(iso.clone());
+                    }
+                }
+                None => {
+                    let empty = Preview::line("", false);
+                    c.preview = empty.text;
+                    c.preview_icon = empty.icon;
+                    c.last_id = None;
+                }
+            }
+        }
+        self.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+        self.persist_sidebar();
         cx.notify();
         let client = self.client.clone();
         self.spawn_api(cx, async move { client.delete_message(&conv_id, &id).await }, |this, result, cx| match result {
-            Ok(()) => this.load_messages(true, cx),
+            Ok(()) => {
+                this.load_messages(true, cx);
+                this.load_updates(true, cx);
+            }
             Err(e) => {
                 this.status = Some(format!("Delete failed: {e}"));
                 this.load_messages(true, cx);
+                this.load_updates(true, cx);
             }
         });
     }
