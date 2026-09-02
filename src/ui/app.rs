@@ -36,6 +36,7 @@ use crate::realtime::{run_trouter, TrouterEvent};
 use crate::store;
 use crate::theme::{prefers_dark, set_preference, Theme, ThemePreference};
 use super::autoscroll::AutoScroll;
+use super::hover_intent::{zone_recorder, HoverIntent, Tick};
 use super::scroll::SmoothScroll;
 use super::scroll_target::ScrollTarget;
 use super::settings::SettingsPage;
@@ -541,8 +542,9 @@ pub struct AppRoot {
     /// Each other member's read position in the open conversation (object
     /// id to message id), behind the "Seen by" list on a group's receipt.
     read_by_member: HashMap<String, i64>,
-    /// The pointer is over the "Seen" receipt (its list is out).
-    seen_hover: bool,
+    /// The "Seen by" list over a group's receipt: anchor is the "Seen"
+    /// label, panel the list.
+    seen_hover: HoverIntent,
 
     sidebar_scroll: VirtualListScrollHandle,
     /// The sidebar, a cached child view fed by [`AppRoot::sidebar_data`].
@@ -679,18 +681,9 @@ pub struct AppRoot {
     reaction_usage: HashMap<String, u32>,
     /// Reaction keys whose Fluent artwork has been asked of the CDN.
     reaction_art_requested: HashSet<String>,
-    /// The pointer is over the floating reactor bar itself.
-    hover_bar: bool,
-    /// When the pointer left the hovered message (grace window before the
-    /// reactor bar unmounts, so travelling onto it never loses it).
-    hover_gone_at: Option<std::time::Instant>,
-    /// Last frame's [`Self::hover_pinned_now`], to notice an overlay closing.
-    hover_pinned: bool,
-    /// Painted bounds of the hovered bubble and of the reactor bar, so a
-    /// pointer that hasn't moved (no hover events) can still be tested
-    /// against them when an overlay closes or a grace runs out.
-    bubble_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
-    bar_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// The reactor bar over the hovered message (`hovered_msg`): anchor is
+    /// the bubble, panel the bar.
+    msg_hover: HoverIntent,
     /// Painted bounds of the transcript column, so the hover zones stop at
     /// its edges (a bubble scrolled partly under the header still records
     /// its full bounds).
@@ -1207,7 +1200,7 @@ impl AppRoot {
             read_until: None,
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
             read_by_member: HashMap::new(),
-            seen_hover: false,
+            seen_hover: HoverIntent::default(),
             sidebar_scroll: sidebar_scroll.clone(),
             sidebar,
             composer,
@@ -1276,11 +1269,7 @@ impl AppRoot {
             pending_prefill_status: None,
             reaction_usage: store::load("reaction-usage.json").unwrap_or_default(),
             reaction_art_requested: HashSet::new(),
-            hover_bar: false,
-            hover_gone_at: None,
-            hover_pinned: false,
-            bubble_zone: Default::default(),
-            bar_zone: Default::default(),
+            msg_hover: HoverIntent::default(),
             transcript_zone: Default::default(),
             section_row_zone: Default::default(),
             event_modal: None,
@@ -3511,7 +3500,7 @@ impl AppRoot {
         self.last_message_id = None;
         self.read_until = self.selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
         self.read_by_member.clear();
-        self.seen_hover = false;
+        self.seen_hover.reset();
         // Show cached messages immediately, then refresh live. A channel's
         // threads (its replies) are cached alongside, so an open thread
         // panel is full at once too.
@@ -5782,10 +5771,21 @@ impl AppRoot {
                     .child(div().map(|d| self.name_clip(d)).text_size(px(12.5)).whitespace_nowrap().child(self.name_el(name))),
             );
         }
+        // The wrapper reaches down over the label itself (the bottom
+        // padding), so the pointer never crosses a gap on its way up into
+        // the list, and its own hover keeps the list open once there.
         div()
+            .id("seen-by")
             .absolute()
-            .bottom(px(16.))
+            .bottom(px(0.))
             .right(px(0.))
+            .pb(px(16.))
+            .child(zone_recorder(&self.seen_hover.panel_zone))
+            .on_hover(cx.listener(|this, h: &bool, _, cx| {
+                if this.seen_hover.note_panel(*h, false) {
+                    cx.notify();
+                }
+            }))
             .child(super::motion::pop_in("seen-by-in", list, 0., 4.))
             .into_any_element()
     }
@@ -5989,36 +5989,22 @@ impl AppRoot {
     /// the pointer can travel onto the parts of the bar that stick out past
     /// the bubble (hover intent, the moral equivalent of a safe triangle).
     fn note_hover(&mut self, ix: usize, hovered: bool, cx: &mut Context<Self>) {
+        let pinned = self.hover_pinned_now();
         if hovered {
-            // Also driven by every mouse move over the bubble: hover events
-            // only fire on transitions, so returning from the bar to the
-            // bubble (which never un-hovered) needs the moves to re-arm.
-            let changed = self.hovered_msg != Some(ix) || self.hover_gone_at.is_some();
+            let mut changed = false;
             if self.hovered_msg != Some(ix) {
-                self.hover_bar = false;
                 self.hovered_msg = Some(ix);
+                self.msg_hover.reset();
+                changed = true;
             }
-            self.hover_gone_at = None;
+            // Also driven by every mouse move over the bubble.
+            changed |= self.msg_hover.note_anchor(true, pinned);
             if changed {
                 cx.notify();
             }
-        } else if self.hovered_msg == Some(ix) && !self.hover_bar && self.hover_gone_at.is_none() && !self.hover_pinned_now() {
-            self.hover_gone_at = Some(std::time::Instant::now());
+        } else if self.hovered_msg == Some(ix) && self.msg_hover.note_anchor(false, pinned) {
             cx.notify();
         }
-    }
-
-    /// Whether the pointer sits over the hovered bubble or the bar, from
-    /// their last painted bounds (hover events only fire on transitions, so
-    /// this is how a motionless pointer gets accounted for).
-    fn pointer_in_hover_zone(&self, window: &Window) -> bool {
-        let p = window.mouse_position();
-        // A bubble half-scrolled under the header still reports its full
-        // bounds; only the part inside the column counts.
-        if self.transcript_zone.get().is_some_and(|z| !z.contains(&p)) {
-            return false;
-        }
-        self.bubble_zone.get().is_some_and(|b| b.contains(&p)) || self.bar_zone.get().is_some_and(|b| b.contains(&p))
     }
 
     /// An overlay belonging to the hovered message (its overflow menu or
@@ -6038,13 +6024,11 @@ impl AppRoot {
     /// The pointer entered or left the reactor bar itself: while on it, the
     /// bar stays regardless of the bubble's hover state.
     fn note_bar_hover(&mut self, ix: usize, hovered: bool, cx: &mut Context<Self>) {
-        self.hover_bar = hovered && self.hovered_msg == Some(ix);
-        if hovered {
-            self.hover_gone_at = None;
-        } else if self.hovered_msg == Some(ix) && self.hover_gone_at.is_none() && !self.hover_pinned_now() {
-            // Grace; cancelled by the next move over the bubble or the bar.
-            self.hover_gone_at = Some(std::time::Instant::now());
+        if self.hovered_msg != Some(ix) {
+            return;
         }
+        let pinned = self.hover_pinned_now();
+        self.msg_hover.note_panel(hovered, pinned);
         cx.notify();
     }
 
@@ -7423,11 +7407,10 @@ impl AppRoot {
             .id(("msg-bar", ix))
             .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_bar_hover(ix, *h, cx)))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if !this.hover_bar || this.hover_gone_at.is_some() {
+                if !this.msg_hover.on_panel() || this.msg_hover.leaving() {
                     this.note_bar_hover(ix, true, cx);
                 }
-                // Deferred overlays don't get gpui's hover-style repaint on
-                // their own; redraw so the button under the pointer lights up.
+                // Redraw so the button under the pointer lights up.
                 cx.notify();
             }))
             .absolute()
@@ -7443,7 +7426,7 @@ impl AppRoot {
             .bg(t.raised)
             .border_1()
             .border_color(t.border_strong)
-            .child(zone_recorder(&self.bar_zone));
+            .child(zone_recorder(&self.msg_hover.panel_zone));
         for key in self.top_reactions() {
             let mine = msg.reactions.iter().any(|(k, _, m)| *k == key && *m);
             let face = self.reaction_face(&key, 16.);
@@ -7477,16 +7460,16 @@ impl AppRoot {
             gpui::MouseButton::Left,
             cx.listener(move |this, _, _, cx| this.start_reply(ix, cx)),
         ));
+        bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| this.start_forward(ix, cx)),
+        ));
         if from_me {
             bar = bar.child(btn("bar-3").child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.start_edit(ix, cx)),
             ));
         }
-        bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(move |this, _, _, cx| this.start_forward(ix, cx)),
-        ));
         bar = bar.child(btn("bar-6").child(icon("more-horizontal", 15., t.text_secondary)).on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
@@ -8650,27 +8633,17 @@ impl Render for AppRoot {
         // menu or picker is open the bar is pinned; when that closes, the
         // grace starts (a move over the bubble or bar re-arms it).
         let pinned = self.hover_pinned_now();
-        if self.hover_pinned && !pinned && self.hovered_msg.is_some() && self.hover_gone_at.is_none() {
-            // The overlay closed: a pointer resting on the bubble or the bar
-            // keeps it (no move, so no hover event will say so); elsewhere,
-            // the grace starts.
-            if self.pointer_in_hover_zone(window) {
-                self.hover_bar = self.bar_zone.get().is_some_and(|b| b.contains(&window.mouse_position()));
-            } else {
-                self.hover_gone_at = Some(std::time::Instant::now());
-            }
+        let pointer = window.mouse_position();
+        // A bubble half-scrolled under the header still reports its full
+        // bounds; only the part inside the column counts.
+        let clip = self.transcript_zone.get();
+        match self.msg_hover.tick(pinned, pointer, clip) {
+            Tick::Closed => self.hovered_msg = None,
+            Tick::Waiting => window.request_animation_frame(),
+            Tick::Idle => {}
         }
-        self.hover_pinned = pinned;
-        if let Some(gone) = self.hover_gone_at {
-            if pinned || self.pointer_in_hover_zone(window) {
-                self.hover_gone_at = None;
-            } else if gone.elapsed() > Duration::from_millis(250) {
-                self.hover_gone_at = None;
-                self.hover_bar = false;
-                self.hovered_msg = None;
-            } else {
-                window.request_animation_frame();
-            }
+        if self.seen_hover.tick(false, pointer, clip) == Tick::Waiting {
+            window.request_animation_frame();
         }
         // Middle-click autoscroll: step it every frame while a session runs.
         if let Some(auto) = &mut self.autoscroll {
@@ -9032,7 +9005,7 @@ impl AppRoot {
                                 .relative()
                                 .min_w_0()
                                 .max_w_full()
-                                .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.bubble_zone)))
+                                .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
                                 .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
                                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
                                 .on_mouse_down(
@@ -9116,12 +9089,19 @@ impl AppRoot {
                                             .text_color(color)
                                             .child(label)
                                             .when(listed, |d| {
-                                                d.on_hover(cx.listener(|this, h: &bool, _, cx| {
-                                                    this.seen_hover = *h;
-                                                    cx.notify();
-                                                }))
+                                                d.child(zone_recorder(&self.seen_hover.anchor_zone))
+                                                    .on_hover(cx.listener(|this, h: &bool, _, cx| {
+                                                        if this.seen_hover.note_anchor(*h, false) {
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                                    .on_mouse_move(cx.listener(|this, _, _, cx| {
+                                                        if this.seen_hover.note_anchor(true, false) {
+                                                            cx.notify();
+                                                        }
+                                                    }))
                                             })
-                                            .when(listed && self.seen_hover, |d| {
+                                            .when(listed && self.seen_hover.is_open(), |d| {
                                                 d.child(self.render_seen_by(&seen_by, &t, cx))
                                             }),
                                     )
@@ -9176,7 +9156,7 @@ impl AppRoot {
                         div()
                             .id(("hz-in", ix))
                             .relative()
-                            .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.bubble_zone)))
+                            .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
                             .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
                             .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
                             .on_mouse_down(
@@ -11012,14 +10992,6 @@ const REACTION_SET: &[(&str, &str)] = &[
 
 /// Unicode fallback for a reaction key (used if the bundled image is missing).
 /// An invisible layer that notes its (its parent's) painted bounds.
-fn zone_recorder(zone: &std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>) -> AnyElement {
-    let zone = zone.clone();
-    gpui::canvas(|_, _, _| (), move |bounds, _, _, _| zone.set(Some(bounds)))
-        .absolute()
-        .inset_0()
-        .into_any_element()
-}
-
 /// Escape text embedded into message HTML (a reply quote's author/preview).
 fn escape_text(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
