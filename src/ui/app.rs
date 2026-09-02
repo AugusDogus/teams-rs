@@ -5836,6 +5836,9 @@ impl AppRoot {
                     cx.notify();
                 }
             }))
+            // Occluding: a press inside it selects its names, never the
+            // bubble text painted behind it.
+            .occlude()
             .child(super::motion::pop_in("seen-by-in", list, 0., 4.))
             .into_any_element()
     }
@@ -5972,6 +5975,7 @@ impl AppRoot {
                     cx.notify();
                 }
             }))
+            .occlude()
             .child(super::motion::pop_in("reaction-people-in", list, 0., 4.))
             .into_any_element()
     }
