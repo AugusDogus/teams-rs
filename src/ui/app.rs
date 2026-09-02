@@ -8119,6 +8119,15 @@ impl AppRoot {
             .and_then(|k| self.emoji_anim.get(k))
             .cloned();
 
+        // An image-only message is just its images: no empty bubble, and the
+        // images themselves are the hover and right-click target.
+        let image_only = msg.standalone_emoji.is_none()
+            && msg.reply.is_none()
+            && msg.recording.is_none()
+            && !msg.images.is_empty()
+            && !msg.html.contains("<img")
+            && html_to_text(&msg.html).trim().is_empty();
+        let align_end = msg.from_me;
         if msg.from_me {
             // Own messages: right-aligned rounded bubble.
             return h_flex()
@@ -8146,34 +8155,41 @@ impl AppRoot {
                                     gpui::MouseButton::Right,
                                     cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, cx)),
                                 )
-                                .child(if let Some(key) = &msg.standalone_emoji {
-                            // Fixed 40x40 slot whether the animated artwork has
-                            // loaded yet or not, so the swap never reflows the
-                            // transcript.
-                            standalone_emoji_el(&msg.id, key, anim)
-                        } else {
-                            // The pixel max_w must be on the bubble itself: an
-                            // auto-width div sizes to max-content, so list-heavy
-                            // HTML would otherwise lay out unwrapped and overflow
-                            // the transcript (percentage caps collapse here since
-                            // the parent's width is content-determined).
-                            div()
-                                // Lists report min-content width inside an
-                                // auto-sized bubble (every word wraps); pin
-                                // list-bearing bubbles to the cap instead.
-                                .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
-                                .rounded(px(12.))
-                                .bg(t.raised)
-                                .px(px(12.))
-                                .py(px(8.))
-                                .text_size(px(14.))
-                                .text_color(t.text)
-                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
-                                .child(body)
-                                .into_any_element()
-                        }),
+                                .child(
+                                    v_flex()
+                                        .gap(px(6.))
+                                        .map(|col| if align_end { col.items_end() } else { col.items_start() })
+                                        .when(!image_only, |col| {
+                                            col.child(if let Some(key) = &msg.standalone_emoji {
+                                                // Fixed 40x40 slot whether the animated artwork has
+                                                // loaded yet or not, so the swap never reflows the
+                                                // transcript.
+                                                standalone_emoji_el(&msg.id, key, anim)
+                                            } else {
+                                                // The pixel max_w must be on the bubble itself: an
+                                                // auto-width div sizes to max-content, so list-heavy
+                                                // HTML would otherwise lay out unwrapped and overflow
+                                                // the transcript (percentage caps collapse here since
+                                                // the parent's width is content-determined).
+                                                div()
+                                                    // Lists report min-content width inside an
+                                                    // auto-sized bubble (every word wraps); pin
+                                                    // list-bearing bubbles to the cap instead.
+                                                    .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
+                                                    .rounded(px(12.))
+                                                    .bg(t.raised)
+                                                    .px(px(12.))
+                                                    .py(px(8.))
+                                                    .text_size(px(14.))
+                                                    .text_color(t.text)
+                                                    .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
+                                                    .child(body)
+                                                    .into_any_element()
+                                            })
+                                        })
+                                        .children(self.render_msg_images(msg, &t, cx)),
+                                ),
                         )
-                        .children(self.render_msg_images(msg, &t, cx))
                         .when(!msg.reactions.is_empty(), |d| {
                             // Overlap the badge onto the bubble's bottom edge,
                             // like Teams, instead of floating detached below it.
@@ -8263,23 +8279,30 @@ impl AppRoot {
                                 gpui::MouseButton::Right,
                                 cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, cx)),
                             )
-                            .child(if let Some(key) = &msg.standalone_emoji {
-                        standalone_emoji_el(&msg.id, key, anim)
-                    } else {
-                        div()
-                            .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
-                            .rounded(px(12.))
-                            .bg(t.raised)
-                            .px(px(12.))
-                            .py(px(8.))
-                            .text_size(px(14.))
-                            .text_color(t.text)
-                            .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
-                            .child(body)
-                            .into_any_element()
-                    }),
+                            .child(
+                                v_flex()
+                                    .gap(px(6.))
+                                    .map(|col| if align_end { col.items_end() } else { col.items_start() })
+                                    .when(!image_only, |col| {
+                                        col.child(if let Some(key) = &msg.standalone_emoji {
+                                            standalone_emoji_el(&msg.id, key, anim)
+                                        } else {
+                                            div()
+                                                .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
+                                                .rounded(px(12.))
+                                                .bg(t.raised)
+                                                .px(px(12.))
+                                                .py(px(8.))
+                                                .text_size(px(14.))
+                                                .text_color(t.text)
+                                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
+                                                .child(body)
+                                                .into_any_element()
+                                        })
+                                    })
+                                    .children(self.render_msg_images(msg, &t, cx)),
+                            ),
                     )
-                    .children(self.render_msg_images(msg, &t, cx))
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(
                             div()
