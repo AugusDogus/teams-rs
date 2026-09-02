@@ -4140,11 +4140,26 @@ impl AppRoot {
         )
     }
 
+    /// Hand a titlebar drag to the compositor. The mouse-down that armed it
+    /// also began a text-selection gesture (any left press does), and the
+    /// compositor keeps the release, so that gesture is ended here or every
+    /// later pointer move would extend it.
+    pub(super) fn begin_window_move(window: &mut Window, cx: &mut App) {
+        gpui_base::TextSelection::end(window, cx);
+        window.start_window_move();
+    }
+
     /// Window-level plumbing for autoscroll: track the pointer, end the
     /// session on release (drag) or on the next click (sticky), and show
     /// Chromium's panning cursor over everything while it runs.
     fn with_autoscroll(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        root.on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+        root.on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+            // A selection gesture outlives a release the app never saw (the
+            // compositor took it, for a window move or resize): a move with
+            // no button down ends it.
+            if e.pressed_button != Some(gpui::MouseButton::Left) {
+                gpui_base::TextSelection::end(window, cx);
+            }
             if let Some(auto) = &mut this.autoscroll {
                 auto.moved(e.position);
                 cx.notify();
@@ -5615,10 +5630,10 @@ impl AppRoot {
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, _, _| this.titlebar_move_armed = false),
                     )
-                    .on_mouse_move(cx.listener(|this, _, window, _| {
+                    .on_mouse_move(cx.listener(|this, _, window, cx| {
                         if this.titlebar_move_armed {
                             this.titlebar_move_armed = false;
-                            window.start_window_move();
+                            Self::begin_window_move(window, cx);
                         }
                     }))
                     .child(title)
@@ -9484,10 +9499,10 @@ impl AppRoot {
             .when(own_window, |d| {
                 d.on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = true))
                     .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = false))
-                    .on_mouse_move(cx.listener(|this, _, window, _| {
+                    .on_mouse_move(cx.listener(|this, _, window, cx| {
                         if this.titlebar_move_armed {
                             this.titlebar_move_armed = false;
-                            window.start_window_move();
+                            Self::begin_window_move(window, cx);
                         }
                     }))
                     .child(
@@ -9921,10 +9936,10 @@ impl AppRoot {
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, _, _, _| this.titlebar_move_armed = false),
                             )
-                            .on_mouse_move(cx.listener(|this, _, window, _| {
+                            .on_mouse_move(cx.listener(|this, _, window, cx| {
                                 if this.titlebar_move_armed {
                                     this.titlebar_move_armed = false;
-                                    window.start_window_move();
+                                    Self::begin_window_move(window, cx);
                                 }
                             }))
                             .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.call_title.clone()))

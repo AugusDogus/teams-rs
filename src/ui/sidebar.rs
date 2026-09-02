@@ -498,7 +498,7 @@ impl Render for SidebarView {
                                 let mut armed = false;
                                 this.with_app(cx, |app, _| armed = std::mem::take(&mut app.titlebar_move_armed));
                                 if armed {
-                                    window.start_window_move();
+                                    AppRoot::begin_window_move(window, cx);
                                 }
                             }))
                             .child("Teams")

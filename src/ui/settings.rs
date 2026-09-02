@@ -265,10 +265,10 @@ impl AppRoot {
             }))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = true))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = false))
-            .on_mouse_move(cx.listener(|this, _, window, _| {
+            .on_mouse_move(cx.listener(|this, _, window, cx| {
                 if this.titlebar_move_armed {
                     this.titlebar_move_armed = false;
-                    window.start_window_move();
+                    AppRoot::begin_window_move(window, cx);
                 }
             }))
     }
