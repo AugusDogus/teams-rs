@@ -686,10 +686,9 @@ pub struct AppRoot {
     /// against them when an overlay closes or a grace runs out.
     bubble_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     bar_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
-    /// Painted bounds of the transcript column: the reactor bar is deferred
-    /// (drawn above everything, outside the list's clip), so it is withheld
-    /// when it would land over the header, and the hover zones stop at the
-    /// column's edges.
+    /// Painted bounds of the transcript column, so the hover zones stop at
+    /// its edges (a bubble scrolled partly under the header still records
+    /// its full bounds).
     transcript_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Where the sidebar menu's "Move to section" row was painted, for the
     /// submenu to hang off.
@@ -7420,9 +7419,11 @@ impl AppRoot {
                 cx.notify();
             }),
         ));
-        // Paint after siblings: the bar is inserted before the bubble in its
-        // column, and would otherwise draw underneath it.
-        gpui::deferred(bar).with_priority(30).into_any_element()
+        // Not deferred: it is the last child of the bubble's column, so it
+        // paints over the bubble, and it stays inside the list's clip (a
+        // deferred bar drew over the header when its bubble was scrolled
+        // partly under it).
+        bar.into_any_element()
     }
 
     /// The messages of `list` a window selection touches, as `(first,
@@ -8842,20 +8843,7 @@ impl AppRoot {
         // anchored to the bubble column so hovering beside the bubble does
         // nothing.
         // Deferred, so it would draw over the lightbox: not while that's open.
-        // The bar sits 10 px above the bubble; when that would be over the
-        // header (the bubble scrolled partly under it) it's withheld, since
-        // as a deferred element nothing clips it there.
-        let bar_fits = self
-            .bubble_zone
-            .get()
-            .zip(self.transcript_zone.get())
-            .is_none_or(|(bubble, column)| bubble.origin.y - px(10.) >= column.origin.y);
-        let toolbar = (self.hovered_msg == Some(ix) && self.lightbox.is_none() && bar_fits).then(|| self.render_msg_toolbar(ix, cx));
-        if self.hovered_msg == Some(ix) && toolbar.is_none() {
-            // No bar painted this frame: its old bounds must not keep the
-            // hover alive.
-            self.bar_zone.set(None);
-        }
+        let toolbar = (self.hovered_msg == Some(ix) && self.lightbox.is_none()).then(|| self.render_msg_toolbar(ix, cx));
         let t = Theme::current(cx);
         let entity = cx.entity();
         let html = match &self.body_smudge {
@@ -8935,7 +8923,6 @@ impl AppRoot {
                     v_flex()
                         .relative()
                         .pt(px(12.))
-                        .children(toolbar)
                         .max_w(px(560.))
                         // Narrow transcripts (thread panel open): shrink and
                         // wrap rather than overflow off the left edge.
@@ -9028,7 +9015,10 @@ impl AppRoot {
                                         div().text_size(px(10.)).text_color(color).child(label),
                                     )
                                 }),
-                        ),
+                        )
+                        // Last, so it paints over the bubble (absolute; no
+                        // part in the layout).
+                        .children(toolbar),
                 )
                 .into_any_element();
         }
@@ -9050,7 +9040,6 @@ impl AppRoot {
                 v_flex()
                     .relative()
                     .pt(px(12.))
-                    .children(toolbar)
                     .min_w_0()
                     .items_start()
                     .gap(px(3.))
@@ -9119,7 +9108,8 @@ impl AppRoot {
                                 .child(render_reactions(&msg.reactions, &self.reaction_images, &self.emoji_unicode, t, &cx.entity(), &msg.id)),
                         )
                     })
-                    .children(self.render_thread_pill(msg, &t, cx)),
+                    .children(self.render_thread_pill(msg, &t, cx))
+                    .children(toolbar),
             )
             .into_any_element()
     }
