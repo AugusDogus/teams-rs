@@ -1231,9 +1231,14 @@ impl AppRoot {
             read_until: None,
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
             read_by_member: HashMap::new(),
-            // The list touches its label, so it needs hardly any grace.
-            seen_hover: HoverIntent::default().with_grace(Duration::from_millis(80)),
-            reaction_hover: HoverIntent::default().with_grace(Duration::from_millis(80)),
+            // The lists touch their anchors, so they need hardly any grace;
+            // like tooltips, they open only once the pointer has rested.
+            seen_hover: HoverIntent::default()
+                .with_grace(Duration::from_millis(80))
+                .with_open_delay(Duration::from_millis(350)),
+            reaction_hover: HoverIntent::default()
+                .with_grace(Duration::from_millis(80))
+                .with_open_delay(Duration::from_millis(350)),
             reaction_hover_key: None,
             pending_jump: None,
             flash_msg: None,
@@ -5844,7 +5849,11 @@ impl AppRoot {
             // Occluding: a press inside it selects its names, never the
             // bubble text painted behind it.
             .occlude()
-            .child(super::motion::pop_in("seen-by-in", list, 0., 4.))
+            .child(if self.seen_hover.instant() {
+                list.into_any_element()
+            } else {
+                super::motion::pop_in("seen-by-in", list, 0., 4.)
+            })
             .into_any_element()
     }
 
@@ -5865,9 +5874,11 @@ impl AppRoot {
         for (key, count, mine) in &msg.reactions {
             let open = self.reaction_hover.is_open()
                 && self.reaction_hover_key.as_ref().is_some_and(|(m, k)| *m == msg.id && k == key);
+            // Nothing to learn from a list of just me.
             let people: Vec<(String, String)> = msg
                 .reaction_users
                 .get(key)
+                .filter(|ids| ids.iter().any(|id| *id != self.my_id))
                 .map(|ids| {
                     ids.iter()
                         .map(|id| {
@@ -5981,7 +5992,11 @@ impl AppRoot {
                 }
             }))
             .occlude()
-            .child(super::motion::pop_in("reaction-people-in", list, 0., 4.))
+            .child(if self.reaction_hover.instant() {
+                list.into_any_element()
+            } else {
+                super::motion::pop_in("reaction-people-in", list, 0., 4.)
+            })
             .into_any_element()
     }
 
@@ -9345,7 +9360,8 @@ impl AppRoot {
                                             .text_color(color)
                                             .child(label)
                                             .when(listed, |d| {
-                                                d.child(zone_recorder(&self.seen_hover.anchor_zone))
+                                                d.cursor_pointer()
+                                                    .child(zone_recorder(&self.seen_hover.anchor_zone))
                                                     .on_hover(cx.listener(|this, h: &bool, _, cx| {
                                                         if this.seen_hover.note_anchor(*h, false) {
                                                             cx.notify();

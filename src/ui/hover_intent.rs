@@ -43,6 +43,14 @@ pub enum Tick {
 pub struct HoverIntent {
     /// How long the pointer may be off both before the panel closes.
     grace: Duration,
+    /// How long the pointer must rest on the anchor before the panel opens
+    /// (a brush across it opens nothing). Waived for a moment after a
+    /// panel closed, so moving between adjacent anchors is instant.
+    open_delay: Duration,
+    /// When the pointer settled on the anchor (the open delay's start).
+    armed_at: Option<Instant>,
+    /// When a panel last closed, for the instant re-open window.
+    last_closed: Option<Instant>,
     /// The pointer is over the anchor, as last reported.
     anchor: bool,
     /// The pointer is over the panel itself.
@@ -59,6 +67,9 @@ impl Default for HoverIntent {
     fn default() -> Self {
         Self {
             grace: Self::GRACE,
+            open_delay: Duration::ZERO,
+            armed_at: None,
+            last_closed: None,
             anchor: false,
             panel: false,
             gone_at: None,
@@ -81,10 +92,33 @@ impl HoverIntent {
         self
     }
 
-    /// The panel should be showing: the pointer is on the anchor or the
-    /// panel, or has only just left.
+    /// The panel opens only once the pointer has rested on the anchor this
+    /// long (tooltip-style), except right after another panel closed.
+    pub fn with_open_delay(mut self, delay: Duration) -> Self {
+        self.open_delay = delay;
+        self
+    }
+
+    /// How long after a panel closes the next opens at once, unanimated.
+    pub const INSTANT_WINDOW: Duration = Duration::from_millis(400);
+
+    /// A panel closed a moment ago: the next opens without the delay and
+    /// without its entrance animation, as adjacent tooltips do.
+    pub fn instant(&self) -> bool {
+        self.last_closed.is_some_and(|at| at.elapsed() < Self::INSTANT_WINDOW)
+    }
+
+    /// The panel should be showing: the pointer has rested on the anchor
+    /// long enough, or is on the panel, or has only just left.
     pub fn is_open(&self) -> bool {
-        self.anchor || self.panel || self.gone_at.is_some()
+        let anchor_open = self.anchor
+            && self.armed_at.is_none_or(|at| at.elapsed() >= self.open_delay || self.instant());
+        anchor_open || self.panel || self.gone_at.is_some()
+    }
+
+    /// The open delay is running: draw again next frame to check it.
+    fn arming(&self) -> bool {
+        self.anchor && !self.is_open()
     }
 
     pub fn on_panel(&self) -> bool {
@@ -99,9 +133,13 @@ impl HoverIntent {
     /// Forget the pointer (the anchor changed under it); zones are kept,
     /// they are re-recorded every frame.
     pub fn reset(&mut self) {
+        if self.is_open() {
+            self.last_closed = Some(Instant::now());
+        }
         self.anchor = false;
         self.panel = false;
         self.gone_at = None;
+        self.armed_at = None;
     }
 
     /// The pointer entered or left the anchor. Also call with `true` on
@@ -111,11 +149,19 @@ impl HoverIntent {
     pub fn note_anchor(&mut self, hovered: bool, pinned: bool) -> bool {
         if hovered {
             let changed = !self.anchor || self.gone_at.is_some();
+            if !self.anchor && !self.panel && self.gone_at.is_none() {
+                self.armed_at = Some(Instant::now());
+            }
             self.anchor = true;
             self.gone_at = None;
             changed
         } else {
             self.anchor = false;
+            if self.armed_at.is_some_and(|at| at.elapsed() < self.open_delay) && !self.instant() {
+                // Left before it opened: nothing to keep or to close.
+                self.armed_at = None;
+                return false;
+            }
             if !self.panel && self.gone_at.is_none() && !pinned {
                 self.gone_at = Some(Instant::now());
                 true
@@ -165,12 +211,13 @@ impl HoverIntent {
         }
         self.pinned_last = pinned;
         let Some(gone) = self.gone_at else {
-            return Tick::Idle;
+            return if self.arming() { Tick::Waiting } else { Tick::Idle };
         };
         if pinned || in_zone {
             self.gone_at = None;
             Tick::Idle
         } else if gone.elapsed() > self.grace {
+            self.last_closed = Some(Instant::now());
             self.reset();
             Tick::Closed
         } else {
@@ -228,6 +275,35 @@ mod tests {
         // Closing with the pointer elsewhere starts the grace instead.
         h.tick(true, far(), None);
         assert_eq!(h.tick(false, far(), None), Tick::Waiting);
+    }
+
+    #[test]
+    fn an_open_delay_holds_the_panel_until_the_pointer_has_rested() {
+        let mut h = HoverIntent::default().with_open_delay(Duration::from_millis(300));
+        h.note_anchor(true, false);
+        assert!(!h.is_open());
+        assert_eq!(h.tick(false, far(), None), Tick::Waiting);
+        // A brush across the anchor opens nothing and closes nothing.
+        assert!(!h.note_anchor(false, false));
+        assert!(!h.is_open() && !h.leaving());
+        // Rested long enough: open.
+        h.note_anchor(true, false);
+        h.armed_at = Some(Instant::now() - Duration::from_millis(301));
+        assert!(h.is_open());
+        assert_eq!(h.tick(false, far(), None), Tick::Idle);
+    }
+
+    #[test]
+    fn right_after_a_close_the_next_panel_opens_at_once() {
+        let mut h = HoverIntent::default().with_open_delay(Duration::from_millis(300));
+        h.note_anchor(true, false);
+        h.armed_at = Some(Instant::now() - Duration::from_millis(301));
+        assert!(h.is_open());
+        // Moving to an adjacent anchor: the caller resets, then re-arms.
+        h.reset();
+        assert!(h.instant());
+        h.note_anchor(true, false);
+        assert!(h.is_open());
     }
 
     #[test]
