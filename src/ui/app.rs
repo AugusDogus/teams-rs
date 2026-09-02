@@ -2036,6 +2036,32 @@ impl AppRoot {
                         if cold {
                             this.updates_cold_at = Some(std::time::Instant::now());
                         }
+                        // A partial payload (the service says so, or it plainly
+                        // lacks the chats and teams) must never replace a
+                        // sidebar we already have: folder items would be left
+                        // pointing at chats it didn't send, every one a
+                        // placeholder. Fold what came in and try the cold boot
+                        // again later.
+                        let have_sidebar = !this.folders.is_empty() || !this.recent.is_empty();
+                        let partial = updates.metadata.is_partial_data
+                            || (updates.chats.is_empty() && updates.teams.is_empty());
+                        if partial && have_sidebar {
+                            log::warn!(
+                                "partial /updates payload ({} chats, {} teams, isPartialData={}, hasMoreChats={}): keeping the sidebar as is",
+                                updates.chats.len(),
+                                updates.teams.len(),
+                                updates.metadata.is_partial_data,
+                                updates.metadata.has_more_chats
+                            );
+                            if cold {
+                                // Not a real cold boot: let the next one retry.
+                                this.updates_cold_at = None;
+                                this.updates_sync_token = None;
+                            }
+                            this.merge_sidebar_delta(updates);
+                            cx.notify();
+                            return;
+                        }
                         // A delta carries no folder tree, only the chats that
                         // changed: fold them into what we have.
                         if !cold && updates.conversation_folders.conversation_folders.is_empty() {
@@ -8639,6 +8665,15 @@ impl AppRoot {
             && !msg.html.contains("<img")
             && html_to_text(&msg.html).trim().is_empty();
         let align_end = msg.from_me;
+        // Images go inside the bubble under the text, or stand alone when
+        // there is no text; a little air above them either way.
+        let images: Vec<AnyElement> = self
+            .render_msg_images(msg, &t, cx)
+            .into_iter()
+            .map(|img| div().pt(px(6.)).child(img).into_any_element())
+            .collect();
+        let (bubble_images, bare_images): (Vec<AnyElement>, Vec<AnyElement>) =
+            if image_only { (Vec::new(), images) } else { (images, Vec::new()) };
         if msg.from_me {
             // Own messages: right-aligned rounded bubble.
             return h_flex()
@@ -8695,10 +8730,13 @@ impl AppRoot {
                                                     .text_color(t.text)
                                                     .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                                                     .child(body)
+                                                    // Images sent with text sit inside the bubble,
+                                                    // under it, as the official client lays them out.
+                                                    .children(bubble_images)
                                                     .into_any_element()
                                             })
                                         })
-                                        .children(self.render_msg_images(msg, &t, cx)),
+                                        .children(bare_images),
                                 ),
                         )
                         .when(!msg.reactions.is_empty(), |d| {
@@ -8808,10 +8846,11 @@ impl AppRoot {
                                                 .text_color(t.text)
                                                 .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                                                 .child(body)
+                                                .children(bubble_images)
                                                 .into_any_element()
                                         })
                                     })
-                                    .children(self.render_msg_images(msg, &t, cx)),
+                                    .children(bare_images),
                             ),
                     )
                     .when(!msg.reactions.is_empty(), |d| {

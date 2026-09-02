@@ -58,6 +58,10 @@ fn default_true() -> bool {
 pub struct Metadata {
     #[serde(default)]
     pub sync_token: Option<String>,
+    /// The service couldn't return everything (chats or teams are
+    /// missing); such a payload must not replace what we have.
+    #[serde(default)]
+    pub is_partial_data: bool,
     #[serde(default)]
     pub has_more_chats: bool,
 }
