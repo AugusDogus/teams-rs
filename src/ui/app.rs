@@ -46,7 +46,9 @@ pub(super) const RECENT_PAGE: usize = 20;
 
 /// Sidebar width, and its Waku-style slide (200ms, ease-out-quint).
 const SIDEBAR_W: f32 = 280.0;
-const PANEL_SLIDE: Duration = Duration::from_millis(200);
+const PANEL_SLIDE: Duration = super::motion::PANEL;
+/// The thread panel's resting width.
+const THREAD_PANEL_W: f32 = 400.;
 
 /// Eased width slide for the sidebar, ported from Waku's motion kit. Starting
 /// from the currently rendered width means a toggle mid-slide reverses from
@@ -68,7 +70,7 @@ impl WidthTween {
     fn width_toward(&self, target: f32) -> Option<f32> {
         let progress = self.started.elapsed().as_secs_f32() / PANEL_SLIDE.as_secs_f32();
         (progress < 1.0)
-            .then(|| self.from + (target - self.from) * gpui::ease_out_quint()(progress.max(0.0)))
+            .then(|| self.from + (target - self.from) * super::motion::ease_out()(progress.max(0.0)))
     }
 }
 
@@ -598,6 +600,11 @@ pub struct AppRoot {
     channel_threads: HashMap<String, Vec<MessageVm>>,
     /// The thread panel's root message id, while open.
     open_thread: Option<String>,
+    /// The panel sliding open (width eased from zero).
+    thread_slide: Option<WidthTween>,
+    /// The settings toggle flipped most recently and when, for its knob's
+    /// slide.
+    pub(super) toggle_flipped: Option<(&'static str, std::time::Instant)>,
     thread_input: Entity<InputState>,
     thread_focus_pending: bool,
     thread_clear_pending: bool,
@@ -1162,6 +1169,8 @@ impl AppRoot {
             pending_images: Vec::new(),
             channel_threads: HashMap::new(),
             open_thread: None,
+            thread_slide: None,
+            toggle_flipped: None,
             thread_input,
             thread_focus_pending: false,
             thread_clear_pending: false,
@@ -2623,6 +2632,9 @@ impl AppRoot {
         let Some(msg) = self.messages.get(ix) else { return };
         // In a channel, replying means answering the thread, not quoting.
         if let Some(root_id) = msg.thread_root.clone() {
+            if self.open_thread.is_none() && !super::motion::reduced() {
+                self.thread_slide = Some(WidthTween::new(0.));
+            }
             self.open_thread = Some(root_id);
             self.thread_focus_pending = true;
             self.msg_menu = None;
@@ -2947,7 +2959,7 @@ impl AppRoot {
                     gpui::anchored()
                         .position(pos)
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(panel),
+                        .child(super::motion::pop_in("reaction-picker-in", panel, 0., -4.)),
                 )
                 .with_priority(60),
             )
@@ -2964,12 +2976,14 @@ impl AppRoot {
         let link = msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next());
         let row = move |label: &str| {
             div()
+                .id(SharedString::from(format!("msg-menu-{label}")))
                 .px(px(10.))
                 .py(px(5.))
                 .rounded(px(6.))
                 .text_size(px(13.))
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.65))
                 .child(label.to_string())
         };
         let selection = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
@@ -3110,14 +3124,17 @@ impl AppRoot {
                     gpui::anchored()
                         .position(pos)
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(
+                        .child(super::motion::pop_in(
+                            ("msg-menu-in", ix),
                             menu.bg(t.raised)
                                 .rounded(px(8.))
                                 .border_1()
                                 .border_color(t.border_strong)
                                 .occlude()
                                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())),
-                        ),
+                            0.,
+                            -4.,
+                        )),
                 )
                 .with_priority(60),
             )
@@ -4487,7 +4504,8 @@ impl AppRoot {
                     gpui::anchored()
                         .position(pos + gpui::point(px(0.), px(12.)))
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(
+                        .child(super::motion::pop_in(
+                            "calendars-menu-in",
                             menu.bg(t.raised)
                                 .rounded(px(8.))
                                 .border_1()
@@ -4495,7 +4513,9 @@ impl AppRoot {
                                 .occlude()
                                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                        ),
+                            0.,
+                            -4.,
+                        )),
                 )
                 .with_priority(60),
             )
@@ -4719,7 +4739,7 @@ impl AppRoot {
                         // not swallow the second press of a double-click.
                         .position(pos + gpui::point(px(18.), px(-12.)))
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(panel),
+                        .child(super::motion::pop_in("event-flyout-in", panel, -4., 0.)),
                 )
                 .with_priority(60),
             )
@@ -4968,7 +4988,7 @@ impl AppRoot {
                 }
             });
 
-        div()
+        super::motion::modal_in("event-modal-in", div()
             .id("event-modal")
             .absolute()
             .inset_0()
@@ -5048,7 +5068,7 @@ impl AppRoot {
                             )
                             .child(tracking),
                     ),
-            )
+            ))
     }
 
     /// Main-pane top bar: current title on the left, actions on the right.
@@ -5539,6 +5559,7 @@ impl AppRoot {
                 .text_size(px(13.))
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.65))
                 .child(label.to_string())
         };
         let panel = |menu: gpui::Div| {
@@ -5729,7 +5750,7 @@ impl AppRoot {
                 gpui::anchored()
                     .position(gpui::point(bounds.right() - px(2.), bounds.top() - px(5.)))
                     .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                    .child(panel(sub)),
+                    .child(super::motion::pop_in(SharedString::from(format!("presence-sub-in-{}", self.presence_submenu == Some(PresenceSub::Status))), panel(sub), -4., 0.)),
             )
             .with_priority(61)
         });
@@ -5754,7 +5775,7 @@ impl AppRoot {
                         .position(pos)
                         .anchor(gpui::Anchor::BottomLeft)
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(panel(menu)),
+                        .child(super::motion::pop_in("presence-menu-in", panel(menu), 0., 4.)),
                 )
                 .with_priority(60),
             )
@@ -5824,7 +5845,7 @@ impl AppRoot {
                 .when(!primary, |d| d.hover(move |d| d.bg(hover_bg)))
                 .child(text.to_string())
         };
-        div()
+        super::motion::modal_in("duration-dialog-in", div()
             .id("duration-dialog")
             .absolute()
             .inset_0()
@@ -5879,7 +5900,7 @@ impl AppRoot {
                                 }),
                             )),
                     ),
-            )
+            ))
     }
 
     // ---- Recent reactions, synced with the official client ----
@@ -6073,7 +6094,7 @@ impl AppRoot {
                 .when(!primary, |d| d.hover(move |d| d.bg(hover_bg)))
                 .child(text.to_string())
         };
-        div()
+        super::motion::modal_in("new-section-dialog-in", div()
             .id("new-section-dialog")
             .absolute()
             .inset_0()
@@ -6135,7 +6156,7 @@ impl AppRoot {
                                 cx.listener(|this, _, _, cx| this.create_section(cx)),
                             )),
                     ),
-            )
+            ))
     }
 
     fn run_folder_actions(&mut self, version: u64, actions: Vec<serde_json::Value>, cx: &mut Context<Self>) {
@@ -6222,6 +6243,7 @@ impl AppRoot {
                 .text_size(px(13.))
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.65))
                 .child(label.to_string())
         };
         // Hovering any plain row puts the submenu away.
@@ -6394,7 +6416,7 @@ impl AppRoot {
                     gpui::anchored()
                         .position(gpui::point(row_bounds.right() - px(2.), row_bounds.top() - px(5.)))
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(panel(sub)),
+                        .child(super::motion::pop_in("section-submenu-in", panel(sub), -4., 0.)),
                 )
                 .with_priority(61)
             });
@@ -6416,7 +6438,7 @@ impl AppRoot {
                     gpui::anchored()
                         .position(pos)
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(panel(menu)),
+                        .child(super::motion::pop_in("sidebar-menu-in", panel(menu), 0., -4.)),
                 )
                 .with_priority(60),
             )
@@ -6652,8 +6674,10 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let msg_id = msg.id.clone();
         let from_me = msg.from_me;
-        let btn = move || {
+        // Feedback on press, not release: a pressed button dims at once.
+        let btn = move |id: &'static str| {
             div()
+                .id((id, ix))
                 .size(px(26.))
                 .rounded(px(6.))
                 .flex()
@@ -6661,6 +6685,7 @@ impl AppRoot {
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.65))
         };
         let mut bar = h_flex()
             .id(("msg-bar", ix))
@@ -6689,7 +6714,7 @@ impl AppRoot {
             let mine = msg.reactions.iter().any(|(k, _, m)| *k == key && *m);
             let face = self.reaction_face(&key, 16.);
             bar = bar.child(
-                btn()
+                btn("bar-1")
                     .when(mine, |d| d.bg(hover_bg))
                     .child(face)
                     .on_mouse_down(
@@ -6702,7 +6727,7 @@ impl AppRoot {
             );
         }
         bar = bar.child(
-            btn().child(icon("smile-plus", 15., t.text_secondary)).on_mouse_down(
+            btn("bar-2").child(icon("smile-plus", 15., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener({
                     let msg_id = msg_id.clone();
@@ -6715,21 +6740,21 @@ impl AppRoot {
         );
         bar = bar.child(div().w(px(1.)).h(px(16.)).my_auto().bg(t.border));
         if from_me {
-            bar = bar.child(btn().child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
+            bar = bar.child(btn("bar-3").child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.start_edit(ix, cx)),
             ));
         } else {
-            bar = bar.child(btn().child(icon("reply", 15., t.text_secondary)).on_mouse_down(
+            bar = bar.child(btn("bar-4").child(icon("reply", 15., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.start_reply(ix, cx)),
             ));
         }
-        bar = bar.child(btn().child(icon("forward", 15., t.text_secondary)).on_mouse_down(
+        bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, _, _, cx| this.start_forward(ix, cx)),
         ));
-        bar = bar.child(btn().child(icon("more-horizontal", 15., t.text_secondary)).on_mouse_down(
+        bar = bar.child(btn("bar-6").child(icon("more-horizontal", 15., t.text_secondary)).on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 this.reaction_picker = None;
@@ -6848,10 +6873,14 @@ impl AppRoot {
             .border_color(if open { t.accent } else { t.border })
             .cursor_pointer()
             .hover(move |d| d.bg(hover_bg))
+            .active(|d| d.opacity(0.65))
             .child(icon("reply", 13., t.accent))
             .child(div().text_size(px(12.5)).text_color(t.accent).child(label))
             .children(last_time.map(|time| div().text_size(px(11.)).text_color(t.text_tertiary).child(time)))
             .on_click(cx.listener(move |this, _, _, cx| {
+                if this.open_thread.is_none() && !super::motion::reduced() {
+                    this.thread_slide = Some(WidthTween::new(0.));
+                }
                 this.open_thread = Some(id.clone());
                 this.thread_focus_pending = true;
                 cx.notify();
@@ -6894,7 +6923,7 @@ impl AppRoot {
 
     /// The thread panel: the root post and its replies with a reply box,
     /// beside the feed like the official client's.
-    fn render_thread_panel(&self, root_id: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_thread_panel(&self, root_id: &str, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let root = self.messages.iter().find(|m| m.id == root_id);
         let replies = self.channel_threads.get(root_id);
@@ -6909,8 +6938,10 @@ impl AppRoot {
             items = items.child(self.render_thread_message(reply, &t, cx));
         }
         let hover_bg = t.overlay;
-        v_flex()
-            .w(px(400.))
+        // Clipped to the sliding width while opening; the content keeps its
+        // resting width so nothing reflows mid-slide.
+        let panel = v_flex()
+            .w(px(THREAD_PANEL_W))
             .flex_none()
             .h_full()
             .border_l_1()
@@ -6950,8 +6981,8 @@ impl AppRoot {
                         .bg(t.raised)
                         .child(Input::new(&self.thread_input).appearance(false)),
                 ),
-            )
-            .into_any_element()
+            );
+        div().w(px(width)).flex_none().h_full().overflow_hidden().child(panel).into_any_element()
     }
 
     /// Send the thread panel's reply: to the chain's own conversation
@@ -7027,6 +7058,15 @@ impl AppRoot {
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let has_selection = self.selected.is_some();
         let sending = self.sending;
+        // The thread panel slides open like the sidebar; frames keep coming
+        // through `frame_expected` while the tween is live.
+        let thread_w = match self.thread_slide.as_ref().and_then(|s| s.width_toward(THREAD_PANEL_W)) {
+            Some(w) => w,
+            None => {
+                self.thread_slide = None;
+                THREAD_PANEL_W
+            }
+        };
 
         self.reconcile_transcript_list();
         self.fetch_reaction_art(cx);
@@ -7129,7 +7169,7 @@ impl AppRoot {
             .min_w_0()
             .h_full()
             .child(column)
-            .children(self.open_thread.clone().map(|root| self.render_thread_panel(&root, cx)))
+            .children(self.open_thread.clone().map(|root| self.render_thread_panel(&root, thread_w, cx)))
     }
 
     /// The composer as a cached child view (see `render_sidebar_view` for
@@ -7802,9 +7842,13 @@ impl Render for AppRoot {
         if animating {
             window.request_animation_frame();
         }
+        if self.thread_slide.is_some() {
+            window.request_animation_frame();
+        }
         self.frame_expected = animating
             || self.autoscroll.is_some()
             || self.sidebar_slide.is_some()
+            || self.thread_slide.is_some()
             || self.frame_flash.is_some();
         if self.settings_page.is_some() {
             let settings = self.render_settings(window, cx);
@@ -8540,7 +8584,7 @@ impl AppRoot {
                             .anchor(gpui::Anchor::TopLeft)
                             .offset(gpui::point(px(0.), px(40.)))
                             .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                            .child(options),
+                            .child(super::motion::pop_in("cal-view-options-in", options, 0., -4.)),
                     )
                     .with_priority(10),
                 );
@@ -9209,7 +9253,7 @@ impl AppRoot {
                                         .anchor(gpui::Anchor::BottomLeft)
                                         .offset(gpui::point(px(-150.), px(-78.)))
                                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                                        .child(self.render_call_devices(devices, t, cx)),
+                                        .child(super::motion::pop_in("call-devices-in", div().child(self.render_call_devices(devices, t, cx)), 0., 4.)),
                                 )
                                 .with_priority(10),
                             );
@@ -9240,7 +9284,7 @@ impl AppRoot {
         let scale = fit * self.lightbox_zoom;
         let (w, h) = (iw * scale, ih * scale);
         let (pan_x, pan_y) = self.lightbox_pan;
-        div()
+        super::motion::modal_in("lightbox-in", div()
             .id("lightbox")
             .absolute()
             .inset_0()
@@ -9351,7 +9395,7 @@ impl AppRoot {
                         cx.notify();
                     }))
                     .child(gpui::img(image).size_full().rounded(px(6.)))
-            }))
+            })))
     }
 }
 

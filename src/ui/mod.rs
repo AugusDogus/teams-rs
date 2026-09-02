@@ -4,6 +4,7 @@ mod chrome;
 mod composer;
 mod fling;
 mod look;
+mod motion;
 mod sidebar;
 mod scroll;
 #[cfg(test)]

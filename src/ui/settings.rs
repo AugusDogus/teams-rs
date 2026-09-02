@@ -3,7 +3,7 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    div, px, AnyElement, App, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
+    div, px, AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::input::Input;
@@ -44,13 +44,24 @@ fn visible_pages(query: &str) -> impl Iterator<Item = (SettingsPage, &'static st
 }
 
 /// Waku's switch: a 36×20 pill, filled with the inverse color when on.
+/// A toggle. The knob slides to its new rest for the flip the user just
+/// made (`just_flipped`), and is simply drawn in place otherwise.
 fn toggle_switch<E: 'static>(
-    id: impl Into<ElementId>,
+    id: &'static str,
     on: bool,
+    just_flipped: bool,
     theme: Theme,
     cx: &mut Context<E>,
     activate: impl Fn(&mut E, &mut Window, &mut Context<E>) + 'static,
 ) -> Stateful<gpui::Div> {
+    const TRAVEL: f32 = 16.;
+    let rest = if on { TRAVEL } else { 0. };
+    let knob = div().size(px(14.)).rounded_full().bg(if on { theme.on_inverse } else { theme.text_tertiary });
+    let knob: AnyElement = if just_flipped {
+        super::motion::knob_slide(SharedString::from(format!("{id}-knob-{on}")), knob, TRAVEL - rest, rest)
+    } else {
+        knob.ml(px(rest)).into_any_element()
+    };
     div()
         .id(id)
         .w(px(36.))
@@ -64,8 +75,8 @@ fn toggle_switch<E: 'static>(
         .border_color(if on { theme.inverse } else { theme.border_strong })
         .flex()
         .items_center()
-        .when(on, |e| e.justify_end())
-        .child(div().size(px(14.)).rounded_full().bg(if on { theme.on_inverse } else { theme.text_tertiary }))
+        .active(|e| e.opacity(0.8))
+        .child(knob)
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             activate(this, window, cx);
@@ -107,6 +118,17 @@ fn card(theme: Theme, rows: Vec<gpui::Div>) -> gpui::Div {
 
 impl AppRoot {
     /// Show the settings page (the window's content becomes settings).
+    /// Remember the toggle the user just flipped: its knob slides, while a
+    /// knob merely being drawn stays put.
+    pub(super) fn note_toggle(&mut self, id: &'static str) {
+        self.toggle_flipped = Some((id, std::time::Instant::now()));
+    }
+
+    fn toggle_just_flipped(&self, id: &'static str) -> bool {
+        self.toggle_flipped
+            .is_some_and(|(flipped, at)| flipped == id && at.elapsed() < std::time::Duration::from_millis(600))
+    }
+
     pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.transcript_leaving();
         self.settings_page = Some(page);
@@ -167,6 +189,7 @@ impl AppRoot {
                     .text_color(if selected { theme.text } else { theme.text_secondary })
                     .when(selected, |e| e.bg(theme.sidebar_item_background))
                     .hover(|e| e.bg(theme.sidebar_item_background))
+                    .active(|e| e.opacity(0.7))
                     .child(icon(icon_name, 15., if selected { theme.text_secondary } else { theme.text_tertiary }))
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_settings(page, cx))),
@@ -223,6 +246,7 @@ impl AppRoot {
                             .text_size(px(13.))
                             .text_color(theme.text_secondary)
                             .hover(|e| e.bg(theme.overlay))
+                            .active(|e| e.opacity(0.7))
                             .child(icon("arrow-left", 15., theme.text_tertiary))
                             .child("Back")
                             .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
@@ -306,14 +330,29 @@ impl AppRoot {
         let theme = Theme::current(cx);
         let meeting_window = self.prefs.meeting_window;
         let read_receipts = self.prefs.read_receipts;
-        let meeting_toggle = toggle_switch("meeting-window-toggle", meeting_window, theme, cx, |this, _, cx| this.toggle_meeting_window_pref(cx));
-        let receipts_toggle = toggle_switch("read-receipts-toggle", read_receipts, theme, cx, |this, _, cx| this.toggle_read_receipts_pref(cx));
+        let meeting_toggle = toggle_switch("meeting-window-toggle", meeting_window, self.toggle_just_flipped("meeting-window-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("meeting-window-toggle");
+            this.toggle_meeting_window_pref(cx)
+        });
+        let receipts_toggle = toggle_switch("read-receipts-toggle", read_receipts, self.toggle_just_flipped("read-receipts-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("read-receipts-toggle");
+            this.toggle_read_receipts_pref(cx)
+        });
         let streamer_mode = self.prefs.streamer_mode;
-        let streamer_toggle = toggle_switch("streamer-mode-toggle", streamer_mode, theme, cx, |this, _, cx| this.toggle_streamer_mode_pref(cx));
+        let streamer_toggle = toggle_switch("streamer-mode-toggle", streamer_mode, self.toggle_just_flipped("streamer-mode-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("streamer-mode-toggle");
+            this.toggle_streamer_mode_pref(cx)
+        });
         let notifications = self.prefs.notifications;
-        let notifications_toggle = toggle_switch("notifications-toggle", notifications, theme, cx, |this, _, cx| this.toggle_notifications_pref(cx));
+        let notifications_toggle = toggle_switch("notifications-toggle", notifications, self.toggle_just_flipped("notifications-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("notifications-toggle");
+            this.toggle_notifications_pref(cx)
+        });
         let notification_sound = self.prefs.notification_sound;
-        let sound_toggle = toggle_switch("notification-sound-toggle", notification_sound, theme, cx, |this, _, cx| this.toggle_notification_sound_pref(cx));
+        let sound_toggle = toggle_switch("notification-sound-toggle", notification_sound, self.toggle_just_flipped("notification-sound-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("notification-sound-toggle");
+            this.toggle_notification_sound_pref(cx)
+        });
         card(
             theme,
             vec![
@@ -429,7 +468,7 @@ impl AppRoot {
                         .anchor(gpui::Anchor::TopRight)
                         .offset(gpui::point(px(116.), px(4.)))
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(menu),
+                        .child(super::motion::pop_in("theme-menu-in", menu, 0., -4.)),
                 )
                 .with_priority(10),
             );

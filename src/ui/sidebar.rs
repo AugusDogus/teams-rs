@@ -121,6 +121,7 @@ impl SidebarView {
                     .text_size(px(13.))
                     .text_color(t.accent)
                     .hover(|d| d.bg(t.sidebar_item_background))
+                    .active(|e| e.opacity(0.7))
                     .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_more_recent(cx))))
                     .child(format!("Show {next} more"))
                     .into_any_element()
@@ -137,6 +138,7 @@ impl SidebarView {
                     .items_center()
                     .cursor_pointer()
                     .hover(|d| d.bg(t.sidebar_item_background))
+                    .active(|e| e.opacity(0.7))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
                         this.with_app(cx, |app, cx| app.toggle(&id, false, cx));
@@ -195,6 +197,7 @@ impl SidebarView {
                 .cursor_pointer()
                 .when(is_sel, |d| d.bg(t.sidebar_item_background))
                 .hover(|d| d.bg(t.sidebar_item_background))
+                .active(|e| e.opacity(0.7))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let (id, title) = (id.clone(), title.clone());
                     this.with_app(cx, |app, cx| app.select_conversation(id, title, cx));
@@ -353,6 +356,7 @@ impl SidebarView {
                     .justify_center()
                     .cursor_pointer()
                     .hover(|e| e.bg(t.overlay))
+                    .active(|e| e.opacity(0.7))
                     .child(Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.with_app(cx, |app, cx| app.open_settings(super::settings::SettingsPage::General, cx))
@@ -395,6 +399,7 @@ impl Render for SidebarView {
                 .cursor_pointer()
                 .when(selected, |e| e.bg(t.sidebar_item_background))
                 .hover(|e| e.bg(t.sidebar_item_background))
+                .active(|e| e.opacity(0.7))
                 .child(
                     div()
                         .size(px(20.))
@@ -437,6 +442,7 @@ impl Render for SidebarView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|e| e.bg(t.overlay))
+                            .active(|e| e.opacity(0.7))
                             .child(Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_tertiary))
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.collapse_sidebar(cx)))),
                     )
