@@ -13,7 +13,7 @@ use gpui::{
     Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui::{list, FollowMode, ListAlignment, ListState};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use super::composer::ComposerView;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
@@ -539,7 +539,7 @@ pub struct AppRoot {
     transcript_smooth: SmoothScroll,
     cal_smooth: SmoothScroll,
     pub(super) settings_smooth: SmoothScroll,
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     search: Entity<InputState>,
     /// The reaction picker's search box and what's typed in it.
     emoji_search: Entity<InputState>,
@@ -607,7 +607,7 @@ pub struct AppRoot {
     pub(super) toggle_flipped: Option<(&'static str, std::time::Instant)>,
     /// Our trouter endpoint id, which presence is registered under.
     endpoint_id: String,
-    thread_input: Entity<InputState>,
+    thread_input: Entity<TextareaState>,
     thread_focus_pending: bool,
     thread_clear_pending: bool,
     thread_sending: bool,
@@ -991,15 +991,22 @@ impl AppRoot {
         .detach();
 
         let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type a message, press Enter"));
+            cx.new(|cx| {
+                // A textarea that wraps and grows with the message (up to eight
+                // lines); Enter sends, Shift+Enter breaks a line.
+                TextareaState::new(window, cx)
+                    .placeholder("Type a message, press Enter")
+                    .auto_grow(1, 8)
+                    .submit_on_enter(true)
+            });
         let composer = cx.new(|_| ComposerView::new(input.clone()));
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
         let section_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Section name"));
-        let thread_input = cx.new(|cx| InputState::new(window, cx).placeholder("Reply in thread"));
+        let thread_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply in thread").auto_grow(1, 6).submit_on_enter(true));
         cx.subscribe(&thread_input, |this, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { .. } = event {
+            if let InputEvent::PressEnter { shift: false, .. } = event {
                 this.send_thread_reply(cx);
             }
         })
@@ -1028,7 +1035,8 @@ impl AppRoot {
         .detach();
 
         cx.subscribe(&input, |this, _input, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { .. } = event {
+            // Shift+Enter is a line break; plain Enter sends.
+            if let InputEvent::PressEnter { shift: false, .. } = event {
                 this.send_current_message(cx);
             }
         })
@@ -7010,7 +7018,7 @@ impl AppRoot {
                         .border_1()
                         .border_color(t.border)
                         .bg(t.raised)
-                        .child(Input::new(&self.thread_input).appearance(false)),
+                        .child(Textarea::new(&self.thread_input).appearance(false)),
                 ),
             );
         div().w(px(width)).flex_none().h_full().overflow_hidden().child(panel).into_any_element()
@@ -7212,13 +7220,11 @@ impl AppRoot {
         }
         let debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
         let rendered_recently = debug && self.composer.read(cx).last_render.elapsed() < Duration::from_millis(300);
-        // A cached view's root node has no children, so its size must be
-        // given: the composer is a single-line input of fixed height.
+        // Not cached: the composer grows with its text, so it sizes itself.
         div()
             .relative()
             .w_full()
-            .h(px(super::composer::HEIGHT))
-            .child(self.composer.clone().cached(gpui::StyleRefinement::default().w_full().h(px(super::composer::HEIGHT))))
+            .child(self.composer.clone())
             .when(rendered_recently, |d| {
                 d.child(div().absolute().inset_0().border_2().border_color(gpui::rgba(0xff5500cc)))
             })

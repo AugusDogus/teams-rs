@@ -1,17 +1,16 @@
 //! The message composer (the input box under the transcript) as its own
-//! cached view. Its element reads the `InputState` entity, so typing still
-//! re-renders it, but a frame that only scrolled the transcript reuses its
-//! layout and paint. `AppRoot` pushes the two flags it needs.
+//! view: a textarea that wraps and grows with the message. `AppRoot` pushes
+//! the two flags it needs.
 
 use std::time::Instant;
 
 use gpui::{div, px, Context, Entity, IntoElement, ParentElement, Render, Styled, Window};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Textarea, TextareaState};
 
 use crate::theme::Theme;
 
 pub struct ComposerView {
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     /// A conversation is open (otherwise there is nothing to compose into).
     visible: bool,
     sending: bool,
@@ -20,7 +19,7 @@ pub struct ComposerView {
 }
 
 impl ComposerView {
-    pub fn new(input: Entity<InputState>) -> Self {
+    pub fn new(input: Entity<TextareaState>) -> Self {
         Self { input, visible: false, sending: false, last_render: Instant::now() }
     }
 
@@ -39,9 +38,6 @@ impl ComposerView {
 
 /// Matches the transcript column's cap.
 const MAX_W: f32 = 900.;
-/// The composer's fixed height (single-line input plus its box and
-/// margins); a cached view must be given its size by its parent.
-pub const HEIGHT: f32 = 64.;
 
 impl Render for ComposerView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -52,7 +48,6 @@ impl Render for ComposerView {
         }
         div()
             .w_full()
-            .h(px(HEIGHT))
             .flex()
             .justify_center()
             .child(
@@ -64,7 +59,7 @@ impl Render for ComposerView {
                         .bg(t.composer)
                         .px(px(12.))
                         .py(px(6.))
-                        .child(Input::new(&self.input).appearance(false).disabled(self.sending)),
+                        .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
                 ),
             )
             .into_any_element()
