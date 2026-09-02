@@ -3267,6 +3267,13 @@ impl AppRoot {
                 }),
             ));
         }
+        menu = menu.child(row("Reply").on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.msg_menu = None;
+                this.start_reply(ix, cx);
+            }),
+        ));
         if from_me {
             menu = menu.child(row("Edit message").on_mouse_down(
                 gpui::MouseButton::Left,
@@ -3280,14 +3287,6 @@ impl AppRoot {
                 cx.listener(move |this, _, _, cx| {
                     this.msg_menu = None;
                     this.delete_own_message(ix, cx);
-                }),
-            ));
-        } else {
-            menu = menu.child(row("Reply").on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.msg_menu = None;
-                    this.start_reply(ix, cx);
                 }),
             ));
         }
@@ -5758,7 +5757,6 @@ impl AppRoot {
         let mut list = v_flex()
             .p(px(4.))
             .gap(px(1.))
-            .min_w(px(180.))
             .bg(t.raised)
             .rounded(px(8.))
             .border_1()
@@ -5781,7 +5779,7 @@ impl AppRoot {
                     .px(px(8.))
                     .py(px(3.))
                     .child(self.avatar_el(&self.shown_name(name), id, Some(id), 18., cx))
-                    .child(div().min_w_0().map(|d| self.name_clip(d)).text_size(px(12.5)).whitespace_nowrap().child(self.name_el(name))),
+                    .child(div().map(|d| self.name_clip(d)).text_size(px(12.5)).whitespace_nowrap().child(self.name_el(name))),
             );
         }
         div()
@@ -7475,15 +7473,14 @@ impl AppRoot {
             ),
         );
         bar = bar.child(div().w(px(1.)).h(px(16.)).my_auto().bg(t.border));
+        bar = bar.child(btn("bar-4").child(icon("reply", 15., t.text_secondary)).on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| this.start_reply(ix, cx)),
+        ));
         if from_me {
             bar = bar.child(btn("bar-3").child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.start_edit(ix, cx)),
-            ));
-        } else {
-            bar = bar.child(btn("bar-4").child(icon("reply", 15., t.text_secondary)).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| this.start_reply(ix, cx)),
             ));
         }
         bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
