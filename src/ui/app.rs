@@ -7354,9 +7354,11 @@ impl AppRoot {
                 cx.notify();
             }))
             .absolute()
-            // Mostly above the bubble (its own hover keeps it alive out
-            // there), overlapping only the top quarter or so.
-            .top(px(-10.))
+            // Anchored to the bubble's wrapper (so incoming messages, whose
+            // column starts with the sender line, get the same placement as
+            // our own): mostly above the bubble (its own hover keeps it
+            // alive out there), overlapping only its top 10 px.
+            .top(px(-22.))
             .right(px(0.))
             .gap(px(1.))
             .p(px(3.))
@@ -8982,7 +8984,10 @@ impl AppRoot {
                                             })
                                         })
                                         .children(bare_images),
-                                ),
+                                )
+                                // Last, so it paints over the bubble (absolute;
+                                // no part in the layout).
+                                .children(toolbar),
                         )
                         .when(!msg.reactions.is_empty(), |d| {
                             // Overlap the badge onto the bubble's bottom edge,
@@ -9015,10 +9020,7 @@ impl AppRoot {
                                         div().text_size(px(10.)).text_color(color).child(label),
                                     )
                                 }),
-                        )
-                        // Last, so it paints over the bubble (absolute; no
-                        // part in the layout).
-                        .children(toolbar),
+                        ),
                 )
                 .into_any_element();
         }
@@ -9098,7 +9100,8 @@ impl AppRoot {
                                         })
                                     })
                                     .children(bare_images),
-                            ),
+                            )
+                            .children(toolbar),
                     )
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(
@@ -9108,8 +9111,7 @@ impl AppRoot {
                                 .child(render_reactions(&msg.reactions, &self.reaction_images, &self.emoji_unicode, t, &cx.entity(), &msg.id)),
                         )
                     })
-                    .children(self.render_thread_pill(msg, &t, cx))
-                    .children(toolbar),
+                    .children(self.render_thread_pill(msg, &t, cx)),
             )
             .into_any_element()
     }
