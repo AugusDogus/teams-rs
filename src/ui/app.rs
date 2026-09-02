@@ -338,6 +338,14 @@ fn availability_label(availability: Option<&str>) -> &'static str {
     }
 }
 
+/// A send that failed, kept whole so the toast's Retry can resend it.
+#[derive(Clone)]
+struct FailedSend {
+    conv_id: String,
+    html: String,
+    images: Vec<(Vec<u8>, &'static str, Option<(f32, f32)>)>,
+}
+
 /// The reaction picker's target id when it is picking for the composer
 /// (inserting into the message) rather than reacting to a message.
 const COMPOSER_PICKER: &str = "__composer";
@@ -614,6 +622,15 @@ pub struct AppRoot {
     /// else newer than this (the read position when the chat was opened
     /// unread), until the next chat is opened.
     unread_divider_after: Option<i64>,
+    /// Others' availability by object id (the people in the sidebar and the
+    /// open chat), refreshed with ours.
+    presence_by_id: HashMap<String, String>,
+    /// The open group's member list popover, while open.
+    members_menu: Option<gpui::Point<Pixels>>,
+    /// The status toast being shown and since when (it dismisses itself).
+    status_shown: Option<(String, std::time::Instant)>,
+    /// The last send that failed, kept so the toast can retry it.
+    failed_send: Option<FailedSend>,
     /// Channels: replies per thread root, shown in the thread panel.
     channel_threads: HashMap<String, Vec<MessageVm>>,
     /// The thread panel's root message id, while open.
@@ -996,6 +1013,7 @@ impl AppRoot {
                 my_id: my_id.clone(),
                 my_name: my_name.clone(),
                 my_availability: None,
+                presence: HashMap::new(),
             };
             let scroll = sidebar_scroll.clone();
             cx.new(move |_| SidebarView::new(app, empty, scroll, sidebar_bar))
@@ -1206,6 +1224,10 @@ impl AppRoot {
             pending_images: Vec::new(),
             composer_insert_pending: None,
             unread_divider_after: None,
+            presence_by_id: HashMap::new(),
+            members_menu: None,
+            status_shown: None,
+            failed_send: None,
             channel_threads: HashMap::new(),
             open_thread: None,
             thread_slide: None,
@@ -3722,35 +3744,8 @@ impl AppRoot {
             .into_iter()
             .map(|p| (p.bytes, p.format.extension(), p.dims))
             .collect();
-        self.spawn_api(
-            cx,
-            async move {
-                if images.is_empty() {
-                    return client.send_message(&conv_id, &html).await;
-                }
-                // Upload each image, then send one message referencing them
-                // all (the official client's AMSImage markup).
-                let mut html = html;
-                let mut ids = Vec::new();
-                for (bytes, ext, dims) in images {
-                    let id = client.upload_image(&conv_id, &format!("image.{ext}"), bytes).await?;
-                    let (w, h) = dims.unwrap_or((300., 200.));
-                    html.push_str(&format!(
-                        "<p><img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\"></p>"
-                    ));
-                    ids.push(id);
-                }
-                client.send_message_with_ams(&conv_id, &html, &ids).await
-            },
-            |this, result, cx| {
-                this.sending = false;
-                match result {
-                    Ok(()) => this.load_messages(false, cx),
-                    Err(e) => this.status = Some(format!("Send failed: {e}")),
-                }
-                cx.notify();
-            },
-        );
+        let _ = client;
+        self.send_payload(conv_id, html, images, cx);
     }
 
     pub(super) fn open_search(&mut self, cx: &mut Context<Self>) {
@@ -4249,6 +4244,7 @@ impl AppRoot {
             my_id: self.my_id.clone(),
             my_name: self.my_name.clone(),
             my_availability: self.my_presence.as_ref().and_then(|p| p.availability.clone()),
+            presence: self.presence_by_id.clone(),
         }
     }
 
@@ -5140,6 +5136,292 @@ impl AppRoot {
             ))
     }
 
+    /// Beside the chat's title: a person's presence, or a group's member
+    /// count (opening the member list).
+    fn render_header_extra(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.view != AppView::Chat {
+            return None;
+        }
+        let t = Theme::current(cx);
+        let chat = self.selected.as_deref().and_then(|id| self.find_chat(id))?;
+        if let Some(uid) = chat.user_id.as_deref() {
+            let availability = self.presence_by_id.get(uid).cloned();
+            return Some(
+                h_flex()
+                    .ml(px(10.))
+                    .gap(px(6.))
+                    .items_center()
+                    .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(t.text_tertiary)
+                            .child(availability_label(availability.as_deref())),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if chat.member_ids.len() < 2 {
+            return None;
+        }
+        let count = chat.member_ids.len() + 1;
+        let hover_bg = t.overlay;
+        Some(
+            h_flex()
+                .id("members-count")
+                .ml(px(10.))
+                .px(px(8.))
+                .h(px(24.))
+                .gap(px(5.))
+                .items_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.65))
+                .child(icon("users", 14., t.text_tertiary))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(format!("{count}")))
+                .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
+                    this.members_menu = Some(e.position());
+                    this.refresh_presence(cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// The open group's members with their presence.
+    fn render_members_menu(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let chat = self.selected.as_deref().and_then(|id| self.find_chat(id));
+        let mut people: Vec<(String, String)> = vec![(self.my_id.clone(), format!("{} (you)", self.my_name))];
+        if let Some(chat) = chat {
+            for id in &chat.member_ids {
+                let name = self.names.get(id).cloned().unwrap_or_else(|| "Unknown".into());
+                people.push((id.clone(), name));
+            }
+        }
+        people[1..].sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        let mut list = v_flex().p(px(4.)).gap(px(1.)).min_w(px(240.)).max_h(px(420.));
+        list = list.child(
+            div()
+                .px(px(10.))
+                .pt(px(6.))
+                .pb(px(4.))
+                .text_size(px(11.))
+                .text_color(t.text_tertiary)
+                .child(format!("{} members", people.len())),
+        );
+        let mut rows = v_flex().id("members-list").gap(px(1.)).overflow_y_scroll().max_h(px(370.));
+        for (id, name) in people {
+            let availability = self.presence_by_id.get(&id).cloned();
+            rows = rows.child(
+                h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .child(self.look().avatar_el(&self.shown_name(&name), &id, Some(&id), 22.))
+                    .child(div().flex_1().min_w_0().map(|d| self.name_clip(d)).text_size(px(13.)).child(self.name_el(&name)))
+                    .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t))),
+            );
+        }
+        list = list.child(rows);
+        div()
+            .id("members-menu-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.members_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .position(pos + gpui::point(px(0.), px(12.)))
+                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                        .child(super::motion::pop_in(
+                            "members-menu-in",
+                            list.bg(t.raised)
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .occlude()
+                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                            0.,
+                            -4.,
+                        )),
+                )
+                .with_priority(60),
+            )
+    }
+
+    /// The status toast over the transcript: a line of text that dismisses
+    /// itself, with Retry when it's about a send that failed.
+    fn render_toast(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const SHOWN_FOR: Duration = Duration::from_secs(8);
+        let status = self.status.clone()?;
+        match &self.status_shown {
+            Some((shown, at)) if *shown == status => {
+                if at.elapsed() > SHOWN_FOR && self.failed_send.is_none() {
+                    self.status = None;
+                    self.status_shown = None;
+                    return None;
+                }
+            }
+            _ => {
+                self.status_shown = Some((status.clone(), std::time::Instant::now()));
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SHOWN_FOR + Duration::from_millis(50)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+        }
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let retry = self.failed_send.is_some();
+        let toast = h_flex()
+            .gap(px(10.))
+            .items_center()
+            .px(px(12.))
+            .py(px(7.))
+            .rounded(px(9.))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .text_size(px(12.5))
+            .text_color(t.text)
+            .child(div().max_w(px(520.)).child(status))
+            .when(retry, |d| {
+                d.child(
+                    div()
+                        .id("toast-retry")
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(6.))
+                        .text_color(t.accent)
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        .active(|d| d.opacity(0.65))
+                        .child("Retry")
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_failed_send(cx))),
+                )
+            })
+            .child(
+                div()
+                    .id("toast-close")
+                    .p(px(2.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(icon("x", 12., t.text_tertiary))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.status = None;
+                        this.status_shown = None;
+                        this.failed_send = None;
+                        cx.notify();
+                    })),
+            );
+        Some(
+            div()
+                .absolute()
+                .bottom(px(12.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(super::motion::pop_in(SharedString::from(format!("toast-{}", self.status_shown.as_ref().map(|(_, at)| at.elapsed().as_secs()).unwrap_or(0) / 100)), toast, 0., 6.))
+                .into_any_element(),
+        )
+    }
+
+    /// Send a composed message (text with any quote, plus staged images) to
+    /// a conversation; on failure the toast offers Retry.
+    fn send_payload(
+        &mut self,
+        conv_id: String,
+        html: String,
+        images: Vec<(Vec<u8>, &'static str, Option<(f32, f32)>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let retry = FailedSend { conv_id: conv_id.clone(), html: html.clone(), images: images.clone() };
+        self.spawn_api(
+            cx,
+            async move {
+                if images.is_empty() {
+                    return client.send_message(&conv_id, &html).await;
+                }
+                // Upload each image, then send one message referencing them
+                // all (the official client's AMSImage markup).
+                let mut html = html;
+                let mut ids = Vec::new();
+                for (bytes, ext, dims) in images {
+                    let id = client.upload_image(&conv_id, &format!("image.{ext}"), bytes).await?;
+                    let (w, h) = dims.unwrap_or((300., 200.));
+                    html.push_str(&format!(
+                        "<p><img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\"></p>"
+                    ));
+                    ids.push(id);
+                }
+                client.send_message_with_ams(&conv_id, &html, &ids).await
+            },
+            move |this, result, cx| {
+                this.sending = false;
+                match result {
+                    Ok(()) => {
+                        this.failed_send = None;
+                        this.load_messages(false, cx);
+                    }
+                    Err(e) => {
+                        this.status = Some(format!("Send failed: {e}"));
+                        this.failed_send = Some(retry);
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn retry_failed_send(&mut self, cx: &mut Context<Self>) {
+        let Some(failed) = self.failed_send.take() else { return };
+        self.status = None;
+        self.status_shown = None;
+        self.sending = true;
+        cx.notify();
+        self.send_payload(failed.conv_id, failed.html, failed.images, cx);
+    }
+
+    /// Alt+Up / Alt+Down: the previous or next conversation in the sidebar.
+    fn select_adjacent_conversation(&mut self, next: bool, cx: &mut Context<Self>) {
+        let convs: Vec<(String, String)> = self
+            .sidebar_rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                SideRow::Conv(c) | SideRow::Channel(c) => Some((c.id, c.title)),
+                _ => None,
+            })
+            .collect();
+        if convs.is_empty() {
+            return;
+        }
+        let current = self.selected.as_deref().and_then(|id| convs.iter().position(|(cid, _)| cid == id));
+        let target = match (current, next) {
+            (Some(i), true) => (i + 1).min(convs.len() - 1),
+            (Some(i), false) => i.saturating_sub(1),
+            (None, _) => 0,
+        };
+        let (id, title) = convs[target].clone();
+        self.select_conversation(id, title, cx);
+    }
+
     /// Main-pane top bar: current title on the left, actions on the right.
     fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
@@ -5211,7 +5493,8 @@ impl AppRoot {
                             window.start_window_move();
                         }
                     }))
-                    .child(title),
+                    .child(title)
+                    .children(self.render_header_extra(cx)),
             )
             .when(self.view == AppView::Calendar, |bar| {
                 let pill = |id: &'static str, label: &'static str, selected: bool| {
@@ -5556,12 +5839,35 @@ impl AppRoot {
 
     // ---- Presence: the avatar menu ----
 
+    /// Ours, plus everyone the sidebar and the open chat show a dot for.
     fn refresh_presence(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let me = format!("8:orgid:{}", self.my_id);
-        self.spawn_api(cx, async move { client.get_presence(&[me]).await }, |this, result, cx| match result {
+        let mut ids: Vec<String> = Vec::new();
+        for c in self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter().take(80)) {
+            ids.extend(c.user_id.iter().cloned());
+        }
+        if let Some(chat) = self.selected.as_deref().and_then(|id| self.find_chat(id)) {
+            ids.extend(chat.member_ids.iter().take(40).cloned());
+        }
+        ids.retain(|id| *id != self.my_id);
+        ids.sort();
+        ids.dedup();
+        let mut mris = vec![me.clone()];
+        mris.extend(ids.iter().map(|id| format!("8:orgid:{id}")));
+        self.spawn_api(cx, async move { client.get_presence(&mris).await }, move |this, result, cx| match result {
             Ok(entries) => {
-                this.my_presence = entries.into_iter().next().and_then(|e| e.presence);
+                for entry in entries {
+                    if entry.mri == me {
+                        this.my_presence = entry.presence;
+                        continue;
+                    }
+                    if let (Some(id), Some(availability)) =
+                        (entry.mri.strip_prefix("8:orgid:"), entry.presence.and_then(|p| p.availability))
+                    {
+                        this.presence_by_id.insert(id.to_string(), availability);
+                    }
+                }
                 cx.notify();
             }
             Err(e) => log::warn!("presence: {e:#}"),
@@ -7323,6 +7629,7 @@ impl AppRoot {
                     )
                     .child(wheel_capture)
                     .child(super::scrollbar::vertical(&target, &self.transcript_bar))
+                    .children(self.render_toast(cx))
                     // Scrolled up into history: a way back to the newest.
                     .when(!self.messages.is_empty() && !self.transcript_list.is_following_tail(), |d| {
                         let hover_bg = t.overlay;
@@ -8149,17 +8456,39 @@ impl Render for AppRoot {
                 cx.notify();
                 cx.stop_propagation();
             }))
-            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
+                let composer_empty_and_focused = || {
+                    let input = this.input.read(cx);
+                    input.value().trim().is_empty() && input.focus_handle(cx).is_focused(window)
+                };
                 if ks.modifiers.control && ks.key == "k" {
                     this.open_search(cx);
                     cx.stop_propagation();
+                } else if ks.modifiers.alt && !ks.modifiers.control && (ks.key == "up" || ks.key == "down") {
+                    // Alt+Up / Alt+Down walk the sidebar.
+                    this.select_adjacent_conversation(ks.key == "down", cx);
+                    cx.stop_propagation();
+                } else if ks.key == "up"
+                    && !ks.modifiers.control
+                    && !ks.modifiers.alt
+                    && !ks.modifiers.shift
+                    && this.view == AppView::Chat
+                    && this.editing_msg.is_none()
+                    && composer_empty_and_focused()
+                {
+                    // Up in an empty composer edits the last thing I said.
+                    if let Some(ix) = this.messages.iter().rposition(|m| m.from_me && m.recording.is_none()) {
+                        this.start_edit(ix, cx);
+                        cx.stop_propagation();
+                    }
                 } else if ks.key == "escape"
                     && (this.reaction_picker.is_some()
                         || this.msg_menu.is_some()
                         || this.sidebar_menu.is_some()
                         || this.event_flyout.is_some()
                         || this.presence_menu.is_some()
+                        || this.members_menu.is_some()
                         || this.calendars_menu.is_some())
                 {
                     this.reaction_picker = None;
@@ -8167,6 +8496,7 @@ impl Render for AppRoot {
                     this.sidebar_menu = None;
                     this.event_flyout = None;
                     this.presence_menu = None;
+                    this.members_menu = None;
                     this.calendars_menu = None;
                     this.status_editing = false;
                     cx.notify();
@@ -8220,6 +8550,7 @@ impl Render for AppRoot {
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))
             .when_some(self.new_section_dialog.clone(), |d, conv| d.child(self.render_new_section_dialog(conv, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
+            .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })

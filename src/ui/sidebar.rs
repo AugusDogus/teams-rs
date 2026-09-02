@@ -7,6 +7,7 @@
 //! [`SidebarData`]; `AppRoot` rebuilds it each frame and pushes it here only
 //! when it differs.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -40,6 +41,8 @@ pub struct SidebarData {
     pub my_name: String,
     /// Our availability ("Available", "Busy", …), for the footer's dot.
     pub my_availability: Option<String>,
+    /// Others' availability by object id, for the dots on 1:1 rows.
+    pub presence: HashMap<String, String>,
 }
 
 pub struct SidebarView {
@@ -222,6 +225,27 @@ impl SidebarView {
         let avatar = look.chat_avatar_el(chat, 32.);
         let menu_id = chat.id.clone();
         let menu_unread = chat.unread;
+        // A presence dot on people (1:1 chats), as the official client shows.
+        let availability = chat.user_id.as_deref().and_then(|id| self.data.presence.get(id)).cloned();
+        let avatar: AnyElement = match availability {
+            Some(av) => div()
+                .relative()
+                .flex_none()
+                .child(avatar)
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(-1.))
+                        .bottom(px(-1.))
+                        .size(px(11.))
+                        .rounded_full()
+                        .bg(super::app::presence_color(Some(&av), &t))
+                        .border_2()
+                        .border_color(if is_sel { t.sidebar_item_background } else { t.sidebar }),
+                )
+                .into_any_element(),
+            None => avatar.into_any_element(),
+        };
         h_flex()
             .id(SharedString::from(format!("c-{}", chat.id)))
             .on_mouse_down(
