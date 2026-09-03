@@ -18,7 +18,7 @@ use super::composer::ComposerView;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
 use super::sidebar::{SidebarData, SidebarView};
-use gpui_component::text::TextView;
+use gpui_component::text::{TextView, TextViewState};
 use gpui_component::{
     h_flex, v_flex, Icon, IconName, InteractiveElementExt as _,
     Theme as CpntTheme, ThemeMode, VirtualListScrollHandle,
@@ -650,6 +650,15 @@ pub struct AppRoot {
     /// changing size above the view never moves it, bottom-aligned with
     /// tail following for "stay at the newest message".
     transcript_list: ListState,
+    /// The transcript messages' body text states, keyed by body segment
+    /// element id, with the HTML each was last given. Held here so a message
+    /// the list has scrolled out keeps its state: gpui drops element state
+    /// that goes a frame unpainted, and a window selection that began in a
+    /// message needs that message's text to outlive its unmounting.
+    body_states: HashMap<String, (String, Entity<TextViewState>)>,
+    /// Added to a message's index for its selection document order, so the
+    /// loaded messages keep their order when older ones are put in front.
+    transcript_order_base: u64,
     /// `(id, content key)` per item the list currently holds, to splice and
     /// remeasure when `messages` changes.
     transcript_items: Vec<(String, u64)>,
@@ -1401,6 +1410,8 @@ impl AppRoot {
             read_receipts_at: None,
             read_sent: None,
             transcript_list: ListState::new(0, ListAlignment::Bottom, px(600.)),
+            body_states: HashMap::new(),
+            transcript_order_base: 0,
             transcript_items: Vec::new(),
             transcript_last_own: None,
             transcript_reset: false,
@@ -2983,6 +2994,7 @@ impl AppRoot {
                         let image_ids: Vec<String> =
                             merged.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect();
                         let sender_ids: Vec<String> = merged.iter().filter_map(|m| m.sender_id.clone()).collect();
+                        this.transcript_order_base += merged.len() as u64;
                         merged.append(&mut this.messages);
                         merged.sort_by_key(|m| m.id.parse::<i64>().unwrap_or(i64::MAX));
                         this.messages = merged;
@@ -4254,6 +4266,8 @@ impl AppRoot {
         self.selected = Some(id);
         self.selected_title = title;
         self.messages.clear();
+        self.body_states.clear();
+        self.transcript_order_base = 0;
         self.last_message_id = None;
         self.read_until = self.selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
         self.read_by_member.clear();
@@ -4976,7 +4990,22 @@ impl AppRoot {
     /// session on release (drag) or on the next click (sticky), and show
     /// Chromium's panning cursor over everything while it runs.
     fn with_autoscroll(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        root.on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+        root.on_mouse_up(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                // A drag that selected text focused the text it began in. That
+                // text may scroll out of the transcript's list (and out of
+                // the frame) before Copy is pressed, and a keystroke whose
+                // focus isn't in the frame falls back to the window's root
+                // node alone, above this view and its Copy handler. The
+                // selection done, focus moves here, so the keystroke passes
+                // through this view whatever has since been scrolled away.
+                if gpui_base::TextSelection::has_selection(window, cx) {
+                    window.focus(&this.focus_handle, cx);
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
             // A selection gesture outlives a release the app never saw (the
             // compositor took it, for a window move or resize): a move with
             // no button down ends it.
@@ -7260,6 +7289,45 @@ impl AppRoot {
 
     /// One list item: the message in the capped, centred column.
     fn render_message_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(msg) = self.messages.get(ix) {
+            let (id, html) = (msg.id.clone(), self.body_html(msg));
+            self.ensure_body_states(&id, &html, cx);
+        }
+        // Items order their text for window selection by index (plus what
+        // was put in front since), stable across frames and scrolling.
+        let base = self.transcript_order_base + ix as u64;
+        gpui_component::text::with_document_order_base(base, || self.render_message_item_inner(ix, cx))
+    }
+
+    /// A message's body HTML as drawn: redacted under streamer mode.
+    fn body_html(&self, msg: &MessageVm) -> String {
+        match &self.body_smudge {
+            Some(style) => super::streamer::redact_mentions(&msg.html, style),
+            None => msg.html.clone(),
+        }
+    }
+
+    /// Create or refresh the text states of a message's body segments (see
+    /// `body_states`).
+    fn ensure_body_states(&mut self, id: &str, html: &str, cx: &mut Context<Self>) {
+        for (n, segment) in crate::util::split_code_blocks(html).into_iter().enumerate() {
+            let BodySegment::Html(h) = segment else { continue };
+            let key = format!("m-{id}-{n}");
+            match self.body_states.get_mut(&key) {
+                Some((last, state)) if *last != h => {
+                    state.update(cx, |state, cx| state.set_text(&h, cx));
+                    *last = h;
+                }
+                Some(_) => {}
+                None => {
+                    let state = cx.new(|cx| TextViewState::html(&h, cx));
+                    self.body_states.insert(key, (h, state));
+                }
+            }
+        }
+    }
+
+    fn render_message_item_inner(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         const MAX_W: f32 = 900.;
         const GAP: f32 = 12.;
         let Some(msg) = self.messages.get(ix) else {
@@ -10415,10 +10483,7 @@ impl AppRoot {
         let toolbar = (self.hovered_msg == Some(MsgLoc::Feed(ix)) && self.lightbox.is_none()).then(|| self.render_msg_toolbar(MsgLoc::Feed(ix), cx));
         let t = Theme::current(cx);
         let entity = cx.entity();
-        let html = match &self.body_smudge {
-            Some(style) => super::streamer::redact_mentions(&msg.html, style),
-            None => msg.html.clone(),
-        };
+        let html = self.body_html(msg);
         let on_link = move |url: &SharedString, event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 // A right-click is for the context menu, not a visit (without
                 // this it joined meetings); left and middle open, like a
@@ -10450,10 +10515,16 @@ impl AppRoot {
             let mut body_col = v_flex().gap(px(6.));
             for (n, segment) in crate::util::split_code_blocks(&html).into_iter().enumerate() {
                 body_col = body_col.child(match segment {
-                    BodySegment::Html(h) => TextView::html(SharedString::from(format!("m-{}-{n}", msg.id)), h)
-                        .selectable(true)
-                        .on_link_click(on_link.clone())
-                        .into_any_element(),
+                    BodySegment::Html(h) => {
+                        let key = format!("m-{}-{n}", msg.id);
+                        // The state held in `body_states` when it has this
+                        // text; a throwaway keyed one otherwise.
+                        let view = match self.body_states.get(&key) {
+                            Some((last, state)) if *last == h => TextView::new(state),
+                            _ => TextView::html(SharedString::from(key), h),
+                        };
+                        view.selectable(true).on_link_click(on_link.clone()).into_any_element()
+                    }
                     BodySegment::Code { language, code } => self.render_code_block(&msg.id, n, language.as_deref(), code, &t, cx),
                 });
             }

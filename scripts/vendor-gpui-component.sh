@@ -24,6 +24,16 @@
 #                                text::link_under_pointer(): the link the
 #                                pointer is over (with its text element's
 #                                bounds), for a host's context menu on it.
+#   gpui-component-selection-survives-unmount.patch
+#                                A window selection outlives the unmounting
+#                                of the text it began or ends in: a virtual
+#                                list scrolling a participant out no longer
+#                                drops it from the selection registry (it is
+#                                kept, out of hit testing, with its bounds
+#                                pushed far out on the side it left), and
+#                                text::with_document_order_base() lets a host
+#                                order a list's items by index rather than
+#                                by paint order, which is renewed each frame.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
