@@ -4155,8 +4155,8 @@ impl AppRoot {
             return None;
         };
         Some(
-            h_flex()
-                .mx(px(20.))
+            super::composer::composer_column(
+                h_flex()
                 .mb(px(-6.))
                 .px(px(12.))
                 .py(px(6.))
@@ -4184,6 +4184,8 @@ impl AppRoot {
                         .on_click(cx.listener(|this, _, _, cx| this.cancel_compose_context(cx))),
                 )
                 .into_any_element(),
+            )
+            .into_any_element(),
         )
     }
 
@@ -9501,7 +9503,7 @@ impl AppRoot {
     /// Thumbnails of images staged for the next send, each removable.
     fn render_pending_images(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
-        let mut strip = h_flex().mx(px(20.)).mt(px(4.)).mb(px(2.)).gap(px(8.)).flex_wrap();
+        let mut strip = h_flex().mx(px(4.)).mt(px(4.)).mb(px(2.)).gap(px(8.)).flex_wrap();
         for (ix, pending) in self.pending_images.iter().enumerate() {
             strip = strip.child(
                 div()
@@ -9534,7 +9536,7 @@ impl AppRoot {
                     ),
             );
         }
-        strip.into_any_element()
+        super::composer::composer_column(strip).into_any_element()
     }
 
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

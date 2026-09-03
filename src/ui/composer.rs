@@ -47,7 +47,17 @@ impl ComposerView {
 }
 
 /// Matches the transcript column's cap.
-const MAX_W: f32 = 900.;
+pub(super) const MAX_W: f32 = 900.;
+
+/// Lay `el` out as the composer box is: centred, at most `MAX_W` wide with
+/// the box's side padding, so what sits above the box lines up with it.
+pub(super) fn composer_column(el: impl IntoElement) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(div().w_full().max_w(px(MAX_W)).px(px(16.)).child(el))
+}
 
 impl Render for ComposerView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
