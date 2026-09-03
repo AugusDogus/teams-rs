@@ -1,0 +1,77 @@
+diff --git a/crates/gpui_linux/src/linux/system_notifications.rs b/crates/gpui_linux/src/linux/system_notifications.rs
+index e0d05e2..94dce49 100644
+--- a/crates/gpui_linux/src/linux/system_notifications.rs
++++ b/crates/gpui_linux/src/linux/system_notifications.rs
+@@ -5,6 +5,7 @@ use std::cell::RefCell;
+ use std::collections::HashMap;
+ use std::rc::Rc;
+ use std::sync::{Mutex, OnceLock};
++use std::time::{Duration, Instant};
+ 
+ use futures::StreamExt as _;
+ use futures::channel::mpsc;
+@@ -51,6 +52,28 @@ pub(crate) fn take_activation_token() -> Option<String> {
+     PENDING_ACTIVATION_TOKEN.lock().ok()?.take()
+ }
+ 
++/// The `ActivationToken` signal arrives on our own bus connection and
++/// `ActionInvoked` on notify-rust's, so the click can be delivered before
++/// its token has been recorded; a response acted on then would activate
++/// without the token and leave the shell's startup sequence (its busy
++/// cursor) running until it times out. Give the token a moment to land.
++fn wait_for_activation_token(id: u32, timeout: Duration) -> bool {
++    let deadline = Instant::now() + timeout;
++    loop {
++        let have = ACTIVATION_TOKENS
++            .lock()
++            .map(|tokens| tokens.iter().any(|(t, _)| *t == id))
++            .unwrap_or(false);
++        if have {
++            return true;
++        }
++        if Instant::now() >= deadline {
++            return false;
++        }
++        std::thread::sleep(Duration::from_millis(10));
++    }
++}
++
+ fn stash_activation_token(id: u32) {
+     let token = ACTIVATION_TOKENS.lock().ok().and_then(|mut tokens| {
+         let ix = tokens.iter().position(|(t, _)| *t == id)?;
+@@ -84,6 +107,7 @@ fn start_activation_token_listener() {
+                         let mut stream = proxy.receive_signal("ActivationToken").await?;
+                         while let Some(message) = stream.next().await {
+                             if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
++                                log::info!("notification {id}: activation token received");
+                                 if let Ok(mut tokens) = ACTIVATION_TOKENS.lock() {
+                                     tokens.retain(|(t, _)| *t != id);
+                                     tokens.push((id, token));
+@@ -175,6 +199,11 @@ impl SystemNotificationState {
+                             action_id
+                         }
+                     };
++                    let have_token = wait_for_activation_token(notification_id, Duration::from_millis(700));
++                    log::info!(
++                        "notification {notification_id}: action {action:?} invoked; activation token {}",
++                        if have_token { "present" } else { "missing" }
++                    );
+                     stash_activation_token(notification_id);
+                     sender
+                         .unbounded_send(SystemNotificationResponse { tag: tag.clone(), action_id })
+diff --git a/crates/gpui_linux/src/linux/wayland/window.rs b/crates/gpui_linux/src/linux/wayland/window.rs
+index 485654c..7a990f9 100644
+--- a/crates/gpui_linux/src/linux/wayland/window.rs
++++ b/crates/gpui_linux/src/linux/wayland/window.rs
+@@ -1767,9 +1767,11 @@ impl PlatformWindow for WaylandWindow {
+         // the compositor honours, which also closes the startup sequence the
+         // shell opened for it.
+         if let Some(token) = crate::linux::system_notifications::take_activation_token() {
++            log::info!("activate: spending the notification's activation token");
+             activation.activate(token, &state.surface);
+             return;
+         }
++        log::info!("activate: no notification token; requesting our own (usually declined)");
+         // Otherwise request a token ourselves. Even though the activation is likely going to be rejected,
+         // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
+         if let Some(app_id) = state.app_id.clone() {

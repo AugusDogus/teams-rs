@@ -38,6 +38,13 @@
 #                                there is text) and serves the image bytes on
 #                                request, so "Copy image" works; before, only
 #                                text was ever offered or sent.
+#   zed-notification-token-wait.patch
+#                                A notification click waits up to 700 ms for
+#                                its ActivationToken signal (which arrives on
+#                                a different bus connection than ActionInvoked)
+#                                before the response is delivered, so the
+#                                activation spends the token; and the token
+#                                flow is logged at info.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)
