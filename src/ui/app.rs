@@ -4157,6 +4157,9 @@ impl AppRoot {
         Some(
             super::composer::composer_column(
                 h_flex()
+                // A little inside the box, so its rounded top corners frame
+                // the bar's square bottom ones.
+                .mx(px(6.))
                 .mb(px(-6.))
                 .px(px(12.))
                 .py(px(6.))
