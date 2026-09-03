@@ -3,6 +3,8 @@
 //! attach and send buttons beside it. `AppRoot` pushes the two flags it
 //! needs and handles the actions.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
@@ -22,11 +24,15 @@ pub struct ComposerView {
     sending: bool,
     /// When this view last rebuilt its element tree (for the debug outline).
     pub last_render: Instant,
+    /// The text box's height with a single line in it, measured while the
+    /// box is empty: the buttons beside it are given this height, so they
+    /// sit centred on the first line and stay there as the text wraps.
+    one_line_h: Rc<Cell<Option<gpui::Pixels>>>,
 }
 
 impl ComposerView {
     pub fn new(app: WeakEntity<AppRoot>, input: Entity<TextareaState>) -> Self {
-        Self { app, input, visible: false, sending: false, last_render: Instant::now() }
+        Self { app, input, visible: false, sending: false, last_render: Instant::now(), one_line_h: Rc::new(Cell::new(None)) }
     }
 
     pub fn set_state(&mut self, visible: bool, sending: bool, cx: &mut Context<Self>) {
@@ -66,7 +72,25 @@ impl Render for ComposerView {
         if !self.visible {
             return div().into_any_element();
         }
-        let has_text = !self.input.read(cx).value().trim().is_empty();
+        let value = self.input.read(cx).value();
+        let has_text = !value.trim().is_empty();
+        let measure = value.is_empty().then(|| {
+            let cell = self.one_line_h.clone();
+            let me = cx.entity_id();
+            gpui::canvas(
+                move |bounds, _, cx| {
+                    let h = bounds.size.height;
+                    if cell.get() != Some(h) {
+                        cell.set(Some(h));
+                        cx.notify(me);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
+        let one_line_h = self.one_line_h.get().unwrap_or(px(28.));
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_images()));
         let hover_bg = t.overlay;
         // The @mention picker, over the box while an `@query` is typed:
@@ -147,11 +171,10 @@ impl Render for ComposerView {
                     .pb(px(if has_text { 6. } else { 14. }))
                     .child(
                         h_flex()
-                            // The buttons sit centred against a single line
-                            // of text and stay put as the text wraps: both
-                            // sides align to the top, and the text box is
-                            // at least the buttons' height, centring one
-                            // line within it.
+                            // The buttons sit centred beside a single line
+                            // of text and stay put as it wraps: both sides
+                            // align to the top, and the buttons' strip is as
+                            // tall as the text box's one line.
                             .items_start()
                             .gap(px(4.))
                             .rounded(px(12.))
@@ -163,17 +186,17 @@ impl Render for ComposerView {
                             .py(px(4.))
                             .child(
                                 div()
+                                    .relative()
                                     .flex_1()
                                     .min_w_0()
-                                    .min_h(px(28.))
-                                    .flex()
-                                    .flex_col()
-                                    .justify_center()
-                                    .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
+                                    .child(Textarea::new(&self.input).appearance(false).disabled(self.sending))
+                                    .children(measure),
                             )
                             .child(
                                 h_flex()
                                     .flex_none()
+                                    .h(one_line_h)
+                                    .items_center()
                                     .gap(px(2.))
                                     .child(button("composer-emoji", "smile-plus", t.text_secondary).on_click(cx.listener(
                                         |this, e: &gpui::ClickEvent, window, cx| {
