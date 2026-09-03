@@ -147,7 +147,12 @@ impl Render for ComposerView {
                     .pb(px(if has_text { 6. } else { 14. }))
                     .child(
                         h_flex()
-                            .items_end()
+                            // The buttons sit centred against a single line
+                            // of text and stay put as the text wraps: both
+                            // sides align to the top, and the text box is
+                            // at least the buttons' height, centring one
+                            // line within it.
+                            .items_start()
                             .gap(px(4.))
                             .rounded(px(12.))
                             .border_1()
@@ -160,7 +165,10 @@ impl Render for ComposerView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .py(px(2.))
+                                    .min_h(px(28.))
+                                    .flex()
+                                    .flex_col()
+                                    .justify_center()
                                     .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
                             )
                             .child(
