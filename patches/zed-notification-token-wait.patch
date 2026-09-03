@@ -1,5 +1,5 @@
 diff --git a/crates/gpui_linux/src/linux/system_notifications.rs b/crates/gpui_linux/src/linux/system_notifications.rs
-index e0d05e2..94dce49 100644
+index e0d05e2..1ca92bc 100644
 --- a/crates/gpui_linux/src/linux/system_notifications.rs
 +++ b/crates/gpui_linux/src/linux/system_notifications.rs
 @@ -5,6 +5,7 @@ use std::cell::RefCell;
@@ -39,15 +39,47 @@ index e0d05e2..94dce49 100644
  fn stash_activation_token(id: u32) {
      let token = ACTIVATION_TOKENS.lock().ok().and_then(|mut tokens| {
          let ix = tokens.iter().position(|(t, _)| *t == id)?;
-@@ -84,6 +107,7 @@ fn start_activation_token_listener() {
-                         let mut stream = proxy.receive_signal("ActivationToken").await?;
+@@ -81,13 +104,26 @@ fn start_activation_token_listener() {
+                             "org.freedesktop.Notifications",
+                         )
+                         .await?;
+-                        let mut stream = proxy.receive_signal("ActivationToken").await?;
++                        log::info!("notification signal listener up on {:?}", connection.unique_name().map(|n| n.to_string()));
++                        // Every signal of the interface, so a missing token
++                        // can be told apart from a listener that hears nothing.
++                        let mut stream = proxy.receive_all_signals().await?;
                          while let Some(message) = stream.next().await {
-                             if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
-+                                log::info!("notification {id}: activation token received");
-                                 if let Ok(mut tokens) = ACTIVATION_TOKENS.lock() {
-                                     tokens.retain(|(t, _)| *t != id);
-                                     tokens.push((id, token));
-@@ -175,6 +199,11 @@ impl SystemNotificationState {
+-                            if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
+-                                if let Ok(mut tokens) = ACTIVATION_TOKENS.lock() {
+-                                    tokens.retain(|(t, _)| *t != id);
+-                                    tokens.push((id, token));
++                            let member = message
++                                .header()
++                                .member()
++                                .map(|m| m.to_string())
++                                .unwrap_or_default();
++                            if member == "ActivationToken" {
++                                if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
++                                    log::info!("notification {id}: activation token received ({} chars)", token.len());
++                                    if let Ok(mut tokens) = ACTIVATION_TOKENS.lock() {
++                                        tokens.retain(|(t, _)| *t != id);
++                                        tokens.push((id, token));
++                                    }
+                                 }
++                            } else {
++                                log::info!("notification signal {member}: {:?}", message.body().deserialize::<(u32, String)>().ok().or_else(|| message.body().deserialize::<(u32, u32)>().ok().map(|(a, b)| (a, b.to_string()))));
+                             }
+                         }
+                         Ok(())
+@@ -158,6 +194,7 @@ impl SystemNotificationState {
+             .spawn(move || match built.show() {
+                 Ok(handle) => {
+                     let notification_id = handle.id();
++                    log::info!("notification {notification_id} shown (tag {tag:?})");
+                     remember_notification(&tag, notification_id);
+                     handle.wait_for_action(|action| {
+                     let action_id = match action {
+@@ -175,6 +212,11 @@ impl SystemNotificationState {
                              action_id
                          }
                      };

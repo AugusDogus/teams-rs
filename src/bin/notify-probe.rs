@@ -10,6 +10,7 @@
 //! Run: `RUST_LOG=info notify-probe` (or from the launcher), press the
 //! button, switch to another window, click the notification.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
@@ -20,16 +21,67 @@ use gpui::prelude::*;
 
 const APP_ID: &str = "notify-probe";
 
+/// Every log line (ours and gpui's) goes to stderr, to a file, and to the
+/// window, since a launcher swallows stderr.
+struct ProbeLog {
+    lines: Arc<Mutex<Vec<String>>>,
+    file: Mutex<Option<std::fs::File>>,
+}
+
+impl log::Log for ProbeLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Info
+    }
+
+    fn log(&self, record: &log::Record) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = format!(
+            "{} {} {}",
+            chrono::Local::now().format("%H:%M:%S%.3f"),
+            record.target().rsplit("::").next().unwrap_or(""),
+            record.args()
+        );
+        eprintln!("{line}");
+        if let Ok(mut file) = self.file.lock() {
+            if let Some(file) = file.as_mut() {
+                use std::io::Write as _;
+                let _ = writeln!(file, "{line}");
+            }
+        }
+        if let Ok(mut lines) = self.lines.lock() {
+            lines.push(line);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn log_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(std::path::Path::new(&home).join(".cache/notify-probe.log"))
+}
+
 struct Probe {
-    log: Vec<String>,
+    log: Arc<Mutex<Vec<String>>>,
 }
 
 impl Probe {
     fn note(&mut self, line: impl Into<String>, cx: &mut Context<Self>) {
-        let line = format!("{} {}", chrono::Local::now().format("%H:%M:%S%.3f"), line.into());
-        log::info!("{line}");
-        self.log.push(line);
+        log::info!("{}", line.into());
         cx.notify();
+    }
+
+    /// Redraw a few times a second so gpui's own log lines show up.
+    fn start_refresh(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        })
+        .detach();
     }
 
     fn schedule(&mut self, cx: &mut Context<Self>) {
@@ -76,7 +128,18 @@ impl Render for Probe {
                 "app id {APP_ID}; window active: {}",
                 window.is_window_active()
             )))
-            .children(self.log.iter().rev().take(24).map(|l| div().text_size(px(12.)).child(l.clone())))
+            .child(div().text_color(rgb(0x999999)).child(format!(
+                "log file: {}",
+                log_path().map(|p| p.display().to_string()).unwrap_or_default()
+            )))
+            .children(
+                self.log
+                    .lock()
+                    .map(|l| l.iter().rev().take(22).cloned().collect::<Vec<_>>())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|l| div().text_size(px(11.5)).child(l)),
+            )
     }
 }
 
@@ -99,9 +162,14 @@ fn ensure_desktop_entry() {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let file = log_path().and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok());
+    let logger: &'static ProbeLog = Box::leak(Box::new(ProbeLog { lines: lines.clone(), file: Mutex::new(file) }));
+    let _ = log::set_logger(logger);
+    log::set_max_level(log::LevelFilter::Info);
+    log::info!("notify-probe starting (exe {:?})", std::env::current_exe().ok());
     ensure_desktop_entry();
-    gpui_platform::application().run(|cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         cx.set_app_identity(APP_ID, "Notify Probe");
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(size(px(560.), px(440.)), cx)),
@@ -111,7 +179,11 @@ fn main() {
         let window = cx
             .open_window(options, |window, cx| {
                 window.set_window_title("Notify Probe");
-                cx.new(|_| Probe { log: Vec::new() })
+                cx.new(|cx| {
+                    let mut probe = Probe { log: lines.clone() };
+                    probe.start_refresh(cx);
+                    probe
+                })
             })
             .expect("open the probe window");
         cx.on_system_notification_response(move |response, cx| {
