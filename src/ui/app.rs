@@ -2711,22 +2711,32 @@ impl AppRoot {
                 cx,
                 async move { client.fetch_object_image(&fetch_id).await },
                 move |this, result, cx| {
-                    if let Ok(Some(bytes)) = result {
-                        store::save_image(&format!("msgimg-{oid}"), &bytes);
-                        reflow_log(&format!("msg image loaded (network) {oid}"));
-                        if let Some(dims) = image_dimensions(&bytes) {
-                            this.msg_image_dims.insert(oid.clone(), dims);
+                    let bytes = match result {
+                        Ok(Some(bytes)) => bytes,
+                        // Not a permanent answer: let the next load ask again.
+                        Ok(None) => {
+                            log::warn!("message image {oid}: no image in the response");
+                            this.msg_images_requested.remove(&oid_check);
+                            return;
                         }
-                        let fmt = guess_image_format(&bytes);
-                        this.msg_images
-                            .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
-                        // The image's real size replaces a placeholder; the
-                        // list re-measures that message (its content key
-                        // changes) and, if following the tail, stays at the
-                        // end by itself.
-                        let _ = &oid_check;
-                        cx.notify();
+                        Err(e) => {
+                            log::warn!("message image {oid}: {e:#}");
+                            this.msg_images_requested.remove(&oid_check);
+                            return;
+                        }
+                    };
+                    store::save_image(&format!("msgimg-{oid}"), &bytes);
+                    reflow_log(&format!("msg image loaded (network) {oid}"));
+                    if let Some(dims) = image_dimensions(&bytes) {
+                        this.msg_image_dims.insert(oid.clone(), dims);
                     }
+                    let fmt = guess_image_format(&bytes);
+                    this.msg_images
+                        .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                    // The image's real size replaces a placeholder; the list
+                    // re-measures that message (its content key changes) and,
+                    // if following the tail, stays at the end by itself.
+                    cx.notify();
                 },
             );
         }
@@ -2925,6 +2935,7 @@ impl AppRoot {
                 self.thread_slide = Some(WidthTween::new(0.));
             }
             self.open_thread = Some(root_id);
+            self.fetch_thread_images(&self.open_thread.clone().unwrap_or_default(), cx);
             self.thread_focus_pending = true;
             self.msg_menu = None;
             cx.notify();
@@ -3647,6 +3658,14 @@ impl AppRoot {
                 self.channel_threads = threads;
             }
         }
+        // Replies' pictures too, not just the roots'.
+        let reply_image_ids: Vec<String> = self
+            .channel_threads
+            .values()
+            .flatten()
+            .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
+            .collect();
+        self.fetch_message_images(reply_image_ids, cx);
         // Size the cached transcript's images from disk now, so the cached
         // frame already has the real layout and the fresh page doesn't grow
         // it (that growth, plus the re-pin, read as a scroll snap on open).
@@ -6339,6 +6358,16 @@ impl AppRoot {
         .detach();
     }
 
+    /// A thread just opened: make sure its replies' pictures are on their way.
+    fn fetch_thread_images(&mut self, root_id: &str, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .channel_threads
+            .get(root_id)
+            .map(|replies| replies.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect())
+            .unwrap_or_default();
+        self.fetch_message_images(ids, cx);
+    }
+
     /// Repaint once a second while a live meeting's timer is showing.
     fn start_meeting_tick(&mut self, cx: &mut Context<Self>) {
         if self.meeting_tick_running {
@@ -8218,6 +8247,7 @@ impl AppRoot {
                     this.thread_slide = Some(WidthTween::new(0.));
                 }
                 this.open_thread = Some(id.clone());
+            this.fetch_thread_images(&this.open_thread.clone().unwrap_or_default(), cx);
                 this.thread_focus_pending = true;
                 cx.notify();
             }));
@@ -8249,7 +8279,8 @@ impl AppRoot {
                             .text_size(px(13.5))
                             .child(TextView::html(SharedString::from(format!("tp-{}", m.id)), m.html.clone()).selectable(true)),
                     )
-                    .children(self.render_msg_images(m, t, cx))
+                    // The panel's column: its width less padding, avatar and gap.
+                    .children(self.render_msg_images(m, t, THREAD_PANEL_W - 28. - 26. - 8. - 4., cx))
                     .when(!m.reactions.is_empty(), |d| {
                         d.child(self.render_reactions(m, *t, cx))
                     }),
@@ -9614,7 +9645,7 @@ impl AppRoot {
         // Images go inside the bubble under the text, or stand alone when
         // there is no text; a little air above them either way.
         let images: Vec<AnyElement> = self
-            .render_msg_images(msg, &t, cx)
+            .render_msg_images(msg, &t, 380., cx)
             .into_iter()
             .map(|img| div().pt(px(6.)).child(img).into_any_element())
             .collect();
@@ -9892,6 +9923,7 @@ impl AppRoot {
         &self,
         msg: &MessageVm,
         t: &Theme,
+        max_w: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         msg.images
@@ -9904,7 +9936,7 @@ impl AppRoot {
                 // dimensions (available once bytes arrive), else a fixed guess —
                 // never zero, so late loads can't insert unreserved height.
                 let fit = |(w, h): (f32, f32)| {
-                    let scale = (380. / w).min(320. / h).min(1.0);
+                    let scale = (max_w / w).min(320. / h).min(1.0);
                     (w * scale, h * scale)
                 };
                 let (w, h) = im
@@ -9912,7 +9944,7 @@ impl AppRoot {
                     .zip(im.h)
                     .or_else(|| self.msg_image_dims.get(&im.id).copied())
                     .map(fit)
-                    .unwrap_or((380., 240.));
+                    .unwrap_or((max_w, 240.));
                 if let Some(url) = &im.url {
                     // Fetched, decoded and (for a GIF) animated by gpui's
                     // image loader; sized from the tag's declared size. The
