@@ -3921,6 +3921,7 @@ impl AppRoot {
                             this.messages = fresh;
                         }
                         this.settle_pending_messages();
+                        this.sync_sidebar_row_from_transcript();
                         this.learn_names_from_messages();
                         this.persist_messages();
                         this.fetch_emoji_anims(cx);
@@ -5968,6 +5969,42 @@ impl AppRoot {
         });
         self.transcript_list.set_follow_mode(FollowMode::Tail);
         cx.notify();
+    }
+
+    /// The open conversation's sidebar row follows the transcript's newest
+    /// settled message when that is newer than what the row shows. The
+    /// notes chat never gets a hydrated last message from the service, and
+    /// a delta can lag a send; the transcript is the truth once loaded.
+    fn sync_sidebar_row_from_transcript(&mut self) {
+        let Some(conv_id) = self.selected.clone() else { return };
+        let Some(newest) = self.messages.iter().rev().find(|m| !m.pending && m.call_event.is_none()) else { return };
+        let newest_ms = newest.id.parse::<i64>().unwrap_or(0);
+        let preview = Preview::line(&newest.html, newest.from_me);
+        let (id, iso) = (newest.id.clone(), newest.iso.clone());
+        let mut changed = false;
+        for c in self
+            .folders
+            .iter_mut()
+            .flat_map(|f| f.chats.iter_mut())
+            .chain(self.recent.iter_mut())
+            .chain(self.teams.iter_mut().flat_map(|t| t.channels.iter_mut()))
+            .filter(|c| c.id == conv_id)
+        {
+            let row_ms = c.last_id.as_deref().and_then(|l| l.parse::<i64>().ok()).unwrap_or(0);
+            if newest_ms > row_ms {
+                c.preview = preview.text.clone();
+                c.preview_icon = preview.icon;
+                c.last_id = Some(id.clone());
+                if !iso.is_empty() {
+                    c.last_time = Some(iso.clone());
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            self.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+            self.persist_sidebar();
+        }
     }
 
     /// Drop pending placeholders the service has since answered for: any
