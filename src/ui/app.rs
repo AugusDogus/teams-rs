@@ -210,6 +210,30 @@ struct MsgImage {
     url: Option<String>,
 }
 
+/// Where a message lives: in the transcript, or among a thread's replies
+/// in the thread panel. The hover bar, its menu and their actions work on
+/// either.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum MsgLoc {
+    Feed(usize),
+    /// A thread's root post as shown at the top of the thread panel (its
+    /// own location, so hovering it there doesn't light up the transcript's
+    /// copy too).
+    ThreadRoot { root: String },
+    Thread { root: String, ix: usize },
+}
+
+impl MsgLoc {
+    /// A short stable string for element ids.
+    fn key(&self) -> String {
+        match self {
+            MsgLoc::Feed(ix) => format!("f{ix}"),
+            MsgLoc::ThreadRoot { root } => format!("r-{root}"),
+            MsgLoc::Thread { root, ix } => format!("t{ix}-{root}"),
+        }
+    }
+}
+
 /// A message to land on once its conversation is loaded.
 #[derive(Clone)]
 struct PendingJump {
@@ -691,11 +715,21 @@ pub struct AppRoot {
     /// window in hand).
     search_focus_pending: bool,
     /// Message index under the pointer, for the hover action bar.
-    hovered_msg: Option<usize>,
+    hovered_msg: Option<MsgLoc>,
     /// Open reaction emoji picker: `(message id, anchor position)`.
     reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     /// Open per-message overflow ("…") menu: `(message index, position)`.
-    msg_menu: Option<(usize, gpui::Point<Pixels>)>,
+    msg_menu: Option<(MsgLoc, gpui::Point<Pixels>)>,
+    /// The conversation a forward was started from (a thread's own id for a
+    /// reply in a thread), until the target is picked.
+    forward_source: Option<String>,
+    /// A thread reply being edited in the thread panel's box, and the text
+    /// to put there at the next render.
+    thread_editing: Option<String>,
+    thread_prefill_pending: Option<String>,
+    /// A drag of the thread panel's edge: where it started (pointer x) and
+    /// the width then.
+    thread_resize: Option<(f32, f32)>,
     /// When a visible (non-silent) load of the chat list or of the open
     /// conversation began; the header and sidebar show a quiet glyph once
     /// it has run for a moment.
@@ -937,10 +971,17 @@ pub struct Prefs {
     /// Play Teams' notification sound with them.
     #[serde(default = "default_true")]
     pub notification_sound: bool,
+    /// The thread panel's width, dragged at its edge.
+    #[serde(default = "default_thread_w")]
+    pub thread_panel_w: f32,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_thread_w() -> f32 {
+    THREAD_PANEL_W
 }
 
 impl Default for Prefs {
@@ -953,6 +994,7 @@ impl Default for Prefs {
             shown_calendars: Vec::new(),
             notifications: true,
             notification_sound: true,
+            thread_panel_w: THREAD_PANEL_W,
         }
     }
 }
@@ -1353,6 +1395,10 @@ impl AppRoot {
             hovered_msg: None,
             reaction_picker: None,
             msg_menu: None,
+            forward_source: None,
+            thread_editing: None,
+            thread_prefill_pending: None,
+            thread_resize: None,
             image_menu: None,
             copy_image_pending: None,
             msg_images_no_full: std::collections::HashSet::new(),
@@ -2876,14 +2922,49 @@ impl AppRoot {
 
     /// Add or take back our `key` reaction on a message: apply locally at
     /// once, tell the service, then silently refresh to converge.
+    /// The message at `loc`, if it's still there.
+    fn msg_at(&self, loc: &MsgLoc) -> Option<&MessageVm> {
+        match loc {
+            MsgLoc::Feed(ix) => self.messages.get(*ix),
+            MsgLoc::ThreadRoot { root } => self.messages.iter().find(|m| m.id == *root),
+            MsgLoc::Thread { root, ix } => self.channel_threads.get(root)?.get(*ix),
+        }
+    }
+
+    /// The conversation the service addresses a message at `loc` by: the
+    /// open one, or for a reply in a thread, the thread's own id.
+    fn loc_conv(&self, loc: &MsgLoc) -> Option<String> {
+        let conv = self.selected.clone()?;
+        Some(match loc {
+            MsgLoc::Feed(_) | MsgLoc::ThreadRoot { .. } => conv,
+            MsgLoc::Thread { root, .. } => format!("{conv};messageid={root}"),
+        })
+    }
+
+    /// Where a message with this id is, transcript first.
+    fn locate_by_id(&self, msg_id: &str) -> Option<MsgLoc> {
+        if let Some(ix) = self.messages.iter().position(|m| m.id == msg_id) {
+            return Some(MsgLoc::Feed(ix));
+        }
+        self.channel_threads.iter().find_map(|(root, replies)| {
+            replies.iter().position(|m| m.id == msg_id).map(|ix| MsgLoc::Thread { root: root.clone(), ix })
+        })
+    }
+
     pub(super) fn toggle_reaction(&mut self, msg_id: &str, key: &str, on: bool, cx: &mut Context<Self>) {
-        let Some(conv_id) = self.selected.clone() else { return };
+        let Some(loc) = self.locate_by_id(msg_id) else { return };
+        let Some(conv_id) = self.loc_conv(&loc) else { return };
         if on {
             *self.reaction_usage.entry(key.to_string()).or_insert(0) += 1;
             store::save("reaction-usage.json", &self.reaction_usage);
             self.note_recent_reaction(key, cx);
         }
-        if let Some(msg) = self.messages.iter_mut().find(|m| m.id == msg_id) {
+        let msg = match &loc {
+            MsgLoc::Feed(ix) => self.messages.get_mut(*ix),
+            MsgLoc::ThreadRoot { root } => self.messages.iter_mut().find(|m| m.id == *root),
+            MsgLoc::Thread { root, ix } => self.channel_threads.get_mut(root).and_then(|r| r.get_mut(*ix)),
+        };
+        if let Some(msg) = msg {
             match msg.reactions.iter_mut().find(|(k, ..)| k == key) {
                 Some((_, count, mine)) => {
                     if on && !*mine {
@@ -2914,21 +2995,40 @@ impl AppRoot {
         );
     }
 
-    pub(super) fn start_edit(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(msg) = self.messages.get(ix) else { return };
+    pub(super) fn start_edit(&mut self, loc: MsgLoc, cx: &mut Context<Self>) {
+        let Some(msg) = self.msg_at(&loc) else { return };
         if !msg.from_me {
             return;
         }
-        self.composing_reply = None;
-        self.editing_msg = Some(msg.id.clone());
         // Lossy for rich formatting: the composer edits plain markdown-lite.
-        self.pending_prefill = Some(html_to_text(&msg.html).trim().to_string());
+        let text = html_to_text(&msg.html).trim().to_string();
+        let id = msg.id.clone();
         self.msg_menu = None;
+        match loc {
+            MsgLoc::Feed(_) | MsgLoc::ThreadRoot { .. } => {
+                self.composing_reply = None;
+                self.editing_msg = Some(id);
+                self.pending_prefill = Some(text);
+            }
+            // A reply is edited in the thread panel's own box.
+            MsgLoc::Thread { .. } => {
+                self.thread_editing = Some(id);
+                self.thread_prefill_pending = Some(text);
+                self.thread_focus_pending = true;
+            }
+        }
         cx.notify();
     }
 
-    pub(super) fn start_reply(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(msg) = self.messages.get(ix) else { return };
+    pub(super) fn start_reply(&mut self, loc: MsgLoc, cx: &mut Context<Self>) {
+        let Some(msg) = self.msg_at(&loc) else { return };
+        // Replying to a reply in a thread is answering that thread.
+        if let MsgLoc::Thread { .. } = loc {
+            self.thread_focus_pending = true;
+            self.msg_menu = None;
+            cx.notify();
+            return;
+        }
         // In a channel, replying means answering the thread, not quoting.
         if let Some(root_id) = msg.thread_root.clone() {
             if self.open_thread.is_none() && !super::motion::reduced() {
@@ -2941,24 +3041,45 @@ impl AppRoot {
             cx.notify();
             return;
         }
-        self.editing_msg = None;
         let author = if msg.from_me { self.my_name.clone() } else { msg.sender.clone() };
         let mri = format!("8:orgid:{}", msg.sender_id.clone().unwrap_or_else(|| self.my_id.clone()));
         let preview: String = html_to_text(&msg.html).trim().chars().take(150).collect();
-        self.composing_reply = Some(ReplyTo { id: msg.id.clone(), author, mri, preview });
+        let id = msg.id.clone();
+        self.editing_msg = None;
+        self.composing_reply = Some(ReplyTo { id, author, mri, preview });
         self.msg_menu = None;
         cx.notify();
     }
 
     /// Delete one of our messages (soft delete, like the official client),
     /// dropping it locally at once.
-    pub(super) fn delete_own_message(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(msg) = self.messages.get(ix) else { return };
+    pub(super) fn delete_own_message(&mut self, loc: MsgLoc, cx: &mut Context<Self>) {
+        let Some(msg) = self.msg_at(&loc) else { return };
         if !msg.from_me {
             return;
         }
-        let Some(conv_id) = self.selected.clone() else { return };
+        let Some(conv_id) = self.loc_conv(&loc) else { return };
         let id = msg.id.clone();
+        self.msg_menu = None;
+        if let MsgLoc::Thread { root, .. } = &loc {
+            // A reply: out of its thread, the thread cache updated, and the
+            // service told through the thread's own conversation.
+            if let Some(replies) = self.channel_threads.get_mut(root) {
+                replies.retain(|m| m.id != id);
+            }
+            if let Some(sel) = &self.selected {
+                store::save(&format!("threads-{}.json", store::conv_key(sel)), &self.channel_threads);
+            }
+            cx.notify();
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.delete_message(&conv_id, &id).await }, |this, result, cx| {
+                if let Err(e) = result {
+                    this.status = Some(format!("Delete failed: {e}"));
+                }
+                this.load_messages(true, cx);
+            });
+            return;
+        }
         self.messages.retain(|m| m.id != id);
         self.persist_messages();
         // The sidebar row follows at once: the transcript's newest remaining
@@ -3008,10 +3129,11 @@ impl AppRoot {
 
     /// Forward: the search overlay narrowed to chats; picking one forwards the
     /// message through the service's own forward call.
-    pub(super) fn start_forward(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(msg) = self.messages.get(ix) else { return };
+    pub(super) fn start_forward(&mut self, loc: MsgLoc, cx: &mut Context<Self>) {
+        let Some(id) = self.msg_at(&loc).map(|m| m.id.clone()) else { return };
+        self.forward_source = self.loc_conv(&loc);
         self.search_open = true;
-        self.search_mode = SearchMode::Forward(msg.id.clone());
+        self.search_mode = SearchMode::Forward(id);
         self.search_focus_pending = true;
         self.msg_menu = None;
         cx.notify();
@@ -3019,7 +3141,7 @@ impl AppRoot {
 
     fn forward_to(&mut self, conv_id: String, msg_id: &str, cx: &mut Context<Self>) {
         self.close_search(cx);
-        let Some(source) = self.selected.clone() else { return };
+        let Some(source) = self.forward_source.take().or_else(|| self.selected.clone()) else { return };
         let same = self.selected.as_deref() == Some(conv_id.as_str());
         let client = self.client.clone();
         let msg_id = msg_id.to_string();
@@ -3305,10 +3427,11 @@ impl AppRoot {
 
     /// The per-message menu: the "…" overflow button and right-click both
     /// open it (our own panel, themed like the rest of the app).
-    fn render_msg_menu(&self, ix: usize, pos: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_msg_menu(&self, loc: MsgLoc, pos: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let msg = self.messages.get(ix);
+        let msg = self.msg_at(&loc);
+        let in_thread = matches!(loc, MsgLoc::Thread { .. });
         let from_me = msg.map(|m| m.from_me).unwrap_or(false);
         let msg_text = msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default();
         let link = msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next());
@@ -3374,8 +3497,8 @@ impl AppRoot {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
-                            let Some((ix, _)) = this.msg_menu.take() else { return };
-                            if let Some(id) = this.messages.get(ix).map(|m| m.id.clone()) {
+                            let Some((loc, _)) = this.msg_menu.take() else { return };
+                            if let Some(id) = this.msg_at(&loc).map(|m| m.id.clone()) {
                                 this.open_reaction_picker(id, ppos, window, cx);
                             }
                             cx.notify();
@@ -3395,11 +3518,12 @@ impl AppRoot {
                 }),
             ));
         }
+        let (l_reply, l_edit, l_delete, l_forward) = (loc.clone(), loc.clone(), loc.clone(), loc.clone());
         menu = menu.child(row("Reply").on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
                 this.msg_menu = None;
-                this.start_reply(ix, cx);
+                this.start_reply(l_reply.clone(), cx);
             }),
         ));
         if from_me {
@@ -3407,24 +3531,27 @@ impl AppRoot {
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     this.msg_menu = None;
-                    this.start_edit(ix, cx);
+                    this.start_edit(l_edit.clone(), cx);
                 }),
             ));
             menu = menu.child(row("Delete message").text_color(t.danger).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     this.msg_menu = None;
-                    this.delete_own_message(ix, cx);
+                    this.delete_own_message(l_delete.clone(), cx);
                 }),
             ));
         }
-        menu = menu.child(row("Forward").on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.msg_menu = None;
-                this.start_forward(ix, cx);
-            }),
-        ));
+        // A thread reply can't be forwarded on its own.
+        if !in_thread {
+            menu = menu.child(row("Forward").on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.msg_menu = None;
+                    this.start_forward(l_forward.clone(), cx);
+                }),
+            ));
+        }
         menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
         menu = menu.child(row("Copy message").on_mouse_down(
             gpui::MouseButton::Left,
@@ -3462,7 +3589,7 @@ impl AppRoot {
                         .position(pos)
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
                         .child(super::motion::pop_in(
-                            ("msg-menu-in", ix),
+                            SharedString::from(format!("msg-menu-in-{}", loc.key())),
                             menu.bg(t.raised)
                                 .rounded(px(8.))
                                 .border_1()
@@ -4351,6 +4478,14 @@ impl AppRoot {
             // no button down ends it.
             if e.pressed_button != Some(gpui::MouseButton::Left) {
                 gpui_base::TextSelection::end(window, cx);
+                this.thread_resize = None;
+            }
+            if let Some((x0, w0)) = this.thread_resize {
+                let w = (w0 + (x0 - f32::from(e.position.x))).clamp(280., 720.);
+                if (w - this.prefs.thread_panel_w).abs() > 0.5 {
+                    this.prefs.thread_panel_w = w;
+                    cx.notify();
+                }
             }
             if let Some(auto) = &mut this.autoscroll {
                 auto.moved(e.position);
@@ -4366,6 +4501,10 @@ impl AppRoot {
             }
         }))
         .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+            if e.button == gpui::MouseButton::Left && this.thread_resize.take().is_some() {
+                this.prefs.save();
+                cx.notify();
+            }
             if e.button != gpui::MouseButton::Middle {
                 return;
             }
@@ -6625,12 +6764,12 @@ impl AppRoot {
     /// short grace window instead of unmounting the reactor bar at once, so
     /// the pointer can travel onto the parts of the bar that stick out past
     /// the bubble (hover intent, the moral equivalent of a safe triangle).
-    fn note_hover(&mut self, ix: usize, hovered: bool, cx: &mut Context<Self>) {
+    fn note_hover(&mut self, loc: MsgLoc, hovered: bool, cx: &mut Context<Self>) {
         let pinned = self.hover_pinned_now();
         if hovered {
             let mut changed = false;
-            if self.hovered_msg != Some(ix) {
-                self.hovered_msg = Some(ix);
+            if self.hovered_msg.as_ref() != Some(&loc) {
+                self.hovered_msg = Some(loc);
                 self.msg_hover.reset();
                 changed = true;
             }
@@ -6639,7 +6778,7 @@ impl AppRoot {
             if changed {
                 cx.notify();
             }
-        } else if self.hovered_msg == Some(ix) && self.msg_hover.note_anchor(false, pinned) {
+        } else if self.hovered_msg.as_ref() == Some(&loc) && self.msg_hover.note_anchor(false, pinned) {
             cx.notify();
         }
     }
@@ -6648,11 +6787,11 @@ impl AppRoot {
     /// reaction picker) is open: its scrim takes the pointer, but the bar
     /// should stay put under it, like Discord's.
     fn hover_pinned_now(&self) -> bool {
-        let Some(ix) = self.hovered_msg else { return false };
-        if matches!(self.msg_menu, Some((menu_ix, _)) if menu_ix == ix) {
+        let Some(loc) = &self.hovered_msg else { return false };
+        if matches!(&self.msg_menu, Some((menu_loc, _)) if menu_loc == loc) {
             return true;
         }
-        match (&self.reaction_picker, self.messages.get(ix)) {
+        match (&self.reaction_picker, self.msg_at(loc)) {
             (Some((id, _)), Some(m)) => *id == m.id,
             _ => false,
         }
@@ -6660,8 +6799,8 @@ impl AppRoot {
 
     /// The pointer entered or left the reactor bar itself: while on it, the
     /// bar stays regardless of the bubble's hover state.
-    fn note_bar_hover(&mut self, ix: usize, hovered: bool, cx: &mut Context<Self>) {
-        if self.hovered_msg != Some(ix) {
+    fn note_bar_hover(&mut self, loc: &MsgLoc, hovered: bool, cx: &mut Context<Self>) {
+        if self.hovered_msg.as_ref() != Some(loc) {
             return;
         }
         let pinned = self.hover_pinned_now();
@@ -7789,9 +7928,9 @@ impl AppRoot {
             )
     }
 
-    fn open_msg_menu(&mut self, ix: usize, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_msg_menu(&mut self, loc: MsgLoc, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.reaction_picker = None;
-        self.msg_menu = Some((ix, pos));
+        self.msg_menu = Some((loc, pos));
         cx.notify();
     }
 
@@ -8023,12 +8162,14 @@ impl AppRoot {
 
     /// Discord's "reactor": top reactions, any-emoji picker, edit or reply,
     /// forward, and the overflow menu, floated over the hovered message.
-    fn render_msg_toolbar(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(msg) = self.messages.get(ix) else { return div().into_any_element() };
+    fn render_msg_toolbar(&self, loc: MsgLoc, cx: &mut Context<Self>) -> AnyElement {
+        let Some(msg) = self.msg_at(&loc) else { return div().into_any_element() };
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let msg_id = msg.id.clone();
         let from_me = msg.from_me;
+        let in_thread = matches!(loc, MsgLoc::Thread { .. });
+        let key = loc.key();
         // The bar hangs off the bubble's right edge, like the official
         // client's, unless the bubble is narrower than the bar: an incoming
         // "ok" near the left would push it out of the transcript. Then it
@@ -8038,9 +8179,10 @@ impl AppRoot {
         let bubble_w = self.msg_hover.anchor_zone.get().map(|b| f32::from(b.size.width)).unwrap_or(f32::MAX);
         let from_right = from_me || bubble_w >= bar_w;
         // Feedback on press, not release: a pressed button dims at once.
+        let btn_key = key.clone();
         let btn = move |id: &'static str| {
             div()
-                .id((id, ix))
+                .id(SharedString::from(format!("{id}-{btn_key}")))
                 .size(px(26.))
                 .rounded(px(6.))
                 .flex()
@@ -8051,15 +8193,21 @@ impl AppRoot {
                 .active(|d| d.opacity(0.65))
         };
         let mut bar = h_flex()
-            .id(("msg-bar", ix))
-            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_bar_hover(ix, *h, cx)))
-            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+            .id(SharedString::from(format!("msg-bar-{key}")))
+            .on_hover({
+                let loc = loc.clone();
+                cx.listener(move |this, h: &bool, _, cx| this.note_bar_hover(&loc, *h, cx))
+            })
+            .on_mouse_move({
+                let loc_move = loc.clone();
+                cx.listener(move |this, _, _, cx| {
                 if !this.msg_hover.on_panel() || this.msg_hover.leaving() {
-                    this.note_bar_hover(ix, true, cx);
+                    this.note_bar_hover(&loc_move, true, cx);
                 }
                 // Redraw so the button under the pointer lights up.
                 cx.notify();
-            }))
+                })
+            })
             .absolute()
             // Anchored to the bubble's wrapper (so incoming messages, whose
             // column starts with the sender line, get the same placement as
@@ -8105,27 +8253,41 @@ impl AppRoot {
         bar = bar.child(div().w(px(1.)).h(px(16.)).my_auto().bg(t.border));
         bar = bar.child(btn("bar-4").child(icon("reply", 15., t.text_secondary)).on_mouse_down(
             gpui::MouseButton::Left,
-            cx.listener(move |this, _, _, cx| this.start_reply(ix, cx)),
+            {
+                let loc = loc.clone();
+                cx.listener(move |this, _, _, cx| this.start_reply(loc.clone(), cx))
+            },
         ));
-        bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(move |this, _, _, cx| this.start_forward(ix, cx)),
-        ));
+        if !in_thread {
+            bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
+                gpui::MouseButton::Left,
+                {
+                    let loc = loc.clone();
+                    cx.listener(move |this, _, _, cx| this.start_forward(loc.clone(), cx))
+                },
+            ));
+        }
         if from_me {
             bar = bar.child(btn("bar-3").child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| this.start_edit(ix, cx)),
+                {
+                    let loc = loc.clone();
+                    cx.listener(move |this, _, _, cx| this.start_edit(loc.clone(), cx))
+                },
             ));
         }
         bar = bar.child(btn("bar-6").child(icon("more-horizontal", 15., t.text_secondary)).on_mouse_down(
             gpui::MouseButton::Left,
-            cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+            {
+                let loc_more = loc.clone();
+                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 this.reaction_picker = None;
                 // Just below the bar, so the menu doesn't cover the bar it
                 // came from (the bar stays pinned while the menu is open).
-                this.msg_menu = Some((ix, e.position + gpui::point(px(0.), px(18.))));
+                this.msg_menu = Some((loc_more.clone(), e.position + gpui::point(px(0.), px(18.))));
                 cx.notify();
-            }),
+            })
+            },
         ));
         // Not deferred: it is the last child of the bubble's column, so it
         // paints over the bubble, and it stays inside the list's clip (a
@@ -8255,10 +8417,26 @@ impl AppRoot {
     }
 
     /// One message inside the thread panel: avatar, name and time, body.
-    fn render_thread_message(&self, m: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_thread_message(&self, m: &MessageVm, loc: MsgLoc, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let color_key = m.sender_id.clone().unwrap_or_else(|| m.sender.clone());
         let name = if m.from_me { self.my_name.clone() } else { m.sender.clone() };
+        let hovered = self.hovered_msg.as_ref() == Some(&loc);
+        // The same hover bar and menu as the transcript's, on the whole row.
+        let toolbar = (hovered && self.lightbox.is_none()).then(|| self.render_msg_toolbar(loc.clone(), cx));
+        let (l_hover, l_move, l_menu) = (loc.clone(), loc.clone(), loc.clone());
         h_flex()
+            .id(SharedString::from(format!("thread-msg-{}", loc.key())))
+            .relative()
+            .pt(px(8.))
+            .mt(px(-8.))
+            .when(hovered, |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
+            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(l_hover.clone(), *h, cx)))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(l_move.clone(), true, cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(l_menu.clone(), e.position, cx)),
+            )
+            .children(toolbar)
             .items_start()
             .gap(px(8.))
             .child(div().pt(px(2.)).child(self.look().avatar_el(&self.shown_name(&name), &color_key, m.sender_id.as_deref(), 26.)))
@@ -8280,7 +8458,7 @@ impl AppRoot {
                             .child(TextView::html(SharedString::from(format!("tp-{}", m.id)), m.html.clone()).selectable(true)),
                     )
                     // The panel's column: its width less padding, avatar and gap.
-                    .children(self.render_msg_images(m, t, THREAD_PANEL_W - 28. - 26. - 8. - 4., cx))
+                    .children(self.render_msg_images(m, t, self.prefs.thread_panel_w - 28. - 26. - 8. - 4., cx))
                     .when(!m.reactions.is_empty(), |d| {
                         d.child(self.render_reactions(m, *t, cx))
                     }),
@@ -8294,21 +8472,42 @@ impl AppRoot {
         let t = Theme::current(cx);
         let root = self.messages.iter().find(|m| m.id == root_id);
         let replies = self.channel_threads.get(root_id);
-        let mut items = v_flex().gap(px(14.)).p(px(14.));
+        // Room above the first row for its hover bar, which sits above the
+        // message it belongs to.
+        let mut items = v_flex().gap(px(14.)).px(px(14.)).pt(px(34.)).pb(px(14.));
         if let Some(root) = root {
-            items = items.child(self.render_thread_message(root, &t, cx));
+            items = items.child(self.render_thread_message(root, MsgLoc::ThreadRoot { root: root_id.to_string() }, &t, cx));
             if replies.is_some_and(|r| !r.is_empty()) {
                 items = items.child(div().h(px(1.)).bg(t.border));
             }
         }
-        for reply in replies.into_iter().flatten() {
-            items = items.child(self.render_thread_message(reply, &t, cx));
+        for (ix, reply) in replies.into_iter().flatten().enumerate() {
+            let loc = MsgLoc::Thread { root: root_id.to_string(), ix };
+            items = items.child(self.render_thread_message(reply, loc, &t, cx));
         }
         let hover_bg = t.overlay;
         // Clipped to the sliding width while opening; the content keeps its
         // resting width so nothing reflows mid-slide.
+        // Dragging the panel's edge resizes it; the width is kept in prefs.
+        let resize_handle = div()
+            .id("thread-resize")
+            .absolute()
+            .left(px(-4.))
+            .top_0()
+            .bottom_0()
+            .w(px(8.))
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    this.thread_resize = Some((f32::from(e.position.x), this.prefs.thread_panel_w));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
         let panel = v_flex()
-            .w(px(THREAD_PANEL_W))
+            .w(px(self.prefs.thread_panel_w))
+            .relative()
             .flex_none()
             .h_full()
             .border_l_1()
@@ -8362,7 +8561,7 @@ impl AppRoot {
                         .child(Textarea::new(&self.thread_input).appearance(false)),
                 ),
             );
-        div().w(px(width)).flex_none().h_full().overflow_hidden().child(panel).into_any_element()
+        div().w(px(width)).flex_none().h_full().overflow_hidden().child(panel.child(resize_handle)).into_any_element()
     }
 
     /// Send the thread panel's reply: to the chain's own conversation
@@ -8382,6 +8581,21 @@ impl AppRoot {
         cx.notify();
         let client = self.client.clone();
         let target = format!("{conv_id};messageid={root}");
+        // Editing a reply: the thread's box sends the edit instead.
+        if let Some(edit_id) = self.thread_editing.take() {
+            self.spawn_api(
+                cx,
+                async move { client.edit_message(&target, &edit_id, &html).await },
+                |this, result, cx| {
+                    this.thread_sending = false;
+                    if let Err(e) = result {
+                        this.status = Some(format!("Edit failed: {e}"));
+                    }
+                    this.load_messages(true, cx);
+                },
+            );
+            return;
+        }
         self.spawn_api(
             cx,
             async move { client.send_message(&target, &html).await },
@@ -8506,11 +8720,12 @@ impl AppRoot {
         let t = Theme::current(cx);
         // The thread panel slides open like the sidebar; frames keep coming
         // through `frame_expected` while the tween is live.
-        let thread_w = match self.thread_slide.as_ref().and_then(|s| s.width_toward(THREAD_PANEL_W)) {
+        let panel_w = self.prefs.thread_panel_w;
+        let thread_w = match self.thread_slide.as_ref().and_then(|s| s.width_toward(panel_w)) {
             Some(w) => w,
             None => {
                 self.thread_slide = None;
-                THREAD_PANEL_W
+                panel_w
             }
         };
 
@@ -9385,6 +9600,9 @@ impl Render for AppRoot {
         if std::mem::take(&mut self.thread_clear_pending) {
             self.thread_input.update(cx, |state, cx| state.set_value("", window, cx));
         }
+        if let Some(text) = self.thread_prefill_pending.take() {
+            self.thread_input.update(cx, |state, cx| state.set_value(text, window, cx));
+        }
         if let Some(text) = self.composer_insert_pending.take() {
             self.input.update(cx, |state, cx| state.insert(text, window, cx));
             let handle = self.input.read(cx).focus_handle(cx);
@@ -9460,7 +9678,7 @@ impl Render for AppRoot {
                 {
                     // Up in an empty composer edits the last thing I said.
                     if let Some(ix) = this.messages.iter().rposition(|m| m.from_me && m.recording.is_none()) {
-                        this.start_edit(ix, cx);
+                        this.start_edit(MsgLoc::Feed(ix), cx);
                         cx.stop_propagation();
                     }
                 } else if ks.key == "escape"
@@ -9527,7 +9745,7 @@ impl Render for AppRoot {
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
             .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
             .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
-            .when_some(self.msg_menu, |d, (ix, pos)| d.child(self.render_msg_menu(ix, pos, window, cx)))
+            .when_some(self.msg_menu.clone(), |d, (loc, pos)| d.child(self.render_msg_menu(loc, pos, window, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))
@@ -9562,7 +9780,7 @@ impl AppRoot {
         // anchored to the bubble column so hovering beside the bubble does
         // nothing.
         // Deferred, so it would draw over the lightbox: not while that's open.
-        let toolbar = (self.hovered_msg == Some(ix) && self.lightbox.is_none()).then(|| self.render_msg_toolbar(ix, cx));
+        let toolbar = (self.hovered_msg == Some(MsgLoc::Feed(ix)) && self.lightbox.is_none()).then(|| self.render_msg_toolbar(MsgLoc::Feed(ix), cx));
         let t = Theme::current(cx);
         let entity = cx.entity();
         let html = match &self.body_smudge {
@@ -9676,12 +9894,12 @@ impl AppRoot {
                                 .relative()
                                 .min_w_0()
                                 .max_w_full()
-                                .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
-                                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
-                                .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
+                                .when(self.hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
+                                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(MsgLoc::Feed(ix), *h, cx)))
+                                .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(MsgLoc::Feed(ix), true, cx)))
                                 .on_mouse_down(
                                     gpui::MouseButton::Right,
-                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, cx)),
+                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(MsgLoc::Feed(ix), e.position, cx)),
                                 )
                                 .child(
                                     v_flex()
@@ -9831,12 +10049,12 @@ impl AppRoot {
                         div()
                             .id(("hz-in", ix))
                             .relative()
-                            .when(self.hovered_msg == Some(ix), |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
-                            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(ix, *h, cx)))
-                            .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(ix, true, cx)))
+                            .when(self.hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
+                            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(MsgLoc::Feed(ix), *h, cx)))
+                            .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(MsgLoc::Feed(ix), true, cx)))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
-                                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(ix, e.position, cx)),
+                                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_msg_menu(MsgLoc::Feed(ix), e.position, cx)),
                             )
                             .child(
                                 v_flex()
