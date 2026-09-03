@@ -910,6 +910,9 @@ pub struct AppRoot {
     pending_images: Vec<PendingImage>,
     /// Other files staged to send, shown beside the images.
     pending_files: Vec<PendingFile>,
+    /// Files from outside are being dragged over the window: the transcript
+    /// shows a drop zone.
+    file_drag_over: bool,
     /// Text (an emoji) to insert into the composer on the next frame, which
     /// has the window the input needs.
     composer_insert_pending: Option<String>,
@@ -1590,6 +1593,7 @@ impl AppRoot {
             composing_reply: None,
             pending_images: Vec::new(),
             pending_files: Vec::new(),
+            file_drag_over: std::env::var_os("TEAMS_DEBUG_DROPZONE").is_some(),
             composer_insert_pending: None,
             composer_replace_pending: None,
             mention_picker: None,
@@ -9776,6 +9780,37 @@ impl AppRoot {
         super::composer::composer_column(strip).into_any_element()
     }
 
+    /// The drop zone over the transcript while files are dragged over the
+    /// window: a dashed frame with what dropping does.
+    fn render_drop_zone(&self, t: &Theme) -> AnyElement {
+        div()
+            .absolute()
+            .inset(px(10.))
+            .rounded(px(12.))
+            .border_2()
+            .border_dashed()
+            .border_color(t.accent)
+            .bg(t.accent.opacity(0.08))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                v_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(24.))
+                    .py(px(18.))
+                    .rounded(px(12.))
+                    .bg(t.raised)
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .child(icon("paperclip", 28., t.accent))
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Drop to attach"))
+                    .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("Staged on the message to {}", self.selected_title))),
+            )
+            .into_any_element()
+    }
+
     /// A message's shared files as cards: the name and kind, opening in the
     /// browser, with a button that saves the file to Downloads.
     fn render_file_cards(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -9976,6 +10011,7 @@ impl AppRoot {
                     // Under the lightbox the toast is drawn by the lightbox
                     // itself, above its backdrop.
                     .children(if self.lightbox.is_none() { self.render_toast(cx) } else { None })
+                    .when(self.file_drag_over && has_selection, |d| d.child(self.render_drop_zone(&t)))
                     // Scrolled up into history: a way back to the newest.
                     .when(!self.messages.is_empty() && !self.transcript_list.is_following_tail(), |d| {
                         let hover_bg = t.overlay;
@@ -10565,6 +10601,10 @@ impl Focusable for AppRoot {
 
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // TEAMS_DEBUG_DROPZONE keeps the drop zone up for a look at it.
+        if self.file_drag_over && !cx.has_active_drag() && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_none() {
+            self.file_drag_over = false;
+        }
         let frames_debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
         let render_started = std::time::Instant::now();
         if frames_debug {
@@ -10834,8 +10874,18 @@ impl Render for AppRoot {
             // Files dropped onto the window: images are staged on the
             // composer like pasted ones.
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                this.file_drag_over = false;
                 if this.selected.is_some() {
                     this.stage_files(paths.paths(), cx);
+                }
+                cx.notify();
+            }))
+            // Files carried over the window light the drop zone; the drag
+            // leaving the window (or ending) puts it out, see `render`.
+            .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                if !this.file_drag_over {
+                    this.file_drag_over = true;
+                    cx.notify();
                 }
             }))
             // Pasted images are staged on the composer; text falls through
