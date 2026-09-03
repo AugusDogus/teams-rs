@@ -368,6 +368,11 @@ impl AppRoot {
             this.note_toggle("notification-sound-toggle");
             this.toggle_notification_sound_pref(cx)
         });
+        let anonymise = self.prefs.anonymise_file_names;
+        let anonymise_toggle = toggle_switch("anonymise-files-toggle", anonymise, self.toggle_just_flipped("anonymise-files-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("anonymise-files-toggle");
+            this.toggle_anonymise_file_names_pref(cx)
+        });
         card(
             theme,
             vec![
@@ -394,6 +399,12 @@ impl AppRoot {
                     "Notification sound",
                     "Play Teams' notification sound along with the notification.",
                     sound_toggle.into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Anonymise file names",
+                    "Attachments go out under a made-up name (their extension kept), so what a file is called on this machine stays here. The mask on a staged attachment makes an exception.",
+                    anonymise_toggle.into_any_element(),
                 ),
                 setting_row(
                     theme,

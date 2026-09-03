@@ -509,7 +509,8 @@ fn availability_label(availability: Option<&str>) -> &'static str {
 struct FailedSend {
     conv_id: String,
     html: String,
-    images: Vec<(Vec<u8>, &'static str, Option<(f32, f32)>)>,
+    /// `(bytes, file name, dimensions)`.
+    images: Vec<(Vec<u8>, String, Option<(f32, f32)>)>,
     /// The `mentions` property, when people were mentioned.
     mentions: Option<String>,
 }
@@ -531,9 +532,29 @@ const COMPOSER_PICKER: &str = "__composer";
 /// An image pasted into the composer, waiting to be sent.
 struct PendingImage {
     bytes: Vec<u8>,
-    format: gpui::ImageFormat,
     preview: Arc<gpui::Image>,
     dims: Option<(f32, f32)>,
+    /// The file's own name (a paste is `image.<ext>`).
+    name: String,
+    /// The made-up name it goes out under when anonymised, settled when
+    /// staged so the strip's label holds still.
+    anon_name: String,
+    /// Sent under `anon_name` rather than `name` (the mask button on the
+    /// staged thumbnail flips it; new stagings follow the preference).
+    anonymise: bool,
+}
+
+impl PendingImage {
+    fn new(bytes: Vec<u8>, format: gpui::ImageFormat, dims: Option<(f32, f32)>, name: String, anonymise: bool) -> Self {
+        let preview = Arc::new(gpui::Image::from_bytes(format, bytes.clone()));
+        let anon_name = crate::util::anonymised_file_name(&name);
+        Self { bytes, preview, dims, name, anon_name, anonymise }
+    }
+
+    /// The name the file is uploaded under.
+    fn upload_name(&self) -> &str {
+        if self.anonymise { &self.anon_name } else { &self.name }
+    }
 }
 
 /// The sidebar chat menu's subject and the state its items reflect.
@@ -1071,6 +1092,10 @@ pub struct Prefs {
     /// The thread panel's width, dragged at its edge.
     #[serde(default = "default_thread_w")]
     pub thread_panel_w: f32,
+    /// Attachments go out under a made-up name (extension kept) unless a
+    /// staged one is switched back by its mask button.
+    #[serde(default = "default_true")]
+    pub anonymise_file_names: bool,
 }
 
 fn default_true() -> bool {
@@ -1088,6 +1113,7 @@ impl Default for Prefs {
             meeting_window: true,
             read_receipts: true,
             streamer_mode: false,
+            anonymise_file_names: true,
             shown_calendars: Vec::new(),
             notifications: true,
             notification_sound: true,
@@ -1705,6 +1731,12 @@ impl AppRoot {
         .detach();
         this.load_updates(false, cx);
         this.refresh_folders(cx);
+        // For screenshots: files to stage on the composer at startup
+        // (TEAMS_STAGE_FILES, PATH-style list), as a drop would.
+        if let Some(list) = std::env::var_os("TEAMS_STAGE_FILES") {
+            let paths: Vec<std::path::PathBuf> = std::env::split_paths(&list).collect();
+            this.stage_files(&paths, cx);
+        }
         this.refresh_presence(cx);
         this.load_recent_reactions(cx);
         this.load_emoji_catalog(cx);
@@ -4713,9 +4745,12 @@ impl AppRoot {
             ),
             None => body,
         };
-        let images: Vec<(Vec<u8>, &'static str, Option<(f32, f32)>)> = std::mem::take(&mut self.pending_images)
+        let images: Vec<(Vec<u8>, String, Option<(f32, f32)>)> = std::mem::take(&mut self.pending_images)
             .into_iter()
-            .map(|p| (p.bytes, p.format.extension(), p.dims))
+            .map(|p| {
+                let name = p.upload_name().to_string();
+                (p.bytes, name, p.dims)
+            })
             .collect();
         let _ = client;
         self.show_pending_message(&html, &images, cx);
@@ -4823,6 +4858,12 @@ impl AppRoot {
 
     pub(super) fn toggle_notifications_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.notifications = !self.prefs.notifications;
+        self.prefs.save();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_anonymise_file_names_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.anonymise_file_names = !self.prefs.anonymise_file_names;
         self.prefs.save();
         cx.notify();
     }
@@ -6480,13 +6521,13 @@ impl AppRoot {
     /// Put the message just sent into the transcript at once, marked
     /// pending, so it reads as sent the moment Enter is pressed; the
     /// service's copy replaces it when the next page lands.
-    fn show_pending_message(&mut self, html: &str, images: &[(Vec<u8>, &'static str, Option<(f32, f32)>)], cx: &mut Context<Self>) {
+    fn show_pending_message(&mut self, html: &str, images: &[(Vec<u8>, String, Option<(f32, f32)>)], cx: &mut Context<Self>) {
         let now = chrono::Utc::now();
         let ms = now.timestamp_millis();
         let id = format!("{PENDING_ID}{ms}");
         let (body, mut vm_images) = process_message_html(html);
         let (body, reply) = split_reply(&body);
-        for (n, (bytes, ext, dims)) in images.iter().enumerate() {
+        for (n, (bytes, _name, dims)) in images.iter().enumerate() {
             let img_id = format!("{id}-img{n}");
             let fmt = guess_image_format(bytes);
             let dims = dims.or_else(|| image_dimensions(bytes));
@@ -6494,7 +6535,6 @@ impl AppRoot {
                 self.msg_image_dims.insert(img_id.clone(), d);
             }
             self.msg_images.insert(img_id.clone(), Arc::new(gpui::Image::from_bytes(fmt, bytes.clone())));
-            let _ = ext;
             vm_images.push(MsgImage { id: img_id, w: dims.map(|d| d.0), h: dims.map(|d| d.1), url: None });
         }
         let iso = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -6589,7 +6629,7 @@ impl AppRoot {
         &mut self,
         conv_id: String,
         html: String,
-        images: Vec<(Vec<u8>, &'static str, Option<(f32, f32)>)>,
+        images: Vec<(Vec<u8>, String, Option<(f32, f32)>)>,
         mentions: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -6605,8 +6645,9 @@ impl AppRoot {
                 // all (the official client's AMSImage markup).
                 let mut html = html;
                 let mut ids = Vec::new();
-                for (bytes, ext, dims) in images {
-                    let id = client.upload_image(&conv_id, &format!("image.{ext}"), bytes).await?;
+                for (bytes, name, dims) in images {
+                    let ext = name.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
+                    let id = client.upload_image(&conv_id, &name, bytes).await?;
                     let (w, h) = dims.unwrap_or((300., 200.));
                     html.push_str(&format!(
                         "<p><img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\"></p>"
@@ -9355,9 +9396,10 @@ impl AppRoot {
             match bytes {
                 Some(bytes) => {
                     let format = guess_image_format(&bytes);
-                    let preview = Arc::new(gpui::Image::from_bytes(format, bytes.clone()));
                     let dims = image_dimensions(&bytes);
-                    self.pending_images.push(PendingImage { bytes, format, preview, dims });
+                    let name = path.file_name().and_then(|n| n.to_str()).map(str::to_string).unwrap_or_else(|| format!("image.{}", format.extension()));
+                    let anonymise = self.prefs.anonymise_file_names;
+                    self.pending_images.push(PendingImage::new(bytes, format, dims, name, anonymise));
                 }
                 None => skipped += 1,
             }
@@ -9508,34 +9550,71 @@ impl AppRoot {
         let t = Theme::current(cx);
         let mut strip = h_flex().mx(px(4.)).mt(px(4.)).mb(px(2.)).gap(px(8.)).flex_wrap();
         for (ix, pending) in self.pending_images.iter().enumerate() {
-            strip = strip.child(
+            // A small round button over the thumbnail's top-right corner.
+            let corner_button = |id: String, glyph: &'static str, on: bool| {
                 div()
-                    .relative()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(t.border)
-                    .overflow_hidden()
-                    .child(gpui::img(pending.preview.clone()).h(px(64.)))
+                    .id(SharedString::from(id))
+                    .size(px(20.))
+                    .rounded_full()
+                    .bg(if on { t.accent } else { gpui::black().opacity(0.6) })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .active(|d| d.opacity(0.7))
+                    .child(icon(glyph, 12., gpui::white()))
+            };
+            let anonymised = pending.anonymise;
+            strip = strip.child(
+                v_flex()
+                    .w(px(132.))
+                    .gap(px(3.))
                     .child(
                         div()
-                            .id(SharedString::from(format!("rm-img-{ix}")))
-                            .absolute()
-                            .top(px(2.))
-                            .right(px(2.))
-                            .size(px(18.))
-                            .rounded_full()
-                            .bg(gpui::black().opacity(0.6))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .child(icon("x", 11., gpui::white()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if ix < this.pending_images.len() {
-                                    this.pending_images.remove(ix);
-                                }
-                                cx.notify();
-                            })),
+                            .relative()
+                            .h(px(80.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(t.border)
+                            .overflow_hidden()
+                            .bg(t.inset)
+                            .child(gpui::img(pending.preview.clone()).size_full().object_fit(gpui::ObjectFit::Cover))
+                            .child(
+                                h_flex()
+                                    .absolute()
+                                    .top(px(3.))
+                                    .right(px(3.))
+                                    .gap(px(3.))
+                                    // Anonymise: the file goes out under a
+                                    // made-up name (lit when it will).
+                                    .child(
+                                        corner_button(format!("anon-img-{ix}"), "venetian-mask", anonymised)
+                                            .tooltip(move |window, cx| {
+                                                gpui_component::tooltip::Tooltip::new(if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }).build(window, cx)
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(p) = this.pending_images.get_mut(ix) {
+                                                    p.anonymise = !p.anonymise;
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(corner_button(format!("rm-img-{ix}"), "x", false).on_click(cx.listener(move |this, _, _, cx| {
+                                        if ix < this.pending_images.len() {
+                                            this.pending_images.remove(ix);
+                                        }
+                                        cx.notify();
+                                    }))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(2.))
+                            .text_size(px(11.))
+                            .text_color(if anonymised { t.text_tertiary } else { t.text_secondary })
+                            .truncate()
+                            .child(pending.upload_name().to_string()),
                     ),
             );
         }
@@ -10527,9 +10606,10 @@ impl Render for AppRoot {
                     return;
                 }
                 for image in images {
-                    let preview = Arc::new(gpui::Image::from_bytes(image.format, image.bytes.clone()));
                     let dims = image_dimensions(&image.bytes);
-                    this.pending_images.push(PendingImage { bytes: image.bytes, format: image.format, preview, dims });
+                    let name = format!("image.{}", image.format.extension());
+                    let anonymise = this.prefs.anonymise_file_names;
+                    this.pending_images.push(PendingImage::new(image.bytes, image.format, dims, name, anonymise));
                 }
                 cx.notify();
                 cx.stop_propagation();

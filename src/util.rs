@@ -155,6 +155,35 @@ pub fn compose_html(text: &str) -> String {
     format!("<p>{}</p>", compose_body(text).replace('\n', "<br>"))
 }
 
+/// A made-up file name for an attachment, keeping only its extension:
+/// seven characters from an alphabet without the letters that read as
+/// each other (as Vencord's AnonymiseFileNames plugin does), so the name
+/// the file had on this machine never leaves it.
+pub fn anonymised_file_name(original: &str) -> String {
+    use std::hash::{BuildHasher, Hasher};
+    const ALPHABET: &[u8] = b"0123456789bdfhjkmnpqrstvwxz";
+    let ext = original
+        .rfind(".tar.")
+        .map(|i| &original[i..])
+        .or_else(|| original.rfind('.').filter(|i| *i > 0).map(|i| &original[i..]))
+        .unwrap_or("");
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0),
+    );
+    let mut bits = hasher.finish();
+    let mut name = String::with_capacity(7 + ext.len());
+    for _ in 0..7 {
+        name.push(ALPHABET[(bits % ALPHABET.len() as u64) as usize] as char);
+        bits /= ALPHABET.len() as u64;
+    }
+    name.push_str(ext);
+    name
+}
+
 /// Someone named in a message being composed: `@name` in the text stands
 /// for them until it's sent as a mention.
 #[derive(Debug, Clone, PartialEq)]
@@ -337,6 +366,17 @@ pub fn hrefs(html: &str) -> Vec<String> {
 #[cfg(test)]
 mod href_tests {
     use super::hrefs;
+
+    #[test]
+    fn anonymised_names_keep_only_the_extension() {
+        let name = super::anonymised_file_name("Screenshot from 2026-09-03.png");
+        assert_eq!(name.len(), 7 + ".png".len());
+        assert!(name.ends_with(".png"));
+        assert!(name[..7].bytes().all(|b| b"0123456789bdfhjkmnpqrstvwxz".contains(&b)));
+        assert!(super::anonymised_file_name("backup.tar.gz").ends_with(".tar.gz"));
+        assert_eq!(super::anonymised_file_name("README").len(), 7);
+        assert_ne!(super::anonymised_file_name("a.jpg"), super::anonymised_file_name("a.jpg"));
+    }
 
     #[test]
     fn composed_mentions_become_spans_with_their_property() {
