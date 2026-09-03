@@ -10707,6 +10707,7 @@ fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
                 h: dim("height"),
                 url: None,
             });
+            out.push_str(PICTURE_MARK);
         } else if let Some(src) = attr(tag, "src").filter(|s| s.starts_with("https://") || s.starts_with("http://")) {
             // A picture hosted elsewhere (Giphy GIFs come this way).
             let dim = |name| attr(tag, name).and_then(|v| v.parse::<f32>().ok());
@@ -10716,19 +10717,21 @@ fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
                 h: dim("height"),
                 url: Some(src),
             });
+            out.push_str(PICTURE_MARK);
         }
         rest = &rest[start + end + 1..];
     }
     out.push_str(rest);
-    if !images.is_empty() {
-        // The composer wraps an inserted picture in empty paragraphs; with
-        // the picture drawn on its own, they'd be blank lines in the bubble.
-        out = out.replace("<p>&nbsp;</p>", "");
-    }
+    // The composer wraps an inserted picture in empty paragraphs; with the
+    // picture drawn on its own, they'd be blank lines in the bubble. Only
+    // those right around a picture go: an empty paragraph elsewhere is a
+    // blank line the sender typed, and stays one.
+    let out = strip_picture_padding(&out);
     // The composer writes ordinary spacing as non-breaking spaces (before an
     // emoji, at a line's end); as glue they'd forbid wrapping there and make
     // ragged lines. Emoji sit in the flow as pictures, so a plain space does.
-    let out = out.replace("&nbsp;", " ");
+    // A paragraph that is nothing but one stays as it is: that's a blank line.
+    let out = out.replace(BLANK_LINE, "\u{0}").replace("&nbsp;", " ").replace('\u{0}', BLANK_LINE);
     let mut html = rewrite_emoticon_spans(&out);
     // Emoji-only messages render large, like Teams does.
     if html_to_text(&html).trim().is_empty() && html.contains("/emoticons/") {
@@ -10773,6 +10776,47 @@ fn rewrite_emoticon_spans(html: &str) -> String {
             None => out.push_str(unicode),
         }
         rest = &after_tag[close + "</span>".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where a picture was pulled out of the text, until its padding is dealt with.
+const PICTURE_MARK: &str = "<!--picture-->";
+/// The composer's blank line.
+const BLANK_LINE: &str = "<p>&nbsp;</p>";
+
+/// Remove the blank paragraphs directly before and after each picture mark,
+/// and the marks themselves.
+fn strip_picture_padding(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find(PICTURE_MARK) {
+        out.push_str(&rest[..at]);
+        // Before: trailing whitespace, then a blank line, then whitespace.
+        loop {
+            let trimmed = out.trim_end();
+            if let Some(stripped) = trimmed.strip_suffix(BLANK_LINE) {
+                let keep = stripped.len();
+                out.truncate(keep);
+            } else {
+                let keep = trimmed.len();
+                out.truncate(keep);
+                break;
+            }
+        }
+        rest = &rest[at + PICTURE_MARK.len()..];
+        // After: the same, forward.
+        loop {
+            let trimmed = rest.trim_start();
+            if let Some(stripped) = trimmed.strip_prefix(BLANK_LINE) {
+                rest = stripped;
+            } else {
+                rest = trimmed;
+                break;
+            }
+        }
+        out.push('\n');
     }
     out.push_str(rest);
     out
@@ -11819,6 +11863,27 @@ fn guess_image_format(bytes: &[u8]) -> gpui::ImageFormat {
         gpui::ImageFormat::Webp
     } else {
         gpui::ImageFormat::Jpeg
+    }
+}
+
+#[cfg(test)]
+mod message_html_tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_blank_line_survives_the_space_conversion() {
+        let (html, images) = process_message_html("<p>one&nbsp;two</p>\n<p>&nbsp;</p>\n<p>three</p>");
+        assert!(images.is_empty());
+        assert_eq!(html, "<p>one two</p>\n<p>&nbsp;</p>\n<p>three</p>");
+    }
+
+    #[test]
+    fn only_the_blank_lines_around_a_picture_go() {
+        let (html, images) = process_message_html(
+            "<p>look:</p>\n<p>&nbsp;</p>\n<img src=\"https://x/a.gif\" width=\"1\" height=\"1\">\n<p>&nbsp;</p>\n<p>&nbsp;</p>\n<p>after</p>",
+        );
+        assert_eq!(images.len(), 1);
+        assert_eq!(html, "<p>look:</p>\n<p>after</p>");
     }
 }
 
