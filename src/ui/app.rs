@@ -119,6 +119,16 @@ pub(super) struct ChatVm {
     /// A private (locked) or shared channel, drawn with a lock.
     #[serde(default)]
     pub(super) private_channel: bool,
+    /// A meeting chat's join link.
+    #[serde(default)]
+    pub(super) meeting_join_url: Option<String>,
+}
+
+impl ChatVm {
+    /// The chat of a meeting (its id says so).
+    pub(super) fn is_meeting(&self) -> bool {
+        self.id.starts_with("19:meeting_")
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -243,6 +253,45 @@ struct MessageVm {
     /// The quoted message this one replies to, drawn as a card above the body.
     #[serde(default)]
     reply: Option<ReplyContext>,
+    /// A meeting's call starting or ending (an `Event/Call` message), drawn
+    /// as a line of its own rather than a bubble.
+    #[serde(default)]
+    call_event: Option<CallEvent>,
+}
+
+/// A call in a meeting chat starting or ending.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct CallEvent {
+    call_id: String,
+    ended: bool,
+    /// How long the call ran, once ended.
+    duration_secs: Option<u64>,
+}
+
+/// Read an `Event/Call` message's XML-ish body.
+fn parse_call_event(content: &str) -> CallEvent {
+    let between = |open: &str, close: &str| {
+        let start = content.find(open)? + open.len();
+        let end = content[start..].find(close)? + start;
+        Some(content[start..end].to_string())
+    };
+    CallEvent {
+        call_id: between("<callId>", "</callId>").unwrap_or_default(),
+        ended: content.contains("<ended/>") || content.contains("callEnded"),
+        duration_secs: between("<duration>", "</duration>").and_then(|d| d.trim().parse().ok()),
+    }
+}
+
+/// "23m 56s", "1h 2m", "45s".
+fn short_duration(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    if h > 0 {
+        format!("{h}h {m}m")
+    } else if m > 0 {
+        format!("{m}m {s}s")
+    } else {
+        format!("{s}s")
+    }
 }
 
 /// How long a status set from the avatar menu lasts.
@@ -705,6 +754,8 @@ pub struct AppRoot {
     /// Focus the composer at the next render: a chat was just opened, so
     /// typing should go straight into it.
     composer_focus_pending: bool,
+    /// The once-a-second repaint for a live meeting's timer is running.
+    meeting_tick_running: bool,
     thread_clear_pending: bool,
     thread_sending: bool,
     /// Id of our message being edited in the composer.
@@ -1312,6 +1363,7 @@ impl AppRoot {
             thread_input,
             thread_focus_pending: false,
             composer_focus_pending: false,
+            meeting_tick_running: false,
             thread_clear_pending: false,
             thread_sending: false,
             editing_msg: None,
@@ -5399,7 +5451,49 @@ impl AppRoot {
         }
         let count = chat.member_ids.len() + 1;
         let hover_bg = t.overlay;
+        // A meeting chat whose call is running: how long it's been on, and
+        // a Join button (the pre-join screen, not the call itself).
+        let join = match (self.live_meeting(), chat.meeting_join_url.clone()) {
+            (Some((_, started_ms)), Some(url)) => {
+                let elapsed = (chrono::Utc::now().timestamp_millis() - started_ms).max(0) / 1000;
+                let (h, m, s) = (elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60);
+                let clock = if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") };
+                Some(
+                    h_flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(clock))
+                        .child(
+                            div()
+                                .id("join-meeting")
+                                .px(px(12.))
+                                .h(px(26.))
+                                .rounded(px(7.))
+                                .flex()
+                                .items_center()
+                                .bg(t.accent)
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(gpui::white())
+                                .cursor_pointer()
+                                .active(|d| d.opacity(0.8))
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.start_call(&url, cx);
+                                }))
+                                .child("Join"),
+                        ),
+                )
+            }
+            _ => None,
+        };
         Some(
+            h_flex()
+                .gap(px(10.))
+                .items_center()
+                .children(join)
+                .child(
             h_flex()
                 .id("members-count")
                 .ml(px(10.))
@@ -5431,7 +5525,8 @@ impl AppRoot {
                     );
                     this.refresh_presence(cx);
                     cx.notify();
-                }))
+                })),
+                )
                 .into_any_element(),
         )
     }
@@ -6075,6 +6170,73 @@ impl AppRoot {
             self.pending_jump = None;
             self.status = Some("The original message is further back than the loaded history".into());
         }
+    }
+
+    /// "Meeting started" / "Meeting ended: 23m 56s", a quiet line with the
+    /// call's time, as the official client shows a meeting chat's calls.
+    fn render_call_event(&self, msg: &MessageVm, event: &CallEvent, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let mut row = h_flex()
+            .gap(px(8.))
+            .items_center()
+            .pt(px(10.))
+            .pb(px(2.))
+            .pl(px(4.))
+            .text_size(px(12.))
+            .text_color(t.text_tertiary)
+            .child(icon("video", 14., t.text_ghost))
+            .child(div().text_color(t.text_ghost).child(msg.time.clone()));
+        row = if event.ended {
+            row.child(div().child("Meeting ended:")).child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(event.duration_secs.map(short_duration).unwrap_or_default()),
+            )
+        } else {
+            row.child(div().child("Meeting started"))
+        };
+        row.into_any_element()
+    }
+
+    /// The open meeting chat's call that has started and not ended, with
+    /// its start (the event's id is its time in ms).
+    fn live_meeting(&self) -> Option<(String, i64)> {
+        let mut live: Option<(String, i64)> = None;
+        for m in &self.messages {
+            let Some(event) = &m.call_event else { continue };
+            if event.ended {
+                if live.as_ref().is_some_and(|(id, _)| *id == event.call_id) {
+                    live = None;
+                }
+            } else {
+                live = Some((event.call_id.clone(), m.id.parse().unwrap_or(0)));
+            }
+        }
+        live
+    }
+
+    /// Repaint once a second while a live meeting's timer is showing.
+    fn start_meeting_tick(&mut self, cx: &mut Context<Self>) {
+        if self.meeting_tick_running {
+            return;
+        }
+        self.meeting_tick_running = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let keep = this.update(cx, |this, cx| {
+                let alive = this.live_meeting().is_some();
+                if alive {
+                    cx.notify();
+                } else {
+                    this.meeting_tick_running = false;
+                }
+                alive
+            });
+            if !matches!(keep, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// A translucent accent wash over a just-jumped-to bubble, fading out.
@@ -9213,6 +9375,9 @@ impl AppRoot {
         is_last_own: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(event) = &msg.call_event {
+            return self.render_call_event(msg, event, cx);
+        }
         // The hover "reactor" bar floats in this message's own top padding,
         // anchored to the bubble column so hovering beside the bubble does
         // nothing.
@@ -10963,6 +11128,7 @@ fn build_sidebar(
                     last_id: None,
                     muted: false,
                     private_channel: c.channel_type != 0,
+                    meeting_join_url: None,
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -11071,6 +11237,7 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         last_id: None,
         muted: false,
         private_channel: false,
+        meeting_join_url: None,
     }
 }
 
@@ -11181,6 +11348,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         last_id: last.and_then(|m| m.id.clone()),
         muted: c.is_muted,
         private_channel: false,
+        meeting_join_url: c.meeting_information.as_ref().and_then(|m| m.meeting_join_url.clone()),
     }
 }
 
@@ -11268,14 +11436,17 @@ fn build_thread_view(
 fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
     let mut vms: Vec<MessageVm> = msgs.into_iter()
         .filter(|m| {
-            matches!(m.kind.as_deref(), Some("Message"))
-                && matches!(
-                    m.messagetype.as_deref(),
-                    Some("RichText/Html") | Some("Text") | Some("RichText/Media_CallRecording")
-                )
+            matches!(m.messagetype.as_deref(), Some("Event/Call"))
+                || (matches!(m.kind.as_deref(), Some("Message"))
+                    && matches!(
+                        m.messagetype.as_deref(),
+                        Some("RichText/Html") | Some("Text") | Some("RichText/Media_CallRecording")
+                    ))
         })
         .filter_map(|m| {
             let content = m.content.clone().unwrap_or_default();
+            let call_event = matches!(m.messagetype.as_deref(), Some("Event/Call")).then(|| parse_call_event(&content));
+            let content = if call_event.is_some() { String::new() } else { content };
             let is_recording = matches!(m.messagetype.as_deref(), Some("RichText/Media_CallRecording"));
             let recording = is_recording.then(|| crate::util::parse_recording_card(&content)).flatten();
             if is_recording && recording.is_none() {
@@ -11287,7 +11458,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
             // Skip messages with neither visible text nor images (control
             // markup). Emoji-only messages have no text but keep their inline
             // `<img>` emoji, so they must survive this filter.
-            if recording.is_none() && html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img")
+            if recording.is_none() && call_event.is_none() && html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img")
             {
                 return None;
             }
@@ -11318,6 +11489,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 from_me,
                 reactions,
                 reaction_users: m.reaction_users().into_iter().collect(),
+                call_event,
                 images,
                 forwarded: m.forward_context(),
                 recording,
@@ -11907,6 +12079,7 @@ mod delta_tests {
             last_id: None,
             muted: false,
             private_channel: false,
+            meeting_join_url: None,
         }
     }
 

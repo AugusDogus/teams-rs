@@ -88,6 +88,20 @@ impl Look {
     /// member avatars, like Teams; everything else a single disc (picture,
     /// or initials from the title).
     pub fn chat_avatar_el(&self, chat: &ChatVm, size: f32) -> AnyElement {
+        if chat.is_meeting() {
+            // A meeting chat is the meeting, not its people: the calendar
+            // glyph on a purple disc, as the official client draws it.
+            return div()
+                .flex_shrink_0()
+                .size(px(size))
+                .rounded_full()
+                .bg(gpui::hsla(0.66, 0.5, 0.57, 0.28))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(super::icons::icon("meeting", size * 0.55, gpui::hsla(0.66, 0.75, 0.82, 1.)))
+                .into_any_element();
+        }
         if chat.user_id.is_none() && chat.member_ids.len() >= 2 {
             // The members' names joined with ", ", in the ids' order, so
             // each disc's initials are its owner's (the picture wins when

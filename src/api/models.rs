@@ -66,6 +66,20 @@ pub struct Metadata {
     pub has_more_chats: bool,
 }
 
+/// The meeting a meeting chat belongs to.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingInformation {
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub meeting_join_url: Option<String>,
+    #[serde(default)]
+    pub start_time: Option<String>,
+    #[serde(default)]
+    pub end_time: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Chat {
@@ -96,6 +110,9 @@ pub struct Chat {
     pub members: Vec<Member>,
     #[serde(default)]
     pub last_message: Option<LastMessage>,
+    /// Present on a meeting's chat: the meeting behind it.
+    #[serde(default)]
+    pub meeting_information: Option<MeetingInformation>,
     #[serde(default)]
     pub chat_type: Option<String>,
 }
