@@ -214,6 +214,26 @@ async fn main() -> Result<()> {
                 if status < 300 { println!("   post keys {first_keys:?}\n   replies keys {reply_keys:?}"); }
             }
         }
+        "share-item" => {
+            // Resolve a recording card's Play link to its OneDrive item and
+            // fetch its transcript (saved to /tmp); read-only.
+            let link = std::env::args().nth(2).context("share link")?;
+            let (drive, item, info) = client.share_link_item(&link).await?;
+            println!("drive {drive}\nitem {item}\nname {} size {} download url len {}", info.name, info.size, info.download_url.len());
+            let host = link.strip_prefix("https://").and_then(|u| u.split('/').next()).unwrap_or("").to_string();
+            let tracks = client.drive_item_transcripts(&host, &drive, &item).await?;
+            for t in &tracks { println!("transcript: {} {} {:?}", t.id, t.display_name, t.language); }
+            if let Some(t) = tracks.first() {
+                let vtt = client.transcript_vtt(&host, &drive, &item, &t.id).await?;
+                std::fs::write("/tmp/probe-transcript.vtt", &vtt)?;
+                println!("vtt: {} bytes, first cue: {:?}", vtt.len(), vtt.lines().nth(2));
+            }
+            let path = std::path::Path::new("/tmp/probe-video.bin");
+            let n = client.download_to_file(&info.download_url, path).await?;
+            println!("downloaded {n} bytes to {}", path.display());
+            let head = reqwest::Client::new().head(&info.download_url).send().await?;
+            println!("download HEAD: {} content-length {:?} type {:?}", head.status(), head.headers().get("content-length").map(|v| v.to_str().unwrap_or("")), head.headers().get("content-type").map(|v| v.to_str().unwrap_or("")));
+        }
         "forwarded" => {
             // The raw originalMessageContext of forwarded messages in a chat.
             let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());

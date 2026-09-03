@@ -913,3 +913,21 @@ pub struct PostReplies {
     #[serde(default)]
     pub messages: Vec<Message>,
 }
+
+
+/// A OneDrive item as the drive API describes it.
+#[derive(Debug, Clone)]
+pub struct DriveItemInfo {
+    pub name: String,
+    pub size: u64,
+    /// A pre-authorised download link (a short-lived `tempauth`).
+    pub download_url: String,
+}
+
+/// A recording's transcript track.
+#[derive(Debug, Clone)]
+pub struct TranscriptInfo {
+    pub id: String,
+    pub display_name: String,
+    pub language: Option<String>,
+}

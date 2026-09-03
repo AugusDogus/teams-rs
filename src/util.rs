@@ -607,6 +607,9 @@ pub struct RecordingCard {
     pub thumbnail_id: Option<String>,
     /// "36:11" style.
     pub duration: Option<String>,
+    /// The file's name in OneDrive (`OriginalName`), for downloads.
+    #[serde(default)]
+    pub file_name: Option<String>,
 }
 
 /// `None` for interim chunk messages (no playback link yet): the finished
@@ -621,6 +624,7 @@ pub fn parse_recording_card(content: &str) -> Option<RecordingCard> {
         Some(&content[start..end])
     };
     let href = between("<a href=\"", "\"").filter(|h| !h.is_empty())?.to_string();
+    let file_name = between("<OriginalName v=\"", "\"").filter(|n| !n.is_empty()).map(|n| n.replace("&amp;", "&"));
     let title = between("<Title>", "</Title>")
         .map(html_to_text)
         .filter(|t| !t.trim().is_empty())
@@ -630,7 +634,7 @@ pub fn parse_recording_card(content: &str) -> Option<RecordingCard> {
         .find(|u| !u.is_empty())
         .and_then(|u| Some(u.split("/objects/").nth(1)?.split('/').next()?.to_string()));
     let duration = attr_values(content, "duration").into_iter().find_map(|d| pretty_duration(&d));
-    Some(RecordingCard { title, href, thumbnail_id, duration })
+    Some(RecordingCard { title, href, thumbnail_id, duration, file_name })
 }
 
 /// "0:36:11.96" -> "36:11", "1:02:03" stays hours-first.
@@ -659,6 +663,7 @@ mod recording_tests {
                 href: "https://example-my.sharepoint.com/:v:/g/personal/k/IQBSe2aw".into(),
                 thumbnail_id: Some("0-cus-d11-d5f49c5d6b8859eb6a52e462c9270530".into()),
                 duration: Some("36:11".into()),
+                file_name: None,
             })
         );
     }
@@ -807,5 +812,100 @@ mod markdown_copy_tests {
     fn code_blocks_become_fences() {
         let html = "<p>run</p><pre class=\"language-bash\"><code>echo hi<br>ls&nbsp;-la</code></pre>";
         assert_eq!(html_to_markdown(html), "run\n\n```bash\necho hi\nls -la\n```");
+    }
+}
+
+
+/// One line of a meeting transcript.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VttCue {
+    /// "h:mm:ss" from the start of the recording.
+    pub start: String,
+    pub speaker: Option<String>,
+    pub text: String,
+}
+
+/// Read Teams' WebVTT transcript: cue ids, `hh:mm:ss.mmm --> hh:mm:ss.mmm`
+/// timing lines, and `<v Speaker>text</v>` payloads that may run over
+/// several lines. Consecutive cues by the same speaker are joined, so the
+/// result reads as turns.
+pub fn parse_vtt(vtt: &str) -> Vec<VttCue> {
+    let mut cues: Vec<VttCue> = Vec::new();
+    let mut start: Option<String> = None;
+    let mut payload = String::new();
+    let flush = |cues: &mut Vec<VttCue>, start: &Option<String>, payload: &mut String| {
+        let raw = payload.trim().to_string();
+        payload.clear();
+        if raw.is_empty() {
+            return;
+        }
+        let (speaker, text) = match raw.strip_prefix("<v ") {
+            Some(rest) => match rest.split_once('>') {
+                Some((name, body)) => (Some(name.trim().to_string()), body.trim_end_matches("</v>").to_string()),
+                None => (None, raw.clone()),
+            },
+            None => (None, raw.clone()),
+        };
+        let text = html_to_text(&text).trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        match cues.last_mut() {
+            Some(last) if last.speaker == speaker && speaker.is_some() => {
+                last.text.push(' ');
+                last.text.push_str(&text);
+            }
+            _ => cues.push(VttCue { start: start.clone().unwrap_or_default(), speaker, text }),
+        }
+    };
+    for line in vtt.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            flush(&mut cues, &start, &mut payload);
+            start = None;
+            continue;
+        }
+        if let Some((from, _)) = line.split_once("-->") {
+            flush(&mut cues, &start, &mut payload);
+            start = Some(short_stamp(from.trim()));
+            continue;
+        }
+        if line == "WEBVTT" || start.is_none() {
+            continue; // header, or a cue id
+        }
+        if !payload.is_empty() {
+            payload.push(' ');
+        }
+        payload.push_str(line);
+    }
+    flush(&mut cues, &start, &mut payload);
+    cues
+}
+
+/// "00:00:03.457" -> "0:00:03"; "01:02:03.000" -> "1:02:03".
+fn short_stamp(stamp: &str) -> String {
+    let whole = stamp.split('.').next().unwrap_or(stamp);
+    let parts: Vec<&str> = whole.split(':').collect();
+    match parts.as_slice() {
+        [h, m, s] => format!("{}:{m}:{s}", h.trim_start_matches('0').to_string().max("0".to_string())),
+        [m, s] => format!("0:{m}:{s}"),
+        _ => whole.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod vtt_tests {
+    use super::{parse_vtt, VttCue};
+
+    #[test]
+    fn cues_by_the_same_speaker_join_into_turns() {
+        let vtt = "WEBVTT\n\nabc/6-0\n00:00:03.457 --> 00:00:05.916\n<v Nora Ellison>and really answers,\nit's more like</v>\n\nabc/6-1\n00:00:05.916 --> 00:00:08.376\n<v Nora Ellison>just I want</v>\n\nabc/5-0\n00:01:07.337 --> 00:01:07.897\n<v Augie Luebbers>Oh, sure.</v>\n";
+        assert_eq!(
+            parse_vtt(vtt),
+            vec![
+                VttCue { start: "0:00:03".into(), speaker: Some("Nora Ellison".into()), text: "and really answers, it's more like just I want".into() },
+                VttCue { start: "0:01:07".into(), speaker: Some("Augie Luebbers".into()), text: "Oh, sure.".into() },
+            ]
+        );
     }
 }

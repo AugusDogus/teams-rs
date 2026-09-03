@@ -1093,6 +1093,126 @@ impl TeamsClient {
         serde_json::from_str(&text).context("parsing channel posts")
     }
 
+    /// Resolve a SharePoint sharing link (a recording card's Play link) to
+    /// the drive item behind it: drive id, item id, name, size, download link.
+    pub async fn share_link_item(&self, share_url: &str) -> Result<(String, String, crate::api::models::DriveItemInfo)> {
+        use base64::Engine as _;
+        let host = share_url
+            .strip_prefix("https://")
+            .and_then(|u| u.split('/').next())
+            .context("share link has no host")?
+            .to_string();
+        let token = self.sharepoint_token(&host).await?;
+        let encoded = format!("u!{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(share_url.as_bytes()));
+        let url = format!("https://{host}/_api/v2.0/shares/{encoded}/driveItem?$select=id,name,size,parentReference,content.downloadUrl");
+        trace_request("GET", &url);
+        let resp = self.http.get(&url).bearer_auth(token).header("Accept", "application/json").send().await.context("share item request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading share item")?;
+        if !status.is_success() {
+            bail!("share item returned {status}: {}", truncate(&text));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing share item")?;
+        let drive_id = v.pointer("/parentReference/driveId").and_then(|d| d.as_str()).context("share item has no drive id")?.to_string();
+        let item_id = v.get("id").and_then(|d| d.as_str()).context("share item has no id")?.to_string();
+        Ok((
+            drive_id,
+            item_id,
+            crate::api::models::DriveItemInfo {
+                name: v.get("name").and_then(|n| n.as_str()).unwrap_or("recording.mp4").to_string(),
+                size: v.get("size").and_then(|n| n.as_u64()).unwrap_or(0),
+                download_url: v.get("@content.downloadUrl").and_then(|u| u.as_str()).context("share item has no download link")?.to_string(),
+            },
+        ))
+    }
+
+    /// A bearer token for a SharePoint host (`x-my.sharepoint.com`).
+    async fn sharepoint_token(&self, host: &str) -> Result<String> {
+        self.tokens.token(&format!("https://{host}/.default")).await
+    }
+
+    /// The recording's transcript tracks.
+    pub async fn drive_item_transcripts(&self, host: &str, drive_id: &str, item_id: &str) -> Result<Vec<crate::api::models::TranscriptInfo>> {
+        let token = self.sharepoint_token(host).await?;
+        let url = format!("https://{host}/_api/v2.1/drives/{drive_id}/items/{item_id}?select=media/transcripts&$expand=media/transcripts");
+        trace_request("GET", &url);
+        let resp = self.http.get(&url).bearer_auth(token).header("Accept", "application/json").send().await.context("transcripts request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading transcripts")?;
+        if !status.is_success() {
+            bail!("transcripts returned {status}: {}", truncate(&text));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing transcripts")?;
+        Ok(v
+            .pointer("/media/transcripts")
+            .and_then(|t| t.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                Some(crate::api::models::TranscriptInfo {
+                    id: t.get("id")?.as_str()?.to_string(),
+                    display_name: t.get("displayName").and_then(|d| d.as_str()).unwrap_or("transcript").to_string(),
+                    language: t.get("languageTag").and_then(|l| l.as_str()).map(str::to_string),
+                })
+            })
+            .collect())
+    }
+
+    /// A transcript track as WebVTT text.
+    pub async fn transcript_vtt(&self, host: &str, drive_id: &str, item_id: &str, transcript_id: &str) -> Result<String> {
+        let token = self.sharepoint_token(host).await?;
+        let url = format!(
+            "https://{host}/_api/v2.1/drives/{drive_id}/items/{item_id}/media/transcripts/{transcript_id}/streamContent?is=1&applymediaedits=false"
+        );
+        trace_request("GET", &url);
+        let resp = self.http.get(&url).bearer_auth(token).send().await.context("transcript request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading transcript")?;
+        if !status.is_success() {
+            bail!("transcript returned {status}: {}", truncate(&text));
+        }
+        Ok(text)
+    }
+
+    /// Download a pre-authorised URL to `path`, streaming; returns bytes written.
+    pub async fn download_to_file(&self, url: &str, path: &std::path::Path) -> Result<u64> {
+        use tokio::io::AsyncWriteExt as _;
+        trace_request("GET", url);
+        let mut resp = self.http.get(url).send().await.context("download request failed")?;
+        if !resp.status().is_success() {
+            bail!("download returned {}", resp.status());
+        }
+        let total = resp.content_length();
+        log::info!("download: {} bytes expected -> {}", total.unwrap_or(0), path.display());
+        let mut file = tokio::fs::File::create(path).await.with_context(|| format!("creating {}", path.display()))?;
+        let mut written = 0u64;
+        let mut next_mark = 8 << 20;
+        loop {
+            let chunk = match resp.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(e) => {
+                    log::warn!("download: stream failed after {written} bytes: {e:#}");
+                    return Err(e).context("reading download");
+                }
+            };
+            file.write_all(&chunk).await.context("writing download")?;
+            written += chunk.len() as u64;
+            if written >= next_mark {
+                log::info!("download: {} MB so far", written >> 20);
+                next_mark += 32 << 20;
+            }
+        }
+        file.flush().await.ok();
+        log::info!("download: done, {written} bytes");
+        if let Some(total) = total {
+            if written < total {
+                bail!("download ended early: {written} of {total} bytes");
+            }
+        }
+        Ok(written)
+    }
+
     // ---- Emoji catalogs ----
 
     /// The Fluent emoji catalog the official picker shows: the public CDN's
