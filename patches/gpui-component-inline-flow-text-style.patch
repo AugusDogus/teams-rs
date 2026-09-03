@@ -1,0 +1,21 @@
+diff --git a/crates/ui/src/text/inline_flow.rs b/crates/ui/src/text/inline_flow.rs
+index 3477737..f850dae 100644
+--- a/crates/ui/src/text/inline_flow.rs
++++ b/crates/ui/src/text/inline_flow.rs
+@@ -213,10 +213,15 @@ impl Element for InlineFlow {
+             .collect::<Vec<_>>();
+         let layout_state = InlineFlowLayoutState::default();
+         let layout_ref = layout_state.layout.clone();
++        // This element's text style. The measure closure runs at layout
++        // time, outside the element's style scope, where `window.text_style()`
++        // is the window default: wrapping would be computed for that size
++        // and drawn at this one.
++        let text_style = window.text_style();
+ 
+         let layout_id = window.request_measured_layout(Default::default(), {
+             move |known_dimensions, available_space, window, _cx| {
+-                let text_style = window.text_style();
++                let text_style = text_style.clone();
+                 let wrap_width = if text_style.white_space == WhiteSpace::Normal {
+                     known_dimensions.width.or(match available_space.width {
+                         AvailableSpace::Definite(width) => Some(width),

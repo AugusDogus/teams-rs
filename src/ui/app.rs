@@ -612,6 +612,9 @@ pub struct AppRoot {
     custom_emoji: Vec<Emoticon>,
     /// A catalog key's Unicode, drawn until its artwork arrives.
     emoji_unicode: HashMap<String, String>,
+    /// The same, keyed the other way and longest first, to find Fluent
+    /// pictures for emoji in plain text (a reply card's quoted preview).
+    emoji_by_unicode: Vec<(String, String)>,
     search_query: String,
     search_open: bool,
     /// What the search overlay is for: everything, or starting a chat
@@ -1269,6 +1272,7 @@ impl AppRoot {
             emoji_catalog: Vec::new(),
             custom_emoji: Vec::new(),
             emoji_unicode: HashMap::new(),
+            emoji_by_unicode: Vec::new(),
             search_open: false,
             search_mode: SearchMode::All,
             search_focus_pending: false,
@@ -4138,8 +4142,35 @@ impl AppRoot {
                     .text_color(t.text_secondary)
                     .child(self.name_el(&reply.author)),
             )
-            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.text_with_names(&preview)))
+            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.quoted_text_el(&reply.author_id, &preview)))
             .into_any_element()
+    }
+
+    /// A quoted preview: plain text from the service, with its emoji drawn
+    /// as the Fluent pictures the message itself shows. In streamer mode the
+    /// name-smudging text path is kept instead.
+    fn quoted_text_el(&self, key: &Option<String>, text: &str) -> AnyElement {
+        if self.prefs.streamer_mode || self.emoji_by_unicode.is_empty() {
+            return self.text_with_names(text);
+        }
+        let mut html = String::with_capacity(text.len() + 64);
+        let mut rest = text;
+        while !rest.is_empty() {
+            if let Some((unicode, k)) = self.emoji_by_unicode.iter().find(|(u, _)| rest.starts_with(u.as_str())) {
+                html.push_str(&fluent_emoji_img(k, unicode));
+                rest = &rest[unicode.len()..];
+            } else {
+                let ch = rest.chars().next().unwrap_or(' ');
+                match ch {
+                    '&' => html.push_str("&amp;"),
+                    '<' => html.push_str("&lt;"),
+                    '>' => html.push_str("&gt;"),
+                    c => html.push(c),
+                }
+                rest = &rest[ch.len_utf8()..];
+            }
+        }
+        TextView::html(SharedString::from(format!("quote-{}", key.as_deref().unwrap_or("x"))), html).into_any_element()
     }
 
     /// `TEAMS_DEBUG_FRAMES`: add this render's element-building time to the
@@ -7512,6 +7543,8 @@ impl AppRoot {
             .flat_map(|c| c.emoticons.iter())
             .filter_map(|e| e.unicode.clone().map(|u| (e.id.clone(), u)))
             .collect();
+        self.emoji_by_unicode = self.emoji_unicode.iter().map(|(k, u)| (u.clone(), k.clone())).collect();
+        self.emoji_by_unicode.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
         self.emoji_catalog = catalog.categories;
     }
 
@@ -10692,6 +10725,10 @@ fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
         // the picture drawn on its own, they'd be blank lines in the bubble.
         out = out.replace("<p>&nbsp;</p>", "");
     }
+    // The composer writes ordinary spacing as non-breaking spaces (before an
+    // emoji, at a line's end); as glue they'd forbid wrapping there and make
+    // ragged lines. Emoji sit in the flow as pictures, so a plain space does.
+    let out = out.replace("&nbsp;", " ");
     let mut html = rewrite_emoticon_spans(&out);
     // Emoji-only messages render large, like Teams does.
     if html_to_text(&html).trim().is_empty() && html.contains("/emoticons/") {
@@ -10728,15 +10765,25 @@ fn rewrite_emoticon_spans(html: &str) -> String {
             .map(|t| t.trim_matches(['(', ')']).to_string())
             .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
         match key {
-            Some(key) => out.push_str(&format!(
-                r#"<img src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png" width="20" height="20" alt="{unicode}">"#
-            )),
+            // Inside a span: the HTML renderer treats a bare <img> in a
+            // paragraph as a block of its own (breaking the line before
+            // and after), but one wrapped in an inline element flows with
+            // the text.
+            Some(key) => out.push_str(&fluent_emoji_img(&key, unicode)),
             None => out.push_str(unicode),
         }
         rest = &after_tag[close + "</span>".len()..];
     }
     out.push_str(rest);
     out
+}
+
+/// An inline Fluent emoji picture for the HTML renderer, wrapped so it flows
+/// with the text around it; `alt` is the Unicode fallback.
+fn fluent_emoji_img(key: &str, unicode: &str) -> String {
+    format!(
+        r#"<span><img src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png" width="20" height="20" alt="{unicode}"></span>"#
+    )
 }
 
 /// Extract the AMS object id from an image src (`.../objects/<id>/views/...`).

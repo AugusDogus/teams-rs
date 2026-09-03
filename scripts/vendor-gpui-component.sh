@@ -1,0 +1,42 @@
+#!/bin/sh
+# Check out the pinned gpui-component revision into vendor/gpui-component and
+# apply the local patches on top. `Cargo.toml`'s `[patch]` section points the
+# gpui-component crates at that tree, so this must run before the first build
+# and again whenever the pinned revision or patches/ change (like
+# vendor-zed.sh, which this mirrors). Already-applied patches are left alone.
+#
+# Patches:
+#   gpui-component-inline-flow-text-style.patch
+#                                An inline flow (a paragraph with pictures in
+#                                it, our inline emoji) measured its wrapping
+#                                with the window's default text style: the
+#                                measure closure runs at layout time, outside
+#                                the element's style scope, so lines wrapped
+#                                for 16 px text while being drawn at 14 px,
+#                                short and ragged, with an outsized gap at
+#                                each picture. The element's own style is
+#                                captured beforehand.
+set -eu
+cd "$(dirname "$0")/.."
+REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
+if [ -z "$REV" ]; then
+    REV=$(sed -n 's/^# gpui-component-rev: \([0-9a-f]*\).*/\1/p' Cargo.toml | head -1)
+fi
+[ -n "$REV" ] || { echo "could not find the pinned gpui-component revision (Cargo.lock or '# gpui-component-rev:' in Cargo.toml)" >&2; exit 1; }
+if [ ! -d vendor/gpui-component/.git ]; then
+    git init -q vendor/gpui-component
+    git -C vendor/gpui-component remote add origin https://github.com/longbridge/gpui-component.git
+fi
+if [ "$(git -C vendor/gpui-component rev-parse HEAD 2>/dev/null || true)" != "$REV" ]; then
+    git -C vendor/gpui-component fetch -q --depth 1 origin "$REV"
+    git -C vendor/gpui-component checkout -q --force FETCH_HEAD
+    git -C vendor/gpui-component clean -qfd
+fi
+for p in patches/gpui-component-*.patch; do
+    [ -e "$p" ] || continue
+    if git -C vendor/gpui-component apply --check --reverse "../../$p" 2>/dev/null; then
+        continue  # already applied
+    fi
+    git -C vendor/gpui-component apply "../../$p"
+done
+echo "vendor/gpui-component at $REV, $(ls patches/gpui-component-*.patch 2>/dev/null | wc -l | tr -d ' ') patch(es) applied"

@@ -5,3 +5,4 @@ target/
 secrets/
 vendor/zed/
 *.har
+vendor/gpui-component/
