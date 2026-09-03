@@ -234,6 +234,15 @@ impl MsgLoc {
     }
 }
 
+/// The delivery state under our newest message.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Receipt {
+    Sending,
+    Failed,
+    Sent,
+    Seen,
+}
+
 /// A message to land on once its conversation is loaded.
 #[derive(Clone)]
 struct PendingJump {
@@ -287,6 +296,18 @@ struct MessageVm {
     /// A channel post's title.
     #[serde(default)]
     subject: Option<String>,
+    /// Ours, shown the moment it was sent, until the service's copy lands
+    /// (or the send fails). Its id is `pending-<ms>`.
+    #[serde(default)]
+    pending: bool,
+}
+
+/// The prefix of a not-yet-confirmed message's id, followed by the send
+/// time in ms.
+const PENDING_ID: &str = "pending-";
+
+fn pending_created_ms(id: &str) -> Option<i64> {
+    id.strip_prefix(PENDING_ID)?.parse().ok()
 }
 
 /// The open chat's call that has started and not ended.
@@ -2135,10 +2156,8 @@ impl AppRoot {
     /// Persist the currently open conversation's messages to the local cache.
     fn persist_messages(&mut self) {
         if let Some(id) = self.selected.clone() {
-            store::save(
-                &format!("msg-{}.json", store::conv_key(&id)),
-                &self.messages,
-            );
+            let settled: Vec<&MessageVm> = self.messages.iter().filter(|m| !m.pending).collect();
+            store::save(&format!("msg-{}.json", store::conv_key(&id)), &settled);
             if let Some(last) = self.messages.last() {
                 self.cache_last_time.insert(id, last.time.clone());
             }
@@ -3883,13 +3902,17 @@ impl AppRoot {
                             if let Some(first_id) =
                                 fresh.first().and_then(|m| m.id.parse::<i64>().ok())
                             {
-                                let mut merged: Vec<MessageVm> = std::mem::take(&mut this.messages)
+                                let (pending, older): (Vec<MessageVm>, Vec<MessageVm>) =
+                                    std::mem::take(&mut this.messages).into_iter().partition(|m| m.pending);
+                                let mut merged: Vec<MessageVm> = older
                                     .into_iter()
                                     .filter(|m| {
                                         m.id.parse::<i64>().is_ok_and(|v| v < first_id)
                                     })
                                     .collect();
                                 merged.extend(fresh);
+                                // Ours still on their way stay at the end.
+                                merged.extend(pending);
                                 this.messages = merged;
                             } else if !fresh.is_empty() {
                                 this.messages = fresh;
@@ -3897,6 +3920,7 @@ impl AppRoot {
                         } else {
                             this.messages = fresh;
                         }
+                        this.settle_pending_messages();
                         this.learn_names_from_messages();
                         this.persist_messages();
                         this.fetch_emoji_anims(cx);
@@ -4157,6 +4181,7 @@ impl AppRoot {
             .map(|p| (p.bytes, p.format.extension(), p.dims))
             .collect();
         let _ = client;
+        self.show_pending_message(&html, &images, cx);
         self.send_payload(conv_id, html, images, cx);
     }
 
@@ -5880,7 +5905,10 @@ impl AppRoot {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.status = None;
                         this.status_shown = None;
-                        this.failed_send = None;
+                        if this.failed_send.take().is_some() {
+                            // Giving up on it: the placeholder goes too.
+                            this.messages.retain(|m| !m.pending);
+                        }
                         cx.notify();
                     })),
             );
@@ -5895,6 +5923,64 @@ impl AppRoot {
                 .child(super::motion::pop_in(SharedString::from(format!("toast-{}", self.status_shown.as_ref().map(|(_, at)| at.elapsed().as_secs()).unwrap_or(0) / 100)), toast, 0., 6.))
                 .into_any_element(),
         )
+    }
+
+    /// Put the message just sent into the transcript at once, marked
+    /// pending, so it reads as sent the moment Enter is pressed; the
+    /// service's copy replaces it when the next page lands.
+    fn show_pending_message(&mut self, html: &str, images: &[(Vec<u8>, &'static str, Option<(f32, f32)>)], cx: &mut Context<Self>) {
+        let now = chrono::Utc::now();
+        let ms = now.timestamp_millis();
+        let id = format!("{PENDING_ID}{ms}");
+        let (body, mut vm_images) = process_message_html(html);
+        let (body, reply) = split_reply(&body);
+        for (n, (bytes, ext, dims)) in images.iter().enumerate() {
+            let img_id = format!("{id}-img{n}");
+            let fmt = guess_image_format(bytes);
+            let dims = dims.or_else(|| image_dimensions(bytes));
+            if let Some(d) = dims {
+                self.msg_image_dims.insert(img_id.clone(), d);
+            }
+            self.msg_images.insert(img_id.clone(), Arc::new(gpui::Image::from_bytes(fmt, bytes.clone())));
+            let _ = ext;
+            vm_images.push(MsgImage { id: img_id, w: dims.map(|d| d.0), h: dims.map(|d| d.1), url: None });
+        }
+        let iso = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        self.messages.push(MessageVm {
+            id,
+            sender: self.my_name.clone(),
+            sender_id: Some(self.my_id.clone()),
+            html: body,
+            time: crate::util::short_time(&iso),
+            iso,
+            from_me: true,
+            reactions: Vec::new(),
+            reaction_users: HashMap::new(),
+            images: vm_images,
+            forwarded: None,
+            recording: None,
+            thread_root: None,
+            standalone_emoji: None,
+            reply,
+            call_event: None,
+            subject: None,
+            pending: true,
+        });
+        self.transcript_list.set_follow_mode(FollowMode::Tail);
+        cx.notify();
+    }
+
+    /// Drop pending placeholders the service has since answered for: any
+    /// from before its newest message of ours (a minute of clock slack).
+    fn settle_pending_messages(&mut self) {
+        let newest_mine = self
+            .messages
+            .iter()
+            .filter(|m| m.from_me && !m.pending)
+            .filter_map(|m| m.id.parse::<i64>().ok())
+            .max();
+        let Some(newest) = newest_mine else { return };
+        self.messages.retain(|m| !m.pending || pending_created_ms(&m.id).is_none_or(|created| created > newest + 60_000));
     }
 
     /// Send a composed message (text with any quote, plus staged images) to
@@ -9827,10 +9913,15 @@ impl AppRoot {
             }
             body_col.into_any_element()
         };
-        let receipt = is_last_own.then(|| self.is_seen(msg)).flatten();
+        // Sending, Not sent, Sent or Seen under our newest message.
+        let receipt: Option<Receipt> = if msg.pending {
+            Some(if self.failed_send.is_some() && !self.sending { Receipt::Failed } else { Receipt::Sending })
+        } else {
+            is_last_own.then(|| self.is_seen(msg)).flatten().map(|seen| if seen { Receipt::Seen } else { Receipt::Sent })
+        };
         // In a group, who has read this far (a 1:1 needs no list).
         let seen_by: Vec<(String, String)> = match (receipt, self.selected.as_deref().and_then(|id| self.find_chat(id))) {
-            (Some(true), Some(chat)) if chat.user_id.is_none() && chat.member_ids.len() >= 2 => {
+            (Some(Receipt::Seen), Some(chat)) if chat.user_id.is_none() && chat.member_ids.len() >= 2 => {
                 let id_ms = msg.id.parse::<i64>().unwrap_or(i64::MAX);
                 let mut people: Vec<(String, String)> = chat
                     .member_ids
@@ -9966,11 +10057,12 @@ impl AppRoot {
                                         .text_color(t.text_ghost)
                                         .child(msg.time.clone()),
                                 )
-                                .when_some(receipt, |d, seen| {
-                                    let (label, color) = if seen {
-                                        ("Seen", t.accent)
-                                    } else {
-                                        ("Sent", t.text_ghost)
+                                .when_some(receipt, |d, receipt| {
+                                    let (label, color) = match receipt {
+                                        Receipt::Seen => ("Seen", t.accent),
+                                        Receipt::Sent => ("Sent", t.text_ghost),
+                                        Receipt::Sending => ("Sending", t.text_ghost),
+                                        Receipt::Failed => ("Not sent", t.danger),
                                     };
                                     let listed = !seen_by.is_empty();
                                     d.child(
@@ -11978,6 +12070,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                     .map(str::trim)
                     .filter(|v| !v.is_empty())
                     .map(String::from),
+                pending: false,
                 images,
                 forwarded: m.forward_context(),
                 recording,
