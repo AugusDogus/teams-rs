@@ -182,6 +182,10 @@ fn main() {
                 cx.new(|cx| {
                     let mut probe = Probe { log: lines.clone() };
                     probe.start_refresh(cx);
+                    // `NOTIFY_PROBE_AUTO=1`: fire without a click (headless runs).
+                    if std::env::var_os("NOTIFY_PROBE_AUTO").is_some() {
+                        probe.schedule(cx);
+                    }
                     probe
                 })
             })

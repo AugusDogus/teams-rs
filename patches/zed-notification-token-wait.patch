@@ -1,5 +1,5 @@
 diff --git a/crates/gpui_linux/src/linux/system_notifications.rs b/crates/gpui_linux/src/linux/system_notifications.rs
-index e0d05e2..1ca92bc 100644
+index e0d05e2..39c60f3 100644
 --- a/crates/gpui_linux/src/linux/system_notifications.rs
 +++ b/crates/gpui_linux/src/linux/system_notifications.rs
 @@ -5,6 +5,7 @@ use std::cell::RefCell;
@@ -39,25 +39,47 @@ index e0d05e2..1ca92bc 100644
  fn stash_activation_token(id: u32) {
      let token = ACTIVATION_TOKENS.lock().ok().and_then(|mut tokens| {
          let ix = tokens.iter().position(|(t, _)| *t == id)?;
-@@ -81,13 +104,26 @@ fn start_activation_token_listener() {
-                             "org.freedesktop.Notifications",
-                         )
-                         .await?;
+@@ -74,20 +97,43 @@ fn start_activation_token_listener() {
+                 let listen = || -> ashpd::zbus::Result<()> {
+                     ashpd::zbus::block_on(async {
+                         let connection = ashpd::zbus::Connection::session().await?;
+-                        let proxy = ashpd::zbus::Proxy::new(
+-                            &connection,
+-                            "org.freedesktop.Notifications",
+-                            "/org/freedesktop/Notifications",
+-                            "org.freedesktop.Notifications",
+-                        )
+-                        .await?;
 -                        let mut stream = proxy.receive_signal("ActivationToken").await?;
-+                        log::info!("notification signal listener up on {:?}", connection.unique_name().map(|n| n.to_string()));
-+                        // Every signal of the interface, so a missing token
-+                        // can be told apart from a listener that hears nothing.
-+                        let mut stream = proxy.receive_all_signals().await?;
++                        // Plain match rules on the interface, read off the raw
++                        // message stream (as notify-rust does for ActionInvoked):
++                        // a signal stream on a proxy addressed by the service's
++                        // well-known name never yielded the shell's broadcasts.
++                        let dbus = ashpd::zbus::fdo::DBusProxy::new(&connection).await?;
++                        for member in ["ActivationToken", "ActionInvoked", "NotificationClosed"] {
++                            let rule = ashpd::zbus::MatchRule::builder()
++                                .msg_type(ashpd::zbus::message::Type::Signal)
++                                .interface("org.freedesktop.Notifications")?
++                                .member(member)?
++                                .build();
++                            dbus.add_match_rule(rule).await?;
++                        }
++                        log::info!(
++                            "notification signal listener up on {:?}",
++                            connection.unique_name().map(|n| n.to_string())
++                        );
++                        let mut stream = ashpd::zbus::MessageStream::from(&connection);
                          while let Some(message) = stream.next().await {
 -                            if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
 -                                if let Ok(mut tokens) = ACTIVATION_TOKENS.lock() {
 -                                    tokens.retain(|(t, _)| *t != id);
 -                                    tokens.push((id, token));
-+                            let member = message
-+                                .header()
-+                                .member()
-+                                .map(|m| m.to_string())
-+                                .unwrap_or_default();
++                            let Ok(message) = message else { continue };
++                            let header = message.header();
++                            if header.message_type() != ashpd::zbus::message::Type::Signal {
++                                continue;
++                            }
++                            let member = header.member().map(|m| m.to_string()).unwrap_or_default();
 +                            if member == "ActivationToken" {
 +                                if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
 +                                    log::info!("notification {id}: activation token received ({} chars)", token.len());
@@ -66,12 +88,14 @@ index e0d05e2..1ca92bc 100644
 +                                        tokens.push((id, token));
 +                                    }
                                  }
-+                            } else {
-+                                log::info!("notification signal {member}: {:?}", message.body().deserialize::<(u32, String)>().ok().or_else(|| message.body().deserialize::<(u32, u32)>().ok().map(|(a, b)| (a, b.to_string()))));
++                            } else if member == "ActionInvoked" {
++                                log::info!("notification signal ActionInvoked: {:?}", message.body().deserialize::<(u32, String)>().ok());
++                            } else if member == "NotificationClosed" {
++                                log::info!("notification signal NotificationClosed: {:?}", message.body().deserialize::<(u32, u32)>().ok());
                              }
                          }
                          Ok(())
-@@ -158,6 +194,7 @@ impl SystemNotificationState {
+@@ -158,6 +204,7 @@ impl SystemNotificationState {
              .spawn(move || match built.show() {
                  Ok(handle) => {
                      let notification_id = handle.id();
@@ -79,7 +103,7 @@ index e0d05e2..1ca92bc 100644
                      remember_notification(&tag, notification_id);
                      handle.wait_for_action(|action| {
                      let action_id = match action {
-@@ -175,6 +212,11 @@ impl SystemNotificationState {
+@@ -175,6 +222,11 @@ impl SystemNotificationState {
                              action_id
                          }
                      };
