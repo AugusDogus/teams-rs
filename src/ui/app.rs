@@ -4143,6 +4143,14 @@ impl AppRoot {
         };
         let text = self.input.read(cx).value().trim().to_string();
         if text.is_empty() && self.pending_images.is_empty() {
+            // An edit emptied out and sent is a delete.
+            if let Some(edit_id) = self.editing_msg.take() {
+                if let Some(loc) = self.locate_by_id(&edit_id) {
+                    self.pending_clear = true;
+                    self.delete_own_message(loc, cx);
+                }
+                cx.notify();
+            }
             return;
         }
         let body = if text.is_empty() { String::new() } else { crate::util::compose_html(&text) };
