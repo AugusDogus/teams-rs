@@ -9560,8 +9560,12 @@ impl Render for AppRoot {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
         if let Some(text) = self.pending_prefill.take() {
-            self.input
-                .update(cx, |state, cx| state.set_value(&text, window, cx));
+            // Editing continues from the end of the text, not its start.
+            let end = text.len();
+            self.input.update(cx, |state, cx| {
+                state.set_value(&text, window, cx);
+                state.set_selected_range(end..end, cx);
+            });
         }
         if let Some(text) = self.pending_prefill_status.take() {
             let handle = self.status_input.read(cx).focus_handle(cx);
@@ -9687,7 +9691,11 @@ impl Render for AppRoot {
             self.thread_input.update(cx, |state, cx| state.set_value("", window, cx));
         }
         if let Some(text) = self.thread_prefill_pending.take() {
-            self.thread_input.update(cx, |state, cx| state.set_value(text, window, cx));
+            let end = text.len();
+            self.thread_input.update(cx, |state, cx| {
+                state.set_value(text, window, cx);
+                state.set_selected_range(end..end, cx);
+            });
         }
         if let Some(text) = self.composer_insert_pending.take() {
             self.input.update(cx, |state, cx| state.insert(text, window, cx));
