@@ -78,6 +78,8 @@ pub struct MeetingInformation {
     pub start_time: Option<String>,
     #[serde(default)]
     pub end_time: Option<String>,
+    #[serde(default)]
+    pub organizer_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

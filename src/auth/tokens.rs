@@ -39,6 +39,11 @@ pub struct TokenManager {
 }
 
 impl TokenManager {
+    /// The signed-in directory (tenant) id.
+    pub async fn tenant_id(&self) -> String {
+        self.inner.lock().await.session.tenant_id.clone()
+    }
+
     pub fn new(session: Session) -> Self {
         Self {
             http: reqwest::Client::new(),

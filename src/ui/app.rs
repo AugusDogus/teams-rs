@@ -122,6 +122,9 @@ pub(super) struct ChatVm {
     /// A meeting chat's join link.
     #[serde(default)]
     pub(super) meeting_join_url: Option<String>,
+    /// The meeting organizer's object id.
+    #[serde(default)]
+    pub(super) meeting_organizer_id: Option<String>,
 }
 
 impl ChatVm {
@@ -259,6 +262,14 @@ struct MessageVm {
     call_event: Option<CallEvent>,
 }
 
+/// The open chat's call that has started and not ended.
+struct LiveMeeting {
+    call_id: String,
+    /// The "call started" event's time.
+    started_ms: i64,
+    conversation_url: Option<String>,
+}
+
 /// A call in a meeting chat starting or ending.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct CallEvent {
@@ -266,6 +277,9 @@ struct CallEvent {
     ended: bool,
     /// How long the call ran, once ended.
     duration_secs: Option<u64>,
+    /// The call's signaling URL, where its roster can be read.
+    #[serde(default)]
+    conversation_url: Option<String>,
 }
 
 /// Read an `Event/Call` message's XML-ish body.
@@ -279,6 +293,7 @@ fn parse_call_event(content: &str) -> CallEvent {
         call_id: between("<callId>", "</callId>").unwrap_or_default(),
         ended: content.contains("<ended/>") || content.contains("callEnded"),
         duration_secs: between("<duration>", "</duration>").and_then(|d| d.trim().parse().ok()),
+        conversation_url: between("<conversationUrl>", "</conversationUrl>").map(|u| u.replace("&amp;", "&")),
     }
 }
 
@@ -756,6 +771,10 @@ pub struct AppRoot {
     composer_focus_pending: bool,
     /// The once-a-second repaint for a live meeting's timer is running.
     meeting_tick_running: bool,
+    /// The roster peek attached to the open chat's live call, by call id.
+    meeting_peek: Option<(String, crate::call::RosterPeek)>,
+    /// Who that call's roster says is in it.
+    meeting_roster: Vec<crate::call::CallParticipant>,
     thread_clear_pending: bool,
     thread_sending: bool,
     /// Id of our message being edited in the composer.
@@ -1364,6 +1383,8 @@ impl AppRoot {
             thread_focus_pending: false,
             composer_focus_pending: false,
             meeting_tick_running: false,
+            meeting_peek: None,
+            meeting_roster: Vec::new(),
             thread_clear_pending: false,
             thread_sending: false,
             editing_msg: None,
@@ -5454,15 +5475,39 @@ impl AppRoot {
         // A meeting chat whose call is running: how long it's been on, and
         // a Join button (the pre-join screen, not the call itself).
         let join = match (self.live_meeting(), chat.meeting_join_url.clone()) {
-            (Some((_, started_ms)), Some(url)) => {
-                let elapsed = (chrono::Utc::now().timestamp_millis() - started_ms).max(0) / 1000;
+            (Some(live), Some(url)) => {
+                let elapsed = (chrono::Utc::now().timestamp_millis() - live.started_ms).max(0) / 1000;
                 let (h, m, s) = (elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60);
                 let clock = if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") };
+                // Who's in it, from the roster peek: the first two faces and
+                // the count, as the official header shows.
+                let in_call: Vec<&crate::call::CallParticipant> = self.meeting_roster.iter().filter(|p| p.active).collect();
+                let faces: Vec<AnyElement> = in_call
+                    .iter()
+                    .take(2)
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let id = p.id.strip_prefix("8:orgid:").unwrap_or(&p.id).to_string();
+                        div()
+                            .when(i > 0, |d| d.ml(px(-8.)))
+                            .child(self.avatar_el(&self.shown_name(&p.name), &id, Some(&id), 24., cx))
+                            .into_any_element()
+                    })
+                    .collect();
                 Some(
                     h_flex()
                         .gap(px(8.))
                         .items_center()
                         .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(clock))
+                        .when(!in_call.is_empty(), |d| {
+                            d.child(h_flex().items_center().children(faces)).child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(t.text_tertiary)
+                                    .child(format!("{}", in_call.len())),
+                            )
+                        })
                         .child(
                             div()
                                 .id("join-meeting")
@@ -6200,19 +6245,93 @@ impl AppRoot {
 
     /// The open meeting chat's call that has started and not ended, with
     /// its start (the event's id is its time in ms).
-    fn live_meeting(&self) -> Option<(String, i64)> {
-        let mut live: Option<(String, i64)> = None;
+    fn live_meeting(&self) -> Option<LiveMeeting> {
+        let mut live: Option<LiveMeeting> = None;
         for m in &self.messages {
             let Some(event) = &m.call_event else { continue };
             if event.ended {
-                if live.as_ref().is_some_and(|(id, _)| *id == event.call_id) {
+                if live.as_ref().is_some_and(|l| l.call_id == event.call_id) {
                     live = None;
                 }
             } else {
-                live = Some((event.call_id.clone(), m.id.parse().unwrap_or(0)));
+                live = Some(LiveMeeting {
+                    call_id: event.call_id.clone(),
+                    started_ms: m.id.parse().unwrap_or(0),
+                    conversation_url: event.conversation_url.clone(),
+                });
             }
         }
         live
+    }
+
+    /// Keep a roster peek attached to the open chat's live call, and none
+    /// otherwise: started when a live call shows up, dropped (which leaves
+    /// its signaling) when the chat changes or the call ends.
+    fn sync_meeting_peek(&mut self, cx: &mut Context<Self>) {
+        let live = self.live_meeting();
+        let wanted = live.as_ref().and_then(|l| l.conversation_url.clone().map(|url| (l.call_id.clone(), url)));
+        let Some((call_id, url)) = wanted else {
+            if self.meeting_peek.take().is_some() {
+                self.meeting_roster.clear();
+                cx.notify();
+            }
+            return;
+        };
+        if self.meeting_peek.as_ref().is_some_and(|(id, _)| *id == call_id) {
+            return;
+        }
+        let Some(conv_id) = self.selected.clone() else { return };
+        let organizer_id = self.find_chat(&conv_id).and_then(|c| c.meeting_organizer_id.clone());
+        let peek = crate::call::start_roster_peek(
+            &self.rt,
+            self.client.tokens().clone(),
+            self.calling.clone(),
+            self.my_id.clone(),
+            self.my_name.clone(),
+            crate::call::PeekTarget { conversation_url: url, thread_id: conv_id, organizer_id },
+        );
+        let mut roster = peek.roster_watch();
+        let mut ended = peek.ended_watch();
+        let for_call = call_id.clone();
+        self.meeting_roster.clear();
+        self.meeting_peek = Some((call_id, peek));
+        self.start_meeting_tick(cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                tokio::select! {
+                    changed = roster.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        let people = roster.borrow().clone();
+                        let alive = this.update(cx, |this, cx| {
+                            let same = this.meeting_peek.as_ref().is_some_and(|(id, _)| *id == for_call);
+                            if same {
+                                this.meeting_roster = people;
+                                cx.notify();
+                            }
+                            same
+                        });
+                        if !matches!(alive, Ok(true)) {
+                            break;
+                        }
+                    }
+                    changed = ended.changed() => {
+                        if changed.is_err() || *ended.borrow() {
+                            let _ = this.update(cx, |this, cx| {
+                                if this.meeting_peek.as_ref().is_some_and(|(id, _)| *id == for_call) {
+                                    this.meeting_peek = None;
+                                    this.meeting_roster.clear();
+                                    cx.notify();
+                                }
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     /// Repaint once a second while a live meeting's timer is showing.
@@ -9119,6 +9238,7 @@ impl Render for AppRoot {
             window.request_animation_frame();
         }
         self.advance_pending_jump(window, cx);
+        self.sync_meeting_peek(cx);
         if let Some((_, at)) = self.flash_msg {
             if at.elapsed() > FLASH {
                 self.flash_msg = None;
@@ -11129,6 +11249,7 @@ fn build_sidebar(
                     muted: false,
                     private_channel: c.channel_type != 0,
                     meeting_join_url: None,
+                    meeting_organizer_id: None,
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -11238,6 +11359,7 @@ fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
         muted: false,
         private_channel: false,
         meeting_join_url: None,
+        meeting_organizer_id: None,
     }
 }
 
@@ -11349,6 +11471,7 @@ fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, 
         muted: c.is_muted,
         private_channel: false,
         meeting_join_url: c.meeting_information.as_ref().and_then(|m| m.meeting_join_url.clone()),
+        meeting_organizer_id: c.meeting_information.as_ref().and_then(|m| m.organizer_id.clone()),
     }
 }
 
@@ -12080,6 +12203,7 @@ mod delta_tests {
             muted: false,
             private_channel: false,
             meeting_join_url: None,
+            meeting_organizer_id: None,
         }
     }
 

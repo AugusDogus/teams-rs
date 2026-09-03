@@ -811,7 +811,7 @@ async fn update_endpoint_state(
 }
 
 /// Attach the calling-plane correlation + client headers every request carries.
-fn calling_headers(rb: reqwest::RequestBuilder, chain_id: &str) -> reqwest::RequestBuilder {
+pub(crate) fn calling_headers(rb: reqwest::RequestBuilder, chain_id: &str) -> reqwest::RequestBuilder {
     rb.header("x-microsoft-skype-chain-id", chain_id)
         .header("x-microsoft-skype-message-id", uuid::Uuid::new_v4().to_string())
         .header("x-microsoft-skype-client", SKYPE_CLIENT)
@@ -841,7 +841,7 @@ fn log_frame(frame: &str) {
 /// Parse a `rosterUpdate` Trouter frame into a participant list.
 /// Parse a `participants` map (the join response's full roster, or a
 /// `rosterUpdate` delta) into participants.
-fn participants_from(parts: &serde_json::Map<String, serde_json::Value>, my_endpoint: &str) -> Vec<CallParticipant> {
+pub(crate) fn participants_from(parts: &serde_json::Map<String, serde_json::Value>, my_endpoint: &str) -> Vec<CallParticipant> {
     parts
         .iter()
         .map(|(id, p)| CallParticipant {
@@ -904,7 +904,7 @@ fn video_controls_from_frame(frame: &str) -> Option<Vec<(i64, i64)>> {
 }
 
 /// must be merged into the known roster, not substituted for it.
-fn roster_from_frame(frame: &str, my_endpoint: &str) -> Option<Vec<CallParticipant>> {
+pub(crate) fn roster_from_frame(frame: &str, my_endpoint: &str) -> Option<Vec<CallParticipant>> {
     let data = frame.splitn(4, ':').nth(3)?;
     let outer: serde_json::Value = serde_json::from_str(data).ok()?;
     if !outer.get("url").and_then(|u| u.as_str())?.contains("rosterUpdate") {
@@ -1137,7 +1137,7 @@ fn extract_media_links(frame: &str) -> Option<MediaLinks> {
 }
 
 /// Pull `callAcceptance.links.acknowledgement` from an acceptance frame.
-fn extract_ack_url(frame: &str) -> Option<String> {
+pub(crate) fn extract_ack_url(frame: &str) -> Option<String> {
     let data = frame.splitn(4, ':').nth(3)?;
     let outer: serde_json::Value = serde_json::from_str(data).ok()?;
     if !outer.get("url").and_then(|u| u.as_str())?.contains("acceptance") {
@@ -1151,7 +1151,7 @@ fn extract_ack_url(frame: &str) -> Option<String> {
 }
 
 /// The acceptance-acknowledgement body: our Trouter callbacks for post-call ops.
-fn ack_body(trouter_base: &str) -> serde_json::Value {
+pub(crate) fn ack_body(trouter_base: &str) -> serde_json::Value {
     let base = trouter_base.trim_end_matches('/');
     let link = |name: &str| format!("{base}/call/{name}/");
     json!({
