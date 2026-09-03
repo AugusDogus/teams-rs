@@ -3103,7 +3103,7 @@ impl AppRoot {
         self.persist_messages();
         // The sidebar row follows at once: the transcript's newest remaining
         // message is what the service will report as the last one.
-        let newest = self.messages.last().map(|m| (Preview::line(&m.html, m.from_me), m.id.clone(), m.iso.clone()));
+        let newest = self.messages.last().map(|m| (Self::preview_of_message(m), m.id.clone(), m.iso.clone()));
         for c in self
             .folders
             .iter_mut()
@@ -5971,6 +5971,18 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// A sidebar preview for a transcript message. The transcript strips a
+    /// message's pictures out of its HTML, so an image-only message has no
+    /// text left for the preview to see; put the pictures back into the
+    /// reckoning.
+    fn preview_of_message(msg: &MessageVm) -> Preview {
+        if html_to_text(&msg.html).trim().is_empty() && !msg.images.is_empty() {
+            let placeholders: String = msg.images.iter().map(|_| "<img>").collect();
+            return Preview::line(&placeholders, msg.from_me);
+        }
+        Preview::line(&msg.html, msg.from_me)
+    }
+
     /// The open conversation's sidebar row follows the transcript's newest
     /// settled message when that is newer than what the row shows. The
     /// notes chat never gets a hydrated last message from the service, and
@@ -5979,7 +5991,7 @@ impl AppRoot {
         let Some(conv_id) = self.selected.clone() else { return };
         let Some(newest) = self.messages.iter().rev().find(|m| !m.pending && m.call_event.is_none()) else { return };
         let newest_ms = newest.id.parse::<i64>().unwrap_or(0);
-        let preview = Preview::line(&newest.html, newest.from_me);
+        let preview = Self::preview_of_message(newest);
         let (id, iso) = (newest.id.clone(), newest.iso.clone());
         let mut changed = false;
         for c in self
