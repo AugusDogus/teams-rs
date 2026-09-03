@@ -259,7 +259,8 @@ fn wrap_pairs(s: &str, delim: &str, open_tag: &str, close_tag: &str, word_bound:
 }
 
 /// Every `href="…"` in a snippet of message HTML, in order (entity-decoded
-/// enough for a URL: `&amp;` back to `&`).
+/// enough for a URL: `&amp;` back to `&`). A mention is drawn as a link
+/// but isn't one, so its `mention:` address is left out.
 pub fn hrefs(html: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = html;
@@ -267,12 +268,23 @@ pub fn hrefs(html: &str) -> Vec<String> {
         let after = &rest[i + 6..];
         let Some(end) = after.find('"') else { break };
         let url = &after[..end];
-        if !url.is_empty() {
+        if !url.is_empty() && !url.starts_with("mention:") {
             out.push(url.replace("&amp;", "&"));
         }
         rest = &after[end..];
     }
     out
+}
+
+#[cfg(test)]
+mod href_tests {
+    use super::hrefs;
+
+    #[test]
+    fn mentions_are_not_links() {
+        let html = "<p><a href=\"mention:0\">Julian</a> see <a href=\"https://x.io/a?b=1&amp;c=2\">this</a></p>";
+        assert_eq!(hrefs(html), vec!["https://x.io/a?b=1&c=2".to_string()]);
+    }
 }
 
 pub fn html_to_text(html: &str) -> String {
