@@ -741,6 +741,9 @@ pub struct AppRoot {
     reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     /// Open per-message overflow ("…") menu: `(message index, position)`.
     msg_menu: Option<(MsgLoc, gpui::Point<Pixels>)>,
+    /// The link the message menu was opened on, if the right-click landed
+    /// on one; else the menu offers the message's first link.
+    menu_link: Option<String>,
     /// The conversation a forward was started from (a thread's own id for a
     /// reply in a thread), until the target is picked.
     forward_source: Option<String>,
@@ -1416,6 +1419,7 @@ impl AppRoot {
             hovered_msg: None,
             reaction_picker: None,
             msg_menu: None,
+            menu_link: None,
             forward_source: None,
             thread_editing: None,
             thread_prefill_pending: None,
@@ -3453,7 +3457,10 @@ impl AppRoot {
         let in_thread = matches!(loc, MsgLoc::Thread { .. });
         let from_me = msg.map(|m| m.from_me).unwrap_or(false);
         let msg_text = msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default();
-        let link = msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next());
+        let link = self
+            .menu_link
+            .clone()
+            .or_else(|| msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next()));
         let row = move |label: &str| {
             div()
                 .id(SharedString::from(format!("msg-menu-{label}")))
@@ -8073,6 +8080,11 @@ impl AppRoot {
 
     fn open_msg_menu(&mut self, loc: MsgLoc, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.reaction_picker = None;
+        // The link under the pointer, if the click was on one (the renderer
+        // reports it with its text's bounds; a mention is not a link).
+        self.menu_link = gpui_component::text::link_under_pointer()
+            .filter(|(bounds, url)| bounds.contains(&pos) && !url.starts_with("mention:"))
+            .map(|(_, url)| url.to_string());
         self.msg_menu = Some((loc, pos));
         cx.notify();
     }

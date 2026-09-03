@@ -20,6 +20,10 @@
 #                                Links whose href starts with `mention:` (a
 #                                person's name in a message) take the link
 #                                colour but no underline.
+#   gpui-component-link-under-pointer.patch
+#                                text::link_under_pointer(): the link the
+#                                pointer is over (with its text element's
+#                                bounds), for a host's context menu on it.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
