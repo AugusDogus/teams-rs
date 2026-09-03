@@ -155,6 +155,73 @@ pub fn compose_html(text: &str) -> String {
     format!("<p>{}</p>", compose_body(text).replace('\n', "<br>"))
 }
 
+/// A file shared into a chat: the official client's file chiclet, from the
+/// message's `files` property.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FileCard {
+    pub name: String,
+    /// The extension, lower case, without the dot.
+    pub ext: String,
+    /// The sharing link when there is one, else the file's own URL.
+    pub url: String,
+}
+
+/// The files a message carries, from its `properties.files` (a JSON array
+/// as a string).
+pub fn parse_file_cards(properties: Option<&serde_json::Value>) -> Vec<FileCard> {
+    let Some(raw) = properties.and_then(|p| p.get("files")).and_then(|f| f.as_str()) else { return Vec::new() };
+    let Ok(serde_json::Value::Array(files)) = serde_json::from_str::<serde_json::Value>(raw) else { return Vec::new() };
+    files
+        .iter()
+        .filter_map(|f| {
+            let s = |p: &str| f.pointer(p).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(str::to_string);
+            let name = s("/fileName").or_else(|| s("/title"))?;
+            let ext = s("/fileType")
+                .or_else(|| s("/type"))
+                .unwrap_or_else(|| name.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default())
+                .to_lowercase();
+            let url = s("/fileInfo/shareUrl").or_else(|| s("/objectUrl")).or_else(|| s("/fileInfo/fileUrl")).unwrap_or_default();
+            Some(FileCard { name, ext, url })
+        })
+        .collect()
+}
+
+/// One entry of a sent message's `files` property, as the official client
+/// writes it for a file put in the sender's OneDrive.
+pub fn file_property_entry(file: &crate::api::models::UploadedFile, site: &str, share_url: &str, share_id: &str) -> serde_json::Value {
+    let site = format!("{}/", site.trim_end_matches('/'));
+    let ext = file.name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+    serde_json::json!({
+        "@type": "http://schema.skype.com/File",
+        "version": 2,
+        "id": file.unique_id,
+        "itemid": file.unique_id,
+        "baseUrl": site,
+        "type": ext,
+        "title": file.name,
+        "fileName": file.name,
+        "fileType": ext,
+        "state": "active",
+        "objectUrl": file.web_url,
+        "providerData": "",
+        "fileInfo": {
+            "itemId": null,
+            "fileUrl": file.web_url,
+            "siteUrl": site,
+            "serverRelativeUrl": "",
+            "shareUrl": share_url,
+            "shareId": share_id,
+        },
+        "botFileProperties": {},
+        "isUploadError": null,
+        "progressComplete": null,
+        "permissionScope": "anonymous",
+        "filePreview": { "previewUrl": "", "previewHeight": 0, "previewWidth": 0 },
+        "fileChicletState": { "serviceName": "p2p", "state": "active" },
+        "sharepointIds": { "listId": null, "listItemUniqueId": file.unique_id, "siteId": file.site_id, "siteUrl": null, "webId": null },
+    })
+}
+
 /// A made-up file name for an attachment, keeping only its extension:
 /// seven characters from an alphabet without the letters that read as
 /// each other (as Vencord's AnonymiseFileNames plugin does), so the name
@@ -366,6 +433,37 @@ pub fn hrefs(html: &str) -> Vec<String> {
 #[cfg(test)]
 mod href_tests {
     use super::hrefs;
+
+    #[test]
+    fn file_cards_come_from_the_files_property() {
+        let props = serde_json::json!({
+            "files": "[{\"fileName\":\"Plan.docx\",\"fileType\":\"docx\",\"objectUrl\":\"https://x-my.sharepoint.com/personal/a/Documents/Plan.docx\",\"fileInfo\":{\"shareUrl\":\"https://x-my.sharepoint.com/:w:/g/personal/a/IQ1\"}},{\"title\":\"notes.txt\",\"objectUrl\":\"https://x/notes.txt\"}]"
+        });
+        let cards = super::parse_file_cards(Some(&props));
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0], super::FileCard { name: "Plan.docx".into(), ext: "docx".into(), url: "https://x-my.sharepoint.com/:w:/g/personal/a/IQ1".into() });
+        assert_eq!(cards[1], super::FileCard { name: "notes.txt".into(), ext: "txt".into(), url: "https://x/notes.txt".into() });
+        assert!(super::parse_file_cards(None).is_empty());
+    }
+
+    #[test]
+    fn a_sent_file_entry_reads_back_as_a_card() {
+        let up = crate::api::models::UploadedFile {
+            id: "01ABC".into(),
+            name: "Plan.docx".into(),
+            size: 12,
+            web_url: "https://x-my.sharepoint.com/personal/a/Documents/Microsoft%20Teams%20Chat%20Files/Plan.docx".into(),
+            unique_id: "guid-1".into(),
+            site_id: "site-1".into(),
+            mime: None,
+        };
+        let entry = super::file_property_entry(&up, "https://x-my.sharepoint.com/personal/a", "https://x-my.sharepoint.com/:w:/g/personal/a/IQ1", "share-1");
+        assert_eq!(entry["baseUrl"], "https://x-my.sharepoint.com/personal/a/");
+        assert_eq!(entry["fileType"], "docx");
+        let props = serde_json::json!({ "files": serde_json::Value::Array(vec![entry]).to_string() });
+        let cards = super::parse_file_cards(Some(&props));
+        assert_eq!(cards, vec![super::FileCard { name: "Plan.docx".into(), ext: "docx".into(), url: "https://x-my.sharepoint.com/:w:/g/personal/a/IQ1".into() }]);
+    }
 
     #[test]
     fn anonymised_names_keep_only_the_extension() {

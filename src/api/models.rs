@@ -931,3 +931,16 @@ pub struct TranscriptInfo {
     pub display_name: String,
     pub language: Option<String>,
 }
+
+/// A file put in my OneDrive for a chat.
+#[derive(Debug, Clone)]
+pub struct UploadedFile {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub web_url: String,
+    /// The list item's unique id, what the chat's file property keys on.
+    pub unique_id: String,
+    pub site_id: String,
+    pub mime: Option<String>,
+}

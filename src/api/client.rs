@@ -10,6 +10,26 @@ use crate::consts;
 
 /// Thin async client over the Teams middle-tier REST APIs.
 /// Debug trace of every request (`RUST_LOG=teams_client::api=debug`).
+/// `s` as one path segment of a URL: everything but unreserved
+/// characters percent-encoded (a file name with spaces or `#`).
+fn encode_path_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// What a Graph request carries.
+enum GraphBody {
+    Json(serde_json::Value),
+    Bytes(Vec<u8>),
+    None,
+}
+
 fn trace_request(method: &str, url: &str) {
     let delta = if url.contains("syncState=") { " [delta]" } else { "" };
     log::debug!(target: "teams_client::api", "{method} {}{delta}", url.split('?').next().unwrap_or(url));
@@ -793,6 +813,116 @@ impl TeamsClient {
         Ok(text)
     }
 
+    /// A Graph request with a body: `method` on `path`, JSON or bytes.
+    async fn graph_send(&self, method: reqwest::Method, path: &str, body: GraphBody) -> Result<String> {
+        let token = self.tokens.token(consts::RES_GRAPH).await?;
+        let url = format!("https://graph.microsoft.com/v1.0/{path}");
+        trace_request(method.as_str(), &url);
+        let req = self.http.request(method, &url).bearer_auth(token);
+        let req = match body {
+            GraphBody::Json(v) => req.json(&v),
+            GraphBody::Bytes(b) => req.header("Content-Type", "application/octet-stream").body(b),
+            GraphBody::None => req,
+        };
+        let resp = req.send().await.context("graph request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading graph body")?;
+        if !status.is_success() {
+            bail!("graph {path} returned {status}: {}", truncate(&text));
+        }
+        Ok(text)
+    }
+
+    /// My OneDrive: `(drive id, personal site url)`, the site being the
+    /// drive's web url less its `/Documents` library.
+    pub async fn my_drive(&self) -> Result<(String, String)> {
+        let text = self.graph_get("me/drive?$select=id,webUrl").await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing my drive")?;
+        let id = v.get("id").and_then(|i| i.as_str()).context("drive has no id")?.to_string();
+        let web = v.get("webUrl").and_then(|u| u.as_str()).context("drive has no web url")?;
+        let site = web.trim_end_matches('/').rsplit_once('/').map(|(site, _)| site).unwrap_or(web).to_string();
+        Ok((id, site))
+    }
+
+    /// Put `bytes` in my OneDrive's "Microsoft Teams Chat Files" folder as
+    /// `name` (renamed if taken), as the official client keeps chat
+    /// uploads. Up to 4 MB goes in one request; larger files go through
+    /// an upload session in 5 MB pieces.
+    pub async fn upload_chat_file(&self, name: &str, bytes: Vec<u8>) -> Result<crate::api::models::UploadedFile> {
+        let path = format!("me/drive/root:/Microsoft Teams Chat Files/{}", encode_path_segment(name));
+        let select = "$select=id,name,size,webUrl,eTag,sharepointIds,file,parentReference";
+        let text = if bytes.len() <= 4 * 1024 * 1024 {
+            self.graph_send(reqwest::Method::PUT, &format!("{path}:/content?@microsoft.graph.conflictBehavior=rename&{select}"), GraphBody::Bytes(bytes)).await?
+        } else {
+            let session = self
+                .graph_send(
+                    reqwest::Method::POST,
+                    &format!("{path}:/createUploadSession"),
+                    GraphBody::Json(serde_json::json!({ "item": { "@microsoft.graph.conflictBehavior": "rename", "name": name } })),
+                )
+                .await?;
+            let session: serde_json::Value = serde_json::from_str(&session).context("parsing upload session")?;
+            let upload_url = session.get("uploadUrl").and_then(|u| u.as_str()).context("upload session has no url")?.to_string();
+            let total = bytes.len();
+            const PIECE: usize = 5 * 1024 * 1024;
+            let mut last = String::new();
+            for start in (0..total).step_by(PIECE) {
+                let end = (start + PIECE).min(total);
+                trace_request("PUT", &format!("{}… ({start}-{end}/{total})", &upload_url[..upload_url.len().min(60)]));
+                let resp = self
+                    .http
+                    .put(&upload_url)
+                    .header("Content-Range", format!("bytes {start}-{}/{total}", end - 1))
+                    .body(bytes[start..end].to_vec())
+                    .send()
+                    .await
+                    .context("upload piece failed")?;
+                let status = resp.status();
+                last = resp.text().await.unwrap_or_default();
+                if !status.is_success() {
+                    bail!("upload piece {start}-{end} returned {status}: {}", truncate(&last));
+                }
+            }
+            // The last piece answers with the item, minus some fields.
+            let v: serde_json::Value = serde_json::from_str(&last).context("parsing uploaded item")?;
+            let id = v.get("id").and_then(|i| i.as_str()).context("uploaded item has no id")?;
+            self.graph_get(&format!("me/drive/items/{id}?{select}")).await?
+        };
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing uploaded item")?;
+        let str_at = |p: &str| v.pointer(p).and_then(|x| x.as_str()).map(str::to_string);
+        Ok(crate::api::models::UploadedFile {
+            id: str_at("/id").context("uploaded item has no id")?,
+            name: str_at("/name").unwrap_or_else(|| name.to_string()),
+            size: v.get("size").and_then(|n| n.as_u64()).unwrap_or(0),
+            web_url: str_at("/webUrl").context("uploaded item has no web url")?,
+            unique_id: str_at("/sharepointIds/listItemUniqueId").context("uploaded item has no unique id")?,
+            site_id: str_at("/sharepointIds/siteId").unwrap_or_default(),
+            mime: str_at("/file/mimeType"),
+        })
+    }
+
+    /// A view link to one of my OneDrive items for everyone in the
+    /// organisation: `(share url, share id)`.
+    pub async fn create_org_link(&self, item_id: &str) -> Result<(String, String)> {
+        let text = self
+            .graph_send(
+                reqwest::Method::POST,
+                &format!("me/drive/items/{item_id}/createLink"),
+                GraphBody::Json(serde_json::json!({ "type": "view", "scope": "organization" })),
+            )
+            .await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing share link")?;
+        let url = v.pointer("/link/webUrl").and_then(|u| u.as_str()).context("share link has no url")?.to_string();
+        let id = v.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
+        Ok((url, id))
+    }
+
+    /// Delete one of my OneDrive items (the probe's cleanup).
+    pub async fn delete_drive_item(&self, item_id: &str) -> Result<()> {
+        self.graph_send(reqwest::Method::DELETE, &format!("me/drive/items/{item_id}"), GraphBody::None).await?;
+        Ok(())
+    }
+
     /// Every calendar we can see: ours, plus shared ones (a department's).
     pub async fn graph_calendars(&self) -> Result<Vec<crate::api::models::GraphCalendar>> {
         let text = self.graph_get("me/calendars?$select=id,name,owner,isDefaultCalendar&$top=50").await?;
@@ -1447,14 +1577,10 @@ impl TeamsClient {
         self.post_message(conv_id, html, serde_json::json!({}), &[]).await
     }
 
-    /// Send a message that may mention people (`mentions` is the property
-    /// naming them, as `util::compose_html_mentions` builds it) and may
-    /// reference uploaded images.
-    pub async fn send_message_with(&self, conv_id: &str, html: &str, mentions: Option<&str>, ams_ids: &[String]) -> Result<()> {
-        let properties = match mentions {
-            Some(m) => serde_json::json!({ "mentions": m }),
-            None => serde_json::json!({}),
-        };
+    /// Send a message with `properties` (`mentions` naming people, as
+    /// `util::compose_html_mentions` builds it; `files` for files shared
+    /// from OneDrive) that may reference uploaded images.
+    pub async fn send_message_with(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<()> {
         self.post_message(conv_id, html, properties, ams_ids).await
     }
 

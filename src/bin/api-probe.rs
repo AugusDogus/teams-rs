@@ -214,6 +214,18 @@ async fn main() -> Result<()> {
                 if status < 300 { println!("   post keys {first_keys:?}\n   replies keys {reply_keys:?}"); }
             }
         }
+        "drive-probe" => {
+            // My OneDrive, then a small upload into the chat files folder, an
+            // organisation view link on it, and its deletion.
+            let (drive, site) = client.my_drive().await?;
+            println!("drive {drive}\nsite {site}");
+            let up = client.upload_chat_file("teams-client probe.txt", b"probe from the native client; safe to delete".to_vec()).await?;
+            println!("uploaded {up:?}");
+            let (link, share_id) = client.create_org_link(&up.id).await?;
+            println!("link {link}\nshare id {share_id}");
+            client.delete_drive_item(&up.id).await?;
+            println!("deleted");
+        }
         "share-item" => {
             // Resolve a recording card's Play link to its OneDrive item and
             // fetch its transcript (saved to /tmp); read-only.

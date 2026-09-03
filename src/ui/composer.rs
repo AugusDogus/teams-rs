@@ -91,7 +91,7 @@ impl Render for ComposerView {
             .size_full()
         });
         let one_line_h = self.one_line_h.get().unwrap_or(px(28.));
-        let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_images()));
+        let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_attachments()));
         let hover_bg = t.overlay;
         // The @mention picker, over the box while an `@query` is typed:
         // the matching people, the chosen one lit; a click or Enter puts

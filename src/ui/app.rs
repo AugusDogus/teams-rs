@@ -330,6 +330,9 @@ struct MessageVm {
     /// A channel post's title.
     #[serde(default)]
     subject: Option<String>,
+    /// Files shared with the message (OneDrive), drawn as cards.
+    #[serde(default)]
+    files: Vec<crate::util::FileCard>,
     /// Ours, shown the moment it was sent, until the service's copy lands
     /// (or the send fails). Its id is `pending-<ms>`.
     #[serde(default)]
@@ -511,6 +514,8 @@ struct FailedSend {
     html: String,
     /// `(bytes, file name, dimensions)`.
     images: Vec<(Vec<u8>, String, Option<(f32, f32)>)>,
+    /// `(bytes, file name)` of files for OneDrive.
+    files: Vec<(Vec<u8>, String)>,
     /// The `mentions` property, when people were mentioned.
     mentions: Option<String>,
 }
@@ -542,6 +547,26 @@ struct PendingImage {
     /// Sent under `anon_name` rather than `name` (the mask button on the
     /// staged thumbnail flips it; new stagings follow the preference).
     anonymise: bool,
+}
+
+/// Any other file staged to send: it goes to OneDrive, then into the
+/// message as a file card.
+struct PendingFile {
+    bytes: Vec<u8>,
+    name: String,
+    anon_name: String,
+    anonymise: bool,
+}
+
+impl PendingFile {
+    fn new(bytes: Vec<u8>, name: String, anonymise: bool) -> Self {
+        let anon_name = crate::util::anonymised_file_name(&name);
+        Self { bytes, name, anon_name, anonymise }
+    }
+
+    fn upload_name(&self) -> &str {
+        if self.anonymise { &self.anon_name } else { &self.name }
+    }
 }
 
 impl PendingImage {
@@ -883,6 +908,8 @@ pub struct AppRoot {
     composing_reply: Option<ReplyTo>,
     /// Images pasted into the composer, staged until Enter sends them.
     pending_images: Vec<PendingImage>,
+    /// Other files staged to send, shown beside the images.
+    pending_files: Vec<PendingFile>,
     /// Text (an emoji) to insert into the composer on the next frame, which
     /// has the window the input needs.
     composer_insert_pending: Option<String>,
@@ -1562,6 +1589,7 @@ impl AppRoot {
             recent_reactions: Vec::new(),
             composing_reply: None,
             pending_images: Vec::new(),
+            pending_files: Vec::new(),
             composer_insert_pending: None,
             composer_replace_pending: None,
             mention_picker: None,
@@ -4230,6 +4258,7 @@ impl AppRoot {
         }
         self.composing_reply = None;
         self.pending_images.clear();
+        self.pending_files.clear();
         cx.notify();
     }
 
@@ -4696,7 +4725,7 @@ impl AppRoot {
             return;
         };
         let text = self.input.read(cx).value().trim().to_string();
-        if text.is_empty() && self.pending_images.is_empty() {
+        if text.is_empty() && !self.has_pending_attachments() {
             // An edit emptied out and sent is a delete.
             if let Some(edit_id) = self.editing_msg.take() {
                 if let Some(loc) = self.locate_by_id(&edit_id) {
@@ -4752,9 +4781,16 @@ impl AppRoot {
                 (p.bytes, name, p.dims)
             })
             .collect();
+        let files: Vec<(Vec<u8>, String)> = std::mem::take(&mut self.pending_files)
+            .into_iter()
+            .map(|f| {
+                let name = f.upload_name().to_string();
+                (f.bytes, name)
+            })
+            .collect();
         let _ = client;
-        self.show_pending_message(&html, &images, cx);
-        self.send_payload(conv_id, html, images, mentions, cx);
+        self.show_pending_message(&html, &images, &files, cx);
+        self.send_payload(conv_id, html, images, files, mentions, cx);
     }
 
     pub(super) fn open_search(&mut self, cx: &mut Context<Self>) {
@@ -6521,7 +6557,7 @@ impl AppRoot {
     /// Put the message just sent into the transcript at once, marked
     /// pending, so it reads as sent the moment Enter is pressed; the
     /// service's copy replaces it when the next page lands.
-    fn show_pending_message(&mut self, html: &str, images: &[(Vec<u8>, String, Option<(f32, f32)>)], cx: &mut Context<Self>) {
+    fn show_pending_message(&mut self, html: &str, images: &[(Vec<u8>, String, Option<(f32, f32)>)], files: &[(Vec<u8>, String)], cx: &mut Context<Self>) {
         let now = chrono::Utc::now();
         let ms = now.timestamp_millis();
         let id = format!("{PENDING_ID}{ms}");
@@ -6549,6 +6585,14 @@ impl AppRoot {
             reactions: Vec::new(),
             reaction_users: HashMap::new(),
             images: vm_images,
+            files: files
+                .iter()
+                .map(|(_, name)| crate::util::FileCard {
+                    name: name.clone(),
+                    ext: name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default(),
+                    url: String::new(),
+                })
+                .collect(),
             forwarded: None,
             recording: None,
             thread_root: None,
@@ -6567,6 +6611,12 @@ impl AppRoot {
     /// text left for the preview to see; put the pictures back into the
     /// reckoning.
     fn preview_of_message(msg: &MessageVm) -> Preview {
+        if html_to_text(&msg.html).trim().is_empty() && msg.images.is_empty() {
+            if let Some(file) = msg.files.first() {
+                let prefix = if msg.from_me { "You: " } else { "" };
+                return Preview { icon: Some(crate::util::PreviewIcon::File), text: format!("{prefix}{}", file.name) };
+            }
+        }
         if html_to_text(&msg.html).trim().is_empty() && !msg.images.is_empty() {
             let placeholders: String = msg.images.iter().map(|_| "<img>").collect();
             return Preview::line(&placeholders, msg.from_me);
@@ -6630,16 +6680,36 @@ impl AppRoot {
         conv_id: String,
         html: String,
         images: Vec<(Vec<u8>, String, Option<(f32, f32)>)>,
+        files: Vec<(Vec<u8>, String)>,
         mentions: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let client = self.client.clone();
-        let retry = FailedSend { conv_id: conv_id.clone(), html: html.clone(), images: images.clone(), mentions: mentions.clone() };
+        let retry = FailedSend { conv_id: conv_id.clone(), html: html.clone(), images: images.clone(), files: files.clone(), mentions: mentions.clone() };
         self.spawn_api(
             cx,
             async move {
+                let mut properties = serde_json::Map::new();
+                if let Some(m) = mentions {
+                    properties.insert("mentions".into(), serde_json::Value::String(m));
+                }
+                // Files go to my OneDrive's chat folder, each shared to the
+                // organisation, and ride along as the message's file cards.
+                if !files.is_empty() {
+                    let (_, site) = client.my_drive().await?;
+                    let mut entries = Vec::new();
+                    for (bytes, name) in files {
+                        let uploaded = client.upload_chat_file(&name, bytes).await?;
+                        let (share_url, share_id) = client.create_org_link(&uploaded.id).await?;
+                        entries.push(crate::util::file_property_entry(&uploaded, &site, &share_url, &share_id));
+                    }
+                    properties.insert("files".into(), serde_json::Value::String(serde_json::Value::Array(entries).to_string()));
+                }
+                let properties = serde_json::Value::Object(properties);
+                // A message that is only files still needs a body.
+                let html = if html.is_empty() && images.is_empty() { "<p></p>".to_string() } else { html };
                 if images.is_empty() {
-                    return client.send_message_with(&conv_id, &html, mentions.as_deref(), &[]).await;
+                    return client.send_message_with(&conv_id, &html, properties, &[]).await;
                 }
                 // Upload each image, then send one message referencing them
                 // all (the official client's AMSImage markup).
@@ -6654,7 +6724,7 @@ impl AppRoot {
                     ));
                     ids.push(id);
                 }
-                client.send_message_with(&conv_id, &html, mentions.as_deref(), &ids).await
+                client.send_message_with(&conv_id, &html, properties, &ids).await
             },
             move |this, result, cx| {
                 this.sending = false;
@@ -6679,7 +6749,7 @@ impl AppRoot {
         self.status_shown = None;
         self.sending = true;
         cx.notify();
-        self.send_payload(failed.conv_id, failed.html, failed.images, failed.mentions, cx);
+        self.send_payload(failed.conv_id, failed.html, failed.images, failed.files, failed.mentions, cx);
     }
 
     /// Alt+Up / Alt+Down: the previous or next conversation in the sidebar.
@@ -9386,34 +9456,42 @@ impl AppRoot {
     /// are skipped with a note, since files go through OneDrive, which
     /// isn't wired up.
     fn stage_files(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
-        let mut skipped = 0usize;
+        // Graph takes files of this size through an upload session; past
+        // it, keep the composer honest rather than tie the app up.
+        const MAX_FILE: u64 = 250 * 1024 * 1024;
+        let mut skipped: Vec<String> = Vec::new();
         for path in paths {
+            let name = path.file_name().and_then(|n| n.to_str()).map(str::to_string).unwrap_or_else(|| "file".into());
+            let too_big = std::fs::metadata(path).map(|m| m.len() > MAX_FILE).unwrap_or(false);
+            let bytes = (!too_big).then(|| std::fs::read(path).ok()).flatten();
+            let Some(bytes) = bytes else {
+                skipped.push(name);
+                continue;
+            };
             let is_image = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"));
-            let bytes = is_image.then(|| std::fs::read(path).ok()).flatten();
-            match bytes {
-                Some(bytes) => {
-                    let format = guess_image_format(&bytes);
-                    let dims = image_dimensions(&bytes);
-                    let name = path.file_name().and_then(|n| n.to_str()).map(str::to_string).unwrap_or_else(|| format!("image.{}", format.extension()));
-                    let anonymise = self.prefs.anonymise_file_names;
-                    self.pending_images.push(PendingImage::new(bytes, format, dims, name, anonymise));
-                }
-                None => skipped += 1,
+            let anonymise = self.prefs.anonymise_file_names;
+            if is_image {
+                let format = guess_image_format(&bytes);
+                let dims = image_dimensions(&bytes);
+                self.pending_images.push(PendingImage::new(bytes, format, dims, name, anonymise));
+            } else {
+                self.pending_files.push(PendingFile::new(bytes, name, anonymise));
             }
         }
-        if skipped > 0 {
+        if !skipped.is_empty() {
             self.status = Some(format!(
-                "{skipped} file(s) skipped: only images can be sent so far (other files go through OneDrive, which isn't wired up yet)."
+                "Couldn't stage {}: unreadable, or over 250 MB (the limit here for now).",
+                skipped.join(", ")
             ));
         }
         cx.notify();
     }
 
-    pub(super) fn has_pending_images(&self) -> bool {
-        !self.pending_images.is_empty()
+    pub(super) fn has_pending_attachments(&self) -> bool {
+        !self.pending_images.is_empty() || !self.pending_files.is_empty()
     }
 
     /// The composer's attach button: a file picker, staged like a drop.
@@ -9618,7 +9696,174 @@ impl AppRoot {
                     ),
             );
         }
+        for (ix, pending) in self.pending_files.iter().enumerate() {
+            let corner_button = |id: String, glyph: &'static str, on: bool| {
+                div()
+                    .id(SharedString::from(id))
+                    .size(px(20.))
+                    .rounded_full()
+                    .bg(if on { t.accent } else { gpui::black().opacity(0.6) })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .active(|d| d.opacity(0.7))
+                    .child(icon(glyph, 12., gpui::white()))
+            };
+            let anonymised = pending.anonymise;
+            let ext = pending.name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default();
+            strip = strip.child(
+                v_flex()
+                    .w(px(132.))
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .relative()
+                            .h(px(80.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(t.border)
+                            .bg(t.inset)
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(4.))
+                            .child(icon("file", 26., t.text_tertiary))
+                            .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_tertiary).child(ext))
+                            .child(
+                                h_flex()
+                                    .absolute()
+                                    .top(px(3.))
+                                    .right(px(3.))
+                                    .gap(px(3.))
+                                    .child(
+                                        corner_button(format!("anon-file-{ix}"), "venetian-mask", anonymised)
+                                            .tooltip(move |window, cx| {
+                                                gpui_component::tooltip::Tooltip::new(if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }).build(window, cx)
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(p) = this.pending_files.get_mut(ix) {
+                                                    p.anonymise = !p.anonymise;
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(corner_button(format!("rm-file-{ix}"), "x", false).on_click(cx.listener(move |this, _, _, cx| {
+                                        if ix < this.pending_files.len() {
+                                            this.pending_files.remove(ix);
+                                        }
+                                        cx.notify();
+                                    }))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(2.))
+                            .text_size(px(11.))
+                            .text_color(if anonymised { t.text_tertiary } else { t.text_secondary })
+                            .truncate()
+                            .child(pending.upload_name().to_string()),
+                    ),
+            );
+        }
         super::composer::composer_column(strip).into_any_element()
+    }
+
+    /// A message's shared files as cards: the name and kind, opening in the
+    /// browser, with a button that saves the file to Downloads.
+    fn render_file_cards(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hover_bg = t.overlay;
+        msg.files
+            .iter()
+            .enumerate()
+            .map(|(n, file)| {
+                let (open_url, download) = (file.url.clone(), file.clone());
+                let pending = file.url.is_empty();
+                h_flex()
+                    .id(SharedString::from(format!("file-{}-{n}", msg.id)))
+                    .mt(px(6.))
+                    .w(px(300.))
+                    .max_w_full()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(t.raised)
+                    .border_1()
+                    .border_color(t.border)
+                    .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
+                    .child(icon("file", 22., t.accent))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).truncate().child(file.name.clone()))
+                            .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(if pending {
+                                "Uploading…".to_string()
+                            } else if file.ext.is_empty() {
+                                "File".to_string()
+                            } else {
+                                file.ext.to_uppercase()
+                            })),
+                    )
+                    .when(!pending, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("file-dl-{}-{n}", msg.id)))
+                                .size(px(26.))
+                                .rounded(px(6.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(move |d| d.bg(hover_bg))
+                                .child(icon("download", 14., t.text_secondary))
+                                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Save to Downloads").build(window, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.download_file_card(&download, cx);
+                                })),
+                        )
+                    })
+                    .on_click(move |_, _, cx| {
+                        if !open_url.is_empty() {
+                            cx.open_url(&open_url);
+                        }
+                    })
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Save a shared file to Downloads, resolved through the shares API so
+    /// the link's own permissions apply.
+    fn download_file_card(&mut self, file: &crate::util::FileCard, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let (url, name) = (file.url.clone(), file.name.clone());
+        self.status = Some(format!("Downloading {name}…"));
+        self.status_shown = None;
+        self.downloads_active += 1;
+        cx.notify();
+        self.spawn_api(
+            cx,
+            async move {
+                let (_, _, info) = client.share_link_item(&url).await?;
+                let path = unique_path(&downloads_dir(), &name);
+                client.download_to_file(&info.download_url, &path).await?;
+                Ok(path)
+            },
+            |this, result, cx| {
+                this.downloads_active = this.downloads_active.saturating_sub(1);
+                this.status = Some(match result {
+                    Ok(path) => format!("Saved {}", path.display()),
+                    Err(e) => format!("Download failed: {e:#}"),
+                });
+                this.status_shown = None;
+                cx.notify();
+            },
+        );
     }
 
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -9758,7 +10003,7 @@ impl AppRoot {
                     // menu item clears the window selection before any action
                     // could read it, so dispatching Copy would copy nothing.
             )
-            .children((!self.pending_images.is_empty()).then(|| self.render_pending_images(cx)))
+            .children(self.has_pending_attachments().then(|| self.render_pending_images(cx)))
             .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
             .child(self.render_composer_view(has_selection, sending, cx));
         div()
@@ -10824,6 +11069,7 @@ impl AppRoot {
             .collect();
         let (bubble_images, bare_images): (Vec<AnyElement>, Vec<AnyElement>) =
             if image_only { (Vec::new(), images) } else { (images, Vec::new()) };
+        let file_cards = self.render_file_cards(msg, &t, cx);
         if msg.from_me {
             // Own messages: right-aligned rounded bubble.
             return h_flex()
@@ -10890,6 +11136,7 @@ impl AppRoot {
                                                     // Images sent with text sit inside the bubble,
                                                     // under it, as the official client lays them out.
                                                     .children(bubble_images)
+                                                    .children(file_cards)
                                                     .into_any_element()
                                             })
                                         })
@@ -11032,6 +11279,7 @@ impl AppRoot {
                                                     .relative()
                                                     .children(self.flash_overlay(&msg.id, &t))
                                                 .children(bubble_images)
+                                                .children(file_cards)
                                                 .into_any_element()
                                         })
                                     })
@@ -12892,7 +13140,8 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
             // Skip messages with neither visible text nor images (control
             // markup). Emoji-only messages have no text but keep their inline
             // `<img>` emoji, so they must survive this filter.
-            if recording.is_none() && call_event.is_none() && html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img")
+            let files = crate::util::parse_file_cards(m.properties.as_ref());
+            if recording.is_none() && call_event.is_none() && html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img") && files.is_empty()
             {
                 return None;
             }
@@ -12934,6 +13183,7 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                     .map(String::from),
                 pending: false,
                 images,
+                files,
                 forwarded: m.forward_context(),
                 recording,
                 thread_root: None,
