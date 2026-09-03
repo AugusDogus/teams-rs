@@ -199,6 +199,21 @@ async fn main() -> Result<()> {
                 if let Some(p) = &m.properties { println!("props keys: {:?}", p.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
             }
         }
+        "posts" => {
+            // Which posts queries a channel accepts: `posts <channel id> <team id>`.
+            let channel = std::env::args().nth(2).context("channel id")?;
+            let team = std::env::args().nth(3).context("team id")?;
+            for query in ["modality=conversational", "threadedPostsOnly=true", "threadedPostsOnly=true&includeRcMetadata=true", ""] {
+                let (status, text) = client.channel_posts_raw(&channel, &team, query).await?;
+                let v = serde_json::from_str::<serde_json::Value>(&text).ok();
+                let posts = v.as_ref().and_then(|v| v.get("posts").and_then(|p| p.as_array()).cloned()).unwrap_or_default();
+                let with_replies = posts.iter().filter(|p| p.get("replies").and_then(|r| r.get("messages").or(r.get("replyChain")).and_then(|m| m.as_array())).is_some_and(|a| !a.is_empty())).count();
+                let first_keys = posts.first().and_then(|p| p.as_object()).map(|o| o.keys().cloned().collect::<Vec<_>>());
+                let reply_keys = posts.iter().find_map(|p| p.get("replies").and_then(|r| r.as_object()).map(|o| o.keys().cloned().collect::<Vec<_>>()));
+                println!("{query:50} -> {status} posts={} with_replies={with_replies} {}", posts.len(), if status >= 300 { text.chars().take(200).collect::<String>() } else { String::new() });
+                if status < 300 { println!("   post keys {first_keys:?}\n   replies keys {reply_keys:?}"); }
+            }
+        }
         "forwarded" => {
             // The raw originalMessageContext of forwarded messages in a chat.
             let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());

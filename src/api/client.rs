@@ -19,6 +19,10 @@ fn trace_request(method: &str, url: &str) {
 pub struct TeamsClient {
     http: reqwest::Client,
     tokens: Arc<TokenManager>,
+    /// Channels the service refuses the threaded-posts query for ("undefined
+    /// modality": classic channels, whose roots page carries their replies).
+    /// Shared across clones, so each is asked only once.
+    classic_channels: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
 /// Percent-encode a conversation id for use as a path segment
@@ -41,6 +45,7 @@ impl TeamsClient {
         Self {
             http: reqwest::Client::new(),
             tokens,
+            classic_channels: Arc::default(),
         }
     }
 
@@ -1023,7 +1028,24 @@ impl TeamsClient {
     /// replies. Merged by post id.
     pub async fn get_channel_posts(&self, channel_id: &str, team_id: &str) -> Result<crate::api::models::PostsResponse> {
         let roots = self.channel_posts_page(channel_id, team_id, "modality=conversational").await?;
-        let threaded = self.channel_posts_page(channel_id, team_id, "threadedPostsOnly=true").await?;
+        let classic = self.classic_channels.lock().map(|c| c.contains(channel_id)).unwrap_or(false);
+        if classic {
+            return Ok(roots);
+        }
+        // Channels with the conversational (threads) modality keep replies in
+        // a second query; a classic channel rejects that query, and its roots
+        // page already carries each post's replies.
+        let threaded = match self.channel_posts_page(channel_id, team_id, "threadedPostsOnly=true").await {
+            Ok(page) => page,
+            Err(e) if e.to_string().contains("undefined modality") => {
+                log::info!("channel {channel_id} is a classic channel (no threads modality); using its roots page alone");
+                if let Ok(mut c) = self.classic_channels.lock() {
+                    c.insert(channel_id.to_string());
+                }
+                return Ok(roots);
+            }
+            Err(e) => return Err(e),
+        };
         let mut merged = roots;
         for post in threaded.posts {
             match merged.posts.iter_mut().find(|p| p.id == post.id) {
@@ -1032,6 +1054,23 @@ impl TeamsClient {
             }
         }
         Ok(merged)
+    }
+
+    /// Status and body of one posts query, for probing what a channel accepts.
+    pub async fn channel_posts_raw(&self, channel_id: &str, team_id: &str, query: &str) -> Result<(u16, String)> {
+        let token = self.tokens.token(consts::RES_CSA).await?;
+        let url = format!(
+            "{}/api/csa/{}/api/v1/containers/{}/posts?{}&pageSize=40&teamId={}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(channel_id),
+            query,
+            team_id
+        );
+        let resp = self.http.get(&url).bearer_auth(token).send().await.context("channel posts request failed")?;
+        let status = resp.status().as_u16();
+        let text = resp.text().await.context("reading channel posts")?;
+        Ok((status, text))
     }
 
     async fn channel_posts_page(&self, channel_id: &str, team_id: &str, query: &str) -> Result<crate::api::models::PostsResponse> {
