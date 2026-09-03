@@ -234,13 +234,13 @@ impl MsgLoc {
     }
 }
 
-/// A meeting transcript open over the transcript.
+/// A recording's recap, open over the chat.
 #[derive(Clone)]
-struct TranscriptView {
-    title: String,
-    /// The recording's Play link, the key its transcript is cached under.
-    href: String,
-    /// Still on its way (or failed: the error text).
+struct RecapView {
+    card: RecordingCard,
+    /// When the recording was posted, as the message shows it.
+    when: String,
+    /// The transcript is still on its way (or failed: the error text).
     loading: bool,
     error: Option<String>,
 }
@@ -778,8 +778,11 @@ pub struct AppRoot {
     /// The link the message menu was opened on, if the right-click landed
     /// on one; else the menu offers the message's first link.
     menu_link: Option<String>,
-    /// A recording's transcript being read in the overlay.
-    transcript_view: Option<TranscriptView>,
+    /// A recording's recap open over the chat: the video and its
+    /// transcript side by side, as the official client's Recap tab.
+    recap: Option<RecapView>,
+    /// The recap's transcript search box.
+    recap_search: Entity<InputState>,
     /// Downloads under way: their toast stays up until they end.
     downloads_active: usize,
     /// Transcripts already fetched, by the recording's Play link.
@@ -1262,6 +1265,13 @@ impl AppRoot {
             }
         })
         .detach();
+        let recap_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search transcript"));
+        cx.subscribe(&recap_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
 
         let input =
             cx.new(|cx| {
@@ -1460,7 +1470,8 @@ impl AppRoot {
             reaction_picker: None,
             msg_menu: None,
             menu_link: None,
-            transcript_view: None,
+            recap: None,
+            recap_search,
             transcripts: HashMap::new(),
             downloads_active: 0,
             forward_source: None,
@@ -3231,110 +3242,113 @@ impl AppRoot {
     /// A meeting recording message as the official client's tile: the
     /// thumbnail under a play badge, then the title and duration; clicking
     /// opens the recording in the browser (SharePoint plays it there).
-    /// A meeting recording, drawn as the official client's recap card: the
-    /// title and when it was, a thumbnail that plays it, and buttons to read
-    /// the transcript here or save the video or transcript to Downloads.
+    /// A meeting recording in the chat, as the official client's card: the
+    /// title and when, a View recap button, and under "Content" a
+    /// Transcript chip beside the thumbnail. Everything opens the recap.
     fn render_recording_card(&self, msg: &MessageVm, card: &RecordingCard, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let thumb = card.thumbnail_id.as_ref().and_then(|id| self.msg_images.get(id)).cloned();
-        let href = card.href.clone();
         let hover_bg = t.overlay;
-        let msg_id = msg.id.clone();
-        let button = |id: &str, label: &'static str, glyph: &'static str| {
-            div()
-                .id(SharedString::from(format!("rec-{id}-{msg_id}")))
-                .h(px(28.))
-                .px(px(10.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .bg(t.sidebar_item_background)
-                .text_size(px(12.5))
-                .text_color(t.text)
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .active(|d| d.opacity(0.7))
-                .child(icon(glyph, 13., t.text_secondary))
-                .child(label)
-        };
+        let (c_recap, c_chip, c_thumb) = (card.clone(), card.clone(), card.clone());
+        let (w_recap, w_chip, w_thumb) = (msg.time.clone(), msg.time.clone(), msg.time.clone());
         let mut tile = div()
             .id(SharedString::from(format!("rec-tile-{}", msg.id)))
             .relative()
-            .w(px(168.))
-            .h(px(94.))
-            .rounded(px(8.))
+            .w(px(108.))
+            .h(px(60.))
+            .rounded(px(6.))
             .overflow_hidden()
             .flex_none()
             .bg(t.overlay)
             .cursor_pointer()
-            .on_click({
-                let href = href.clone();
-                move |_, _, cx| cx.open_url(&href)
-            });
+            .on_click(cx.listener(move |this, _, _, cx| this.open_recap(&c_thumb, &w_thumb, cx)));
         tile = match thumb {
             Some(img) => tile.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover)),
-            None => tile.child(div().size_full().flex().items_center().justify_center().child(icon("video", 22., t.text_ghost))),
+            None => tile.child(div().size_full().flex().items_center().justify_center().child(icon("video", 18., t.text_ghost))),
         };
-        tile = tile
-            .child(
-                div().absolute().inset_0().flex().items_center().justify_center().child(
-                    div()
-                        .size(px(34.))
-                        .rounded_full()
-                        .bg(gpui::black().opacity(0.55))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().text_size(px(13.)).text_color(gpui::white()).child("▶")),
-                ),
+        tile = tile.when_some(card.duration.clone(), |d, dur| {
+            d.child(
+                div()
+                    .absolute()
+                    .right(px(4.))
+                    .bottom(px(4.))
+                    .px(px(4.))
+                    .rounded(px(3.))
+                    .bg(gpui::black().opacity(0.65))
+                    .text_size(px(10.))
+                    .text_color(gpui::white())
+                    .child(dur),
             )
-            .when_some(card.duration.clone(), |d, dur| {
-                d.child(
-                    div()
-                        .absolute()
-                        .right(px(6.))
-                        .bottom(px(6.))
-                        .px(px(5.))
-                        .py(px(1.))
-                        .rounded(px(4.))
-                        .bg(gpui::black().opacity(0.65))
-                        .text_size(px(10.5))
-                        .text_color(gpui::white())
-                        .child(dur),
-                )
-            });
-        let (c_play, c_read, c_video, c_vtt) = (card.clone(), card.clone(), card.clone(), card.clone());
+        });
         v_flex()
-            .w(px(420.))
-            .p(px(12.))
-            .gap(px(10.))
+            .w(px(440.))
+            .p(px(14.))
+            .gap(px(12.))
             .rounded(px(10.))
             .bg(t.raised)
             .border_1()
             .border_color(t.border)
             .child(
-                h_flex().gap(px(8.)).items_center().child(icon("video", 15., t.accent)).child(
-                    v_flex()
-                        .min_w_0()
-                        .gap(px(1.))
-                        .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.text_with_names(&card.title)))
-                        .child(
-                            div().text_size(px(11.5)).text_color(t.text_tertiary).child(match &card.duration {
-                                Some(d) => format!("Recorded {} · {}", msg.time, d),
-                                None => format!("Recorded {}", msg.time),
-                            }),
-                        ),
-                ),
+                h_flex()
+                    .items_start()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.text_with_names(&card.title)))
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(match &card.duration {
+                                Some(d) => format!("{} · {}", msg.time, d),
+                                None => msg.time.clone(),
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("rec-recap-{}", msg.id)))
+                            .flex_none()
+                            .h(px(30.))
+                            .px(px(12.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .bg(t.accent)
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::white())
+                            .cursor_pointer()
+                            .active(|d| d.opacity(0.8))
+                            .child("View recap")
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_recap(&c_recap, &w_recap, cx))),
+                    ),
             )
+            .child(div().h(px(1.)).bg(t.border))
+            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_secondary).child("Content"))
             .child(
-                h_flex().gap(px(12.)).items_start().child(tile).child(
-                    v_flex()
-                        .gap(px(6.))
-                        .child(button("play", "Play", "video").on_click(cx.listener(move |_, _, _, cx| cx.open_url(&c_play.href))))
-                        .child(button("read", "Transcript", "reply").on_click(cx.listener(move |this, _, _, cx| this.open_transcript(&c_read, cx))))
-                        .child(button("video", "Download video", "image").on_click(cx.listener(move |this, _, _, cx| this.download_recording(&c_video, cx))))
-                        .child(button("vtt", "Download transcript", "paperclip").on_click(cx.listener(move |this, _, _, cx| this.download_transcript(&c_vtt, cx)))),
-                ),
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("rec-chip-{}", msg.id)))
+                            .h(px(30.))
+                            .px(px(10.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .border_1()
+                            .border_color(t.border_strong)
+                            .text_size(px(12.5))
+                            .text_color(t.text)
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .active(|d| d.opacity(0.7))
+                            .child(icon("reply", 13., t.text_secondary))
+                            .child("Transcript")
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_recap(&c_chip, &w_chip, cx))),
+                    )
+                    .child(tile),
             )
             .into_any_element()
     }
@@ -3366,12 +3380,12 @@ impl AppRoot {
                 match result {
                     Ok(vtt) => {
                         this.transcripts.insert(key.clone(), crate::util::parse_vtt(&vtt));
-                        if let Some(view) = this.transcript_view.as_mut().filter(|v| v.href == key) {
+                        if let Some(view) = this.recap.as_mut().filter(|v| v.card.href == key) {
                             view.loading = false;
                         }
                     }
                     Err(e) => {
-                        if let Some(view) = this.transcript_view.as_mut().filter(|v| v.href == key) {
+                        if let Some(view) = this.recap.as_mut().filter(|v| v.card.href == key) {
                             view.loading = false;
                             view.error = Some(format!("{e:#}"));
                         }
@@ -3382,9 +3396,9 @@ impl AppRoot {
         );
     }
 
-    fn open_transcript(&mut self, card: &RecordingCard, cx: &mut Context<Self>) {
+    fn open_recap(&mut self, card: &RecordingCard, when: &str, cx: &mut Context<Self>) {
         let cached = self.transcripts.contains_key(&card.href);
-        self.transcript_view = Some(TranscriptView { title: card.title.clone(), href: card.href.clone(), loading: !cached, error: None });
+        self.recap = Some(RecapView { card: card.clone(), when: when.to_string(), loading: !cached, error: None });
         self.fetch_transcript(card, cx);
         cx.notify();
     }
@@ -3452,44 +3466,175 @@ impl AppRoot {
         );
     }
 
-    /// The transcript overlay: speaker turns with their time.
-    fn render_transcript_view(&self, view: &TranscriptView, cx: &mut Context<Self>) -> AnyElement {
+    /// The recap: the recording (its thumbnail, playing in the browser) with
+    /// Watch and Download beside it, and the transcript with search and
+    /// Download in a pane on the right.
+    fn render_recap(&self, view: &RecapView, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let cues = self.transcripts.get(&view.href);
-        let mut body = v_flex().id("transcript-body").flex_1().min_h_0().overflow_y_scroll().px(px(18.)).py(px(12.)).gap(px(10.));
+        let card = &view.card;
+        let button = |id: &'static str, label: &'static str, glyph: &'static str, filled: bool| {
+            div()
+                .id(id)
+                .h(px(30.))
+                .px(px(12.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .active(|d| d.opacity(0.75))
+                .map(|d| {
+                    if filled {
+                        d.bg(t.accent).text_color(gpui::white()).font_weight(FontWeight::SEMIBOLD).child(icon(glyph, 13., gpui::white()))
+                    } else {
+                        d.bg(t.sidebar_item_background).text_color(t.text).hover(move |d| d.bg(hover_bg)).child(icon(glyph, 13., t.text_secondary))
+                    }
+                })
+                .child(label)
+        };
+        let thumb = card.thumbnail_id.as_ref().and_then(|id| self.msg_images.get(id)).cloned();
+        let href = card.href.clone();
+        let mut player = div()
+            .id("recap-player")
+            .relative()
+            .w_full()
+            .h(px(420.))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .bg(gpui::black())
+            .cursor_pointer()
+            .on_click({
+                let href = href.clone();
+                move |_, _, cx| cx.open_url(&href)
+            });
+        player = match thumb {
+            Some(img) => player.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
+            None => player.child(div().size_full().flex().items_center().justify_center().child(icon("video", 40., t.text_ghost))),
+        };
+        player = player.child(
+            div().absolute().inset_0().flex().items_center().justify_center().child(
+                div()
+                    .size(px(72.))
+                    .rounded_full()
+                    .bg(gpui::black().opacity(0.6))
+                    .border_2()
+                    .border_color(gpui::white().opacity(0.9))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().text_size(px(28.)).text_color(gpui::white()).child("▶")),
+            ),
+        );
+        let (c_watch, c_video, c_vtt) = (card.clone(), card.clone(), card.clone());
+        let video_side = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(14.))
+            .child(player)
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(button("recap-watch", "Watch in browser", "video", true).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&c_watch.href))))
+                    .child(button("recap-dl-video", "Download video", "image", false).on_click(cx.listener(move |this, _, _, cx| this.download_recording(&c_video, cx)))),
+            )
+            .child(
+                div().text_size(px(12.5)).text_color(t.text_tertiary).child(match &card.duration {
+                    Some(d) => format!("Recorded {} · {} · Playback runs in your browser.", view.when, d),
+                    None => format!("Recorded {} · Playback runs in your browser.", view.when),
+                }),
+            );
+        let query = self.recap_search.read(cx).value().trim().to_lowercase();
+        let cues = self.transcripts.get(&card.href);
+        let mut list = v_flex().id("recap-transcript").flex_1().min_h_0().overflow_y_scroll().px(px(14.)).py(px(10.)).gap(px(12.));
         if view.loading {
-            body = body.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("Loading the transcript…"));
+            list = list.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("Loading the transcript…"));
         } else if let Some(err) = &view.error {
-            body = body.child(div().text_size(px(13.)).text_color(t.danger).child(err.clone()));
+            list = list.child(div().text_size(px(13.)).text_color(t.danger).child(err.clone()));
         } else if let Some(cues) = cues {
-            if cues.is_empty() {
-                body = body.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("The transcript is empty."));
+            let shown: Vec<(usize, &crate::util::VttCue)> = cues
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| query.is_empty() || c.text.to_lowercase().contains(&query) || c.speaker.as_deref().is_some_and(|sp| sp.to_lowercase().contains(&query)))
+                .collect();
+            if shown.is_empty() {
+                list = list.child(div().text_size(px(13.)).text_color(t.text_tertiary).child(if cues.is_empty() { "The transcript is empty." } else { "Nothing matches." }));
             }
-            for (n, cue) in cues.iter().enumerate() {
-                body = body.child(
-                    v_flex()
-                        .gap(px(2.))
+            for (n, cue) in shown {
+                let name = cue.speaker.clone().unwrap_or_else(|| "Unknown".into());
+                let id = self.names.iter().find(|(_, v)| **v == name).map(|(k, _)| k.clone());
+                list = list.child(
+                    h_flex()
+                        .items_start()
+                        .gap(px(10.))
+                        .child(div().pt(px(1.)).child(self.look().avatar_el(&self.shown_name(&name), &name, id.as_deref(), 26.)))
                         .child(
-                            h_flex()
-                                .gap(px(8.))
-                                .items_baseline()
-                                .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(cue.speaker.as_deref().unwrap_or("Unknown"))))
-                                .child(div().text_size(px(11.)).text_color(t.text_ghost).child(cue.start.clone())),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.5))
-                                .text_color(t.text_secondary)
-                                .child(TextView::html(SharedString::from(format!("vtt-{}-{n}", view.href.len())), escape_text(&cue.text)).selectable(true)),
+                            v_flex()
+                                .min_w_0()
+                                .flex_1()
+                                .gap(px(2.))
+                                .child(
+                                    h_flex()
+                                        .gap(px(8.))
+                                        .items_baseline()
+                                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&name)))
+                                        .child(div().text_size(px(11.)).text_color(t.text_ghost).child(cue.start.clone())),
+                                )
+                                .child(
+                                    div().text_size(px(13.)).text_color(t.text_secondary).child(
+                                        TextView::html(SharedString::from(format!("vtt-{}-{n}", card.href.len())), escape_text(&cue.text)).selectable(true),
+                                    ),
+                                ),
                         ),
                 );
             }
         }
+        let transcript_side = v_flex()
+            .w(px(400.))
+            .flex_none()
+            .h_full()
+            .rounded(px(10.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(t.border)
+            .bg(t.inset)
+            .child(
+                v_flex()
+                    .px(px(14.))
+                    .pt(px(12.))
+                    .pb(px(10.))
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Transcript"))
+                            .child(button("recap-dl-vtt", "Download", "paperclip", false).on_click(cx.listener(move |this, _, _, cx| this.download_transcript(&c_vtt, cx)))),
+                    )
+                    .child(
+                        div()
+                            .h(px(30.))
+                            .px(px(9.))
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(t.border_strong)
+                            .bg(t.raised)
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .child(icon("search", 13., t.text_tertiary))
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.recap_search).appearance(false))),
+                    ),
+            )
+            .child(list);
         let panel = v_flex()
-            .id("transcript-panel")
-            .w(px(720.))
-            .h(px(640.))
+            .id("recap-panel")
+            .w(px(1140.))
+            .max_w_full()
+            .h(px(700.))
             .max_h_full()
             .rounded(px(12.))
             .bg(t.raised)
@@ -3500,15 +3645,22 @@ impl AppRoot {
             .child(
                 h_flex()
                     .px(px(18.))
-                    .h(px(46.))
+                    .h(px(50.))
                     .items_center()
                     .justify_between()
                     .border_b_1()
                     .border_color(t.border)
-                    .child(div().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(format!("Transcript · {}", view.title)))
+                    .child(
+                        h_flex()
+                            .gap(px(10.))
+                            .items_center()
+                            .child(icon("video", 16., t.accent))
+                            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(self.text_with_names(&card.title)))
+                            .child(div().text_size(px(12.5)).text_color(t.text_tertiary).child(view.when.clone())),
+                    )
                     .child(
                         div()
-                            .id("transcript-close")
+                            .id("recap-close")
                             .size(px(26.))
                             .rounded(px(6.))
                             .flex()
@@ -3518,27 +3670,28 @@ impl AppRoot {
                             .hover(move |d| d.bg(hover_bg))
                             .child(icon("x", 14., t.text_secondary))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.transcript_view = None;
+                                this.recap = None;
                                 cx.notify();
                             })),
                     ),
             )
-            .child(body);
+            .child(h_flex().flex_1().min_h_0().p(px(18.)).gap(px(18.)).items_start().child(video_side).child(transcript_side));
         super::motion::modal_in(
-            "transcript-in",
+            "recap-in",
             div()
-                .id("transcript-scrim")
+                .id("recap-scrim")
                 .absolute()
                 .inset_0()
+                .p(px(24.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(gpui::hsla(0., 0., 0., 0.55))
+                .bg(gpui::hsla(0., 0., 0., 0.6))
                 .occlude()
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.transcript_view = None;
+                        this.recap = None;
                         cx.notify();
                     }),
                 )
@@ -10155,8 +10308,8 @@ impl Render for AppRoot {
                     // Alt+Up / Alt+Down walk the sidebar.
                     this.select_adjacent_conversation(ks.key == "down", cx);
                     cx.stop_propagation();
-                } else if ks.key == "escape" && this.transcript_view.is_some() {
-                    this.transcript_view = None;
+                } else if ks.key == "escape" && this.recap.is_some() {
+                    this.recap = None;
                     cx.notify();
                     cx.stop_propagation();
                 } else if ks.key == "escape"
@@ -10235,7 +10388,7 @@ impl Render for AppRoot {
             })
             // Above the lightbox: the image menu opens from there too.
             .when_some(self.image_menu.clone(), |d, (oid, pos)| d.child(self.render_image_menu(oid, pos, cx)))
-            .when_some(self.transcript_view.clone(), |d, view| d.child(self.render_transcript_view(&view, cx)))
+            .when_some(self.recap.clone(), |d, view| d.child(self.render_recap(&view, cx)))
             .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
             .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)));
         let content = self.with_frame_hud(self.with_autoscroll(content, cx), window);
