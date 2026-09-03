@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{div, px, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, WeakEntity, Window};
+use gpui::{div, px, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window};
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
@@ -59,6 +59,56 @@ impl Render for ComposerView {
         let has_text = !self.input.read(cx).value().trim().is_empty();
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_images()));
         let hover_bg = t.overlay;
+        // The @mention picker, over the box while an `@query` is typed:
+        // the matching people, the chosen one lit; a click or Enter puts
+        // them in.
+        let mut picker = None;
+        if let Some(app) = self.app.upgrade() {
+            let app = app.read(cx);
+            if let Some(state) = &app.mention_picker {
+                let look = app.look();
+                let mut list = v_flex().p(px(4.)).gap(px(1.));
+                for (ix, (id, name)) in state.items.iter().enumerate() {
+                    list = list.child(
+                        h_flex()
+                            .id(SharedString::from(format!("mention-{ix}")))
+                            .gap(px(8.))
+                            .items_center()
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .when(ix == state.selected, |d| d.bg(hover_bg))
+                            .hover(move |d| d.bg(hover_bg))
+                            .cursor_pointer()
+                            .child(look.avatar_el(&look.shown_name(name), id, Some(id), 22.))
+                            .child(div().text_size(px(13.)).child(look.name_el(name)))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.with_app(cx, |app, cx| app.pick_mention(ix, cx));
+                                }),
+                            ),
+                    );
+                }
+                picker = Some(
+                    div()
+                        .absolute()
+                        .left(px(16.))
+                        .bottom(gpui::relative(1.))
+                        .pb(px(6.))
+                        .w(px(280.))
+                        .occlude()
+                        .child(
+                            list.bg(t.raised)
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .shadow_md(),
+                        ),
+                );
+            }
+        }
         let button = |id: &'static str, name: &'static str, color: gpui::Hsla| {
             div()
                 .id(id)
@@ -78,8 +128,10 @@ impl Render for ComposerView {
             .justify_center()
             .child(
                 v_flex()
+                    .relative()
                     .w_full()
                     .max_w(px(MAX_W))
+                    .when_some(picker, |col, picker| col.child(picker))
                     .px(px(16.))
                     .pt(px(4.))
                     .pb(px(if has_text { 6. } else { 14. }))

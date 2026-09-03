@@ -510,6 +510,18 @@ struct FailedSend {
     conv_id: String,
     html: String,
     images: Vec<(Vec<u8>, &'static str, Option<(f32, f32)>)>,
+    /// The `mentions` property, when people were mentioned.
+    mentions: Option<String>,
+}
+
+/// The @mention picker over the composer: where the `@` is in the text,
+/// who matches what was typed after it, and which of them is up.
+#[derive(Clone)]
+pub(super) struct MentionPicker {
+    pub(super) at: usize,
+    /// `(object id, name)`.
+    pub(super) items: Vec<(String, String)>,
+    pub(super) selected: usize,
 }
 
 /// The reaction picker's target id when it is picking for the composer
@@ -853,6 +865,15 @@ pub struct AppRoot {
     /// Text (an emoji) to insert into the composer on the next frame, which
     /// has the window the input needs.
     composer_insert_pending: Option<String>,
+    /// A replacement queued for the composer (a picked mention going in
+    /// over its `@query`), applied at the next render, where the window
+    /// is at hand.
+    composer_replace_pending: Option<(std::ops::Range<usize>, String)>,
+    /// The @mention picker, while an `@query` is being typed.
+    pub(super) mention_picker: Option<MentionPicker>,
+    /// People picked into the composer so far: their `@name` becomes a
+    /// mention when the message goes out.
+    composer_mentions: Vec<crate::util::Mention>,
     /// The "new messages" line: drawn before the first message from someone
     /// else newer than this (the read position when the chat was opened
     /// unread), until the next chat is opened.
@@ -1329,11 +1350,18 @@ impl AppRoot {
         })
         .detach();
 
-        cx.subscribe(&input, |this, _input, event: &InputEvent, cx| {
-            // Shift+Enter is a line break; plain Enter sends.
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                this.send_current_message(cx);
+        cx.subscribe(&input, |this, _input, event: &InputEvent, cx| match event {
+            // Shift+Enter is a line break; plain Enter sends, or takes the
+            // mention picker's choice while it's up.
+            InputEvent::PressEnter { shift: false, .. } => {
+                if this.mention_picker.is_some() {
+                    this.pick_selected_mention(cx);
+                } else {
+                    this.send_current_message(cx);
+                }
             }
+            InputEvent::Change => this.update_mention_picker(cx),
+            _ => {}
         })
         .detach();
         cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -1509,6 +1537,9 @@ impl AppRoot {
             composing_reply: None,
             pending_images: Vec::new(),
             composer_insert_pending: None,
+            composer_replace_pending: None,
+            mention_picker: None,
+            composer_mentions: Vec::new(),
             unread_divider_after: None,
             presence_by_id: HashMap::new(),
             members_menu: None,
@@ -2933,7 +2964,7 @@ impl AppRoot {
 
     /// The current [`Look`] (streamer mode + loaded pictures) for drawing
     /// people and names; cheap to build (an `Arc` clone).
-    fn look(&self) -> Look {
+    pub(super) fn look(&self) -> Look {
         Look { streamer: self.prefs.streamer_mode, avatars: self.avatars.clone() }
     }
 
@@ -4268,6 +4299,8 @@ impl AppRoot {
         self.messages.clear();
         self.body_states.clear();
         self.transcript_order_base = 0;
+        self.mention_picker = None;
+        self.composer_mentions.clear();
         self.last_message_id = None;
         self.read_until = self.selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
         self.read_by_member.clear();
@@ -4637,7 +4670,13 @@ impl AppRoot {
             }
             return;
         }
-        let body = if text.is_empty() { String::new() } else { crate::util::compose_html(&text) };
+        let (body, mentions) = if text.is_empty() {
+            (String::new(), None)
+        } else {
+            crate::util::compose_html_mentions(&text, &self.composer_mentions)
+        };
+        self.composer_mentions.clear();
+        self.mention_picker = None;
         self.pending_clear = true;
         self.sending = true;
         cx.notify();
@@ -4645,7 +4684,7 @@ impl AppRoot {
         if let Some(edit_id) = self.editing_msg.take() {
             self.spawn_api(
                 cx,
-                async move { client.edit_message(&conv_id, &edit_id, &body).await },
+                async move { client.edit_message(&conv_id, &edit_id, &body, mentions.as_deref()).await },
                 |this, result, cx| {
                     this.sending = false;
                     match result {
@@ -4675,7 +4714,7 @@ impl AppRoot {
             .collect();
         let _ = client;
         self.show_pending_message(&html, &images, cx);
-        self.send_payload(conv_id, html, images, cx);
+        self.send_payload(conv_id, html, images, mentions, cx);
     }
 
     pub(super) fn open_search(&mut self, cx: &mut Context<Self>) {
@@ -6546,15 +6585,16 @@ impl AppRoot {
         conv_id: String,
         html: String,
         images: Vec<(Vec<u8>, &'static str, Option<(f32, f32)>)>,
+        mentions: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let client = self.client.clone();
-        let retry = FailedSend { conv_id: conv_id.clone(), html: html.clone(), images: images.clone() };
+        let retry = FailedSend { conv_id: conv_id.clone(), html: html.clone(), images: images.clone(), mentions: mentions.clone() };
         self.spawn_api(
             cx,
             async move {
                 if images.is_empty() {
-                    return client.send_message(&conv_id, &html).await;
+                    return client.send_message_with(&conv_id, &html, mentions.as_deref(), &[]).await;
                 }
                 // Upload each image, then send one message referencing them
                 // all (the official client's AMSImage markup).
@@ -6568,7 +6608,7 @@ impl AppRoot {
                     ));
                     ids.push(id);
                 }
-                client.send_message_with_ams(&conv_id, &html, &ids).await
+                client.send_message_with(&conv_id, &html, mentions.as_deref(), &ids).await
             },
             move |this, result, cx| {
                 this.sending = false;
@@ -6593,7 +6633,7 @@ impl AppRoot {
         self.status_shown = None;
         self.sending = true;
         cx.notify();
-        self.send_payload(failed.conv_id, failed.html, failed.images, cx);
+        self.send_payload(failed.conv_id, failed.html, failed.images, failed.mentions, cx);
     }
 
     /// Alt+Up / Alt+Down: the previous or next conversation in the sidebar.
@@ -9271,7 +9311,7 @@ impl AppRoot {
         if let Some(edit_id) = self.thread_editing.take() {
             self.spawn_api(
                 cx,
-                async move { client.edit_message(&target, &edit_id, &html).await },
+                async move { client.edit_message(&target, &edit_id, &html, None).await },
                 |this, result, cx| {
                     this.thread_sending = false;
                     if let Err(e) = result {
@@ -9358,6 +9398,103 @@ impl AppRoot {
     fn insert_emoji_into_composer(&mut self, key: &str, cx: &mut Context<Self>) {
         let glyph = self.emoji_unicode.get(key).cloned().unwrap_or_else(|| reaction_fallback(key).to_string());
         self.composer_insert_pending = Some(glyph);
+        cx.notify();
+    }
+
+    /// Who can be @mentioned here: the chat's members, or, in a channel
+    /// (whose roster isn't loaded), everyone we know by name. `(object id,
+    /// name)`, by name.
+    fn mention_candidates(&self) -> Vec<(String, String)> {
+        let chat = self.selected.as_deref().and_then(|id| self.find_chat(id));
+        let ids: Vec<String> = match chat {
+            Some(c) if c.user_id.is_some() => c.user_id.clone().into_iter().collect(),
+            Some(c) if !c.member_ids.is_empty() => c.member_ids.clone(),
+            _ => self.names.keys().filter(|id| **id != self.my_id).cloned().collect(),
+        };
+        let mut people: Vec<(String, String)> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let name = self.names.get(&id).cloned().or_else(|| (id == self.my_id).then(|| self.my_name.clone()))?;
+                Some((id, name))
+            })
+            .collect();
+        people.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        people.dedup_by(|a, b| a.0 == b.0);
+        people
+    }
+
+    /// The `@query` the cursor is at the end of, as `(offset of the '@',
+    /// query)`: an `@` at the start of a line or after whitespace, with no
+    /// line break since.
+    fn mention_query(text: &str, cursor: usize) -> Option<(usize, &str)> {
+        let before = text.get(..cursor)?;
+        let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+        let at = before[line_start..].rfind('@').map(|i| i + line_start)?;
+        if at > line_start && !before[..at].ends_with(char::is_whitespace) {
+            return None;
+        }
+        Some((at, &before[at + 1..]))
+    }
+
+    /// Recompute the mention picker from the composer's text and cursor.
+    fn update_mention_picker(&mut self, cx: &mut Context<Self>) {
+        let (text, cursor) = {
+            let state = self.input.read(cx);
+            (state.value().to_string(), state.cursor())
+        };
+        let picker = Self::mention_query(&text, cursor).and_then(|(at, query)| {
+            let query = query.trim_end();
+            // A pick just made: the name sits complete after its `@`.
+            if self.composer_mentions.iter().any(|m| m.name == query) {
+                return None;
+            }
+            let query = query.to_lowercase();
+            let items: Vec<(String, String)> = self
+                .mention_candidates()
+                .into_iter()
+                .filter(|(_, name)| {
+                    let name = name.to_lowercase();
+                    query.is_empty() || name.starts_with(&query) || name.split_whitespace().any(|w| w.starts_with(&query))
+                })
+                .take(8)
+                .collect();
+            (!items.is_empty()).then(|| MentionPicker { at, items, selected: 0 })
+        });
+        self.set_mention_picker(picker, cx);
+    }
+
+    fn set_mention_picker(&mut self, picker: Option<MentionPicker>, cx: &mut Context<Self>) {
+        self.mention_picker = picker;
+        self.composer.update(cx, |v, cx| v.refresh(cx));
+        cx.notify();
+    }
+
+    fn move_mention_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(picker) = &mut self.mention_picker {
+            let n = picker.items.len() as isize;
+            picker.selected = (picker.selected as isize + delta).rem_euclid(n) as usize;
+            self.composer.update(cx, |v, cx| v.refresh(cx));
+            cx.notify();
+        }
+    }
+
+    fn pick_selected_mention(&mut self, cx: &mut Context<Self>) {
+        if let Some(ix) = self.mention_picker.as_ref().map(|p| p.selected) {
+            self.pick_mention(ix, cx);
+        }
+    }
+
+    /// Put the picker's `ix`th person into the composer over the `@query`
+    /// as `@Name `, and remember them for the send.
+    pub(super) fn pick_mention(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(picker) = self.mention_picker.take() else { return };
+        let Some((id, name)) = picker.items.get(ix).cloned() else { return };
+        let cursor = self.input.read(cx).cursor().max(picker.at);
+        self.composer_replace_pending = Some((picker.at..cursor, format!("@{name} ")));
+        if !self.composer_mentions.iter().any(|m| m.name == name) {
+            self.composer_mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
+        }
+        self.composer.update(cx, |v, cx| v.refresh(cx));
         cx.notify();
     }
 
@@ -10302,6 +10439,14 @@ impl Render for AppRoot {
             let handle = self.input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if let Some((range, text)) = self.composer_replace_pending.take() {
+            self.input.update(cx, |state, cx| {
+                state.set_selected_range(range, cx);
+                state.replace(text, window, cx);
+            });
+            let handle = self.input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         let content = div()
             .size_full()
             .relative()
@@ -10316,6 +10461,11 @@ impl Render for AppRoot {
             // the action is taken here, ahead of the composer, and let
             // through whenever there is text to move around in.
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
+                if this.mention_picker.is_some() {
+                    this.move_mention_selection(-1, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 let composer_empty_and_focused = {
                     let input = this.input.read(cx);
                     input.value().trim().is_empty() && input.focus_handle(cx).is_focused(window)
@@ -10325,6 +10475,18 @@ impl Render for AppRoot {
                 }
                 if let Some(ix) = this.messages.iter().rposition(|m| m.from_me && m.recording.is_none() && !m.pending) {
                     this.start_edit(MsgLoc::Feed(ix), cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::MoveDown, _, cx| {
+                if this.mention_picker.is_some() {
+                    this.move_mention_selection(1, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, _, cx| {
+                if this.mention_picker.is_some() {
+                    this.set_mention_picker(None, cx);
                     cx.stop_propagation();
                 }
             }))

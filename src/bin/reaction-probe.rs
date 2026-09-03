@@ -45,7 +45,7 @@ async fn main() -> Result<()> {
         "off" => client.set_reaction(&conv, &msg.id, &key, false).await?,
         "edit" => {
             let html = std::env::args().nth(4).unwrap_or_else(|| "<p>edited by reaction-probe</p>".into());
-            client.edit_message(&conv, &msg.id, &html).await?
+            client.edit_message(&conv, &msg.id, &html, None).await?
         }
         _ => return Ok(()),
     }

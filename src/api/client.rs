@@ -306,17 +306,20 @@ impl TeamsClient {
     }
 
     /// Edit one of our messages in place: PUT the new HTML over the old id.
-    pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str) -> Result<()> {
+    pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str, mentions: Option<&str>) -> Result<()> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
         let display_name = self.tokens.display_name().await.unwrap_or_default();
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "content": html,
             "messagetype": "RichText/Html",
             "contenttype": "Text",
             "imdisplayname": display_name,
             "from": format!("8:orgid:{user_id}"),
         });
+        if let Some(mentions) = mentions {
+            body["properties"] = serde_json::json!({ "mentions": mentions });
+        }
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}",
             consts::API_BASE,
@@ -1442,6 +1445,17 @@ impl TeamsClient {
     /// Send an HTML message to a conversation. Returns on 201.
     pub async fn send_message(&self, conv_id: &str, html: &str) -> Result<()> {
         self.post_message(conv_id, html, serde_json::json!({}), &[]).await
+    }
+
+    /// Send a message that may mention people (`mentions` is the property
+    /// naming them, as `util::compose_html_mentions` builds it) and may
+    /// reference uploaded images.
+    pub async fn send_message_with(&self, conv_id: &str, html: &str, mentions: Option<&str>, ams_ids: &[String]) -> Result<()> {
+        let properties = match mentions {
+            Some(m) => serde_json::json!({ "mentions": m }),
+            None => serde_json::json!({}),
+        };
+        self.post_message(conv_id, html, properties, ams_ids).await
     }
 
     /// Send a message whose body references uploaded AMS objects (images):

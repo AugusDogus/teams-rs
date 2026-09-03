@@ -152,6 +152,64 @@ fn escape(s: &str) -> String {
 /// literal, and URLs are never reformatted (underscores in a link are part
 /// of the link, not italics).
 pub fn compose_html(text: &str) -> String {
+    format!("<p>{}</p>", compose_body(text).replace('\n', "<br>"))
+}
+
+/// Someone named in a message being composed: `@name` in the text stands
+/// for them until it's sent as a mention.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mention {
+    pub name: String,
+    /// `8:orgid:<object id>`.
+    pub mri: String,
+}
+
+/// `text` as message HTML with each `@name` of `mentions` as the official
+/// client's mention span, and the `mentions` property naming them (None
+/// when no one was mentioned after all).
+pub fn compose_html_mentions(text: &str, mentions: &[Mention]) -> (String, Option<String>) {
+    if mentions.is_empty() {
+        return (compose_html(text), None);
+    }
+    // The longest name wins where one is a prefix of another.
+    let mut by_length: Vec<&Mention> = mentions.iter().collect();
+    by_length.sort_by_key(|m| std::cmp::Reverse(m.name.len()));
+    let mut out = String::new();
+    let mut used: Vec<serde_json::Value> = Vec::new();
+    let mut rest = text;
+    'text: loop {
+        let mut from = 0;
+        while let Some(i) = rest[from..].find('@').map(|i| i + from) {
+            let after = &rest[i + 1..];
+            if let Some(m) = by_length.iter().find(|m| after.starts_with(m.name.as_str())) {
+                out.push_str(&compose_body(&rest[..i]));
+                let n = used.len();
+                out.push_str(&format!(
+                    "<span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"{n}\">{}</span>",
+                    escape(&m.name)
+                ));
+                used.push(serde_json::json!({
+                    "itemid": n,
+                    "mri": m.mri,
+                    "mentionType": "person",
+                    "displayName": m.name,
+                }));
+                rest = &after[m.name.len()..];
+                continue 'text;
+            }
+            from = i + 1;
+        }
+        break;
+    }
+    out.push_str(&compose_body(rest));
+    let html = format!("<p>{}</p>", out.replace('\n', "<br>"));
+    let property = (!used.is_empty()).then(|| serde_json::Value::Array(used).to_string());
+    (html, property)
+}
+
+/// The formatted body of `text`: code spans, links and marks, line breaks
+/// still as newlines.
+fn compose_body(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     // Code spans first: nothing inside them formats.
@@ -167,7 +225,7 @@ pub fn compose_html(text: &str) -> String {
         }
     }
     out.push_str(&linkify(rest));
-    format!("<p>{}</p>", out.replace('\n', "<br>"))
+    out
 }
 
 /// Split out URLs (left untouched, wrapped in `<a>`), format the rest.
@@ -279,6 +337,28 @@ pub fn hrefs(html: &str) -> Vec<String> {
 #[cfg(test)]
 mod href_tests {
     use super::hrefs;
+
+    #[test]
+    fn composed_mentions_become_spans_with_their_property() {
+        let people = vec![
+            super::Mention { name: "Julian".into(), mri: "8:orgid:k".into() },
+            super::Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() },
+        ];
+        let (html, property) = super::compose_html_mentions("hey @Julian Ashford, see *this* @nobody\n@Julian", &people);
+        assert_eq!(
+            html,
+            "<p>hey <span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"0\">Julian Ashford</span>, see <em>this</em> @nobody<br><span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"1\">Julian</span></p>"
+        );
+        let property: serde_json::Value = serde_json::from_str(&property.expect("mentioned")).unwrap();
+        assert_eq!(
+            property,
+            serde_json::json!([
+                {"itemid": 0, "mri": "8:orgid:ko", "mentionType": "person", "displayName": "Julian Ashford"},
+                {"itemid": 1, "mri": "8:orgid:k", "mentionType": "person", "displayName": "Julian"},
+            ])
+        );
+        assert_eq!(super::compose_html_mentions("no one", &people), ("<p>no one</p>".to_string(), None));
+    }
 
     #[test]
     fn mentions_are_not_links() {
