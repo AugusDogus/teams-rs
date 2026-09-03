@@ -172,10 +172,10 @@ impl Render for ComposerView {
                     .child(
                         h_flex()
                             // The buttons sit centred beside a single line
-                            // of text and stay put as it wraps: both sides
-                            // align to the top, and the buttons' strip is as
-                            // tall as the text box's one line.
-                            .items_start()
+                            // of text (their strip is as tall as the text
+                            // box's one line) and, once the text wraps,
+                            // stay with its last line at the bottom.
+                            .items_end()
                             .gap(px(4.))
                             .rounded(px(12.))
                             .border_1()
