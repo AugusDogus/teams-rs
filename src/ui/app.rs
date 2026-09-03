@@ -260,6 +260,9 @@ struct MessageVm {
     /// as a line of its own rather than a bubble.
     #[serde(default)]
     call_event: Option<CallEvent>,
+    /// A channel post's title.
+    #[serde(default)]
+    subject: Option<String>,
 }
 
 /// The open chat's call that has started and not ended.
@@ -1113,6 +1116,7 @@ impl AppRoot {
         let prefs = Prefs::load();
         let dark = prefers_dark(prefs.theme, cx);
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
+        Self::tint_links(cx);
         set_preference(prefs.theme, cx);
         // "System" follows the desktop live: re-resolve when its appearance changes.
         let this = cx.entity();
@@ -4097,6 +4101,7 @@ impl AppRoot {
         self.prefs.save();
         self.dark = prefers_dark(pref, cx);
         CpntTheme::change(if self.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
+        Self::tint_links(cx);
         set_preference(pref, cx);
         self.refresh_child_views(cx);
         cx.notify();
@@ -6356,6 +6361,30 @@ impl AppRoot {
             }
         })
         .detach();
+    }
+
+    /// Links and mentions in message text take our accent, as the official
+    /// client draws them, instead of the HTML renderer's default link colour.
+    fn tint_links(cx: &mut App) {
+        let accent = Theme::current(cx).accent;
+        let theme = CpntTheme::global_mut(cx);
+        theme.link = accent;
+        theme.link_hover = accent;
+        theme.link_active = accent;
+    }
+
+    /// A channel post's title, over its body.
+    fn subject_el(&self, msg: &MessageVm, t: &Theme) -> Option<AnyElement> {
+        let subject = msg.subject.as_ref()?;
+        Some(
+            div()
+                .pb(px(6.))
+                .text_size(px(15.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child(self.text_with_names(subject))
+                .into_any_element(),
+        )
     }
 
     /// A translucent accent wash over a just-jumped-to bubble, fading out.
@@ -9523,6 +9552,9 @@ impl AppRoot {
                 if !activates {
                     return;
                 }
+                if url.starts_with("mention:") {
+                    return;
+                }
                 if is_meeting_link(url) {
                     entity.update(cx, |this, cx| this.start_call(url, cx));
                 } else {
@@ -9648,6 +9680,7 @@ impl AppRoot {
                                                     .text_size(px(14.))
                                                     .text_color(t.text)
                                                     .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
+                                                    .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
                                                     .children(self.flash_overlay(&msg.id, &t))
@@ -9791,7 +9824,8 @@ impl AppRoot {
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
                                                 .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
-                                                .child(body)
+                                                .children(self.subject_el(msg, &t))
+                                                    .child(body)
                                                     .relative()
                                                     .children(self.flash_overlay(&msg.id, &t))
                                                 .children(bubble_images)
@@ -10972,6 +11006,12 @@ impl AppRoot {
 /// removed from the text (their object id is returned so they can be fetched and
 /// rendered as real images).
 fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
+    // Mentions become links the renderer colours (their href is inert), and
+    // the composer's spacing spans are unwrapped: a lone space inside its
+    // own span is dropped by the renderer, which glued "Adrian Pierce"
+    // into one word.
+    let html = unwrap_spacing_spans(&mentions_to_links(html));
+    let html = html.as_str();
     let mut out = String::with_capacity(html.len());
     let mut images = Vec::new();
     let mut rest = html;
@@ -11017,6 +11057,23 @@ fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
     // ragged lines. Emoji sit in the flow as pictures, so a plain space does.
     // A paragraph that is nothing but one stays as it is: that's a blank line.
     let out = out.replace(BLANK_LINE, "\u{0}").replace("&nbsp;", " ").replace('\u{0}', BLANK_LINE);
+    // Blank lines at the very end (a post's padding) would only lengthen
+    // the bubble.
+    let mut out = out;
+    loop {
+        let trimmed = out.trim_end();
+        match trimmed.strip_suffix(BLANK_LINE) {
+            Some(rest) => {
+                let keep = rest.len();
+                out.truncate(keep);
+            }
+            None => {
+                let keep = trimmed.len();
+                out.truncate(keep);
+                break;
+            }
+        }
+    }
     let mut html = rewrite_emoticon_spans(&out);
     // Emoji-only messages render large, like Teams does.
     if html_to_text(&html).trim().is_empty() && html.contains("/emoticons/") {
@@ -11061,6 +11118,56 @@ fn rewrite_emoticon_spans(html: &str) -> String {
             None => out.push_str(unicode),
         }
         rest = &after_tag[close + "</span>".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `<span itemtype="http://schema.skype.com/Mention" itemid="N">Name</span>`
+/// becomes `<a href="mention:N">Name</a>`: the renderer colours links, and
+/// the href is intercepted so it never opens.
+fn mentions_to_links(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<span") {
+        let Some(tag_end) = rest[start..].find('>') else { break };
+        let tag = &rest[start..start + tag_end + 1];
+        let after = &rest[start + tag_end + 1..];
+        let is_mention = tag.contains("schema.skype.com/Mention");
+        let Some(close) = after.find("</span>") else { break };
+        let inner = &after[..close];
+        if !is_mention || inner.contains("<span") {
+            out.push_str(&rest[..start + tag_end + 1]);
+            rest = after;
+            continue;
+        }
+        out.push_str(&rest[..start]);
+        let id = attr(tag, "itemid").unwrap_or_default();
+        out.push_str(&format!(r#"<a href="mention:{id}">{inner}</a>"#));
+        rest = &after[close + "</span>".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Unwrap `<span style="font-size:inherit">…</span>` (the composer's
+/// wrapper around plain runs), when it holds no further span.
+fn unwrap_spacing_spans(html: &str) -> String {
+    const OPEN: &str = r#"<span style="font-size:inherit">"#;
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let Some(close) = after.find("</span>") else { break };
+        let inner = &after[..close];
+        if inner.contains("<span") {
+            out.push_str(&rest[..start + OPEN.len()]);
+            rest = after;
+            continue;
+        }
+        out.push_str(&rest[..start]);
+        out.push_str(inner);
+        rest = &after[close + "</span>".len()..];
     }
     out.push_str(rest);
     out
@@ -11613,6 +11720,14 @@ fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 reactions,
                 reaction_users: m.reaction_users().into_iter().collect(),
                 call_event,
+                subject: m
+                    .properties
+                    .as_ref()
+                    .and_then(|p| p.get("subject"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(String::from),
                 images,
                 forwarded: m.forward_context(),
                 recording,
@@ -12170,6 +12285,20 @@ mod message_html_tests {
         let (html, images) = process_message_html("<p>one&nbsp;two</p>\n<p>&nbsp;</p>\n<p>three</p>");
         assert!(images.is_empty());
         assert_eq!(html, "<p>one two</p>\n<p>&nbsp;</p>\n<p>three</p>");
+    }
+
+    #[test]
+    fn mentions_become_inert_links_with_their_spacing_kept() {
+        let (html, _) = process_message_html(
+            "<p><span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"0\">Adrian</span><span style=\"font-size:inherit\">&nbsp;</span><span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"1\">Pierce</span><span style=\"font-size:inherit\">&nbsp;/&nbsp;</span>hi</p>",
+        );
+        assert_eq!(html, "<p><a href=\"mention:0\">Adrian</a> <a href=\"mention:1\">Pierce</a> / hi</p>");
+    }
+
+    #[test]
+    fn trailing_blank_lines_are_trimmed() {
+        let (html, _) = process_message_html("<p>done</p>\n<p>&nbsp;</p>\n<p><span style=\"font-size:inherit\">&nbsp;</span></p>\n");
+        assert_eq!(html, "<p>done</p>");
     }
 
     #[test]

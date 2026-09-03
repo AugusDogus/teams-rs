@@ -1,0 +1,42 @@
+diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
+index 201d347..a1a9bf1 100644
+--- a/crates/ui/src/text/node.rs
++++ b/crates/ui/src/text/node.rs
+@@ -1500,10 +1500,14 @@ impl Paragraph {
+ 
+                     if let Some(mut link_mark) = style.link.clone() {
+                         highlight.color = Some(cx.theme().link);
+-                        highlight.underline = Some(gpui::UnderlineStyle {
+-                            thickness: gpui::px(1.),
+-                            ..Default::default()
+-                        });
++                        // A `mention:` link is a person's name coloured like
++                        // a link, not something to open: no underline.
++                        if !link_mark.url.starts_with("mention:") {
++                            highlight.underline = Some(gpui::UnderlineStyle {
++                                thickness: gpui::px(1.),
++                                ..Default::default()
++                            });
++                        }
+ 
+                         // convert link references, replace link
+                         if let Some(identifier) = link_mark.identifier.as_ref() {
+@@ -1622,10 +1626,14 @@ impl Paragraph {
+ 
+                     if let Some(mut link_mark) = style.link.clone() {
+                         highlight.color = Some(cx.theme().link);
+-                        highlight.underline = Some(gpui::UnderlineStyle {
+-                            thickness: gpui::px(1.),
+-                            ..Default::default()
+-                        });
++                        // A `mention:` link is a person's name coloured like
++                        // a link, not something to open: no underline.
++                        if !link_mark.url.starts_with("mention:") {
++                            highlight.underline = Some(gpui::UnderlineStyle {
++                                thickness: gpui::px(1.),
++                                ..Default::default()
++                            });
++                        }
+ 
+                         if let Some(identifier) = link_mark.identifier.as_ref()
+                             && let Some(mark) = node_cx.link_refs.get(identifier)

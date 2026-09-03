@@ -720,7 +720,11 @@ fn inline_markdown(html: &str) -> String {
                     "s" | "del" | "strike" => out.push_str("~~"),
                     "code" => out.push('`'),
                     "a" if !closing => {
-                        let href = attr_values(&format!("<{tag}>"), "href").into_iter().next().filter(|h| !h.is_empty());
+                        // A mention is drawn as a link but isn't one.
+                        let href = attr_values(&format!("<{tag}>"), "href")
+                            .into_iter()
+                            .next()
+                            .filter(|h| !h.is_empty() && !h.starts_with("mention:"));
                         if href.is_some() {
                             out.push('[');
                         }

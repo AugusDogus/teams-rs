@@ -16,6 +16,10 @@
 #                                short and ragged, with an outsized gap at
 #                                each picture. The element's own style is
 #                                captured beforehand.
+#   gpui-component-mention-links.patch
+#                                Links whose href starts with `mention:` (a
+#                                person's name in a message) take the link
+#                                colour but no underline.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
