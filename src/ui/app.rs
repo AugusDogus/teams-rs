@@ -6266,6 +6266,11 @@ impl AppRoot {
         }
         let t = Theme::current(cx);
         let chat = self.selected.as_deref().and_then(|id| self.find_chat(id))?;
+        // The notes chat is "with" myself: no presence to show there, as the
+        // official client has none.
+        if chat.user_id.as_deref() == Some(self.my_id.as_str()) {
+            return None;
+        }
         if let Some(uid) = chat.user_id.as_deref() {
             let availability = self.presence_by_id.get(uid).cloned();
             return Some(
