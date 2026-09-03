@@ -214,7 +214,7 @@ struct MsgImage {
 /// in the thread panel. The hover bar, its menu and their actions work on
 /// either.
 #[derive(Clone, PartialEq, Eq, Debug)]
-enum MsgLoc {
+pub(super) enum MsgLoc {
     Feed(usize),
     /// A thread's root post as shown at the top of the thread panel (its
     /// own location, so hovering it there doesn't light up the transcript's
@@ -9702,6 +9702,24 @@ impl Render for AppRoot {
             .track_focus(&self.focus_handle)
             // Ahead of the focused TextView's own Copy: a selection spanning
             // messages goes out as a markdown transcript.
+            // Up in an empty composer edits the last thing I said. The
+            // composer binds Up to cursor movement, and a bound keystroke
+            // becomes its action before any key-down listener sees it, so
+            // the action is taken here, ahead of the composer, and let
+            // through whenever there is text to move around in.
+            .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
+                let composer_empty_and_focused = {
+                    let input = this.input.read(cx);
+                    input.value().trim().is_empty() && input.focus_handle(cx).is_focused(window)
+                };
+                if this.view != AppView::Chat || this.editing_msg.is_some() || !composer_empty_and_focused {
+                    return;
+                }
+                if let Some(ix) = this.messages.iter().rposition(|m| m.from_me && m.recording.is_none() && !m.pending) {
+                    this.start_edit(MsgLoc::Feed(ix), cx);
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Copy, window, cx| {
                 let selection = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
                 if let Some(markdown) = this.selection_as_markdown(&selection) {
@@ -9741,12 +9759,8 @@ impl Render for AppRoot {
                 cx.notify();
                 cx.stop_propagation();
             }))
-            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 let ks = &ev.keystroke;
-                let composer_empty_and_focused = || {
-                    let input = this.input.read(cx);
-                    input.value().trim().is_empty() && input.focus_handle(cx).is_focused(window)
-                };
                 if ks.modifiers.control && ks.key == "k" {
                     this.open_search(cx);
                     cx.stop_propagation();
@@ -9754,19 +9768,6 @@ impl Render for AppRoot {
                     // Alt+Up / Alt+Down walk the sidebar.
                     this.select_adjacent_conversation(ks.key == "down", cx);
                     cx.stop_propagation();
-                } else if ks.key == "up"
-                    && !ks.modifiers.control
-                    && !ks.modifiers.alt
-                    && !ks.modifiers.shift
-                    && this.view == AppView::Chat
-                    && this.editing_msg.is_none()
-                    && composer_empty_and_focused()
-                {
-                    // Up in an empty composer edits the last thing I said.
-                    if let Some(ix) = this.messages.iter().rposition(|m| m.from_me && m.recording.is_none()) {
-                        this.start_edit(MsgLoc::Feed(ix), cx);
-                        cx.stop_propagation();
-                    }
                 } else if ks.key == "escape"
                     && (this.reaction_picker.is_some()
                         || this.msg_menu.is_some()
