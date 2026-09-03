@@ -97,6 +97,15 @@ impl Probe {
                     actions: Vec::new(),
                 });
             });
+            // `NOTIFY_PROBE_DISMISS=1`: take it back after four seconds, the
+            // way the app does when its chat is opened.
+            if std::env::var_os("NOTIFY_PROBE_DISMISS").is_some() {
+                cx.background_executor().timer(Duration::from_secs(4)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.note("dismissing the notification (tag probe)", cx);
+                    cx.dismiss_system_notification("probe");
+                });
+            }
         })
         .detach();
     }

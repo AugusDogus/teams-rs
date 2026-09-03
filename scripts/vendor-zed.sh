@@ -45,6 +45,13 @@
 #                                before the response is delivered, so the
 #                                activation spends the token; and the token
 #                                flow is logged at info.
+#   zed-notification-unified-connection.patch
+#                                (applies after the three above) Showing,
+#                                hearing and closing notifications all use
+#                                one bus connection, without notify-rust:
+#                                GNOME's daemon lets only the connection
+#                                that showed a notification close or replace
+#                                it ("Invalid notification ID" otherwise).
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)
