@@ -55,6 +55,12 @@ str0m = { version = "0.23", default-features = false, features = ["openssl", "ve
 cpal = { version = "0.18", features = ["pipewire"] }
 # The notification sound (Teams' own mp3 from its CDN), decoded in Rust.
 symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
+# Video playback of shared files: GStreamer's playbin (the system's
+# GStreamer, whose plugins bring the demuxers, decoders and audio output),
+# with an appsink handing the frames to the UI.
+gstreamer = "0.25"
+gstreamer-app = "0.25"
+gstreamer-video = "0.25"
 audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
 openh264 = "0.9"

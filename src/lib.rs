@@ -2,6 +2,7 @@ pub mod api;
 pub mod auth;
 pub mod call;
 pub mod notify;
+pub mod player;
 pub mod realtime;
 pub mod store;
 pub mod theme;
