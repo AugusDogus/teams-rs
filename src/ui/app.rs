@@ -495,6 +495,12 @@ pub(super) fn presence_color(availability: Option<&str>, t: &Theme) -> Hsla {
     }
 }
 
+/// A uniform list's scrolling as a `ScrollTarget`: the plain handle it
+/// keeps underneath.
+fn uniform_target(handle: &gpui::UniformListScrollHandle) -> ScrollTarget {
+    ScrollTarget::from(&handle.0.borrow().base_handle)
+}
+
 fn availability_label(availability: Option<&str>) -> &'static str {
     match availability {
         Some("Available") => "Available",
@@ -878,6 +884,14 @@ pub struct AppRoot {
     members_btn_zone: Zone,
 
     sidebar_scroll: VirtualListScrollHandle,
+    /// The text viewer's and the emoji picker's lists: eased wheel
+    /// scrolling, a scrollbar and middle-click autoscroll like the rest.
+    viewer_scroll: gpui::UniformListScrollHandle,
+    viewer_smooth: SmoothScroll,
+    viewer_bar: std::rc::Rc<ScrollbarState>,
+    emoji_scroll: gpui::UniformListScrollHandle,
+    emoji_smooth: SmoothScroll,
+    emoji_bar: std::rc::Rc<ScrollbarState>,
     /// The sidebar, a cached child view fed by [`AppRoot::sidebar_data`].
     sidebar: Entity<SidebarView>,
     /// The message composer, a cached child view around `input`.
@@ -1643,6 +1657,12 @@ impl AppRoot {
             flash_msg: None,
             members_btn_zone: Zone::default(),
             sidebar_scroll: sidebar_scroll.clone(),
+            viewer_scroll: gpui::UniformListScrollHandle::new(),
+            viewer_smooth: SmoothScroll::default(),
+            viewer_bar: ScrollbarState::new(),
+            emoji_scroll: gpui::UniformListScrollHandle::new(),
+            emoji_smooth: SmoothScroll::default(),
+            emoji_bar: ScrollbarState::new(),
             sidebar,
             composer,
             sidebar_offset_seen: px(0.),
@@ -4102,8 +4122,21 @@ impl AppRoot {
                     .collect()
             }
         })
-        .w_full()
-        .h(px(320.));
+        .track_scroll(&self.emoji_scroll)
+        .size_full();
+        let emoji_target = uniform_target(&self.emoji_scroll);
+        let grid = div()
+            .id("emoji-picker-scroll")
+            .relative()
+            .w_full()
+            .h(px(320.))
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                this.emoji_smooth.on_wheel(&uniform_target(&this.emoji_scroll), e, window.viewport_size(), true);
+                cx.notify();
+            }))
+            .map(|d| self.autoscroll_on_middle_click(d, &emoji_target, cx))
+            .child(grid)
+            .child(super::scrollbar::vertical(&emoji_target, &self.emoji_bar));
         let panel = v_flex()
             .w(px(332.))
             .bg(t.raised)
@@ -10106,7 +10139,20 @@ impl AppRoot {
                     .collect()
             }
         })
+        .track_scroll(&self.viewer_scroll)
         .size_full();
+        let viewer_target = uniform_target(&self.viewer_scroll);
+        let list = div()
+            .id("text-viewer-scroll")
+            .relative()
+            .size_full()
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                this.viewer_smooth.on_wheel(&uniform_target(&this.viewer_scroll), e, window.viewport_size(), true);
+                cx.notify();
+            }))
+            .map(|d| self.autoscroll_on_middle_click(d, &viewer_target, cx))
+            .child(list)
+            .child(super::scrollbar::vertical(&viewer_target, &self.viewer_bar));
         let language = match Self::preview_language(&view.ext) {
             Some(l) => {
                 let mut chars = l.chars();
@@ -10861,6 +10907,7 @@ impl AppRoot {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(view) = &viewer {
                             this.text_viewer = Some(view.clone());
+                            uniform_target(&this.viewer_scroll).set_offset(gpui::point(px(0.), px(0.)));
                         } else if let Some((card, poster)) = &video {
                             this.open_video(card.clone(), poster.clone(), true, cx);
                             return;
@@ -11738,7 +11785,9 @@ impl Render for AppRoot {
             | self.transcript_smooth.tick(&ScrollTarget::from(&self.transcript_list))
             | self.cal_smooth.tick(&ScrollTarget::from(&self.cal_scroll))
             | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
-            | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll));
+            | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll))
+            | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
+            | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll));
         if animating {
             window.request_animation_frame();
         }
