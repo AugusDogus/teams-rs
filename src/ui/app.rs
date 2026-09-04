@@ -6346,20 +6346,7 @@ impl AppRoot {
                 }
             });
 
-        super::motion::modal_in("event-modal-in", div()
-            .id("event-modal")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(gpui::black().opacity(0.45))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.event_modal = None;
-                cx.notify();
-            }))
-            .child(
+        let panel =
                 v_flex()
                     .w(px(960.))
                     .max_w_full()
@@ -6425,8 +6412,12 @@ impl AppRoot {
                                     .child(body),
                             )
                             .child(tracking),
-                    ),
-            ))
+                    );
+        super::overlay::Overlay::modal("event-modal").dim(0.45).render(
+            panel.into_any_element(),
+            |this, _cx| this.event_modal = None,
+            cx,
+        )
     }
 
     /// Beside the chat's title: a person's presence, or a group's member
@@ -8231,21 +8222,7 @@ impl AppRoot {
                 .when(!primary, |d| d.hover(move |d| d.bg(hover_bg)))
                 .child(text.to_string())
         };
-        super::motion::modal_in("duration-dialog-in", div()
-            .id("duration-dialog")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(gpui::black().opacity(0.45))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.duration_dialog = None;
-                cx.notify();
-            }))
-            .child(
-                v_flex()
+        let panel = v_flex()
                     .w(px(440.))
                     .max_w_full()
                     .bg(t.raised)
@@ -8285,8 +8262,12 @@ impl AppRoot {
                                     this.set_my_availability(draft.availability, draft.reset_after, cx);
                                 }),
                             )),
-                    ),
-            ))
+                    );
+        super::overlay::Overlay::modal("duration-dialog").dim(0.45).render(
+            panel.into_any_element(),
+            |this, _cx| this.duration_dialog = None,
+            cx,
+        )
     }
 
     // ---- Recent reactions, synced with the official client ----
@@ -8480,21 +8461,7 @@ impl AppRoot {
                 .when(!primary, |d| d.hover(move |d| d.bg(hover_bg)))
                 .child(text.to_string())
         };
-        super::motion::modal_in("new-section-dialog-in", div()
-            .id("new-section-dialog")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(gpui::black().opacity(0.45))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.new_section_dialog = None;
-                cx.notify();
-            }))
-            .child(
-                v_flex()
+        let panel = v_flex()
                     .w(px(400.))
                     .max_w_full()
                     .bg(t.raised)
@@ -8541,8 +8508,12 @@ impl AppRoot {
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, _, _, cx| this.create_section(cx)),
                             )),
-                    ),
-            ))
+                    );
+        super::overlay::Overlay::modal("new-section-dialog").dim(0.45).render(
+            panel.into_any_element(),
+            |this, _cx| this.new_section_dialog = None,
+            cx,
+        )
     }
 
     fn run_folder_actions(&mut self, version: u64, actions: Vec<serde_json::Value>, cx: &mut Context<Self>) {
