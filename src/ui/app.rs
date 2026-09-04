@@ -608,6 +608,9 @@ struct VideoPlayerView {
     scrub_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Where the volume slider was last drawn, likewise.
     volume_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// Playing in its card in the chat rather than over it (the expand
+    /// button moves it over, the same playback carrying on).
+    inline: bool,
 }
 
 /// The video slot the player's frames are cached under (calls use the
@@ -992,8 +995,10 @@ pub struct AppRoot {
     file_previews: HashMap<String, FilePreview>,
     /// A text file open in full over the chat.
     text_viewer: Option<TextViewer>,
-    /// A video playing over the chat.
+    /// A video playing, in its card or over the chat.
     video_player: Option<VideoPlayerView>,
+    /// The player's picture as resolved for the frame being drawn.
+    player_frame: Option<Arc<gpui::RenderImage>>,
     /// Text (an emoji) to insert into the composer on the next frame, which
     /// has the window the input needs.
     composer_insert_pending: Option<String>,
@@ -1686,6 +1691,7 @@ impl AppRoot {
             file_previews: HashMap::new(),
             text_viewer: None,
             video_player: None,
+            player_frame: None,
             composer_insert_pending: None,
             composer_replace_pending: None,
             mention_picker: None,
@@ -3751,7 +3757,7 @@ impl AppRoot {
             .child(
                 h_flex()
                     .gap(px(8.))
-                    .child(button("recap-play", "Play here", "play", true).on_click(cx.listener(move |this, _, _, cx| this.open_video(play_here.clone(), poster.clone(), cx))))
+                    .child(button("recap-play", "Play here", "play", true).on_click(cx.listener(move |this, _, _, cx| this.open_video(play_here.clone(), poster.clone(), false, cx))))
                     .child(button("recap-watch", "Watch in browser", "video", false).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&c_watch.href))))
                     .child(button("recap-dl-video", "Download video", "image", false).on_click(cx.listener(move |this, _, _, cx| this.download_recording(&c_video, cx)))),
             )
@@ -10121,7 +10127,7 @@ impl AppRoot {
 
     /// Play a shared video over the chat: fetched to the cache (kept for
     /// the next time), then handed to the player.
-    fn open_video(&mut self, card: crate::util::FileCard, poster: Option<Arc<gpui::Image>>, cx: &mut Context<Self>) {
+    fn open_video(&mut self, card: crate::util::FileCard, poster: Option<Arc<gpui::Image>>, inline: bool, cx: &mut Context<Self>) {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         card.url.hash(&mut hasher);
@@ -10136,6 +10142,7 @@ impl AppRoot {
             error: None,
             scrub_bounds: Default::default(),
             volume_bounds: Default::default(),
+            inline,
         });
         cx.notify();
         let client = self.client.clone();
@@ -10206,14 +10213,12 @@ impl AppRoot {
         }
     }
 
-    /// The video over the chat: the picture, then play/pause, the time,
-    /// a scrub bar and mute; Open in browser and Download above.
-    fn render_video_player(&self, image: Option<Arc<gpui::RenderImage>>, cx: &mut Context<Self>) -> AnyElement {
-        let Some(view) = &self.video_player else { return div().into_any_element() };
+    /// The player's controls: play/pause, the time, a scrub bar, mute, and
+    /// (unless `compact`) a volume slider; compact adds expand and stop
+    /// for the card in the chat.
+    fn render_video_controls(&self, view: &VideoPlayerView, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let card = crate::util::FileCard { name: view.title.clone(), ext: String::new(), url: view.url.clone() };
-        let (open_url, download) = (view.url.clone(), card);
         let (position, duration, playing, muted, ended) = match &view.player {
             Some(p) => (p.position(), p.duration(), p.is_playing(), p.is_muted(), p.has_ended()),
             None => (Duration::ZERO, Duration::ZERO, false, false, false),
@@ -10225,24 +10230,7 @@ impl AppRoot {
             if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
         };
         let fraction = if duration.is_zero() { 0. } else { (position.as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.) };
-        let button = |id: &'static str, label: &'static str, glyph: &'static str| {
-            div()
-                .id(id)
-                .h(px(28.))
-                .px(px(10.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(12.5))
-                .text_color(t.text)
-                .bg(t.sidebar_item_background)
-                .hover(move |d| d.bg(hover_bg))
-                .cursor_pointer()
-                .active(|d| d.opacity(0.75))
-                .child(icon(glyph, 13., t.text_secondary))
-                .child(label)
-        };
+        let fg = if compact { gpui::white() } else { t.text };
         let round = |id: &'static str, glyph: &'static str, size: f32| {
             div()
                 .id(id)
@@ -10254,36 +10242,8 @@ impl AppRoot {
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.7))
-                .child(icon(glyph, size * 0.5, t.text))
+                .child(icon(glyph, size * 0.5, fg))
         };
-        // The picture: the frame, the poster until there is one, a note
-        // while the file is on its way.
-        let mut picture = div().relative().w_full().h(px(540.)).bg(gpui::black()).flex().items_center().justify_center();
-        picture = match (image, &view.poster) {
-            (Some(img), _) => picture.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
-            (None, Some(poster)) => picture.child(gpui::img(poster.clone()).size_full().object_fit(gpui::ObjectFit::Contain).opacity(0.6)),
-            (None, None) => picture,
-        };
-        if view.loading || view.error.is_some() {
-            picture = picture.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .px(px(14.))
-                            .py(px(8.))
-                            .rounded(px(8.))
-                            .bg(gpui::black().opacity(0.7))
-                            .text_size(px(13.))
-                            .text_color(if view.error.is_some() { t.danger } else { gpui::white() })
-                            .child(view.error.clone().unwrap_or_else(|| "Fetching the video…".into())),
-                    ),
-            );
-        }
         let scrub_bounds = view.scrub_bounds.clone();
         let record = view.scrub_bounds.clone();
         let scrub = div()
@@ -10297,15 +10257,16 @@ impl AppRoot {
             .child(
                 div()
                     .w_full()
-                    .h(px(5.))
+                    .h(px(if compact { 4. } else { 5. }))
                     .rounded(px(3.))
-                    .bg(t.overlay)
+                    .bg(if compact { gpui::white().opacity(0.25) } else { t.overlay })
                     .child(div().h_full().w(gpui::relative(fraction)).rounded(px(3.)).bg(t.accent)),
             )
             .child(gpui::canvas(move |bounds, _, _| record.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
                     if let Some(b) = scrub_bounds.get() {
                         let f = f32::from((e.position.x - b.origin.x) / b.size.width);
                         this.seek_video_to(f, cx);
@@ -10325,7 +10286,7 @@ impl AppRoot {
         let volume_slider = div()
             .id("video-volume")
             .relative()
-            .w(px(90.))
+            .w(px(if compact { 60. } else { 90. }))
             .h(px(18.))
             .flex()
             .items_center()
@@ -10335,22 +10296,30 @@ impl AppRoot {
                     .w_full()
                     .h(px(4.))
                     .rounded(px(2.))
-                    .bg(t.overlay)
-                    .child(div().h_full().w(gpui::relative(if muted { 0. } else { volume })).rounded(px(2.)).bg(t.text_secondary)),
+                    .bg(if compact { gpui::white().opacity(0.25) } else { t.overlay })
+                    .child(div().h_full().w(gpui::relative(if muted { 0. } else { volume })).rounded(px(2.)).bg(if compact { gpui::white() } else { t.text_secondary })),
             )
             .child(gpui::canvas(move |bounds, _, _| record_volume.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| set_from(this, e.position.x, cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    set_from(this, e.position.x, cx)
+                }),
+            )
             .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
                 if e.pressed_button == Some(gpui::MouseButton::Left) {
                     set_from_move(this, e.position.x, cx);
                 }
             }));
-        let controls = h_flex()
-            .px(px(12.))
-            .h(px(48.))
+        h_flex()
+            .px(px(if compact { 6. } else { 12. }))
+            .h(px(if compact { 34. } else { 48. }))
             .items_center()
-            .gap(px(10.))
-            .child(round("video-play", if playing { "pause" } else { "play" }, 34.).on_click(cx.listener(|this, _, _, cx| {
+            .gap(px(if compact { 4. } else { 10. }))
+            .text_color(fg)
+            .child(round("video-play", if playing { "pause" } else { "play" }, if compact { 28. } else { 34. }).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
                 if let Some(p) = this.video_player.as_mut().and_then(|v| v.player.as_mut()) {
                     p.toggle();
                     cx.notify();
@@ -10358,18 +10327,122 @@ impl AppRoot {
             })))
             .child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(t.text_secondary)
+                    .text_size(px(if compact { 11. } else { 12. }))
+                    .text_color(if compact { gpui::white().opacity(0.85) } else { t.text_secondary })
                     .child(format!("{} / {}", clock(if ended { duration } else { position }), clock(duration))),
             )
             .child(scrub)
-            .child(round("video-mute", if silent { "volume-x" } else { "volume-2" }, 30.).on_click(cx.listener(|this, _, _, cx| {
+            .child(round("video-mute", if silent { "volume-x" } else { "volume-2" }, if compact { 26. } else { 30. }).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
                 if let Some(p) = this.video_player.as_mut().and_then(|v| v.player.as_mut()) {
                     p.set_muted(!p.is_muted());
                     cx.notify();
                 }
             })))
-            .child(volume_slider);
+            .child(volume_slider)
+            .when(compact, |d| {
+                d.child(
+                    round("video-expand", "maximize-2", 26.)
+                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Open over the chat").build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(v) = this.video_player.as_mut() {
+                                v.inline = false;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(round("video-stop", "x", 26.).on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.video_player = None;
+                    cx.notify();
+                })))
+            })
+            .into_any_element()
+    }
+
+    /// What lies over the picture while the file is on its way or failed.
+    fn render_video_status(view: &VideoPlayerView, t: &Theme) -> Option<AnyElement> {
+        if !(view.loading || view.error.is_some()) {
+            return None;
+        }
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .px(px(14.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .bg(gpui::black().opacity(0.7))
+                        .text_size(px(13.))
+                        .text_color(if view.error.is_some() { t.danger } else { gpui::white() })
+                        .child(view.error.clone().unwrap_or_else(|| "Fetching the video…".into())),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The video playing in its card: the picture at the tile's size with
+    /// the compact controls along its bottom.
+    fn render_inline_video(&self, view: &VideoPlayerView, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut tile = div().relative().w(px(376.)).h(px(212.)).rounded(px(6.)).overflow_hidden().bg(gpui::black());
+        tile = match (self.player_frame.clone(), &view.poster) {
+            (Some(img), _) => tile.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
+            (None, Some(poster)) => tile.child(gpui::img(poster.clone()).size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.6)),
+            (None, None) => tile,
+        };
+        tile.children(Self::render_video_status(view, t))
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .bg(gpui::black().opacity(0.55))
+                    .child(self.render_video_controls(view, true, cx)),
+            )
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .into_any_element()
+    }
+
+    /// The video over the chat: the picture, then the controls; Open in
+    /// browser and Download above.
+    fn render_video_player(&self, image: Option<Arc<gpui::RenderImage>>, cx: &mut Context<Self>) -> AnyElement {
+        let Some(view) = &self.video_player else { return div().into_any_element() };
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let card = crate::util::FileCard { name: view.title.clone(), ext: String::new(), url: view.url.clone() };
+        let (open_url, download) = (view.url.clone(), card);
+        let button = |id: &'static str, label: &'static str, glyph: &'static str| {
+            div()
+                .id(id)
+                .h(px(28.))
+                .px(px(10.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.5))
+                .text_color(t.text)
+                .bg(t.sidebar_item_background)
+                .hover(move |d| d.bg(hover_bg))
+                .cursor_pointer()
+                .active(|d| d.opacity(0.75))
+                .child(icon(glyph, 13., t.text_secondary))
+                .child(label)
+        };
+        let mut picture = div().relative().w_full().h(px(540.)).bg(gpui::black()).flex().items_center().justify_center();
+        picture = match (image, &view.poster) {
+            (Some(img), _) => picture.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
+            (None, Some(poster)) => picture.child(gpui::img(poster.clone()).size_full().object_fit(gpui::ObjectFit::Contain).opacity(0.6)),
+            (None, None) => picture,
+        };
+        picture = picture.children(Self::render_video_status(view, &t));
         let panel = v_flex()
             .id("video-panel")
             .w(px(960.))
@@ -10421,7 +10494,7 @@ impl AppRoot {
                     ),
             )
             .child(picture)
-            .child(controls);
+            .child(self.render_video_controls(view, false, cx));
         super::motion::modal_in(
             "video-in",
             div()
@@ -10474,6 +10547,10 @@ impl AppRoot {
                         ),
                         true,
                     ),
+                    Some(FilePreview::Video { .. }) if self.video_player.as_ref().is_some_and(|v| v.inline && v.url == file.url) => {
+                        let view = self.video_player.as_ref().expect("checked");
+                        (Some(self.render_inline_video(view, t, cx)), true)
+                    }
                     Some(FilePreview::Video { poster }) => (
                         Some(
                             div()
@@ -10575,7 +10652,7 @@ impl AppRoot {
                         if let Some(view) = &viewer {
                             this.text_viewer = Some(view.clone());
                         } else if let Some((card, poster)) = &video {
-                            this.open_video(card.clone(), poster.clone(), cx);
+                            this.open_video(card.clone(), poster.clone(), true, cx);
                             return;
                         } else if let Some(key) = &lightbox_key {
                             this.lightbox = Some(key.clone());
@@ -11314,7 +11391,8 @@ impl Focusable for AppRoot {
 
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let player_image = self.player_frame_image(window);
+        self.player_frame = self.player_frame_image(window);
+        let player_image = self.player_frame.clone();
         // TEAMS_DEBUG_DROPZONE keeps the drop zone up for a look at it.
         if self.file_drag_over && !cx.has_active_drag() && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_none() {
             self.file_drag_over = false;
@@ -11725,7 +11803,7 @@ impl Render for AppRoot {
             .when_some(self.image_menu.clone(), |d, (oid, pos)| d.child(self.render_image_menu(oid, pos, cx)))
             .when_some(self.recap.clone(), |d, view| d.child(self.render_recap(&view, cx)))
             .when_some(self.text_viewer.clone(), |d, view| d.child(self.render_text_viewer(&view, cx)))
-            .when(self.video_player.is_some(), |d| d.child(self.render_video_player(player_image.clone(), cx)))
+            .when(self.video_player.as_ref().is_some_and(|v| !v.inline), |d| d.child(self.render_video_player(player_image.clone(), cx)))
             .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
             .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)));
         let content = self.with_frame_hud(self.with_autoscroll(content, cx), window);
