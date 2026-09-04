@@ -1,0 +1,1346 @@
+use super::*;
+
+impl AppRoot {
+    /// A meeting link was activated: open the pre-join screen (devices, mute)
+    /// rather than joining blind. The actual join is [`Self::join_from_prejoin`].
+    pub(super) fn start_call(&mut self, url: &str, cx: &mut Context<Self>) {
+        if self.call.is_some() {
+            return; // already in a call
+        }
+        if let Err(e) = crate::call::Target::parse(url) {
+            log::warn!("not a joinable meeting link ({e}): {url}");
+            self.status = Some("Can't join: this meeting link isn't in a form the app understands yet.".into());
+            cx.notify();
+            return;
+        }
+        self.prejoin = Some(PreJoin::new(url, cx));
+        self.open_call_window(cx);
+        self.start_call_tick(cx);
+        cx.notify();
+    }
+
+    /// Repaint ~20×/s while the pre-join or call surface is up, so the level
+    /// meter and call timer move. Stops itself when neither is showing.
+    pub(super) fn start_call_tick(&mut self, cx: &mut Context<Self>) {
+        if self.call_tick_running {
+            return;
+        }
+        self.call_tick_running = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            let keep = this.update(cx, |this, cx| {
+                let alive = this.prejoin.is_some() || this.call.is_some();
+                if alive {
+                    cx.notify();
+                } else {
+                    this.call_tick_running = false;
+                }
+                alive
+            });
+            if !matches!(keep, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn cancel_prejoin(&mut self, cx: &mut Context<Self>) {
+        self.prejoin = None;
+        self.close_call_window(cx);
+        cx.notify();
+    }
+
+    /// Join with the choices made on the pre-join screen.
+    pub(super) fn join_from_prejoin(&mut self, cx: &mut Context<Self>) {
+        let Some(pre) = self.prejoin.take() else { return };
+        let target = match crate::call::Target::parse(&pre.url) {
+            Ok(t) => t,
+            Err(e) => {
+                log::warn!("not a joinable meeting link ({e}): {}", pre.url);
+                return;
+            }
+        };
+        let media = MediaOptions {
+            mic: MicSource::Default,
+            mic_device: pre.mic_device.clone(),
+            speaker_device: pre.speaker_device.clone(),
+            muted: !pre.mic_on,
+        };
+        let camera_source = pre.camera_source();
+        drop(pre.preview);
+        drop(pre.camera_preview); // waits for the capture thread: the call reopens the device
+        let handle = crate::call::join_call(
+            self.rt.clone(),
+            self.client.tokens().clone(),
+            self.my_id.clone(),
+            self.my_name.clone(),
+            target,
+            media,
+            Some(self.calling.clone()),
+        );
+        let mut state = handle.state_watch();
+        let mut roster = handle.roster_watch();
+        self.call_camera_source = camera_source;
+        self.call_mic_device = pre.mic_device.clone();
+        self.call_speaker_device = pre.speaker_device.clone();
+        self.call_devices = None;
+        if pre.camera_on {
+            handle.set_camera(Some(self.call_camera_source.clone()));
+        }
+        self.call = Some(handle);
+        self.call_muted = !pre.mic_on;
+        self.call_camera = pre.camera_on;
+        self.video_images.clear();
+        self.call_connected_at = None;
+        self.call_title = pre.title.clone();
+        self.start_call_tick(cx);
+        cx.notify();
+        // Track state/roster changes; drop the call when it ends.
+        cx.spawn(async move |this, cx| loop {
+            let ended = tokio::select! {
+                r = state.changed() => r.is_err() || {
+                    matches!(*state.borrow(), CallState::Ended | CallState::Failed(_))
+                },
+                r = roster.changed() => r.is_err(),
+            };
+            let connected = matches!(*state.borrow(), CallState::Connected);
+            if this
+                .update(cx, |this, cx| {
+                    if connected && this.call_connected_at.is_none() {
+                        this.call_connected_at = Some(std::time::Instant::now());
+                    }
+                    cx.notify();
+                })
+                .is_err()
+            {
+                break;
+            }
+            if ended {
+                let _ = this.update(cx, |this, cx| {
+                    this.call = None;
+                    this.call_connected_at = None;
+                    this.close_call_window(cx);
+                    cx.notify();
+                });
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Leave the active call and hide the surface.
+    pub(super) fn end_call(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.take() {
+            call.leave();
+        }
+        self.call_connected_at = None;
+        self.call_camera = false;
+        self.call_sharing = false;
+        self.call_share_requested = None;
+        self.call_devices = None;
+        self.video_images.clear();
+        self.close_call_window(cx);
+        cx.notify();
+    }
+
+    /// Toggle the camera on the active call (first camera for now).
+    pub(super) fn toggle_camera(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            self.call_camera = !self.call_camera;
+            call.set_camera(self.call_camera.then(|| self.call_camera_source.clone()));
+            if !self.call_camera {
+                self.video_images.remove(&LOCAL_PREVIEW);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Open/close the in-call device popover (lists refreshed on open).
+    pub(super) fn toggle_call_devices(&mut self, cx: &mut Context<Self>) {
+        self.call_devices = match self.call_devices {
+            Some(_) => None,
+            None => {
+                let (inputs, outputs) = list_devices();
+                Some(CallDevices { inputs, outputs })
+            }
+        };
+        cx.notify();
+    }
+
+    /// Switch a device mid-call and close the popover.
+    pub(super) fn pick_call_device(&mut self, which: DevicePicker, id: Option<String>, cx: &mut Context<Self>) {
+        match which {
+            DevicePicker::Mic => self.call_mic_device = id,
+            DevicePicker::Speaker => self.call_speaker_device = id,
+            DevicePicker::Camera => {}
+        }
+        if let Some(call) = &self.call {
+            call.set_devices(self.call_mic_device.clone(), self.call_speaker_device.clone());
+        }
+        self.call_devices = None;
+        cx.notify();
+    }
+
+    /// The in-call device popover: mic and speaker lists, current one checked.
+    pub(super) fn render_call_devices(&self, devices: &CallDevices, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let section = |which: DevicePicker, title: &'static str, list: &[AudioDevice], selected: Option<&str>, cx: &mut Context<Self>| {
+            let mut col = v_flex().gap(px(1.)).child(
+                div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child(title),
+            );
+            let mut entries: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
+            entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
+            for (id, name) in entries {
+                let is_sel = id.as_deref() == selected;
+                let id_for_click = id.clone();
+                col = col.child(
+                    h_flex()
+                        .id(SharedString::from(format!("call-dev-{title}-{}", id.clone().unwrap_or_default())))
+                        .h(px(30.))
+                        .px(px(10.))
+                        .gap(px(8.))
+                        .items_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay))
+                        .child(div().w(px(14.)).flex_none().child(if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .text_color(t.text)
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .overflow_hidden()
+                                .child(name),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.pick_call_device(which, id_for_click.clone(), cx);
+                        })),
+                );
+            }
+            col
+        };
+        v_flex()
+            .id("call-devices")
+            .w(px(360.))
+            .max_h(px(360.))
+            .p(px(6.))
+            .rounded(px(10.))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow_lg()
+            .overflow_y_scroll()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(section(DevicePicker::Mic, "Microphone", &devices.inputs, self.call_mic_device.as_deref(), cx))
+            .child(section(DevicePicker::Speaker, "Speaker", &devices.outputs, self.call_speaker_device.as_deref(), cx))
+            .into_any_element()
+    }
+
+    /// Toggle screen sharing (the desktop's own picker chooses the source).
+    pub(super) fn toggle_share(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            self.call_sharing = !self.call_sharing;
+            self.call_share_requested = Some(std::time::Instant::now());
+            call.set_screen_share(self.call_sharing);
+            cx.notify();
+        }
+    }
+
+    /// Latest frame for a video slot as a GPU image (cached per frame seq).
+    pub(super) fn video_image(&mut self, slot: usize, frame: &VideoFrame) -> Arc<gpui::RenderImage> {
+        if let Some((seq, img)) = self.video_images.get(&slot) {
+            if *seq == frame.seq {
+                return img.clone();
+            }
+        }
+        let buf = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
+            frame.width,
+            frame.height,
+            (*frame.bgra).clone(),
+        )
+        .unwrap_or_else(|| image::ImageBuffer::new(1, 1));
+        let img = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buf)]));
+        self.video_images.insert(slot, (frame.seq, img.clone()));
+        img
+    }
+
+    /// Toggle mute on the active call.
+    pub(super) fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            self.call_muted = !self.call_muted;
+            call.set_muted(self.call_muted);
+            cx.notify();
+        }
+    }
+
+    /// Open the separate meeting window (when the preference is on) hosting
+    /// the pre-join/call surface; a no-op if it's already open.
+    pub(super) fn open_call_window(&mut self, cx: &mut Context<Self>) {
+        if !self.prefs.meeting_window || self.call_window.is_some() || self.call_window_opening {
+            return;
+        }
+        self.call_window_opening = true;
+        let app = cx.entity();
+        cx.defer(move |cx| {
+            let opened = Self::open_call_window_now(app.clone(), cx);
+            app.update(cx, |this, cx| {
+                this.call_window_opening = false;
+                this.call_window = opened;
+                cx.notify();
+            });
+        });
+    }
+
+    pub(super) fn open_call_window_now(app: Entity<AppRoot>, cx: &mut App) -> Option<gpui::WindowHandle<gpui_component::Root>> {
+        let options = gpui::WindowOptions {
+            window_bounds: Some(gpui::WindowBounds::centered(size(px(1000.), px(680.)), cx)),
+            titlebar: None,
+            window_decorations: Some(gpui::WindowDecorations::Client),
+            window_background: gpui::WindowBackgroundAppearance::Transparent,
+            window_min_size: Some(size(px(640.), px(440.))),
+            app_id: Some("teams-client".into()),
+            ..Default::default()
+        };
+        match cx.open_window(options, |window, cx| {
+            window.set_window_title("Teams meeting");
+            let view = cx.new(|cx| CallWindow::new(app.clone(), cx));
+            cx.new(|cx| {
+                gpui_component::Root::new(view, window, cx)
+                    .bordered(false)
+                    .bg(gpui::transparent_black())
+            })
+        }) {
+            Ok(handle) => Some(handle),
+            Err(e) => {
+                log::warn!("meeting window: {e}; showing the call in the main window");
+                None
+            }
+        }
+    }
+
+    /// Close the separate meeting window, if open.
+    pub(super) fn close_call_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.call_window.take() {
+            // Deferred: this often runs from a handler inside that very window
+            // (its close button), where the window can't be updated again.
+            cx.defer(move |cx| {
+                if let Err(e) = handle.update(cx, |_, window, _| window.remove_window()) {
+                    log::debug!("meeting window already gone: {e}");
+                }
+            });
+        }
+    }
+
+    /// Whether the meeting surface lives (or is about to live) in its own window.
+    pub(super) fn call_in_own_window(&self) -> bool {
+        self.call_window.is_some() || self.call_window_opening
+    }
+
+    /// "Meeting started" / "Meeting ended: 23m 56s", a quiet line with the
+    /// call's time, as the official client shows a meeting chat's calls.
+    pub(super) fn render_call_event(&self, msg: &MessageVm, event: &CallEvent, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let mut row = h_flex()
+            .gap(px(8.))
+            .items_center()
+            .pt(px(10.))
+            .pb(px(2.))
+            .pl(px(4.))
+            .text_size(px(12.))
+            .text_color(t.text_tertiary)
+            .child(icon("video", 14., t.text_ghost))
+            .child(div().text_color(t.text_ghost).child(msg.time.clone()));
+        row = if event.ended {
+            row.child(div().child("Meeting ended:")).child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(event.duration_secs.map(short_duration).unwrap_or_default()),
+            )
+        } else {
+            row.child(div().child("Meeting started"))
+        };
+        row.into_any_element()
+    }
+
+    /// The open meeting chat's call that has started and not ended, with
+    /// its start (the event's id is its time in ms).
+    pub(super) fn live_meeting(&self) -> Option<LiveMeeting> {
+        let mut live: Option<LiveMeeting> = None;
+        for m in &self.messages {
+            let Some(event) = &m.call_event else { continue };
+            if event.ended {
+                if live.as_ref().is_some_and(|l| l.call_id == event.call_id) {
+                    live = None;
+                }
+            } else {
+                live = Some(LiveMeeting {
+                    call_id: event.call_id.clone(),
+                    started_ms: m.id.parse().unwrap_or(0),
+                    conversation_url: event.conversation_url.clone(),
+                });
+            }
+        }
+        live
+    }
+
+    /// Keep a roster peek attached to the open chat's live call, and none
+    /// otherwise: started when a live call shows up, dropped (which leaves
+    /// its signaling) when the chat changes or the call ends.
+    pub(super) fn sync_meeting_peek(&mut self, cx: &mut Context<Self>) {
+        let live = self.live_meeting();
+        let wanted = live.as_ref().and_then(|l| l.conversation_url.clone().map(|url| (l.call_id.clone(), url)));
+        let Some((call_id, url)) = wanted else {
+            if self.meeting_peek.take().is_some() {
+                self.meeting_roster.clear();
+                cx.notify();
+            }
+            return;
+        };
+        if self.meeting_peek.as_ref().is_some_and(|(id, _)| *id == call_id) {
+            return;
+        }
+        let Some(conv_id) = self.selected.clone() else { return };
+        let organizer_id = self.find_chat(&conv_id).and_then(|c| c.meeting_organizer_id.clone());
+        let peek = crate::call::start_roster_peek(
+            &self.rt,
+            self.client.tokens().clone(),
+            self.calling.clone(),
+            self.my_id.clone(),
+            self.my_name.clone(),
+            crate::call::PeekTarget { conversation_url: url, thread_id: conv_id, organizer_id },
+        );
+        let mut roster = peek.roster_watch();
+        let mut ended = peek.ended_watch();
+        let for_call = call_id.clone();
+        self.meeting_roster.clear();
+        self.meeting_peek = Some((call_id, peek));
+        self.start_meeting_tick(cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                tokio::select! {
+                    changed = roster.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        let people = roster.borrow().clone();
+                        let alive = this.update(cx, |this, cx| {
+                            let same = this.meeting_peek.as_ref().is_some_and(|(id, _)| *id == for_call);
+                            if same {
+                                this.meeting_roster = people;
+                                cx.notify();
+                            }
+                            same
+                        });
+                        if !matches!(alive, Ok(true)) {
+                            break;
+                        }
+                    }
+                    changed = ended.changed() => {
+                        if changed.is_err() || *ended.borrow() {
+                            let _ = this.update(cx, |this, cx| {
+                                if this.meeting_peek.as_ref().is_some_and(|(id, _)| *id == for_call) {
+                                    this.meeting_peek = None;
+                                    this.meeting_roster.clear();
+                                    cx.notify();
+                                }
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Repaint once a second while a live meeting's timer is showing.
+    pub(super) fn start_meeting_tick(&mut self, cx: &mut Context<Self>) {
+        if self.meeting_tick_running {
+            return;
+        }
+        self.meeting_tick_running = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let keep = this.update(cx, |this, cx| {
+                let alive = this.live_meeting().is_some();
+                if alive {
+                    cx.notify();
+                } else {
+                    this.meeting_tick_running = false;
+                }
+                alive
+            });
+            if !matches!(keep, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Full-window dimmed overlay showing one message image at full available
+    /// resolution. Scroll wheel and pinch zoom anchored at the cursor (fit →
+    /// A round icon button for the call surfaces (44px, label underneath).
+    pub(super) fn call_button(
+        id: &'static str,
+        icon_name: &'static str,
+        label: &'static str,
+        bg: Hsla,
+        fg: Hsla,
+        enabled: bool,
+        t: Theme,
+    ) -> gpui::Stateful<gpui::Div> {
+        v_flex()
+            .id(id)
+            .items_center()
+            .gap(px(6.))
+            .when(enabled, |d| d.cursor_pointer())
+            .when(!enabled, |d| d.opacity(0.4))
+            .child(
+                div()
+                    .size(px(44.))
+                    .rounded_full()
+                    .bg(bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(enabled, |d| d.hover(|d| d.opacity(0.85)))
+                    .child(icon(icon_name, 20., fg)),
+            )
+            .child(div().text_size(px(11.)).text_color(t.text_secondary).child(label))
+    }
+
+    /// Pre-join screen: preview yourself, pick devices, decide mute, then join.
+    pub(super) fn render_prejoin(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        // Camera frame → GPU image first (needs `&mut self` for the cache).
+        let cam_frame = self.prejoin.as_ref().and_then(|p| p.camera_preview.as_ref().and_then(|c| c.frame()));
+        let cam_img = cam_frame.map(|f| self.video_image(LOCAL_PREVIEW, &f));
+        let Some(pre) = &self.prejoin else {
+            return div().into_any_element();
+        };
+        if !pre.focus.is_focused(window) {
+            window.focus(&pre.focus, cx);
+        }
+        let level = pre.preview.as_ref().map(|p| p.level()).unwrap_or(0.0);
+        let speaking = pre.preview.as_ref().is_some_and(|p| p.is_speaking());
+        let mic_on = pre.mic_on;
+        let camera_on = pre.camera_on;
+        let has_camera = !pre.cameras.is_empty();
+        let mic_name = PreJoin::device_name(&pre.inputs, pre.mic_device.as_deref());
+        let spk_name = PreJoin::device_name(&pre.outputs, pre.speaker_device.as_deref());
+        let cam_default = pre.camera_default_label();
+        let cam_id = pre.camera_device.map(|i| i.to_string());
+        let cam_name = PreJoin::device_name_or(&pre.cameras, cam_id.as_deref(), &cam_default);
+
+        // A device row: label, current choice, chevron; expands into the list.
+        let device_row = |which: DevicePicker,
+                          label: &'static str,
+                          current: String,
+                          list: &[AudioDevice],
+                          selected: Option<&str>,
+                          default_label: String,
+                          open: bool,
+                          cx: &mut Context<Self>| {
+            let mut col = v_flex().gap(px(2.));
+            col = col.child(
+                h_flex()
+                    .id(SharedString::from(format!("prejoin-dev-{label}")))
+                    .h(px(36.))
+                    .px(px(12.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(t.overlay))
+                    .when(open, |d| d.bg(t.overlay))
+                    .child(icon(
+                        match which {
+                            DevicePicker::Mic => "mic",
+                            DevicePicker::Speaker => "volume-2",
+                            DevicePicker::Camera => "video",
+                        },
+                        15.,
+                        t.text_secondary,
+                    ))
+                    .child(div().text_size(px(12.)).text_color(t.text_tertiary).w(px(78.)).child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .text_color(t.text)
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .overflow_hidden()
+                            .child(current),
+                    )
+                    .child(icon("chevron-down", 14., t.text_tertiary))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // Don't let this click reach the card, whose handler
+                        // closes any open picker (that's for clicks elsewhere).
+                        cx.stop_propagation();
+                        if let Some(p) = &mut this.prejoin {
+                            p.picker = if p.picker == Some(which) { None } else { Some(which) };
+                            cx.notify();
+                        }
+                    })),
+            );
+            if open {
+                let mut options = v_flex()
+                    .id(SharedString::from(format!("prejoin-list-{label}")))
+                    .w(px(480.))
+                    .max_h(px(240.))
+                    .p(px(6.))
+                    .gap(px(1.))
+                    .rounded(px(10.))
+                    .bg(t.raised)
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .shadow_lg()
+                    .overflow_y_scroll()
+                    .occlude()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                let mut entries: Vec<(Option<String>, String)> = vec![(None, default_label)];
+                entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
+                for (id, name) in entries {
+                    let is_sel = id.as_deref() == selected;
+                    let id_for_click = id.clone();
+                    options = options.child(
+                        h_flex()
+                            .id(SharedString::from(format!("prejoin-opt-{label}-{}", id.clone().unwrap_or_default())))
+                            .h(px(32.))
+                            .px(px(10.))
+                            .gap(px(8.))
+                            .items_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(t.overlay))
+                            .child(div().w(px(14.)).flex_none().child(if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() }))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(13.))
+                                    .text_color(t.text)
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .overflow_hidden()
+                                    .child(name),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(p) = &mut this.prejoin {
+                                    match which {
+                                        DevicePicker::Mic => {
+                                            p.mic_device = id_for_click.clone();
+                                            p.restart_preview();
+                                        }
+                                        DevicePicker::Speaker => p.speaker_device = id_for_click.clone(),
+                                        DevicePicker::Camera => {
+                                            p.camera_device = id_for_click.as_deref().and_then(|s| s.parse().ok());
+                                            p.restart_camera_preview();
+                                        }
+                                    }
+                                    p.picker = None;
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                }
+                // Float the list just below the row, above everything else, and
+                // keep it inside the window.
+                col = col.child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .anchor(gpui::Anchor::TopLeft)
+                            .offset(gpui::point(px(0.), px(40.)))
+                            .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                            .child(crate::ui::motion::pop_in("cal-view-options-in", options, 0., -4.)),
+                    )
+                    .with_priority(10),
+                );
+            }
+            col
+        };
+
+        let mic_row = device_row(
+            DevicePicker::Mic,
+            "Microphone",
+            mic_name,
+            &pre.inputs,
+            pre.mic_device.as_deref(),
+            "System default".into(),
+            pre.picker == Some(DevicePicker::Mic),
+            cx,
+        );
+        let spk_row = device_row(
+            DevicePicker::Speaker,
+            "Speaker",
+            spk_name,
+            &pre.outputs,
+            pre.speaker_device.as_deref(),
+            "System default".into(),
+            pre.picker == Some(DevicePicker::Speaker),
+            cx,
+        );
+        let cam_row = device_row(
+            DevicePicker::Camera,
+            "Camera",
+            cam_name,
+            &pre.cameras,
+            cam_id.as_deref(),
+            cam_default.clone(),
+            pre.picker == Some(DevicePicker::Camera),
+            cx,
+        );
+
+        let avatar = self.avatar_el(&self.shown_name(&self.my_name), &self.my_id, Some(&self.my_id), 72., cx);
+        let title = pre.title.clone();
+
+        // Level meter: 24 cells, filled by level, accent when speaking.
+        let cells = 24usize;
+        let lit = ((level * cells as f32).round() as usize).min(cells);
+        let mut meter = h_flex().gap(px(3.)).h(px(10.)).items_end();
+        for i in 0..cells {
+            let on = mic_on && i < lit;
+            meter = meter.child(
+                div()
+                    .w(px(6.))
+                    .h(px(10.))
+                    .rounded(px(2.))
+                    .bg(if !on { t.overlay_strong } else if speaking { t.accent } else { t.text_tertiary }),
+            );
+        }
+
+        let own_window = self.call_in_own_window();
+        div()
+            .id("prejoin-backdrop")
+            .track_focus(&pre.focus)
+            // In its own window the backdrop doubles as the titlebar: drag to
+            // move, with window controls top-right (close = cancel).
+            .when(own_window, |d| {
+                d.on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = true))
+                    .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = false))
+                    .on_mouse_move(cx.listener(|this, _, window, cx| {
+                        if this.titlebar_move_armed {
+                            this.titlebar_move_armed = false;
+                            Self::begin_window_move(window, cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(9.))
+                            .right(px(12.))
+                            .child(window_controls_with(window, CloseAction::CancelPrejoin, cx)),
+                    )
+            })
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                match ev.keystroke.key.as_str() {
+                    "escape" => {
+                        match &mut this.prejoin {
+                            Some(p) if p.picker.is_some() => {
+                                p.picker = None;
+                                cx.notify();
+                            }
+                            _ => this.cancel_prejoin(cx),
+                        }
+                        cx.stop_propagation();
+                    }
+                    "enter" => {
+                        this.join_from_prejoin(cx);
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }))
+            .absolute()
+            .inset_0()
+            .occlude()
+            // Over the main window: a dim scrim. As a window of its own: the
+            // app canvas (the window itself is transparent for the chrome).
+            .bg(if own_window { t.canvas } else { gpui::black().opacity(0.55) })
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                match &mut this.prejoin {
+                    Some(p) if p.picker.is_some() => {
+                        p.picker = None;
+                        cx.notify();
+                    }
+                    _ => this.cancel_prejoin(cx),
+                }
+            }))
+            .child(
+                v_flex()
+                    .id("prejoin-card")
+                    .w(px(520.))
+                    .bg(t.raised)
+                    .rounded(px(14.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .overflow_hidden()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(p) = &mut this.prejoin {
+                            if p.picker.is_some() {
+                                p.picker = None;
+                                cx.notify();
+                            }
+                        }
+                    }))
+                    // Header
+                    .child(
+                        v_flex()
+                            .px(px(20.))
+                            .pt(px(18.))
+                            .pb(px(12.))
+                            .gap(px(2.))
+                            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&title)))
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Choose your audio and video settings before joining")),
+                    )
+                    // Preview panel
+                    .child(
+                        v_flex()
+                            .mx(px(20.))
+                            .h(px(200.))
+                            .rounded(px(12.))
+                            .bg(t.canvas)
+                            .border_1()
+                            .border_color(t.border)
+                            .items_center()
+                            .justify_center()
+                            .gap(px(10.))
+                            .child(match cam_img {
+                                // Camera on: the live picture instead of the avatar.
+                                Some(img) => div()
+                                    .w(px(232.))
+                                    .h(px(130.))
+                                    .rounded(px(10.))
+                                    .overflow_hidden()
+                                    .border_2()
+                                    .border_color(if speaking && mic_on { t.accent } else { gpui::transparent_black() })
+                                    .child(gpui::img(img).size_full().rounded(px(8.)).object_fit(gpui::ObjectFit::Cover))
+                                    .into_any_element(),
+                                None => div()
+                                    .rounded_full()
+                                    .p(px(3.))
+                                    .border_2()
+                                    .border_color(if speaking && mic_on { t.accent } else { gpui::transparent_black() })
+                                    .child(avatar)
+                                    .into_any_element(),
+                            })
+                            .child(div().text_size(px(13.)).text_color(t.text).child(self.name_el(&self.my_name)))
+                            .child(meter),
+                    )
+                    // Mic toggle + devices
+                    .child(
+                        v_flex()
+                            .px(px(20.))
+                            .pt(px(14.))
+                            .pb(px(6.))
+                            .gap(px(6.))
+                            .child(
+                                h_flex()
+                                    .justify_center()
+                                    .gap(px(16.))
+                                    .pb(px(8.))
+                                    .child(
+                                        Self::call_button(
+                                            "prejoin-mic",
+                                            if mic_on { "mic" } else { "mic-off" },
+                                            if mic_on { "Mic on" } else { "Mic off" },
+                                            if mic_on { t.overlay_strong } else { t.danger },
+                                            if mic_on { t.text } else { gpui::white() },
+                                            true,
+                                            t,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if let Some(p) = &mut this.prejoin {
+                                                p.mic_on = !p.mic_on;
+                                                p.restart_preview();
+                                                cx.notify();
+                                            }
+                                        })),
+                                    )
+                                    .child(
+                                        Self::call_button(
+                                            "prejoin-camera",
+                                            if camera_on { "video" } else { "video-off" },
+                                            if camera_on { "Camera on" } else { "Camera off" },
+                                            if camera_on { t.accent } else { t.overlay_strong },
+                                            if camera_on { gpui::white() } else { t.text },
+                                            has_camera,
+                                            t,
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(p) = &mut this.prejoin {
+                                                if has_camera {
+                                                    p.camera_on = !p.camera_on;
+                                                    p.restart_camera_preview();
+                                                    cx.notify();
+                                                }
+                                            }
+                                        })),
+                                    ),
+                            )
+                            .child(mic_row)
+                            .child(spk_row)
+                            .child(cam_row),
+                    )
+                    // Footer
+                    .child(
+                        h_flex()
+                            .px(px(20.))
+                            .py(px(14.))
+                            .gap(px(10.))
+                            .justify_end()
+                            .border_t_1()
+                            .border_color(t.border)
+                            .child(
+                                div()
+                                    .id("prejoin-cancel")
+                                    .px(px(14.))
+                                    .h(px(34.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(8.))
+                                    .text_size(px(13.))
+                                    .text_color(t.text_secondary)
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(t.overlay))
+                                    .child("Cancel")
+                                    .on_click(cx.listener(|this, _, _, cx| this.cancel_prejoin(cx))),
+                            )
+                            .child(
+                                div()
+                                    .id("prejoin-join")
+                                    .px(px(18.))
+                                    .h(px(34.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(8.))
+                                    .bg(t.accent)
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(gpui::white())
+                                    .cursor_pointer()
+                                    .hover(|d| d.opacity(0.9))
+                                    .child("Join now")
+                                    .on_click(cx.listener(|this, _, _, cx| this.join_from_prejoin(cx))),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// In-call surface: header (title, timer), participant tiles, control bar.
+    pub(super) fn render_call_overlay(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        // Video: resolve frames into GPU images up front (needs &mut for the cache).
+        let frames: Vec<(usize, VideoFrame)> = self.call.as_ref().map(|c| c.video_frames()).unwrap_or_default();
+        let mut video: HashMap<usize, Arc<gpui::RenderImage>> = HashMap::new();
+        for (slot, f) in &frames {
+            let img = self.video_image(*slot, f);
+            video.insert(*slot, img);
+        }
+        let Some(call) = &self.call else {
+            return div().into_any_element();
+        };
+        let state = call.state();
+        let roster = call.roster();
+        let me_id = format!("8:orgid:{}", self.my_id);
+        let muted = self.call_muted;
+        let speaking = !muted && call.is_speaking();
+        let remote_speaking = call.remote_speaking();
+        // Share ends without a click when the picker is cancelled or the
+        // source goes away; give the request a moment to reach the media plane.
+        if self.call_sharing
+            && !call.is_sharing()
+            && self.call_share_requested.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2))
+        {
+            self.call_sharing = false;
+        }
+        let status: String = match &state {
+            CallState::Connecting => "Connecting…".into(),
+            CallState::Connected => match self.call_connected_at {
+                Some(t0) => {
+                    let s = t0.elapsed().as_secs();
+                    if s >= 3600 {
+                        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+                    } else {
+                        format!("{}:{:02}", s / 60, s % 60)
+                    }
+                }
+                None => "Connected".into(),
+            },
+            CallState::Ended => "Call ended".into(),
+            CallState::Failed(e) => format!("Call failed: {e}"),
+        };
+
+        // Participant tiles (us first).
+        let mut people: Vec<&crate::call::CallParticipant> = roster.iter().filter(|p| p.active).collect();
+        people.sort_by_key(|p| p.id != me_id);
+        let in_roster = people.iter().any(|p| p.id == me_id);
+        let count = people.len() + usize::from(!in_roster);
+        // With a shared screen on stage (someone else's, or our own as sent)
+        // the tiles become one small strip.
+        let stage_slot = if video.contains_key(&SHARE_SLOT) {
+            Some(SHARE_SLOT)
+        } else if video.contains_key(&LOCAL_SHARE) {
+            Some(LOCAL_SHARE)
+        } else {
+            None
+        };
+        let has_stage = stage_slot.is_some();
+        let cols = if has_stage {
+            count.max(1)
+        } else {
+            match count {
+                0..=1 => 1,
+                2 => 2,
+                3..=4 => 2,
+                _ => 3,
+            }
+        };
+        let tile_w = if has_stage {
+            160.
+        } else {
+            match cols {
+                1 => 420.,
+                2 => 340.,
+                _ => 280.,
+            }
+        };
+        let avatar_size = if has_stage { 36. } else { 64. };
+        let tile = |name: String, id: String, user_id: Option<String>, is_me: bool, show_mute: bool, ring: bool, video: Option<Arc<gpui::RenderImage>>, cx: &mut Context<Self>| {
+            let label = h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(
+                    // A row, not a block: as block children the name and
+                    // "(You)" stacked on two lines with the second one
+                    // hanging left.
+                    h_flex()
+                        .gap(px(4.))
+                        .items_center()
+                        .min_w_0()
+                        .text_size(px(if has_stage { 11. } else { 13. }))
+                        .text_color(t.text)
+                        .child(div().min_w_0().map(|d| self.name_clip(d)).child(self.name_el(&name)))
+                        .when(is_me, |d| d.child(div().flex_none().text_color(t.text_secondary).child("(You)"))),
+                )
+                .when(show_mute, |d| d.child(icon("mic-off", 13., t.danger)));
+            let base = div()
+                .w(px(tile_w))
+                .h(px(tile_w * 0.62))
+                .rounded(px(12.))
+                .bg(t.surface)
+                .border_2()
+                .border_color(if ring { t.accent } else { t.border })
+                .relative()
+                .overflow_hidden();
+            match video {
+                // `overflow_hidden` clips to the rectangle, not the rounded
+                // border; the image has to carry the (inner) radius itself.
+                Some(img) => base
+                    .child(gpui::img(img).size_full().rounded(px(10.)).object_fit(gpui::ObjectFit::Cover))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(8.))
+                            .left(px(10.))
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .bg(gpui::black().opacity(0.55))
+                            .child(label),
+                    ),
+                None => {
+                    let avatar = self.avatar_el(&self.shown_name(&name), &id, user_id.as_deref(), avatar_size, cx);
+                    base.flex().flex_col().items_center().justify_center().gap(px(if has_stage { 4. } else { 10. })).child(avatar).child(label)
+                }
+            }
+        };
+        let mut grid = v_flex().gap(px(12.)).items_center();
+        let mut row = h_flex().gap(px(12.));
+        let mut in_row = 0;
+        let push = |el: gpui::Div, grid: &mut gpui::Div, row: &mut gpui::Div, in_row: &mut usize| {
+            let r = std::mem::replace(row, h_flex().gap(px(12.)));
+            *row = r.child(el);
+            *in_row += 1;
+            if *in_row == cols {
+                let full = std::mem::replace(row, h_flex().gap(px(12.)));
+                let g = std::mem::replace(grid, v_flex().gap(px(12.)).items_center());
+                *grid = g.child(full);
+                *in_row = 0;
+            }
+        };
+        if !in_roster {
+            let el = tile(self.my_name.clone(), self.my_id.clone(), Some(self.my_id.clone()), true, muted, speaking, video.get(&LOCAL_PREVIEW).cloned(), cx);
+            push(el, &mut grid, &mut row, &mut in_row);
+        }
+        // Incoming audio is one mix; the SFU names the dominant speaker on
+        // its control channel. Until it has, with exactly one other
+        // participant the audio is unambiguously theirs.
+        let others = people.iter().filter(|p| p.id != me_id).count();
+        let any_dominant = people.iter().any(|p| p.dominant);
+        for p in &people {
+            let is_me = p.id == me_id;
+            let user_id = p.id.strip_prefix("8:orgid:").map(String::from);
+            let ring = if is_me {
+                speaking
+            } else if any_dominant {
+                p.dominant && remote_speaking
+            } else {
+                others == 1 && remote_speaking
+            };
+            // Remote video sits on the slot the session subscribed for them;
+            // our own tile shows the local preview, or our other device's
+            // camera when it's the one sending.
+            let slot_frame = p.video_slot.and_then(|s| video.get(&s).cloned());
+            let vid = if is_me {
+                video.get(&LOCAL_PREVIEW).cloned().or(slot_frame)
+            } else {
+                slot_frame
+            };
+            let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, is_me && muted, ring, vid, cx);
+            push(el, &mut grid, &mut row, &mut in_row);
+        }
+        if in_row > 0 {
+            grid = grid.child(row);
+        }
+
+        div()
+            .id("call-surface")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(t.canvas)
+            .flex()
+            .flex_col()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.call_devices.is_some() {
+                    this.call_devices = None;
+                    cx.notify();
+                }
+            }))
+            // Header: doubles as the window titlebar (drag to move, double-click
+            // to maximize) and keeps the window controls reachable during a call.
+            .child(
+                h_flex()
+                    .h(px(44.))
+                    .pl(px(20.))
+                    .pr(px(12.))
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(
+                        h_flex()
+                            .id("call-titlebar")
+                            .flex_1()
+                            .h_full()
+                            .gap(px(10.))
+                            .items_center()
+                            .on_double_click(cx.listener(|_, _, window, cx| {
+                                window.zoom_window();
+                                cx.notify();
+                            }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, _| this.titlebar_move_armed = true),
+                            )
+                            .on_mouse_up(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, _| this.titlebar_move_armed = false),
+                            )
+                            .on_mouse_move(cx.listener(|this, _, window, cx| {
+                                if this.titlebar_move_armed {
+                                    this.titlebar_move_armed = false;
+                                    Self::begin_window_move(window, cx);
+                                }
+                            }))
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.call_title.clone()))
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(status))
+                            .child(div().flex_1())
+                            .child(icon("users", 14., t.text_tertiary))
+                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).mr(px(12.)).child(format!("{count}"))),
+                    )
+                    .child(window_controls_with(
+                        window,
+                        if self.call_in_own_window() { CloseAction::EndCall } else { CloseAction::Window },
+                        cx,
+                    )),
+            )
+            // Stage (shared screen, when someone is sharing) + tiles. `min_h_0`
+            // lets the stage shrink to what's left above the control bar
+            // instead of growing to the image's natural size.
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(16.))
+                    .p(px(24.))
+                    .when_some(stage_slot.and_then(|s| video.get(&s).cloned().map(|img| (s, img))), |d, (slot, img)| {
+                        // Whose screen this is: ours as sent, or the participant
+                        // with a share source in the roster.
+                        let sharer = if slot == LOCAL_SHARE {
+                            "You are sharing your screen".to_string()
+                        } else {
+                            people
+                                .iter()
+                                .find(|p| p.id != me_id && p.share_source.is_some())
+                                .map(|p| format!("{} is sharing", p.name))
+                                .unwrap_or_else(|| "Shared screen".to_string())
+                        };
+                        // Explicit height: header 44 + bar 92 + padding 48 + gap 16
+                        // + the tile strip; with an indefinite box the image
+                        // scaled to width and got clipped instead of letterboxed.
+                        let strip_h = tile_w * 0.62 + 4.;
+                        let stage_h = (window.viewport_size().height - px(44. + 92. + 48. + 16. + strip_h)).max(px(120.));
+                        let stage_w = (window.viewport_size().width - px(48.)).max(px(160.));
+                        // Letterbox by hand (gpui's Contain scaled to width here).
+                        let (fw, fh) = frames
+                            .iter()
+                            .find(|(s, _)| *s == slot)
+                            .map(|(_, f)| (f.width.max(1) as f32, f.height.max(1) as f32))
+                            .unwrap_or((16., 9.));
+                        let scale = (f32::from(stage_w) / fw).min(f32::from(stage_h) / fh);
+                        d.child(
+                            div()
+                                .h(stage_h)
+                                .w_full()
+                                .flex_none()
+                                .rounded(px(12.))
+                                .overflow_hidden()
+                                .bg(gpui::black())
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(gpui::img(img).w(px(fw * scale)).h(px(fh * scale)).rounded(px(12.)).object_fit(gpui::ObjectFit::Fill))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(10.))
+                                        .left(px(10.))
+                                        .px(px(8.))
+                                        .py(px(3.))
+                                        .rounded(px(6.))
+                                        .bg(t.overlay_strong)
+                                        .text_size(px(12.))
+                                        .text_color(t.text)
+                                        .child(sharer),
+                                ),
+                        )
+                    })
+                    .when(self.call_sharing && stage_slot.is_none(), |d| {
+                        d.child(div().text_size(px(12.)).text_color(t.text_secondary).child("Starting your screen share…"))
+                    })
+                    .child(grid),
+            )
+            // Control bar
+            .child(
+                h_flex()
+                    .h(px(92.))
+                    .px(px(20.))
+                    .gap(px(22.))
+                    .items_center()
+                    .justify_center()
+                    .border_t_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .child(
+                        Self::call_button(
+                            "call-mic",
+                            if muted { "mic-off" } else { "mic" },
+                            if muted { "Unmute" } else { "Mute" },
+                            if muted { t.danger } else { t.overlay_strong },
+                            if muted { gpui::white() } else { t.text },
+                            true,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
+                    )
+                    .child({
+                        let cam = self.call_camera;
+                        Self::call_button(
+                            "call-video",
+                            if cam { "video" } else { "video-off" },
+                            if cam { "Camera on" } else { "Camera" },
+                            if cam { t.accent } else { t.overlay_strong },
+                            if cam { gpui::white() } else { t.text },
+                            true,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx)))
+                    })
+                    .child({
+                        let sharing = self.call_sharing;
+                        Self::call_button(
+                            "call-share",
+                            "screen-share",
+                            if sharing { "Stop sharing" } else { "Share" },
+                            if sharing { t.accent } else { t.overlay_strong },
+                            if sharing { gpui::white() } else { t.text },
+                            true,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx)))
+                    })
+                    .child({
+                        // Devices: mic/speaker switch, as a popover above the button.
+                        let open = self.call_devices.is_some();
+                        let mut wrap = div().relative().child(
+                            Self::call_button(
+                                "call-devices",
+                                "settings",
+                                "Devices",
+                                if open { t.accent } else { t.overlay_strong },
+                                if open { gpui::white() } else { t.text },
+                                true,
+                                t,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_call_devices(cx)
+                            })),
+                        );
+                        if let Some(devices) = &self.call_devices {
+                            wrap = wrap.child(
+                                gpui::deferred(
+                                    gpui::anchored()
+                                        // The anchored child is laid out below the
+                                        // button, so lift it by the button's height.
+                                        .anchor(gpui::Anchor::BottomLeft)
+                                        .offset(gpui::point(px(-150.), px(-78.)))
+                                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                                        .child(crate::ui::motion::pop_in("call-devices-in", div().child(self.render_call_devices(devices, t, cx)), 0., 4.)),
+                                )
+                                .with_priority(10),
+                            );
+                        }
+                        wrap
+                    })
+                    .child(
+                        Self::call_button("call-leave", "phone-off", "Leave", t.danger, gpui::white(), true, t)
+                            .on_click(cx.listener(|this, _, _, cx| this.end_call(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+}
