@@ -3933,26 +3933,10 @@ impl AppRoot {
                     ),
             )
             .child(h_flex().flex_1().min_h_0().p(px(18.)).gap(px(18.)).items_start().child(video_side).child(transcript_side));
-        super::motion::modal_in(
-            "recap-in",
-            div()
-                .id("recap-scrim")
-                .absolute()
-                .inset_0()
-                .p(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::hsla(0., 0., 0., 0.6))
-                .occlude()
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.recap = None;
-                        cx.notify();
-                    }),
-                )
-                .child(panel),
+        super::overlay::Overlay::modal("recap").render(
+            panel.into_any_element(),
+            |this, _cx| this.recap = None,
+            cx,
         )
     }
 
@@ -10737,26 +10721,10 @@ impl AppRoot {
             )
             .child(picture)
             .child(self.render_video_controls(view, false, cx));
-        super::motion::modal_in(
-            "video-in",
-            div()
-                .id("video-scrim")
-                .absolute()
-                .inset_0()
-                .p(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::hsla(0., 0., 0., 0.7))
-                .occlude()
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.video_player = None;
-                        cx.notify();
-                    }),
-                )
-                .child(panel),
+        super::overlay::Overlay::modal("video").dim(0.7).render(
+            panel.into_any_element(),
+            |this, _cx| this.video_player = None,
+            cx,
         )
     }
 
