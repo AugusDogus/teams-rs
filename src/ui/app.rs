@@ -5228,6 +5228,15 @@ impl AppRoot {
                 cx.stop_propagation();
             }),
         )
+        // The pointer feeding the session from here too, not only the root's
+        // move handler, since an occluding overlay above the root (a modal
+        // viewer, the emoji picker) keeps the bubbled move from reaching it.
+        .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+            if let Some(auto) = &mut this.autoscroll {
+                auto.moved(e.position);
+                cx.notify();
+            }
+        }))
     }
 
     /// `TEAMS_DEBUG_FRAMES`: a red bar across the top with the gap that was
