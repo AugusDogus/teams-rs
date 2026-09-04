@@ -1,0 +1,120 @@
+//! One place that lays out overlays, so each dialog, viewer, menu and
+//! picker stops hand-rolling its own scrim, occlusion, deferred priority
+//! and outside-click dismissal.
+//!
+//! An overlay is one of two shapes:
+//! - a [`OverlayKind::Modal`], centred over a dimmed backdrop (a dialog, a
+//!   file viewer, the video player);
+//! - a [`OverlayKind::Popover`], anchored at a point over a transparent
+//!   backdrop (a menu, a flyout, the emoji picker).
+//!
+//! The caller builds only its own panel (which should occlude and stop its
+//! own mouse-downs) and says what dismissing it does; [`Overlay::render`]
+//! wraps it uniformly. Popovers defer above the ordinary content by their
+//! `priority`; modals rise and fade through [`super::motion::modal_in`].
+
+use std::rc::Rc;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{div, px, AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, Styled};
+
+use super::app::AppRoot;
+
+/// Where an overlay sits over the app.
+pub(super) enum OverlayKind {
+    /// Centred over a dimmed backdrop.
+    Modal,
+    /// Anchored at a point over a transparent backdrop.
+    Popover(Point<Pixels>),
+}
+
+pub(super) struct Overlay {
+    id: SharedString,
+    kind: OverlayKind,
+    /// Deferred priority for a popover (a submenu sits above its parent).
+    /// Unused by a modal, which is an ordinary child painted in stack order.
+    priority: usize,
+    /// A click on the backdrop dismisses the overlay (the default). Off for
+    /// an overlay that must be dismissed deliberately.
+    dismiss_on_click: bool,
+    /// The dim of a modal's backdrop.
+    dim: f32,
+}
+
+impl Overlay {
+    /// A centred modal over a dimmed backdrop.
+    pub(super) fn modal(id: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: 0.6 }
+    }
+
+    /// A popover anchored at `at`, over a transparent backdrop. `priority`
+    /// orders it against other popovers (a submenu above its parent).
+    pub(super) fn popover(id: impl Into<SharedString>, at: Point<Pixels>, priority: usize) -> Self {
+        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: 0. }
+    }
+
+    /// The backdrop's dim (a modal over a lighter or heavier scrim).
+    pub(super) fn dim(mut self, dim: f32) -> Self {
+        self.dim = dim;
+        self
+    }
+
+    /// Don't dismiss on an outside click (the caller dismisses another way).
+    pub(super) fn keep_on_click(mut self) -> Self {
+        self.dismiss_on_click = false;
+        self
+    }
+
+    /// Wrap `panel` in the scrim and anchoring; `dismiss` runs on a click on
+    /// the backdrop. The panel is expected to occlude and stop its own
+    /// mouse-downs so a click inside it doesn't dismiss.
+    pub(super) fn render(
+        self,
+        panel: AnyElement,
+        dismiss: impl Fn(&mut AppRoot, &mut Context<AppRoot>) + 'static,
+        cx: &mut Context<AppRoot>,
+    ) -> AnyElement {
+        let dismiss = Rc::new(dismiss);
+        let scrim_id = SharedString::from(format!("{}-scrim", self.id));
+        let on_backdrop = {
+            let dismiss = dismiss.clone();
+            cx.listener(move |this, _, _, cx| {
+                dismiss(this, cx);
+                cx.notify();
+            })
+        };
+        match self.kind {
+            OverlayKind::Modal => {
+                let scrim = div()
+                    .id(scrim_id)
+                    .absolute()
+                    .inset_0()
+                    .p(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::hsla(0., 0., 0., self.dim))
+                    .occlude()
+                    .when(self.dismiss_on_click, |d| d.on_mouse_down(gpui::MouseButton::Left, on_backdrop))
+                    .child(panel);
+                super::motion::modal_in(SharedString::from(format!("{}-in", self.id)), scrim)
+            }
+            OverlayKind::Popover(at) => div()
+                .id(scrim_id)
+                .absolute()
+                .inset_0()
+                .occlude()
+                .when(self.dismiss_on_click, |d| d.on_mouse_down(gpui::MouseButton::Left, on_backdrop))
+                .child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .position(at)
+                            .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                            .child(super::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), 0., -4.)),
+                    )
+                    .with_priority(self.priority),
+                )
+                .into_any_element(),
+        }
+    }
+}

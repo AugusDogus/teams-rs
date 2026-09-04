@@ -6,6 +6,7 @@ mod fling;
 mod hover_intent;
 mod look;
 mod motion;
+mod overlay;
 mod sidebar;
 mod scroll;
 #[cfg(test)]

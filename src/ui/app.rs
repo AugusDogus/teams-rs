@@ -10318,26 +10318,13 @@ impl AppRoot {
                     ),
             )
             .child(div().id("text-viewer-body").flex_1().min_h_0().p(px(16.)).child(body));
-        super::motion::modal_in(
-            "text-viewer-in",
-            div()
-                .id("text-viewer-scrim")
-                .absolute()
-                .inset_0()
-                .p(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::hsla(0., 0., 0., 0.6))
-                .occlude()
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.text_viewer = None;
-                        cx.notify();
-                    }),
-                )
-                .child(panel),
+        super::overlay::Overlay::modal("text-viewer").render(
+            panel.into_any_element(),
+            |this, _cx| {
+                this.text_viewer = None;
+                this.autoscroll = None;
+            },
+            cx,
         )
     }
 
