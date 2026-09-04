@@ -54,11 +54,11 @@ str0m = { version = "0.23", default-features = false, features = ["openssl", "ve
 # and streams can target a chosen device. Falls back to ALSA where PipeWire is absent.
 cpal = { version = "0.18", features = ["pipewire"] }
 # The notification sound (Teams' own mp3 from its CDN), decoded in Rust.
-symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
-# Video playback of shared files: an ffmpeg binary run as a child process
-# (the app's own copy, fetched once into its data directory, or one on
-# PATH), streaming BGRA frames and raw audio to the player.
-ffmpeg-sidecar = "2.5"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "isomp4", "aac"] }
+# Video playback of shared files, pure Rust: symphonia demuxes the MP4 and
+# decodes the AAC, rusty_h264-decoder the H.264 (its optional assembly
+# kernels left off).
+rusty_h264-decoder = { version = "0.14", default-features = false, features = ["std", "global-alloc"] }
 audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
 openh264 = "0.9"

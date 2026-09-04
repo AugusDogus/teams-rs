@@ -10133,22 +10133,17 @@ impl AppRoot {
         self.spawn_api(
             cx,
             async move {
-                // The app's ffmpeg, fetched the first time (about 80 MB).
-                let ffmpeg = match crate::player::ffmpeg_binary() {
-                    Some(p) => p,
-                    None => tokio::task::spawn_blocking(crate::player::fetch_ffmpeg).await.context("ffmpeg fetch task")??,
-                };
                 let cached = std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false);
                 if !cached {
                     let (_, _, info) = client.share_link_item(&url).await?;
                     client.download_to_file(&info.download_url, &path).await?;
                 }
-                Ok((ffmpeg, path))
+                Ok(path)
             },
             move |this, result, cx| {
                 let Some(view) = this.video_player.as_mut().filter(|v| v.url == key) else { return };
                 view.loading = false;
-                match result.and_then(|(ffmpeg, path)| crate::player::Player::open(&ffmpeg, &path)) {
+                match result.and_then(|path| crate::player::Player::open(&path)) {
                     Ok(player) => {
                         if std::env::var_os("TEAMS_MUTE_VIDEO").is_some() {
                             player.set_muted(true);
@@ -10257,9 +10252,7 @@ impl AppRoot {
                             .bg(gpui::black().opacity(0.7))
                             .text_size(px(13.))
                             .text_color(if view.error.is_some() { t.danger } else { gpui::white() })
-                            .child(view.error.clone().unwrap_or_else(|| {
-                                if crate::player::ffmpeg_binary().is_some() { "Fetching the video…".into() } else { "Fetching ffmpeg for playback (once, about 80 MB), then the video…".into() }
-                            })),
+                            .child(view.error.clone().unwrap_or_else(|| "Fetching the video…".into())),
                     ),
             );
         }
