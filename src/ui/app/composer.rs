@@ -54,6 +54,8 @@ impl AppRoot {
         self.editing_msg = None;
         self.composing_reply = Some(ReplyTo { id, author, mri, preview });
         self.msg_menu = None;
+        // The reply is typed at once: the composer takes focus.
+        self.composer_focus_pending = true;
         cx.notify();
     }
 
