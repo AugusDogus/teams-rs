@@ -606,6 +606,8 @@ struct VideoPlayerView {
     error: Option<String>,
     /// Where the scrub bar was last drawn, for clicks along it.
     scrub_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// Where the volume slider was last drawn, likewise.
+    volume_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
 }
 
 /// The video slot the player's frames are cached under (calls use the
@@ -1205,6 +1207,13 @@ pub struct Prefs {
     /// staged one is switched back by its mask button.
     #[serde(default = "default_true")]
     pub anonymise_file_names: bool,
+    /// The video player's loudness, 0 to 1.
+    #[serde(default = "default_volume")]
+    pub video_volume: f32,
+}
+
+fn default_volume() -> f32 {
+    1.0
 }
 
 fn default_true() -> bool {
@@ -1223,6 +1232,7 @@ impl Default for Prefs {
             read_receipts: true,
             streamer_mode: false,
             anonymise_file_names: true,
+            video_volume: 1.0,
             shown_calendars: Vec::new(),
             notifications: true,
             notification_sound: true,
@@ -10125,6 +10135,7 @@ impl AppRoot {
             loading: true,
             error: None,
             scrub_bounds: Default::default(),
+            volume_bounds: Default::default(),
         });
         cx.notify();
         let client = self.client.clone();
@@ -10145,6 +10156,7 @@ impl AppRoot {
                 view.loading = false;
                 match result.and_then(|path| crate::player::Player::open(&path)) {
                     Ok(player) => {
+                        player.set_volume(this.prefs.video_volume);
                         if std::env::var_os("TEAMS_MUTE_VIDEO").is_some() {
                             player.set_muted(true);
                         }
@@ -10172,6 +10184,20 @@ impl AppRoot {
         Some(self.video_image(PLAYER_SLOT, &frame))
     }
 
+    /// Set the player's loudness from the slider, and remember it.
+    fn set_video_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
+        let volume = volume.clamp(0., 1.);
+        self.prefs.video_volume = volume;
+        self.prefs.save();
+        if let Some(player) = self.video_player.as_mut().and_then(|v| v.player.as_mut()) {
+            player.set_volume(volume);
+            if volume > 0. && player.is_muted() {
+                player.set_muted(false);
+            }
+        }
+        cx.notify();
+    }
+
     fn seek_video_to(&mut self, fraction: f32, cx: &mut Context<Self>) {
         if let Some(player) = self.video_player.as_mut().and_then(|v| v.player.as_mut()) {
             let to = player.duration().mul_f32(fraction.clamp(0., 1.));
@@ -10192,6 +10218,8 @@ impl AppRoot {
             Some(p) => (p.position(), p.duration(), p.is_playing(), p.is_muted(), p.has_ended()),
             None => (Duration::ZERO, Duration::ZERO, false, false, false),
         };
+        let volume = self.prefs.video_volume;
+        let silent = muted || volume <= 0.;
         let clock = |d: Duration| {
             let s = d.as_secs();
             if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
@@ -10284,6 +10312,39 @@ impl AppRoot {
                     }
                 }),
             );
+        // Loudness: a short slider, set by a click or a drag along it.
+        let volume_bounds = view.volume_bounds.clone();
+        let record_volume = view.volume_bounds.clone();
+        let set_from = move |this: &mut Self, x: Pixels, cx: &mut Context<Self>| {
+            if let Some(b) = volume_bounds.get() {
+                let f = f32::from((x - b.origin.x) / b.size.width);
+                this.set_video_volume(f, cx);
+            }
+        };
+        let set_from_move = set_from.clone();
+        let volume_slider = div()
+            .id("video-volume")
+            .relative()
+            .w(px(90.))
+            .h(px(18.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(4.))
+                    .rounded(px(2.))
+                    .bg(t.overlay)
+                    .child(div().h_full().w(gpui::relative(if muted { 0. } else { volume })).rounded(px(2.)).bg(t.text_secondary)),
+            )
+            .child(gpui::canvas(move |bounds, _, _| record_volume.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| set_from(this, e.position.x, cx)))
+            .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(gpui::MouseButton::Left) {
+                    set_from_move(this, e.position.x, cx);
+                }
+            }));
         let controls = h_flex()
             .px(px(12.))
             .h(px(48.))
@@ -10302,12 +10363,13 @@ impl AppRoot {
                     .child(format!("{} / {}", clock(if ended { duration } else { position }), clock(duration))),
             )
             .child(scrub)
-            .child(round("video-mute", if muted { "volume-x" } else { "volume-2" }, 30.).on_click(cx.listener(|this, _, _, cx| {
+            .child(round("video-mute", if silent { "volume-x" } else { "volume-2" }, 30.).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(p) = this.video_player.as_mut().and_then(|v| v.player.as_mut()) {
                     p.set_muted(!p.is_muted());
                     cx.notify();
                 }
-            })));
+            })))
+            .child(volume_slider);
         let panel = v_flex()
             .id("video-panel")
             .w(px(960.))

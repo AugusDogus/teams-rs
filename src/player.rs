@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,8 @@ struct Shared {
     playing: AtomicBool,
     ended: AtomicBool,
     muted: AtomicBool,
+    /// Loudness 0..=1, as f32 bits.
+    volume: AtomicU32,
     error: Mutex<Option<String>>,
 }
 
@@ -49,6 +51,7 @@ impl Player {
         let bytes = std::fs::read(path).context("reading the video")?;
         let shared = Arc::new(Shared::default());
         shared.playing.store(true, Ordering::Relaxed);
+        shared.volume.store(1.0f32.to_bits(), Ordering::Relaxed);
         let (ctrl, rx) = mpsc::channel();
         let worker = shared.clone();
         std::thread::Builder::new()
@@ -117,6 +120,15 @@ impl Player {
 
     pub fn set_muted(&self, muted: bool) {
         self.shared.muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// Loudness, 0 (silent) to 1 (as recorded).
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.shared.volume.load(Ordering::Relaxed))
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.shared.volume.store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -359,6 +371,8 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
                     config.config(),
                     move |buf: &mut [f32], _| {
                         let muted = shared_cb.muted.load(Ordering::Relaxed);
+                        // Perceived loudness follows the square of the slider.
+                        let gain = if muted { 0.0 } else { f32::from_bits(shared_cb.volume.load(Ordering::Relaxed)).powi(2) };
                         if !shared_cb.playing.load(Ordering::Relaxed) {
                             // Paused: silence, and nothing consumed.
                             buf.fill(0.0);
@@ -370,7 +384,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
                             if ring.len() >= cb.channels {
                                 for slot in frame.iter_mut() {
                                     let s = ring.pop_front().unwrap_or(0.0);
-                                    *slot = if muted { 0.0 } else { s };
+                                    *slot = s * gain;
                                 }
                                 played += 1;
                             } else {
