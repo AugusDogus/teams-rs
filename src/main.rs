@@ -149,10 +149,11 @@ fn ensure_desktop_entry() {
             log::warn!("couldn't install the desktop entry at {}: {e}", path.display());
         }
     }
-    let icon_dir = share.join("icons/hicolor/scalable/apps");
-    let icon = icon_dir.join("teams-client.svg");
+    let Some(icon) = teams_client::notify::installed_icon_path() else { return };
     if !icon.exists() {
-        if let Err(e) = std::fs::create_dir_all(&icon_dir)
+        if let Err(e) = icon
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&icon, include_bytes!("../assets/branding/teams.svg")))
         {
             log::warn!("couldn't install the app icon at {}: {e}", icon.display());

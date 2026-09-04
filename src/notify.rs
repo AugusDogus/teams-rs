@@ -140,3 +140,53 @@ mod tests {
         assert!(s.duration().as_millis() > 200, "{:?}", s.duration());
     }
 }
+
+/// Where the app's icon is installed for the desktop (`ensure_desktop_entry`
+/// puts it there): the XDG data dir's hicolor theme.
+pub fn installed_icon_path() -> Option<std::path::PathBuf> {
+    let share = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share")))?;
+    Some(share.join("icons/hicolor/scalable/apps/teams-client.svg"))
+}
+
+/// The size the avatar goes out at: the shell draws it around 48 px.
+const AVATAR_PX: u32 = 96;
+
+/// A person's picture for a notification: `bytes` (a PNG or JPEG as the
+/// service serves them) scaled to a small square and cut round, so it
+/// shows as the round avatar the chat draws.
+pub fn notification_avatar(bytes: &[u8]) -> Option<gpui::SystemNotificationImage> {
+    let picture = image::load_from_memory(bytes).ok()?;
+    let mut rgba = picture.resize_to_fill(AVATAR_PX, AVATAR_PX, image::imageops::FilterType::Triangle).to_rgba8();
+    let centre = AVATAR_PX as f32 / 2.0;
+    let radius = centre - 0.5;
+    for (x, y, pixel) in rgba.enumerate_pixels_mut() {
+        let (dx, dy) = (x as f32 + 0.5 - centre, y as f32 + 0.5 - centre);
+        let distance = (dx * dx + dy * dy).sqrt();
+        // A pixel-wide soft edge.
+        let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0);
+        pixel[3] = (pixel[3] as f32 * coverage).round() as u8;
+    }
+    Some(gpui::SystemNotificationImage::Rgba { width: AVATAR_PX, height: AVATAR_PX, data: rgba.into_raw() })
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    #[test]
+    fn a_notification_avatar_is_a_small_round_cut() {
+        let mut png = Vec::new();
+        let picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 30, 30, 255]));
+        image::DynamicImage::ImageRgba8(picture).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let Some(gpui::SystemNotificationImage::Rgba { width, height, data }) = super::notification_avatar(&png) else {
+            panic!("no avatar");
+        };
+        assert_eq!((width, height), (96, 96));
+        assert_eq!(data.len(), 96 * 96 * 4);
+        let alpha = |x: usize, y: usize| data[(y * 96 + x) * 4 + 3];
+        assert_eq!(alpha(48, 48), 255, "centre opaque");
+        assert_eq!(alpha(0, 0), 0, "corner cut away");
+        assert_eq!(&data[(48 * 96 + 48) * 4..(48 * 96 + 48) * 4 + 3], &[200, 30, 30]);
+        assert!(super::notification_avatar(b"not a picture").is_none());
+    }
+}

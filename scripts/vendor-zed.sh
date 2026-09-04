@@ -52,6 +52,13 @@
 #                                GNOME's daemon lets only the connection
 #                                that showed a notification close or replace
 #                                it ("Invalid notification ID" otherwise).
+#   zed-notification-with-image.patch
+#                                (applies after the one above) A notification
+#                                can carry a picture (a file, or RGBA
+#                                pixels), sent as the spec's image-path or
+#                                image-data hint. GNOME draws the desktop
+#                                entry's icon desaturated in a banner's
+#                                header and only this picture in colour.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)

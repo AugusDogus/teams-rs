@@ -34,6 +34,10 @@
 #                                text::with_document_order_base() lets a host
 #                                order a list's items by index rather than
 #                                by paint order, which is renewed each frame.
+#   gpui-component-notification-image.patch
+#                                Follows the vendored gpui's notification
+#                                image field (zed-notification-with-image):
+#                                its own notification carries none.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)

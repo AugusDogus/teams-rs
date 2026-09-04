@@ -24,7 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
-image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg"] }
 cosmic-text = "0.19"
 hdrhistogram = { version = "7", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

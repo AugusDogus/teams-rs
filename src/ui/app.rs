@@ -1937,11 +1937,21 @@ impl AppRoot {
         // The tag is the conversation id: a newer message replaces the last
         // notification for the same chat, and the click handler knows where
         // to go.
+        // The sender's picture when we have it, else the app icon: GNOME
+        // draws the desktop entry's icon desaturated in the banner's header,
+        // and only a picture given with the notification shows in colour.
+        let image = msg
+            .sender_mri
+            .strip_prefix("8:orgid:")
+            .and_then(|uid| store::load_image(&format!("avatar-{uid}")))
+            .and_then(|bytes| crate::notify::notification_avatar(&bytes))
+            .or_else(|| crate::notify::installed_icon_path().filter(|p| p.exists()).map(gpui::SystemNotificationImage::Path));
         cx.show_system_notification(gpui::SystemNotification {
             tag: SharedString::from(conv_id.to_string()),
             title: SharedString::from(title),
             body: SharedString::from(body),
             actions: Vec::new(),
+            image,
         });
         if self.prefs.notification_sound {
             if let Some(sound) = &self.notify_sound {

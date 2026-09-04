@@ -1,0 +1,120 @@
+diff --git a/crates/gpui/src/app/test_context.rs b/crates/gpui/src/app/test_context.rs
+index 1dceee0..9824c08 100644
+--- a/crates/gpui/src/app/test_context.rs
++++ b/crates/gpui/src/app/test_context.rs
+@@ -1156,6 +1156,7 @@ mod tests {
+     ) {
+         cx.update(|cx| {
+             cx.show_system_notification(SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task started".into(),
+                 body: "Running tests".into(),
+@@ -1168,12 +1169,14 @@ mod tests {
+         cx.update(|cx| {
+             cx.set_app_identity("com.example.tasks", "Tasks");
+             cx.show_system_notification(SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task started".into(),
+                 body: "Running tests".into(),
+                 actions: Vec::new(),
+             });
+             cx.show_system_notification(SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task finished".into(),
+                 body: "All tests passed".into(),
+@@ -1192,6 +1195,7 @@ mod tests {
+         assert_eq!(
+             cx.delivered_system_notifications(),
+             [SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task finished".into(),
+                 body: "All tests passed".into(),
+@@ -1271,6 +1275,7 @@ mod tests {
+         cx.update(|cx| {
+             cx.set_app_identity("com.example.tasks", "Tasks");
+             cx.show_system_notification(SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task finished".into(),
+                 body: "All tests passed".into(),
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index fda6f99..6fd8d74 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -386,6 +386,27 @@ pub struct SystemNotification {
+     /// Buttons offered on the notification. Platforms that cannot display
+     /// action buttons show the notification without them.
+     pub actions: Vec<SystemNotificationAction>,
++    /// A picture shown with the notification (a sender's avatar, the app's
++    /// icon), where the platform draws one. On Linux the app icon a shell
++    /// attributes from the desktop entry may be drawn desaturated (GNOME
++    /// does), so a picture given here is what shows in colour.
++    pub image: Option<SystemNotificationImage>,
++}
++
++/// The picture a [`SystemNotification`] shows.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum SystemNotificationImage {
++    /// An image file on disk (PNG, SVG, ...).
++    Path(std::path::PathBuf),
++    /// Raw pixels, 8-bit RGBA, rows packed.
++    Rgba {
++        /// Width in pixels.
++        width: u32,
++        /// Height in pixels.
++        height: u32,
++        /// `width * height * 4` bytes, row by row.
++        data: Vec<u8>,
++    },
+ }
+ 
+ /// A button offered on a [`SystemNotification`].
+diff --git a/crates/gpui_linux/src/linux/system_notifications.rs b/crates/gpui_linux/src/linux/system_notifications.rs
+index b34788a..35c4505 100644
+--- a/crates/gpui_linux/src/linux/system_notifications.rs
++++ b/crates/gpui_linux/src/linux/system_notifications.rs
+@@ -232,6 +232,7 @@ impl SystemNotificationState {
+         let tag = notification.tag.clone();
+         let summary = notification.title.to_string();
+         let body = notification.body.to_string();
++        let image = notification.image.clone();
+         // Off the UI thread: a bus round trip.
+         let spawned = std::thread::Builder::new()
+             .name("notification-show".to_string())
+@@ -242,6 +243,32 @@ impl SystemNotificationState {
+                     // and the startup sequence of a click) to the desktop entry.
+                     hints.insert("desktop-entry", zbus::zvariant::Value::from(identifier.as_str()));
+                 }
++                // The picture, as the spec's image-path (a file) or
++                // image-data (pixels: width, height, row stride, has alpha,
++                // bits per sample, channels, bytes).
++                match &image {
++                    Some(gpui::SystemNotificationImage::Path(path)) => {
++                        hints.insert("image-path", zbus::zvariant::Value::from(path.to_string_lossy().into_owned()));
++                    }
++                    Some(gpui::SystemNotificationImage::Rgba { width, height, data }) => {
++                        let pixels = zbus::zvariant::StructureBuilder::new()
++                            .add_field(*width as i32)
++                            .add_field(*height as i32)
++                            .add_field((*width * 4) as i32)
++                            .add_field(true)
++                            .add_field(8i32)
++                            .add_field(4i32)
++                            .add_field(data.clone())
++                            .build();
++                        match pixels {
++                            Ok(pixels) => {
++                                hints.insert("image-data", zbus::zvariant::Value::Structure(pixels));
++                            }
++                            Err(error) => log::warn!("notification image left out: {error}"),
++                        }
++                    }
++                    None => {}
++                }
+                 let args = (&app_name, replaces, "", &summary, &body, &wire_actions, &hints, -1i32);
+                 let call = connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &args);
+                 match zbus::block_on(call) {

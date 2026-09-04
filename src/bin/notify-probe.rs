@@ -95,6 +95,9 @@ impl Probe {
                     title: SharedString::from("Notify probe"),
                     body: SharedString::from("Click me: the window should come forward, no busy cursor."),
                     actions: Vec::new(),
+                    // The app icon as the picture, as the client sends when
+                    // it has no avatar for the sender.
+                    image: teams_client::notify::installed_icon_path().map(gpui::SystemNotificationImage::Path),
                 });
             });
             // `NOTIFY_PROBE_DISMISS=1`: take it back after four seconds, the
