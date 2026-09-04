@@ -20,6 +20,18 @@ fn cache_dir() -> PathBuf {
 }
 
 /// A filesystem-safe key for a conversation id (`19:…@unq.gbl.spaces`).
+/// `~/.local/share/teams-client` (or under `$XDG_DATA_HOME`): what the app
+/// keeps for good rather than as a cache, such as its ffmpeg.
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("teams-client");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// Where a shared video is kept for playback, under a key of the caller's
 /// (the file's url hashed, say).
 pub fn video_path(key: &str) -> PathBuf {
