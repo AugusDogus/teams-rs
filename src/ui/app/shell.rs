@@ -245,7 +245,7 @@ impl AppRoot {
                                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.start_call(&url, cx);
+                                    this.start_live_call(&url, cx);
                                 }))
                                 .child("Join"),
                         ),

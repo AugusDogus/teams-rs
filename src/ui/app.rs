@@ -1340,7 +1340,8 @@ struct CallDevices {
 
 /// State of the pre-join screen: what the user is about to join with.
 struct PreJoin {
-    url: String,
+    /// What Join will connect to, parsed (or chosen) when the screen opened.
+    target: crate::call::Target,
     title: String,
     mic_on: bool,
     camera_on: bool,
@@ -1361,14 +1362,14 @@ struct PreJoin {
 }
 
 impl PreJoin {
-    fn new(url: &str, cx: &mut Context<AppRoot>) -> Self {
+    fn new(url: &str, target: crate::call::Target, cx: &mut Context<AppRoot>) -> Self {
         let (inputs, outputs) = list_devices();
         let cameras = crate::call::media::list_cameras()
             .into_iter()
             .map(|c| AudioDevice { id: c.index.to_string(), name: c.name })
             .collect();
         Self {
-            url: url.to_string(),
+            target,
             title: meeting_title(url),
             mic_on: true,
             camera_on: false,

@@ -17,7 +17,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
 use crate::auth::TokenManager;
-use crate::call::join::{CallLinks, ConversationProperties, ParticipantFrom, Roster};
+use crate::call::join::{CallLinks, ConversationProperties, MeetingContext, ParticipantFrom, Roster};
 use crate::call::session::{
     ack_body, calling_headers, extract_ack_url, participants_from, roster_from_frame, CallParticipant,
 };
@@ -38,12 +38,20 @@ pub struct PeekTarget {
 pub struct RosterPeek {
     roster: watch::Receiver<Vec<CallParticipant>>,
     ended: watch::Receiver<bool>,
+    meeting: watch::Receiver<Option<MeetingContext>>,
     _stop: mpsc::UnboundedSender<()>,
 }
 
 impl RosterPeek {
     pub fn roster_watch(&self) -> watch::Receiver<Vec<CallParticipant>> {
         self.roster.clone()
+    }
+
+    /// The meeting the attach response described (organizer, tenant, code
+    /// and passcode): what a join into this same call must echo. `None`
+    /// until the attach has answered.
+    pub fn meeting(&self) -> Option<MeetingContext> {
+        self.meeting.borrow().clone()
     }
 
     pub fn ended_watch(&self) -> watch::Receiver<bool> {
@@ -63,14 +71,17 @@ pub fn start_roster_peek(
 ) -> RosterPeek {
     let (roster_tx, roster_rx) = watch::channel(Vec::new());
     let (ended_tx, ended_rx) = watch::channel(false);
+    let (meeting_tx, meeting_rx) = watch::channel(None);
     let (stop_tx, stop_rx) = mpsc::unbounded_channel();
     rt.spawn(async move {
-        if let Err(e) = run_peek(tokens, warm, my_id, my_name, target, roster_tx, ended_tx.clone(), stop_rx).await {
+        if let Err(e) =
+            run_peek(tokens, warm, my_id, my_name, target, roster_tx, ended_tx.clone(), meeting_tx, stop_rx).await
+        {
             log::warn!("meeting roster peek: {e:#}");
             let _ = ended_tx.send(true);
         }
     });
-    RosterPeek { roster: roster_rx, ended: ended_rx, _stop: stop_tx }
+    RosterPeek { roster: roster_rx, ended: ended_rx, meeting: meeting_rx, _stop: stop_tx }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -82,6 +93,7 @@ async fn run_peek(
     target: PeekTarget,
     roster_tx: watch::Sender<Vec<CallParticipant>>,
     ended_tx: watch::Sender<bool>,
+    meeting_tx: watch::Sender<Option<MeetingContext>>,
     mut stop_rx: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
     let http = reqwest::Client::new();
@@ -173,6 +185,7 @@ async fn run_peek(
         bail!("roster attach returned {status}: {}", &text[..text.len().min(300)]);
     }
     let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing roster attach response")?;
+    let _ = meeting_tx.send(MeetingContext::from_response(&parsed, Some(&target.thread_id)));
     let mut people: BTreeMap<String, CallParticipant> = BTreeMap::new();
     if let Some(parts) = parsed.pointer("/roster/participants").and_then(|p| p.as_object()) {
         for p in participants_from(parts, &from.endpoint_id) {

@@ -22,7 +22,7 @@ use crate::auth::TokenManager;
 use crate::call::media::{CameraSource, McpEvent, MediaOptions, RustMedia, VideoState, CAMERA_SLOT, SHARE_SLOT, VIDEO_SLOTS};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
-    GroupChat, JoinRequest, MediaDescription, MeetingContext, MeetingData, MeetingInfo,
+    GroupChat, JoinRequest, MediaDescription, MeetingContext,
     ParticipantFrom,
 };
 use crate::call::{sdp, JoinParams};
@@ -79,6 +79,12 @@ pub enum Target {
     Thread(String),
     /// A user MRI for a 1:1 call (`8:orgid:<guid>`).
     Mri(String),
+    /// A call already running, joined at its own conversation URL (the one
+    /// its "call started" event carries) with the meeting context the
+    /// roster attach returned. This is how the official client joins from
+    /// a meeting chat: no epconv, which would start a second call in the
+    /// thread instead.
+    Live { conversation_url: String, meeting: MeetingContext },
 }
 
 impl Target {
@@ -120,6 +126,7 @@ impl Target {
     fn thread_id(&self) -> Option<String> {
         match self {
             Target::Thread(t) => Some(t.clone()),
+            Target::Live { meeting, .. } => Some(meeting.group_chat.thread_id.clone()),
             _ => None,
         }
     }
@@ -430,11 +437,18 @@ async fn run_call(
         language_id: "en-us".into(),
     };
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
-    let (controller, meeting) =
-        epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target, &chain_id)
-            .await
-            .context("epconv")?;
-    log::debug!("epconv {:.1}s", started.elapsed().as_secs_f32());
+    let (controller, meeting, meeting_preferences) = match &target {
+        Target::Live { conversation_url, meeting } => (conversation_url.clone(), Some(meeting.clone()), None),
+        _ => {
+            let (controller, meeting) =
+                epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target, &chain_id)
+                    .await
+                    .context("epconv")?;
+            log::debug!("epconv {:.1}s", started.elapsed().as_secs_f32());
+            let preferences = meeting.as_ref().map(|_| json!({"shouldResurrect": "resurrect"}));
+            (controller, meeting, preferences)
+        }
+    };
 
     // 6. Collect the media offer built in parallel above, shaped for Teams.
     log::debug!("signaling ready in {:.1}s", started.elapsed().as_secs_f32());
@@ -467,6 +481,7 @@ async fn run_call(
         trouter_base: trouter_base.clone(),
         group_chat,
         meeting,
+        meeting_preferences,
     });
 
     // Join POST.
@@ -1476,6 +1491,7 @@ async fn epconv(
         Target::Mri(mri) => {
             body["participants"]["to"] = json!([{"id": mri}]);
         }
+        Target::Live { .. } => bail!("a running call is joined at its conversation URL, not through epconv"),
     }
 
     let resp = calling_headers(
@@ -1500,28 +1516,7 @@ async fn epconv(
         .and_then(|c| c.as_str())
         .map(|s| s.to_string())
         .context("epconv response had no conversationController")?;
-    let s = |ptr: &str| parsed.pointer(ptr).and_then(|v| v.as_str()).map(String::from);
-    let meeting = match (
-        s("/activeModalities/groupChat/threadId"),
-        s("/meetingInfo/organizerId"),
-        s("/meetingData/meetingCode"),
-    ) {
-        (Some(thread_id), Some(organizer_id), Some(meeting_code)) => Some(MeetingContext {
-            group_chat: GroupChat {
-                thread_id,
-                message_id: s("/activeModalities/groupChat/messageId").unwrap_or_else(|| "0".into()),
-            },
-            info: MeetingInfo {
-                organizer_id,
-                tenant_id: s("/meetingInfo/tenantId").unwrap_or_default(),
-            },
-            data: MeetingData {
-                meeting_code,
-                passcode: s("/meetingData/passcode").unwrap_or_default(),
-            },
-        }),
-        _ => None,
-    };
+    let meeting = MeetingContext::from_response(&parsed, None);
     Ok((controller, meeting))
 }
 

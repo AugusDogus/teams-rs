@@ -228,6 +228,31 @@ pub struct MeetingContext {
     pub data: MeetingData,
 }
 
+impl MeetingContext {
+    /// The meeting a conversation response describes (epconv's, or the
+    /// roster attach's, which carry the same `meetingInfo`, `meetingData`
+    /// and `activeModalities.groupChat`). `thread_id` stands in when the
+    /// response names no group chat.
+    pub fn from_response(resp: &serde_json::Value, thread_id: Option<&str>) -> Option<Self> {
+        let s = |ptr: &str| resp.pointer(ptr).and_then(|v| v.as_str()).map(String::from);
+        let thread_id = s("/activeModalities/groupChat/threadId").or_else(|| thread_id.map(String::from))?;
+        Some(Self {
+            group_chat: GroupChat {
+                thread_id,
+                message_id: s("/activeModalities/groupChat/messageId").unwrap_or_else(|| "0".into()),
+            },
+            info: MeetingInfo {
+                organizer_id: s("/meetingInfo/organizerId")?,
+                tenant_id: s("/meetingInfo/tenantId").unwrap_or_default(),
+            },
+            data: MeetingData {
+                meeting_code: s("/meetingData/meetingCode")?,
+                passcode: s("/meetingData/passcode").unwrap_or_default(),
+            },
+        })
+    }
+}
+
 /// The full join-call POST body (the fields we set; opaque capability blocks
 /// are carried separately as replayed constants until we characterize them).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,6 +297,9 @@ pub struct JoinParams {
     pub group_chat: Option<GroupChat>,
     /// Full meeting context (from epconv), required to join a meeting.
     pub meeting: Option<MeetingContext>,
+    /// `meetingPreferences`: sent with a meeting epconv resolved; a join
+    /// straight into a running call carries none (as captured).
+    pub meeting_preferences: Option<serde_json::Value>,
 }
 
 impl JoinRequest {
@@ -331,10 +359,7 @@ impl JoinRequest {
             group_chat: params.meeting.as_ref().map(|m| m.group_chat.clone()).or(params.group_chat),
             meeting_info: params.meeting.as_ref().map(|m| m.info.clone()),
             meeting_data: params.meeting.as_ref().map(|m| m.data.clone()),
-            meeting_preferences: params
-                .meeting
-                .as_ref()
-                .map(|_| serde_json::json!({"shouldResurrect": "resurrect"})),
+            meeting_preferences: params.meeting_preferences,
             endpoint_capabilities: 73463,
             client_endpoint_capabilities: 63928042,
             endpoint_state: serde_json::json!({
@@ -353,7 +378,7 @@ impl JoinRequest {
 mod tests {
     use super::*;
 
-    const FIXTURE: &str = include_str!("../../tests/fixtures/join_request.json");
+    pub(super) const FIXTURE: &str = include_str!("../../tests/fixtures/join_request.json");
 
     #[test]
     fn fixture_deserializes_into_our_model() {
@@ -402,6 +427,7 @@ mod tests {
                 message_id: fixture["groupChat"]["messageId"].as_str().unwrap().into(),
             }),
             meeting: None,
+            meeting_preferences: None,
         });
 
         // Round-trips and preserves the load-bearing fields.
@@ -419,5 +445,75 @@ mod tests {
             .as_str()
             .unwrap()
             .ends_with("/conversation/conversationUpdate/"));
+    }
+}
+
+#[cfg(test)]
+mod meeting_context_tests {
+    use super::*;
+
+    /// A join into a running call carries the meeting the attach returned
+    /// and no `meetingPreferences`, matching the captured chat join.
+    #[test]
+    fn a_live_join_echoes_the_meeting_without_preferences() {
+        let fixture: serde_json::Value = serde_json::from_str(super::tests::FIXTURE).unwrap();
+        let from: ParticipantFrom = serde_json::from_value(fixture["participants"]["from"].clone()).unwrap();
+        let meeting = MeetingContext {
+            group_chat: GroupChat { thread_id: "19:meeting_ZjAw@thread.v2".into(), message_id: "0".into() },
+            info: MeetingInfo { organizer_id: "org".into(), tenant_id: "ten".into() },
+            data: MeetingData { meeting_code: "10000000000020".into(), passcode: "Test0020".into() },
+        };
+        let built = JoinRequest::new(JoinParams {
+            sdp_offer: "<<SDP>>".into(),
+            media: Vec::new(),
+            modalities: vec!["Audio".into()],
+            from,
+            trouter_base: "https://t/callAgent/a/x".into(),
+            group_chat: None,
+            meeting: Some(meeting),
+            meeting_preferences: None,
+        });
+        let json = serde_json::to_value(&built).unwrap();
+        assert_eq!(json["groupChat"]["threadId"], "19:meeting_ZjAw@thread.v2");
+        assert_eq!(json["meetingInfo"]["organizerId"], "org");
+        assert_eq!(json["meetingData"]["passcode"], "Test0020");
+        assert!(json.get("meetingPreferences").is_none(), "no meetingPreferences on a live join");
+        assert!(json.get("callInvitation").is_some(), "a real join, not a roster attach");
+    }
+
+    /// The roster attach's answer, as captured (2026-09-03, joining the
+    /// scrum from its chat): the meeting a join into that call must echo.
+    #[test]
+    fn from_the_attach_response() {
+        let resp = serde_json::json!({
+            "conversationController": "https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/conv/MevBghKvj0CoT9YPtbSrBQ?i=1&e=2",
+            "activeModalities": {"call": {"links": {}}, "groupChat": {"threadId": "19:meeting_ZjAw@thread.v2", "messageId": "0"}},
+            "meetingInfo": {"organizerId": "a6a333f8-91b5-4a11-8a52-5cb29a269b7b", "tenantId": "260954b1-221d-4084-8d22-48012f167824"},
+            "meetingData": {"meetingCode": "10000000000020", "passcode": "Test0020"}
+        });
+        let m = MeetingContext::from_response(&resp, None).expect("a meeting");
+        assert_eq!(m.group_chat.thread_id, "19:meeting_ZjAw@thread.v2");
+        assert_eq!(m.info.organizer_id, "a6a333f8-91b5-4a11-8a52-5cb29a269b7b");
+        assert_eq!(m.info.tenant_id, "260954b1-221d-4084-8d22-48012f167824");
+        assert_eq!(m.data.meeting_code, "10000000000020");
+        assert_eq!(m.data.passcode, "Test0020");
+    }
+
+    #[test]
+    fn the_thread_stands_in_when_the_response_names_no_group_chat() {
+        let resp = serde_json::json!({
+            "meetingInfo": {"organizerId": "o", "tenantId": "t"},
+            "meetingData": {"meetingCode": "c", "passcode": "p"}
+        });
+        let m = MeetingContext::from_response(&resp, Some("19:meeting_x@thread.v2")).expect("a meeting");
+        assert_eq!(m.group_chat.thread_id, "19:meeting_x@thread.v2");
+        assert_eq!(m.group_chat.message_id, "0");
+        assert!(MeetingContext::from_response(&resp, None).is_none(), "no thread at all: not a meeting join");
+    }
+
+    #[test]
+    fn a_plain_group_call_is_not_a_meeting() {
+        let resp = serde_json::json!({"activeModalities": {"groupChat": {"threadId": "19:abc@thread.v2"}}});
+        assert!(MeetingContext::from_response(&resp, None).is_none());
     }
 }

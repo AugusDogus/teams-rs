@@ -4,16 +4,50 @@ impl AppRoot {
     /// A meeting link was activated: open the pre-join screen (devices, mute)
     /// rather than joining blind. The actual join is [`Self::join_from_prejoin`].
     pub(super) fn start_call(&mut self, url: &str, cx: &mut Context<Self>) {
+        match crate::call::Target::parse(url) {
+            Ok(target) => self.open_prejoin(url, target, cx),
+            Err(e) => {
+                log::warn!("not a joinable meeting link ({e}): {url}");
+                self.status = Some("Can't join: this meeting link isn't in a form the app understands yet.".into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Join from a meeting chat whose call is running: connect to that
+    /// call at its conversation URL, with the meeting context the roster
+    /// peek's attach returned, as the official client does. Resolving the
+    /// link afresh (epconv) would start a second call in the thread and
+    /// leave us alone in it. While the call's context is still on its way
+    /// (the attach answers within a moment of opening the chat), Join asks
+    /// for a retry rather than falling back to a link join. With no live
+    /// call at all, the link is joined the ordinary way.
+    pub(super) fn start_live_call(&mut self, url: &str, cx: &mut Context<Self>) {
+        let Some(live) = self.live_meeting() else {
+            return self.start_call(url, cx);
+        };
+        let attached = self
+            .meeting_peek
+            .as_ref()
+            .filter(|(id, _)| *id == live.call_id)
+            .and_then(|(_, peek)| peek.meeting());
+        match (live.conversation_url, attached) {
+            (Some(conversation_url), Some(meeting)) => {
+                self.open_prejoin(url, crate::call::Target::Live { conversation_url, meeting }, cx)
+            }
+            _ => {
+                log::warn!("not joining {url} yet: the running call's meeting context hasn't arrived");
+                self.status = Some("Still connecting to the running meeting. Try Join again in a moment.".into());
+                cx.notify();
+            }
+        }
+    }
+
+    fn open_prejoin(&mut self, url: &str, target: crate::call::Target, cx: &mut Context<Self>) {
         if self.call.is_some() {
             return; // already in a call
         }
-        if let Err(e) = crate::call::Target::parse(url) {
-            log::warn!("not a joinable meeting link ({e}): {url}");
-            self.status = Some("Can't join: this meeting link isn't in a form the app understands yet.".into());
-            cx.notify();
-            return;
-        }
-        self.prejoin = Some(PreJoin::new(url, cx));
+        self.prejoin = Some(PreJoin::new(url, target, cx));
         self.open_call_window(cx);
         self.start_call_tick(cx);
         cx.notify();
@@ -53,13 +87,7 @@ impl AppRoot {
     /// Join with the choices made on the pre-join screen.
     pub(super) fn join_from_prejoin(&mut self, cx: &mut Context<Self>) {
         let Some(pre) = self.prejoin.take() else { return };
-        let target = match crate::call::Target::parse(&pre.url) {
-            Ok(t) => t,
-            Err(e) => {
-                log::warn!("not a joinable meeting link ({e}): {}", pre.url);
-                return;
-            }
-        };
+        let target = pre.target.clone();
         let media = MediaOptions {
             mic: MicSource::Default,
             mic_device: pre.mic_device.clone(),
