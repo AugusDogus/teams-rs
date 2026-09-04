@@ -39,18 +39,44 @@ pub(super) struct Overlay {
     dismiss_on_click: bool,
     /// The dim of a modal's backdrop.
     dim: f32,
+    /// Which corner of the popover meets its anchor point.
+    anchor: Option<gpui::Anchor>,
+    /// The popover's entrance travel (dx, dy).
+    pop: (f32, f32),
+    /// An extra child of the scrim, beside the panel (a menu's open submenu,
+    /// itself a deferred layer above the panel).
+    sibling: Option<AnyElement>,
 }
 
 impl Overlay {
     /// A centred modal over a dimmed backdrop.
     pub(super) fn modal(id: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: 0.6 }
+        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: 0.6, anchor: None, pop: (0., -4.), sibling: None }
     }
 
     /// A popover anchored at `at`, over a transparent backdrop. `priority`
     /// orders it against other popovers (a submenu above its parent).
     pub(super) fn popover(id: impl Into<SharedString>, at: Point<Pixels>, priority: usize) -> Self {
-        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: 0. }
+        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: 0., anchor: None, pop: (0., -4.), sibling: None }
+    }
+
+    /// Which corner of the popover meets its anchor point (default top-left).
+    pub(super) fn anchor(mut self, corner: gpui::Anchor) -> Self {
+        self.anchor = Some(corner);
+        self
+    }
+
+    /// The popover's entrance travel.
+    pub(super) fn pop(mut self, dx: f32, dy: f32) -> Self {
+        self.pop = (dx, dy);
+        self
+    }
+
+    /// An extra child of the scrim (an open submenu, which is its own
+    /// deferred layer above the panel).
+    pub(super) fn sibling(mut self, sibling: Option<AnyElement>) -> Self {
+        self.sibling = sibling;
+        self
     }
 
     /// The backdrop's dim (a modal over a lighter or heavier scrim).
@@ -117,6 +143,12 @@ impl Overlay {
                         cx.notify();
                     })
                 };
+                let (dx, dy) = self.pop;
+                let anchored = gpui::anchored()
+                    .position(at)
+                    .when_some(self.anchor, |a, corner| a.anchor(corner))
+                    .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                    .child(super::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), dx, dy));
                 div()
                     .id(scrim_id)
                     .absolute()
@@ -127,15 +159,8 @@ impl Overlay {
                         d.on_mouse_down(gpui::MouseButton::Left, on_left)
                             .on_mouse_down(gpui::MouseButton::Right, on_right)
                     })
-                    .child(
-                        gpui::deferred(
-                            gpui::anchored()
-                                .position(at)
-                                .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                                .child(super::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), 0., -4.)),
-                        )
-                        .with_priority(self.priority),
-                    )
+                    .child(gpui::deferred(anchored).with_priority(self.priority))
+                    .children(self.sibling)
                     .into_any_element()
             }
         }

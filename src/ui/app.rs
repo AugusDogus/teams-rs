@@ -8132,31 +8132,19 @@ impl AppRoot {
             .with_priority(61)
         });
 
-        div()
-            .id("presence-menu-scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+        super::overlay::Overlay::popover("presence-menu", pos, 60)
+            .anchor(gpui::Anchor::BottomLeft)
+            .pop(0., 4.)
+            .sibling(submenu.map(gpui::IntoElement::into_any_element))
+            .render(
+                panel(menu).into_any_element(),
+                |this, _cx| {
                     this.presence_menu = None;
                     this.presence_submenu = None;
                     this.status_editing = false;
-                    cx.notify();
-                }),
+                },
+                cx,
             )
-            .child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(pos)
-                        .anchor(gpui::Anchor::BottomLeft)
-                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(super::motion::pop_in("presence-menu-in", panel(menu), 0., 4.)),
-                )
-                .with_priority(60),
-            )
-            .children(submenu)
     }
 
     /// The "Set status duration" dialog: a status and how long until it
@@ -8778,28 +8766,13 @@ impl AppRoot {
                 .with_priority(61)
             });
 
-        div()
-            .id("sidebar-menu-scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.sidebar_menu = None;
-                    cx.notify();
-                }),
+        super::overlay::Overlay::popover("sidebar-menu", pos, 60)
+            .sibling(submenu.map(gpui::IntoElement::into_any_element))
+            .render(
+                panel(menu).into_any_element(),
+                |this, _cx| this.sidebar_menu = None,
+                cx,
             )
-            .child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(pos)
-                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(super::motion::pop_in("sidebar-menu-in", panel(menu), 0., -4.)),
-                )
-                .with_priority(60),
-            )
-            .children(submenu)
     }
 
     fn open_image_menu(&mut self, oid: String, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
