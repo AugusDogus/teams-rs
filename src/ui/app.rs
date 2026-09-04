@@ -1,3 +1,5 @@
+mod overlay;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -3933,7 +3935,7 @@ impl AppRoot {
                     ),
             )
             .child(h_flex().flex_1().min_h_0().p(px(18.)).gap(px(18.)).items_start().child(video_side).child(transcript_side));
-        super::overlay::Overlay::modal("recap").render(
+        overlay::Overlay::modal("recap").render(
             panel.into_any_element(),
             |this, _cx| this.recap = None,
             cx,
@@ -4142,7 +4144,7 @@ impl AppRoot {
             .child(div().p(px(6.)).child(grid))
             .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        super::overlay::Overlay::popover("reaction-picker", pos, 60).render(
+        overlay::Overlay::popover("reaction-picker", pos, 60).render(
             panel.into_any_element(),
             |this, _cx| {
                 this.reaction_picker = None;
@@ -4303,7 +4305,7 @@ impl AppRoot {
                 }),
             ));
         }
-        super::overlay::Overlay::popover(format!("msg-menu-{}", loc.key()), pos, 60).render(
+        overlay::Overlay::popover(format!("msg-menu-{}", loc.key()), pos, 60).render(
             menu.bg(t.raised)
                 .rounded(px(8.))
                 .border_1()
@@ -5865,7 +5867,7 @@ impl AppRoot {
                     }),
             );
         }
-        super::overlay::Overlay::popover("calendars-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
+        overlay::Overlay::popover("calendars-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
             menu.bg(t.raised)
                 .rounded(px(8.))
                 .border_1()
@@ -6413,7 +6415,7 @@ impl AppRoot {
                             )
                             .child(tracking),
                     );
-        super::overlay::Overlay::modal("event-modal").dim(0.45).render(
+        overlay::Overlay::modal("event-modal").dim(0.45).render(
             panel.into_any_element(),
             |this, _cx| this.event_modal = None,
             cx,
@@ -6602,7 +6604,7 @@ impl AppRoot {
             );
         }
         list = list.child(rows);
-        super::overlay::Overlay::popover("members-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
+        overlay::Overlay::popover("members-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
             list.bg(t.raised)
                 .rounded(px(8.))
                 .border_1()
@@ -8132,7 +8134,7 @@ impl AppRoot {
             .with_priority(61)
         });
 
-        super::overlay::Overlay::popover("presence-menu", pos, 60)
+        overlay::Overlay::popover("presence-menu", pos, 60)
             .anchor(gpui::Anchor::BottomLeft)
             .pop(0., 4.)
             .sibling(submenu.map(gpui::IntoElement::into_any_element))
@@ -8251,7 +8253,7 @@ impl AppRoot {
                                 }),
                             )),
                     );
-        super::overlay::Overlay::modal("duration-dialog").dim(0.45).render(
+        overlay::Overlay::modal("duration-dialog").dim(0.45).render(
             panel.into_any_element(),
             |this, _cx| this.duration_dialog = None,
             cx,
@@ -8497,7 +8499,7 @@ impl AppRoot {
                                 cx.listener(|this, _, _, cx| this.create_section(cx)),
                             )),
                     );
-        super::overlay::Overlay::modal("new-section-dialog").dim(0.45).render(
+        overlay::Overlay::modal("new-section-dialog").dim(0.45).render(
             panel.into_any_element(),
             |this, _cx| this.new_section_dialog = None,
             cx,
@@ -8766,7 +8768,7 @@ impl AppRoot {
                 .with_priority(61)
             });
 
-        super::overlay::Overlay::popover("sidebar-menu", pos, 60)
+        overlay::Overlay::popover("sidebar-menu", pos, 60)
             .sibling(submenu.map(gpui::IntoElement::into_any_element))
             .render(
                 panel(menu).into_any_element(),
@@ -8853,7 +8855,7 @@ impl AppRoot {
                 ),
         );
         let _ = close;
-        super::overlay::Overlay::popover("image-menu", pos, 60).render(
+        overlay::Overlay::popover("image-menu", pos, 60).render(
             menu.bg(t.raised)
                 .rounded(px(8.))
                 .border_1()
@@ -10161,7 +10163,7 @@ impl AppRoot {
                     ),
             )
             .child(div().id("text-viewer-body").flex_1().min_h_0().p(px(16.)).child(body));
-        super::overlay::Overlay::modal("text-viewer").render(
+        overlay::Overlay::modal("text-viewer").render(
             panel.into_any_element(),
             |this, _cx| {
                 this.text_viewer = None;
@@ -10580,7 +10582,7 @@ impl AppRoot {
             )
             .child(picture)
             .child(self.render_video_controls(view, false, cx));
-        super::overlay::Overlay::modal("video").dim(0.7).render(
+        overlay::Overlay::modal("video").dim(0.7).render(
             panel.into_any_element(),
             |this, _cx| this.video_player = None,
             cx,

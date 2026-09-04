@@ -11,7 +11,7 @@
 //! The caller builds only its own panel (which should occlude and stop its
 //! own mouse-downs) and says what dismissing it does; [`Overlay::render`]
 //! wraps it uniformly. Popovers defer above the ordinary content by their
-//! `priority`; modals rise and fade through [`super::motion::modal_in`].
+//! `priority`; modals rise and fade through [`crate::ui::motion::modal_in`].
 //!
 //! On this primitive: the text/recap/video and duration/new-section/event
 //! dialogs (modals), and the reaction, message, members, calendars, image,
@@ -25,7 +25,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{div, px, AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled};
 
-use super::app::AppRoot;
+use super::AppRoot;
 
 /// Where an overlay sits over the app.
 pub(super) enum OverlayKind {
@@ -126,7 +126,7 @@ impl Overlay {
                     .occlude()
                     .when(self.dismiss_on_click, |d| d.on_click(on_backdrop))
                     .child(panel);
-                super::motion::modal_in(SharedString::from(format!("{}-in", self.id)), scrim)
+                crate::ui::motion::modal_in(SharedString::from(format!("{}-in", self.id)), scrim)
             }
             OverlayKind::Popover(at) => {
                 // A menu dismisses on the press, for snappiness.
@@ -149,7 +149,7 @@ impl Overlay {
                     .position(at)
                     .when_some(self.anchor, |a, corner| a.anchor(corner))
                     .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                    .child(super::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), dx, dy));
+                    .child(crate::ui::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), dx, dy));
                 div()
                     .id(scrim_id)
                     .absolute()
