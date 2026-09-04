@@ -12025,6 +12025,7 @@ impl Render for AppRoot {
                     cx.notify();
                 } else if ks.key == "escape" && this.text_viewer.is_some() {
                     this.text_viewer = None;
+                    this.autoscroll = None;
                     cx.notify();
                 } else if ks.key == "escape" && this.recap.is_some() {
                     this.recap = None;
@@ -12041,6 +12042,7 @@ impl Render for AppRoot {
                         || this.calendars_menu.is_some())
                 {
                     this.reaction_picker = None;
+                    this.autoscroll = None;
                     this.msg_menu = None;
                     this.image_menu = None;
                     this.sidebar_menu = None;
