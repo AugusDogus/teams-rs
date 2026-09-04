@@ -5371,7 +5371,43 @@ impl AppRoot {
             // does. Deferred above the menus and overlays (which defer at
             // 60-61), so it shows over the emoji picker and the text viewer
             // too, not only the transcript.
-            d.child(gpui::deferred(div().absolute().inset_0().cursor(auto.cursor())).with_priority(100))
+            d.child(
+                gpui::deferred(
+                    div()
+                        .id("autoscroll-cursor")
+                        .absolute()
+                        .inset_0()
+                        .cursor(auto.cursor())
+                        // This layer is on top during a session, so it, not
+                        // the root (whose handlers the deferred dispatch path
+                        // skips), drives it: the pointer feeds it, a click
+                        // ends a sticky session, a middle release settles a
+                        // no-drag click or ends a drag.
+                        .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                            if let Some(auto) = &mut this.autoscroll {
+                                auto.moved(e.position);
+                                cx.notify();
+                            }
+                        }))
+                        .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                            if this.autoscroll.as_ref().is_some_and(|a| !a.held()) {
+                                this.autoscroll = None;
+                                cx.notify();
+                            }
+                        }))
+                        .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+                            if e.button == gpui::MouseButton::Middle {
+                                if let Some(auto) = &mut this.autoscroll {
+                                    if auto.held() && auto.released() {
+                                        this.autoscroll = None;
+                                    }
+                                    cx.notify();
+                                }
+                            }
+                        })),
+                )
+                .with_priority(100),
+            )
         })
     }
 
