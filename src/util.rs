@@ -152,7 +152,119 @@ fn escape(s: &str) -> String {
 /// literal, and URLs are never reformatted (underscores in a link are part
 /// of the link, not italics).
 pub fn compose_html(text: &str) -> String {
-    format!("<p>{}</p>", compose_body(text).replace('\n', "<br>"))
+    wrap_blocks(&compose_body(text))
+}
+
+/// A line of the formatted body: a list item with its nesting level, or
+/// ordinary text.
+enum Line<'a> {
+    Item { level: usize, ordered: bool, text: &'a str },
+    Text(&'a str),
+}
+
+fn classify(line: &str) -> Line<'_> {
+    let trimmed = line.trim_start();
+    let indent = line.len() - trimmed.len();
+    let level = indent / 2;
+    if let Some(text) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+        return Line::Item { level, ordered: false, text };
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 {
+        if let Some(text) = trimmed[digits..].strip_prefix(". ").or_else(|| trimmed[digits..].strip_prefix(") ")) {
+            return Line::Item { level, ordered: true, text };
+        }
+    }
+    Line::Text(line)
+}
+
+/// Group the formatted body's lines into blocks, as the official client
+/// sends them: a run of `- ` (or `* `) lines is a bulleted list and `1. `
+/// lines a numbered one, nested two spaces per level, and the rest is a
+/// paragraph with a line break per newline.
+fn wrap_blocks(body: &str) -> String {
+    let mut out = String::new();
+    let mut paragraph: Vec<&str> = Vec::new();
+    let mut items: Vec<(usize, bool, &str)> = Vec::new();
+    let flush_paragraph = |out: &mut String, paragraph: &mut Vec<&str>| {
+        if !paragraph.is_empty() {
+            out.push_str("<p>");
+            out.push_str(&paragraph.join("<br>"));
+            out.push_str("</p>");
+            paragraph.clear();
+        }
+    };
+    let flush_list = |out: &mut String, items: &mut Vec<(usize, bool, &str)>| {
+        if !items.is_empty() {
+            out.push_str(&render_list(items));
+            items.clear();
+        }
+    };
+    for line in body.split('\n') {
+        match classify(line) {
+            Line::Item { level, ordered, text } => {
+                flush_paragraph(&mut out, &mut paragraph);
+                items.push((level, ordered, text));
+            }
+            Line::Text(text) => {
+                flush_list(&mut out, &mut items);
+                paragraph.push(text);
+            }
+        }
+    }
+    flush_list(&mut out, &mut items);
+    if out.is_empty() || !paragraph.is_empty() {
+        flush_paragraph(&mut out, &mut paragraph);
+        if out.is_empty() {
+            out.push_str("<p></p>");
+        }
+    }
+    out
+}
+
+/// `<ul>`/`<ol>` markup for items in order, nesting by level (a level can
+/// only go one deeper than the list it follows).
+fn render_list(items: &[(usize, bool, &str)]) -> String {
+    let mut out = String::new();
+    // The open lists, outermost first, each with whether an item is open.
+    let mut stack: Vec<(&str, bool)> = Vec::new();
+    let close_item = |out: &mut String, stack: &mut Vec<(&str, bool)>| {
+        if let Some((_, open)) = stack.last_mut() {
+            if *open {
+                out.push_str("</li>");
+                *open = false;
+            }
+        }
+    };
+    let close_list = |out: &mut String, stack: &mut Vec<(&str, bool)>| {
+        close_item(out, stack);
+        if let Some((tag, _)) = stack.pop() {
+            out.push_str(&format!("</{tag}>"));
+        }
+    };
+    for &(level, ordered, text) in items {
+        let tag = if ordered { "ol" } else { "ul" };
+        let level = level.min(stack.len());
+        while stack.len() > level + 1 {
+            close_list(&mut out, &mut stack);
+        }
+        if stack.len() == level + 1 && stack[level].0 != tag {
+            close_list(&mut out, &mut stack);
+        }
+        if stack.len() < level + 1 {
+            out.push_str(&format!("<{tag}>"));
+            stack.push((tag, false));
+        } else {
+            close_item(&mut out, &mut stack);
+        }
+        out.push_str("<li>");
+        out.push_str(text);
+        stack[level].1 = true;
+    }
+    while !stack.is_empty() {
+        close_list(&mut out, &mut stack);
+    }
+    out
 }
 
 /// A file shared into a chat: the official client's file chiclet, from the
@@ -298,7 +410,7 @@ pub fn compose_html_mentions(text: &str, mentions: &[Mention]) -> (String, Optio
         break;
     }
     out.push_str(&compose_body(rest));
-    let html = format!("<p>{}</p>", out.replace('\n', "<br>"));
+    let html = wrap_blocks(&out);
     let property = (!used.is_empty()).then(|| serde_json::Value::Array(used).to_string());
     (html, property)
 }
@@ -508,6 +620,8 @@ mod href_tests {
 pub fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut chars = html.chars().peekable();
+    // The open lists: (ordered, items so far), outermost first.
+    let mut lists: Vec<(bool, usize)> = Vec::new();
     while let Some(c) = chars.next() {
         match c {
             '<' => {
@@ -520,6 +634,7 @@ pub fn html_to_text(html: &str) -> String {
                     }
                     tag.push(t);
                 }
+                let closing = tag.starts_with('/');
                 let name = tag.trim_start_matches('/').trim();
                 let name = name.split_whitespace().next().unwrap_or("").to_lowercase();
                 if matches!(name.as_str(), "br" | "p" | "div" | "li")
@@ -527,6 +642,28 @@ pub fn html_to_text(html: &str) -> String {
                     && !out.is_empty()
                 {
                     out.push('\n');
+                }
+                // List items keep their markers (what the composer turns
+                // back into a list), indented two spaces per level.
+                match (name.as_str(), closing) {
+                    ("ul", false) => lists.push((false, 0)),
+                    ("ol", false) => lists.push((true, 0)),
+                    ("ul" | "ol", true) => {
+                        lists.pop();
+                    }
+                    ("li", false) => {
+                        let depth = lists.len();
+                        if let Some((ordered, n)) = lists.last_mut() {
+                            *n += 1;
+                            out.push_str(&"  ".repeat(depth - 1));
+                            if *ordered {
+                                out.push_str(&format!("{n}. "));
+                            } else {
+                                out.push_str("- ");
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
             '&' => {
@@ -555,8 +692,12 @@ pub fn html_to_text(html: &str) -> String {
             _ => out.push(c),
         }
     }
-    // Collapse runs of blank lines and trim each line.
-    let mut lines: Vec<&str> = out.lines().map(|l| l.trim()).collect();
+    // Collapse runs of blank lines and trim each line, except that a list
+    // item keeps the indentation that says how deep it is.
+    let mut lines: Vec<&str> = out
+        .lines()
+        .map(|l| if matches!(classify(l), Line::Item { .. }) { l.trim_end() } else { l.trim() })
+        .collect();
     lines.retain(|l| !l.is_empty());
     lines.join("\n")
 }
@@ -640,6 +781,44 @@ mod compose_tests {
         assert_eq!(compose_html("__under__"), "<p><u>under</u></p>");
         assert_eq!(compose_html("__*both*__"), "<p><u><em>both</em></u></p>");
         assert_eq!(compose_html("__dangling and _it_"), "<p>__dangling and <em>it</em></p>");
+    }
+
+    #[test]
+    fn list_lines_become_lists_between_paragraphs() {
+        assert_eq!(compose_html("- a\n- b"), "<ul><li>a</li><li>b</li></ul>");
+        assert_eq!(compose_html("* a\n* b"), "<ul><li>a</li><li>b</li></ul>");
+        assert_eq!(compose_html("1. x\n2. y"), "<ol><li>x</li><li>y</li></ol>");
+        assert_eq!(
+            compose_html("intro\n- a\n- **b**\nafter\nmore"),
+            "<p>intro</p><ul><li>a</li><li><strong>b</strong></li></ul><p>after<br>more</p>"
+        );
+        assert_eq!(compose_html("a - b\n2 things"), "<p>a - b<br>2 things</p>");
+        assert_eq!(compose_html("-nope\n1.nope"), "<p>-nope<br>1.nope</p>");
+        assert_eq!(compose_html(""), "<p></p>");
+    }
+
+    #[test]
+    fn lists_nest_two_spaces_per_level() {
+        assert_eq!(
+            compose_html("- a\n  - b\n  - c\n- d"),
+            "<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>"
+        );
+        assert_eq!(
+            compose_html("1. a\n  - b\n2. c"),
+            "<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>"
+        );
+        // A level can only go one deeper than what it follows.
+        assert_eq!(compose_html("    - deep\n- top"), "<ul><li>deep</li><li>top</li></ul>");
+        // Switching kind at one level starts a new list.
+        assert_eq!(compose_html("- a\n1. b"), "<ul><li>a</li></ul><ol><li>b</li></ol>");
+    }
+
+    #[test]
+    fn list_markup_reads_back_as_markers() {
+        use super::html_to_text;
+        assert_eq!(html_to_text("<p>intro</p>\r\n<ul>\r\n<li>a</li><li>b</li></ul>"), "intro\n- a\n- b");
+        assert_eq!(html_to_text("<ol>\r\n<li>x\r\n<ul>\r\n<li>y</li></ul></li><li>z</li></ol>"), "1. x\n  - y\n2. z");
+        assert_eq!(compose_html(&html_to_text("<ul><li>a</li><li>b</li></ul>")), "<ul><li>a</li><li>b</li></ul>");
     }
 
     #[test]
