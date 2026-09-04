@@ -727,6 +727,10 @@ pub struct AppRoot {
     my_id: String,
     my_name: String,
     focus_handle: FocusHandle,
+    /// The video player's focus, in its card or over the chat: Space
+    /// toggles playback while it has it.
+    video_focus: FocusHandle,
+    video_focus_pending: bool,
 
     pub(super) dark: bool,
     view: AppView,
@@ -1570,6 +1574,8 @@ impl AppRoot {
             my_id,
             my_name,
             focus_handle: cx.focus_handle(),
+            video_focus: cx.focus_handle(),
+            video_focus_pending: false,
             dark,
             view: match std::env::var("TEAMS_VIEW").as_deref() {
                 Ok("calendar") => AppView::Calendar,
@@ -10165,6 +10171,7 @@ impl AppRoot {
             volume_bounds: Default::default(),
             inline,
         });
+        self.video_focus_pending = true;
         cx.notify();
         let client = self.client.clone();
         let url = card.url.clone();
@@ -10370,14 +10377,10 @@ impl AppRoot {
                             if let Some(v) = this.video_player.as_mut() {
                                 v.inline = false;
                             }
+                            this.video_focus_pending = true;
                             cx.notify();
                         })),
                 )
-                .child(round("video-stop", "x", 26.).on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.video_player = None;
-                    cx.notify();
-                })))
             })
             .into_any_element()
     }
@@ -10417,18 +10420,38 @@ impl AppRoot {
             (None, Some(poster)) => tile.child(gpui::img(poster.clone()).size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.6)),
             (None, None) => tile,
         };
-        tile.children(Self::render_video_status(view, t))
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .bg(gpui::black().opacity(0.55))
-                    .child(self.render_video_controls(view, true, cx)),
-            )
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .into_any_element()
+        tile.child(
+            // The picture itself: a click plays or pauses, and takes focus
+            // so Space does the same.
+            div()
+                .id("inline-video-picture")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&this.video_focus, cx);
+                        if let Some(p) = this.video_player.as_mut().and_then(|v| v.player.as_mut()) {
+                            p.toggle();
+                        }
+                        cx.notify();
+                    }),
+                ),
+        )
+        .children(Self::render_video_status(view, t))
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .bg(gpui::black().opacity(0.55))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(self.render_video_controls(view, true, cx)),
+        )
+        .track_focus(&self.video_focus)
+        .into_any_element()
     }
 
     /// The video over the chat: the picture, then the controls; Open in
@@ -10463,9 +10486,20 @@ impl AppRoot {
             (None, Some(poster)) => picture.child(gpui::img(poster.clone()).size_full().object_fit(gpui::ObjectFit::Contain).opacity(0.6)),
             (None, None) => picture,
         };
-        picture = picture.children(Self::render_video_status(view, &t));
+        picture = picture.children(Self::render_video_status(view, &t)).on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                window.focus(&this.video_focus, cx);
+                if let Some(p) = this.video_player.as_mut().and_then(|v| v.player.as_mut()) {
+                    p.toggle();
+                }
+                cx.notify();
+            }),
+        );
         let panel = v_flex()
             .id("video-panel")
+            .track_focus(&self.video_focus)
             .w(px(960.))
             .max_w_full()
             .rounded(px(12.))
@@ -10550,60 +10584,102 @@ impl AppRoot {
                 let (open_url, download) = (file.url.clone(), file.clone());
                 let pending = file.url.is_empty();
                 let preview = self.file_previews.get(&file.url).cloned();
-                // What the card shows of the file, under its name.
-                let (preview_el, wide): (Option<AnyElement>, bool) = match &preview {
-                    Some(FilePreview::Text { text, .. }) => {
+                // What the card shows of the file, under its name. Each
+                // kind has one box, the same while it loads and once it
+                // has, so nothing jumps.
+                let kind = FilePreview::kind(&file.ext);
+                let skeleton = |w: Option<f32>, h: f32, label: String| {
+                    div()
+                        .map(|d| match w {
+                            Some(w) => d.w(px(w)),
+                            None => d.w_full(),
+                        })
+                        .h(px(h))
+                        .rounded(px(6.))
+                        .bg(t.inset)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.))
+                        .text_color(t.text_tertiary)
+                        .child(label)
+                        .into_any_element()
+                };
+                const TEXT_H: f32 = 214.;
+                const IMAGE_W: f32 = 360.;
+                const IMAGE_H: f32 = 240.;
+                let video_tile = |poster: Option<Arc<gpui::Image>>| {
+                    div()
+                        .relative()
+                        .w(px(376.))
+                        .h(px(212.))
+                        .rounded(px(6.))
+                        .overflow_hidden()
+                        .bg(gpui::black())
+                        .children(poster.map(|p| gpui::img(p).size_full().object_fit(gpui::ObjectFit::Cover)))
+                        .child(
+                            div().absolute().inset_0().flex().items_center().justify_center().child(
+                                div()
+                                    .size(px(56.))
+                                    .rounded_full()
+                                    .bg(gpui::black().opacity(0.55))
+                                    .border_2()
+                                    .border_color(gpui::white().opacity(0.9))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon("play", 22., gpui::white())),
+                            ),
+                        )
+                        .into_any_element()
+                };
+                let inline_here = self.video_player.as_ref().is_some_and(|v| v.inline && v.url == file.url);
+                let (preview_el, wide): (Option<AnyElement>, bool) = match (&preview, kind) {
+                    (Some(FilePreview::Text { text, .. }), _) => {
                         let first: String = text.lines().take(8).collect::<Vec<_>>().join("\n");
                         let more = text.lines().count() > 8;
                         let shown = if more { format!("{first}\n…") } else { first };
-                        (Some(self.render_code_block(&msg.id, 1000 + n, Self::preview_language(&file.ext), shown, t, cx)), true)
+                        (
+                            Some(
+                                div()
+                                    .w_full()
+                                    .h(px(TEXT_H))
+                                    .overflow_hidden()
+                                    .child(self.render_code_block(&msg.id, 1000 + n, Self::preview_language(&file.ext), shown, t, cx))
+                                    .into_any_element(),
+                            ),
+                            true,
+                        )
                     }
-                    Some(FilePreview::Image(image)) => (
+                    (Some(FilePreview::Image(image)), _) => (
                         Some(
                             div()
+                                .w(px(IMAGE_W))
+                                .h(px(IMAGE_H))
                                 .rounded(px(6.))
                                 .overflow_hidden()
-                                .child(gpui::img(image.clone()).max_w(px(360.)).max_h(px(240.)).object_fit(gpui::ObjectFit::Contain))
+                                .bg(t.inset)
+                                .child(gpui::img(image.clone()).size_full().object_fit(gpui::ObjectFit::Contain))
                                 .into_any_element(),
                         ),
                         true,
                     ),
-                    Some(FilePreview::Video { .. }) if self.video_player.as_ref().is_some_and(|v| v.inline && v.url == file.url) => {
+                    (Some(FilePreview::Video { .. }), _) if inline_here => {
                         let view = self.video_player.as_ref().expect("checked");
                         (Some(self.render_inline_video(view, t, cx)), true)
                     }
-                    Some(FilePreview::Video { poster }) => (
-                        Some(
-                            div()
-                                .relative()
-                                .w(px(376.))
-                                .h(px(212.))
-                                .rounded(px(6.))
-                                .overflow_hidden()
-                                .bg(gpui::black())
-                                .children(poster.clone().map(|p| gpui::img(p).size_full().object_fit(gpui::ObjectFit::Cover)))
-                                .child(
-                                    div().absolute().inset_0().flex().items_center().justify_center().child(
-                                        div()
-                                            .size(px(56.))
-                                            .rounded_full()
-                                            .bg(gpui::black().opacity(0.55))
-                                            .border_2()
-                                            .border_color(gpui::white().opacity(0.9))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(icon("play", 22., gpui::white())),
-                                    ),
-                                )
-                                .into_any_element(),
-                        ),
-                        true,
-                    ),
+                    (Some(FilePreview::Video { poster }), _) => (Some(video_tile(poster.clone())), true),
+                    (Some(FilePreview::Unavailable(why)), Some(PreviewKind::Text)) => (Some(skeleton(None, TEXT_H, why.clone())), true),
+                    (Some(FilePreview::Unavailable(why)), Some(PreviewKind::Image)) => (Some(skeleton(Some(IMAGE_W), IMAGE_H, why.clone())), true),
+                    (_, Some(PreviewKind::Text)) => (Some(skeleton(None, TEXT_H, "Loading preview…".into())), true),
+                    (_, Some(PreviewKind::Image)) => (Some(skeleton(Some(IMAGE_W), IMAGE_H, "Loading preview…".into())), true),
+                    (_, Some(PreviewKind::Video)) if !pending => (Some(video_tile(None)), true),
                     _ => (None, false),
                 };
-                let video = match &preview {
-                    Some(FilePreview::Video { poster }) => Some((file.clone(), poster.clone())),
+                // A video plays on a click of its tile, poster or not yet.
+                let video = match (&preview, kind) {
+                    (Some(FilePreview::Video { poster }), _) => Some((file.clone(), poster.clone())),
+                    (_, Some(PreviewKind::Video)) if !pending => Some((file.clone(), None)),
                     _ => None,
                 };
                 let viewer = match &preview {
@@ -11648,6 +11724,9 @@ impl Render for AppRoot {
                 state.set_selected_range(end..end, cx);
             });
         }
+        if std::mem::take(&mut self.video_focus_pending) && self.video_player.is_some() {
+            window.focus(&self.video_focus, cx);
+        }
         if let Some(text) = self.composer_insert_pending.take() {
             self.input.update(cx, |state, cx| state.insert(text, window, cx));
             let handle = self.input.read(cx).focus_handle(cx);
@@ -11754,7 +11833,7 @@ impl Render for AppRoot {
                 cx.notify();
                 cx.stop_propagation();
             }))
-            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
                 if ks.modifiers.control && ks.key == "k" {
                     this.open_search(cx);
@@ -11762,6 +11841,13 @@ impl Render for AppRoot {
                 } else if ks.modifiers.alt && !ks.modifiers.control && (ks.key == "up" || ks.key == "down") {
                     // Alt+Up / Alt+Down walk the sidebar.
                     this.select_adjacent_conversation(ks.key == "down", cx);
+                    cx.stop_propagation();
+                } else if ks.key == "space" && this.video_player.is_some() && this.video_focus.is_focused(window) {
+                    // Space plays and pauses the video that has focus.
+                    if let Some(p) = this.video_player.as_mut().and_then(|v| v.player.as_mut()) {
+                        p.toggle();
+                    }
+                    cx.notify();
                     cx.stop_propagation();
                 } else if ks.key == "escape" && this.video_player.is_some() {
                     this.video_player = None;
