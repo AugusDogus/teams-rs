@@ -1370,3 +1370,32 @@ impl AppRoot {
             })))
     }
 }
+
+/// A decoded image from PNG or GIF bytes (custom emoji come as either).
+pub(super) fn image_from_bytes(bytes: Vec<u8>) -> Arc<gpui::Image> {
+    let format = if bytes.starts_with(b"GIF8") { gpui::ImageFormat::Gif } else { gpui::ImageFormat::Png };
+    Arc::new(gpui::Image::from_bytes(format, bytes))
+}
+
+/// Read an image's intrinsic pixel dimensions from its header bytes.
+pub(super) fn image_dimensions(bytes: &[u8]) -> Option<(f32, f32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+        .map(|(w, h)| (w as f32, h as f32))
+}
+
+/// Guess an image format from magic bytes; defaults to JPEG.
+pub(super) fn guess_image_format(bytes: &[u8]) -> gpui::ImageFormat {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        gpui::ImageFormat::Png
+    } else if bytes.starts_with(&[b'G', b'I', b'F']) {
+        gpui::ImageFormat::Gif
+    } else if bytes.starts_with(&[0x52, 0x49, 0x46, 0x46]) {
+        gpui::ImageFormat::Webp
+    } else {
+        gpui::ImageFormat::Jpeg
+    }
+}

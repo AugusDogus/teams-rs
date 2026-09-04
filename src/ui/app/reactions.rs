@@ -608,3 +608,165 @@ impl AppRoot {
         cx.notify();
     }
 }
+
+/// A standalone-emoji message body: a fixed 40x40 slot showing the animated
+/// artwork once transcoded, or the static CDN frame until then — same size
+/// either way, so the swap never shifts the transcript layout.
+pub(super) fn standalone_emoji_el(msg_id: &str, key: &str, anim: Option<Arc<gpui::Image>>) -> AnyElement {
+    let inner: AnyElement = match anim {
+        Some(a) => gpui::img(a)
+            .id(SharedString::from(format!("emoji-{msg_id}")))
+            .size_full()
+            .into_any_element(),
+        None => gpui::img(gpui::SharedUri::from(emoticon_art_url(key))).size_full().into_any_element(),
+    };
+    div().w(px(40.)).h(px(40.)).flex_none().child(inner).into_any_element()
+}
+
+/// Normalize a Teams reaction key to one we have a bundled image for.
+pub(super) fn reaction_key(key: &str) -> String {
+    match key {
+        "love" | "smile" => "heart",
+        "yes" => "like",
+        other => other,
+    }
+    .to_string()
+}
+
+/// Reaction keys the picker offers (Teams emoticon keys) with the glyphs we
+/// draw them as (the six classic ones have bundled artwork that wins in
+/// badges). The service accepts any key; official clients render the ones
+/// from their emoticon catalog.
+pub(super) const REACTION_SET: &[(&str, &str)] = &[
+    ("like", "👍"),
+    ("heart", "❤️"),
+    ("laugh", "😆"),
+    ("surprised", "😮"),
+    ("sad", "😢"),
+    ("angry", "😠"),
+    ("party", "🎉"),
+    ("cool", "😎"),
+    ("wink", "😉"),
+    ("cry", "😭"),
+    ("clap", "👏"),
+    ("fire", "🔥"),
+    ("smile", "🙂"),
+    ("kiss", "😘"),
+    ("tongueout", "😛"),
+    ("smirk", "😏"),
+    ("speechless", "😶"),
+    ("shocked", "😱"),
+    ("facepalm", "🤦"),
+    ("eyeroll", "🙄"),
+    ("praying", "🙏"),
+    ("muscle", "💪"),
+    ("dance", "💃"),
+    ("hearteyes", "😍"),
+];
+
+pub(super) fn reaction_fallback(key: &str) -> &'static str {
+    REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| *g).unwrap_or("👍")
+}
+
+/// A reaction key drawn at `size`: its artwork, else (custom emoji, whose
+/// art is still on its way) an empty slot, else the catalog's Unicode.
+pub(super) fn reaction_face(
+    images: &HashMap<String, Arc<gpui::Image>>,
+    unicode: &HashMap<String, String>,
+    key: &str,
+    size: f32,
+) -> AnyElement {
+    match images.get(key) {
+        Some(img) => gpui::img(img.clone()).size(px(size)).into_any_element(),
+        None if key.contains(';') => div().size(px(size)).into_any_element(),
+        None => {
+            let glyph = unicode.get(key).cloned().unwrap_or_else(|| reaction_fallback(key).to_string());
+            div().text_size(px(size - 2.)).child(glyph).into_any_element()
+        }
+    }
+}
+
+/// The CDN's static 40 px frame of a Fluent emoji.
+pub(super) fn emoticon_art_url(key: &str) -> String {
+    format!("https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/40_f.png")
+}
+
+pub(super) const PICKER_COLS: usize = 9;
+pub(super) const PICKER_ROW: f32 = 34.;
+
+#[derive(Clone)]
+pub(super) enum PickerArt {
+    Image(Arc<gpui::Image>),
+    Cdn(String),
+    Pending,
+}
+
+#[derive(Clone)]
+pub(super) struct PickerCell {
+    key: String,
+    on: bool,
+    art: PickerArt,
+}
+
+pub(super) enum PickerRow {
+    Header(String),
+    Cells(Vec<PickerCell>),
+}
+
+/// Load the bundled Teams/Fluent reaction emoji images.
+pub(super) fn load_reaction_images() -> HashMap<String, Arc<gpui::Image>> {
+    let mut m = HashMap::new();
+    macro_rules! add {
+        ($k:literal, $path:literal) => {
+            m.insert(
+                $k.to_string(),
+                Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Png,
+                    include_bytes!($path).to_vec(),
+                )),
+            );
+        };
+    }
+    add!("like", "../../../assets/emoji/like.png");
+    add!("heart", "../../../assets/emoji/heart.png");
+    add!("laugh", "../../../assets/emoji/laugh.png");
+    add!("surprised", "../../../assets/emoji/surprised.png");
+    add!("sad", "../../../assets/emoji/sad.png");
+    add!("angry", "../../../assets/emoji/angry.png");
+    m
+}
+
+/// Transcode a Teams emoticon sprite strip (a tall PNG of stacked square
+/// frames, stepped by CSS in the web client) into an animated GIF that gpui's
+/// image element plays natively. Frames are matted onto `matte` (the canvas
+/// color) because GIF alpha is 1-bit and would fringe the soft edges.
+pub(super) fn emoji_strip_to_gif(strip: &[u8], matte: [u8; 3]) -> Result<Vec<u8>> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    let img = image::load_from_memory(strip)?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h < w {
+        anyhow::bail!("emoji strip has unexpected dimensions {w}x{h}");
+    }
+    let frames = h / w;
+    let mut out = Vec::new();
+    {
+        let mut enc = GifEncoder::new_with_speed(&mut out, 10);
+        enc.set_repeat(Repeat::Infinite)?;
+        for i in 0..frames {
+            let sub = image::imageops::crop_imm(&img, 0, i * w, w, w).to_image();
+            let mut frame = image::RgbaImage::from_pixel(
+                w,
+                w,
+                image::Rgba([matte[0], matte[1], matte[2], 255]),
+            );
+            image::imageops::overlay(&mut frame, &sub, 0, 0);
+            enc.encode_frame(image::Frame::from_parts(
+                frame,
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(40, 1),
+            ))?;
+        }
+    }
+    Ok(out)
+}

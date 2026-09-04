@@ -9,7 +9,9 @@ mod messages;
 mod threads;
 mod composer;
 mod reactions;
+use reactions::*;
 mod media;
+use media::*;
 mod search;
 mod recordings;
 mod folders;
@@ -2779,139 +2781,6 @@ impl AppRoot {
 
 // ---- view-model builders ----
 
-/// A standalone-emoji message body: a fixed 40x40 slot showing the animated
-/// artwork once transcoded, or the static CDN frame until then — same size
-/// either way, so the swap never shifts the transcript layout.
-fn standalone_emoji_el(msg_id: &str, key: &str, anim: Option<Arc<gpui::Image>>) -> AnyElement {
-    let inner: AnyElement = match anim {
-        Some(a) => gpui::img(a)
-            .id(SharedString::from(format!("emoji-{msg_id}")))
-            .size_full()
-            .into_any_element(),
-        None => gpui::img(gpui::SharedUri::from(emoticon_art_url(key))).size_full().into_any_element(),
-    };
-    div().w(px(40.)).h(px(40.)).flex_none().child(inner).into_any_element()
-}
-
-/// Normalize a Teams reaction key to one we have a bundled image for.
-fn reaction_key(key: &str) -> String {
-    match key {
-        "love" | "smile" => "heart",
-        "yes" => "like",
-        other => other,
-    }
-    .to_string()
-}
-
-/// Reaction keys the picker offers (Teams emoticon keys) with the glyphs we
-/// draw them as (the six classic ones have bundled artwork that wins in
-/// badges). The service accepts any key; official clients render the ones
-/// from their emoticon catalog.
-const REACTION_SET: &[(&str, &str)] = &[
-    ("like", "👍"),
-    ("heart", "❤️"),
-    ("laugh", "😆"),
-    ("surprised", "😮"),
-    ("sad", "😢"),
-    ("angry", "😠"),
-    ("party", "🎉"),
-    ("cool", "😎"),
-    ("wink", "😉"),
-    ("cry", "😭"),
-    ("clap", "👏"),
-    ("fire", "🔥"),
-    ("smile", "🙂"),
-    ("kiss", "😘"),
-    ("tongueout", "😛"),
-    ("smirk", "😏"),
-    ("speechless", "😶"),
-    ("shocked", "😱"),
-    ("facepalm", "🤦"),
-    ("eyeroll", "🙄"),
-    ("praying", "🙏"),
-    ("muscle", "💪"),
-    ("dance", "💃"),
-    ("hearteyes", "😍"),
-];
-
-fn reaction_fallback(key: &str) -> &'static str {
-    REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| *g).unwrap_or("👍")
-}
-
-/// A reaction key drawn at `size`: its artwork, else (custom emoji, whose
-/// art is still on its way) an empty slot, else the catalog's Unicode.
-fn reaction_face(
-    images: &HashMap<String, Arc<gpui::Image>>,
-    unicode: &HashMap<String, String>,
-    key: &str,
-    size: f32,
-) -> AnyElement {
-    match images.get(key) {
-        Some(img) => gpui::img(img.clone()).size(px(size)).into_any_element(),
-        None if key.contains(';') => div().size(px(size)).into_any_element(),
-        None => {
-            let glyph = unicode.get(key).cloned().unwrap_or_else(|| reaction_fallback(key).to_string());
-            div().text_size(px(size - 2.)).child(glyph).into_any_element()
-        }
-    }
-}
-
-/// The CDN's static 40 px frame of a Fluent emoji.
-fn emoticon_art_url(key: &str) -> String {
-    format!("https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/40_f.png")
-}
-
-/// A decoded image from PNG or GIF bytes (custom emoji come as either).
-fn image_from_bytes(bytes: Vec<u8>) -> Arc<gpui::Image> {
-    let format = if bytes.starts_with(b"GIF8") { gpui::ImageFormat::Gif } else { gpui::ImageFormat::Png };
-    Arc::new(gpui::Image::from_bytes(format, bytes))
-}
-
-const PICKER_COLS: usize = 9;
-const PICKER_ROW: f32 = 34.;
-
-#[derive(Clone)]
-enum PickerArt {
-    Image(Arc<gpui::Image>),
-    Cdn(String),
-    Pending,
-}
-
-#[derive(Clone)]
-struct PickerCell {
-    key: String,
-    on: bool,
-    art: PickerArt,
-}
-
-enum PickerRow {
-    Header(String),
-    Cells(Vec<PickerCell>),
-}
-
-/// Load the bundled Teams/Fluent reaction emoji images.
-fn load_reaction_images() -> HashMap<String, Arc<gpui::Image>> {
-    let mut m = HashMap::new();
-    macro_rules! add {
-        ($k:literal, $path:literal) => {
-            m.insert(
-                $k.to_string(),
-                Arc::new(gpui::Image::from_bytes(
-                    gpui::ImageFormat::Png,
-                    include_bytes!($path).to_vec(),
-                )),
-            );
-        };
-    }
-    add!("like", "../../assets/emoji/like.png");
-    add!("heart", "../../assets/emoji/heart.png");
-    add!("laugh", "../../assets/emoji/laugh.png");
-    add!("surprised", "../../assets/emoji/surprised.png");
-    add!("sad", "../../assets/emoji/sad.png");
-    add!("angry", "../../assets/emoji/angry.png");
-    m
-}
-
 pub(super) fn initials(title: &str) -> String {
     let mut out = String::new();
     for word in title.split_whitespace().take(2) {
@@ -3136,41 +3005,6 @@ pub(super) fn window_controls_with(window: &Window, close: CloseAction, cx: &mut
         )
 }
 
-/// Transcode a Teams emoticon sprite strip (a tall PNG of stacked square
-/// frames, stepped by CSS in the web client) into an animated GIF that gpui's
-/// image element plays natively. Frames are matted onto `matte` (the canvas
-/// color) because GIF alpha is 1-bit and would fringe the soft edges.
-fn emoji_strip_to_gif(strip: &[u8], matte: [u8; 3]) -> Result<Vec<u8>> {
-    use image::codecs::gif::{GifEncoder, Repeat};
-    let img = image::load_from_memory(strip)?.to_rgba8();
-    let (w, h) = img.dimensions();
-    if w == 0 || h < w {
-        anyhow::bail!("emoji strip has unexpected dimensions {w}x{h}");
-    }
-    let frames = h / w;
-    let mut out = Vec::new();
-    {
-        let mut enc = GifEncoder::new_with_speed(&mut out, 10);
-        enc.set_repeat(Repeat::Infinite)?;
-        for i in 0..frames {
-            let sub = image::imageops::crop_imm(&img, 0, i * w, w, w).to_image();
-            let mut frame = image::RgbaImage::from_pixel(
-                w,
-                w,
-                image::Rgba([matte[0], matte[1], matte[2], 255]),
-            );
-            image::imageops::overlay(&mut frame, &sub, 0, 0);
-            enc.encode_frame(image::Frame::from_parts(
-                frame,
-                0,
-                0,
-                image::Delay::from_numer_denom_ms(40, 1),
-            ))?;
-        }
-    }
-    Ok(out)
-}
-
 /// Append a timestamped line to `~/.cache/teams-client/reflow.log` for every
 /// event that can legally change transcript layout or scroll position. When a
 /// user reports a scroll jump, the log names the culprit instead of guesswork.
@@ -3186,29 +3020,6 @@ fn reflow_log(event: &str) {
             use std::io::Write as _;
             let _ = f.write_all(line.as_bytes());
         }
-    }
-}
-
-/// Read an image's intrinsic pixel dimensions from its header bytes.
-fn image_dimensions(bytes: &[u8]) -> Option<(f32, f32)> {
-    image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?
-        .into_dimensions()
-        .ok()
-        .map(|(w, h)| (w as f32, h as f32))
-}
-
-/// Guess an image format from magic bytes; defaults to JPEG.
-fn guess_image_format(bytes: &[u8]) -> gpui::ImageFormat {
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        gpui::ImageFormat::Png
-    } else if bytes.starts_with(&[b'G', b'I', b'F']) {
-        gpui::ImageFormat::Gif
-    } else if bytes.starts_with(&[0x52, 0x49, 0x46, 0x46]) {
-        gpui::ImageFormat::Webp
-    } else {
-        gpui::ImageFormat::Jpeg
     }
 }
 
