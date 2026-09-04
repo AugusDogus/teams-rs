@@ -16,7 +16,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{div, px, AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, Styled};
+use gpui::{div, px, AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled};
 
 use super::app::AppRoot;
 
@@ -76,15 +76,17 @@ impl Overlay {
     ) -> AnyElement {
         let dismiss = Rc::new(dismiss);
         let scrim_id = SharedString::from(format!("{}-scrim", self.id));
-        let on_backdrop = {
-            let dismiss = dismiss.clone();
-            cx.listener(move |this, _, _, cx| {
-                dismiss(this, cx);
-                cx.notify();
-            })
-        };
         match self.kind {
             OverlayKind::Modal => {
+                // A click that both starts and ends on the backdrop (never a
+                // drag out of the panel) dismisses the modal.
+                let on_backdrop = {
+                    let dismiss = dismiss.clone();
+                    cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        dismiss(this, cx);
+                        cx.notify();
+                    })
+                };
                 let scrim = div()
                     .id(scrim_id)
                     .absolute()
@@ -95,26 +97,36 @@ impl Overlay {
                     .justify_center()
                     .bg(gpui::hsla(0., 0., 0., self.dim))
                     .occlude()
-                    .when(self.dismiss_on_click, |d| d.on_mouse_down(gpui::MouseButton::Left, on_backdrop))
+                    .when(self.dismiss_on_click, |d| d.on_click(on_backdrop))
                     .child(panel);
                 super::motion::modal_in(SharedString::from(format!("{}-in", self.id)), scrim)
             }
-            OverlayKind::Popover(at) => div()
-                .id(scrim_id)
-                .absolute()
-                .inset_0()
-                .occlude()
-                .when(self.dismiss_on_click, |d| d.on_mouse_down(gpui::MouseButton::Left, on_backdrop))
-                .child(
-                    gpui::deferred(
-                        gpui::anchored()
-                            .position(at)
-                            .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                            .child(super::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), 0., -4.)),
+            OverlayKind::Popover(at) => {
+                // A menu dismisses on the press, for snappiness.
+                let on_backdrop = {
+                    let dismiss = dismiss.clone();
+                    cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                        dismiss(this, cx);
+                        cx.notify();
+                    })
+                };
+                div()
+                    .id(scrim_id)
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .when(self.dismiss_on_click, |d| d.on_mouse_down(gpui::MouseButton::Left, on_backdrop))
+                    .child(
+                        gpui::deferred(
+                            gpui::anchored()
+                                .position(at)
+                                .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                                .child(super::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), 0., -4.)),
+                        )
+                        .with_priority(self.priority),
                     )
-                    .with_priority(self.priority),
-                )
-                .into_any_element(),
+                    .into_any_element()
+            }
         }
     }
 }
