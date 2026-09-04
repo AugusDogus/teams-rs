@@ -5237,6 +5237,26 @@ impl AppRoot {
                 cx.notify();
             }
         }))
+        // A click ends a sticky session, and a middle release settles it
+        // into sticky or ends a drag; from here as well, since the root's
+        // handlers are behind any overlay this element sits in.
+        .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+            if this.autoscroll.as_ref().is_some_and(|a| !a.held()) {
+                this.autoscroll = None;
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
+        .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+            if e.button == gpui::MouseButton::Middle {
+                if let Some(auto) = &mut this.autoscroll {
+                    if auto.held() && auto.released() {
+                        this.autoscroll = None;
+                    }
+                    cx.notify();
+                }
+            }
+        }))
     }
 
     /// `TEAMS_DEBUG_FRAMES`: a red bar across the top with the gap that was
