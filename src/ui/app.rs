@@ -557,8 +557,9 @@ struct PendingImage {
 #[derive(Clone)]
 enum FilePreview {
     Loading,
-    /// A text-like file: its text, and whether it was cut at the size cap.
-    Text { text: String, truncated: bool },
+    /// A text-like file: its text (and its lines, split once, for the card
+    /// and the viewer), and whether it was cut at the size cap.
+    Text { text: Arc<str>, lines: std::rc::Rc<Vec<SharedString>>, truncated: bool },
     /// A picture (also put in `msg_images` under `file:<url>` for the
     /// lightbox).
     Image(Arc<gpui::Image>),
@@ -625,7 +626,8 @@ const PLAYER_SLOT: usize = usize::MAX - 1;
 struct TextViewer {
     title: String,
     ext: String,
-    text: String,
+    text: Arc<str>,
+    lines: std::rc::Rc<Vec<SharedString>>,
     truncated: bool,
     url: String,
 }
@@ -5431,6 +5433,9 @@ impl AppRoot {
     /// wheel (and other input) instead of it.
     fn transcript_covered(&self) -> bool {
         self.lightbox.is_some()
+            || self.text_viewer.is_some()
+            || self.recap.is_some()
+            || self.video_player.as_ref().is_some_and(|v| !v.inline)
             || self.search_open
             || self.reaction_picker.is_some()
             || self.event_modal.is_some()
@@ -9995,7 +10000,8 @@ impl AppRoot {
                                 const SHOWN: usize = 256 * 1024;
                                 let truncated = bytes.len() > SHOWN;
                                 let text = String::from_utf8_lossy(&bytes[..bytes.len().min(SHOWN)]).replace("\r\n", "\n");
-                                FilePreview::Text { text, truncated }
+                                let lines = std::rc::Rc::new(text.lines().map(SharedString::from).collect::<Vec<_>>());
+                                FilePreview::Text { text: Arc::from(text), lines, truncated }
                             }
                             PreviewKind::Image => {
                                 let format = guess_image_format(&bytes);
@@ -10075,7 +10081,76 @@ impl AppRoot {
                 .child(icon(glyph, 13., t.text_secondary))
                 .child(label)
         };
-        let body = self.render_code_block("text-viewer", 0, Self::preview_language(&view.ext), view.text.clone(), &t, cx);
+        // The lines as a virtual list: only what's in view is laid out, so a
+        // transcript of thousands of lines opens and scrolls at once.
+        let mono = gpui_component::ActiveTheme::theme(&**cx).mono_font_family.clone();
+        let lines = view.lines.clone();
+        let line_h = px(20.);
+        let list = gpui::uniform_list("text-viewer-lines", lines.len(), {
+            let lines = lines.clone();
+            let mono = mono.clone();
+            move |range, _window, _cx| {
+                range
+                    .map(|ix| {
+                        div()
+                            .h(line_h)
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .font_family(mono.clone())
+                            .text_size(px(12.5))
+                            .child(TextView::html(SharedString::from(format!("text-viewer-line-{ix}")), escape_text(&lines[ix])).selectable(true))
+                            .into_any_element()
+                    })
+                    .collect()
+            }
+        })
+        .size_full();
+        let language = match Self::preview_language(&view.ext) {
+            Some(l) => {
+                let mut chars = l.chars();
+                chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+            }
+            None => "Plain Text".to_string(),
+        };
+        let copy_text = view.text.clone();
+        let body = v_flex()
+            .size_full()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.canvas)
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .text_size(px(12.))
+                    .text_color(t.text_tertiary)
+                    .child(format!("{language} · {} lines", lines.len()))
+                    .child(
+                        div()
+                            .id("text-viewer-copy")
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child("Copy")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.to_string()));
+                                this.status = Some("Copied".into());
+                                this.status_shown = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().py(px(6.)).child(list));
         let panel = v_flex()
             .id("text-viewer-panel")
             .w(px(900.))
@@ -10128,7 +10203,7 @@ impl AppRoot {
                             ),
                     ),
             )
-            .child(div().id("text-viewer-body").flex_1().min_h_0().overflow_y_scroll().p(px(16.)).child(body));
+            .child(div().id("text-viewer-body").flex_1().min_h_0().p(px(16.)).child(body));
         super::motion::modal_in(
             "text-viewer-in",
             div()
@@ -10649,9 +10724,9 @@ impl AppRoot {
                 };
                 let inline_here = self.video_player.as_ref().is_some_and(|v| v.inline && v.url == file.url);
                 let (preview_el, wide): (Option<AnyElement>, bool) = match (&preview, kind) {
-                    (Some(FilePreview::Text { text, .. }), _) => {
-                        let first: String = text.lines().take(8).collect::<Vec<_>>().join("\n");
-                        let more = text.lines().count() > 8;
+                    (Some(FilePreview::Text { lines, .. }), _) => {
+                        let first: String = lines.iter().take(8).map(|l| l.as_ref()).collect::<Vec<_>>().join("\n");
+                        let more = lines.len() > 8;
                         let shown = if more { format!("{first}\n…") } else { first };
                         (
                             Some(
@@ -10697,10 +10772,11 @@ impl AppRoot {
                     _ => None,
                 };
                 let viewer = match &preview {
-                    Some(FilePreview::Text { text, truncated }) => Some(TextViewer {
+                    Some(FilePreview::Text { text, lines, truncated }) => Some(TextViewer {
                         title: file.name.clone(),
                         ext: file.ext.clone(),
                         text: text.clone(),
+                        lines: lines.clone(),
                         truncated: *truncated,
                         url: file.url.clone(),
                     }),
