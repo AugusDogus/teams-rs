@@ -16,6 +16,13 @@
 #                                short and ragged, with an outsized gap at
 #                                each picture. The element's own style is
 #                                captured beforehand.
+#   gpui-component-html-line-break.patch
+#                                A `<br>` inside a paragraph fell into the
+#                                inline parser's default arm, which merges
+#                                an element's children: none, so the break
+#                                vanished and a multi-line message ran
+#                                together. It is a newline in the paragraph
+#                                text, as a markdown hard break is.
 #   gpui-component-mention-links.patch
 #                                Links whose href starts with `mention:` (a
 #                                person's name in a message) take the link

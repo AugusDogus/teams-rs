@@ -1,0 +1,37 @@
+diff --git a/crates/ui/src/text/format/html.rs b/crates/ui/src/text/format/html.rs
+index a62333b..9b24560 100644
+--- a/crates/ui/src/text/format/html.rs
++++ b/crates/ui/src/text/format/html.rs
+@@ -345,6 +345,12 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &Rc<Node>) {
+             local_name!("u") => {
+                 merge_children_with_mark(node, paragraph, Some(TextMark::default().underline()));
+             }
++            // A line break inside inline content: a newline in the text, as
++            // a markdown hard break becomes (the default arm below merges
++            // an element's children, and this one has none).
++            local_name!("br") => {
++                paragraph.push(InlineNode::new("\n"));
++            }
+             local_name!("code") => {
+                 merge_children_with_mark(node, paragraph, Some(TextMark::default().code()));
+             }
+@@ -421,10 +427,15 @@ fn parse_node(
+             ref attrs,
+             ..
+         } => match name.local {
+-            local_name!("br") => Some(BlockNode::Break {
+-                html: true,
+-                span: None,
+-            }),
++            // A `<br>` inside a block (`<p>a<br>b</p>`) breaks the line of
++            // the paragraph being gathered: a newline in its text, as a
++            // markdown hard break becomes. A block-level Break here would
++            // land before the whole paragraph, which is only flushed when
++            // the block closes, so the text on both sides ran together.
++            local_name!("br") => {
++                paragraph.push(InlineNode::new("\n"));
++                None
++            }
+             local_name!("h1")
+             | local_name!("h2")
+             | local_name!("h3")
