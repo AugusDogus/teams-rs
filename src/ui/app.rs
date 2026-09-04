@@ -10414,7 +10414,18 @@ impl AppRoot {
     /// The video playing in its card: the picture at the tile's size with
     /// the compact controls along its bottom.
     fn render_inline_video(&self, view: &VideoPlayerView, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut tile = div().relative().w(px(376.)).h(px(212.)).rounded(px(6.)).overflow_hidden().bg(gpui::black());
+        let mut tile = div()
+            .relative()
+            .w(px(376.))
+            .h(px(212.))
+            .rounded(px(6.))
+            .overflow_hidden()
+            .bg(gpui::black())
+            // The picture fitted whole (letterboxed) rather than filling
+            // the tile, which cut it; the poster may fill.
+            .flex()
+            .items_center()
+            .justify_center();
         tile = match (self.player_frame.clone(), &view.poster) {
             (Some(img), _) => tile.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
             (None, Some(poster)) => tile.child(gpui::img(poster.clone()).size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.6)),
