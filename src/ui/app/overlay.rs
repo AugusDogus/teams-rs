@@ -95,13 +95,8 @@ impl Overlay {
     /// Wrap `panel` in the scrim and anchoring; `dismiss` runs on a click on
     /// the backdrop. The panel is expected to occlude and stop its own
     /// mouse-downs so a click inside it doesn't dismiss.
-    pub(super) fn render(
-        self,
-        panel: AnyElement,
-        dismiss: impl Fn(&mut AppRoot, &mut Context<AppRoot>) + 'static,
-        cx: &mut Context<AppRoot>,
-    ) -> AnyElement {
-        let dismiss = Rc::new(dismiss);
+    pub(super) fn render(self, panel: AnyElement, layer: Layer, cx: &mut Context<AppRoot>) -> AnyElement {
+        let dismiss = Rc::new(move |this: &mut AppRoot, cx: &mut Context<AppRoot>| this.close_layer(layer, cx));
         let scrim_id = SharedString::from(format!("{}-scrim", self.id));
         match self.kind {
             OverlayKind::Modal => {
@@ -165,5 +160,112 @@ impl Overlay {
                     .into_any_element()
             }
         }
+    }
+}
+
+/// Every floating layer, topmost first. This is the one order the app
+/// consults to find what Escape or an outside click closes; keep it in
+/// step with the paint order in `AppRoot::render`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Layer {
+    VideoPlayer,
+    TextViewer,
+    Recap,
+    ImageMenu,
+    Lightbox,
+    MembersMenu,
+    CalendarsMenu,
+    NewSectionDialog,
+    DurationDialog,
+    PresenceMenu,
+    SidebarMenu,
+    MsgMenu,
+    ReactionPicker,
+    EventFlyout,
+    EventModal,
+}
+
+impl Layer {
+    /// Topmost first.
+    const STACK: [Layer; 15] = [
+        Layer::VideoPlayer,
+        Layer::TextViewer,
+        Layer::Recap,
+        Layer::ImageMenu,
+        Layer::Lightbox,
+        Layer::MembersMenu,
+        Layer::CalendarsMenu,
+        Layer::NewSectionDialog,
+        Layer::DurationDialog,
+        Layer::PresenceMenu,
+        Layer::SidebarMenu,
+        Layer::MsgMenu,
+        Layer::ReactionPicker,
+        Layer::EventFlyout,
+        Layer::EventModal,
+    ];
+}
+
+impl AppRoot {
+    fn layer_open(&self, layer: Layer) -> bool {
+        match layer {
+            Layer::VideoPlayer => self.video_player.as_ref().is_some_and(|v| !v.inline),
+            Layer::TextViewer => self.text_viewer.is_some(),
+            Layer::Recap => self.recap.is_some(),
+            Layer::ImageMenu => self.image_menu.is_some(),
+            Layer::Lightbox => self.lightbox.is_some(),
+            Layer::MembersMenu => self.members_menu.is_some(),
+            Layer::CalendarsMenu => self.calendars_menu.is_some(),
+            Layer::NewSectionDialog => self.new_section_dialog.is_some(),
+            Layer::DurationDialog => self.duration_dialog.is_some(),
+            Layer::PresenceMenu => self.presence_menu.is_some(),
+            Layer::SidebarMenu => self.sidebar_menu.is_some(),
+            Layer::MsgMenu => self.msg_menu.is_some(),
+            Layer::ReactionPicker => self.reaction_picker.is_some(),
+            Layer::EventFlyout => self.event_flyout.is_some(),
+            Layer::EventModal => self.event_modal.is_some(),
+        }
+    }
+
+    /// The open layer nearest the user, if any.
+    pub(super) fn top_layer(&self) -> Option<Layer> {
+        Layer::STACK.into_iter().find(|&l| self.layer_open(l))
+    }
+
+    /// Closes one layer and whatever only lives while it is open (a list's
+    /// autoscroll, a menu's submenu). Every dismissal path ends here.
+    pub(super) fn close_layer(&mut self, layer: Layer, cx: &mut Context<Self>) {
+        match layer {
+            Layer::VideoPlayer => self.video_player = None,
+            Layer::TextViewer => {
+                self.text_viewer = None;
+                self.autoscroll = None;
+            }
+            Layer::Recap => self.recap = None,
+            Layer::ImageMenu => self.image_menu = None,
+            Layer::Lightbox => {
+                self.lightbox = None;
+                self.lightbox_drag = None;
+                self.lightbox_dragged = false;
+            }
+            Layer::MembersMenu => self.members_menu = None,
+            Layer::CalendarsMenu => self.calendars_menu = None,
+            Layer::NewSectionDialog => self.new_section_dialog = None,
+            Layer::DurationDialog => self.duration_dialog = None,
+            Layer::PresenceMenu => {
+                self.presence_menu = None;
+                self.presence_submenu = None;
+                self.status_editing = false;
+            }
+            Layer::SidebarMenu => self.sidebar_menu = None,
+            Layer::MsgMenu => self.msg_menu = None,
+            Layer::ReactionPicker => {
+                self.reaction_picker = None;
+                self.autoscroll = None;
+            }
+            Layer::EventFlyout => self.event_flyout = None,
+            Layer::EventModal => self.event_modal = None,
+        }
+        cx.notify();
     }
 }

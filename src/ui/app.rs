@@ -3929,15 +3929,14 @@ impl AppRoot {
                             .hover(move |d| d.bg(hover_bg))
                             .child(icon("x", 14., t.text_secondary))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.recap = None;
-                                cx.notify();
+                                this.close_layer(overlay::Layer::Recap, cx);
                             })),
                     ),
             )
             .child(h_flex().flex_1().min_h_0().p(px(18.)).gap(px(18.)).items_start().child(video_side).child(transcript_side));
         overlay::Overlay::modal("recap").render(
             panel.into_any_element(),
-            |this, _cx| this.recap = None,
+            overlay::Layer::Recap,
             cx,
         )
     }
@@ -4092,7 +4091,7 @@ impl AppRoot {
                                         .child(face)
                                         .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                                             app.update(cx, |this, cx| {
-                                                this.reaction_picker = None;
+                                                this.close_layer(overlay::Layer::ReactionPicker, cx);
                                                 if msg_id == COMPOSER_PICKER {
                                                     this.insert_emoji_into_composer(&key, cx);
                                                 } else {
@@ -4146,12 +4145,7 @@ impl AppRoot {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
         overlay::Overlay::popover("reaction-picker", pos, 60).render(
             panel.into_any_element(),
-            |this, _cx| {
-                this.reaction_picker = None;
-                // The list's own autoscroll ends with it (its panning cursor
-                // shouldn't outlive the picker).
-                this.autoscroll = None;
-            },
+            overlay::Layer::ReactionPicker,
             cx,
         )
     }
@@ -4210,7 +4204,7 @@ impl AppRoot {
                             cx.listener({
                                 let key = key.clone();
                                 move |this, _, _, cx| {
-                                    this.msg_menu = None;
+                                    this.close_layer(overlay::Layer::MsgMenu, cx);
                                     this.toggle_reaction(&id2, &key, !mine, cx);
                                 }
                             }),
@@ -4246,7 +4240,7 @@ impl AppRoot {
             menu = menu.child(row("Copy").on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.msg_menu = None;
+                    this.close_layer(overlay::Layer::MsgMenu, cx);
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(payload.clone()));
                     cx.notify();
                 }),
@@ -4256,7 +4250,7 @@ impl AppRoot {
         menu = menu.child(row("Reply").on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
-                this.msg_menu = None;
+                this.close_layer(overlay::Layer::MsgMenu, cx);
                 this.start_reply(l_reply.clone(), cx);
             }),
         ));
@@ -4264,14 +4258,14 @@ impl AppRoot {
             menu = menu.child(row("Edit message").on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.msg_menu = None;
+                    this.close_layer(overlay::Layer::MsgMenu, cx);
                     this.start_edit(l_edit.clone(), cx);
                 }),
             ));
             menu = menu.child(row("Delete message").text_color(t.danger).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.msg_menu = None;
+                    this.close_layer(overlay::Layer::MsgMenu, cx);
                     this.delete_own_message(l_delete.clone(), cx);
                 }),
             ));
@@ -4281,7 +4275,7 @@ impl AppRoot {
             menu = menu.child(row("Forward").on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.msg_menu = None;
+                    this.close_layer(overlay::Layer::MsgMenu, cx);
                     this.start_forward(l_forward.clone(), cx);
                 }),
             ));
@@ -4290,7 +4284,7 @@ impl AppRoot {
         menu = menu.child(row("Copy message").on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
-                this.msg_menu = None;
+                this.close_layer(overlay::Layer::MsgMenu, cx);
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(msg_text.clone()));
                 cx.notify();
             }),
@@ -4299,7 +4293,7 @@ impl AppRoot {
             menu = menu.child(row("Copy link").on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.msg_menu = None;
+                    this.close_layer(overlay::Layer::MsgMenu, cx);
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
                     cx.notify();
                 }),
@@ -4313,7 +4307,7 @@ impl AppRoot {
                 .occlude()
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .into_any_element(),
-            |this, _cx| this.msg_menu = None,
+            overlay::Layer::MsgMenu,
             cx,
         )
     }
@@ -5876,7 +5870,7 @@ impl AppRoot {
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .into_any_element(),
-            |this, _cx| this.calendars_menu = None,
+            overlay::Layer::CalendarsMenu,
             cx,
         )
     }
@@ -6011,7 +6005,7 @@ impl AppRoot {
                                     .child(icon("video", 14., gpui::white()))
                                     .child("Join")
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.event_flyout = None;
+                                        this.close_layer(overlay::Layer::EventFlyout, cx);
                                         let _ = &e_join;
                                         this.start_call(&url, cx);
                                     })),
@@ -6162,7 +6156,7 @@ impl AppRoot {
                     .child(icon("video", 14., gpui::white()))
                     .child("Join")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.event_modal = None;
+                        this.close_layer(overlay::Layer::EventModal, cx);
                         let _ = &e_join;
                         this.start_call(&url, cx);
                     })),
@@ -6257,7 +6251,7 @@ impl AppRoot {
                         .cursor_pointer()
                         .child("Join the meeting now")
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.event_modal = None;
+                            this.close_layer(overlay::Layer::EventModal, cx);
                             this.start_call(&url, cx);
                         })),
                 );
@@ -6389,8 +6383,7 @@ impl AppRoot {
                                     .hover(move |d| d.bg(hover_bg))
                                     .child(icon("x", 14., t.text_secondary))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.event_modal = None;
-                                        cx.notify();
+                                        this.close_layer(overlay::Layer::EventModal, cx);
                                     })),
                             ),
                     )
@@ -6417,7 +6410,7 @@ impl AppRoot {
                     );
         overlay::Overlay::modal("event-modal").dim(0.45).render(
             panel.into_any_element(),
-            |this, _cx| this.event_modal = None,
+            overlay::Layer::EventModal,
             cx,
         )
     }
@@ -6613,7 +6606,7 @@ impl AppRoot {
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .into_any_element(),
-            |this, _cx| this.members_menu = None,
+            overlay::Layer::MembersMenu,
             cx,
         )
     }
@@ -8085,7 +8078,7 @@ impl AppRoot {
                     .child(row("presence-duration", "Duration").on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            this.presence_menu = None;
+                            this.close_layer(overlay::Layer::PresenceMenu, cx);
                             this.presence_submenu = None;
                             this.duration_dialog =
                                 Some(DurationDraft { availability: drafted, reset_after: PresenceDuration::Minutes(30) });
@@ -8140,11 +8133,7 @@ impl AppRoot {
             .sibling(submenu.map(gpui::IntoElement::into_any_element))
             .render(
                 panel(menu).into_any_element(),
-                |this, _cx| {
-                    this.presence_menu = None;
-                    this.presence_submenu = None;
-                    this.status_editing = false;
-                },
+                overlay::Layer::PresenceMenu,
                 cx,
             )
     }
@@ -8242,8 +8231,7 @@ impl AppRoot {
                             .child(button("Cancel", false).on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
-                                    this.duration_dialog = None;
-                                    cx.notify();
+                                    this.close_layer(overlay::Layer::DurationDialog, cx);
                                 }),
                             ))
                             .child(button("Done", true).on_mouse_down(
@@ -8255,7 +8243,7 @@ impl AppRoot {
                     );
         overlay::Overlay::modal("duration-dialog").dim(0.45).render(
             panel.into_any_element(),
-            |this, _cx| this.duration_dialog = None,
+            overlay::Layer::DurationDialog,
             cx,
         )
     }
@@ -8490,8 +8478,7 @@ impl AppRoot {
                             .child(button("Cancel", false).on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
-                                    this.new_section_dialog = None;
-                                    cx.notify();
+                                    this.close_layer(overlay::Layer::NewSectionDialog, cx);
                                 }),
                             ))
                             .child(button("Create", true).on_mouse_down(
@@ -8501,7 +8488,7 @@ impl AppRoot {
                     );
         overlay::Overlay::modal("new-section-dialog").dim(0.45).render(
             panel.into_any_element(),
-            |this, _cx| this.new_section_dialog = None,
+            overlay::Layer::NewSectionDialog,
             cx,
         )
     }
@@ -8645,7 +8632,7 @@ impl AppRoot {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            this.sidebar_menu = None;
+                            this.close_layer(overlay::Layer::SidebarMenu, cx);
                             if unread {
                                 this.mark_chat_read(&id, cx);
                             } else {
@@ -8663,7 +8650,7 @@ impl AppRoot {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            this.sidebar_menu = None;
+                            this.close_layer(overlay::Layer::SidebarMenu, cx);
                             this.toggle_chat_mute(&id, cx);
                         }),
                     ),
@@ -8675,7 +8662,7 @@ impl AppRoot {
             menu = menu.child(row("sidebar-menu-hide", "Hide").on_hover(close_sections()).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.sidebar_menu = None;
+                    this.close_layer(overlay::Layer::SidebarMenu, cx);
                     this.hide_chat(&id, cx);
                 }),
             ));
@@ -8716,7 +8703,7 @@ impl AppRoot {
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
-                                    this.sidebar_menu = None;
+                                    this.close_layer(overlay::Layer::SidebarMenu, cx);
                                     this.move_to_section(&id, Some(sid.clone()), cx);
                                 }),
                             ),
@@ -8753,7 +8740,7 @@ impl AppRoot {
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
-                                    this.sidebar_menu = None;
+                                    this.close_layer(overlay::Layer::SidebarMenu, cx);
                                     this.move_to_section(&id, None, cx);
                                 }),
                             ),
@@ -8772,7 +8759,7 @@ impl AppRoot {
             .sibling(submenu.map(gpui::IntoElement::into_any_element))
             .render(
                 panel(menu).into_any_element(),
-                |this, _cx| this.sidebar_menu = None,
+                overlay::Layer::SidebarMenu,
                 cx,
             )
     }
@@ -8832,8 +8819,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.image_menu = None;
-            cx.notify();
+            this.close_layer(overlay::Layer::ImageMenu, cx);
         };
         let menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(150.)).child(
             div()
@@ -8849,7 +8835,7 @@ impl AppRoot {
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
-                        this.image_menu = None;
+                        this.close_layer(overlay::Layer::ImageMenu, cx);
                         this.copy_image(oid.clone(), cx);
                     }),
                 ),
@@ -8863,7 +8849,7 @@ impl AppRoot {
                 .occlude()
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .into_any_element(),
-            |this, _cx| this.image_menu = None,
+            overlay::Layer::ImageMenu,
             cx,
         )
     }
@@ -9189,7 +9175,7 @@ impl AppRoot {
                 cx.listener({
                     let msg_id = msg_id.clone();
                     move |this, e: &gpui::MouseDownEvent, window, cx| {
-                        this.msg_menu = None;
+                        this.close_layer(overlay::Layer::MsgMenu, cx);
                         this.open_reaction_picker(msg_id.clone(), e.position, window, cx);
                     }
                 }),
@@ -9226,7 +9212,7 @@ impl AppRoot {
             {
                 let loc_more = loc.clone();
                 cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-                this.reaction_picker = None;
+                this.close_layer(overlay::Layer::ReactionPicker, cx);
                 // Just below the bar, so the menu doesn't cover the bar it
                 // came from (the bar stays pinned while the menu is open).
                 this.msg_menu = Some((loc_more.clone(), e.position + gpui::point(px(0.), px(18.))));
@@ -10156,8 +10142,7 @@ impl AppRoot {
                                     .hover(move |d| d.bg(hover_bg))
                                     .child(icon("x", 14., t.text_secondary))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.text_viewer = None;
-                                        cx.notify();
+                                        this.close_layer(overlay::Layer::TextViewer, cx);
                                     })),
                             ),
                     ),
@@ -10165,10 +10150,7 @@ impl AppRoot {
             .child(div().id("text-viewer-body").flex_1().min_h_0().p(px(16.)).child(body));
         overlay::Overlay::modal("text-viewer").render(
             panel.into_any_element(),
-            |this, _cx| {
-                this.text_viewer = None;
-                this.autoscroll = None;
-            },
+            overlay::Layer::TextViewer,
             cx,
         )
     }
@@ -10574,8 +10556,7 @@ impl AppRoot {
                                     .hover(move |d| d.bg(hover_bg))
                                     .child(icon("x", 14., t.text_secondary))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.video_player = None;
-                                        cx.notify();
+                                        this.close_layer(overlay::Layer::VideoPlayer, cx);
                                     })),
                             ),
                     ),
@@ -10584,7 +10565,7 @@ impl AppRoot {
             .child(self.render_video_controls(view, false, cx));
         overlay::Overlay::modal("video").dim(0.7).render(
             panel.into_any_element(),
-            |this, _cx| this.video_player = None,
+            overlay::Layer::VideoPlayer,
             cx,
         )
     }
@@ -11872,60 +11853,24 @@ impl Render for AppRoot {
                     }
                     cx.notify();
                     cx.stop_propagation();
-                } else if ks.key == "escape" && this.video_player.is_some() {
-                    this.video_player = None;
-                    cx.notify();
-                } else if ks.key == "escape" && this.text_viewer.is_some() {
-                    this.text_viewer = None;
-                    this.autoscroll = None;
-                    cx.notify();
-                } else if ks.key == "escape" && this.recap.is_some() {
-                    this.recap = None;
-                    cx.notify();
-                    cx.stop_propagation();
-                } else if ks.key == "escape"
-                    && (this.reaction_picker.is_some()
-                        || this.msg_menu.is_some()
-                        || this.image_menu.is_some()
-                        || this.sidebar_menu.is_some()
-                        || this.event_flyout.is_some()
-                        || this.presence_menu.is_some()
-                        || this.members_menu.is_some()
-                        || this.calendars_menu.is_some())
-                {
-                    this.reaction_picker = None;
-                    this.autoscroll = None;
-                    this.msg_menu = None;
-                    this.image_menu = None;
-                    this.sidebar_menu = None;
-                    this.event_flyout = None;
-                    this.presence_menu = None;
-                    this.members_menu = None;
-                    this.calendars_menu = None;
-                    this.status_editing = false;
-                    cx.notify();
-                    cx.stop_propagation();
-                } else if ks.key == "escape" && (this.editing_msg.is_some() || this.composing_reply.is_some() || !this.pending_images.is_empty()) && !this.search_open && this.event_modal.is_none() {
-                    this.cancel_compose_context(cx);
-                    cx.stop_propagation();
-                } else if ks.key == "escape" && this.event_modal.is_some() {
-                    this.event_modal = None;
-                    cx.notify();
-                    cx.stop_propagation();
-                } else if ks.key == "escape" && this.duration_dialog.is_some() {
-                    this.duration_dialog = None;
-                    cx.notify();
-                    cx.stop_propagation();
-                } else if ks.key == "escape" && this.new_section_dialog.is_some() {
-                    this.new_section_dialog = None;
-                    cx.notify();
-                    cx.stop_propagation();
-                } else if ks.key == "escape" && this.open_thread.is_some() {
-                    this.open_thread = None;
-                    cx.notify();
-                    cx.stop_propagation();
-                } else if ks.key == "escape" && this.search_open {
-                    this.close_search(cx);
+                } else if ks.key == "escape" {
+                    // Escape peels the topmost layer, then the contexts that
+                    // aren't layers: search, an inline player, the composer's
+                    // edit/reply/attachments, an open thread.
+                    if let Some(layer) = this.top_layer() {
+                        this.close_layer(layer, cx);
+                    } else if this.search_open {
+                        this.close_search(cx);
+                    } else if this.video_player.is_some() {
+                        this.close_layer(overlay::Layer::VideoPlayer, cx);
+                    } else if this.editing_msg.is_some() || this.composing_reply.is_some() || !this.pending_images.is_empty() {
+                        this.cancel_compose_context(cx);
+                    } else if this.open_thread.is_some() {
+                        this.open_thread = None;
+                        cx.notify();
+                    } else {
+                        return;
+                    }
                     cx.stop_propagation();
                 }
             }))
@@ -13357,7 +13302,7 @@ impl AppRoot {
             .on_click(cx.listener(|this, _, _, cx| {
                 // A pan that happens to end over the backdrop is not a dismiss.
                 if !this.lightbox_dragged {
-                    this.lightbox = None;
+                    this.close_layer(overlay::Layer::Lightbox, cx);
                 }
                 this.lightbox_dragged = false;
                 cx.notify();
