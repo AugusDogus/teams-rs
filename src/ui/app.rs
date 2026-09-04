@@ -4303,37 +4303,17 @@ impl AppRoot {
                 }),
             ));
         }
-        div()
-            .id("msg-menu-scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.msg_menu = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(pos)
-                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(super::motion::pop_in(
-                            SharedString::from(format!("msg-menu-in-{}", loc.key())),
-                            menu.bg(t.raised)
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .occlude()
-                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())),
-                            0.,
-                            -4.,
-                        )),
-                )
-                .with_priority(60),
-            )
+        super::overlay::Overlay::popover(format!("msg-menu-{}", loc.key()), pos, 60).render(
+            menu.bg(t.raised)
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.border_strong)
+                .occlude()
+                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                .into_any_element(),
+            |this, _cx| this.msg_menu = None,
+            cx,
+        )
     }
 
     /// Chip over the composer while editing or replying.
@@ -5885,38 +5865,18 @@ impl AppRoot {
                     }),
             );
         }
-        div()
-            .id("calendars-menu-scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.calendars_menu = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(pos + gpui::point(px(0.), px(12.)))
-                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(super::motion::pop_in(
-                            "calendars-menu-in",
-                            menu.bg(t.raised)
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .occlude()
-                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                            0.,
-                            -4.,
-                        )),
-                )
-                .with_priority(60),
-            )
+        super::overlay::Overlay::popover("calendars-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
+            menu.bg(t.raised)
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.border_strong)
+                .occlude()
+                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .into_any_element(),
+            |this, _cx| this.calendars_menu = None,
+            cx,
+        )
     }
 
     fn open_event(&mut self, e: EventVm, cx: &mut Context<Self>) {
@@ -6651,38 +6611,18 @@ impl AppRoot {
             );
         }
         list = list.child(rows);
-        div()
-            .id("members-menu-scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.members_menu = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(pos + gpui::point(px(0.), px(12.)))
-                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(super::motion::pop_in(
-                            "members-menu-in",
-                            list.bg(t.raised)
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .occlude()
-                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                            0.,
-                            -4.,
-                        )),
-                )
-                .with_priority(60),
-            )
+        super::overlay::Overlay::popover("members-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
+            list.bg(t.raised)
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.border_strong)
+                .occlude()
+                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .into_any_element(),
+            |this, _cx| this.members_menu = None,
+            cx,
+        )
     }
 
     /// The status toast over the transcript: a line of text that dismisses
