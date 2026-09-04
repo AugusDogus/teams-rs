@@ -20,6 +20,14 @@ fn cache_dir() -> PathBuf {
 }
 
 /// A filesystem-safe key for a conversation id (`19:…@unq.gbl.spaces`).
+/// Where a shared video is kept for playback, under a key of the caller's
+/// (the file's url hashed, say).
+pub fn video_path(key: &str) -> PathBuf {
+    let dir = cache_dir().join("video");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join(key)
+}
+
 pub fn conv_key(conversation_id: &str) -> String {
     conversation_id
         .chars()

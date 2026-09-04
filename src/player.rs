@@ -138,7 +138,7 @@ impl Player {
     pub fn seek(&mut self, to: Duration) {
         let ok = self
             .playbin
-            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::from_nseconds(to.as_nanos() as u64))
+            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_nseconds(to.as_nanos() as u64))
             .is_ok();
         if ok {
             self.ended = false;
