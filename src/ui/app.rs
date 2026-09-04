@@ -1467,6 +1467,24 @@ impl AppRoot {
                 })
             })
             .detach();
+        // Whether the window is active is read when a message arrives, to
+        // decide whether the open chat needs a notification. Track it on
+        // the focus event itself: the render pass also refreshes it, but a
+        // minimized or covered window draws no frames on Wayland, so the
+        // render's copy would still say "active" while the user is away.
+        cx.observe_window_activation(window, |app, window, cx| {
+            let active = window.is_window_active();
+            let was_active = std::mem::replace(&mut app.window_active, active);
+            log::debug!("window active: {active}");
+            // Coming back to the window with a chat open answers that
+            // chat's notification, as clicking it would have.
+            if active && !was_active {
+                if let Some(open) = app.selected.clone() {
+                    cx.dismiss_system_notification(&open);
+                }
+            }
+        })
+        .detach();
         let sidebar_scroll = VirtualListScrollHandle::new();
         let sidebar_bar = ScrollbarState::new();
         let sidebar = {
@@ -2464,14 +2482,7 @@ impl Render for AppRoot {
             window.focus(&handle, cx);
         }
 
-        let was_active = std::mem::replace(&mut self.window_active, window.is_window_active());
-        // Coming back to the window with a chat open answers that chat's
-        // notification, as clicking it would have.
-        if self.window_active && !was_active {
-            if let Some(open) = self.selected.clone() {
-                cx.dismiss_system_notification(&open);
-            }
-        }
+        self.window_active = window.is_window_active();
         // Reactor-bar hover grace: unmount only after the pointer has been
         // off both the bubble and the bar for a beat. While the message's
         // menu or picker is open the bar is pinned; when that closes, the
