@@ -4142,27 +4142,16 @@ impl AppRoot {
             .child(div().p(px(6.)).child(grid))
             .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        div()
-            .id("reaction-picker-scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.reaction_picker = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(pos)
-                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(super::motion::pop_in("reaction-picker-in", panel, 0., -4.)),
-                )
-                .with_priority(60),
-            )
+        super::overlay::Overlay::popover("reaction-picker", pos, 60).render(
+            panel.into_any_element(),
+            |this, _cx| {
+                this.reaction_picker = None;
+                // The list's own autoscroll ends with it (its panning cursor
+                // shouldn't outlive the picker).
+                this.autoscroll = None;
+            },
+            cx,
+        )
     }
 
     /// The per-message menu: the "…" overflow button and right-click both
