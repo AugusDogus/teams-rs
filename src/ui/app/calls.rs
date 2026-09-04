@@ -370,22 +370,7 @@ impl AppRoot {
     /// The open meeting chat's call that has started and not ended, with
     /// its start (the event's id is its time in ms).
     pub(super) fn live_meeting(&self) -> Option<LiveMeeting> {
-        let mut live: Option<LiveMeeting> = None;
-        for m in &self.messages {
-            let Some(event) = &m.call_event else { continue };
-            if event.ended {
-                if live.as_ref().is_some_and(|l| l.call_id == event.call_id) {
-                    live = None;
-                }
-            } else {
-                live = Some(LiveMeeting {
-                    call_id: event.call_id.clone(),
-                    started_ms: m.id.parse().unwrap_or(0),
-                    conversation_url: event.conversation_url.clone(),
-                });
-            }
-        }
-        live
+        live_call(self.messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))))
     }
 
     /// Keep a roster peek attached to the open chat's live call, and none
@@ -1342,5 +1327,60 @@ impl AppRoot {
                     ),
             )
             .into_any_element()
+    }
+}
+
+/// The earliest call that has started and not ended, from a chat's call
+/// events in order (each paired with its message id, the event's time in
+/// ms). Calls in one thread can overlap: a stray second call (a join that
+/// missed the running one) must not hide the first when it ends.
+fn live_call<'a>(events: impl Iterator<Item = (&'a str, &'a CallEvent)>) -> Option<LiveMeeting> {
+    let mut live: Vec<LiveMeeting> = Vec::new();
+    for (msg_id, event) in events {
+        if event.ended {
+            live.retain(|l| l.call_id != event.call_id);
+        } else if !live.iter().any(|l| l.call_id == event.call_id) {
+            live.push(LiveMeeting {
+                call_id: event.call_id.clone(),
+                started_ms: msg_id.parse().unwrap_or(0),
+                conversation_url: event.conversation_url.clone(),
+            });
+        }
+    }
+    live.into_iter().next()
+}
+
+#[cfg(test)]
+mod live_call_tests {
+    use super::*;
+
+    fn ev(call_id: &str, ended: bool) -> CallEvent {
+        CallEvent { call_id: call_id.into(), ended, duration_secs: None, conversation_url: Some(format!("https://conv/{call_id}")) }
+    }
+
+    /// The scrum of 2026-09-04: the real call started 08:49, a stray join
+    /// started a second call at 08:59 and left it 12 s later, and the real
+    /// call ran on until 09:14.
+    #[test]
+    fn a_stray_second_call_ending_keeps_the_first_live() {
+        let events = [
+            ("1788529772835", ev("a63cd49a", false)),
+            ("1788530391834", ev("9b34e593", false)),
+            ("1788530396102", ev("9b34e593", true)),
+        ];
+        let live = live_call(events.iter().map(|(id, e)| (*id, e))).expect("the first call is still live");
+        assert_eq!(live.call_id, "a63cd49a");
+        assert_eq!(live.started_ms, 1788529772835);
+        assert_eq!(live.conversation_url.as_deref(), Some("https://conv/a63cd49a"));
+
+        let mut all = events.to_vec();
+        all.push(("1788531240663", ev("a63cd49a", true)));
+        assert!(live_call(all.iter().map(|(id, e)| (*id, e))).is_none(), "nothing live once the first call ends");
+    }
+
+    #[test]
+    fn back_to_back_calls_report_the_running_one() {
+        let events = [("1", ev("x", false)), ("2", ev("x", true)), ("3", ev("y", false))];
+        assert_eq!(live_call(events.iter().map(|(id, e)| (*id, e))).map(|l| l.call_id).as_deref(), Some("y"));
     }
 }
