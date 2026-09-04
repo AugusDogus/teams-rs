@@ -199,6 +199,30 @@ async fn main() -> Result<()> {
                 if let Some(p) = &m.properties { println!("props keys: {:?}", p.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())); }
             }
         }
+        "file-thumb" => {
+            // The files of the newest message in a chat mentioning a substring:
+            // each one's drive item and OneDrive thumbnail (saved to /tmp).
+            let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());
+            let needle = std::env::args().nth(3).unwrap_or_default();
+            let msgs = client.get_messages(&conv, 50).await?;
+            let msg = msgs
+                .iter()
+                .find(|m| m.properties.as_ref().and_then(|p| p.get("files")).and_then(|f| f.as_str()).is_some_and(|f| f.contains(&needle)))
+                .context("no message with such a file")?;
+            for (n, card) in teams_client::util::parse_file_cards(msg.properties.as_ref()).iter().enumerate() {
+                println!("file {}: {} ({}) {}", n, card.name, card.ext, card.url);
+                let (drive, item, info) = client.share_link_item(&card.url).await?;
+                println!("   drive {drive} item {item} size {} download url {}…", info.size, &info.download_url[..info.download_url.len().min(70)]);
+                match client.share_item_thumbnail(&card.url).await? {
+                    Some(bytes) => {
+                        let path = format!("/tmp/probe-thumb-{n}.jpg");
+                        std::fs::write(&path, &bytes)?;
+                        println!("   thumbnail: {} bytes -> {path}", bytes.len());
+                    }
+                    None => println!("   no thumbnail"),
+                }
+            }
+        }
         "posts" => {
             // Which posts queries a channel accepts: `posts <channel id> <team id>`.
             let channel = std::env::args().nth(2).context("channel id")?;

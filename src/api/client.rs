@@ -1259,6 +1259,31 @@ impl TeamsClient {
         ))
     }
 
+    /// OneDrive's rendered thumbnail of a shared item (a video's poster, a
+    /// document's first page), as JPEG bytes, or None if it has none.
+    pub async fn share_item_thumbnail(&self, share_url: &str) -> Result<Option<Vec<u8>>> {
+        use base64::Engine as _;
+        let host = share_url
+            .strip_prefix("https://")
+            .and_then(|u| u.split('/').next())
+            .context("share link has no host")?
+            .to_string();
+        let token = self.sharepoint_token(&host).await?;
+        let encoded = format!("u!{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(share_url.as_bytes()));
+        let url = format!("https://{host}/_api/v2.0/shares/{encoded}/driveItem/thumbnails/0/large/content");
+        trace_request("GET", &url);
+        let resp = self.http.get(&url).bearer_auth(token).send().await.context("thumbnail request failed")?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("thumbnail returned {status}: {}", truncate(&text));
+        }
+        Ok(Some(resp.bytes().await.context("reading thumbnail")?.to_vec()))
+    }
+
     /// A bearer token for a SharePoint host (`x-my.sharepoint.com`).
     async fn sharepoint_token(&self, host: &str) -> Result<String> {
         self.tokens.token(&format!("https://{host}/.default")).await

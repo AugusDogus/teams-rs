@@ -549,6 +549,55 @@ struct PendingImage {
     anonymise: bool,
 }
 
+/// What a shared file's card shows of the file itself, fetched through the
+/// shares API and kept by the file's url.
+#[derive(Clone)]
+enum FilePreview {
+    Loading,
+    /// A text-like file: its text, and whether it was cut at the size cap.
+    Text { text: String, truncated: bool },
+    /// A picture (also put in `msg_images` under `file:<url>` for the
+    /// lightbox).
+    Image(Arc<gpui::Image>),
+    /// Nothing to show inline (too big, unreadable, not fetched).
+    Unavailable(String),
+}
+
+impl FilePreview {
+    /// File kinds the card shows inline: text-like ones and pictures.
+    fn kind(ext: &str) -> Option<PreviewKind> {
+        const TEXT: &[&str] = &[
+            "txt", "md", "markdown", "log", "csv", "tsv", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "rs", "py", "js", "ts",
+            "tsx", "jsx", "sh", "bash", "zsh", "fish", "c", "h", "cpp", "hpp", "cs", "java", "kt", "go", "rb", "php", "sql", "html", "htm",
+            "css", "scss", "less", "diff", "patch", "ps1", "bat", "env", "gitignore", "dockerfile", "makefile", "vtt", "srt",
+        ];
+        const IMAGE: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+        if TEXT.contains(&ext) {
+            Some(PreviewKind::Text)
+        } else if IMAGE.contains(&ext) {
+            Some(PreviewKind::Image)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewKind {
+    Text,
+    Image,
+}
+
+/// The whole of a text file, open over the chat.
+#[derive(Clone)]
+struct TextViewer {
+    title: String,
+    ext: String,
+    text: String,
+    truncated: bool,
+    url: String,
+}
+
 /// Any other file staged to send: it goes to OneDrive, then into the
 /// message as a file card.
 struct PendingFile {
@@ -913,6 +962,10 @@ pub struct AppRoot {
     /// Files from outside are being dragged over the window: the transcript
     /// shows a drop zone.
     file_drag_over: bool,
+    /// What shared files' cards show of them, by file url.
+    file_previews: HashMap<String, FilePreview>,
+    /// A text file open in full over the chat.
+    text_viewer: Option<TextViewer>,
     /// Text (an emoji) to insert into the composer on the next frame, which
     /// has the window the input needs.
     composer_insert_pending: Option<String>,
@@ -1594,6 +1647,8 @@ impl AppRoot {
             pending_images: Vec::new(),
             pending_files: Vec::new(),
             file_drag_over: std::env::var_os("TEAMS_DEBUG_DROPZONE").is_some(),
+            file_previews: HashMap::new(),
+            text_viewer: None,
             composer_insert_pending: None,
             composer_replace_pending: None,
             mention_picker: None,
@@ -7465,8 +7520,9 @@ impl AppRoot {
     /// One list item: the message in the capped, centred column.
     fn render_message_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         if let Some(msg) = self.messages.get(ix) {
-            let (id, html) = (msg.id.clone(), self.body_html(msg));
+            let (id, html, files) = (msg.id.clone(), self.body_html(msg), msg.files.clone());
             self.ensure_body_states(&id, &html, cx);
+            self.ensure_file_previews(&files, cx);
         }
         // Items order their text for window selection by index (plus what
         // was put in front since), stable across frames and scrolling.
@@ -9821,6 +9877,193 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// Start fetching what a message's shared files show inline, once per
+    /// file: text-like files up to 512 KB and pictures up to 20 MB, through
+    /// the shares API.
+    fn ensure_file_previews(&mut self, files: &[crate::util::FileCard], cx: &mut Context<Self>) {
+        for file in files {
+            let Some(kind) = FilePreview::kind(&file.ext) else { continue };
+            if file.url.is_empty() || self.file_previews.contains_key(&file.url) {
+                continue;
+            }
+            self.file_previews.insert(file.url.clone(), FilePreview::Loading);
+            let client = self.client.clone();
+            let url = file.url.clone();
+            let key = url.clone();
+            self.spawn_api(
+                cx,
+                async move {
+                    let (_, _, info) = client.share_link_item(&url).await?;
+                    let cap: u64 = match kind {
+                        PreviewKind::Text => 512 * 1024,
+                        PreviewKind::Image => 20 * 1024 * 1024,
+                    };
+                    if info.size > cap {
+                        return Ok(None);
+                    }
+                    let bytes = client.fetch_public(&info.download_url).await?;
+                    Ok(Some(bytes))
+                },
+                move |this, result, cx| {
+                    let preview = match result {
+                        Ok(Some(bytes)) => match kind {
+                            PreviewKind::Text => {
+                                const SHOWN: usize = 256 * 1024;
+                                let truncated = bytes.len() > SHOWN;
+                                let text = String::from_utf8_lossy(&bytes[..bytes.len().min(SHOWN)]).replace("\r\n", "\n");
+                                FilePreview::Text { text, truncated }
+                            }
+                            PreviewKind::Image => {
+                                let format = guess_image_format(&bytes);
+                                if let Some(dims) = image_dimensions(&bytes) {
+                                    this.msg_image_dims.insert(format!("file:{key}"), dims);
+                                }
+                                let image = Arc::new(gpui::Image::from_bytes(format, bytes));
+                                this.msg_images.insert(format!("file:{key}"), image.clone());
+                                FilePreview::Image(image)
+                            }
+                        },
+                        Ok(None) => FilePreview::Unavailable("Too big to show here".into()),
+                        Err(e) => FilePreview::Unavailable(format!("Couldn't fetch: {e:#}")),
+                    };
+                    this.file_previews.insert(key, preview);
+                    cx.notify();
+                },
+            );
+        }
+    }
+
+    /// The language a text-like file's preview is fenced as, by extension.
+    fn preview_language(ext: &str) -> Option<&'static str> {
+        Some(match ext {
+            "rs" => "rust",
+            "py" => "python",
+            "js" | "jsx" => "javascript",
+            "ts" | "tsx" => "typescript",
+            "sh" | "bash" | "zsh" => "bash",
+            "json" => "json",
+            "toml" => "toml",
+            "yaml" | "yml" => "yaml",
+            "html" | "htm" => "html",
+            "css" | "scss" | "less" => "css",
+            "md" | "markdown" => "markdown",
+            "sql" => "sql",
+            "go" => "go",
+            "c" | "h" => "c",
+            "cpp" | "hpp" => "cpp",
+            "cs" => "csharp",
+            "java" => "java",
+            "kt" => "kotlin",
+            "rb" => "ruby",
+            "php" => "php",
+            "xml" => "xml",
+            "diff" | "patch" => "diff",
+            _ => return None,
+        })
+    }
+
+    /// The whole text file over the chat: the text as a code block, with
+    /// Download and Open in browser.
+    fn render_text_viewer(&self, view: &TextViewer, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let card = crate::util::FileCard { name: view.title.clone(), ext: view.ext.clone(), url: view.url.clone() };
+        let (open_url, download) = (view.url.clone(), card);
+        let button = |id: &'static str, label: &'static str, glyph: &'static str| {
+            div()
+                .id(id)
+                .h(px(28.))
+                .px(px(10.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.5))
+                .text_color(t.text)
+                .bg(t.sidebar_item_background)
+                .hover(move |d| d.bg(hover_bg))
+                .cursor_pointer()
+                .active(|d| d.opacity(0.75))
+                .child(icon(glyph, 13., t.text_secondary))
+                .child(label)
+        };
+        let body = self.render_code_block("text-viewer", 0, Self::preview_language(&view.ext), view.text.clone(), &t, cx);
+        let panel = v_flex()
+            .id("text-viewer-panel")
+            .w(px(900.))
+            .max_w_full()
+            .h(px(700.))
+            .max_h_full()
+            .rounded(px(12.))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                h_flex()
+                    .px(px(16.))
+                    .h(px(48.))
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(
+                        h_flex()
+                            .gap(px(10.))
+                            .items_center()
+                            .min_w_0()
+                            .child(icon("file", 16., t.accent))
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).truncate().child(view.title.clone()))
+                            .when(view.truncated, |d| d.child(div().text_size(px(12.)).text_color(t.text_tertiary).child("first 256 KB"))),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .child(button("text-viewer-open", "Open in browser", "video").on_click(move |_, _, cx| cx.open_url(&open_url)))
+                            .child(button("text-viewer-dl", "Download", "download").on_click(cx.listener(move |this, _, _, cx| this.download_file_card(&download, cx))))
+                            .child(
+                                div()
+                                    .id("text-viewer-close")
+                                    .size(px(26.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |d| d.bg(hover_bg))
+                                    .child(icon("x", 14., t.text_secondary))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.text_viewer = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(div().id("text-viewer-body").flex_1().min_h_0().overflow_y_scroll().p(px(16.)).child(body));
+        super::motion::modal_in(
+            "text-viewer-in",
+            div()
+                .id("text-viewer-scrim")
+                .absolute()
+                .inset_0()
+                .p(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::hsla(0., 0., 0., 0.6))
+                .occlude()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.text_viewer = None;
+                        cx.notify();
+                    }),
+                )
+                .child(panel),
+        )
+    }
+
     /// A message's shared files as cards: the name and kind, opening in the
     /// browser, with a button that saves the file to Downloads.
     fn render_file_cards(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -9831,32 +10074,53 @@ impl AppRoot {
             .map(|(n, file)| {
                 let (open_url, download) = (file.url.clone(), file.clone());
                 let pending = file.url.is_empty();
-                h_flex()
-                    .id(SharedString::from(format!("file-{}-{n}", msg.id)))
-                    .mt(px(6.))
-                    .w(px(300.))
-                    .max_w_full()
+                let preview = self.file_previews.get(&file.url).cloned();
+                // What the card shows of the file, under its name.
+                let (preview_el, wide): (Option<AnyElement>, bool) = match &preview {
+                    Some(FilePreview::Text { text, .. }) => {
+                        let first: String = text.lines().take(8).collect::<Vec<_>>().join("\n");
+                        let more = text.lines().count() > 8;
+                        let shown = if more { format!("{first}\n…") } else { first };
+                        (Some(self.render_code_block(&msg.id, 1000 + n, Self::preview_language(&file.ext), shown, t, cx)), true)
+                    }
+                    Some(FilePreview::Image(image)) => (
+                        Some(
+                            div()
+                                .rounded(px(6.))
+                                .overflow_hidden()
+                                .child(gpui::img(image.clone()).max_w(px(360.)).max_h(px(240.)).object_fit(gpui::ObjectFit::Contain))
+                                .into_any_element(),
+                        ),
+                        true,
+                    ),
+                    _ => (None, false),
+                };
+                let viewer = match &preview {
+                    Some(FilePreview::Text { text, truncated }) => Some(TextViewer {
+                        title: file.name.clone(),
+                        ext: file.ext.clone(),
+                        text: text.clone(),
+                        truncated: *truncated,
+                        url: file.url.clone(),
+                    }),
+                    _ => None,
+                };
+                let lightbox_key = matches!(preview, Some(FilePreview::Image(_))).then(|| format!("file:{}", file.url));
+                let header = h_flex()
                     .items_center()
                     .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .bg(t.raised)
-                    .border_1()
-                    .border_color(t.border)
-                    .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
                     .child(icon("file", 22., t.accent))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).truncate().child(file.name.clone()))
-                            .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(if pending {
-                                "Uploading…".to_string()
-                            } else if file.ext.is_empty() {
-                                "File".to_string()
-                            } else {
-                                file.ext.to_uppercase()
+                            .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(match &preview {
+                                _ if pending => "Uploading…".to_string(),
+                                Some(FilePreview::Loading) => "Loading preview…".to_string(),
+                                Some(FilePreview::Unavailable(why)) => format!("{} · {why}", file.ext.to_uppercase()),
+                                _ if file.ext.is_empty() => "File".to_string(),
+                                _ => file.ext.to_uppercase(),
                             })),
                     )
                     .when(!pending, |d| {
@@ -9876,12 +10140,35 @@ impl AppRoot {
                                     this.download_file_card(&download, cx);
                                 })),
                         )
-                    })
-                    .on_click(move |_, _, cx| {
-                        if !open_url.is_empty() {
+                    });
+                v_flex()
+                    .id(SharedString::from(format!("file-{}-{n}", msg.id)))
+                    .mt(px(6.))
+                    .w(px(if wide { 400. } else { 300. }))
+                    .max_w_full()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(t.raised)
+                    .border_1()
+                    .border_color(t.border)
+                    .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
+                    .child(header)
+                    .children(preview_el)
+                    // Click: a text file opens in full here, a picture in the
+                    // lightbox, anything else in the browser.
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(view) = &viewer {
+                            this.text_viewer = Some(view.clone());
+                        } else if let Some(key) = &lightbox_key {
+                            this.lightbox = Some(key.clone());
+                        } else if !open_url.is_empty() {
                             cx.open_url(&open_url);
+                            return;
                         }
-                    })
+                        cx.notify();
+                    }))
                     .into_any_element()
             })
             .collect()
@@ -10933,6 +11220,9 @@ impl Render for AppRoot {
                     // Alt+Up / Alt+Down walk the sidebar.
                     this.select_adjacent_conversation(ks.key == "down", cx);
                     cx.stop_propagation();
+                } else if ks.key == "escape" && this.text_viewer.is_some() {
+                    this.text_viewer = None;
+                    cx.notify();
                 } else if ks.key == "escape" && this.recap.is_some() {
                     this.recap = None;
                     cx.notify();
@@ -11014,6 +11304,7 @@ impl Render for AppRoot {
             // Above the lightbox: the image menu opens from there too.
             .when_some(self.image_menu.clone(), |d, (oid, pos)| d.child(self.render_image_menu(oid, pos, cx)))
             .when_some(self.recap.clone(), |d, view| d.child(self.render_recap(&view, cx)))
+            .when_some(self.text_viewer.clone(), |d, view| d.child(self.render_text_viewer(&view, cx)))
             .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
             .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)));
         let content = self.with_frame_hud(self.with_autoscroll(content, cx), window);
