@@ -243,7 +243,7 @@ async fn main() -> Result<()> {
             // organisation view link on it, and its deletion.
             let (drive, site) = client.my_drive().await?;
             println!("drive {drive}\nsite {site}");
-            let up = client.upload_chat_file("teams-client probe.txt", b"probe from the native client; safe to delete".to_vec()).await?;
+            let up = client.upload_chat_file("teams-client probe.txt", b"probe from the native client; safe to delete".to_vec(), None).await?;
             println!("uploaded {up:?}");
             let (link, share_id) = client.create_org_link(&up.id).await?;
             println!("link {link}\nshare id {share_id}");

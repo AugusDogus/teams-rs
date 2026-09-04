@@ -516,6 +516,9 @@ struct FailedSend {
     images: Vec<(Vec<u8>, String, Option<(f32, f32)>)>,
     /// `(bytes, file name)` of files for OneDrive.
     files: Vec<(Vec<u8>, String)>,
+    /// The message shown as pending for this send, whose file cards show
+    /// the upload's progress.
+    pending_id: String,
     /// The `mentions` property, when people were mentioned.
     mentions: Option<String>,
 }
@@ -999,6 +1002,9 @@ pub struct AppRoot {
     video_player: Option<VideoPlayerView>,
     /// The player's picture as resolved for the frame being drawn.
     player_frame: Option<Arc<gpui::RenderImage>>,
+    /// Uploads under way, by `<pending message id>/<file name>`: bytes
+    /// landed so far, and the file's size.
+    upload_progress: HashMap<String, (Arc<std::sync::atomic::AtomicU64>, u64)>,
     /// Text (an emoji) to insert into the composer on the next frame, which
     /// has the window the input needs.
     composer_insert_pending: Option<String>,
@@ -1692,6 +1698,7 @@ impl AppRoot {
             text_viewer: None,
             video_player: None,
             player_frame: None,
+            upload_progress: HashMap::new(),
             composer_insert_pending: None,
             composer_replace_pending: None,
             mention_picker: None,
@@ -4908,8 +4915,8 @@ impl AppRoot {
             })
             .collect();
         let _ = client;
-        self.show_pending_message(&html, &images, &files, cx);
-        self.send_payload(conv_id, html, images, files, mentions, cx);
+        let pending_id = self.show_pending_message(&html, &images, &files, cx);
+        self.send_payload(conv_id, html, images, files, mentions, pending_id, cx);
     }
 
     pub(super) fn open_search(&mut self, cx: &mut Context<Self>) {
@@ -6681,10 +6688,11 @@ impl AppRoot {
     /// Put the message just sent into the transcript at once, marked
     /// pending, so it reads as sent the moment Enter is pressed; the
     /// service's copy replaces it when the next page lands.
-    fn show_pending_message(&mut self, html: &str, images: &[(Vec<u8>, String, Option<(f32, f32)>)], files: &[(Vec<u8>, String)], cx: &mut Context<Self>) {
+    fn show_pending_message(&mut self, html: &str, images: &[(Vec<u8>, String, Option<(f32, f32)>)], files: &[(Vec<u8>, String)], cx: &mut Context<Self>) -> String {
         let now = chrono::Utc::now();
         let ms = now.timestamp_millis();
         let id = format!("{PENDING_ID}{ms}");
+        let pending_id = id.clone();
         let (body, mut vm_images) = process_message_html(html);
         let (body, reply) = split_reply(&body);
         for (n, (bytes, _name, dims)) in images.iter().enumerate() {
@@ -6728,6 +6736,7 @@ impl AppRoot {
         });
         self.transcript_list.set_follow_mode(FollowMode::Tail);
         cx.notify();
+        pending_id
     }
 
     /// A sidebar preview for a transcript message. The transcript strips a
@@ -6806,10 +6815,21 @@ impl AppRoot {
         images: Vec<(Vec<u8>, String, Option<(f32, f32)>)>,
         files: Vec<(Vec<u8>, String)>,
         mentions: Option<String>,
+        pending_id: String,
         cx: &mut Context<Self>,
     ) {
         let client = self.client.clone();
-        let retry = FailedSend { conv_id: conv_id.clone(), html: html.clone(), images: images.clone(), files: files.clone(), mentions: mentions.clone() };
+        let retry = FailedSend { conv_id: conv_id.clone(), html: html.clone(), images: images.clone(), files: files.clone(), mentions: mentions.clone(), pending_id: pending_id.clone() };
+        // Each file's upload reports how far it is to the pending card.
+        let files: Vec<(Vec<u8>, String, Arc<std::sync::atomic::AtomicU64>)> = files
+            .into_iter()
+            .map(|(bytes, name)| {
+                let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                self.upload_progress.insert(format!("{pending_id}/{name}"), (done.clone(), bytes.len() as u64));
+                (bytes, name, done)
+            })
+            .collect();
+        let progress_prefix = format!("{pending_id}/");
         self.spawn_api(
             cx,
             async move {
@@ -6822,8 +6842,8 @@ impl AppRoot {
                 if !files.is_empty() {
                     let (_, site) = client.my_drive().await?;
                     let mut entries = Vec::new();
-                    for (bytes, name) in files {
-                        let uploaded = client.upload_chat_file(&name, bytes).await?;
+                    for (bytes, name, done) in files {
+                        let uploaded = client.upload_chat_file(&name, bytes, Some(done)).await?;
                         let (share_url, share_id) = client.create_org_link(&uploaded.id).await?;
                         entries.push(crate::util::file_property_entry(&uploaded, &site, &share_url, &share_id));
                     }
@@ -6852,6 +6872,7 @@ impl AppRoot {
             },
             move |this, result, cx| {
                 this.sending = false;
+                this.upload_progress.retain(|key, _| !key.starts_with(&progress_prefix));
                 match result {
                     Ok(()) => {
                         this.failed_send = None;
@@ -6873,7 +6894,7 @@ impl AppRoot {
         self.status_shown = None;
         self.sending = true;
         cx.notify();
-        self.send_payload(failed.conv_id, failed.html, failed.images, failed.files, failed.mentions, cx);
+        self.send_payload(failed.conv_id, failed.html, failed.images, failed.files, failed.mentions, failed.pending_id, cx);
     }
 
     /// Alt+Up / Alt+Down: the previous or next conversation in the sidebar.
@@ -10596,6 +10617,20 @@ impl AppRoot {
                     _ => None,
                 };
                 let lightbox_key = matches!(preview, Some(FilePreview::Image(_))).then(|| format!("file:{}", file.url));
+                // Sending: how far the upload is, as a bar under the name.
+                let upload = pending
+                    .then(|| self.upload_progress.get(&format!("{}/{}", msg.id, file.name)))
+                    .flatten()
+                    .map(|(done, total)| {
+                        let done = done.load(std::sync::atomic::Ordering::Relaxed);
+                        if *total == 0 { 1.0 } else { (done as f32 / *total as f32).clamp(0., 1.) }
+                    });
+                let upload_label = match upload {
+                    Some(f) if f >= 1. => "Uploaded, sharing…".to_string(),
+                    Some(f) => format!("Uploading… {}%", (f * 100.) as u32),
+                    None if pending => "Uploading…".to_string(),
+                    None => String::new(),
+                };
                 let header = h_flex()
                     .items_center()
                     .gap(px(10.))
@@ -10606,7 +10641,7 @@ impl AppRoot {
                             .min_w_0()
                             .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).truncate().child(file.name.clone()))
                             .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(match &preview {
-                                _ if pending => "Uploading…".to_string(),
+                                _ if pending => upload_label.clone(),
                                 Some(FilePreview::Loading) => "Loading preview…".to_string(),
                                 Some(FilePreview::Unavailable(why)) => format!("{} · {why}", file.ext.to_uppercase()),
                                 _ if file.ext.is_empty() => "File".to_string(),
@@ -10645,6 +10680,15 @@ impl AppRoot {
                     .border_color(t.border)
                     .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
                     .child(header)
+                    .children(upload.map(|f| {
+                        div()
+                            .w_full()
+                            .h(px(4.))
+                            .rounded(px(2.))
+                            .bg(t.overlay)
+                            .child(div().h_full().w(gpui::relative(f)).rounded(px(2.)).bg(t.accent))
+                            .into_any_element()
+                    }))
                     .children(preview_el)
                     // Click: a text file opens in full here, a picture in the
                     // lightbox, anything else in the browser.
@@ -11392,6 +11436,10 @@ impl Focusable for AppRoot {
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.player_frame = self.player_frame_image(window);
+        // Uploads move on their own thread: keep the bars fresh meanwhile.
+        if !self.upload_progress.is_empty() {
+            window.request_animation_frame();
+        }
         let player_image = self.player_frame.clone();
         // TEAMS_DEBUG_DROPZONE keeps the drop zone up for a look at it.
         if self.file_drag_over && !cx.has_active_drag() && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_none() {

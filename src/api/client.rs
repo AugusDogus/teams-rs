@@ -848,10 +848,19 @@ impl TeamsClient {
     /// `name` (renamed if taken), as the official client keeps chat
     /// uploads. Up to 4 MB goes in one request; larger files go through
     /// an upload session in 5 MB pieces.
-    pub async fn upload_chat_file(&self, name: &str, bytes: Vec<u8>) -> Result<crate::api::models::UploadedFile> {
+    pub async fn upload_chat_file(
+        &self,
+        name: &str,
+        bytes: Vec<u8>,
+        progress: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    ) -> Result<crate::api::models::UploadedFile> {
+        use std::sync::atomic::Ordering;
         let path = format!("me/drive/root:/Microsoft Teams Chat Files/{}", encode_path_segment(name));
         let select = "$select=id,name,size,webUrl,eTag,sharepointIds,file,parentReference";
-        let text = if bytes.len() <= 4 * 1024 * 1024 {
+        let whole = bytes.len() as u64;
+        // Up to a megabyte goes in one request; past that an upload session
+        // in pieces, which also lets `progress` move as they land.
+        let text = if bytes.len() <= 1024 * 1024 {
             self.graph_send(reqwest::Method::PUT, &format!("{path}:/content?@microsoft.graph.conflictBehavior=rename&{select}"), GraphBody::Bytes(bytes)).await?
         } else {
             let session = self
@@ -864,7 +873,8 @@ impl TeamsClient {
             let session: serde_json::Value = serde_json::from_str(&session).context("parsing upload session")?;
             let upload_url = session.get("uploadUrl").and_then(|u| u.as_str()).context("upload session has no url")?.to_string();
             let total = bytes.len();
-            const PIECE: usize = 5 * 1024 * 1024;
+            // A multiple of 320 KiB, as Graph requires.
+            const PIECE: usize = 8 * 320 * 1024;
             let mut last = String::new();
             for start in (0..total).step_by(PIECE) {
                 let end = (start + PIECE).min(total);
@@ -882,12 +892,18 @@ impl TeamsClient {
                 if !status.is_success() {
                     bail!("upload piece {start}-{end} returned {status}: {}", truncate(&last));
                 }
+                if let Some(p) = &progress {
+                    p.store(end as u64, Ordering::Relaxed);
+                }
             }
             // The last piece answers with the item, minus some fields.
             let v: serde_json::Value = serde_json::from_str(&last).context("parsing uploaded item")?;
             let id = v.get("id").and_then(|i| i.as_str()).context("uploaded item has no id")?;
             self.graph_get(&format!("me/drive/items/{id}?{select}")).await?
         };
+        if let Some(p) = &progress {
+            p.store(whole, Ordering::Relaxed);
+        }
         let v: serde_json::Value = serde_json::from_str(&text).context("parsing uploaded item")?;
         let str_at = |p: &str| v.pointer(p).and_then(|x| x.as_str()).map(str::to_string);
         Ok(crate::api::models::UploadedFile {
