@@ -12,6 +12,13 @@
 //! own mouse-downs) and says what dismissing it does; [`Overlay::render`]
 //! wraps it uniformly. Popovers defer above the ordinary content by their
 //! `priority`; modals rise and fade through [`super::motion::modal_in`].
+//!
+//! On this primitive: the text/recap/video and duration/new-section/event
+//! dialogs (modals), and the reaction, message, members, calendars, image,
+//! presence and sidebar menus (popovers). Deliberately not: the lightbox
+//! (its backdrop pans and zooms), the event flyout (its backdrop opens the
+//! full dialog on a double click), and search, the call and the pre-join
+//! screen, which replace the content rather than float over it.
 
 use std::rc::Rc;
 
@@ -82,12 +89,6 @@ impl Overlay {
     /// The backdrop's dim (a modal over a lighter or heavier scrim).
     pub(super) fn dim(mut self, dim: f32) -> Self {
         self.dim = dim;
-        self
-    }
-
-    /// Don't dismiss on an outside click (the caller dismisses another way).
-    pub(super) fn keep_on_click(mut self) -> Self {
-        self.dismiss_on_click = false;
         self
     }
 
