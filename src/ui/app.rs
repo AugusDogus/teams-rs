@@ -5367,8 +5367,11 @@ impl AppRoot {
         }))
         .when_some(self.autoscroll.as_ref(), |d, auto| {
             // A full-window layer on top so the panning cursor wins over
-            // whatever is under the pointer, as Chromium's cursor override does.
-            d.child(div().absolute().inset_0().cursor(auto.cursor()))
+            // whatever is under the pointer, as Chromium's cursor override
+            // does. Deferred above the menus and overlays (which defer at
+            // 60-61), so it shows over the emoji picker and the text viewer
+            // too, not only the transcript.
+            d.child(gpui::deferred(div().absolute().inset_0().cursor(auto.cursor())).with_priority(100))
         })
     }
 
