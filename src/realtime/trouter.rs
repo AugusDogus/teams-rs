@@ -169,8 +169,15 @@ async fn connect_once(
                 if !id.is_empty() {
                     ws.send(Message::Text(format!("6:::{id}"))).await.ok();
                 }
-                if let Some((conv, message)) = parse_new_message(data) {
-                    let _ = tx.unbounded_send(TrouterEvent { conversation_id: conv, message });
+                match parse_new_message(data) {
+                    Some((conv, message)) => {
+                        match &message {
+                            Some(m) => log::info!("trouter: new message in {conv} from {} ({})", m.sender_name, m.message_type),
+                            None => log::debug!("trouter: message update in {conv}"),
+                        }
+                        let _ = tx.unbounded_send(TrouterEvent { conversation_id: conv, message });
+                    }
+                    None => log::debug!("trouter: push ignored: {}", &data[..data.len().min(160)]),
                 }
             }
             _ => {}

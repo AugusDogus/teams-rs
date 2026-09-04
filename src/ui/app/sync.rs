@@ -47,6 +47,9 @@ impl AppRoot {
     pub(super) fn on_trouter_event(&mut self, ev: TrouterEvent, cx: &mut Context<Self>) {
         // Refresh the open conversation immediately when it gets a new message.
         let open = self.selected.as_deref() == Some(ev.conversation_id.as_str());
+        if ev.message.is_some() {
+            log::info!("push for {}: open={open} window_active={}", ev.conversation_id, self.window_active);
+        }
         if open {
             self.load_messages(true, cx);
         }
@@ -105,23 +108,24 @@ impl AppRoot {
     /// user turned notifications off. `TEAMS_NO_NOTIFY=1` disables them
     /// outright (headless runs).
     pub(super) fn maybe_notify(&self, conv_id: &str, msg: crate::realtime::PushMessage, open: bool, cx: &mut Context<Self>) {
+        let skip = |why: &str| log::info!("notification skipped for {conv_id}: {why}");
         if !self.prefs.notifications || std::env::var_os("TEAMS_NO_NOTIFY").is_some() {
-            return;
+            return skip("notifications are off");
         }
         if msg.sender_mri == format!("8:orgid:{}", self.my_id) {
-            return;
+            return skip("our own message");
         }
         if open && self.window_active {
-            return;
+            return skip("the chat is open in the active window");
         }
         if !matches!(msg.message_type.as_str(), "RichText/Html" | "Text" | "RichText/Media_Card") {
-            return;
+            return skip(&format!("message type {}", msg.message_type));
         }
         if self.is_muted(conv_id) {
-            return;
+            return skip("the chat is muted");
         }
         if self.my_presence.as_ref().and_then(|p| p.availability.as_deref()) == Some("DoNotDisturb") {
-            return;
+            return skip("do not disturb");
         }
         let chat = self.find_chat(conv_id);
         let group = chat.is_some_and(|c| c.user_id.is_none() && c.member_ids.len() >= 2);
@@ -149,6 +153,7 @@ impl AppRoot {
             .and_then(|uid| store::load_image(&format!("avatar-{uid}")))
             .and_then(|bytes| crate::notify::notification_avatar(&bytes))
             .or_else(|| crate::notify::installed_icon_path().filter(|p| p.exists()).map(gpui::SystemNotificationImage::Path));
+        log::info!("notification shown for {conv_id}: {title}");
         cx.show_system_notification(gpui::SystemNotification {
             tag: SharedString::from(conv_id.to_string()),
             title: SharedString::from(title),

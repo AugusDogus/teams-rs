@@ -13,7 +13,7 @@ use teams_client::auth::{interactive_login, Session, TokenManager};
 use teams_client::ui::AppRoot;
 
 fn main() -> Result<()> {
-    env_logger::init();
+    teams_client::logging::init();
 
     // Two rustls crypto providers are in the dependency graph (our reqwest and
     // zed's reqwest_client), so rustls can't pick one automatically — pin ring.
