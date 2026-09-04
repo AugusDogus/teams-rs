@@ -103,7 +103,14 @@ impl Overlay {
             }
             OverlayKind::Popover(at) => {
                 // A menu dismisses on the press, for snappiness.
-                let on_backdrop = {
+                let on_left = {
+                    let dismiss = dismiss.clone();
+                    cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                        dismiss(this, cx);
+                        cx.notify();
+                    })
+                };
+                let on_right = {
                     let dismiss = dismiss.clone();
                     cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
                         dismiss(this, cx);
@@ -115,7 +122,11 @@ impl Overlay {
                     .absolute()
                     .inset_0()
                     .occlude()
-                    .when(self.dismiss_on_click, |d| d.on_mouse_down(gpui::MouseButton::Left, on_backdrop))
+                    // A press anywhere off the menu, either button, closes it.
+                    .when(self.dismiss_on_click, |d| {
+                        d.on_mouse_down(gpui::MouseButton::Left, on_left)
+                            .on_mouse_down(gpui::MouseButton::Right, on_right)
+                    })
                     .child(
                         gpui::deferred(
                             gpui::anchored()

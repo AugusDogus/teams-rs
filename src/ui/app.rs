@@ -8908,32 +8908,18 @@ impl AppRoot {
                     }),
                 ),
         );
-        div()
-            .id("image-menu-scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| close(this, cx)))
-            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, _, _, cx| close(this, cx)))
-            .child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(pos)
-                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(super::motion::pop_in(
-                            "image-menu-in",
-                            menu.bg(t.raised)
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .occlude()
-                                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())),
-                            0.,
-                            -4.,
-                        )),
-                )
-                .with_priority(60),
-            )
+        let _ = close;
+        super::overlay::Overlay::popover("image-menu", pos, 60).render(
+            menu.bg(t.raised)
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.border_strong)
+                .occlude()
+                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                .into_any_element(),
+            |this, _cx| this.image_menu = None,
+            cx,
+        )
     }
 
     fn open_msg_menu(&mut self, loc: MsgLoc, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
