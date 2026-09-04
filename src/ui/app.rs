@@ -10422,13 +10422,13 @@ impl AppRoot {
             .overflow_hidden()
             .bg(gpui::black())
             // The picture fitted whole (letterboxed) rather than filling
-            // the tile, which cut it; the poster may fill.
+            // the tile, which cut it.
             .flex()
             .items_center()
             .justify_center();
         tile = match (self.player_frame.clone(), &view.poster) {
             (Some(img), _) => tile.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
-            (None, Some(poster)) => tile.child(gpui::img(poster.clone()).size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.6)),
+            (None, Some(poster)) => tile.child(gpui::img(poster.clone()).size_full().object_fit(gpui::ObjectFit::Contain).opacity(0.6)),
             (None, None) => tile,
         };
         tile.child(
@@ -10627,7 +10627,10 @@ impl AppRoot {
                         .rounded(px(6.))
                         .overflow_hidden()
                         .bg(gpui::black())
-                        .children(poster.map(|p| gpui::img(p).size_full().object_fit(gpui::ObjectFit::Cover)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .children(poster.map(|p| gpui::img(p).size_full().object_fit(gpui::ObjectFit::Contain)))
                         .child(
                             div().absolute().inset_0().flex().items_center().justify_center().child(
                                 div()
