@@ -1502,6 +1502,18 @@ impl FrameSource {
         match source {
             CameraSource::TestPattern => Ok((Self::Pattern { w: 640, h: 360, n: 0, buf: vec![0; 640 * 360 * 3] }, 15)),
             CameraSource::Device(device) => {
+                #[cfg(target_os = "macos")]
+                {
+                    // Capture opens on a worker thread, leaving Cocoa free to
+                    // show the permission prompt on the application's thread.
+                    let (tx, rx) = mpsc::sync_channel(1);
+                    nokhwa::nokhwa_initialize(move |allowed| { let _ = tx.try_send(allowed); });
+                    let allowed = rx.recv_timeout(Duration::from_secs(120))
+                        .context("camera permission was not answered; try enabling the camera again")?;
+                    if !allowed {
+                        anyhow::bail!("camera access is denied; enable Teams Client in System Settings > Privacy & Security > Camera");
+                    }
+                }
                 // Prefer 720p MJPEG @30 (what webcams do best); fall back to the
                 // device's own default format.
                 let wanted = CameraFormat::new(Resolution::new(1280, 720), FrameFormat::MJPEG, 30);

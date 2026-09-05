@@ -10,6 +10,7 @@ pub mod join;
 pub mod mcp;
 pub mod media;
 pub mod peek;
+#[cfg_attr(target_os = "macos", path = "screen_macos.rs")]
 pub mod screen;
 pub mod sdp;
 pub mod session;

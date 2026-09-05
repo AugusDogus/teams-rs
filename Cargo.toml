@@ -14,7 +14,6 @@ frame-profiler = ["gpui/profiler", "dep:hdrhistogram"]
 [dependencies]
 gpui = { git = "https://github.com/zed-industries/zed" }
 reqwest_client = { git = "https://github.com/zed-industries/zed" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
 gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
@@ -39,10 +38,6 @@ uuid = { version = "1", features = ["v4"] }
 log = "0.4"
 env_logger = "0.11"
 
-# Login webview (dedicated GTK window)
-webkit2gtk = { version = "2.0", features = ["v2_40"] }
-gtk = "0.18"
-glib = "0.18"
 sha2 = "0.10"
 rand = "0.8"
 # Media plane: WebRTC transport, audio I/O, Opus (libopus built in-crate),
@@ -50,9 +45,7 @@ rand = "0.8"
 # OpenSSL-backed DTLS (built in-crate via `vendored`): Teams' media servers use
 # RSA certificates and negotiate ECDHE_RSA, which the pure-Rust DTLS lacks.
 str0m = { version = "0.23", default-features = false, features = ["openssl", "vendored"] }
-# PipeWire host so device lists are the real PipeWire nodes (not every ALSA PCM)
-# and streams can target a chosen device. Falls back to ALSA where PipeWire is absent.
-cpal = { version = "0.18", features = ["pipewire"] }
+cpal = "0.18"
 # The notification sound (Teams' own mp3 from its CDN), decoded in Rust.
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "isomp4", "aac"] }
 # Video playback of shared files, pure Rust: symphonia demuxes the MP4 and
@@ -62,15 +55,24 @@ rusty_h264-decoder = { version = "0.14", default-features = false, features = ["
 audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
 openh264 = "0.9"
-nokhwa = { version = "0.10", features = ["input-v4l"] }
-# Screen share: xdg-desktop-portal ScreenCast (ashpd, pure Rust over D-Bus)
-# feeding a PipeWire stream (the pipewire crate is already linked via cpal).
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"] }
-pipewire = "0.10"
 # Acoustic echo cancellation: WebRTC's AudioProcessing (AEC3), built in-crate
 # from the bundled source (meson + ninja; abseil comes in as a meson wrap).
 webrtc-audio-processing = { version = "2.1", features = ["bundled"] }
 flate2 = "1.1.9"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["x11", "wayland"] }
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+gtk = "0.18"
+glib = "0.18"
+cpal = { version = "0.18", features = ["pipewire"] }
+nokhwa = { version = "0.10", features = ["input-v4l"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"] }
+pipewire = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "runtime_shaders"] }
+nokhwa = { version = "0.10", features = ["input-avfoundation"] }
 
 [profile.dev]
 opt-level = 1

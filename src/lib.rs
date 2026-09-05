@@ -37,3 +37,6 @@ pub mod consts {
     /// OAuth resource for Microsoft Graph (calendars, event details, RSVPs).
     pub const RES_GRAPH: &str = "https://graph.microsoft.com/.default";
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;

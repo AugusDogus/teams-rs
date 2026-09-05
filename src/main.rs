@@ -55,6 +55,7 @@ fn main() -> Result<()> {
 
     // 3. Launch the GPUI client.
     let app = gpui_platform::application().with_assets(AppAssets);
+    #[cfg(target_os = "linux")]
     ensure_desktop_entry();
     app.run(move |cx| {
         gpui_component::init(cx);
@@ -127,6 +128,7 @@ fn main() -> Result<()> {
 /// have no name or icon for us, and clicking a notification leaves GNOME's
 /// "starting" spinner hanging. The scalable icon is (re)installed when
 /// missing; the script also installs the fixed-size PNGs.
+#[cfg(target_os = "linux")]
 fn ensure_desktop_entry() {
     let Some(home) = std::env::var_os("HOME") else { return };
     let Ok(exe) = std::env::current_exe() else { return };
