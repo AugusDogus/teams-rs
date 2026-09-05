@@ -5,15 +5,16 @@ web stack), built with [GPUI](https://github.com/zed-industries/zed) and
 [gpui-component](https://github.com/longbridge/gpui-component).
 
 It talks to the same middle-tier REST APIs the Teams web app uses. You sign in
-once through an embedded WebKit window; the app extracts the MSAL refresh token
-and from then on mints its own access tokens and calls the APIs directly. No
+once through an embedded WebKit window; the app captures the login cookies,
+mints a refresh token from them and from then on mints its own access tokens
+and calls the APIs directly. No
 browser stays running, and no local proxy server is involved.
 
 ## Status
 
 Working client, verified against the live service:
 
-- Embedded WebKitGTK login; refresh token extracted from MSAL `localStorage`.
+- Embedded WebKitGTK login; the session is minted from the captured login cookies.
 - Token manager: one refresh token → per-resource access tokens, cached and
   auto-refreshed; the rotating refresh token is persisted across restarts.
 - **Sidebar with folders**: Pinned, Favorites, and custom groups (e.g. "Larkspur",
@@ -84,7 +85,7 @@ src/
   main.rs            entry: load session or run login, start tokio + GPUI
   lib.rs             crate root, shared constants (client id, resources, region)
   auth/
-    login.rs         embedded WebKitGTK sign-in; reads MSAL refresh token
+    login.rs         embedded WebKitGTK sign-in; captures the login cookies
     tokens.rs        TokenManager: refresh_token -> access tokens per resource
     session.rs       persisted session (refresh token, tenant, user id)
   api/
