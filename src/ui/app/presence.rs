@@ -82,14 +82,21 @@ impl AppRoot {
         self.presence_write("set the work location", async move { client.set_work_location(location, expires.as_deref()).await }, cx);
     }
 
+    /// Forget the account and start over at the sign-in window. Signing in
+    /// happens before the UI exists (a blocking GTK loop that can't nest in
+    /// the running app), so the app relaunches itself: the new process shows
+    /// the sign-in window and opens the client, and this one exits.
     pub(super) fn sign_out(&mut self, cx: &mut Context<Self>) {
-        match crate::auth::Session::delete() {
-            Ok(()) => cx.quit(),
-            Err(e) => {
-                self.status = Some(format!("Couldn't sign out: {e}"));
-                cx.notify();
-            }
+        if let Err(e) = crate::auth::Session::delete() {
+            self.status = Some(format!("Couldn't sign out: {e}"));
+            cx.notify();
+            return;
         }
+        match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
+            Ok(_) => log::info!("signed out; relaunching for sign-in"),
+            Err(e) => log::warn!("signed out, but couldn't relaunch for sign-in ({e}); start the app again"),
+        }
+        cx.quit();
     }
 
     pub(in crate::ui) fn open_presence_menu(&mut self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
