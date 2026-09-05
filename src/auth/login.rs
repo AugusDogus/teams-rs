@@ -2,15 +2,17 @@
 //!
 //! We load the Teams web app and let the user authenticate normally (password,
 //! MFA, conditional access all handled by Microsoft's own pages). The window's
-//! only job is to land Microsoft's long-lived login cookies in our cookie file:
-//! once the auth cookie is there the window closes, and the caller mints the
-//! session from the cookies with [`crate::auth::bootstrap_session`], the same
-//! silent `authorize?prompt=none` the web client does and that token renewal
-//! keeps using afterwards.
-use anyhow::{bail, Result};
+//! only job is to land Microsoft's long-lived login cookies in our cookie file.
+//! Sign-in is complete when those cookies mint a session through
+//! [`crate::auth::bootstrap_session`] (the silent `authorize?prompt=none` the
+//! web client does, and that token renewal keeps using afterwards): the auth
+//! cookie's mere presence is not enough, since Microsoft sets it before the
+//! "Stay signed in?" step, when it doesn't yet carry a usable SSO session.
+use anyhow::{bail, Context as _, Result};
 use gtk::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use webkit2gtk::{
     CookieManagerExt, CookiePersistentStorage, WebContext, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
 };
@@ -19,10 +21,13 @@ use crate::auth::Session;
 
 const LOGIN_URL: &str = "https://teams.cloud.microsoft/";
 
-/// Show the sign-in window and block until the login cookies are captured
-/// (the caller then mints the session from them) or the user closes the
-/// window first (an error).
-pub fn interactive_login() -> Result<()> {
+/// How often the captured cookies are tried while the signed-in web app is
+/// showing but they don't mint a session yet.
+const VERIFY_EVERY: Duration = Duration::from_secs(5);
+
+/// Show the sign-in window and block until the captured login cookies mint a
+/// session (returned), or the user closes the window first (an error).
+pub fn interactive_login() -> Result<Session> {
     // WebKitGTK's DMABUF renderer crashes on some (nested/virtualized) Wayland
     // compositors with "Error 71 (Protocol error)". Forcing it off makes the
     // login window render reliably everywhere; it only costs a little GPU
@@ -42,6 +47,10 @@ pub fn interactive_login() -> Result<()> {
     let profile = Session::login_browser_dir();
     if let Some(dir) = &profile {
         let _ = std::fs::remove_dir_all(dir);
+    }
+    // Cookies that got us here couldn't mint a session; start clean.
+    if let Some(path) = Session::cookie_path() {
+        let _ = std::fs::remove_file(path);
     }
     let mut manager = WebsiteDataManager::builder();
     if let Some(dir) = &profile {
@@ -78,19 +87,44 @@ pub fn interactive_login() -> Result<()> {
         glib::Propagation::Proceed
     });
 
-    // Sign-in is done once the long-lived auth cookie lands: close and let the
-    // caller mint the session (the same pattern the marketplace app uses).
-    let cookies_ready = Rc::new(RefCell::new(false));
+    // Once Microsoft has redirected back to the Teams app with the auth cookie
+    // in the jar, try the cookies for real (off the GTK thread): the window
+    // closes when they mint a session, and keeps showing the signed-in web app
+    // meanwhile. Trying only after the redirect means the "Stay signed in?"
+    // prompt gets answered first.
+    let session: Rc<RefCell<Option<Session>>> = Rc::new(RefCell::new(None));
+    let (tx, rx) = std::sync::mpsc::channel::<Result<Session>>();
+    let verifying = Rc::new(Cell::new(false));
+    let last_try = Rc::new(Cell::new(None::<Instant>));
     {
-        let cookies_ready = cookies_ready.clone();
-        glib::timeout_add_seconds_local(1, move || {
-            if cookie_jar_has_auth() {
-                *cookies_ready.borrow_mut() = true;
-                gtk::main_quit();
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
+        let session = session.clone();
+        let webview = webview.clone();
+        glib::timeout_add_local(Duration::from_millis(500), move || {
+            if let Ok(result) = rx.try_recv() {
+                verifying.set(false);
+                match result {
+                    Ok(s) => {
+                        *session.borrow_mut() = Some(s);
+                        gtk::main_quit();
+                        return glib::ControlFlow::Break;
+                    }
+                    Err(e) => log::info!("login cookies don't mint a session yet: {e:#}"),
+                }
             }
+            let back_on_teams = webview.uri().is_some_and(|u| u.starts_with(LOGIN_URL));
+            let due = last_try.get().is_none_or(|t| t.elapsed() >= VERIFY_EVERY);
+            if !verifying.get() && due && back_on_teams && cookie_jar_has_auth() {
+                verifying.set(true);
+                last_try.set(Some(Instant::now()));
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let result = tokio::runtime::Runtime::new()
+                        .context("tokio runtime for the cookie bootstrap")
+                        .and_then(|rt| rt.block_on(crate::auth::bootstrap_session()));
+                    let _ = tx.send(result);
+                });
+            }
+            glib::ControlFlow::Continue
         });
     }
 
@@ -103,10 +137,11 @@ pub fn interactive_login() -> Result<()> {
         window.destroy();
     }
 
-    if *cookies_ready.borrow() || cookie_jar_has_auth() {
-        return Ok(());
+    let minted = session.borrow_mut().take();
+    match minted {
+        Some(session) => Ok(session),
+        None => bail!("login window was closed before sign-in completed"),
     }
-    bail!("login window was closed before sign-in completed")
 }
 
 /// True once the persisted cookie jar holds the long-lived auth cookie.

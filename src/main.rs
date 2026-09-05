@@ -30,11 +30,9 @@ fn main() -> Result<()> {
         None => {
             let session = match boot_rt.block_on(teams_client::auth::bootstrap_session()) {
                 Ok(session) => session,
-                Err(_) => {
-                    interactive_login()?;
-                    boot_rt
-                        .block_on(teams_client::auth::bootstrap_session())
-                        .map_err(|e| anyhow::anyhow!("cookie sign-in failed: {e:#}"))?
+                Err(e) => {
+                    log::info!("no session from saved cookies ({e:#}); signing in");
+                    interactive_login()?
                 }
             };
             session.save()?;
