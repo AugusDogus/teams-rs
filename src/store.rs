@@ -10,7 +10,7 @@ use serde::Serialize;
 
 /// `~/.cache/teams-client`, created on demand. Falls back to the working dir
 /// if `$HOME` is unset.
-fn cache_dir() -> PathBuf {
+pub fn cache_dir() -> PathBuf {
     let base = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));

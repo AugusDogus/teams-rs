@@ -34,6 +34,33 @@ impl Session {
         Self::config_dir().ok().map(|d| d.join("cookies.txt"))
     }
 
+    /// The login window's own WebKit profile (its localStorage, IndexedDB,
+    /// service workers, caches). Wiped before every sign-in and on sign-out,
+    /// so the window is always a fresh browser: otherwise the Teams web app
+    /// inside it stays signed in through its cached tokens after our cookies
+    /// are gone, and shows the chat with a "sign in again" banner instead of
+    /// the sign-in page.
+    pub fn login_browser_dir() -> Option<PathBuf> {
+        Self::config_dir().ok().map(|d| d.join("login-webkit"))
+    }
+
+    /// Everything a sign-in leaves on disk besides the session and cookies:
+    /// the login browser profile, and the data WebKitGTK's default context
+    /// wrote into our data and cache directories before the login window had
+    /// a profile of its own.
+    fn browser_leftovers() -> Vec<PathBuf> {
+        let data = crate::store::data_dir();
+        let cache = crate::store::cache_dir();
+        let mut paths: Vec<PathBuf> = Self::login_browser_dir().into_iter().collect();
+        paths.extend(
+            ["databases", "deviceidhashsalts", "hsts-storage.sqlite", "localstorage", "mediakeys", "serviceworkers", "storage", "webview"]
+                .into_iter()
+                .map(|name| data.join(name)),
+        );
+        paths.extend(["CacheStorage", "WebKitCache"].into_iter().map(|name| cache.join(name)));
+        paths
+    }
+
     /// Load a saved session, returning `Ok(None)` if none exists yet.
     pub fn load() -> Result<Option<Session>> {
         let path = Self::path()?;
@@ -53,6 +80,14 @@ impl Session {
     pub fn delete() -> Result<()> {
         for path in [Self::path()?].into_iter().chain(Self::cookie_path()) {
             match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("removing {}", path.display())),
+            }
+        }
+        for path in Self::browser_leftovers() {
+            let result = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            match result {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e).with_context(|| format!("removing {}", path.display())),

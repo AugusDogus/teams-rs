@@ -11,7 +11,9 @@ use anyhow::{bail, Result};
 use gtk::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
-use webkit2gtk::{CookieManagerExt, CookiePersistentStorage, WebContextExt, WebView, WebViewExt, WebsiteDataManagerExt};
+use webkit2gtk::{
+    CookieManagerExt, CookiePersistentStorage, WebContext, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
+};
 
 use crate::auth::Session;
 
@@ -33,7 +35,23 @@ pub fn interactive_login() -> Result<()> {
         bail!("failed to initialize GTK for the login window (is a display available?)");
     }
 
-    let webview = WebView::new();
+    // A fresh browser every time: the window's WebKit profile lives in a
+    // directory of its own, emptied first, so nothing a previous sign-in left
+    // (the web app's cached tokens above all) carries over. The default
+    // context would otherwise scatter that state through our data directory.
+    let profile = Session::login_browser_dir();
+    if let Some(dir) = &profile {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let mut manager = WebsiteDataManager::builder();
+    if let Some(dir) = &profile {
+        manager = manager
+            .base_data_directory(dir.join("data").to_string_lossy().as_ref())
+            .base_cache_directory(dir.join("cache").to_string_lossy().as_ref());
+    }
+    let manager = manager.build();
+    let context = WebContext::with_website_data_manager(&manager);
+    let webview = WebView::builder().web_context(&context).build();
 
     // Persist the auth cookies (ESTSAUTHPERSISTENT et al.) to a Netscape-format
     // file as they land. They are HttpOnly, so the cookie store is the only way
@@ -42,11 +60,7 @@ pub fn interactive_login() -> Result<()> {
         if let Some(parent) = cookie_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Some(cm) = webview
-            .web_context()
-            .and_then(|ctx| ctx.website_data_manager())
-            .and_then(|dm| dm.cookie_manager())
-        {
+        if let Some(cm) = manager.cookie_manager() {
             cm.set_persistent_storage(
                 &cookie_path.to_string_lossy(),
                 CookiePersistentStorage::Text,
