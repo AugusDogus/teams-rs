@@ -50,6 +50,13 @@ pub fn reduced() -> bool {
         if std::env::var_os("TEAMS_REDUCED_MOTION").is_some() {
             return true;
         }
+        #[cfg(target_os = "macos")]
+        return std::process::Command::new("defaults")
+            .args(["read", "com.apple.universalaccess", "reduceMotion"])
+            .output()
+            .ok()
+            .is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "1");
+        #[cfg(not(target_os = "macos"))]
         std::process::Command::new("gsettings")
             .args(["get", "org.gnome.desktop.interface", "enable-animations"])
             .output()

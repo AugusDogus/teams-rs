@@ -2711,7 +2711,7 @@ impl Render for AppRoot {
             }))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
-                if ks.modifiers.control && ks.key == "k" {
+                if (if cfg!(target_os = "macos") { ks.modifiers.platform } else { ks.modifiers.control }) && ks.key == "k" {
                     this.open_search(cx);
                     cx.stop_propagation();
                 } else if ks.modifiers.alt && !ks.modifiers.control && (ks.key == "up" || ks.key == "down") {
@@ -2973,6 +2973,9 @@ fn window_controls(window: &Window, cx: &mut Context<AppRoot>) -> impl IntoEleme
 }
 
 pub(super) fn window_controls_with(window: &Window, close: CloseAction, cx: &mut Context<AppRoot>) -> impl IntoElement {
+    if cfg!(target_os = "macos") {
+        return h_flex(); // AppKit owns the traffic lights in the native titlebar.
+    }
     let t = Theme::current(cx);
     let button = |id: &'static str, icon: IconName| {
         div()

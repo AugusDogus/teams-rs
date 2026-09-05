@@ -514,7 +514,11 @@ impl AppRoot {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
                     .on_double_click(cx.listener(|_, _, window, cx| {
-                        window.zoom_window();
+                        if cfg!(target_os = "macos") {
+                            window.titlebar_double_click();
+                        } else {
+                            window.zoom_window();
+                        }
                         cx.notify();
                     }))
                     .on_mouse_down(

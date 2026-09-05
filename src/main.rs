@@ -12,6 +12,9 @@ use teams_client::api::TeamsClient;
 use teams_client::auth::{interactive_login, Session, TokenManager};
 use teams_client::ui::AppRoot;
 
+#[cfg(target_os = "macos")]
+gpui::actions!(teams_client, [Quit]);
+
 fn main() -> Result<()> {
     teams_client::logging::init();
 
@@ -59,6 +62,13 @@ fn main() -> Result<()> {
     ensure_desktop_entry();
     app.run(move |cx| {
         gpui_component::init(cx);
+        #[cfg(target_os = "macos")]
+        {
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
+            cx.set_menus([gpui::Menu::new("Teams Client")
+                .items([gpui::MenuItem::action("Quit Teams Client", Quit)])]);
+        }
         // Who we are to the desktop: notifications carry this as their
         // desktop-entry hint, so the shell can attribute them (and their
         // clicks) to us.
@@ -75,13 +85,19 @@ fn main() -> Result<()> {
 
         let window_options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(size(px(1100.), px(760.)), cx)),
-            // Client-side decorations: no OS titlebar, so we draw the rounded
-            // frame (via gpui-component Root) and our own window controls.
-            titlebar: None,
-            window_decorations: Some(gpui::WindowDecorations::Client),
-            // Transparent so the client frame's shadow inset shows the desktop
-            // (the floating rounded-window look), not an opaque black border.
-            window_background: WindowBackgroundAppearance::Transparent,
+            // AppKit supplies the titlebar, traffic lights, and window gestures
+            // on macOS. Linux keeps the client-drawn frame and controls.
+            titlebar: cfg!(target_os = "macos").then(Default::default),
+            window_decorations: Some(if cfg!(target_os = "macos") {
+                gpui::WindowDecorations::Server
+            } else {
+                gpui::WindowDecorations::Client
+            }),
+            window_background: if cfg!(target_os = "macos") {
+                WindowBackgroundAppearance::Opaque
+            } else {
+                WindowBackgroundAppearance::Transparent
+            },
             window_min_size: Some(size(px(720.), px(480.))),
             app_id: Some("teams-client".into()),
             ..Default::default()
@@ -89,9 +105,16 @@ fn main() -> Result<()> {
 
         cx.spawn(async move |cx| {
             cx.open_window(window_options, |window, cx| {
-                // No OS titlebar, but the X11/Wayland title still labels the
-                // window in taskbars, docks, and alt-tab.
                 window.set_window_title("Microsoft Teams");
+                #[cfg(target_os = "macos")]
+                {
+                    let main_window = window.window_handle().window_id();
+                    cx.on_window_closed(move |cx, closed| {
+                        if closed == main_window {
+                            cx.quit();
+                        }
+                    }).detach();
+                }
                 let view = cx.new(|cx| {
                     AppRoot::new(
                         client.clone(),

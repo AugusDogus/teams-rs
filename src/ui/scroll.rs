@@ -338,7 +338,8 @@ impl SmoothScroll {
     /// capped at three window heights, like Chromium's root viewport.
     pub fn on_wheel(&mut self, handle: &ScrollTarget, e: &ScrollWheelEvent, window: Size<Pixels>, gpui_applied: bool) {
         let now = Instant::now();
-        if e.touch_phase == TouchPhase::Ended {
+        // macOS supplies momentum events itself, including final pixel deltas.
+        if !cfg!(target_os = "macos") && e.touch_phase == TouchPhase::Ended {
             self.fingers_lifted(handle, window, now);
             return;
         }

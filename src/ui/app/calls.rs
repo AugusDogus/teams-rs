@@ -327,15 +327,40 @@ impl AppRoot {
     pub(super) fn open_call_window_now(app: Entity<AppRoot>, cx: &mut App) -> Option<gpui::WindowHandle<gpui_component::Root>> {
         let options = gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::centered(size(px(1000.), px(680.)), cx)),
-            titlebar: None,
-            window_decorations: Some(gpui::WindowDecorations::Client),
-            window_background: gpui::WindowBackgroundAppearance::Transparent,
+            titlebar: cfg!(target_os = "macos").then(Default::default),
+            window_decorations: Some(if cfg!(target_os = "macos") {
+                gpui::WindowDecorations::Server
+            } else {
+                gpui::WindowDecorations::Client
+            }),
+            window_background: if cfg!(target_os = "macos") {
+                gpui::WindowBackgroundAppearance::Opaque
+            } else {
+                gpui::WindowBackgroundAppearance::Transparent
+            },
             window_min_size: Some(size(px(640.), px(440.))),
             app_id: Some("teams-client".into()),
             ..Default::default()
         };
         match cx.open_window(options, |window, cx| {
             window.set_window_title("Teams meeting");
+            #[cfg(target_os = "macos")]
+            {
+                let app = app.clone();
+                window.on_window_should_close(cx, move |_, cx| {
+                    app.update(cx, |this, cx| {
+                        // The native close button has the same call cleanup as
+                        // the client-drawn controls on Linux.
+                        this.call_window = None;
+                        if this.call.is_some() {
+                            this.end_call(cx);
+                        } else {
+                            this.cancel_prejoin(cx);
+                        }
+                    });
+                    true
+                });
+            }
             let view = cx.new(|cx| CallWindow::new(app.clone(), cx));
             cx.new(|cx| {
                 gpui_component::Root::new(view, window, cx)
@@ -1165,7 +1190,11 @@ impl AppRoot {
                             .gap(px(10.))
                             .items_center()
                             .on_double_click(cx.listener(|_, _, window, cx| {
-                                window.zoom_window();
+                                if cfg!(target_os = "macos") {
+                                    window.titlebar_double_click();
+                                } else {
+                                    window.zoom_window();
+                                }
                                 cx.notify();
                             }))
                             .on_mouse_down(

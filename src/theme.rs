@@ -203,6 +203,12 @@ pub fn ui_font(cx: &App) -> gpui::SharedString {
         .unwrap_or_else(|| ".SystemUIFont".into())
 }
 
+#[cfg(target_os = "macos")]
+fn resolve_ui_font(_cx: &App) -> gpui::SharedString {
+    ".SystemUIFont".into()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn resolve_ui_font(cx: &App) -> gpui::SharedString {
     let installed = cx.text_system().all_font_names();
     let fontconfig = std::process::Command::new("fc-match")

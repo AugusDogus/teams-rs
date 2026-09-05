@@ -96,6 +96,7 @@ fn run_out(cx: &mut VisualTestContext, state: &ListState, smooth: &mut SmoothScr
     (start.elapsed(), frames)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn fling_coasts_through_items_measured_on_the_way(cx: &mut TestAppContext, hints: bool) {
     let cx = cx.add_empty_window();
     let state = transcript(cx, 300, hints);
@@ -113,11 +114,13 @@ fn fling_coasts_through_items_measured_on_the_way(cx: &mut TestAppContext, hints
     assert!(from.item_ix - to.item_ix >= 18, "moved {from:?} -> {to:?}");
 }
 
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn a_fling_coasts_through_hinted_items(cx: &mut TestAppContext) {
     fling_coasts_through_items_measured_on_the_way(cx, true);
 }
 
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn a_fling_coasts_through_items_with_no_hint_at_all(cx: &mut TestAppContext) {
     fling_coasts_through_items_measured_on_the_way(cx, false);
@@ -185,6 +188,7 @@ fn wheel_notches_keep_climbing_into_unmeasured_items(cx: &mut TestAppContext) {
     assert!(from.item_ix - to.item_ix >= 13, "moved {from:?} -> {to:?}");
 }
 
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn a_fling_stops_at_the_top_of_the_content(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
@@ -195,4 +199,19 @@ fn a_fling_stops_at_the_top_of_the_content(cx: &mut TestAppContext) {
     let to = state.logical_scroll_top();
     assert_eq!((to.item_ix, to.offset_in_item), (0, px(0.)), "{to:?}");
     assert!(ran < Duration::from_millis(1000), "kept going at the top for {ran:?}");
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn native_momentum_does_not_start_a_second_fling(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let state = transcript(cx, 300, true);
+    let target = ScrollTarget::from(&state);
+    let mut smooth = SmoothScroll::default();
+    swipe_up(cx, &state, &mut smooth, 6);
+    assert!(!smooth.tick(&target), "macOS owns momentum after fingers lift");
+    let before = target.offset().y;
+    smooth.on_wheel(&target, &ScrollWheelEvent { touch_phase: TouchPhase::Ended, ..finger(12.) }, window(), false);
+    assert_eq!(target.offset().y, before + px(12.), "the last native delta must be applied");
+    assert!(!smooth.tick(&target));
 }
