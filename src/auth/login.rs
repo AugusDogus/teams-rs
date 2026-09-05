@@ -132,9 +132,20 @@ pub fn interactive_login() -> Result<Session> {
     window.show_all();
     gtk::main();
 
-    // Tear the window down so we can hand control to GPUI cleanly.
+    // Tear the window down before handing control to GPUI. The GTK loop has
+    // stopped, so the destroy has to be flushed to the display server by
+    // hand: otherwise the compositor keeps showing the dead window's last
+    // frame and soon reports it as not responding.
+    window.hide();
     unsafe {
         window.destroy();
+    }
+    drop(webview);
+    for _ in 0..50 {
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 
     let minted = session.borrow_mut().take();
