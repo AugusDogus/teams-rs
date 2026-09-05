@@ -1,20 +1,20 @@
 # teams-client
 
-A native Linux desktop client for Microsoft Teams (the new `teams.cloud.microsoft`
+A native Linux and macOS desktop client for Microsoft Teams (the new `teams.cloud.microsoft`
 web stack), built with [GPUI](https://github.com/zed-industries/zed) and
 [gpui-component](https://github.com/longbridge/gpui-component).
 
 It talks to the same middle-tier REST APIs the Teams web app uses. You sign in
-once through an embedded WebKit window; the app captures the login cookies,
-mints a refresh token from them and from then on mints its own access tokens
-and calls the APIs directly. No
+once through an embedded WebKit window; the app captures login cookies and uses
+them to obtain a refresh token, mint access tokens, and call the APIs directly. No
 browser stays running, and no local proxy server is involved.
 
 ## Status
 
 Working client, verified against the live service:
 
-- Embedded WebKitGTK login; the session is minted from the captured login cookies.
+- Embedded WebKit login (WebKitGTK on Linux, WKWebView on macOS); the session
+  is minted from the captured login cookies.
 - Token manager: one refresh token → per-resource access tokens, cached and
   auto-refreshed; the rotating refresh token is persisted across restarts.
 - **Sidebar with folders**: Pinned, Favorites, and custom groups (e.g. "Larkspur",
@@ -126,11 +126,16 @@ a background tokio runtime and results are handed back to the GPUI thread over a
 
 ## Build & run
 
-Requires a Rust nightly toolchain (pinned in `rust-toolchain.toml`) and the
-WebKitGTK / GTK 3 development libraries.
+Requires the Rust nightly toolchain pinned in `rust-toolchain.toml`.
+
+### Linux
+
+Install the WebKitGTK / GTK 3, ALSA, and PipeWire development libraries, plus
+CMake, pkg-config, Meson, and Ninja for the native media dependencies.
 
 ```sh
 scripts/vendor-zed.sh   # once: fetch the pinned zed revision + apply patches/
+scripts/vendor-gpui-component.sh
 cargo build
 cargo run
 ```
@@ -151,10 +156,44 @@ alt-tab (the window's app id `teams-client` maps to the desktop entry):
 scripts/install-desktop.sh            # uses target/release or target/debug
 ```
 
-The icon files are Microsoft's own (`assets/branding`, from the Teams web
-app's PWA icons); the Microsoft Teams name and logo are Microsoft trademarks.
+The icon files are Microsoft's own (`assets/branding`). Linux uses the Teams
+web app's PWA icons. The macOS icon is copied from `AppIcon.icns` in the native
+Microsoft Teams app (version `26004.403.4267.4118`), including its rounded
+background and Dock padding. The Microsoft Teams name and logo are Microsoft
+trademarks.
 
-### Screenshots (agent-friendly)
+### macOS
+
+Requires macOS 14 Sonoma or later, Xcode with its command line tools selected
+(`xcode-select -p`), and Homebrew. Native Intel and Apple Silicon builds use the
+same commands:
+
+```sh
+brew install cmake pkg-config meson ninja
+scripts/vendor-zed.sh
+scripts/vendor-gpui-component.sh
+scripts/bundle-macos.sh
+open "target/debug/Teams Client.app"
+```
+
+Use `scripts/bundle-macos.sh release` for an optimized build. The bundle contains
+both the GPUI client and a small Swift helper for WKWebView sign-in and
+ScreenCaptureKit's display/window picker. It is signed locally for development;
+distribution signing and notarization are separate steps. You can copy the app
+to Applications yourself. `cargo run` also works during development, using the
+helper compiled by `build.rs`.
+
+Audio uses CoreAudio and cameras use AVFoundation. Allow microphone and camera
+access when prompted. Screen sharing opens the macOS system source picker.
+If access was denied, review System Settings > Privacy & Security. Notifications
+are handled by GPUI's macOS backend. Launch the bundle for a stable app identity.
+
+The session and login cookies live in
+`~/Library/Application Support/gg.augie.teams-client/`. Sign out in the app to
+remove both, or delete `session.json` and `cookies.txt` there. The macOS login
+window uses a temporary WebKit data store so signing out clears its credentials.
+
+### Linux screenshots (agent-friendly)
 
 Capturing the running UI here is non-trivial: the app needs a GPU (Vulkan), but
 the desktop session is Wayland, which blocks headless screen grabs, and XWayland
