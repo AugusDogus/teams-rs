@@ -1496,22 +1496,19 @@ enum FrameSource {
 }
 
 impl FrameSource {
-    fn open(source: CameraSource) -> Result<(Self, u32)> {
+    fn open(source: CameraSource, cancelled: impl Fn() -> bool) -> Result<Option<(Self, u32)>> {
         use nokhwa::pixel_format::RgbFormat;
         use nokhwa::utils::{CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType, Resolution};
+        if cancelled() {
+            return Ok(None);
+        }
         match source {
-            CameraSource::TestPattern => Ok((Self::Pattern { w: 640, h: 360, n: 0, buf: vec![0; 640 * 360 * 3] }, 15)),
+            CameraSource::TestPattern => Ok(Some((Self::Pattern { w: 640, h: 360, n: 0, buf: vec![0; 640 * 360 * 3] }, 15))),
             CameraSource::Device(device) => {
                 #[cfg(target_os = "macos")]
                 {
-                    // Capture opens on a worker thread, leaving Cocoa free to
-                    // show the permission prompt on the application's thread.
-                    let (tx, rx) = mpsc::sync_channel(1);
-                    nokhwa::nokhwa_initialize(move |allowed| { let _ = tx.try_send(allowed); });
-                    let allowed = rx.recv_timeout(Duration::from_secs(120))
-                        .context("camera permission was not answered; try enabling the camera again")?;
-                    if !allowed {
-                        anyhow::bail!("camera access is denied; enable Teams Client in System Settings > Privacy & Security > Camera");
+                    if super::camera_permission::request(&cancelled)? == super::camera_permission::Permission::Cancelled {
+                        return Ok(None);
                     }
                 }
                 // Prefer 720p MJPEG @30 (what webcams do best); fall back to the
@@ -1535,7 +1532,7 @@ impl FrameSource {
                 let fmt = cam.camera_format();
                 log::info!("camera: {} {}x{} @{} {:?}", cam.info().human_name(), fmt.width(), fmt.height(), fmt.frame_rate(), fmt.format());
                 let fps = fmt.frame_rate().max(1);
-                Ok((Self::Camera(cam), fps))
+                Ok(Some((Self::Camera(cam), fps)))
             }
         }
     }
@@ -1599,8 +1596,9 @@ impl CameraPreview {
         let thread = std::thread::Builder::new()
             .name("teams-camera-preview".into())
             .spawn(move || {
-                let mut src = match FrameSource::open(source) {
-                    Ok((s, _fps)) => s,
+                let mut src = match FrameSource::open(source, || stop2.load(Ordering::Relaxed)) {
+                    Ok(Some((s, _fps))) => s,
+                    Ok(None) => return,
                     Err(e) => {
                         log::warn!("camera preview: {e:#}");
                         return;
@@ -1660,7 +1658,9 @@ fn camera_loop(
     use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, Profile, RateControlMode, UsageType};
     use openh264::formats::{RgbSliceU8, YUVBuffer};
 
-    let (mut src, fps) = FrameSource::open(source)?;
+    let Some((mut src, fps)) = FrameSource::open(source, || stop.load(Ordering::Relaxed) || !current())? else {
+        return Ok(());
+    };
 
     let cfg = EncoderConfig::new()
         .usage_type(UsageType::CameraVideoRealTime)

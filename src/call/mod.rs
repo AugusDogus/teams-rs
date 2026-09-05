@@ -6,6 +6,8 @@
 //! WebRTC SDP offer in; `sdp` translates between standard SDP and Teams' NGC
 //! dialect. See `docs/native-calling.md`.
 
+#[cfg(target_os = "macos")]
+mod camera_permission;
 pub mod join;
 pub mod mcp;
 pub mod media;
