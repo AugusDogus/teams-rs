@@ -22,6 +22,14 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+def source_revision() -> str:
+    """Source archives may lack Git metadata; provenance is optional."""
+    try:
+        return run("git", "describe", "--always", "--dirty", cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
 def build(profile: str, package_id: str) -> tuple[Path, Path]:
     """Read actual artifact paths, including cached build-script output."""
     binary = helper = None
@@ -112,7 +120,7 @@ def package(profile: str, dmg: bool) -> None:
         complete_plist(app)
         provenance = {
             "version": package["version"],
-            "revision": run("git", "describe", "--always", "--dirty", capture_output=True, text=True).stdout.strip(),
+            "revision": source_revision(),
             "architecture": arch,
             "profile": profile,
             "cargo_bundle": BUNDLER_VERSION,

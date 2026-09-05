@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,20 @@ libraries = load_script("bundle-macos-libs")
 
 
 class PackagingTests(unittest.TestCase):
+    def test_source_archive_has_unknown_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(packaging, "ROOT", Path(directory)):
+                self.assertEqual(packaging.source_revision(), "unknown")
+
+    def test_missing_git_has_unknown_revision(self):
+        with patch.object(packaging, "run", side_effect=FileNotFoundError("git")):
+            self.assertEqual(packaging.source_revision(), "unknown")
+
+    def test_available_revision_preserves_dirty_marker(self):
+        result = subprocess.CompletedProcess([], 0, stdout="062b8d2-dirty\n")
+        with patch.object(packaging, "run", return_value=result):
+            self.assertEqual(packaging.source_revision(), "062b8d2-dirty")
+
     def test_replacing_app_preserves_old_executable_until_publish_finishes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
