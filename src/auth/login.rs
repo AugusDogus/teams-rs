@@ -82,9 +82,12 @@ pub fn interactive_login() -> Result<Session> {
     window.set_default_size(520, 720);
     window.add(&webview);
 
+    // Closing the window just ends the loop; the teardown below is the one
+    // place the window is destroyed, on this path and the signed-in one.
     window.connect_delete_event(|_, _| {
+        log::debug!("login window closed by the user");
         gtk::main_quit();
-        glib::Propagation::Proceed
+        glib::Propagation::Stop
     });
 
     // Once Microsoft has redirected back to the Teams app with the auth cookie
@@ -136,17 +139,21 @@ pub fn interactive_login() -> Result<Session> {
     // stopped, so the destroy has to be flushed to the display server by
     // hand: otherwise the compositor keeps showing the dead window's last
     // frame and soon reports it as not responding.
+    log::debug!("tearing down the login window");
     window.hide();
     unsafe {
         window.destroy();
     }
     drop(webview);
-    for _ in 0..50 {
-        while gtk::events_pending() {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        if gtk::events_pending() {
             gtk::main_iteration_do(false);
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(10));
     }
+    log::debug!("login window torn down");
 
     let minted = session.borrow_mut().take();
     match minted {
