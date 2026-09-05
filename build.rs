@@ -31,7 +31,7 @@ fn build_macos_helper() {
     let helper = out.join("teams-macos");
     let status = std::process::Command::new("xcrun")
         .args(["swiftc", "-O", "-target", &format!("{arch}-apple-macos14.0")])
-        .args(["macos/main.swift", "macos/Login.swift", "macos/ScreenCapture.swift"])
+        .args(["macos/main.swift", "macos/Login.swift", "macos/ScreenCapture.swift", "macos/ParentLifetime.swift"])
         .arg("-o")
         .arg(&helper)
         .status()

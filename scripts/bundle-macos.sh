@@ -20,7 +20,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TARGET_DIR/$PROFILE/teams-client" "$APP/Contents/MacOS/teams-client"
 cp macos/Info.plist "$APP/Contents/Info.plist"
 xcrun swiftc -O -target "$(uname -m)-apple-macos14.0" \
-    macos/main.swift macos/Login.swift macos/ScreenCapture.swift \
+    macos/main.swift macos/Login.swift macos/ScreenCapture.swift macos/ParentLifetime.swift \
     -o "$APP/Contents/MacOS/teams-macos"
 # Microsoft's native macOS icon includes the rounded background and Dock padding.
 cp assets/branding/teams-macos.icns "$APP/Contents/Resources/Teams.icns"

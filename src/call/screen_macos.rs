@@ -36,6 +36,9 @@ fn read_frame(input: &mut impl Read) -> Result<ScreenFrame> {
 pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>) -> Result<()> {
     let mut child = crate::macos::helper()
         .arg("screen")
+        // Keep the write end in Child so process exit closes it even if the
+        // capture thread cannot run cleanup (for example, an idle picker).
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .context("could not open the macOS screen picker; rebuild the app bundle")?;
