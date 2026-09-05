@@ -170,18 +170,29 @@ same commands:
 
 ```sh
 brew install cmake pkg-config meson ninja
+cargo install cargo-bundle --version 0.11.0 --locked
 scripts/vendor-zed.sh
 scripts/vendor-gpui-component.sh
 scripts/bundle-macos.sh
 open "target/debug/Teams Client.app"
 ```
 
-Use `scripts/bundle-macos.sh release` for an optimized build. The bundle contains
-both the GPUI client and a small Swift helper for WKWebView sign-in and
-ScreenCaptureKit's display/window picker. It is signed locally for development;
-distribution signing and notarization are separate steps. You can copy the app
-to Applications yourself. `cargo run` also works during development, using the
-helper compiled by `build.rs`.
+Use `scripts/bundle-macos.sh release` to produce an optimized `.app`, a versioned
+DMG with an Applications shortcut, and a `.sha256` checksum in `target/release/`.
+Use `scripts/bundle-macos.sh debug --dmg` to exercise the same packaging with a
+development build. Build natively on each architecture; artifact names identify
+`arm64` or `x86_64`. Cargo target-directory overrides are respected.
+
+Packaging uses pinned `cargo-bundle` and the metadata in `Cargo.toml`. It reuses
+the Swift helper compiled by `build.rs` for WKWebView sign-in and ScreenCaptureKit,
+bundles non-system libraries, and checks their architecture, minimum macOS
+version, and library paths. Version and source revision are recorded inside the
+app. Completed artifacts replace previous builds only after verification.
+
+Apps are ad hoc signed locally; no Apple account, certificate, or notarization
+credentials are needed. Downloaded builds may require approval in macOS Privacy
+& Security because they are not notarized. `cargo run` also works for development.
+Packaging regression checks run with `python3 -B -m unittest discover -s macos/tests`.
 
 Audio uses CoreAudio and cameras use AVFoundation. Allow microphone and camera
 access when prompted. Screen sharing opens the macOS system source picker.

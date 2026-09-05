@@ -1,0 +1,93 @@
+"""Packaging failures must preserve installed artifacts and reject host dependencies."""
+
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+packaging = load_script("bundle-macos")
+libraries = load_script("bundle-macos-libs")
+
+
+class PackagingTests(unittest.TestCase):
+    def test_replacing_app_preserves_old_executable_until_publish_finishes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "stage"
+            stage.mkdir()
+            old = root / "Teams Client.app"
+            new = stage / old.name
+            old.mkdir()
+            new.mkdir()
+            (old / "executable").write_text("old")
+            (new / "executable").write_text("new")
+            packaging.publish([(new, old)], stage)
+            self.assertEqual((old / "executable").read_text(), "new")
+            self.assertEqual((stage / "previous-0/executable").read_text(), "old")
+
+    def test_failed_second_artifact_restores_both_previous_artifacts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "stage"
+            stage.mkdir()
+            app = root / "app"
+            dmg = root / "app.dmg"
+            new = stage / "new"
+            app.write_text("old app")
+            dmg.write_text("old dmg")
+            new.write_text("new app")
+            with self.assertRaises(OSError):
+                packaging.publish([(new, app), (stage / "missing", dmg)], stage)
+            self.assertEqual(app.read_text(), "old app")
+            self.assertEqual(dmg.read_text(), "old dmg")
+
+    def check_library(self, reference, minimum="14.0"):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory)
+            executable = app / "Contents/MacOS/teams-client"
+            executable.parent.mkdir(parents=True)
+            executable.touch()
+            frameworks = app / "Contents/Frameworks"
+            frameworks.mkdir()
+            (frameworks / "local.dylib").touch()
+
+            def output(command, **kwargs):
+                if command[0] == "xcrun":
+                    return f"    minos {minimum}\n"
+                return f"{command[-1]}:\n\t{reference} (compatibility version 1.0.0, current version 1.0.0)\n"
+
+            with patch.object(libraries.subprocess, "run"), patch.object(libraries.subprocess, "check_output", side_effect=output):
+                libraries.verify(app, "x86_64", "14.0")
+
+    def test_rejects_homebrew_library_references(self):
+        with self.assertRaisesRegex(RuntimeError, "still depends on"):
+            self.check_library("/usr/local/opt/example/lib/example.dylib")
+
+    def test_rejects_library_paths_escaping_bundle(self):
+        with self.assertRaisesRegex(RuntimeError, "still depends on"):
+            self.check_library("@loader_path/../../../outside.dylib")
+
+    def test_accepts_bundled_and_system_dependencies(self):
+        self.check_library("@loader_path/../Frameworks/local.dylib")
+        self.check_library("/usr/lib/libSystem.B.dylib")
+
+    def test_rejects_newer_macos_requirement(self):
+        with self.assertRaisesRegex(RuntimeError, "requires macOS 15.0"):
+            self.check_library("/usr/lib/libSystem.B.dylib", minimum="15.0")
+
+
+if __name__ == "__main__":
+    unittest.main()

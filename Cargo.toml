@@ -4,6 +4,15 @@ version = "0.1.0"
 edition = "2021"
 default-run = "teams-client"
 license = "GPL-3.0-only"
+description = "A native Microsoft Teams client for Linux and macOS"
+
+[package.metadata.bundle.bin.teams-client]
+name = "Teams Client"
+identifier = "gg.augie.teams-client"
+icon = ["assets/branding/teams-macos.icns"]
+resources = ["LICENSE"]
+category = "Business"
+osx_minimum_system_version = "14.0"
 
 [features]
 # `TEAMS_DEBUG_FRAMES=1` then also logs gpui's own frame profiler numbers
