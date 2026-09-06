@@ -9,7 +9,7 @@ final class Login: NSObject, NSWindowDelegate, WKHTTPCookieStoreObserver, WKNavi
     private let window: NSWindow
     private let cookieStore: WKHTTPCookieStore
     private var cookieTimer: Timer?
-    private var completing = false
+    private var verification = LoginVerification()
 
     init(cookieURL: URL) {
         self.cookieURL = cookieURL
@@ -26,6 +26,7 @@ final class Login: NSObject, NSWindowDelegate, WKHTTPCookieStoreObserver, WKNavi
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 720),
                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init()
+        receiveVerificationResults()
         window.title = "Sign in to Microsoft Teams"
         window.delegate = self
         window.contentView = webView
@@ -47,13 +48,13 @@ final class Login: NSObject, NSWindowDelegate, WKHTTPCookieStoreObserver, WKNavi
 
     func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
         cookieStore.getAllCookies { [weak self] cookies in
-            guard let self = self, !self.completing else { return }
+            guard let self = self else { return }
             let loginCookies = cookies.filter {
                 let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
                 return domain == "login.microsoftonline.com" || domain == "microsoftonline.com"
             }
-            guard loginCookies.contains(where: { $0.name == "ESTSAUTHPERSISTENT" || $0.name == "ESTSAUTH" }) else { return }
-            self.completing = true
+            let hasAuth = loginCookies.contains(where: { $0.name == "ESTSAUTHPERSISTENT" || $0.name == "ESTSAUTH" })
+            guard self.verification.begin(url: self.webView.url, hasAuth: hasAuth) else { return }
             let lines = loginCookies.map { cookie in
                 let domain = (cookie.isHTTPOnly ? "#HttpOnly_" : "") + cookie.domain
                 return [domain, cookie.domain.hasPrefix(".") ? "TRUE" : "FALSE", cookie.path,
@@ -77,9 +78,35 @@ final class Login: NSObject, NSWindowDelegate, WKHTTPCookieStoreObserver, WKNavi
                 guard rename(temporary.path, self.cookieURL.path) == 0 else {
                     fail("Could not save login cookies. Check access to Application Support and try again.")
                 }
-                exit(0)
             } catch {
                 fail("Could not save login cookies. Check access to Application Support and try again.")
+            }
+            // V = verify the saved cookies. Rust replies S (session ready)
+            // or R (retry); credentials never travel over the control pipes.
+            do {
+                try FileHandle.standardOutput.write(contentsOf: Data("V".utf8))
+            } catch {
+                fail("The app disconnected before sign-in completed. Reopen the app to try again.")
+            }
+        }
+    }
+
+    private func receiveVerificationResults() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var byte: UInt8 = 0
+            while true {
+                let count = read(STDIN_FILENO, &byte, 1)
+                if count < 0 && errno == EINTR { continue }
+                guard count == 1 else { exit(1) } // Parent exited or closed its pipe.
+                switch byte {
+                case 83: // S: session successfully minted, close before GPUI opens.
+                    DispatchQueue.main.async { exit(0) }
+                    return
+                case 82: // R: keep the browser open for another attempt.
+                    DispatchQueue.main.async { [weak self] in self?.verification.retry() }
+                default:
+                    fail("Invalid login response from the app. Rebuild and reopen the app.")
+                }
             }
         }
     }

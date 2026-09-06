@@ -80,6 +80,7 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 pipewire = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+tokio = { version = "1", features = ["process", "io-util"] }
 gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "runtime_shaders"] }
 nokhwa = { version = "0.10", features = ["input-avfoundation"] }
 

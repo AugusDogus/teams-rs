@@ -150,7 +150,7 @@ impl TokenManager {
 /// Bootstrap a full [`Session`] from the login cookies alone — no scraped
 /// refresh token needed. Runs the silent authorize/redeem, then reads the
 /// user's object id, tenant, and name out of the returned `id_token`. This is
-/// what login uses now: capture cookies, close, mint the session from them.
+/// what login uses: capture cookies, mint a session, then close the login window.
 pub async fn bootstrap_session() -> Result<Session> {
     let http = reqwest::Client::new();
     // `common` matches the web client's authorize; the id_token then carries the
