@@ -137,6 +137,10 @@ fn main() -> Result<()> {
                 })
             })
             .expect("failed to open the main window");
+            // The login helper is a separate macOS app. Bring this app forward
+            // after its main window exists, taking over from the closed helper.
+            #[cfg(target_os = "macos")]
+            cx.update(|cx| cx.activate(true));
         })
         .detach();
     });
