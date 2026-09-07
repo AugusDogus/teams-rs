@@ -2747,10 +2747,72 @@ impl Render for AppRoot {
             }))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
-                if (if cfg!(target_os = "macos") { ks.modifiers.platform } else { ks.modifiers.control }) && ks.key == "k" {
-                    this.open_search(cx);
-                    cx.stop_propagation();
-                } else if ks.modifiers.alt && !ks.modifiers.control && (ks.key == "up" || ks.key == "down") {
+                // The official client's shortcuts (Ctrl on Linux, Cmd on
+                // macOS): Ctrl+E / Ctrl+K search, Ctrl+N new chat, Ctrl+1
+                // Activity, Ctrl+2 Chat, Ctrl+4 Calendar, Ctrl+, settings;
+                // in a call Ctrl+Shift+M mutes, Ctrl+Shift+O toggles the
+                // camera and Ctrl+Shift+H hangs up.
+                let primary = if cfg!(target_os = "macos") { ks.modifiers.platform } else { ks.modifiers.control };
+                if primary && !ks.modifiers.shift && !ks.modifiers.alt {
+                    let handled = match ks.key.as_str() {
+                        "k" | "e" => {
+                            this.open_search(cx);
+                            true
+                        }
+                        "n" => {
+                            this.open_new_chat(cx);
+                            true
+                        }
+                        "1" => {
+                            this.show_activity(cx);
+                            true
+                        }
+                        "2" => {
+                            if let Some((id, title)) = this.selected.clone().zip(Some(this.selected_title.clone())) {
+                                this.select_conversation(id, title, cx);
+                            } else {
+                                this.view = AppView::Chat;
+                                cx.notify();
+                            }
+                            true
+                        }
+                        "4" => {
+                            this.show_calendar(cx);
+                            true
+                        }
+                        "," => {
+                            this.open_settings(crate::ui::settings::SettingsPage::General, cx);
+                            true
+                        }
+                        _ => false,
+                    };
+                    if handled {
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                if primary && ks.modifiers.shift && this.call.is_some() {
+                    let handled = match ks.key.as_str() {
+                        "m" => {
+                            this.toggle_mute(cx);
+                            true
+                        }
+                        "o" => {
+                            this.toggle_camera(cx);
+                            true
+                        }
+                        "h" => {
+                            this.end_call(cx);
+                            true
+                        }
+                        _ => false,
+                    };
+                    if handled {
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                if ks.modifiers.alt && !ks.modifiers.control && (ks.key == "up" || ks.key == "down") {
                     // Alt+Up / Alt+Down walk the sidebar.
                     this.select_adjacent_conversation(ks.key == "down", cx);
                     cx.stop_propagation();
