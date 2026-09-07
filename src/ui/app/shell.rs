@@ -66,14 +66,17 @@ impl AppRoot {
     /// Keep the launcher icon's badge at the number of unread chats and
     /// channels plus unseen activity, sent only when it changes.
     pub(super) fn update_badge(&mut self) {
+        // What the sidebar shows: a new message lifts an old chat into the
+        // shown part of Recent, so nothing that matters is missed, while
+        // years-old meeting chats nobody opened don't add up to a number.
         let mut seen: HashSet<&str> = HashSet::new();
         let unread_chats = self
             .folders
             .iter()
             .flat_map(|f| f.chats.iter())
-            .chain(self.recent.iter())
+            .chain(self.recent.iter().take(self.recent_shown))
             .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
-            .filter(|c| c.unread && seen.insert(c.id.as_str()))
+            .filter(|c| c.unread && !c.muted && seen.insert(c.id.as_str()))
             .count();
         let count = (unread_chats + self.activity_unread()) as u64;
         if self.badge_shown == Some(count) {

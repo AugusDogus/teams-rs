@@ -368,32 +368,73 @@ impl SidebarView {
                     this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
                 }),
             );
+        let unread = self.data.activity_unread;
+        let activity = glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_tertiary), self.data.activity_active, &t)
+            .when(unread > 0, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .right(px(-5.))
+                        .h(px(15.))
+                        .min_w(px(15.))
+                        .px(px(4.))
+                        .rounded(px(8.))
+                        .bg(t.accent)
+                        .border_2()
+                        .border_color(t.canvas)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(9.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::white())
+                        .child(if unread > 99 { "99+".to_string() } else { unread.to_string() }),
+                )
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx))));
         h_flex()
             .h(px(44.))
             .px(px(12.))
             .items_center()
-            .gap(px(8.))
+            .gap(px(4.))
             .border_t_1()
             .border_color(t.border)
             .child(
-                div()
-                    .id("open-settings")
-                    .size(px(26.))
-                    .rounded(px(6.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|e| e.bg(t.overlay))
-                    .active(|e| e.opacity(0.7))
-                    .child(Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary), false, &t).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.with_app(cx, |app, cx| app.open_settings(super::settings::SettingsPage::General, cx))
-                    })),
+                    }),
+                ),
             )
+            .child(
+                glyph_button("open-calendar", Icon::new(IconName::Calendar).size(px(16.)).text_color(t.text_tertiary), self.data.calendar_active, &t)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_calendar(cx)))),
+            )
+            .child(activity)
             .child(div().flex_1())
             .child(avatar)
     }
+}
+
+/// A 26 px square icon button (settings, calendar, activity, new chat):
+/// one rhythm from the header row to the footer.
+fn glyph_button(id: &'static str, glyph: impl IntoElement, selected: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
+    let hover = t.overlay;
+    div()
+        .id(id)
+        .relative()
+        .size(px(26.))
+        .flex_none()
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(selected, |e| e.bg(t.sidebar_item_background))
+        .hover(move |e| e.bg(hover))
+        .active(|e| e.opacity(0.7))
+        .child(glyph)
 }
 
 impl Render for SidebarView {
@@ -414,57 +455,6 @@ impl Render for SidebarView {
                 .collect(),
         );
 
-        let calendar_active = self.data.calendar_active;
-        let activity_active = self.data.activity_active;
-        let activity_unread = self.data.activity_unread;
-        let action = move |id: &'static str, ic: IconName, label: &'static str| {
-            let selected = (id == "act-calendar" && calendar_active) || (id == "act-activity" && activity_active);
-            let badge = (id == "act-activity" && activity_unread > 0).then(|| {
-                div()
-                    .ml_auto()
-                    .px(px(6.))
-                    .h(px(18.))
-                    .min_w(px(18.))
-                    .rounded(px(9.))
-                    .bg(t.accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(gpui::white())
-                    .child(if activity_unread > 99 { "99+".to_string() } else { activity_unread.to_string() })
-            });
-            div()
-                .id(id)
-                .h(px(32.))
-                .px(px(4.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .cursor_pointer()
-                .when(selected, |e| e.bg(t.sidebar_item_background))
-                .hover(|e| e.bg(t.sidebar_item_background))
-                .active(|e| e.opacity(0.7))
-                .child(
-                    div()
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(ic).size(px(15.)).text_color(t.text_secondary)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(t.text_secondary)
-                        .child(label),
-                )
-                .children(badge)
-        };
 
         let scroll_handle = self.scroll.base_handle().clone();
         v_flex()
@@ -529,26 +519,35 @@ impl Render for SidebarView {
                             }),
                     ),
             )
-            // New / Search / Calendar action rows.
+            // Search, with "New chat" as a glyph beside it: one row, like
+            // T3 Code's sidebar header.
             .child(
-                v_flex()
+                h_flex()
                     .px(px(10.))
-                    .gap(px(1.))
+                    .pb(px(6.))
+                    .gap(px(4.))
+                    .items_center()
                     .child(
-                        action("act-new", IconName::Plus, "New chat")
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
-                    )
-                    .child(
-                        action("act-search", IconName::Search, "Search")
+                        div()
+                            .id("act-search")
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(30.))
+                            .px(px(8.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .cursor_pointer()
+                            .hover(|e| e.bg(t.sidebar_item_background))
+                            .active(|e| e.opacity(0.7))
+                            .child(Icon::new(IconName::Search).size(px(15.)).text_color(t.text_tertiary))
+                            .child(div().text_size(px(13.)).text_color(t.text_tertiary).child("Search"))
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_search(cx)))),
                     )
                     .child(
-                        action("act-activity", IconName::Bell, "Activity")
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
-                    )
-                    .child(
-                        action("act-calendar", IconName::Calendar, "Calendar")
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_calendar(cx)))),
+                        glyph_button("act-new", svg_icon("pencil", 15., t.text_secondary), false, &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
                     ),
             )
             // Virtualized chat / teams list.
