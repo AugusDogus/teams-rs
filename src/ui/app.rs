@@ -945,6 +945,13 @@ pub struct AppRoot {
     thread_smooth: SmoothScroll,
     input: Entity<TextareaState>,
     search: Entity<InputState>,
+    /// The sidebar's own search field: it filters the chat list in place.
+    sidebar_search: Entity<InputState>,
+    sidebar_filter: String,
+    /// The match the keyboard is on while filtering.
+    sidebar_filter_ix: usize,
+    /// Empty the sidebar field on the next frame (a match was opened).
+    sidebar_filter_clear_pending: bool,
     /// The reaction picker's search box and what's typed in it.
     emoji_search: Entity<InputState>,
     emoji_query: String,
@@ -1512,6 +1519,7 @@ impl AppRoot {
         .detach();
         let sidebar_scroll = VirtualListScrollHandle::new();
         let sidebar_bar = ScrollbarState::new();
+        let sidebar_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let sidebar = {
             let app = cx.entity().downgrade();
             let empty = SidebarData {
@@ -1521,6 +1529,8 @@ impl AppRoot {
                 calendar_active: false,
                 activity_active: false,
                 activity_cards: Vec::new(),
+                search: sidebar_search.clone(),
+                highlight: None,
                 look: Look { streamer: prefs.streamer_mode, avatars: Arc::new(HashMap::new()) },
                 my_id: my_id.clone(),
                 my_name: my_name.clone(),
@@ -1616,6 +1626,16 @@ impl AppRoot {
                 this.run_people_search(cx);
                 cx.notify();
             }
+        })
+        .detach();
+        cx.subscribe(&sidebar_search, |this, input, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.sidebar_filter = input.read(cx).value().to_string();
+                this.sidebar_filter_ix = 0;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => this.open_sidebar_match(cx),
+            _ => {}
         })
         .detach();
 
@@ -1750,6 +1770,10 @@ impl AppRoot {
             input,
             search,
             search_query: String::new(),
+            sidebar_search,
+            sidebar_filter: String::new(),
+            sidebar_filter_ix: 0,
+            sidebar_filter_clear_pending: false,
             emoji_search,
             emoji_query: String::new(),
             emoji_focus_pending: false,
@@ -2614,6 +2638,9 @@ impl Render for AppRoot {
         };
         self.sidebar_rendered_width = width;
 
+        if std::mem::take(&mut self.sidebar_filter_clear_pending) {
+            self.clear_sidebar_filter(window, cx);
+        }
         if self.search_open && std::mem::take(&mut self.search_focus_pending) {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -2697,9 +2724,34 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, _, cx| {
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
                 if this.mention_picker.is_some() {
                     this.set_mention_picker(None, cx);
+                    cx.stop_propagation();
+                } else if this.sidebar_filter_focused(window, cx) {
+                    // Escape clears the filter, then leaves the field.
+                    if this.sidebar_filter.is_empty() {
+                        window.focus(&this.focus_handle, cx);
+                    } else {
+                        this.clear_sidebar_filter(window, cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
+                if this.sidebar_filter_focused(window, cx) && !this.sidebar_filter.is_empty() {
+                    this.sidebar_filter_ix = this.sidebar_filter_ix.saturating_sub(1);
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::MoveDown, window, cx| {
+                if this.sidebar_filter_focused(window, cx) && !this.sidebar_filter.is_empty() {
+                    let n = this.sidebar_matches().len();
+                    if n > 0 {
+                        this.sidebar_filter_ix = (this.sidebar_filter_ix + 1).min(n - 1);
+                    }
+                    cx.notify();
                     cx.stop_propagation();
                 }
             }))
@@ -2756,15 +2808,21 @@ impl Render for AppRoot {
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
                 // The official client's shortcuts (Ctrl on Linux, Cmd on
-                // macOS): Ctrl+E / Ctrl+K search, Ctrl+N new chat, Ctrl+1
+                // macOS): Ctrl+E the sidebar's search field, Ctrl+K the
+                // search overlay (people and messages), Ctrl+N new chat, Ctrl+1
                 // Activity, Ctrl+2 Chat, Ctrl+4 Calendar, Ctrl+, settings;
                 // in a call Ctrl+Shift+M mutes, Ctrl+Shift+O toggles the
                 // camera and Ctrl+Shift+H hangs up.
                 let primary = if cfg!(target_os = "macos") { ks.modifiers.platform } else { ks.modifiers.control };
                 if primary && !ks.modifiers.shift && !ks.modifiers.alt {
                     let handled = match ks.key.as_str() {
-                        "k" | "e" => {
+                        "k" => {
                             this.open_search(cx);
+                            true
+                        }
+                        "e" => {
+                            let handle = this.sidebar_search.read(cx).focus_handle(cx);
+                            window.focus(&handle, cx);
                             true
                         }
                         "n" => {

@@ -17,6 +17,7 @@ use gpui::{
     ListSizingBehavior, ParentElement, Pixels, Render, SharedString, Size,
     StatefulInteractiveElement, Styled, WeakEntity, Window,
 };
+use gpui_component::input::{Input, InputState};
 use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _, VirtualListScrollHandle};
 
 use super::app::{rel_time, ActivityCard, AppRoot, ChatVm, SideRow, RECENT_PAGE};
@@ -39,6 +40,10 @@ pub struct SidebarData {
     pub activity_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
+    /// The search field's state (the app owns it; typing filters the rows).
+    pub search: gpui::Entity<InputState>,
+    /// The match the keyboard is on while filtering, to paint as active.
+    pub highlight: Option<String>,
     pub look: Look,
     pub my_id: String,
     pub my_name: String,
@@ -192,7 +197,8 @@ impl SidebarView {
     fn render_conv_row(&self, chat: &ChatVm, channel: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let look = &self.data.look;
-        let is_sel = self.data.chat_view && self.data.selected.as_deref() == Some(chat.id.as_str());
+        let is_sel = (self.data.chat_view && self.data.selected.as_deref() == Some(chat.id.as_str()))
+            || self.data.highlight.as_deref() == Some(chat.id.as_str());
         let id = chat.id.clone();
         let title = chat.title.clone();
 
@@ -386,11 +392,11 @@ impl SidebarView {
                     }),
                 ),
             )
+            .child(div().flex_1())
             .child(
                 glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_tertiary), self.data.activity_active, &t)
                     .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
             )
-            .child(div().flex_1())
             .child(avatar)
     }
 
@@ -694,12 +700,25 @@ impl Render for SidebarView {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .cursor_pointer()
                             .hover(|e| e.bg(t.sidebar_item_background))
-                            .active(|e| e.opacity(0.7))
                             .child(Icon::new(IconName::Search).size(px(15.)).text_color(t.text_tertiary))
-                            .child(div().text_size(px(13.)).text_color(t.text_tertiary).child("Search"))
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_search(cx)))),
+                            .child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.data.search).appearance(false)))
+                            .when(self.data.highlight.is_some() || !self.data.search.read(cx).value().is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .id("act-search-clear")
+                                        .size(px(18.))
+                                        .flex_none()
+                                        .rounded(px(5.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|e| e.bg(t.overlay))
+                                        .child(svg_icon("x", 11., t.text_tertiary))
+                                        .on_click(cx.listener(|this, _, window, cx| this.with_app(cx, |app, cx| app.clear_sidebar_filter(window, cx)))),
+                                )
+                            }),
                     )
                     .child(
                         glyph_button("act-new", svg_icon("pencil", 15., t.text_secondary), false, &t)

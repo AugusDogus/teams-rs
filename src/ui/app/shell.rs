@@ -99,6 +99,8 @@ impl AppRoot {
             calendar_active: self.view == AppView::Calendar,
             activity_active: self.view == AppView::Activity,
             activity_cards: self.activity_cards(),
+            search: self.sidebar_search.clone(),
+            highlight: self.sidebar_filter_active().then(|| self.sidebar_matches().get(self.sidebar_filter_ix).map(|c| c.id.clone())).flatten(),
             look: self.look(),
             my_id: self.my_id.clone(),
             my_name: self.my_name.clone(),
@@ -131,7 +133,60 @@ impl AppRoot {
         self.composer.update(cx, |v, cx| v.refresh(cx));
     }
 
+    /// Chats and channels whose title has the sidebar field's text, chats
+    /// first, for the list while filtering and for the keyboard.
+    pub(super) fn sidebar_matches(&self) -> Vec<ChatVm> {
+        let q = self.sidebar_filter.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        self.folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
+            .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
+            .filter(|c| c.title.to_lowercase().contains(&q))
+            .filter(|c| seen.insert(c.id.clone()))
+            .take(40)
+            .cloned()
+            .collect()
+    }
+
+    fn sidebar_filter_active(&self) -> bool {
+        !self.sidebar_filter.trim().is_empty()
+    }
+
+    pub(super) fn sidebar_filter_focused(&self, window: &Window, cx: &App) -> bool {
+        self.sidebar_search.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    pub(in crate::ui) fn clear_sidebar_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_search.update(cx, |state, cx| state.set_value("", window, cx));
+        self.sidebar_filter.clear();
+        self.sidebar_filter_ix = 0;
+        cx.notify();
+    }
+
+    /// Enter in the sidebar field: open the match the keyboard is on and
+    /// clear the filter.
+    pub(super) fn open_sidebar_match(&mut self, cx: &mut Context<Self>) {
+        let matches = self.sidebar_matches();
+        let Some(chat) = matches.get(self.sidebar_filter_ix.min(matches.len().saturating_sub(1))) else { return };
+        let (id, title) = (chat.id.clone(), chat.title.clone());
+        self.sidebar_filter_clear_pending = true;
+        self.select_conversation(id, title, cx);
+    }
+
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
+        if self.sidebar_filter_active() {
+            // Filtering: just the matches, channels marked as such.
+            return self
+                .sidebar_matches()
+                .into_iter()
+                .map(|c| if c.id.ends_with("@thread.tacv2") || c.id.ends_with("@thread.skype") { SideRow::Channel(c) } else { SideRow::Conv(c) })
+                .collect();
+        }
         let mut rows = Vec::new();
 
         for f in &self.folders {
