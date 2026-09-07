@@ -13,13 +13,13 @@ use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
+    div, px, size, AnimationExt as _, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
     ListSizingBehavior, ParentElement, Pixels, Render, SharedString, Size,
     StatefulInteractiveElement, Styled, WeakEntity, Window,
 };
 use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _, VirtualListScrollHandle};
 
-use super::app::{rel_time, AppRoot, ChatVm, SideRow, RECENT_PAGE};
+use super::app::{rel_time, ActivityCard, AppRoot, ChatVm, SideRow, RECENT_PAGE};
 use super::icons::icon as svg_icon;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
@@ -37,8 +37,8 @@ pub struct SidebarData {
     pub chat_view: bool,
     pub calendar_active: bool,
     pub activity_active: bool,
-    /// Feed rows newer than the last look at the feed.
-    pub activity_unread: usize,
+    /// Unread activities for the notification stack, newest first.
+    pub activity_cards: Vec<ActivityCard>,
     pub look: Look,
     pub my_id: String,
     pub my_name: String,
@@ -57,11 +57,15 @@ pub struct SidebarView {
     bar: Rc<ScrollbarState>,
     /// When this view last rebuilt its element tree (for the debug outline).
     pub last_render: Instant,
+    /// The notification stack is fanned out (the pointer is over it).
+    stack_open: bool,
+    /// The card under the pointer, whose dismiss button shows.
+    hovered_card: Option<String>,
 }
 
 impl SidebarView {
     pub fn new(app: WeakEntity<AppRoot>, data: SidebarData, scroll: VirtualListScrollHandle, bar: Rc<ScrollbarState>) -> Self {
-        Self { app, data, scroll, bar, last_render: Instant::now() }
+        Self { app, data, scroll, bar, last_render: Instant::now(), stack_open: false, hovered_card: None }
     }
 
     /// Take a fresh snapshot; re-render only if it differs.
@@ -368,31 +372,6 @@ impl SidebarView {
                     this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
                 }),
             );
-        let unread = self.data.activity_unread;
-        let activity = glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_tertiary), self.data.activity_active, &t)
-            .when(unread > 0, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(-3.))
-                        .right(px(-5.))
-                        .h(px(15.))
-                        .min_w(px(15.))
-                        .px(px(4.))
-                        .rounded(px(8.))
-                        .bg(t.accent)
-                        .border_2()
-                        .border_color(t.canvas)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(9.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(gpui::white())
-                        .child(if unread > 99 { "99+".to_string() } else { unread.to_string() }),
-                )
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx))));
         h_flex()
             .h(px(44.))
             .px(px(12.))
@@ -408,12 +387,189 @@ impl SidebarView {
                 ),
             )
             .child(
-                glyph_button("open-calendar", Icon::new(IconName::Calendar).size(px(16.)).text_color(t.text_tertiary), self.data.calendar_active, &t)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_calendar(cx)))),
+                glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_tertiary), self.data.activity_active, &t)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
             )
-            .child(activity)
             .child(div().flex_1())
             .child(avatar)
+    }
+
+    /// Unread activity as a stack of cards above the footer, the way Fluid
+    /// Functionalism's sidebar callouts sit: collapsed, the newest card is
+    /// in front with the next two peeking out above it, smaller; under the
+    /// pointer the stack fans out into a list. A card opens its message;
+    /// its dismiss button (on hover) takes it off the stack.
+    fn render_activity_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const CARD_H: f32 = 54.;
+        const GAP: f32 = 6.;
+        const PEEK: f32 = 12.;
+        const PEEK_INSET: f32 = 7.;
+        const COLLAPSED_SHOWN: usize = 3;
+        const EXPANDED_SHOWN: usize = 5;
+        let t = Theme::current(cx);
+        let cards = &self.data.activity_cards;
+        if cards.is_empty() {
+            return None;
+        }
+        let open = self.stack_open;
+        let shown = cards.len().min(if open { EXPANDED_SHOWN } else { COLLAPSED_SHOWN });
+        let more = cards.len().saturating_sub(shown);
+        // Where card `i` (0 = newest, in front) rests in each state: its
+        // distance from the bottom and how far it is inset on each side.
+        let rest = |i: usize, open: bool| -> (f32, f32) {
+            if open {
+                (i as f32 * (CARD_H + GAP), 0.)
+            } else {
+                (i as f32 * PEEK, i as f32 * PEEK_INSET)
+            }
+        };
+        let height = |open: bool| -> f32 {
+            let n = cards.len().min(if open { EXPANDED_SHOWN } else { COLLAPSED_SHOWN });
+            if open {
+                n as f32 * (CARD_H + GAP) - GAP + if more > 0 { 22. } else { 0. }
+            } else {
+                CARD_H + (n as f32 - 1.) * PEEK
+            }
+        };
+        let (from_h, to_h) = (height(!open), height(open));
+        let reduce = super::motion::reduced();
+        let mut stack = div()
+            .id("activity-stack")
+            .relative()
+            .mx(px(10.))
+            .mt(px(6.))
+            .mb(px(8.))
+            .h(px(to_h))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.stack_open != *hovered {
+                    this.stack_open = *hovered;
+                    if !*hovered {
+                        this.hovered_card = None;
+                    }
+                    cx.notify();
+                }
+            }));
+        // Back to front, so the newest paints on top.
+        for i in (0..shown).rev() {
+            let card = &cards[i];
+            let id = card.id.clone();
+            let hovered = self.hovered_card.as_deref() == Some(card.id.as_str());
+            let (from_b, from_x) = rest(i, !open);
+            let (to_b, to_x) = rest(i, open);
+            let avatar = self.data.look.avatar_el(&card.actor, &card.actor_id, Some(&card.actor_id), 20.);
+            let (open_id, dismiss_id, hover_id) = (id.clone(), id.clone(), id.clone());
+            let body = div()
+                .id(SharedString::from(format!("activity-card-{id}")))
+                .absolute()
+                .h(px(CARD_H))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(t.border)
+                .bg(if hovered { t.overlay } else { t.raised })
+                .cursor_pointer()
+                .overflow_hidden()
+                .on_hover(cx.listener(move |this, h: &bool, _, cx| {
+                    let now = if *h { Some(hover_id.clone()) } else { None };
+                    if this.hovered_card != now && (*h || this.hovered_card.as_deref() == Some(hover_id.as_str())) {
+                        this.hovered_card = now;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let id = open_id.clone();
+                    this.with_app(cx, move |app, cx| app.open_activity_card(&id, cx));
+                }))
+                .child(
+                    h_flex()
+                        .px(px(10.))
+                        .h_full()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(div().flex_none().child(avatar))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(1.))
+                                .child(div().min_w_0().truncate().text_size(px(12.5)).text_color(t.text).child(card.line.clone()))
+                                .when(!card.preview.is_empty(), |d| {
+                                    d.child(div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_tertiary).child(card.preview.clone()))
+                                }),
+                        )
+                        .when(!hovered, |d| d.children(rel_time(&card.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age)))),
+                )
+                .when(hovered && open, |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("activity-dismiss-{id}")))
+                            .absolute()
+                            .top(px(13.))
+                            .right(px(8.))
+                            .size(px(26.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .bg(t.raised)
+                            .hover(|e| e.bg(t.sidebar_item_background))
+                            .child(svg_icon("x", 13., t.text_secondary))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let id = dismiss_id.clone();
+                                this.with_app(cx, move |app, cx| app.dismiss_activity(&id, cx));
+                                cx.stop_propagation();
+                            })),
+                    )
+                });
+            let animation_id = SharedString::from(format!("activity-card-motion-{id}-{}", open as u8));
+            let card_el: AnyElement = if reduce {
+                body.bottom(px(to_b)).left(px(to_x)).right(px(to_x)).into_any_element()
+            } else {
+                body.with_animation(
+                    animation_id,
+                    gpui::Animation::new(super::motion::PANEL).with_easing(super::motion::ease_out()),
+                    move |card, k| {
+                        let b = from_b + (to_b - from_b) * k;
+                        let x = from_x + (to_x - from_x) * k;
+                        card.bottom(px(b)).left(px(x)).right(px(x))
+                    },
+                )
+                .into_any_element()
+            };
+            stack = stack.child(card_el);
+        }
+        if open && more > 0 {
+            stack = stack.child(
+                div()
+                    .id("activity-stack-more")
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .right(px(0.))
+                    .h(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .text_color(t.text_tertiary)
+                    .cursor_pointer()
+                    .hover(|e| e.text_color(t.text))
+                    .child(format!("{more} more in Activity"))
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
+            );
+        }
+        let stack: AnyElement = if reduce || (from_h - to_h).abs() < 0.5 {
+            stack.into_any_element()
+        } else {
+            stack
+                .with_animation(
+                    SharedString::from(format!("activity-stack-height-{}", open as u8)),
+                    gpui::Animation::new(super::motion::PANEL).with_easing(super::motion::ease_out()),
+                    move |stack, k| stack.h(px(from_h + (to_h - from_h) * k)),
+                )
+                .into_any_element()
+        };
+        Some(stack)
     }
 }
 
@@ -550,6 +706,25 @@ impl Render for SidebarView {
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
                     ),
             )
+            .child(
+                div().px(px(10.)).pb(px(4.)).child(
+                    div()
+                        .id("act-calendar")
+                        .h(px(30.))
+                        .px(px(8.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .cursor_pointer()
+                        .when(self.data.calendar_active, |e| e.bg(t.sidebar_item_background))
+                        .hover(|e| e.bg(t.sidebar_item_background))
+                        .active(|e| e.opacity(0.7))
+                        .child(Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary))
+                        .child(div().text_size(px(13.)).text_color(t.text_secondary).child("Calendar"))
+                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_calendar(cx)))),
+                ),
+            )
             // Virtualized chat / teams list.
             .child(
                 div()
@@ -583,6 +758,7 @@ impl Render for SidebarView {
                     )
                     .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(self.scroll.base_handle()), &self.bar)),
             )
+            .children(self.render_activity_stack(cx))
             .child(self.render_footer(cx))
     }
 }

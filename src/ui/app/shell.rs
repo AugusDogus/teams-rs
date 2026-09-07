@@ -98,7 +98,7 @@ impl AppRoot {
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,
             activity_active: self.view == AppView::Activity,
-            activity_unread: self.activity_unread(),
+            activity_cards: self.activity_cards(),
             look: self.look(),
             my_id: self.my_id.clone(),
             my_name: self.my_name.clone(),

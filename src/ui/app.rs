@@ -21,6 +21,7 @@ mod calls;
 mod typing;
 mod activity;
 use activity::*;
+pub(in crate::ui) use activity::ActivityCard;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1151,6 +1152,8 @@ pub struct AppRoot {
     /// The newest feed row's time (epoch ms) as of the last look at the feed.
     activity_seen: String,
     loading_activity: bool,
+    /// Activities dismissed from the sidebar's stack, by id.
+    activity_dismissed: HashSet<String>,
     activity_scroll: ScrollHandle,
     /// The unread count last put on the launcher icon.
     badge_shown: Option<u64>,
@@ -1517,7 +1520,7 @@ impl AppRoot {
                 chat_view: true,
                 calendar_active: false,
                 activity_active: false,
-                activity_unread: 0,
+                activity_cards: Vec::new(),
                 look: Look { streamer: prefs.streamer_mode, avatars: Arc::new(HashMap::new()) },
                 my_id: my_id.clone(),
                 my_name: my_name.clone(),
@@ -1838,6 +1841,7 @@ impl AppRoot {
             activity: Vec::new(),
             activity_seen: store::load::<String>("activity-seen.json").unwrap_or_default(),
             loading_activity: false,
+            activity_dismissed: store::load::<HashSet<String>>("activity-dismissed.json").unwrap_or_default(),
             activity_scroll: ScrollHandle::new(),
             badge_shown: None,
             typing_by_conv: HashMap::new(),

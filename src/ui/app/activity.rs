@@ -48,6 +48,20 @@ pub(super) struct ActivityVm {
     pub(super) topic: Option<String>,
 }
 
+/// An unread activity as the sidebar's notification stack shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) struct ActivityCard {
+    pub id: String,
+    pub actor: String,
+    /// The actor's object id, for their avatar.
+    pub actor_id: String,
+    /// "Julian Ashford mentioned you in App Dev Team".
+    pub line: String,
+    pub preview: String,
+    /// When it happened, ISO-8601.
+    pub when: String,
+}
+
 impl ActivityVm {
     /// Whether the source is a channel (posts with threads) rather than a chat.
     pub(super) fn in_channel(&self) -> bool {
@@ -127,7 +141,9 @@ impl AppRoot {
             match result {
                 Ok(msgs) => {
                     this.activity = build_activity_list(msgs);
-                    if this.view == AppView::Activity {
+                    // The first look counts the history as seen; only what
+                    // comes from now on stacks up in the sidebar.
+                    if this.view == AppView::Activity || this.activity_seen.is_empty() {
                         this.mark_activity_seen();
                     }
                     let ids: Vec<String> = this.activity.iter().filter_map(|a| a.actor_id.clone()).collect();
@@ -139,10 +155,85 @@ impl AppRoot {
         });
     }
 
-    /// Rows newer than the last one seen with the feed open.
-    pub(super) fn activity_unread(&self) -> usize {
+    /// Newer than the last look at the feed, and not dismissed from the
+    /// sidebar's stack.
+    fn is_unread(&self, a: &ActivityVm) -> bool {
         let seen = self.activity_seen.parse::<i64>().unwrap_or(0);
-        self.activity.iter().filter(|a| a.when_ms > seen).count()
+        a.when_ms > seen && !self.activity_dismissed.contains(&a.id)
+    }
+
+    pub(super) fn activity_unread(&self) -> usize {
+        self.activity.iter().filter(|a| self.is_unread(a)).count()
+    }
+
+    /// The unread activities for the sidebar's stack, newest first.
+    pub(super) fn activity_cards(&self) -> Vec<ActivityCard> {
+        self.activity
+            .iter()
+            .filter(|a| self.is_unread(a))
+            .map(|a| {
+                let (verb, reaction) = self.activity_verb(a);
+                let line = match reaction {
+                    Some(key) => format!("{} {verb} {}", a.actor, reaction_fallback(&reaction_key(&key))),
+                    None => format!("{} {verb}", a.actor),
+                };
+                ActivityCard {
+                    id: a.id.clone(),
+                    actor: a.actor.clone(),
+                    actor_id: a.actor_id.clone().unwrap_or_default(),
+                    line,
+                    preview: a.preview.clone(),
+                    when: a.when.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// Take one activity off the stack.
+    pub(in crate::ui) fn dismiss_activity(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.activity_dismissed.insert(id.to_string()) {
+            store::save("activity-dismissed.json", &self.activity_dismissed);
+            cx.notify();
+        }
+    }
+
+    /// A card in the stack was clicked: go there, and it's dealt with.
+    pub(in crate::ui) fn open_activity_card(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.dismiss_activity(id, cx);
+        if let Some(a) = self.activity.iter().find(|a| a.id == id).cloned() {
+            self.open_activity_row(&a, cx);
+        }
+    }
+
+    /// How a row reads after the actor's name, and the reaction key when
+    /// it was one: "mentioned you in App Dev Team".
+    fn activity_verb(&self, a: &ActivityVm) -> (String, Option<String>) {
+        // A 1:1 chat needs no naming: the actor is the chat.
+        let one_on_one = self.find_chat(&a.thread_id).is_some_and(|c| c.user_id.is_some());
+        let place = self.activity_place(a);
+        let in_place = if one_on_one { String::new() } else { format!(" in {place}") };
+        match &a.kind {
+            ActivityKind::Mention { subtype } => (
+                match subtype.as_str() {
+                    "everyone" => format!("mentioned everyone{in_place}"),
+                    "channel" | "team" => format!("mentioned {place}"),
+                    _ => format!("mentioned you{in_place}"),
+                },
+                None,
+            ),
+            ActivityKind::Reaction { key } => (format!("reacted to your message{in_place}"), Some(key.clone())),
+            ActivityKind::Reply => (format!("replied{in_place}"), None),
+            ActivityKind::App { app, subtype } => (
+                match subtype.as_str() {
+                    "privateMeetingCreated" => format!("invited you to a meeting ({app})"),
+                    "privateMeetingUpdated" | "delegateMeetingUpdated" => format!("updated a meeting ({app})"),
+                    "privateMeetingCanceled" => format!("canceled a meeting ({app})"),
+                    _ => format!("sent a notice ({app})"),
+                },
+                None,
+            ),
+            ActivityKind::Other(kind) => (kind.clone(), None),
+        }
     }
 
     fn mark_activity_seen(&mut self) {
@@ -172,6 +263,10 @@ impl AppRoot {
     fn open_activity(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(a) = self.activity.get(ix).cloned() else { return };
         self.mark_activity_seen();
+        self.open_activity_row(&a, cx);
+    }
+
+    fn open_activity_row(&mut self, a: &ActivityVm, cx: &mut Context<Self>) {
         if let ActivityKind::App { .. } = a.kind {
             self.show_calendar(cx);
             return;
@@ -192,7 +287,6 @@ impl AppRoot {
     pub(super) fn render_activity(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let seen = self.activity_seen.parse::<i64>().unwrap_or(0);
         let mut list = v_flex().id("activity").size_full().overflow_y_scroll().track_scroll(&self.activity_scroll).py(px(6.));
         if self.activity.is_empty() {
             return list.child(
@@ -207,33 +301,9 @@ impl AppRoot {
             );
         }
         for (ix, a) in self.activity.iter().enumerate() {
-            let unread = a.when_ms > seen;
-            // A 1:1 chat needs no naming: the actor is the chat.
-            let one_on_one = self.find_chat(&a.thread_id).is_some_and(|c| c.user_id.is_some());
-            let place = self.activity_place(a);
-            let in_place = if one_on_one { String::new() } else { format!(" in {place}") };
-            let (verb, face): (String, Option<AnyElement>) = match &a.kind {
-                ActivityKind::Mention { subtype } => (
-                    match subtype.as_str() {
-                        "everyone" => format!("mentioned everyone{in_place}"),
-                        "channel" | "team" => format!("mentioned {place}"),
-                        _ => format!("mentioned you{in_place}"),
-                    },
-                    None,
-                ),
-                ActivityKind::Reaction { key } => (format!("reacted to your message{in_place}"), Some(self.reaction_face(&reaction_key(key), 16.))),
-                ActivityKind::Reply => (format!("replied{in_place}"), None),
-                ActivityKind::App { app, subtype } => (
-                    match subtype.as_str() {
-                        "privateMeetingCreated" => format!("invited you to a meeting ({app})"),
-                        "privateMeetingUpdated" | "delegateMeetingUpdated" => format!("updated a meeting ({app})"),
-                        "privateMeetingCanceled" => format!("canceled a meeting ({app})"),
-                        _ => format!("sent a notice ({app})"),
-                    },
-                    None,
-                ),
-                ActivityKind::Other(kind) => (kind.clone(), None),
-            };
+            let unread = self.is_unread(a);
+            let (verb, reaction) = self.activity_verb(a);
+            let face = reaction.map(|key| self.reaction_face(&reaction_key(&key), 16.));
             let avatar_id = a.actor_id.clone().unwrap_or_default();
             list = list.child(
                 h_flex()
