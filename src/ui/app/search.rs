@@ -191,7 +191,7 @@ impl AppRoot {
                 let primary = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
                 let theme_title = if self.dark { "Switch to the light theme" } else { "Switch to the dark theme" };
                 let actions: [(&str, &str, AnyElement, Option<String>, PaletteAction); 6] = [
-                    ("act-new", "New chat", icon("pencil", 15., t.text_secondary).into_any_element(), Some(format!("{primary}N")), PaletteAction::Submenu(SearchMode::People)),
+                    ("act-new", "New chat", icon("square-pen", 15., t.text_secondary).into_any_element(), Some(format!("{primary}N")), PaletteAction::Submenu(SearchMode::People)),
                     ("act-calendar", "Calendar", Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary}4")), PaletteAction::Calendar),
                     ("act-activity", "Activity", Icon::new(IconName::Bell).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary}1")), PaletteAction::Activity),
                     ("act-status", "Set status…", icon("clock", 15., t.text_secondary).into_any_element(), None, PaletteAction::Submenu(SearchMode::Status)),

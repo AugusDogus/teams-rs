@@ -393,10 +393,6 @@ impl SidebarView {
                 ),
             )
             .child(div().flex_1())
-            .child(
-                glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_tertiary), self.data.activity_active, &t)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
-            )
             .child(avatar)
     }
 
@@ -721,14 +717,18 @@ impl Render for SidebarView {
                             }),
                     )
                     .child(
-                        glyph_button("act-new", svg_icon("pencil", 15., t.text_secondary), false, &t)
+                        glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
                     ),
             )
+            // Calendar, with the activity bell at the row's end, under the
+            // pencil (where T3 Code keeps its add-project button).
             .child(
-                div().px(px(10.)).pb(px(4.)).child(
+                h_flex().px(px(10.)).pb(px(4.)).gap(px(4.)).items_center().child(
                     div()
                         .id("act-calendar")
+                        .flex_1()
+                        .min_w_0()
                         .h(px(30.))
                         .px(px(8.))
                         .rounded(px(7.))
@@ -742,6 +742,10 @@ impl Render for SidebarView {
                         .child(Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary))
                         .child(div().text_size(px(13.)).text_color(t.text_secondary).child("Calendar"))
                         .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_calendar(cx)))),
+                )
+                .child(
+                    glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_secondary), self.data.activity_active, &t)
+                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
                 ),
             )
             // Virtualized chat / teams list.
