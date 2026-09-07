@@ -1165,7 +1165,11 @@ pub struct AppRoot {
     loading_activity: bool,
     /// Activities dismissed from the sidebar's stack, by id.
     activity_dismissed: HashSet<String>,
-    activity_scroll: ScrollHandle,
+    /// The feed's list: eased wheel scrolling, a scrollbar and
+    /// middle-click autoscroll like the other long lists.
+    activity_scroll: gpui::UniformListScrollHandle,
+    activity_smooth: SmoothScroll,
+    activity_bar: std::rc::Rc<ScrollbarState>,
     /// The unread count last put on the launcher icon.
     badge_shown: Option<u64>,
     /// Who is composing, per conversation, from typing pushes.
@@ -1874,7 +1878,9 @@ impl AppRoot {
             activity_seen: store::load::<String>("activity-seen.json").unwrap_or_default(),
             loading_activity: false,
             activity_dismissed: store::load::<HashSet<String>>("activity-dismissed.json").unwrap_or_default(),
-            activity_scroll: ScrollHandle::new(),
+            activity_scroll: gpui::UniformListScrollHandle::new(),
+            activity_smooth: SmoothScroll::default(),
+            activity_bar: ScrollbarState::new(),
             badge_shown: None,
             typing_by_conv: HashMap::new(),
             typing_sent: None,
@@ -2599,7 +2605,8 @@ impl Render for AppRoot {
             | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
             | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
-            | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll));
+            | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))
+            | self.activity_smooth.tick(&uniform_target(&self.activity_scroll));
         if animating {
             window.request_animation_frame();
         }

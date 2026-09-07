@@ -287,64 +287,95 @@ impl AppRoot {
 
     pub(super) fn render_activity(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let hover_bg = t.overlay;
-        let mut list = v_flex().id("activity").size_full().overflow_y_scroll().track_scroll(&self.activity_scroll).py(px(6.));
         if self.activity.is_empty() {
-            return list.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(13.))
-                    .text_color(t.text_tertiary)
-                    .child(if self.loading_activity { "Loading activity…" } else { "Nothing here yet: mentions, reactions and replies to you will show up here." }),
-            );
+            return div()
+                .id("activity")
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(t.text_tertiary)
+                .child(if self.loading_activity { "Loading activity…" } else { "Nothing here yet: mentions, reactions and replies to you will show up here." })
+                .into_any_element();
         }
-        for (ix, a) in self.activity.iter().enumerate() {
-            let unread = self.is_unread(a);
-            let (verb, reaction) = self.activity_verb(a);
-            let face = reaction.map(|key| self.reaction_face(&reaction_key(&key), 16.));
-            let avatar_id = a.actor_id.clone().unwrap_or_default();
-            list = list.child(
-                h_flex()
-                    .id(SharedString::from(format!("activity-{}", a.id)))
-                    .mx(px(8.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .gap(px(10.))
-                    .items_start()
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg))
-                    .active(|d| d.opacity(0.7))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_activity(ix, cx)))
-                    .child(div().size(px(8.)).mt(px(14.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
-                    .child(self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), 36.))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .child(
-                                h_flex()
-                                    .gap(px(6.))
-                                    .items_center()
-                                    .min_w_0()
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
-                                    .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(verb))
-                                    .children(face),
-                            )
-                            .when(!a.preview.is_empty(), |d| {
-                                d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(a.preview.clone()))
-                            }),
-                    )
-                    .children(rel_time(&a.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age))),
-            );
-        }
-        list
+        // Virtualized: only the rows in view are built each frame, and each
+        // is a fixed height.
+        let app = cx.entity();
+        let weak = app.downgrade();
+        let list = gpui::uniform_list("activity-list", self.activity.len(), move |range, _window, cx| {
+            let this = app.read(cx);
+            range.map(|ix| this.render_activity_row(ix, &t, &weak)).collect::<Vec<_>>()
+        })
+        .track_scroll(&self.activity_scroll)
+        .size_full();
+        let target = uniform_target(&self.activity_scroll);
+        div()
+            .id("activity")
+            .relative()
+            .size_full()
+            .py(px(6.))
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                this.activity_smooth.on_wheel(&uniform_target(&this.activity_scroll), e, window.viewport_size(), true);
+                cx.notify();
+            }))
+            .map(|d| self.autoscroll_on_middle_click(d, &target, cx))
+            .child(list)
+            .child(crate::ui::scrollbar::vertical(&target, &self.activity_bar))
+            .into_any_element()
+    }
+
+    /// One feed row, a fixed 56 px tall.
+    fn render_activity_row(&self, ix: usize, t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
+        let Some(a) = self.activity.get(ix) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
+        let hover_bg = t.overlay;
+        let unread = self.is_unread(a);
+        let (verb, reaction) = self.activity_verb(a);
+        let face = reaction.map(|key| self.reaction_face(&reaction_key(&key), 16.));
+        let avatar_id = a.actor_id.clone().unwrap_or_default();
+        let app = app.clone();
+        div().h(px(ACTIVITY_ROW_H)).px(px(8.)).py(px(2.)).child(
+            h_flex()
+                .id(SharedString::from(format!("activity-{}", a.id)))
+                .h_full()
+                .px(px(10.))
+                .gap(px(10.))
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.7))
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |this, cx| this.open_activity(ix, cx)).ok();
+                })
+                .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
+                .child(self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), 36.))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            h_flex()
+                                .gap(px(6.))
+                                .items_center()
+                                .min_w_0()
+                                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
+                                .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(verb))
+                                .children(face),
+                        )
+                        .when(!a.preview.is_empty(), |d| {
+                            d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(a.preview.clone()))
+                        }),
+                )
+                .children(rel_time(&a.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age))),
+        )
+        .into_any_element()
     }
 }
+
+/// A feed row's height, the same for every row so the list can be virtualized.
+const ACTIVITY_ROW_H: f32 = 56.;
 
 #[cfg(test)]
 mod activity_tests {
