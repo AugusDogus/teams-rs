@@ -42,10 +42,22 @@ Working client, verified against the live service:
   Polling remains as a backstop.
 - **Dark mode** by default, with a light/dark toggle.
 - **Scrollbars** on the sidebar and transcript.
+- **Inline images and files**: AMS images fetched with the token, image and
+  file upload (files go to OneDrive), video playback of shared recordings and
+  meeting transcripts.
+- **Reactions**, **threaded channel replies**, **edit**, **delete**, **forward**,
+  **quote-reply**, @mentions with a picker, emoji picker, bulleted and
+  numbered lists.
+- **Presence**: your status and note, others' status in the sidebar and chat
+  header.
+- **Calls and meetings**: join from the calendar or a chat's live banner,
+  audio, camera, screen share, roster and dominant speaker.
+- **Desktop notifications** with the Teams sound, muting, pinning, hiding,
+  mark unread, custom sidebar sections.
+- **Server-side message search** and people search.
 
-Not yet: authenticated inline images (AMS/asyncgw images need a token to fetch,
-so they show a placeholder), attachments, reactions, presence, threaded channel
-replies, and server-side message search.
+Not yet: incoming call ringing, typing indicators, the activity feed, link
+previews, group membership management, a GIF picker, channel Files tabs.
 
 ### A note on gpui-component usage
 
