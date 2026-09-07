@@ -529,7 +529,7 @@ fn availability_label(availability: Option<&str>) -> &'static str {
         Some("DoNotDisturb") => "Do not disturb",
         Some("BeRightBack") => "Be right back",
         Some("Away") => "Away",
-        Some("Offline") => "Appear offline",
+        Some("Offline") => "Offline",
         _ => "Unknown",
     }
 }
