@@ -18,6 +18,7 @@ mod folders;
 mod presence;
 mod calendar;
 mod calls;
+mod typing;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -53,7 +54,7 @@ use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, Mi
 use crate::call::{CallHandle, CallState, CallingSession};
 use crate::ui::icons::icon;
 use gpui::StyledImage as _;
-use crate::realtime::{run_trouter, TrouterEvent};
+use crate::realtime::{run_trouter, PushKind, TrouterEvent};
 use crate::store;
 use crate::theme::{prefers_dark, set_preference, Theme, ThemePreference};
 use super::autoscroll::AutoScroll;
@@ -1136,6 +1137,10 @@ pub struct AppRoot {
     /// Whether our window is the active one (no notification for the open
     /// chat while it is).
     window_active: bool,
+    /// Who is composing, per conversation, from typing pushes.
+    typing_by_conv: HashMap<String, Vec<typing::Typist>>,
+    /// The conversation we last told we were typing, and when.
+    typing_sent: Option<(String, std::time::Instant)>,
     /// The decoded notification sound, once fetched.
     notify_sound: Option<Arc<crate::notify::Sound>>,
     /// Our main window, to bring it forward from a notification click.
@@ -1576,7 +1581,10 @@ impl AppRoot {
                     this.send_current_message(cx);
                 }
             }
-            InputEvent::Change => this.update_mention_picker(cx),
+            InputEvent::Change => {
+                this.update_mention_picker(cx);
+                this.maybe_send_typing(cx);
+            }
             _ => {}
         })
         .detach();
@@ -1806,6 +1814,8 @@ impl AppRoot {
             shared_events: Vec::new(),
             own_events: Vec::new(),
             window_active: true,
+            typing_by_conv: HashMap::new(),
+            typing_sent: None,
             notify_sound: None,
             window_handle: window.window_handle(),
             lightbox: None,

@@ -26,10 +26,22 @@ use crate::consts;
 /// A real-time notification that a conversation changed.
 #[derive(Debug, Clone)]
 pub struct TrouterEvent {
+    /// The conversation, without the `;messageid=…` suffix a channel reply
+    /// carries (so it matches the channel as the sidebar knows it).
     pub conversation_id: String,
-    /// The message itself when the push was a new message (not an edit,
-    /// reaction or read receipt), for notifying without a round trip.
-    pub message: Option<PushMessage>,
+    pub kind: PushKind,
+}
+
+/// What a push was about.
+#[derive(Debug, Clone)]
+pub enum PushKind {
+    /// A new message, carried whole for notifying without a round trip.
+    Message(PushMessage),
+    /// Someone started (`Control/Typing`) or stopped (`Control/ClearTyping`)
+    /// composing a message.
+    Typing { sender_mri: String, sender_name: String, active: bool },
+    /// An edit, reaction, read receipt or other change to a message.
+    Update,
 }
 
 /// What a new-message push carries that a notification needs.
@@ -169,13 +181,18 @@ async fn connect_once(
                 if !id.is_empty() {
                     ws.send(Message::Text(format!("6:::{id}"))).await.ok();
                 }
-                match parse_new_message(data) {
-                    Some((conv, message)) => {
-                        match &message {
-                            Some(m) => log::info!("trouter: new message in {conv} from {} ({})", m.sender_name, m.message_type),
-                            None => log::debug!("trouter: message update in {conv}"),
+                match parse_push(data) {
+                    Some(ev) => {
+                        match &ev.kind {
+                            PushKind::Message(m) => {
+                                log::info!("trouter: new message in {} from {} ({})", ev.conversation_id, m.sender_name, m.message_type)
+                            }
+                            PushKind::Typing { sender_name, active, .. } => {
+                                log::debug!("trouter: {sender_name} typing={active} in {}", ev.conversation_id)
+                            }
+                            PushKind::Update => log::debug!("trouter: message update in {}", ev.conversation_id),
                         }
-                        let _ = tx.unbounded_send(TrouterEvent { conversation_id: conv, message });
+                        let _ = tx.unbounded_send(ev);
                     }
                     None => log::debug!("trouter: push ignored: {}", &data[..data.len().min(160)]),
                 }
@@ -221,10 +238,10 @@ async fn register(tokens: &Arc<TokenManager>, epid: &str, surl: &str) -> Result<
     Ok(())
 }
 
-/// Parse a `3:::` push envelope and return the conversation id if it is a new
-/// message. The envelope is `{url, body: "<json string>"}`, where the inner
-/// body has `resourceType` and a `resource` with a `conversationLink`.
-fn parse_new_message(data: &str) -> Option<(String, Option<PushMessage>)> {
+/// Parse a `3:::` push envelope into an event, if it is about a message.
+/// The envelope is `{url, body: "<json string>"}`, where the inner body has
+/// `resourceType` and a `resource` with a `conversationLink`.
+fn parse_push(data: &str) -> Option<TrouterEvent> {
     let envelope: serde_json::Value = serde_json::from_str(data).ok()?;
     let body_str = envelope.get("body")?.as_str()?;
     let body: serde_json::Value = serde_json::from_str(body_str).ok()?;
@@ -234,14 +251,26 @@ fn parse_new_message(data: &str) -> Option<(String, Option<PushMessage>)> {
     }
     let resource = body.get("resource")?;
     let text = |k: &str| resource.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let message = (rt == "NewMessage").then(|| PushMessage {
-        id: text("id"),
-        sender_name: text("imdisplayname"),
-        // `from` is a contacts URL ending in the MRI.
-        sender_mri: text("from").rsplit('/').next().unwrap_or("").to_string(),
-        content: text("content"),
-        message_type: text("messagetype"),
-    });
+    // `from` is a contacts URL ending in the MRI.
+    let sender_mri = text("from").rsplit('/').next().unwrap_or("").to_string();
+    let message_type = text("messagetype");
+    let kind = match (rt, message_type.as_str()) {
+        ("NewMessage", "Control/Typing" | "Control/ClearTyping") => PushKind::Typing {
+            sender_mri,
+            // Typing pushes leave `imdisplayname` empty; the name is in the
+            // token-derived field.
+            sender_name: Some(text("imdisplayname")).filter(|n| !n.is_empty()).unwrap_or_else(|| text("fromDisplayNameInToken")),
+            active: message_type == "Control/Typing",
+        },
+        ("NewMessage", _) => PushKind::Message(PushMessage {
+            id: text("id"),
+            sender_name: text("imdisplayname"),
+            sender_mri,
+            content: text("content"),
+            message_type,
+        }),
+        _ => PushKind::Update,
+    };
     // Prefer the explicit conversation link, then `to`, then `conversationid`.
     let conv = resource
         .get("conversationLink")
@@ -260,16 +289,22 @@ fn parse_new_message(data: &str) -> Option<(String, Option<PushMessage>)> {
                 .and_then(|t| t.as_str())
                 .map(|s| s.to_string())
         })?;
-    Some((conv, message))
+    // A channel reply's conversation is `<channel>;messageid=<root>`.
+    let conversation_id = conv.split(";messageid=").next().unwrap_or(&conv).to_string();
+    Some(TrouterEvent { conversation_id, kind })
 }
 
 #[cfg(test)]
 mod push_tests {
-    use super::parse_new_message;
+    use super::{parse_push, PushKind};
+
+    fn envelope(inner: serde_json::Value) -> String {
+        serde_json::json!({ "url": "u", "body": inner.to_string() }).to_string()
+    }
 
     #[test]
     fn a_new_message_push_yields_the_message() {
-        let inner = serde_json::json!({
+        let ev = parse_push(&envelope(serde_json::json!({
             "resourceType": "NewMessage",
             "resource": {
                 "id": "1788275351664",
@@ -279,11 +314,10 @@ mod push_tests {
                 "messagetype": "RichText/Html",
                 "content": "<p>hello</p>"
             }
-        });
-        let envelope = serde_json::json!({ "url": "u", "body": inner.to_string() });
-        let (conv, msg) = parse_new_message(&envelope.to_string()).unwrap();
-        assert_eq!(conv, "19:abc@thread.v2");
-        let msg = msg.unwrap();
+        })))
+        .unwrap();
+        assert_eq!(ev.conversation_id, "19:abc@thread.v2");
+        let PushKind::Message(msg) = ev.kind else { panic!("not a message") };
         assert_eq!(msg.sender_name, "Henry Langford");
         assert_eq!(msg.sender_mri, "8:orgid:1111");
         assert_eq!(msg.content, "<p>hello</p>");
@@ -291,11 +325,58 @@ mod push_tests {
 
     #[test]
     fn an_update_push_carries_no_message() {
-        let inner = serde_json::json!({ "resourceType": "MessageUpdate", "resource": { "conversationid": "19:abc@thread.v2" } });
-        let envelope = serde_json::json!({ "url": "u", "body": inner.to_string() });
-        let (conv, msg) = parse_new_message(&envelope.to_string()).unwrap();
-        assert_eq!(conv, "19:abc@thread.v2");
-        assert!(msg.is_none());
+        let ev = parse_push(&envelope(serde_json::json!({
+            "resourceType": "MessageUpdate", "resource": { "conversationid": "19:abc@thread.v2" }
+        })))
+        .unwrap();
+        assert_eq!(ev.conversation_id, "19:abc@thread.v2");
+        assert!(matches!(ev.kind, PushKind::Update));
+    }
+
+    /// As captured on 2026-09-01: `imdisplayname` is empty and the name is
+    /// in `fromDisplayNameInToken`.
+    #[test]
+    fn a_typing_push_names_the_typist() {
+        let ev = parse_push(&envelope(serde_json::json!({
+            "resourceType": "NewMessage",
+            "resource": {
+                "id": "1788275545759",
+                "content": "",
+                "from": "https://notifications.skype.net/v1/users/ME/contacts/8:orgid:3189",
+                "imdisplayname": "",
+                "messagetype": "Control/Typing",
+                "contenttype": "Application/Message",
+                "conversationLink": "https://notifications.skype.net/v1/users/ME/conversations/19:2d40_3189@unq.gbl.spaces",
+                "fromDisplayNameInToken": "Lucas Bennett"
+            }
+        })))
+        .unwrap();
+        assert_eq!(ev.conversation_id, "19:2d40_3189@unq.gbl.spaces");
+        match ev.kind {
+            PushKind::Typing { sender_mri, sender_name, active } => {
+                assert_eq!(sender_mri, "8:orgid:3189");
+                assert_eq!(sender_name, "Lucas Bennett");
+                assert!(active);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_channel_reply_belongs_to_its_channel() {
+        let ev = parse_push(&envelope(serde_json::json!({
+            "resourceType": "NewMessage",
+            "resource": {
+                "id": "2",
+                "conversationLink": "https://x/v1/users/ME/conversations/19:chan@thread.tacv2;messageid=1788000000000",
+                "from": "https://x/v1/users/ME/contacts/8:orgid:1111",
+                "imdisplayname": "Henry",
+                "messagetype": "Text",
+                "content": "reply"
+            }
+        })))
+        .unwrap();
+        assert_eq!(ev.conversation_id, "19:chan@thread.tacv2");
     }
 }
 

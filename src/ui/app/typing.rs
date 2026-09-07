@@ -1,0 +1,137 @@
+//! Typing indicators: who is composing in a chat, from `Control/Typing`
+//! pushes, and telling a chat that we are.
+
+use std::time::{Duration, Instant};
+
+use gpui::prelude::*;
+use gpui::{div, px, AnyElement, Context};
+
+use crate::theme::Theme;
+
+use super::AppRoot;
+
+/// The official client's `typingIndicator` settings (`notificationFrequency`
+/// 20 s, `userTimeout` 22 s): it posts a typing notification at most every
+/// 20 s while composing, and a typist drops out 22 s after their last one.
+const NOTIFY_EVERY: Duration = Duration::from_secs(20);
+const TYPIST_TIMEOUT: Duration = Duration::from_secs(22);
+
+/// Someone composing a message in a chat.
+pub(super) struct Typist {
+    pub(super) mri: String,
+    pub(super) name: String,
+    pub(super) since: Instant,
+}
+
+impl AppRoot {
+    /// A `Control/Typing` (or `ClearTyping`) push: `active` is whether they
+    /// are still composing.
+    pub(super) fn note_typing(&mut self, conv: String, mri: String, name: String, active: bool, cx: &mut Context<Self>) {
+        if mri == format!("8:orgid:{}", self.my_id) {
+            return;
+        }
+        let name = if name.is_empty() {
+            let id = mri.strip_prefix("8:orgid:").unwrap_or(&mri);
+            self.names.get(id).cloned().unwrap_or_else(|| "Someone".into())
+        } else {
+            name
+        };
+        let list = self.typing_by_conv.entry(conv.clone()).or_default();
+        list.retain(|t| t.mri != mri);
+        if active {
+            list.push(Typist { mri, name, since: Instant::now() });
+            // Draw again once this typist would have timed out.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TYPIST_TIMEOUT + Duration::from_millis(50)).await;
+                this.update(cx, |this, cx| this.expire_typists(cx)).ok();
+            })
+            .detach();
+        }
+        if list.is_empty() {
+            self.typing_by_conv.remove(&conv);
+        }
+        if self.selected.as_deref() == Some(conv.as_str()) {
+            cx.notify();
+        }
+    }
+
+    /// A message from someone ends their typing.
+    pub(super) fn typist_sent(&mut self, conv: &str, mri: &str) {
+        if let Some(list) = self.typing_by_conv.get_mut(conv) {
+            list.retain(|t| t.mri != mri);
+            if list.is_empty() {
+                self.typing_by_conv.remove(conv);
+            }
+        }
+    }
+
+    fn expire_typists(&mut self, cx: &mut Context<Self>) {
+        let before: usize = self.typing_by_conv.values().map(Vec::len).sum();
+        for list in self.typing_by_conv.values_mut() {
+            list.retain(|t| t.since.elapsed() < TYPIST_TIMEOUT);
+        }
+        self.typing_by_conv.retain(|_, list| !list.is_empty());
+        let after: usize = self.typing_by_conv.values().map(Vec::len).sum();
+        if before != after {
+            cx.notify();
+        }
+    }
+
+    /// Who is typing in the open chat, as the official client words it.
+    pub(super) fn typing_line(&self) -> Option<String> {
+        let list = self.typing_by_conv.get(self.selected.as_deref()?)?;
+        let live: Vec<&str> = list
+            .iter()
+            .filter(|t| t.since.elapsed() < TYPIST_TIMEOUT)
+            .map(|t| first_name(&t.name))
+            .collect();
+        Some(match live.as_slice() {
+            [] => return None,
+            [a] => format!("{a} is typing…"),
+            [a, b] => format!("{a} and {b} are typing…"),
+            _ => "Several people are typing…".to_string(),
+        })
+    }
+
+    /// The typing line under the transcript, when someone is.
+    pub(super) fn render_typing(&self, t: &Theme) -> Option<AnyElement> {
+        let line = self.typing_line()?;
+        Some(
+            div()
+                .px(px(20.))
+                .pb(px(2.))
+                .text_size(px(12.))
+                .text_color(t.text_secondary)
+                .child(line)
+                .into_any_element(),
+        )
+    }
+
+    /// The composer changed: tell the chat we're typing, no more than once
+    /// every 20 s, as the official client does.
+    pub(super) fn maybe_send_typing(&mut self, cx: &mut Context<Self>) {
+        let Some(conv) = self.selected.clone() else {
+            return;
+        };
+        if self.input.read(cx).value().trim().is_empty() {
+            return;
+        }
+        if let Some((sent_to, at)) = &self.typing_sent {
+            if *sent_to == conv && at.elapsed() < NOTIFY_EVERY {
+                return;
+            }
+        }
+        self.typing_sent = Some((conv.clone(), Instant::now()));
+        let client = self.client.clone();
+        self.rt.spawn(async move {
+            if let Err(e) = client.send_typing(&conv).await {
+                log::debug!("typing notification for {conv} failed: {e:#}");
+            }
+        });
+    }
+}
+
+/// "Henry" of "Henry Langford": the indicator names people by first name.
+fn first_name(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}

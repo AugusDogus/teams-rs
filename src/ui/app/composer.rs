@@ -255,6 +255,8 @@ impl AppRoot {
             }
             return;
         }
+        // Sending ends this typing spell; the next keystroke tells again.
+        self.typing_sent = None;
         let (body, mentions) = if text.is_empty() {
             (String::new(), None)
         } else {

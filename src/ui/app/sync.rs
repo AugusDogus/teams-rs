@@ -47,15 +47,24 @@ impl AppRoot {
     pub(super) fn on_trouter_event(&mut self, ev: TrouterEvent, cx: &mut Context<Self>) {
         // Refresh the open conversation immediately when it gets a new message.
         let open = self.selected.as_deref() == Some(ev.conversation_id.as_str());
-        if ev.message.is_some() {
-            log::info!("push for {}: open={open} window_active={}", ev.conversation_id, self.window_active);
-        }
-        if open {
-            self.load_messages(true, cx);
-        }
-        if let Some(msg) = ev.message {
-            self.note_pushed_message(&ev.conversation_id, &msg, open, cx);
-            self.maybe_notify(&ev.conversation_id, msg, open, cx);
+        match ev.kind {
+            PushKind::Message(msg) => {
+                log::info!("push for {}: open={open} window_active={}", ev.conversation_id, self.window_active);
+                if open {
+                    self.load_messages(true, cx);
+                }
+                self.typist_sent(&ev.conversation_id, &msg.sender_mri);
+                self.note_pushed_message(&ev.conversation_id, &msg, open, cx);
+                self.maybe_notify(&ev.conversation_id, msg, open, cx);
+            }
+            PushKind::Typing { sender_mri, sender_name, active } => {
+                self.note_typing(ev.conversation_id, sender_mri, sender_name, active, cx)
+            }
+            PushKind::Update => {
+                if open {
+                    self.load_messages(true, cx);
+                }
+            }
         }
     }
 

@@ -1618,6 +1618,36 @@ impl TeamsClient {
         self.post_message(conv_id, html, serde_json::json!({}), &[]).await
     }
 
+    /// Tell a conversation we're composing: the empty `Control/Typing`
+    /// control message the official client posts (at most every 20 s while
+    /// typing).
+    pub async fn send_typing(&self, conv_id: &str) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let body = json!({ "content": "", "contenttype": "Application/Message", "messagetype": "Control/Typing" });
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+        );
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("typing notification request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("typing notification returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
     /// Send a message with `properties` (`mentions` naming people, as
     /// `util::compose_html_mentions` builds it; `files` for files shared
     /// from OneDrive) that may reference uploaded images.
