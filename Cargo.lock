@@ -8586,6 +8586,7 @@ dependencies = [
  "uuid",
  "webkit2gtk",
  "webrtc-audio-processing",
+ "zbus",
 ]
 
 [[package]]

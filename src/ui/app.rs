@@ -1152,6 +1152,8 @@ pub struct AppRoot {
     activity_seen: String,
     loading_activity: bool,
     activity_scroll: ScrollHandle,
+    /// The unread count last put on the launcher icon.
+    badge_shown: Option<u64>,
     /// Who is composing, per conversation, from typing pushes.
     typing_by_conv: HashMap<String, Vec<typing::Typist>>,
     /// The conversation we last told we were typing, and when.
@@ -1837,6 +1839,7 @@ impl AppRoot {
             activity_seen: store::load::<String>("activity-seen.json").unwrap_or_default(),
             loading_activity: false,
             activity_scroll: ScrollHandle::new(),
+            badge_shown: None,
             typing_by_conv: HashMap::new(),
             typing_sent: None,
             notify_sound: None,
@@ -2428,6 +2431,7 @@ impl Focusable for AppRoot {
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.player_frame = self.player_frame_image(window);
+        self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
         if !self.upload_progress.is_empty() {
             window.request_animation_frame();

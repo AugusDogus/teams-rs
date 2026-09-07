@@ -77,6 +77,8 @@ glib = "0.18"
 cpal = { version = "0.18", features = ["pipewire"] }
 nokhwa = { version = "0.10", features = ["input-v4l"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"] }
+# The launcher icon's unread badge (a LauncherEntry signal on the session bus).
+zbus = { version = "5", default-features = false, features = ["async-io"] }
 pipewire = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]

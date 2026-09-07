@@ -63,6 +63,30 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// Keep the launcher icon's badge at the number of unread chats and
+    /// channels plus unseen activity, sent only when it changes.
+    pub(super) fn update_badge(&mut self) {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let unread_chats = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
+            .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
+            .filter(|c| c.unread && seen.insert(c.id.as_str()))
+            .count();
+        let count = (unread_chats + self.activity_unread()) as u64;
+        if self.badge_shown == Some(count) {
+            return;
+        }
+        self.badge_shown = Some(count);
+        self.rt.spawn(async move {
+            if let Err(e) = crate::badge::set_count(count).await {
+                log::debug!("launcher badge: {e:#}");
+            }
+        });
+    }
+
     /// The sidebar's snapshot for this frame; see [`SidebarView`].
     pub(super) fn sidebar_data(&self) -> SidebarData {
         SidebarData {
