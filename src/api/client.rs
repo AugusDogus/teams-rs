@@ -216,6 +216,54 @@ impl TeamsClient {
         Ok(resp.bytes().await.context("reading asset body")?.to_vec())
     }
 
+    /// What a page is, for a link preview: the `urlp/v1/url/info` call the
+    /// official client makes when a URL is composed. Returns
+    /// `(title, description, thumbnail url)`.
+    pub async fn url_info(&self, url: &str) -> Result<(String, String, String)> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let req_url = format!("https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/info?url={}", urlencode(url));
+        trace_request("GET", &req_url);
+        let resp = self
+            .http
+            .get(&req_url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .context("url info request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading url info response")?;
+        if !status.is_success() {
+            bail!("url info returned {status}: {}", truncate(&text));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing url info")?;
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        Ok((s("title"), s("description"), s("thumbnail")))
+    }
+
+    /// A link preview's picture, through the service's thumbnail rendition
+    /// (`urlp/v1/{me}/url/image/Thumbnail`) as the official client draws it.
+    pub async fn fetch_link_thumbnail(&self, picture_url: &str) -> Result<Vec<u8>> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let me = self.tokens.user_id().await;
+        let req_url = format!(
+            "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/{me}/url/image/Thumbnail?url={}",
+            urlencode(picture_url)
+        );
+        trace_request("GET", &req_url);
+        let resp = self
+            .http
+            .get(&req_url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .context("link thumbnail request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            bail!("link thumbnail returned {status}");
+        }
+        Ok(resp.bytes().await.context("reading link thumbnail")?.to_vec())
+    }
+
     /// Per-member read positions for a thread. Returns `(mri, read_until_ms)`
     /// where `read_until_ms` is the timestamp of the newest message that member
     /// has consumed (messages whose numeric id is `<= read_until_ms` are read).

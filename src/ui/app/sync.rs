@@ -425,10 +425,12 @@ impl AppRoot {
                         this.folders = folders;
                         this.recent = recent;
                         this.teams = teams;
-                        // Optional: auto-open a conversation on first load (dev aid).
-                        if this.selected.is_none() {
+                        // Optional: open a conversation on the first load (dev
+                        // aid), over the restored selection: a headless run
+                        // must land where it was told to.
+                        if this.selected.is_none() || !silent {
                             if let Ok(open) = std::env::var("TEAMS_OPEN") {
-                                if let Some(c) = this.find_chat(&open) {
+                                if let Some(c) = this.find_chat(&open).filter(|_| this.selected.as_deref() != Some(open.as_str())) {
                                     let title = c.title.clone();
                                     this.select_conversation(open, title, cx);
                                 }

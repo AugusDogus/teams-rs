@@ -267,6 +267,113 @@ fn render_list(items: &[(usize, bool, &str)]) -> String {
     out
 }
 
+/// A link's unfurled preview, from the message's `links` property (the
+/// official client fills it in when a URL is composed).
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LinkPreview {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    /// The preview picture's URL when there is one; the service's own
+    /// `urlp/v1/url/content?url=<picture>` mostly.
+    pub image_url: String,
+}
+
+impl LinkPreview {
+    /// The site, as the card's caption: the host without a leading "www.".
+    pub fn site(&self) -> String {
+        url::Url::parse(&self.url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+            .unwrap_or_default()
+    }
+
+    /// The picture the preview points at, unwrapped from the service's
+    /// `content?url=` proxy when it is wrapped in one.
+    pub fn picture_url(&self) -> Option<String> {
+        if self.image_url.is_empty() {
+            return None;
+        }
+        let inner = url::Url::parse(&self.image_url)
+            .ok()
+            .filter(|u| u.path().ends_with("/url/content"))
+            .and_then(|u| u.query_pairs().find(|(k, _)| k == "url").map(|(_, v)| v.into_owned()));
+        Some(inner.unwrap_or_else(|| self.image_url.clone()))
+    }
+}
+
+/// The link previews a message carries: `properties.links` is a JSON array
+/// (as a string) of `HyperLink`s; ones the sender turned off
+/// (`previewenabled` false) or without a title have nothing to show.
+pub fn parse_link_previews(properties: Option<&serde_json::Value>) -> Vec<LinkPreview> {
+    let Some(raw) = properties.and_then(|p| p.get("links")).and_then(|f| f.as_str()) else { return Vec::new() };
+    let Ok(serde_json::Value::Array(links)) = serde_json::from_str::<serde_json::Value>(raw) else { return Vec::new() };
+    links
+        .iter()
+        .filter(|l| l.get("previewenabled").and_then(|v| v.as_bool()) != Some(false))
+        .filter_map(|l| {
+            let s = |p: &str| l.pointer(p).and_then(|v| v.as_str()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+            let url = s("/url")?.replace("&amp;", "&");
+            let title = s("/preview/title")?;
+            Some(LinkPreview {
+                url,
+                title,
+                description: s("/preview/description").unwrap_or_default(),
+                image_url: s("/preview/previewurl").unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// A `links` entry for a URL we composed, shaped as the official client
+/// sends it: what `urlp/v1/url/info` said about the page.
+pub fn link_property_entry(itemid: usize, url: &str, title: &str, description: &str, thumbnail: &str) -> serde_json::Value {
+    serde_json::json!({
+        "@type": "http://schema.skype.com/HyperLink",
+        "itemid": itemid.to_string(),
+        "url": url,
+        "previewenabled": true,
+        "preview": {
+            "previewurl": if thumbnail.is_empty() {
+                String::new()
+            } else {
+                format!("https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url={}", urlencoding_lower(thumbnail))
+            },
+            "title": title,
+            "description": description,
+        }
+    })
+}
+
+/// Percent-encoding with lower-case hex digits, the way the service writes
+/// its own `content?url=` links.
+fn urlencoding_lower(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02x}")),
+        }
+    }
+    out
+}
+
+/// The URLs in composed HTML, in order: the `href`s our composer wrote.
+pub fn composed_hrefs(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("<a href=\"") {
+        let tail = &rest[i + "<a href=\"".len()..];
+        let Some(end) = tail.find('"') else { break };
+        let href = tail[..end].replace("&amp;", "&").replace("%22", "\"");
+        if !out.contains(&href) {
+            out.push(href);
+        }
+        rest = &tail[end..];
+    }
+    out
+}
+
 /// A file shared into a chat: the official client's file chiclet, from the
 /// message's `files` property.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -545,6 +652,43 @@ pub fn hrefs(html: &str) -> Vec<String> {
 #[cfg(test)]
 mod href_tests {
     use super::hrefs;
+
+    #[test]
+    fn link_previews_come_from_the_links_property() {
+        // As captured: a YouTube link with the service's proxied thumbnail,
+        // and one whose preview the sender turned off.
+        let props = serde_json::json!({
+            "links": "[{\"@type\":\"http://schema.skype.com/HyperLink\",\"itemid\":\"0\",\"url\":\"https://www.youtube.com/watch?v=7nWcM8QRCjc&amp;t=20s\",\"previewenabled\":true,\"preview\":{\"previewurl\":\"https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3a%2f%2fi.ytimg.com%2fvi%2f7nWcM8QRCjc%2fmqdefault.jpg\",\"title\":\"brittany s. pierce confusing …\",\"description\":\"747.3K views\"}},{\"@type\":\"http://schema.skype.com/HyperLink\",\"itemid\":\"1\",\"url\":\"https://x.test/\",\"previewenabled\":false,\"preview\":{\"previewurl\":\"\",\"title\":\"X\"}},{\"@type\":\"http://schema.skype.com/HyperLink\",\"itemid\":\"2\",\"url\":\"https://y.test/\",\"previewenabled\":true,\"preview\":{\"previewurl\":\"\"}}]"
+        });
+        let links = super::parse_link_previews(Some(&props));
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].url, "https://www.youtube.com/watch?v=7nWcM8QRCjc&t=20s");
+        assert_eq!(links[0].title, "brittany s. pierce confusing …");
+        assert_eq!(links[0].site(), "youtube.com");
+        assert_eq!(links[0].picture_url().as_deref(), Some("https://i.ytimg.com/vi/7nWcM8QRCjc/mqdefault.jpg"));
+        assert_eq!(super::parse_link_previews(Some(&serde_json::json!({ "links": "[]" }))), vec![]);
+    }
+
+    #[test]
+    fn a_composed_link_entry_matches_the_captured_shape() {
+        let entry = super::link_property_entry(0, "https://status.cursor.com/", "Cursor Status", "Welcome", "");
+        assert_eq!(
+            entry,
+            serde_json::json!({
+                "@type": "http://schema.skype.com/HyperLink", "itemid": "0", "url": "https://status.cursor.com/",
+                "previewenabled": true, "preview": { "previewurl": "", "title": "Cursor Status", "description": "Welcome" }
+            })
+        );
+        let with_pic = super::link_property_entry(0, "https://a.test/", "A", "", "https://i.ytimg.com/vi/x/mqdefault.jpg");
+        assert_eq!(
+            with_pic["preview"]["previewurl"],
+            "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3a%2f%2fi.ytimg.com%2fvi%2fx%2fmqdefault.jpg"
+        );
+        assert_eq!(
+            super::composed_hrefs(r#"<p>see <a href="https://a.test/?x=1&amp;y=2">https://a.test/?x=1&amp;y=2</a> and <a href="https://b.test">b</a></p>"#),
+            vec!["https://a.test/?x=1&y=2".to_string(), "https://b.test".to_string()]
+        );
+    }
 
     #[test]
     fn file_cards_come_from_the_files_property() {

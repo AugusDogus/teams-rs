@@ -436,6 +436,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
             // markup). Emoji-only messages have no text but keep their inline
             // `<img>` emoji, so they must survive this filter.
             let files = crate::util::parse_file_cards(m.properties.as_ref());
+            let links = crate::util::parse_link_previews(m.properties.as_ref());
             if recording.is_none() && call_event.is_none() && html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img") && files.is_empty()
             {
                 return None;
@@ -479,6 +480,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
                 pending: false,
                 images,
                 files,
+                links,
                 forwarded: m.forward_context(),
                 recording,
                 thread_root: None,

@@ -671,9 +671,10 @@ impl AppRoot {
     /// One list item: the message in the capped, centred column.
     pub(super) fn render_message_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         if let Some(msg) = self.messages.get(ix) {
-            let (id, html, files) = (msg.id.clone(), self.body_html(msg), msg.files.clone());
+            let (id, html, files, links) = (msg.id.clone(), self.body_html(msg), msg.files.clone(), msg.links.clone());
             self.ensure_body_states(&id, &html, cx);
             self.ensure_file_previews(&files, cx);
+            self.ensure_link_thumbs(&links, cx);
         }
         // Items order their text for window selection by index (plus what
         // was put in front since), stable across frames and scrolling.
@@ -1286,7 +1287,8 @@ impl AppRoot {
             .collect();
         let (bubble_images, bare_images): (Vec<AnyElement>, Vec<AnyElement>) =
             if image_only { (Vec::new(), images) } else { (images, Vec::new()) };
-        let file_cards = self.render_file_cards(msg, &t, cx);
+        let mut file_cards = self.render_file_cards(msg, &t, cx);
+        file_cards.extend(self.render_link_cards(msg, &t, cx));
         if msg.from_me {
             // Own messages: right-aligned rounded bubble.
             return h_flex()

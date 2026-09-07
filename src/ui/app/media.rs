@@ -874,6 +874,79 @@ impl AppRoot {
 
     /// A message's shared files as cards: the name and kind, opening in the
     /// browser, with a button that saves the file to Downloads.
+    /// Fetch the pictures of a message's link previews, once each.
+    pub(super) fn ensure_link_thumbs(&mut self, links: &[crate::util::LinkPreview], cx: &mut Context<Self>) {
+        for link in links {
+            let Some(picture) = link.picture_url() else { continue };
+            if self.link_thumbs.contains_key(&picture) {
+                continue;
+            }
+            self.link_thumbs.insert(picture.clone(), None);
+            let client = self.client.clone();
+            let key = picture.clone();
+            self.spawn_api(
+                cx,
+                async move { client.fetch_link_thumbnail(&picture).await },
+                move |this, result, cx| match result {
+                    Ok(bytes) => {
+                        let format = guess_image_format(&bytes);
+                        this.link_thumbs.insert(key, Some(Arc::new(gpui::Image::from_bytes(format, bytes))));
+                        cx.notify();
+                    }
+                    Err(e) => log::debug!("link preview picture {key}: {e:#}"),
+                },
+            );
+        }
+    }
+
+    /// A message's link preview cards: picture, title, description and
+    /// site, under the text like the official client's; a click opens the
+    /// link.
+    pub(super) fn render_link_cards(&self, msg: &MessageVm, t: &Theme, _cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hover_bg = t.overlay;
+        msg.links
+            .iter()
+            .enumerate()
+            .map(|(n, link)| {
+                let picture = link.picture_url().and_then(|p| self.link_thumbs.get(&p).cloned().flatten());
+                let open_url = link.url.clone();
+                div()
+                    .id(SharedString::from(format!("link-{}-{n}", msg.id)))
+                    .mt(px(6.))
+                    .w(px(360.))
+                    .max_w_full()
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.inset)
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .on_click(move |_, _, cx| cx.open_url(&open_url))
+                    .children(picture.map(|img| {
+                        div()
+                            .w_full()
+                            .h(px(160.))
+                            .bg(t.sidebar_item_background)
+                            .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover))
+                    }))
+                    .child(
+                        v_flex()
+                            .px(px(10.))
+                            .py(px(8.))
+                            .gap(px(2.))
+                            .min_w_0()
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).line_clamp(2).child(link.title.clone()))
+                            .when(!link.description.is_empty(), |d| {
+                                d.child(div().text_size(px(12.)).text_color(t.text_secondary).line_clamp(2).child(link.description.clone()))
+                            })
+                            .child(div().text_size(px(11.)).text_color(t.text_ghost).child(link.site())),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     pub(super) fn render_file_cards(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hover_bg = t.overlay;
         msg.files

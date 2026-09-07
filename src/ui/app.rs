@@ -358,6 +358,9 @@ struct MessageVm {
     /// Files shared with the message (OneDrive), drawn as cards.
     #[serde(default)]
     files: Vec<crate::util::FileCard>,
+    /// The message's link previews, drawn as cards under the text.
+    #[serde(default)]
+    links: Vec<crate::util::LinkPreview>,
     /// Ours, shown the moment it was sent, until the service's copy lands
     /// (or the send fails). Its id is `pending-<ms>`.
     #[serde(default)]
@@ -1041,6 +1044,9 @@ pub struct AppRoot {
     file_drag_over: bool,
     /// What shared files' cards show of them, by file url.
     file_previews: HashMap<String, FilePreview>,
+    /// Link preview pictures by picture URL; `None` while loading or when
+    /// the fetch failed (the card then goes without).
+    link_thumbs: HashMap<String, Option<Arc<gpui::Image>>>,
     /// A text file open in full over the chat.
     text_viewer: Option<TextViewer>,
     /// A video playing, in its card or over the chat.
@@ -1783,6 +1789,7 @@ impl AppRoot {
             pending_files: Vec::new(),
             file_drag_over: std::env::var_os("TEAMS_DEBUG_DROPZONE").is_some(),
             file_previews: HashMap::new(),
+            link_thumbs: HashMap::new(),
             text_viewer: None,
             video_player: None,
             player_frame: None,
@@ -2052,6 +2059,7 @@ impl AppRoot {
     }
 
     pub(super) fn select_conversation(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        log::debug!("opened conversation {id}");
         // Selecting a conversation always returns to the chat view, with
         // the composer ready to type into.
         let was_away = self.view != AppView::Chat;

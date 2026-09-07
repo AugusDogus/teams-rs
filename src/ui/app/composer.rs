@@ -346,6 +346,7 @@ impl AppRoot {
             reactions: Vec::new(),
             reaction_users: HashMap::new(),
             images: vm_images,
+            links: Vec::new(),
             files: files
                 .iter()
                 .map(|(_, name)| crate::util::FileCard {
@@ -423,6 +424,19 @@ impl AppRoot {
                         entries.push(crate::util::file_property_entry(&uploaded, &site, &share_url, &share_id));
                     }
                     properties.insert("files".into(), serde_json::Value::String(serde_json::Value::Array(entries).to_string()));
+                }
+                // The first link's preview, as the official client attaches
+                // it when a URL is composed; a page that won't describe
+                // itself just goes without.
+                if let Some(url) = crate::util::composed_hrefs(&html).into_iter().next() {
+                    match client.url_info(&url).await {
+                        Ok((title, description, thumbnail)) if !title.is_empty() => {
+                            let entry = crate::util::link_property_entry(0, &url, &title, &description, &thumbnail);
+                            properties.insert("links".into(), serde_json::Value::String(serde_json::Value::Array(vec![entry]).to_string()));
+                        }
+                        Ok(_) => {}
+                        Err(e) => log::debug!("no link preview for {url}: {e:#}"),
+                    }
                 }
                 let properties = serde_json::Value::Object(properties);
                 // A message that is only files still needs a body.

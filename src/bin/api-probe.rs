@@ -189,6 +189,22 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "delete-own" => {
+            // Delete our newest message in a chat whose content contains a
+            // substring (a test message sent to the wrong place).
+            let conv = std::env::args().nth(2).context("need <conv>")?;
+            let needle = std::env::args().nth(3).context("need <needle>")?;
+            let msgs = client.get_messages(&conv, 20).await?;
+            let mine = msgs
+                .iter()
+                .filter(|m| m.from.as_deref().is_some_and(|f| f.ends_with(&me)))
+                .filter(|m| m.content.as_deref().unwrap_or("").contains(&needle))
+                .max_by_key(|m| m.id.parse::<i64>().unwrap_or(0))
+                .context("no such message of ours")?;
+            println!("deleting {} {:?}: {}", mine.id, mine.messagetype, mine.content.as_deref().unwrap_or(""));
+            client.delete_message(&conv, &mine.id).await?;
+            println!("deleted");
+        }
         "html" => {
             // Raw content of the newest messages in a chat that mention a substring.
             let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());
