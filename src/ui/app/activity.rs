@@ -1,0 +1,353 @@
+//! The activity feed: mentions, reactions and replies aimed at us. The
+//! official client reads them from the `48:notifications` conversation, one
+//! message per activity with `properties.activity` describing it; so do we.
+
+use super::*;
+
+/// The conversation the feed lives in.
+pub(super) const FEED_CONV: &str = "48:notifications";
+
+/// What an activity is about, from `activityType` and `activitySubtype`.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum ActivityKind {
+    /// `mention` (a channel) or `mentionInChat`; the subtype says who was
+    /// named: "person", "everyone", "channel", "team".
+    Mention { subtype: String },
+    /// `reaction` or `reactionInChat`, with the reaction key.
+    Reaction { key: String },
+    /// `reply` to our post, or `replyToReply` in a thread we're in.
+    Reply,
+    /// `msGraph`: an app's notice, the Calendar's mostly.
+    App { app: String, subtype: String },
+    Other(String),
+}
+
+/// One row of the feed.
+#[derive(Clone, Debug)]
+pub(super) struct ActivityVm {
+    /// The feed message's id.
+    pub(super) id: String,
+    /// When it happened, epoch ms: the feed's order and what "seen up to"
+    /// is measured in (a reaction row is updated in place as more arrive,
+    /// so its message id says when it first appeared).
+    pub(super) when_ms: i64,
+    pub(super) kind: ActivityKind,
+    pub(super) actor: String,
+    /// The actor's object id, for their avatar.
+    pub(super) actor_id: Option<String>,
+    /// When it happened, ISO-8601.
+    pub(super) when: String,
+    /// The message's text as the service previews it.
+    pub(super) preview: String,
+    /// The chat or channel it happened in.
+    pub(super) thread_id: String,
+    pub(super) message_id: Option<String>,
+    /// A channel post's root, which a reply's thread hangs off.
+    pub(super) reply_chain_id: Option<String>,
+    /// The channel's or group's name, when the service names it.
+    pub(super) topic: Option<String>,
+}
+
+impl ActivityVm {
+    /// Whether the source is a channel (posts with threads) rather than a chat.
+    pub(super) fn in_channel(&self) -> bool {
+        self.thread_id.ends_with("@thread.tacv2") || self.thread_id.ends_with("@thread.skype")
+    }
+}
+
+/// Feed messages to rows, newest first; deleted ones and ones without an
+/// activity are left out.
+pub(super) fn build_activity_list(msgs: Vec<Message>) -> Vec<ActivityVm> {
+    let mut rows: Vec<ActivityVm> = msgs.iter().filter_map(activity_row).collect();
+    rows.sort_by(|a, b| b.when_ms.cmp(&a.when_ms));
+    rows
+}
+
+fn activity_row(m: &Message) -> Option<ActivityVm> {
+    let props = m.properties.as_ref()?;
+    if props.get("deletetime").is_some() {
+        return None;
+    }
+    let a = props.get("activity")?;
+    // Ids come as numbers or strings depending on the activity.
+    let field = |k: &str| -> Option<String> {
+        match a.get(k)? {
+            serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    };
+    let kind_name = field("activityType").unwrap_or_default();
+    let subtype = field("activitySubtype").unwrap_or_default();
+    let kind = match kind_name.as_str() {
+        "mention" | "mentionInChat" => ActivityKind::Mention { subtype },
+        "reaction" | "reactionInChat" => ActivityKind::Reaction { key: subtype },
+        "reply" | "replyToReply" => ActivityKind::Reply,
+        "msGraph" => ActivityKind::App { app: field("sourceAppDisplayName").unwrap_or_else(|| "App".into()), subtype },
+        other => ActivityKind::Other(other.to_string()),
+    };
+    let actor_mri = field("sourceUserId").unwrap_or_default();
+    let actor_id = actor_mri.strip_prefix("8:orgid:").map(str::to_string);
+    let actor = field("sourceUserImDisplayName").unwrap_or_else(|| "Someone".into());
+    let when = field("activityTimestamp").or_else(|| m.composetime.clone()).unwrap_or_default();
+    let when_ms = chrono::DateTime::parse_from_rfc3339(&when)
+        .map(|t| t.timestamp_millis())
+        .unwrap_or_else(|_| m.id.parse().unwrap_or(0));
+    Some(ActivityVm {
+        id: m.id.clone(),
+        when_ms,
+        kind,
+        actor,
+        actor_id,
+        when,
+        preview: field("messagePreview").unwrap_or_default().replace("\r\n", " ").split_whitespace().collect::<Vec<_>>().join(" "),
+        thread_id: field("sourceThreadId").unwrap_or_default(),
+        message_id: field("sourceMessageId").filter(|id| id != "1"),
+        reply_chain_id: field("sourceReplyChainId"),
+        topic: field("sourceThreadTopic"),
+    })
+}
+
+impl AppRoot {
+    pub(in crate::ui) fn show_activity(&mut self, cx: &mut Context<Self>) {
+        self.transcript_leaving();
+        self.view = AppView::Activity;
+        self.mark_activity_seen();
+        self.load_activity(cx);
+        cx.notify();
+    }
+
+    /// Fetch the feed (the same page the official client asks for on
+    /// startup): once at startup and whenever the view opens.
+    pub(super) fn load_activity(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.loading_activity = true;
+        self.spawn_api(cx, async move { client.get_messages(FEED_CONV, 200).await }, |this, result, cx| {
+            this.loading_activity = false;
+            match result {
+                Ok(msgs) => {
+                    this.activity = build_activity_list(msgs);
+                    if this.view == AppView::Activity {
+                        this.mark_activity_seen();
+                    }
+                    let ids: Vec<String> = this.activity.iter().filter_map(|a| a.actor_id.clone()).collect();
+                    this.fetch_avatars_for(ids, cx);
+                    cx.notify();
+                }
+                Err(e) => log::warn!("activity feed: {e:#}"),
+            }
+        });
+    }
+
+    /// Rows newer than the last one seen with the feed open.
+    pub(super) fn activity_unread(&self) -> usize {
+        let seen = self.activity_seen.parse::<i64>().unwrap_or(0);
+        self.activity.iter().filter(|a| a.when_ms > seen).count()
+    }
+
+    fn mark_activity_seen(&mut self) {
+        let Some(newest) = self.activity.first() else { return };
+        if newest.when_ms.to_string() != self.activity_seen {
+            self.activity_seen = newest.when_ms.to_string();
+            store::save("activity-seen.json", &self.activity_seen);
+        }
+    }
+
+    /// Where an activity happened, as the row words it.
+    fn activity_place(&self, a: &ActivityVm) -> String {
+        if let Some(chat) = self.find_chat(&a.thread_id) {
+            if !chat.title.is_empty() {
+                return chat.title.clone();
+            }
+        }
+        match &a.topic {
+            Some(topic) => topic.clone(),
+            None if a.in_channel() => "a channel".into(),
+            None => "a chat".into(),
+        }
+    }
+
+    /// Go where an activity points: the message in its chat, a post's
+    /// thread in its channel, or the calendar for a meeting notice.
+    fn open_activity(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(a) = self.activity.get(ix).cloned() else { return };
+        self.mark_activity_seen();
+        if let ActivityKind::App { .. } = a.kind {
+            self.show_calendar(cx);
+            return;
+        }
+        if a.thread_id.is_empty() {
+            return;
+        }
+        let title = self.activity_place(&a);
+        let root = a.reply_chain_id.clone().or_else(|| a.message_id.clone());
+        let target = if a.in_channel() { root.clone() } else { a.message_id.clone() };
+        self.jump_to_message(a.thread_id.clone(), target, title, cx);
+        // A reply inside a channel post's thread: open that thread too.
+        if a.in_channel() && a.message_id.is_some() && a.message_id != root {
+            self.open_thread = root;
+        }
+    }
+
+    pub(super) fn render_activity(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let seen = self.activity_seen.parse::<i64>().unwrap_or(0);
+        let mut list = v_flex().id("activity").size_full().overflow_y_scroll().track_scroll(&self.activity_scroll).py(px(6.));
+        if self.activity.is_empty() {
+            return list.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .text_color(t.text_tertiary)
+                    .child(if self.loading_activity { "Loading activity…" } else { "Nothing here yet: mentions, reactions and replies to you will show up here." }),
+            );
+        }
+        for (ix, a) in self.activity.iter().enumerate() {
+            let unread = a.when_ms > seen;
+            // A 1:1 chat needs no naming: the actor is the chat.
+            let one_on_one = self.find_chat(&a.thread_id).is_some_and(|c| c.user_id.is_some());
+            let place = self.activity_place(a);
+            let in_place = if one_on_one { String::new() } else { format!(" in {place}") };
+            let (verb, face): (String, Option<AnyElement>) = match &a.kind {
+                ActivityKind::Mention { subtype } => (
+                    match subtype.as_str() {
+                        "everyone" => format!("mentioned everyone{in_place}"),
+                        "channel" | "team" => format!("mentioned {place}"),
+                        _ => format!("mentioned you{in_place}"),
+                    },
+                    None,
+                ),
+                ActivityKind::Reaction { key } => (format!("reacted to your message{in_place}"), Some(self.reaction_face(&reaction_key(key), 16.))),
+                ActivityKind::Reply => (format!("replied{in_place}"), None),
+                ActivityKind::App { app, subtype } => (
+                    match subtype.as_str() {
+                        "privateMeetingCreated" => format!("invited you to a meeting ({app})"),
+                        "privateMeetingUpdated" | "delegateMeetingUpdated" => format!("updated a meeting ({app})"),
+                        "privateMeetingCanceled" => format!("canceled a meeting ({app})"),
+                        _ => format!("sent a notice ({app})"),
+                    },
+                    None,
+                ),
+                ActivityKind::Other(kind) => (kind.clone(), None),
+            };
+            let avatar_id = a.actor_id.clone().unwrap_or_default();
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("activity-{}", a.id)))
+                    .mx(px(8.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .gap(px(10.))
+                    .items_start()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .active(|d| d.opacity(0.7))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_activity(ix, cx)))
+                    .child(div().size(px(8.)).mt(px(14.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
+                    .child(self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), 36.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                h_flex()
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .min_w_0()
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
+                                    .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(verb))
+                                    .children(face),
+                            )
+                            .when(!a.preview.is_empty(), |d| {
+                                d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(a.preview.clone()))
+                            }),
+                    )
+                    .children(rel_time(&a.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age))),
+            );
+        }
+        list
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    fn feed_message(id: &str, activity: serde_json::Value) -> Message {
+        Message {
+            id: id.into(),
+            properties: Some(serde_json::json!({ "activity": activity })),
+            ..Message::default()
+        }
+    }
+
+    /// Rows as captured on 2026-09-01: a mention in a group chat and a
+    /// reaction in a channel thread, whose ids are strings there.
+    #[test]
+    fn feed_messages_become_rows_newest_first() {
+        let rows = build_activity_list(vec![
+            feed_message(
+                "1787694603999",
+                serde_json::json!({
+                    "activityType": "reaction", "activitySubtype": "like",
+                    "activityTimestamp": "2026-08-25T22:04:06.308Z",
+                    "sourceThreadId": "19:DDIn@thread.tacv2", "sourceMessageId": "1787694603183",
+                    "sourceReplyChainId": "1787668541887", "sourceUserId": "8:orgid:5332",
+                    "sourceUserImDisplayName": "Jasper Pandya", "messagePreview": "It won't be available today.",
+                    "sourceThreadTopic": "Technical Development"
+                }),
+            ),
+            feed_message(
+                "1788274511925",
+                serde_json::json!({
+                    "activityType": "mentionInChat", "activitySubtype": "person",
+                    "activityTimestamp": "2026-09-01T14:55:10.972Z",
+                    "sourceThreadId": "19:2f5f@thread.v2", "sourceMessageId": 1788274510972i64,
+                    "sourceReplyChainId": 1788274510972i64, "sourceUserId": "8:orgid:0e75",
+                    "sourceUserImDisplayName": "Julian Ashford",
+                    "messagePreview": "How I imagine Augie Luebbers feels\r\nabout August", "sourceThreadTopic": "App Dev Team"
+                }),
+            ),
+        ]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].actor, "Julian Ashford");
+        assert_eq!(rows[0].kind, ActivityKind::Mention { subtype: "person".into() });
+        assert_eq!(rows[0].message_id.as_deref(), Some("1788274510972"));
+        assert_eq!(rows[0].preview, "How I imagine Augie Luebbers feels about August");
+        assert!(!rows[0].in_channel());
+        assert_eq!(rows[1].kind, ActivityKind::Reaction { key: "like".into() });
+        assert_eq!(rows[1].actor_id.as_deref(), Some("5332"));
+        assert_eq!(rows[1].reply_chain_id.as_deref(), Some("1787668541887"));
+        assert!(rows[1].in_channel());
+    }
+
+    #[test]
+    fn deleted_and_meeting_notices_are_handled() {
+        let rows = build_activity_list(vec![
+            Message {
+                id: "1".into(),
+                properties: Some(serde_json::json!({ "deletetime": 1788273072549i64 })),
+                ..Message::default()
+            },
+            feed_message(
+                "2",
+                serde_json::json!({
+                    "activityType": "msGraph", "activitySubtype": "privateMeetingCreated",
+                    "sourceThreadId": "", "sourceMessageId": "1",
+                    "sourceUserId": "28:app:9b3f", "sourceUserImDisplayName": "Julian Ashford",
+                    "messagePreview": "Ask Larkspur - Touch Base", "sourceAppDisplayName": "Calendar"
+                }),
+            ),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, ActivityKind::App { app: "Calendar".into(), subtype: "privateMeetingCreated".into() });
+        assert_eq!(rows[0].message_id, None);
+        assert_eq!(rows[0].actor_id, None);
+    }
+}

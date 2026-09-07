@@ -70,6 +70,8 @@ impl AppRoot {
             selected: self.selected.clone(),
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,
+            activity_active: self.view == AppView::Activity,
+            activity_unread: self.activity_unread(),
             look: self.look(),
             my_id: self.my_id.clone(),
             my_name: self.my_name.clone(),
@@ -465,6 +467,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let title: AnyElement = match self.view {
             AppView::Calendar => self.cal_title().into_any_element(),
+            AppView::Activity => "Activity".into_any_element(),
             AppView::Chat => match self.selected.as_deref().and_then(|id| self.find_chat(id)) {
                 Some(chat) if chat.title == self.selected_title => self.chat_title_el(chat),
                 _ => self.selected_title.clone().into_any_element(),

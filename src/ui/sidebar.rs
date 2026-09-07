@@ -36,6 +36,9 @@ pub struct SidebarData {
     /// The chat view is showing (so the selected chat's row is highlighted).
     pub chat_view: bool,
     pub calendar_active: bool,
+    pub activity_active: bool,
+    /// Feed rows newer than the last look at the feed.
+    pub activity_unread: usize,
     pub look: Look,
     pub my_id: String,
     pub my_name: String,
@@ -412,8 +415,26 @@ impl Render for SidebarView {
         );
 
         let calendar_active = self.data.calendar_active;
+        let activity_active = self.data.activity_active;
+        let activity_unread = self.data.activity_unread;
         let action = move |id: &'static str, ic: IconName, label: &'static str| {
-            let selected = id == "act-calendar" && calendar_active;
+            let selected = (id == "act-calendar" && calendar_active) || (id == "act-activity" && activity_active);
+            let badge = (id == "act-activity" && activity_unread > 0).then(|| {
+                div()
+                    .ml_auto()
+                    .px(px(6.))
+                    .h(px(18.))
+                    .min_w(px(18.))
+                    .rounded(px(9.))
+                    .bg(t.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(gpui::white())
+                    .child(if activity_unread > 99 { "99+".to_string() } else { activity_unread.to_string() })
+            });
             div()
                 .id(id)
                 .h(px(32.))
@@ -442,6 +463,7 @@ impl Render for SidebarView {
                         .text_color(t.text_secondary)
                         .child(label),
                 )
+                .children(badge)
         };
 
         let scroll_handle = self.scroll.base_handle().clone();
@@ -519,6 +541,10 @@ impl Render for SidebarView {
                     .child(
                         action("act-search", IconName::Search, "Search")
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_search(cx)))),
+                    )
+                    .child(
+                        action("act-activity", IconName::Bell, "Activity")
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
                     )
                     .child(
                         action("act-calendar", IconName::Calendar, "Calendar")

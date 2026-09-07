@@ -19,6 +19,8 @@ mod presence;
 mod calendar;
 mod calls;
 mod typing;
+mod activity;
+use activity::*;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -101,6 +103,7 @@ impl WidthTween {
 enum AppView {
     Chat,
     Calendar,
+    Activity,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -1137,6 +1140,12 @@ pub struct AppRoot {
     /// Whether our window is the active one (no notification for the open
     /// chat while it is).
     window_active: bool,
+    /// The activity feed, newest first.
+    activity: Vec<ActivityVm>,
+    /// The newest feed row's time (epoch ms) as of the last look at the feed.
+    activity_seen: String,
+    loading_activity: bool,
+    activity_scroll: ScrollHandle,
     /// Who is composing, per conversation, from typing pushes.
     typing_by_conv: HashMap<String, Vec<typing::Typist>>,
     /// The conversation we last told we were typing, and when.
@@ -1499,6 +1508,8 @@ impl AppRoot {
                 selected: None,
                 chat_view: true,
                 calendar_active: false,
+                activity_active: false,
+                activity_unread: 0,
                 look: Look { streamer: prefs.streamer_mode, avatars: Arc::new(HashMap::new()) },
                 my_id: my_id.clone(),
                 my_name: my_name.clone(),
@@ -1643,6 +1654,7 @@ impl AppRoot {
             dark,
             view: match std::env::var("TEAMS_VIEW").as_deref() {
                 Ok("calendar") => AppView::Calendar,
+                Ok("activity") => AppView::Activity,
                 _ => AppView::Chat,
             },
             folders: Vec::new(),
@@ -1814,6 +1826,10 @@ impl AppRoot {
             shared_events: Vec::new(),
             own_events: Vec::new(),
             window_active: true,
+            activity: Vec::new(),
+            activity_seen: store::load::<String>("activity-seen.json").unwrap_or_default(),
+            loading_activity: false,
+            activity_scroll: ScrollHandle::new(),
             typing_by_conv: HashMap::new(),
             typing_sent: None,
             notify_sound: None,
@@ -1945,6 +1961,7 @@ impl AppRoot {
         })
         .detach();
         this.load_updates(false, cx);
+        this.load_activity(cx);
         this.refresh_folders(cx);
         // For screenshots: files to stage on the composer at startup
         // (TEAMS_STAGE_FILES, PATH-style list), as a drop would.
@@ -2555,6 +2572,7 @@ impl Render for AppRoot {
         let t = Theme::current(cx);
         let body = match self.view {
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
+            AppView::Activity => self.render_activity(cx).into_any_element(),
             AppView::Chat => self.render_transcript(cx).into_any_element(),
         };
         let main = v_flex()
