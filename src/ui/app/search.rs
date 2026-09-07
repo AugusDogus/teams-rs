@@ -18,6 +18,9 @@ impl AppRoot {
 
     pub(super) fn close_search(&mut self, cx: &mut Context<Self>) {
         self.search_open = false;
+        // Focus was on the palette's field; hand it back so the next
+        // shortcut lands (the composer in a chat, else the window itself).
+        self.composer_focus_pending = true;
         self.search_mode = SearchMode::All;
         self.search_query.clear();
         self.people_results.clear();
@@ -83,118 +86,347 @@ impl AppRoot {
     }
 
     /// Waku-style search / new-chat command palette overlay.
-    pub(super) fn render_search_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::current(cx);
-        let q = self.search_query.trim().to_lowercase();
-        let people_only = self.search_mode == SearchMode::People;
-        let forward_msg = match &self.search_mode {
-            SearchMode::Forward(id) => Some(id.clone()),
-            _ => None,
-        };
+    /// Change what the palette is for, from the root or back to it, and
+    /// start with an empty field.
+    pub(super) fn enter_search_mode(&mut self, mode: SearchMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_mode = mode;
+        self.search.update(cx, |state, cx| state.set_value("", window, cx));
+        self.search_query.clear();
+        self.people_results.clear();
+        self.message_hits.clear();
+        self.search_ix = 0;
+        self.search_focus_pending = true;
+        cx.notify();
+    }
 
-        let chat_matches: Vec<ChatVm> = self
-            .folders
+    /// What the palette lists for its mode and query: the groups in order,
+    /// like T3 Code's command palette. Empty at the root: actions and the
+    /// recent chats; typing searches actions, chats, people and messages,
+    /// and a leading `>` keeps to actions.
+    fn palette_groups(&self, cx: &mut Context<Self>) -> Vec<PaletteGroup> {
+        let t = Theme::current(cx);
+        let raw = self.search_query.trim();
+        let actions_only = raw.starts_with('>');
+        let q = raw.trim_start_matches('>').trim().to_lowercase();
+        let mut groups: Vec<PaletteGroup> = Vec::new();
+        let chat_item = |this: &Self, c: &ChatVm, action: PaletteAction| PaletteItem {
+            id: SharedString::from(format!("sr-c-{}", c.id)),
+            leading: this.look().chat_avatar_el(c, 26.),
+            title: this.chat_title_el(c),
+            subtitle: this.chat_description(c),
+            trailing: c.last_time.as_deref().and_then(rel_time),
+            action,
+        };
+        match &self.search_mode {
+            SearchMode::Forward(msg_id) => {
+                let items: Vec<PaletteItem> = self
+                    .chats_matching(&q, if q.is_empty() { 12 } else { 8 })
+                    .iter()
+                    .map(|c| chat_item(self, c, PaletteAction::ForwardTo { conv: c.id.clone(), msg_id: msg_id.clone() }))
+                    .collect();
+                groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items });
+            }
+            SearchMode::People => {
+                if q.is_empty() {
+                    // The people from the recent 1:1 chats, newest first.
+                    let mut seen: HashSet<String> = HashSet::new();
+                    let items: Vec<PaletteItem> = self
+                        .recent
+                        .iter()
+                        .filter_map(|c| c.user_id.clone().map(|uid| (uid, c)))
+                        .filter(|(uid, _)| seen.insert(uid.clone()))
+                        .take(12)
+                        .map(|(uid, c)| {
+                            let person = Person { object_id: uid.clone(), display_name: c.title.clone(), email: None };
+                            PaletteItem {
+                                id: SharedString::from(format!("sr-p-{uid}")),
+                                leading: self.avatar_el(&self.shown_name(&c.title), &uid, Some(&uid), 26., cx),
+                                title: self.name_el(&c.title),
+                                subtitle: Some(availability_label(self.presence_by_id.get(&uid).map(String::as_str)).to_string()),
+                                trailing: c.last_time.as_deref().and_then(rel_time),
+                                action: PaletteAction::OpenPerson(person),
+                            }
+                        })
+                        .collect();
+                    groups.push(PaletteGroup { label: "Recent people", items });
+                } else {
+                    let items: Vec<PaletteItem> = self
+                        .people_results
+                        .iter()
+                        .map(|p| PaletteItem {
+                            id: SharedString::from(format!("sr-p-{}", p.object_id)),
+                            leading: self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 26., cx),
+                            title: self.name_el(&p.display_name),
+                            subtitle: p.email.clone(),
+                            trailing: None,
+                            action: PaletteAction::OpenPerson(p.clone()),
+                        })
+                        .collect();
+                    groups.push(PaletteGroup { label: "People", items });
+                }
+            }
+            SearchMode::Status => {
+                let current = self.my_presence.as_ref().and_then(|p| p.availability.as_deref());
+                let items: Vec<PaletteItem> = AVAILABILITIES
+                    .iter()
+                    .filter(|(_, label)| q.is_empty() || label.to_lowercase().contains(&q))
+                    .map(|(key, label)| PaletteItem {
+                        id: SharedString::from(format!("sr-s-{key}")),
+                        leading: div()
+                            .size(px(26.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().size(px(10.)).rounded_full().bg(presence_color(Some(key), &t)))
+                            .into_any_element(),
+                        title: (*label).into_any_element(),
+                        subtitle: (current == Some(key)).then(|| "Current status".to_string()),
+                        trailing: None,
+                        action: PaletteAction::SetStatus(key),
+                    })
+                    .collect();
+                groups.push(PaletteGroup { label: "Set status", items });
+            }
+            SearchMode::All => {
+                let primary = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+                let theme_title = if self.dark { "Switch to the light theme" } else { "Switch to the dark theme" };
+                let actions: [(&str, &str, AnyElement, Option<String>, PaletteAction); 6] = [
+                    ("act-new", "New chat", icon("pencil", 15., t.text_secondary).into_any_element(), Some(format!("{primary}N")), PaletteAction::Submenu(SearchMode::People)),
+                    ("act-calendar", "Calendar", Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary}4")), PaletteAction::Calendar),
+                    ("act-activity", "Activity", Icon::new(IconName::Bell).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary}1")), PaletteAction::Activity),
+                    ("act-status", "Set status…", icon("clock", 15., t.text_secondary).into_any_element(), None, PaletteAction::Submenu(SearchMode::Status)),
+                    ("act-theme", theme_title, icon("appearance", 15., t.text_secondary).into_any_element(), None, PaletteAction::ToggleTheme),
+                    ("act-settings", "Open settings", Icon::new(IconName::Settings).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary},")), PaletteAction::Settings),
+                ];
+                let items: Vec<PaletteItem> = actions
+                    .into_iter()
+                    .filter(|(_, title, _, _, _)| q.is_empty() || title.to_lowercase().contains(&q))
+                    .map(|(id, title, glyph, shortcut, action)| PaletteItem {
+                        id: SharedString::from(id),
+                        leading: div().size(px(26.)).flex().items_center().justify_center().child(glyph).into_any_element(),
+                        title: title.into_any_element(),
+                        subtitle: None,
+                        trailing: shortcut,
+                        action,
+                    })
+                    .collect();
+                if !items.is_empty() {
+                    groups.push(PaletteGroup { label: "Actions", items });
+                }
+                if actions_only {
+                    return groups;
+                }
+                let chats: Vec<PaletteItem> = self
+                    .chats_matching(&q, if q.is_empty() { 12 } else { 8 })
+                    .iter()
+                    .map(|c| chat_item(self, c, PaletteAction::OpenChat { id: c.id.clone(), title: c.title.clone() }))
+                    .collect();
+                if !chats.is_empty() {
+                    groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items: chats });
+                }
+                if !q.is_empty() && !self.people_results.is_empty() {
+                    let items: Vec<PaletteItem> = self
+                        .people_results
+                        .iter()
+                        .map(|p| PaletteItem {
+                            id: SharedString::from(format!("sr-p-{}", p.object_id)),
+                            leading: self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 26., cx),
+                            title: self.name_el(&p.display_name),
+                            subtitle: p.email.clone(),
+                            trailing: None,
+                            action: PaletteAction::OpenPerson(p.clone()),
+                        })
+                        .collect();
+                    groups.push(PaletteGroup { label: "People", items });
+                }
+                if !q.is_empty() && !self.message_hits.is_empty() {
+                    let items: Vec<PaletteItem> = self
+                        .message_hits
+                        .iter()
+                        .map(|hit| {
+                            let preview = html_to_text(&hit.preview).replace('\n', " ");
+                            let title = if hit.sender.is_empty() {
+                                preview.clone().into_any_element()
+                            } else {
+                                h_flex().child(self.name_el(&hit.sender)).child(format!(": {preview}")).into_any_element()
+                            };
+                            let sender = if hit.sender.is_empty() { "Message".to_string() } else { hit.sender.clone() };
+                            PaletteItem {
+                                id: SharedString::from(format!("sr-m-{}", hit.conversation_id)),
+                                leading: self.avatar_el(&self.shown_name(&sender), &hit.conversation_id, None, 26., cx),
+                                title,
+                                subtitle: Some(preview.chars().take(80).collect()),
+                                trailing: None,
+                                action: PaletteAction::OpenChat { id: hit.conversation_id.clone(), title: "Chat".into() },
+                            }
+                        })
+                        .collect();
+                    groups.push(PaletteGroup { label: "Messages", items });
+                }
+            }
+        }
+        groups
+    }
+
+    /// Chats and channels whose title has `q` (all of the recent ones when
+    /// it is empty), newest first, without repeats.
+    fn chats_matching(&self, q: &str, limit: usize) -> Vec<ChatVm> {
+        let mut seen: HashSet<String> = HashSet::new();
+        self.folders
             .iter()
             .flat_map(|f| f.chats.iter())
             .chain(self.recent.iter())
             .chain(self.teams.iter().flat_map(|tm| tm.channels.iter()))
-            .filter(|c| q.is_empty() || c.title.to_lowercase().contains(&q))
-            .take(8)
+            .filter(|c| q.is_empty() || c.title.to_lowercase().contains(q))
+            .filter(|c| seen.insert(c.id.clone()))
+            .take(limit)
             .cloned()
-            .collect();
-        let chat_matches = if people_only { Vec::new() } else { chat_matches };
-        let has_chats = !chat_matches.is_empty();
+            .collect()
+    }
+
+    /// A chat's second line in the palette: what kind of place it is.
+    fn chat_description(&self, c: &ChatVm) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(team) = self.teams.iter().find(|t| t.channels.iter().any(|ch| ch.id == c.id)) {
+            parts.push(format!("Channel in {}", team.name));
+        } else if c.is_meeting() {
+            parts.push("Meeting chat".into());
+        } else if c.user_id.is_some() {
+            if let Some(a) = c.user_id.as_ref().and_then(|uid| self.presence_by_id.get(uid)) {
+                parts.push(availability_label(Some(a)).to_string());
+            }
+        } else if !c.members_label.is_empty() && c.titled {
+            parts.push(c.members_label.clone());
+        } else {
+            parts.push(format!("Group · {} members", c.member_ids.len() + 1));
+        }
+        if self.selected.as_deref() == Some(c.id.as_str()) {
+            parts.push("Current chat".into());
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    pub(super) fn palette_item_count(&self, cx: &mut Context<Self>) -> usize {
+        self.palette_groups(cx).iter().map(|g| g.items.len()).sum()
+    }
+
+    pub(super) fn run_highlighted_palette_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let action = self
+            .palette_groups(cx)
+            .into_iter()
+            .flat_map(|g| g.items)
+            .nth(self.search_ix)
+            .map(|item| item.action);
+        if let Some(action) = action {
+            self.run_palette_action(action, window, cx);
+        }
+    }
+
+    fn run_palette_action(&mut self, action: PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            PaletteAction::OpenChat { id, title } => {
+                self.close_search(cx);
+                self.select_conversation(id, title, cx);
+            }
+            PaletteAction::OpenPerson(person) => {
+                self.open_person_chat(&person, cx);
+                if self.search_open {
+                    self.close_search(cx);
+                }
+            }
+            PaletteAction::ForwardTo { conv, msg_id } => self.forward_to(conv, &msg_id, cx),
+            PaletteAction::Submenu(mode) => self.enter_search_mode(mode, window, cx),
+            PaletteAction::Calendar => {
+                self.close_search(cx);
+                self.show_calendar(cx);
+            }
+            PaletteAction::Activity => {
+                self.close_search(cx);
+                self.show_activity(cx);
+            }
+            PaletteAction::Settings => {
+                self.close_search(cx);
+                self.open_settings(crate::ui::settings::SettingsPage::General, cx);
+            }
+            PaletteAction::ToggleTheme => {
+                self.close_search(cx);
+                let pref = if self.dark { crate::theme::ThemePreference::Light } else { crate::theme::ThemePreference::Dark };
+                self.set_theme_preference(pref, window, cx);
+            }
+            PaletteAction::SetStatus(key) => {
+                self.close_search(cx);
+                self.set_my_availability(key, PresenceDuration::UntilReset, cx);
+            }
+        }
+    }
+
+    pub(super) fn render_search_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let q = self.search_query.trim();
+        let groups = self.palette_groups(cx);
+        let total: usize = groups.iter().map(|g| g.items.len()).sum();
+        let highlighted = self.search_ix.min(total.saturating_sub(1));
+        let in_submenu = self.search_mode != SearchMode::All;
+        let crumb: Option<&str> = match &self.search_mode {
+            SearchMode::All => None,
+            SearchMode::People => Some("New chat"),
+            SearchMode::Forward(_) => Some("Forward to"),
+            SearchMode::Status => Some("Set status"),
+        };
 
         let mut results = v_flex().p(px(6.)).gap(px(1.));
-        if !chat_matches.is_empty() {
-            results = results.child(overlay_section_label("Chats", t));
-            for c in chat_matches {
-                let avatar = self.look().chat_avatar_el(&c, 26.);
-                let (id, title) = (c.id.clone(), c.title.clone());
-                let fwd = forward_msg.clone();
-                results = results.child(
-                    overlay_row(SharedString::from(format!("sr-c-{}", c.id)), avatar, self.chat_title_el(&c), None, t, self.prefs.streamer_mode)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            match &fwd {
-                                Some(msg_id) => {
-                                    let msg_id = msg_id.clone();
-                                    this.forward_to(id.clone(), &msg_id, cx);
-                                }
-                                None => {
-                                    this.close_search(cx);
-                                    this.select_conversation(id.clone(), title.clone(), cx);
-                                }
-                            }
-                        })),
-                );
+        let mut flat_ix = 0usize;
+        for group in groups {
+            if group.items.is_empty() {
+                continue;
+            }
+            results = results.child(overlay_section_label(group.label, t));
+            for item in group.items {
+                let selected = flat_ix == highlighted;
+                flat_ix += 1;
+                let action = item.action.clone();
+                let row = overlay_row(item.id, item.leading, item.title, item.subtitle.as_deref(), t, self.prefs.streamer_mode)
+                    .when(selected, |d| d.bg(t.sidebar_item_background))
+                    .when_some(item.trailing, |d, hint| {
+                        d.child(div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(hint))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| this.run_palette_action(action.clone(), window, cx)));
+                results = results.child(row);
             }
         }
-        if !self.people_results.is_empty() && forward_msg.is_none() {
-            results = results.child(overlay_section_label("People", t));
-            for p in &self.people_results {
-                let avatar = self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 26., cx);
-                let person = p.clone();
-                results = results.child(
-                    overlay_row(
-                        SharedString::from(format!("sr-p-{}", p.object_id)),
-                        avatar,
-                        self.name_el(&p.display_name),
-                        p.email.as_deref(),
-                        t,
-                        self.prefs.streamer_mode,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_person_chat(&person, cx))),
-                );
-            }
-        }
-        if !self.message_hits.is_empty() && !people_only && forward_msg.is_none() {
-            results = results.child(overlay_section_label("Messages", t));
-            for hit in &self.message_hits {
-                let preview = html_to_text(&hit.preview).replace('\n', " ");
-                let title = if hit.sender.is_empty() {
-                    preview.clone().into_any_element()
-                } else {
-                    h_flex().child(self.name_el(&hit.sender)).child(format!(": {preview}")).into_any_element()
-                };
-                let conv = hit.conversation_id.clone();
-                let sender = if hit.sender.is_empty() {
-                    "Message".to_string()
-                } else {
-                    hit.sender.clone()
-                };
-                let subtitle: String = preview.chars().take(80).collect();
-                results = results.child(
-                    overlay_row(
-                        SharedString::from(format!("sr-m-{}", conv)),
-                        self.avatar_el(&self.shown_name(&sender), &conv, None, 26., cx),
-                        title,
-                        Some(subtitle.as_str()),
-                        t,
-                        self.prefs.streamer_mode,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_search(cx);
-                        this.select_conversation(conv.clone(), "Chat".into(), cx);
-                    })),
-                );
-            }
-        }
-        let empty = !has_chats
-            && self.people_results.is_empty()
-            && (people_only || self.message_hits.is_empty());
-        if empty {
+        if total == 0 {
             results = results.child(
                 div()
                     .p(px(16.))
                     .text_size(px(13.))
                     .text_color(t.text_tertiary)
-                    .child(match (q.is_empty(), people_only) {
-                        (true, true) => "Type a name to start a chat",
-                        (true, false) => "Type to search messages, people, and chats",
-                        (false, _) => "No matches",
+                    .child(match (&self.search_mode, q.is_empty()) {
+                        (SearchMode::People, true) => "Type a name to find someone",
+                        (SearchMode::People, false) if q.len() < 2 => "Keep typing…",
+                        (_, false) => "No matches",
+                        _ => "Nothing here yet",
                     }),
             );
         }
+        let kbd = |keys: &'static str, what: &'static str| {
+            h_flex()
+                .gap(px(5.))
+                .items_center()
+                .child(
+                    div()
+                        .px(px(5.))
+                        .h(px(18.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(t.border)
+                        .flex()
+                        .items_center()
+                        .text_size(px(10.5))
+                        .text_color(t.text_secondary)
+                        .child(keys),
+                )
+                .child(div().text_size(px(11.)).text_color(t.text_ghost).child(what))
+        };
 
         div()
             .id("search-overlay")
@@ -225,24 +457,22 @@ impl AppRoot {
                             .items_center()
                             .border_b_1()
                             .border_color(t.border)
-                            .child(
-                                Icon::new(if people_only { IconName::Plus } else { IconName::Search })
-                                    .size(px(16.))
-                                    .text_color(t.text_tertiary),
-                            )
-                            .child(div().flex_1().child(Input::new(&self.search).appearance(false)))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(t.text_ghost)
-                                    .child(if forward_msg.is_some() {
-                                        "forward to · esc closes"
-                                    } else if people_only {
-                                        "new chat · esc closes"
-                                    } else {
-                                        "esc closes"
-                                    }),
-                            ),
+                            .child(Icon::new(IconName::Search).size(px(16.)).text_color(t.text_tertiary))
+                            .when_some(crumb, |d, crumb| {
+                                d.child(
+                                    div()
+                                        .px(px(7.))
+                                        .h(px(22.))
+                                        .rounded(px(6.))
+                                        .bg(t.sidebar_item_background)
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(12.))
+                                        .text_color(t.text_secondary)
+                                        .child(crumb),
+                                )
+                            })
+                            .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
                     )
                     .child(
                         div()
@@ -251,7 +481,50 @@ impl AppRoot {
                             .min_h_0()
                             .overflow_y_scroll()
                             .child(results),
+                    )
+                    .child(
+                        h_flex()
+                            .h(px(32.))
+                            .px(px(12.))
+                            .gap(px(14.))
+                            .items_center()
+                            .border_t_1()
+                            .border_color(t.border)
+                            .child(kbd("↑↓", "Navigate"))
+                            .child(kbd("↵", "Open"))
+                            .when(in_submenu, |d| d.child(kbd("⌫", "Back")))
+                            .child(kbd("Esc", "Close")),
                     ),
             )
     }
+}
+
+/// One row of the palette.
+struct PaletteItem {
+    id: SharedString,
+    leading: AnyElement,
+    title: AnyElement,
+    subtitle: Option<String>,
+    /// A shortcut or a time, at the right.
+    trailing: Option<String>,
+    action: PaletteAction,
+}
+
+struct PaletteGroup {
+    label: &'static str,
+    items: Vec<PaletteItem>,
+}
+
+/// What choosing a palette row does.
+#[derive(Clone)]
+enum PaletteAction {
+    OpenChat { id: String, title: String },
+    OpenPerson(Person),
+    ForwardTo { conv: String, msg_id: String },
+    Submenu(SearchMode),
+    Calendar,
+    Activity,
+    Settings,
+    ToggleTheme,
+    SetStatus(&'static str),
 }

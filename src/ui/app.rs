@@ -182,6 +182,8 @@ enum SearchMode {
     People,
     /// Chats only; picking one forwards this message id to it.
     Forward(String),
+    /// The presence choices, as a submenu of the palette.
+    Status,
 }
 
 #[derive(Clone)]
@@ -967,6 +969,8 @@ pub struct AppRoot {
     emoji_by_unicode: Vec<(String, String)>,
     search_query: String,
     search_open: bool,
+    /// The palette row the keyboard is on.
+    search_ix: usize,
     /// What the search overlay is for: everything, or starting a chat
     /// (people only).
     search_mode: SearchMode,
@@ -1623,7 +1627,10 @@ impl AppRoot {
         cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.search_query = input.read(cx).value().to_string();
-                this.run_people_search(cx);
+                this.search_ix = 0;
+                if matches!(this.search_mode, SearchMode::All | SearchMode::People) {
+                    this.run_people_search(cx);
+                }
                 cx.notify();
             }
         })
@@ -1770,6 +1777,7 @@ impl AppRoot {
             input,
             search,
             search_query: String::new(),
+            search_ix: 0,
             sidebar_search,
             sidebar_filter: String::new(),
             sidebar_filter_ix: 0,
@@ -2657,8 +2665,8 @@ impl Render for AppRoot {
             let handle = self.thread_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
-        if self.view == AppView::Chat && !self.search_open && std::mem::take(&mut self.composer_focus_pending) {
-            let handle = self.input.read(cx).focus_handle(cx);
+        if !self.search_open && std::mem::take(&mut self.composer_focus_pending) {
+            let handle = if self.view == AppView::Chat { self.input.read(cx).focus_handle(cx) } else { self.focus_handle.clone() };
             window.focus(&handle, cx);
         }
         if std::mem::take(&mut self.thread_clear_pending) {
@@ -2738,15 +2746,39 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 }
             }))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Enter, window, cx| {
+                if this.search_open {
+                    this.run_highlighted_palette_item(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Backspace, window, cx| {
+                // Backspace on an empty field steps a submenu back to the root.
+                if this.search_open && this.search_query.is_empty() && this.search_mode != SearchMode::All {
+                    this.enter_search_mode(SearchMode::All, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
-                if this.sidebar_filter_focused(window, cx) && !this.sidebar_filter.is_empty() {
+                if this.search_open {
+                    this.search_ix = this.search_ix.saturating_sub(1);
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if this.sidebar_filter_focused(window, cx) && !this.sidebar_filter.is_empty() {
                     this.sidebar_filter_ix = this.sidebar_filter_ix.saturating_sub(1);
                     cx.notify();
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveDown, window, cx| {
-                if this.sidebar_filter_focused(window, cx) && !this.sidebar_filter.is_empty() {
+                if this.search_open {
+                    let n = this.palette_item_count(cx);
+                    if n > 0 {
+                        this.search_ix = (this.search_ix + 1).min(n - 1);
+                    }
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if this.sidebar_filter_focused(window, cx) && !this.sidebar_filter.is_empty() {
                     let n = this.sidebar_matches().len();
                     if n > 0 {
                         this.sidebar_filter_ix = (this.sidebar_filter_ix + 1).min(n - 1);

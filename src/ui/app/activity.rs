@@ -126,6 +126,7 @@ impl AppRoot {
     pub(in crate::ui) fn show_activity(&mut self, cx: &mut Context<Self>) {
         self.transcript_leaving();
         self.view = AppView::Activity;
+        self.composer_focus_pending = true;
         self.mark_activity_seen();
         self.load_activity(cx);
         cx.notify();
