@@ -166,7 +166,10 @@ impl Render for ComposerView {
                     .w_full()
                     .max_w(px(MAX_W))
                     .when_some(picker, |col, picker| col.child(picker))
-                    .px(px(16.))
+                    // Even air around the box: the sides match what the
+                    // transcript's padding leaves above and the hint's line
+                    // leaves below.
+                    .px(px(24.))
                     .pt(px(4.))
                     .pb(px(6.))
                     .child(
