@@ -80,6 +80,13 @@ impl Overlay {
         Self { backdrop: false, dismiss_on_click: false, ..Self::popover(id, at, priority) }
     }
 
+    /// The backdrop ignores clicks: the overlay closes only by its own
+    /// controls (a form with a draft in it).
+    pub(super) fn keep_on_backdrop_click(mut self) -> Self {
+        self.dismiss_on_click = false;
+        self
+    }
+
     /// Which corner of the popover meets its anchor point (default top-left).
     pub(super) fn anchor(mut self, corner: gpui::Anchor) -> Self {
         self.anchor = Some(corner);
@@ -221,6 +228,7 @@ impl Layer {
         Layer::NewSectionDialog,
         Layer::RenameDialog,
         Layer::EventPicker,
+        Layer::NewEventForm,
         Layer::DurationDialog,
         Layer::PresenceMenu,
         Layer::SidebarMenu,
@@ -230,7 +238,6 @@ impl Layer {
         Layer::ProfileCard,
         Layer::EventFlyout,
         Layer::EventModal,
-        Layer::NewEventForm,
     ];
 }
 

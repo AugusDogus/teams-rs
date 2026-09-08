@@ -1100,14 +1100,27 @@ pub struct AppRoot {
     new_event_sending: bool,
     event_title_input: Entity<InputState>,
     event_attendee_input: Entity<InputState>,
+    event_optional_input: Entity<InputState>,
     event_location_input: Entity<InputState>,
     event_body_input: Entity<TextareaState>,
     attendee_results: Vec<Person>,
+    /// Which field the suggestions are for.
+    attendee_results_for_optional: bool,
     attendee_seq: u64,
-    /// Where the attendee field was painted: the suggestions hang from it.
+    schedule_seq: u64,
+    /// Where the attendee fields were painted: the suggestions hang from them.
     attendee_zone: Zone,
-    attendee_clear_pending: bool,
-    attendee_focus_pending: bool,
+    optional_zone: Zone,
+    /// A field to clear or focus next frame (`true` for the optional one).
+    attendee_clear_pending: Option<bool>,
+    attendee_focus_pending: Option<bool>,
+    /// Our address, for free/busy beside the people we invite.
+    my_email: Option<String>,
+    /// Our Outlook categories, once fetched: name and colour preset.
+    event_categories: Option<Vec<(String, String)>>,
+    event_preview_scroll: ScrollHandle,
+    event_preview_smooth: SmoothScroll,
+    event_sched_scroll: ScrollHandle,
     rename_focus_pending: bool,
     /// The members menu's Leave is armed (a second click leaves).
     leave_armed: bool,
@@ -1702,14 +1715,21 @@ impl AppRoot {
         })
         .detach();
         let event_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add title"));
-        let event_attendee_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add required attendees"));
+        let event_attendee_input = cx.new(|cx| InputState::new(window, cx).placeholder("Invite required attendees"));
         cx.subscribe(&event_attendee_input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::Change => this.attendee_query_changed(cx),
+            InputEvent::Change => this.attendee_query_changed(false, cx),
             InputEvent::PressEnter { .. } => this.pick_first_attendee(cx),
             _ => {}
         })
         .detach();
-        let event_location_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add location"));
+        let event_optional_input = cx.new(|cx| InputState::new(window, cx).placeholder("Invite optional attendees"));
+        cx.subscribe(&event_optional_input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Change => this.attendee_query_changed(true, cx),
+            InputEvent::PressEnter { .. } => this.pick_first_attendee(cx),
+            _ => {}
+        })
+        .detach();
+        let event_location_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a room or location"));
         let event_body_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Type details for this new meeting").auto_grow(5, 20));
         let thread_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply in thread").auto_grow(1, 6).submit_on_enter(true));
         cx.subscribe(&thread_input, |this, _, event: &InputEvent, cx| {
@@ -1986,13 +2006,22 @@ impl AppRoot {
             new_event_sending: false,
             event_title_input,
             event_attendee_input,
+            event_optional_input,
             event_location_input,
             event_body_input,
             attendee_results: Vec::new(),
+            attendee_results_for_optional: false,
             attendee_seq: 0,
+            schedule_seq: 0,
             attendee_zone: Zone::default(),
-            attendee_clear_pending: false,
-            attendee_focus_pending: false,
+            optional_zone: Zone::default(),
+            attendee_clear_pending: None,
+            attendee_focus_pending: None,
+            my_email: None,
+            event_categories: None,
+            event_preview_scroll: ScrollHandle::new(),
+            event_preview_smooth: SmoothScroll::default(),
+            event_sched_scroll: ScrollHandle::new(),
             rename_focus_pending: false,
             leave_armed: false,
             member_hovered: None,
@@ -2819,6 +2848,7 @@ impl Render for AppRoot {
             | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
             | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll))
             | self.call_chat_smooth.tick(&ScrollTarget::from(&self.call_chat_scroll))
+            | self.event_preview_smooth.tick(&ScrollTarget::from(&self.event_preview_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
             | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))
             | self.activity_smooth.tick(&uniform_target(&self.activity_scroll))
@@ -2893,11 +2923,13 @@ impl Render for AppRoot {
             let handle = self.event_title_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
-        if std::mem::take(&mut self.attendee_clear_pending) {
-            self.event_attendee_input.update(cx, |state, cx| state.set_value("", window, cx));
+        if let Some(optional) = self.attendee_clear_pending.take() {
+            let input = if optional { &self.event_optional_input } else { &self.event_attendee_input };
+            input.update(cx, |state, cx| state.set_value("", window, cx));
         }
-        if self.new_event.is_some() && std::mem::take(&mut self.attendee_focus_pending) {
-            let handle = self.event_attendee_input.read(cx).focus_handle(cx);
+        if let Some(optional) = self.attendee_focus_pending.take().filter(|_| self.new_event.is_some()) {
+            let input = if optional { &self.event_optional_input } else { &self.event_attendee_input };
+            let handle = input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
         if self.new_section_dialog.is_some() && std::mem::take(&mut self.new_section_focus_pending) {
@@ -3221,6 +3253,7 @@ impl Render for AppRoot {
             .when_some(self.profile_card.clone(), |d, state| d.child(self.render_profile_card(state, cx)))
             .when_some(self.gif_picker, |d, pos| d.child(self.render_gif_picker(pos, cx)))
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
+            .when_some(self.new_event.clone(), |d, draft| d.child(self.render_new_event(draft, window, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })

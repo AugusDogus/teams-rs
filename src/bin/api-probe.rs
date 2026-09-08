@@ -350,9 +350,20 @@ async fn main() -> Result<()> {
                 end: start + chrono::Duration::minutes(15),
                 time_zone: "UTC".into(),
                 all_day: false,
-                attendees: Vec::new(),
+                required: Vec::new(),
+                optional: Vec::new(),
                 location: String::new(),
                 body_html: String::new(),
+                online: true,
+                show_as: "busy".into(),
+                reminder: Some(15),
+                categories: Vec::new(),
+                private: false,
+                recurrence: None,
+                response_requested: true,
+                hide_attendees: false,
+                allow_new_time_proposals: true,
+                calendar_id: None,
             };
             let id = client.create_event(&ev).await?;
             println!("created {id}");

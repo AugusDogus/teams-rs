@@ -36,12 +36,35 @@ pub struct NewEvent {
     pub time_zone: String,
     pub all_day: bool,
     /// Each attendee's address and name.
-    pub attendees: Vec<(String, String)>,
+    pub required: Vec<(String, String)>,
+    pub optional: Vec<(String, String)>,
     pub location: String,
     pub body_html: String,
+    /// A Teams meeting, with a join link.
+    pub online: bool,
+    /// "free", "tentative", "busy", "oof", "workingElsewhere".
+    pub show_as: String,
+    /// Minutes before the start, or no reminder.
+    pub reminder: Option<i64>,
+    pub categories: Vec<String>,
+    pub private: bool,
+    /// Graph's `recurrence` object, for a series.
+    pub recurrence: Option<serde_json::Value>,
+    pub response_requested: bool,
+    pub hide_attendees: bool,
+    pub allow_new_time_proposals: bool,
+    /// Which of our calendars; the default when `None`.
+    pub calendar_id: Option<String>,
 }
 
-/// What a Graph request carries.
+/// One person's free/busy over a window, at fixed steps: a digit per step
+/// (0 free, 1 tentative, 2 busy, 3 out of office, 4 working elsewhere).
+#[derive(Clone, Debug)]
+pub struct ScheduleView {
+    pub email: String,
+    pub view: String,
+}
+
 enum GraphBody {
     Json(serde_json::Value),
     Bytes(Vec<u8>),
@@ -1136,16 +1159,21 @@ impl TeamsClient {
     }
 
     /// One event with attendees, responses and the HTML body.
-    /// Put a meeting on our calendar: a Teams meeting (Exchange makes the
-    /// meeting and its join link), inviting the attendees. Times in UTC.
+    /// Put a meeting on our calendar. With a Teams meeting asked for,
+    /// Exchange makes the meeting and its join link, and it sends the
+    /// invitations.
     pub async fn create_event(&self, ev: &NewEvent) -> Result<String> {
         let stamp = |t: &chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let attendee = |(email, name): &(String, String), kind: &str| {
+            serde_json::json!({ "emailAddress": { "address": email, "name": name }, "type": kind })
+        };
         let attendees: Vec<serde_json::Value> = ev
-            .attendees
+            .required
             .iter()
-            .map(|(email, name)| serde_json::json!({ "emailAddress": { "address": email, "name": name }, "type": "required" }))
+            .map(|a| attendee(a, "required"))
+            .chain(ev.optional.iter().map(|a| attendee(a, "optional")))
             .collect();
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "subject": ev.subject,
             "body": { "contentType": "HTML", "content": ev.body_html },
             "start": { "dateTime": stamp(&ev.start), "timeZone": ev.time_zone },
@@ -1153,13 +1181,117 @@ impl TeamsClient {
             "isAllDay": ev.all_day,
             "location": { "displayName": ev.location },
             "attendees": attendees,
-            "isOnlineMeeting": true,
-            "onlineMeetingProvider": "teamsForBusiness",
-            "reminderMinutesBeforeStart": 15,
+            "isOnlineMeeting": ev.online,
+            "showAs": ev.show_as,
+            "isReminderOn": ev.reminder.is_some(),
+            "reminderMinutesBeforeStart": ev.reminder.unwrap_or(0),
+            "categories": ev.categories,
+            "sensitivity": if ev.private { "private" } else { "normal" },
+            "responseRequested": ev.response_requested,
+            "hideAttendees": ev.hide_attendees,
+            "allowNewTimeProposals": ev.allow_new_time_proposals,
         });
-        let text = self.graph_send(reqwest::Method::POST, "me/events", GraphBody::Json(body)).await?;
+        if ev.online {
+            body["onlineMeetingProvider"] = serde_json::Value::from("teamsForBusiness");
+        }
+        if let Some(r) = &ev.recurrence {
+            body["recurrence"] = r.clone();
+        }
+        let path = match &ev.calendar_id {
+            Some(id) => format!("me/calendars/{id}/events"),
+            None => "me/events".to_string(),
+        };
+        let text = self.graph_send(reqwest::Method::POST, &path, GraphBody::Json(body)).await?;
         let v: serde_json::Value = serde_json::from_str(&text).context("parsing the created event")?;
         v.get("id").and_then(|i| i.as_str()).map(String::from).context("created event has no id")
+    }
+
+    /// People's free/busy between `start` and `end` (wall-clock in
+    /// `time_zone`), a digit per `interval` minutes.
+    pub async fn get_schedule(&self, emails: &[String], start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, time_zone: &str, interval: i64) -> Result<Vec<ScheduleView>> {
+        if emails.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let body = serde_json::json!({
+            "schedules": emails,
+            "startTime": { "dateTime": stamp(start), "timeZone": time_zone },
+            "endTime": { "dateTime": stamp(end), "timeZone": time_zone },
+            "availabilityViewInterval": interval,
+        });
+        let text = self.graph_send(reqwest::Method::POST, "me/calendar/getSchedule", GraphBody::Json(body)).await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing schedules")?;
+        Ok(v
+            .get("value")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|s| {
+                Some(ScheduleView {
+                    email: s.get("scheduleId")?.as_str()?.to_string(),
+                    view: s.get("availabilityView").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                })
+            })
+            .collect())
+    }
+
+    /// Times when everyone is free, as Exchange suggests them (what the
+    /// official client's Time suggestions show): UTC starts and ends.
+    pub async fn find_meeting_times(&self, emails: &[String], from: chrono::DateTime<chrono::Utc>, to: chrono::DateTime<chrono::Utc>, minutes: i64, max: usize) -> Result<Vec<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>> {
+        let attendees: Vec<serde_json::Value> = emails.iter().map(|e| serde_json::json!({ "emailAddress": { "address": e }, "type": "required" })).collect();
+        let stamp = |t: chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let body = serde_json::json!({
+            "attendees": attendees,
+            "timeConstraint": { "timeslots": [{ "start": { "dateTime": stamp(from), "timeZone": "UTC" }, "end": { "dateTime": stamp(to), "timeZone": "UTC" } }] },
+            "meetingDuration": format!("PT{minutes}M"),
+            "maxCandidates": max,
+            "minimumAttendeePercentage": 100,
+            "returnSuggestionReasons": true,
+        });
+        let text = self.graph_send(reqwest::Method::POST, "me/findMeetingTimes", GraphBody::Json(body)).await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing suggestions")?;
+        let parse = |s: &serde_json::Value| -> Option<chrono::DateTime<chrono::Utc>> {
+            let raw = s.get("dateTime")?.as_str()?;
+            let raw = raw.split('.').next().unwrap_or(raw);
+            chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").ok().map(|t| t.and_utc())
+        };
+        let mut out: Vec<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> = v
+            .get("meetingTimeSuggestions")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|s| {
+                let slot = s.get("meetingTimeSlot")?;
+                Some((parse(slot.get("start")?)?, parse(slot.get("end")?)?))
+            })
+            .collect();
+        out.sort();
+        Ok(out)
+    }
+
+    /// Our Outlook categories: name and colour preset ("preset0"…).
+    pub async fn master_categories(&self) -> Result<Vec<(String, String)>> {
+        let text = self.graph_get("me/outlook/masterCategories").await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing categories")?;
+        Ok(v
+            .get("value")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|c| Some((c.get("displayName")?.as_str()?.to_string(), c.get("color").and_then(|x| x.as_str()).unwrap_or("").to_string())))
+            .collect())
+    }
+
+    /// Our own address.
+    pub async fn my_email(&self) -> Result<String> {
+        let text = self.graph_get("me?$select=mail,userPrincipalName").await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing me")?;
+        v.get("mail")
+            .and_then(|m| m.as_str())
+            .filter(|m| !m.is_empty())
+            .or_else(|| v.get("userPrincipalName").and_then(|m| m.as_str()))
+            .map(String::from)
+            .context("no address on our profile")
     }
 
     /// Take an event of ours off the calendar.

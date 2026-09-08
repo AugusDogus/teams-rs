@@ -1,29 +1,59 @@
-//! Scheduling a meeting from the calendar, laid out like the official
-//! client's New meeting page: it takes the calendar's place, with Send and
-//! Close in its header, then a title line, an attendee line that suggests
-//! people as you type, the day and times with pickers, an all-day switch,
-//! a location and a description. Send puts a Teams meeting on our calendar;
-//! Exchange makes the meeting, its join link and the invitations.
+//! Scheduling a meeting, as the official client's "New event" dialog: a
+//! toolbar (Event or Series, show as, reminder, category, sensitivity,
+//! then Save or Send), the calendar it goes on, a title with sensitivity,
+//! required and optional attendees (suggested as you type, each marked
+//! available or not for the time chosen), the time with a Scheduler, a
+//! location, the Teams meeting switch, a description, and a preview of the
+//! day beside it. The Scheduler shows everyone's free/busy over the days
+//! around the time, with Exchange's time suggestions. Exchange makes the
+//! meeting, its join link and the invitations.
 
 use std::time::Duration;
 
 use chrono::{Datelike as _, Timelike as _};
 
 use super::*;
-use crate::api::client::NewEvent;
+use crate::api::client::{NewEvent, ScheduleView};
 
-/// The page's draft: what its text fields don't hold.
+/// The dialog's draft: what its text fields don't hold.
 #[derive(Clone)]
 pub(super) struct NewEventDraft {
-    pub(super) attendees: Vec<Person>,
+    pub(super) required: Vec<Person>,
+    pub(super) optional: Vec<Person>,
     /// Wall-clock, local.
     pub(super) start: chrono::NaiveDateTime,
     pub(super) end: chrono::NaiveDateTime,
     pub(super) all_day: bool,
-    /// The open picker and where it opened.
+    pub(super) online: bool,
+    pub(super) show_as: ShowAs,
+    pub(super) reminder: Option<i64>,
+    pub(super) category: Option<String>,
+    pub(super) private: bool,
+    pub(super) repeat: Repeat,
+    pub(super) request_responses: bool,
+    pub(super) hide_attendees: bool,
+    pub(super) allow_proposals: bool,
+    /// Which of our calendars (its id); the default when `None`.
+    pub(super) calendar: Option<String>,
+    pub(super) view: EventView,
+    pub(super) show_optional: bool,
+    /// The open picker or menu and where it opened.
     pub(super) picker: Option<(EventPicker, gpui::Point<Pixels>)>,
     /// The month a date picker shows.
     pub(super) picker_month: chrono::NaiveDate,
+    /// Everyone's free/busy over the days from `schedule_from`, a digit per
+    /// half hour, once looked up.
+    pub(super) schedule: Vec<ScheduleView>,
+    pub(super) schedule_from: Option<chrono::NaiveDate>,
+    /// Exchange's suggested times, and which one the arrows are on.
+    pub(super) suggestions: Vec<(chrono::NaiveDateTime, chrono::NaiveDateTime)>,
+    pub(super) suggestion_ix: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EventView {
+    Details,
+    Scheduler,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,14 +62,118 @@ pub(super) enum EventPicker {
     EndDate,
     StartTime,
     EndTime,
+    ShowAs,
+    Reminder,
+    Category,
+    Sensitivity,
+    Repeat,
+    Calendar,
+    Attendance,
+    Options,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShowAs {
+    Free,
+    Tentative,
+    Busy,
+    Away,
+    WorkingElsewhere,
+}
+
+impl ShowAs {
+    const ALL: [ShowAs; 5] = [ShowAs::Free, ShowAs::Tentative, ShowAs::Busy, ShowAs::Away, ShowAs::WorkingElsewhere];
+    fn label(self) -> &'static str {
+        match self {
+            ShowAs::Free => "Free",
+            ShowAs::Tentative => "Tentative",
+            ShowAs::Busy => "Busy",
+            ShowAs::Away => "Away",
+            ShowAs::WorkingElsewhere => "Working elsewhere",
+        }
+    }
+    fn graph(self) -> &'static str {
+        match self {
+            ShowAs::Free => "free",
+            ShowAs::Tentative => "tentative",
+            ShowAs::Busy => "busy",
+            ShowAs::Away => "oof",
+            ShowAs::WorkingElsewhere => "workingElsewhere",
+        }
+    }
+}
+
+/// How a series repeats: the official client's ready-made choices.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Repeat {
+    Never,
+    Daily,
+    Weekdays,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+impl Repeat {
+    const ALL: [Repeat; 6] = [Repeat::Never, Repeat::Daily, Repeat::Weekdays, Repeat::Weekly, Repeat::Monthly, Repeat::Yearly];
+    fn label(self, start: chrono::NaiveDate) -> String {
+        match self {
+            Repeat::Never => "Does not repeat".into(),
+            Repeat::Daily => "Every day".into(),
+            Repeat::Weekdays => "Every weekday".into(),
+            Repeat::Weekly => format!("Every week on {}", start.format("%A")),
+            Repeat::Monthly => format!("Every month on day {}", start.day()),
+            Repeat::Yearly => format!("Every year on {}", start.format("%B %-d")),
+        }
+    }
+    /// Graph's `recurrence`, open-ended from the start.
+    fn graph(self, start: chrono::NaiveDate) -> Option<serde_json::Value> {
+        let day = start.format("%A").to_string().to_lowercase();
+        let pattern = match self {
+            Repeat::Never => return None,
+            Repeat::Daily => serde_json::json!({ "type": "daily", "interval": 1 }),
+            Repeat::Weekdays => serde_json::json!({ "type": "weekly", "interval": 1, "daysOfWeek": ["monday", "tuesday", "wednesday", "thursday", "friday"] }),
+            Repeat::Weekly => serde_json::json!({ "type": "weekly", "interval": 1, "daysOfWeek": [day] }),
+            Repeat::Monthly => serde_json::json!({ "type": "absoluteMonthly", "interval": 1, "dayOfMonth": start.day() }),
+            Repeat::Yearly => serde_json::json!({ "type": "absoluteYearly", "interval": 1, "dayOfMonth": start.day(), "month": start.month() }),
+        };
+        Some(serde_json::json!({ "pattern": pattern, "range": { "type": "noEnd", "startDate": start.format("%Y-%m-%d").to_string() } }))
+    }
+}
+
+/// The reminder choices, in minutes before the start.
+const REMINDERS: [(Option<i64>, &str); 8] = [
+    (None, "Don't remind me"),
+    (Some(0), "At time of event"),
+    (Some(5), "5 minutes before"),
+    (Some(10), "10 minutes before"),
+    (Some(15), "15 minutes before"),
+    (Some(30), "30 minutes before"),
+    (Some(60), "1 hour before"),
+    (Some(24 * 60), "1 day before"),
+];
 
 /// How long typing pauses before people are looked up.
 const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(300);
-const FORM_W: f32 = 880.;
+/// The Scheduler shows this many days from the start's day.
+const SCHEDULE_DAYS: i64 = 3;
+/// The Scheduler's hours, and the width of each half hour.
+const SCHEDULE_FIRST_HOUR: u32 = 7;
+const SCHEDULE_LAST_HOUR: u32 = 19;
+const SLOT_W: f32 = 26.;
+/// The day preview's half-hour height.
+const PREVIEW_SLOT_H: f32 = 22.;
+
+/// One person's standing for a window: from their free/busy digits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    Available,
+    Unavailable,
+    Unknown,
+}
 
 impl AppRoot {
-    /// Open the page with a fresh draft: the calendar's day (today when
+    /// Open the dialog with a fresh draft: the calendar's day (today when
     /// the week shown has it), the next half hour, and thirty minutes.
     pub(super) fn open_new_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_event.is_some() {
@@ -52,31 +186,80 @@ impl AppRoot {
         let next_half = now.with_minute(0).and_then(|t| t.with_second(0)).and_then(|t| t.with_nanosecond(0)).unwrap_or(now)
             + chrono::Duration::minutes(if now.minute() < 30 { 30 } else { 60 });
         let start = day.and_time(next_half.time());
-        for input in [&self.event_title_input, &self.event_attendee_input, &self.event_location_input] {
+        for input in [&self.event_title_input, &self.event_attendee_input, &self.event_optional_input, &self.event_location_input] {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.event_body_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.attendee_results.clear();
         self.new_event = Some(NewEventDraft {
-            attendees: Vec::new(),
+            required: Vec::new(),
+            optional: Vec::new(),
             start,
             end: start + chrono::Duration::minutes(30),
             all_day: false,
+            online: true,
+            show_as: ShowAs::Busy,
+            reminder: Some(15),
+            category: None,
+            private: false,
+            repeat: Repeat::Never,
+            request_responses: true,
+            hide_attendees: false,
+            allow_proposals: true,
+            calendar: None,
+            view: EventView::Details,
+            show_optional: false,
             picker: None,
             picker_month: day.with_day(1).unwrap_or(day),
+            schedule: Vec::new(),
+            schedule_from: None,
+            suggestions: Vec::new(),
+            suggestion_ix: None,
         });
-        self.view = AppView::Calendar;
         self.new_event_focus_pending = true;
+        // The day preview opens on the hour before the start.
+        let top = (start.time().hour().saturating_sub(1)) as f32 * 2. * PREVIEW_SLOT_H;
+        self.event_preview_scroll.set_offset(gpui::point(px(0.), px(-top)));
+        if self.my_email.is_none() {
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.my_email().await }, |this, result, cx| {
+                if let Ok(email) = result {
+                    this.my_email = Some(email);
+                    this.refresh_event_schedule(cx);
+                }
+            });
+        }
+        if self.event_categories.is_none() {
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.master_categories().await }, |this, result, cx| {
+                if let Ok(cats) = result {
+                    this.event_categories = Some(cats);
+                    cx.notify();
+                }
+            });
+        }
+        if self.graph_calendars.is_empty() {
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.graph_calendars().await }, |this, result, cx| {
+                if let Ok(cals) = result {
+                    this.graph_calendars = cals;
+                    cx.notify();
+                }
+            });
+        }
+        self.refresh_event_schedule(cx);
         cx.notify();
     }
 
     // ---- Attendees ----
 
-    /// The attendee field changed: look people up once typing pauses.
-    pub(super) fn attendee_query_changed(&mut self, cx: &mut Context<Self>) {
-        let q = self.event_attendee_input.read(cx).value().trim().to_string();
+    /// An attendee field changed: look people up once typing pauses.
+    pub(super) fn attendee_query_changed(&mut self, optional: bool, cx: &mut Context<Self>) {
+        let input = if optional { &self.event_optional_input } else { &self.event_attendee_input };
+        let q = input.read(cx).value().trim().to_string();
         self.attendee_seq += 1;
         let seq = self.attendee_seq;
+        self.attendee_results_for_optional = optional;
         if q.chars().count() < 2 {
             self.attendee_results.clear();
             cx.notify();
@@ -94,7 +277,11 @@ impl AppRoot {
                         return;
                     }
                     if let Ok(people) = result {
-                        let picked: Vec<String> = this.new_event.as_ref().map(|d| d.attendees.iter().map(|p| p.object_id.clone()).collect()).unwrap_or_default();
+                        let picked: Vec<String> = this
+                            .new_event
+                            .as_ref()
+                            .map(|d| d.required.iter().chain(d.optional.iter()).map(|p| p.object_id.clone()).collect())
+                            .unwrap_or_default();
                         this.attendee_results = people.into_iter().filter(|p| !picked.contains(&p.object_id)).take(8).collect();
                         cx.notify();
                     }
@@ -105,32 +292,104 @@ impl AppRoot {
         .detach();
     }
 
-    /// Enter in the attendee field takes the first suggestion.
+    /// Enter in an attendee field takes the first suggestion.
     pub(super) fn pick_first_attendee(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.attendee_results.first().cloned() {
-            self.attendee_clear_pending = true;
-            self.add_event_attendee(p, cx);
+            let optional = self.attendee_results_for_optional;
+            self.add_event_attendee(p, optional, cx);
         }
     }
 
-    pub(super) fn add_event_attendee(&mut self, person: Person, cx: &mut Context<Self>) {
+    pub(super) fn add_event_attendee(&mut self, person: Person, optional: bool, cx: &mut Context<Self>) {
         if let Some(draft) = self.new_event.as_mut() {
-            if !draft.attendees.iter().any(|p| p.object_id == person.object_id) {
-                draft.attendees.push(person);
+            let list = if optional { &mut draft.optional } else { &mut draft.required };
+            if !list.iter().any(|p| p.object_id == person.object_id) {
+                list.push(person);
             }
         }
         self.attendee_results.clear();
         self.attendee_seq += 1;
-        self.attendee_clear_pending = true;
-        self.attendee_focus_pending = true;
+        self.attendee_clear_pending = Some(optional);
+        self.attendee_focus_pending = Some(optional);
+        self.refresh_event_schedule(cx);
         cx.notify();
     }
 
     fn remove_event_attendee(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(draft) = self.new_event.as_mut() {
-            draft.attendees.retain(|p| p.object_id != id);
+            draft.required.retain(|p| p.object_id != id);
+            draft.optional.retain(|p| p.object_id != id);
         }
+        self.refresh_event_schedule(cx);
         cx.notify();
+    }
+
+    // ---- Free/busy and suggestions ----
+
+    /// Everyone's free/busy over the days from the start's day, and
+    /// Exchange's suggested times for the week, looked up afresh.
+    fn refresh_event_schedule(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.new_event.as_ref() else { return };
+        let from = draft.start.date();
+        let mut emails: Vec<String> = self.my_email.iter().cloned().collect();
+        emails.extend(draft.required.iter().chain(draft.optional.iter()).filter_map(|p| p.email.clone()));
+        let attendee_emails: Vec<String> = draft.required.iter().chain(draft.optional.iter()).filter_map(|p| p.email.clone()).collect();
+        let minutes = (draft.end - draft.start).num_minutes().max(15);
+        self.schedule_seq += 1;
+        let seq = self.schedule_seq;
+        let client = self.client.clone();
+        let tz = local_time_zone();
+        let start = from.and_hms_opt(0, 0, 0).unwrap_or(draft.start);
+        let end = start + chrono::Duration::days(SCHEDULE_DAYS);
+        self.spawn_api(
+            cx,
+            async move { client.get_schedule(&emails, start, end, &tz, 30).await },
+            move |this, result, cx| {
+                if this.schedule_seq != seq {
+                    return;
+                }
+                if let (Ok(views), Some(d)) = (result, this.new_event.as_mut()) {
+                    d.schedule = views;
+                    d.schedule_from = Some(from);
+                    cx.notify();
+                }
+            },
+        );
+        let client = self.client.clone();
+        let window_from = chrono::Local::now().with_timezone(&chrono::Utc);
+        let window_to = window_from + chrono::Duration::days(7);
+        self.spawn_api(
+            cx,
+            async move { client.find_meeting_times(&attendee_emails, window_from, window_to, minutes, 10).await },
+            move |this, result, cx| {
+                if this.schedule_seq != seq {
+                    return;
+                }
+                if let (Ok(times), Some(d)) = (result, this.new_event.as_mut()) {
+                    d.suggestions = times
+                        .into_iter()
+                        .map(|(s, e)| (s.with_timezone(&chrono::Local).naive_local(), e.with_timezone(&chrono::Local).naive_local()))
+                        .collect();
+                    d.suggestion_ix = None;
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// Someone's standing for the draft's window, from the free/busy
+    /// looked up (unknown before it arrives, or without an address).
+    fn standing(&self, draft: &NewEventDraft, email: Option<&str>) -> Standing {
+        let (Some(email), Some(from)) = (email, draft.schedule_from) else { return Standing::Unknown };
+        let Some(view) = draft.schedule.iter().find(|s| s.email.eq_ignore_ascii_case(email)) else { return Standing::Unknown };
+        let digits = slot_digits(&view.view, from, draft.start, draft.end);
+        if digits.is_empty() {
+            Standing::Unknown
+        } else if digits.iter().all(|d| *d == '0') {
+            Standing::Available
+        } else {
+            Standing::Unavailable
+        }
     }
 
     // ---- Dates and times ----
@@ -141,55 +400,103 @@ impl AppRoot {
             d.picker_month = day.with_day(1).unwrap_or(day);
             d.picker = Some((which, pos));
         }
+        self.attendee_results.clear();
         cx.notify();
     }
 
-    /// A day was picked: the start keeps its length; the end keeps at
-    /// least the start.
-    fn set_event_day(&mut self, which: EventPicker, day: chrono::NaiveDate, cx: &mut Context<Self>) {
+    fn close_event_picker(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.new_event.as_mut() {
-            let length = d.end - d.start;
-            match which {
-                EventPicker::EndDate => {
-                    d.end = day.and_time(d.end.time());
-                    if d.end <= d.start {
-                        d.end = d.start + chrono::Duration::minutes(30);
-                    }
-                }
-                _ => {
-                    d.start = day.and_time(d.start.time());
-                    d.end = d.start + length;
-                }
-            }
             d.picker = None;
         }
         cx.notify();
     }
 
-    fn set_event_time(&mut self, which: EventPicker, time: chrono::NaiveTime, cx: &mut Context<Self>) {
-        if let Some(d) = self.new_event.as_mut() {
+    /// The start moved: the meeting keeps its length.
+    fn move_event_start(&mut self, start: chrono::NaiveDateTime, cx: &mut Context<Self>) {
+        let day_changed = if let Some(d) = self.new_event.as_mut() {
             let length = d.end - d.start;
-            match which {
-                EventPicker::EndTime => {
+            let changed = d.start.date() != start.date();
+            d.start = start;
+            d.end = start + length;
+            d.picker = None;
+            changed
+        } else {
+            false
+        };
+        if day_changed {
+            self.refresh_event_schedule(cx);
+        }
+        cx.notify();
+    }
+
+    fn set_event_day(&mut self, which: EventPicker, day: chrono::NaiveDate, cx: &mut Context<Self>) {
+        match which {
+            EventPicker::EndDate => {
+                if let Some(d) = self.new_event.as_mut() {
+                    d.end = day.and_time(d.end.time());
+                    if d.end <= d.start {
+                        d.end = d.start + chrono::Duration::minutes(30);
+                    }
+                    d.picker = None;
+                }
+                cx.notify();
+            }
+            _ => {
+                let Some(start) = self.new_event.as_ref().map(|d| day.and_time(d.start.time())) else { return };
+                self.move_event_start(start, cx);
+            }
+        }
+    }
+
+    fn set_event_time(&mut self, which: EventPicker, time: chrono::NaiveTime, cx: &mut Context<Self>) {
+        match which {
+            EventPicker::EndTime => {
+                if let Some(d) = self.new_event.as_mut() {
                     d.end = d.end.date().and_time(time);
                     if d.end <= d.start {
                         d.end = d.start.date().succ_opt().unwrap_or(d.start.date()).and_time(time);
                     }
+                    d.picker = None;
                 }
-                _ => {
-                    d.start = d.start.date().and_time(time);
-                    d.end = d.start + length;
-                }
+                self.refresh_event_schedule(cx);
             }
-            d.picker = None;
+            _ => {
+                let Some(start) = self.new_event.as_ref().map(|d| d.start.date().and_time(time)) else { return };
+                self.move_event_start(start, cx);
+            }
+        }
+    }
+
+    /// The arrows on Time suggestions: the next (or previous) one becomes
+    /// the meeting's time.
+    fn step_suggestion(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(d) = self.new_event.as_ref() else { return };
+        if d.suggestions.is_empty() {
+            return;
+        }
+        let n = d.suggestions.len();
+        let ix = match d.suggestion_ix {
+            None => 0,
+            Some(i) if forward => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+        };
+        let (s, e) = d.suggestions[ix];
+        let day_changed = d.start.date() != s.date();
+        if let Some(d) = self.new_event.as_mut() {
+            d.start = s;
+            d.end = e;
+            d.suggestion_ix = Some(ix);
+        }
+        if day_changed {
+            self.refresh_event_schedule(cx);
         }
         cx.notify();
     }
 
     // ---- Sending ----
 
-    /// Send the meeting. An attendee picked from a recent chat comes
-    /// without an address; the people search supplies it.
+    /// Send (or save) the meeting. An attendee picked from a recent chat
+    /// comes without an address; the people search supplies it.
     pub(super) fn send_new_event(&mut self, cx: &mut Context<Self>) {
         if self.new_event_sending {
             return;
@@ -197,7 +504,7 @@ impl AppRoot {
         let Some(draft) = self.new_event.clone() else { return };
         let subject = self.event_title_input.read(cx).value().trim().to_string();
         if subject.is_empty() {
-            self.status = Some("Give the meeting a title.".into());
+            self.status = Some("Give the event a title.".into());
             cx.notify();
             return;
         }
@@ -212,7 +519,7 @@ impl AppRoot {
             (draft.start, draft.end)
         };
         if end <= start {
-            self.status = Some("The meeting has to end after it starts.".into());
+            self.status = Some("The event has to end after it starts.".into());
             cx.notify();
             return;
         }
@@ -220,151 +527,197 @@ impl AppRoot {
         cx.notify();
         let client = self.client.clone();
         let time_zone = local_time_zone();
-        let all_day = draft.all_day;
         self.spawn_api(
             cx,
             async move {
-                let mut attendees = Vec::new();
-                for p in &draft.attendees {
-                    let email = match &p.email {
-                        Some(e) => e.clone(),
-                        None => client
-                            .search_people(&p.display_name)
-                            .await?
-                            .into_iter()
-                            .find(|r| r.object_id == p.object_id)
-                            .and_then(|r| r.email)
-                            .ok_or_else(|| anyhow::anyhow!("no address on file for {}", p.display_name))?,
-                    };
-                    attendees.push((email, p.display_name.clone()));
-                }
-                client.create_event(&NewEvent { subject, start, end, time_zone, all_day, attendees, location, body_html }).await
+                let resolve = async |people: &[Person]| -> Result<Vec<(String, String)>> {
+                    let mut out = Vec::new();
+                    for p in people {
+                        let email = match &p.email {
+                            Some(e) => e.clone(),
+                            None => client
+                                .search_people(&p.display_name)
+                                .await?
+                                .into_iter()
+                                .find(|r| r.object_id == p.object_id)
+                                .and_then(|r| r.email)
+                                .ok_or_else(|| anyhow::anyhow!("no address on file for {}", p.display_name))?,
+                        };
+                        out.push((email, p.display_name.clone()));
+                    }
+                    Ok(out)
+                };
+                let required = resolve(&draft.required).await?;
+                let optional = resolve(&draft.optional).await?;
+                client
+                    .create_event(&NewEvent {
+                        subject,
+                        start,
+                        end,
+                        time_zone,
+                        all_day: draft.all_day,
+                        required,
+                        optional,
+                        location,
+                        body_html,
+                        online: draft.online,
+                        show_as: draft.show_as.graph().into(),
+                        reminder: draft.reminder,
+                        categories: draft.category.iter().cloned().collect(),
+                        private: draft.private,
+                        recurrence: draft.repeat.graph(draft.start.date()),
+                        response_requested: draft.request_responses,
+                        hide_attendees: draft.hide_attendees,
+                        allow_new_time_proposals: draft.allow_proposals,
+                        calendar_id: draft.calendar.clone(),
+                    })
+                    .await
             },
             |this, result, cx| {
                 this.new_event_sending = false;
                 match result {
                     Ok(_) => {
                         this.new_event = None;
-                        this.status = Some("Meeting sent".into());
+                        this.status = Some("Event saved".into());
                         this.load_calendar(cx);
                     }
-                    Err(e) => this.status = Some(format!("Meeting not sent: {e:#}")),
+                    Err(e) => this.status = Some(format!("Event not saved: {e:#}")),
                 }
                 cx.notify();
             },
         );
     }
 
-    // ---- The page ----
+    // ---- The dialog ----
 
-    pub(super) fn render_new_event_form(&self, draft: NewEventDraft, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_new_event(&self, draft: NewEventDraft, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let sending = self.new_event_sending;
-        let button = move |id: &'static str, text: &'static str, primary: bool| {
-            div()
-                .id(id)
-                .px(px(16.))
-                .py(px(6.))
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .border_1()
-                .border_color(if primary { t.accent } else { t.border_strong })
-                .when(primary, |d| d.bg(t.accent).text_color(gpui::white()).hover(|d| d.opacity(0.9)))
-                .when(!primary, |d| d.text_color(t.text).hover(move |d| d.bg(hover_bg)))
-                .child(text)
+        let viewport = window.viewport_size();
+        let w = (viewport.width - px(120.)).min(px(1180.));
+        let h = (viewport.height - px(60.)).min(px(920.));
+        let body: AnyElement = match draft.view {
+            EventView::Details => self.render_event_details(&draft, &t, cx),
+            EventView::Scheduler => self.render_event_scheduler(&draft, &t, cx),
         };
-        let header = h_flex()
-            .px(px(28.))
-            .h(px(60.))
+        let title_bar = h_flex()
+            .h(px(44.))
+            .pl(px(16.))
+            .pr(px(10.))
             .items_center()
-            .gap(px(10.))
-            .border_b_1()
-            .border_color(t.border)
-            .child(icon("calendar", 18., t.text_secondary))
-            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("New meeting"))
-            .child(div().flex_1())
-            .child(button("ev-close", "Close", false).on_click(cx.listener(|this, _, _, cx| this.close_layer(overlay::Layer::NewEventForm, cx))))
+            .justify_between()
+            .child(div().text_size(px(13.5)).text_color(t.text).child("New event - Calendar"))
             .child(
-                button("ev-send", if sending { "Sending…" } else { "Send" }, true)
-                    .when(sending, |d| d.opacity(0.6))
-                    .on_click(cx.listener(|this, _, _, cx| this.send_new_event(cx))),
+                div()
+                    .id("ev-close")
+                    .p(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(icon("x", 15., t.text_secondary))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_layer(overlay::Layer::NewEventForm, cx))),
             );
-        let offset = chrono::Local::now().format("%:z").to_string();
-        let strip = h_flex()
-            .px(px(28.))
-            .h(px(36.))
-            .items_center()
-            .gap(px(18.))
-            .text_size(px(12.))
-            .text_color(t.text_tertiary)
-            .child(h_flex().gap(px(4.)).child("Show as:").child(div().text_color(t.text_secondary).child("Busy")))
-            .child(h_flex().gap(px(4.)).child("Time zone:").child(div().text_color(t.text_secondary).child(format!("(UTC{offset}) {}", local_time_zone()))));
-
-        // A row: its glyph, then its content, on a rule.
-        let row = |glyph: &'static str, content: AnyElement| {
-            h_flex()
-                .items_start()
-                .gap(px(16.))
-                .child(div().w(px(20.)).pt(px(10.)).flex().justify_center().child(icon(glyph, 17., t.text_secondary)))
-                .child(div().flex_1().min_w_0().child(content))
-        };
-        let lined = |el: gpui::Div| el.border_b_1().border_color(t.border).pb(px(6.));
-
-        // Title.
-        let title = lined(div().text_size(px(20.)).pt(px(4.))).child(Input::new(&self.event_title_input).appearance(false));
-
-        // Attendees: chips, then the field that suggests people.
-        let mut people = h_flex().flex_wrap().items_center().gap(px(6.)).pt(px(4.));
-        for p in &draft.attendees {
-            let id = p.object_id.clone();
-            people = people.child(
-                h_flex()
-                    .id(SharedString::from(format!("ev-att-{}", p.object_id)))
-                    .pl(px(3.))
-                    .pr(px(6.))
-                    .py(px(2.))
-                    .gap(px(6.))
-                    .items_center()
-                    .rounded_full()
-                    .bg(t.inset)
-                    .border_1()
-                    .border_color(t.border)
-                    .child(self.look().avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 20.))
-                    .child(div().text_size(px(13.)).text_color(t.text).child(self.name_el(&p.display_name)))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("ev-att-x-{}", p.object_id)))
-                            .p(px(2.))
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover_bg))
-                            .child(icon("x", 11., t.text_tertiary))
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove_event_attendee(&id, cx))),
-                    ),
-            );
+        let mut panel = v_flex()
+            .id("new-event-dialog")
+            .w(w)
+            .h(h)
+            .bg(t.raised)
+            .rounded(px(10.))
+            .border_1()
+            .border_color(t.border_strong)
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    if !this.attendee_results.is_empty() {
+                        this.attendee_results.clear();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(title_bar)
+            .child(body);
+        if let Some(popover) = self.render_attendee_suggestions(cx) {
+            panel = panel.child(popover);
         }
-        people = people.child(div().min_w(px(200.)).flex_1().child(Input::new(&self.event_attendee_input).appearance(false)));
-        let attendees = lined(div().relative()).child(people).child(zone_recorder(&self.attendee_zone));
+        if let Some((which, pos)) = draft.picker {
+            panel = panel.child(self.render_event_picker(&draft, which, pos, cx));
+        }
+        overlay::Overlay::modal("new-event").dim(0.55).keep_on_backdrop_click().render(panel.into_any_element(), overlay::Layer::NewEventForm, cx)
+    }
 
-        // Day and times.
-        let picker_button = |id: &'static str, text: String, which: EventPicker, wide: bool| {
-            div()
+    /// A toolbar button with a glyph, a label and a chevron, opening a menu.
+    fn event_menu_button(&self, id: &'static str, glyph: &'static str, label: Option<String>, which: EventPicker, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let hover_bg = t.overlay;
+        h_flex()
+            .id(id)
+            .h(px(30.))
+            .px(px(8.))
+            .gap(px(6.))
+            .items_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover_bg))
+            .child(icon(glyph, 15., t.text_secondary))
+            .children(label.map(|l| div().text_size(px(13.)).text_color(t.text).child(l)))
+            .child(icon("chevron-down", 12., t.text_tertiary))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_event_picker(which, e.position, cx);
+                }),
+            )
+    }
+
+    fn event_primary_button(&self, draft: &NewEventDraft, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let invites = !draft.required.is_empty() || !draft.optional.is_empty();
+        let sending = self.new_event_sending;
+        h_flex()
+            .id("ev-send")
+            .h(px(32.))
+            .px(px(16.))
+            .gap(px(8.))
+            .items_center()
+            .rounded(px(6.))
+            .bg(t.accent)
+            .text_color(gpui::white())
+            .text_size(px(13.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .hover(|d| d.opacity(0.9))
+            .when(sending, |d| d.opacity(0.6))
+            .child(icon(if invites { "send" } else { "save" }, 15., gpui::white()))
+            .child(if sending {
+                "Sending…"
+            } else if invites {
+                "Send"
+            } else {
+                "Save"
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.send_new_event(cx)))
+            .into_any_element()
+    }
+
+    /// The Details view: the toolbar, the form beside the day preview,
+    /// and the description.
+    fn render_event_details(&self, draft: &NewEventDraft, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover_bg = t.overlay;
+        let series = draft.repeat != Repeat::Never;
+        let segment = |id: &'static str, glyph: &'static str, label: String, on: bool, which: EventPicker| {
+            h_flex()
                 .id(id)
-                .px(px(12.))
-                .h(px(32.))
-                .when(wide, |d| d.min_w(px(150.)))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(t.border_strong)
-                .flex()
+                .h(px(30.))
+                .px(px(10.))
+                .gap(px(6.))
                 .items_center()
-                .text_size(px(13.5))
-                .text_color(t.text)
+                .rounded(px(6.))
                 .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .child(text)
+                .when(on, |d| d.bg(t.overlay_strong))
+                .when(!on, |d| d.hover(move |d| d.bg(hover_bg)))
+                .child(icon(glyph, 15., if on { t.text } else { t.text_secondary }))
+                .child(div().text_size(px(13.)).text_color(t.text).child(label))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
@@ -373,29 +726,635 @@ impl AppRoot {
                     }),
                 )
         };
-        let day_text = |d: chrono::NaiveDate| d.format("%a, %b %-d, %Y").to_string();
-        let time_text = |t: chrono::NaiveTime| t.format("%-I:%M %p").to_string();
-        let length = draft.end - draft.start;
-        let mut when = h_flex().flex_wrap().items_center().gap(px(8.)).pt(px(4.));
-        when = when.child(picker_button("ev-start-day", day_text(draft.start.date()), EventPicker::StartDate, true));
-        if !draft.all_day {
-            when = when.child(picker_button("ev-start-time", time_text(draft.start.time()), EventPicker::StartTime, false));
-        }
-        when = when.child(icon("arrow-right", 14., t.text_tertiary));
-        when = when.child(picker_button("ev-end-day", day_text(draft.end.date()), EventPicker::EndDate, true));
-        if !draft.all_day {
-            when = when
-                .child(picker_button("ev-end-time", time_text(draft.end.time()), EventPicker::EndTime, false))
-                .child(div().text_size(px(12.5)).text_color(t.text_tertiary).child(length_label(length)));
-        }
-        let all_day = draft.all_day;
-        when = when.child(
+        let rule = || div().w(px(1.)).h(px(20.)).bg(t.border);
+        let toolbar = h_flex()
+            .px(px(16.))
+            .h(px(48.))
+            .items_center()
+            .gap(px(4.))
+            .child(
+                h_flex()
+                    .p(px(2.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(t.border)
+                    .child(
+                        h_flex()
+                            .id("ev-event")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .gap(px(6.))
+                            .items_center()
+                            .rounded(px(5.))
+                            .when(!series, |d| d.bg(t.overlay_strong))
+                            .child(icon("calendar", 14., t.text))
+                            .child(div().text_size(px(13.)).text_color(t.text).child("Event"))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(d) = this.new_event.as_mut() {
+                                    d.repeat = Repeat::Never;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(segment("ev-series", "repeat", "Series".into(), series, EventPicker::Repeat)),
+            )
+            .child(rule())
+            .child(self.event_menu_button("ev-showas", "calendar-check", Some(draft.show_as.label().into()), EventPicker::ShowAs, t, cx))
+            .child(self.event_menu_button("ev-reminder", "bell", None, EventPicker::Reminder, t, cx))
+            .child(self.event_menu_button("ev-category", "tag", None, EventPicker::Category, t, cx))
+            .child(self.event_menu_button("ev-sensitivity", "lock", None, EventPicker::Sensitivity, t, cx))
+            .child(div().flex_1())
+            .child(self.event_primary_button(draft, t, cx));
+
+        // A row: its glyph, then its content, on a rule.
+        let row = |glyph: &'static str, content: AnyElement, trailing: Option<AnyElement>| {
             h_flex()
-                .id("ev-all-day")
-                .ml(px(12.))
+                .px(px(16.))
+                .py(px(4.))
+                .items_center()
+                .gap(px(14.))
+                .child(div().w(px(20.)).flex().justify_center().child(icon(glyph, 16., t.text_secondary)))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h(px(40.))
+                        .items_center()
+                        .border_b_1()
+                        .border_color(t.border)
+                        .child(div().flex_1().min_w_0().child(content))
+                        .children(trailing),
+                )
+        };
+        let text_button = |id: &'static str, glyph: &'static str, label: &'static str, which: EventPicker| {
+            h_flex()
+                .id(id)
+                .h(px(28.))
+                .px(px(8.))
+                .gap(px(6.))
+                .items_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(icon(glyph, 14., t.text_secondary))
+                .child(div().text_size(px(13.)).text_color(t.text).child(label))
+                .child(icon("chevron-down", 12., t.text_tertiary))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_event_picker(which, e.position, cx);
+                    }),
+                )
+        };
+
+        // Which calendar.
+        let calendar_name = draft
+            .calendar
+            .as_ref()
+            .and_then(|id| self.graph_calendars.iter().find(|c| &c.id == id))
+            .or_else(|| self.graph_calendars.iter().find(|c| c.is_default_calendar))
+            .map(|c| match c.owner.as_ref().map(|o| o.address.clone()).filter(|a| !a.is_empty()).or_else(|| self.my_email.clone()) {
+                Some(addr) => format!("{} ({addr})", c.name),
+                None => c.name.clone(),
+            })
+            .unwrap_or_else(|| "Calendar".into());
+        let calendar = h_flex()
+            .px(px(16.))
+            .pt(px(10.))
+            .gap(px(14.))
+            .items_center()
+            .child(div().w(px(20.)).flex().justify_center().child(div().size(px(10.)).rounded_full().bg(t.accent)))
+            .child(
+                h_flex()
+                    .id("ev-calendar")
+                    .h(px(30.))
+                    .px(px(4.))
+                    .gap(px(10.))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(t.border)
+                    .cursor_pointer()
+                    .child(div().text_size(px(13.5)).text_color(t.text).child(calendar_name))
+                    .child(icon("chevron-down", 12., t.text_tertiary))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_event_picker(EventPicker::Calendar, e.position, cx);
+                        }),
+                    ),
+            );
+
+        // Title, with sensitivity.
+        let title = row(
+            "pencil",
+            div().text_size(px(16.)).child(Input::new(&self.event_title_input).appearance(false)).into_any_element(),
+            Some(text_button("ev-sens", "shield", if draft.private { "Private" } else { "Sensitivity" }, EventPicker::Sensitivity).into_any_element()),
+        );
+
+        // Attendees: chips with their standing, then the field.
+        let chips = |people: &[Person], input: &Entity<InputState>, zone: &Zone, cx: &mut Context<Self>| {
+            let mut line = h_flex().flex_wrap().items_center().gap(px(6.)).relative();
+            for p in people {
+                let id = p.object_id.clone();
+                let standing = self.standing(draft, p.email.as_deref());
+                let (label, color) = match standing {
+                    Standing::Available => ("Available", t.success),
+                    Standing::Unavailable => ("Unavailable", t.danger),
+                    Standing::Unknown => ("", t.text_tertiary),
+                };
+                line = line.child(
+                    h_flex()
+                        .id(SharedString::from(format!("ev-att-{}", p.object_id)))
+                        .pl(px(3.))
+                        .pr(px(6.))
+                        .py(px(3.))
+                        .gap(px(8.))
+                        .items_center()
+                        .rounded(px(8.))
+                        .bg(t.inset)
+                        .border_1()
+                        .border_color(t.border)
+                        .child(self.look().avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 28.))
+                        .child(
+                            v_flex()
+                                .child(div().text_size(px(12.5)).text_color(t.text).child(self.name_el(&p.display_name)))
+                                .when(!label.is_empty(), |d| d.child(div().text_size(px(10.5)).text_color(color).child(label))),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("ev-att-x-{}", p.object_id)))
+                                .p(px(3.))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .hover(move |d| d.bg(hover_bg))
+                                .child(icon("x", 12., t.text_secondary))
+                                .on_click(cx.listener(move |this, _, _, cx| this.remove_event_attendee(&id, cx))),
+                        ),
+                );
+            }
+            line.child(div().min_w(px(220.)).flex_1().text_size(px(13.5)).child(Input::new(input).appearance(false)))
+                .child(zone_recorder(zone))
+        };
+        let required = row(
+            "users",
+            chips(&draft.required, &self.event_attendee_input, &self.attendee_zone, cx).into_any_element(),
+            Some(
+                h_flex()
+                    .id("ev-attendance")
+                    .h(px(28.))
+                    .px(px(6.))
+                    .gap(px(4.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(icon("user-cog", 15., t.text_secondary))
+                    .child(icon("chevron-down", 12., t.text_tertiary))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_event_picker(EventPicker::Attendance, e.position, cx);
+                        }),
+                    )
+                    .into_any_element(),
+            ),
+        );
+        let optional = (draft.show_optional || !draft.optional.is_empty()).then(|| {
+            row("user-cog", chips(&draft.optional, &self.event_optional_input, &self.optional_zone, cx).into_any_element(), None)
+        });
+
+        // The time line and the Scheduler.
+        let when = if draft.all_day {
+            format!("{} - {}  All day", draft.start.format("%a %-m/%-d/%Y"), draft.end.format("%a %-m/%-d/%Y"))
+        } else if draft.start.date() == draft.end.date() {
+            format!("{} {} - {}", draft.start.format("%a %-m/%-d/%Y"), draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"))
+        } else {
+            format!("{} - {}", draft.start.format("%a %-m/%-d/%Y %-I:%M %p"), draft.end.format("%a %-m/%-d/%Y %-I:%M %p"))
+        };
+        let time = row(
+            "clock",
+            h_flex()
+                .id("ev-when")
+                .h(px(30.))
+                .items_center()
+                .cursor_pointer()
+                .text_size(px(13.5))
+                .text_color(t.text)
+                .child(when)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_event_picker(EventPicker::StartTime, e.position, cx);
+                    }),
+                )
+                .into_any_element(),
+            Some(
+                h_flex()
+                    .gap(px(4.))
+                    .items_center()
+                    .child(div().p(px(6.)).child(icon("globe", 14., t.text_secondary)))
+                    .child(
+                        h_flex()
+                            .id("ev-scheduler")
+                            .h(px(28.))
+                            .px(px(8.))
+                            .gap(px(6.))
+                            .items_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(icon("calendar-check", 14., t.text_secondary))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Scheduler"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(d) = this.new_event.as_mut() {
+                                    d.view = EventView::Scheduler;
+                                    d.picker = None;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            ),
+        );
+        let location = row("map-pin", div().text_size(px(13.5)).child(Input::new(&self.event_location_input).appearance(false)).into_any_element(), None);
+        let online = draft.online;
+        let teams = h_flex()
+            .px(px(16.))
+            .py(px(8.))
+            .items_center()
+            .gap(px(14.))
+            .child(div().w(px(20.)).flex().justify_center().child(icon("video", 16., t.text_secondary)))
+            .child(
+                h_flex()
+                    .id("ev-online")
+                    .gap(px(10.))
+                    .items_center()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .w(px(40.))
+                            .h(px(20.))
+                            .rounded_full()
+                            .bg(if online { t.accent } else { t.overlay_strong })
+                            .relative()
+                            .child(div().absolute().top(px(2.)).left(px(if online { 22. } else { 2. })).size(px(16.)).rounded_full().bg(gpui::white())),
+                    )
+                    .child(div().text_size(px(13.5)).text_color(t.text).child("Teams meeting"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(d) = this.new_event.as_mut() {
+                            d.online = !d.online;
+                        }
+                        cx.notify();
+                    })),
+            );
+
+        let form = v_flex()
+            .rounded(px(8.))
+            .bg(t.surface)
+            .pb(px(6.))
+            .child(calendar)
+            .child(title)
+            .child(required)
+            .children(optional)
+            .child(time)
+            .child(location)
+            .child(teams);
+        let details = h_flex()
+            .rounded(px(8.))
+            .bg(t.surface)
+            .items_start()
+            .gap(px(14.))
+            .px(px(16.))
+            .py(px(12.))
+            .child(div().w(px(20.)).pt(px(6.)).flex().justify_center().child(icon("align-left", 16., t.text_secondary)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(200.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.canvas)
+                    .text_size(px(14.))
+                    .child(Textarea::new(&self.event_body_input).appearance(false)),
+            );
+        let left = v_flex().flex_1().min_w_0().gap(px(12.)).child(form).child(details);
+        let right = self.render_event_preview(draft, t, cx);
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(toolbar)
+            .child(
+                div().id("ev-details-scroll").flex_1().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(16.)).child(
+                    h_flex().items_start().gap(px(14.)).child(left).child(right),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// The day beside the form: its hours, what is on it, and the event
+    /// where it would go (red when someone invited isn't free), with the
+    /// stretches when someone is busy tinted. A click on a half hour moves
+    /// the start there.
+    fn render_event_preview(&self, draft: &NewEventDraft, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover_bg = t.overlay;
+        let day = draft.start.date();
+        let nav = |id: &'static str, glyph: &'static str, forward: bool| {
+            div()
+                .id(id)
+                .p(px(4.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(icon(glyph, 14., t.text_secondary))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let Some(start) = this.new_event.as_ref().map(|d| d.start + chrono::Duration::days(if forward { 1 } else { -1 })) else { return };
+                    this.move_event_start(start, cx);
+                }))
+        };
+        let header = h_flex()
+            .h(px(40.))
+            .px(px(8.))
+            .items_center()
+            .gap(px(4.))
+            .child(nav("ev-prev-day", "chevron-left", false))
+            .child(icon("calendar", 14., t.text_secondary))
+            .child(nav("ev-next-day", "chevron-right", true))
+            .child(
+                h_flex()
+                    .id("ev-preview-day")
+                    .ml(px(8.))
+                    .gap(px(6.))
+                    .items_center()
+                    .cursor_pointer()
+                    .child(div().text_size(px(14.)).text_color(t.text).child(day.format("%a, %b %-d, %Y").to_string()))
+                    .child(icon("chevron-down", 12., t.text_tertiary))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_event_picker(EventPicker::StartDate, e.position, cx);
+                        }),
+                    ),
+            );
+
+        // The invited who aren't free, per half hour of the day.
+        let unavailable_at = |slot: usize| -> usize {
+            let Some(from) = draft.schedule_from else { return 0 };
+            let base = (day - from).num_days();
+            if !(0..SCHEDULE_DAYS).contains(&base) {
+                return 0;
+            }
+            let ix = (base * 48) as usize + slot;
+            draft
+                .required
+                .iter()
+                .chain(draft.optional.iter())
+                .filter(|p| {
+                    p.email.as_ref().and_then(|e| draft.schedule.iter().find(|s| s.email.eq_ignore_ascii_case(e))).and_then(|s| s.view.chars().nth(ix)).is_some_and(|c| c != '0')
+                })
+                .count()
+        };
+        let invited = draft.required.len() + draft.optional.len();
+        let mut column = div().relative().w_full().h(px(48. * PREVIEW_SLOT_H));
+        // The hours down the side, the half hours as rows.
+        for slot in 0..48usize {
+            let top = slot as f32 * PREVIEW_SLOT_H;
+            let tinted = unavailable_at(slot) > 0;
+            let at = day.and_hms_opt(slot as u32 / 2, (slot as u32 % 2) * 30, 0).unwrap_or(draft.start);
+            column = column.child(
+                div()
+                    .id(SharedString::from(format!("ev-prev-{slot}")))
+                    .absolute()
+                    .top(px(top))
+                    .left(px(48.))
+                    .right_0()
+                    .h(px(PREVIEW_SLOT_H))
+                    .border_t_1()
+                    .border_color(if slot % 2 == 0 { t.border } else { t.border.opacity(0.4) })
+                    .when(tinted, |d| d.bg(t.danger.opacity(0.18)))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _, _, cx| this.move_event_start(at, cx))),
+            );
+            if slot % 2 == 0 {
+                column = column.child(
+                    div()
+                        .absolute()
+                        .top(px(top - 7.))
+                        .left(px(4.))
+                        .text_size(px(10.5))
+                        .text_color(t.text_tertiary)
+                        .child(format_hour((slot / 2) as u32)),
+                );
+            }
+        }
+        // What is already on the day.
+        for e in self.events_on(day) {
+            let (Some(s), Some(en)) = (e.start, e.end) else { continue };
+            if e.all_day {
+                continue;
+            }
+            let (s, en) = (s.with_timezone(&chrono::Local).naive_local(), en.with_timezone(&chrono::Local).naive_local());
+            let top = minutes_into(day, s) as f32 / 30. * PREVIEW_SLOT_H;
+            let height = ((en - s).num_minutes().max(15) as f32 / 30. * PREVIEW_SLOT_H).max(14.);
+            column = column.child(
+                div()
+                    .absolute()
+                    .top(px(top))
+                    .left(px(50.))
+                    .right(px(4.))
+                    .h(px(height))
+                    .px(px(6.))
+                    .rounded(px(4.))
+                    .bg(t.overlay_strong)
+                    .border_l_2()
+                    .border_color(t.text_tertiary)
+                    .overflow_hidden()
+                    .text_size(px(11.))
+                    .text_color(t.text_secondary)
+                    .child(e.subject.clone()),
+            );
+        }
+        // The event itself.
+        let clash = (0..48usize)
+            .filter(|slot| {
+                let at = day.and_hms_opt(*slot as u32 / 2, (*slot as u32 % 2) * 30, 0).unwrap_or(draft.start);
+                at >= draft.start && at < draft.end
+            })
+            .map(unavailable_at)
+            .max()
+            .unwrap_or(0);
+        if !draft.all_day && draft.start.date() == day {
+            let top = minutes_into(day, draft.start) as f32 / 30. * PREVIEW_SLOT_H;
+            let height = ((draft.end - draft.start).num_minutes().max(15) as f32 / 30. * PREVIEW_SLOT_H).max(18.);
+            let color = if clash > 0 { t.danger } else { t.success };
+            column = column.child(
+                h_flex()
+                    .absolute()
+                    .top(px(top))
+                    .left(px(50.))
+                    .right(px(4.))
+                    .h(px(height))
+                    .px(px(6.))
+                    .gap(px(8.))
+                    .items_start()
+                    .rounded(px(4.))
+                    .bg(color.opacity(0.85))
+                    .overflow_hidden()
+                    .text_size(px(12.))
+                    .text_color(gpui::white())
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} - {}", draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"))))
+                    .when(clash > 0, |d| d.child(div().text_size(px(11.)).child(format!("{clash} {} available", if clash == 1 { "person isn't" } else { "people aren't" })))),
+            );
+        }
+        // Everyone invited, with how they stand.
+        let mut faces = h_flex().items_center();
+        let people: Vec<(Option<String>, String, String)> = self
+            .my_email
+            .iter()
+            .map(|e| (Some(e.clone()), self.my_id.clone(), self.my_name.clone()))
+            .chain(draft.required.iter().chain(draft.optional.iter()).map(|p| (p.email.clone(), p.object_id.clone(), p.display_name.clone())))
+            .collect();
+        for (i, (email, id, name)) in people.iter().enumerate() {
+            let standing = self.standing(draft, email.as_deref());
+            let badge = match standing {
+                Standing::Available => Some(("check", t.success)),
+                Standing::Unavailable => Some(("x", t.danger)),
+                Standing::Unknown => None,
+            };
+            faces = faces.child(
+                div()
+                    .when(i > 0, |d| d.ml(px(-6.)))
+                    .relative()
+                    .child(self.look().avatar_el(&self.shown_name(name), id, Some(id), 32.))
+                    .when_some(badge, |d, (glyph, color)| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-2.))
+                                .bottom(px(-2.))
+                                .size(px(14.))
+                                .rounded_full()
+                                .bg(color)
+                                .border_2()
+                                .border_color(t.surface)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(glyph, 8., gpui::white())),
+                        )
+                    }),
+            );
+        }
+        let footer = h_flex().h(px(56.)).items_center().justify_center().when(invited > 0, |d| {
+            d.child(div().px(px(10.)).py(px(6.)).rounded_full().bg(t.inset).border_1().border_color(t.border).child(faces))
+        });
+        v_flex()
+            .w(px(360.))
+            .flex_none()
+            .rounded(px(8.))
+            .bg(t.surface)
+            .child(header)
+            .child(
+                div()
+                    .id("ev-preview-scroll")
+                    .h(px(470.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.event_preview_scroll)
+                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                        this.event_preview_smooth.on_wheel(&ScrollTarget::from(&this.event_preview_scroll), e, window.viewport_size(), true);
+                        cx.notify();
+                    }))
+                    .child(column),
+            )
+            .child(footer)
+            .into_any_element()
+    }
+
+    /// The Scheduler: the time controls, then everyone's free/busy over the
+    /// days from the start, the event's window across them, Exchange's
+    /// time suggestions, and a legend.
+    fn render_event_scheduler(&self, draft: &NewEventDraft, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover_bg = t.overlay;
+        let toolbar = h_flex()
+            .px(px(16.))
+            .h(px(48.))
+            .items_center()
+            .gap(px(4.))
+            .child(
+                h_flex()
+                    .id("ev-back")
+                    .h(px(30.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(icon("arrow-left", 15., t.text_secondary))
+                    .child(div().text_size(px(13.)).text_color(t.text).child("Back"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(d) = this.new_event.as_mut() {
+                            d.view = EventView::Details;
+                            d.picker = None;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(div().w(px(1.)).h(px(20.)).bg(t.border))
+            .child(self.event_menu_button("ev-options", "sliders", Some("Options".into()), EventPicker::Options, t, cx))
+            .child(div().flex_1())
+            .child(self.event_primary_button(draft, t, cx));
+
+        let field = |id: &'static str, text: String, which: EventPicker, glyph: Option<&'static str>| {
+            h_flex()
+                .id(id)
+                .h(px(32.))
+                .px(px(10.))
+                .gap(px(8.))
+                .items_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(div().text_size(px(13.5)).text_color(t.text).child(text))
+                .children(glyph.map(|g| icon(g, 14., t.text_tertiary)))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_event_picker(which, e.position, cx);
+                    }),
+                )
+        };
+        let all_day = draft.all_day;
+        let mut controls = h_flex()
+            .px(px(16.))
+            .h(px(44.))
+            .items_center()
+            .gap(px(8.))
+            .child(field("ev-s-date", draft.start.format("%-m/%-d/%Y").to_string(), EventPicker::StartDate, Some("calendar")));
+        if !all_day {
+            controls = controls
+                .child(field("ev-s-time", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, Some("chevron-down")))
+                .child(div().text_size(px(13.)).text_color(t.text_secondary).child("to"))
+                .child(field("ev-e-time", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, Some("chevron-down")));
+        }
+        controls = controls.child(div().p(px(6.)).child(icon("globe", 14., t.text_secondary))).child(
+            h_flex()
+                .id("ev-s-allday")
+                .ml(px(8.))
                 .gap(px(8.))
                 .items_center()
                 .cursor_pointer()
+                .child(div().text_size(px(13.)).text_color(t.text).child("All day"))
                 .child(
                     div()
                         .w(px(34.))
@@ -405,7 +1364,6 @@ impl AppRoot {
                         .relative()
                         .child(div().absolute().top(px(2.)).left(px(if all_day { 18. } else { 2. })).size(px(14.)).rounded_full().bg(gpui::white())),
                 )
-                .child(div().text_size(px(13.)).text_color(t.text).child("All day"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(d) = this.new_event.as_mut() {
                         d.all_day = !d.all_day;
@@ -413,70 +1371,292 @@ impl AppRoot {
                     cx.notify();
                 })),
         );
-        let when = v_flex()
-            .gap(px(8.))
-            .child(when)
-            .child(div().text_size(px(12.5)).text_color(t.text_tertiary).child("Does not repeat"));
 
-        // Location and details.
-        let location = lined(div().text_size(px(14.)).pt(px(4.))).child(Input::new(&self.event_location_input).appearance(false));
-        let details = div()
-            .mt(px(4.))
-            .min_h(px(140.))
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.canvas)
-            .text_size(px(14.))
-            .child(Textarea::new(&self.event_body_input).appearance(false));
+        // The grid: days across, half hours within each, people down.
+        let from = draft.start.date();
+        let slots_per_day = ((SCHEDULE_LAST_HOUR - SCHEDULE_FIRST_HOUR) * 2) as usize;
+        let day_w = slots_per_day as f32 * SLOT_W;
+        let grid_w = day_w * SCHEDULE_DAYS as f32;
+        let view_for = |email: Option<&str>| -> Option<&str> {
+            let e = email?;
+            draft.schedule.iter().find(|s| s.email.eq_ignore_ascii_case(e)).map(|s| s.view.as_str())
+        };
+        let digit_at = |view: Option<&str>, day_ix: i64, slot: usize| -> Option<char> {
+            let view = view?;
+            if draft.schedule_from != Some(from) {
+                return None;
+            }
+            let hour_slot = (SCHEDULE_FIRST_HOUR as usize) * 2 + slot;
+            view.chars().nth((day_ix * 48) as usize + hour_slot)
+        };
+        let fill = |digit: Option<char>| -> Option<Hsla> {
+            match digit {
+                Some('0') => None,
+                Some('1') => Some(busy_color(t).opacity(0.45)),
+                Some('2') => Some(busy_color(t)),
+                Some('3') => Some(t.favorite.opacity(0.8)),
+                Some('4') => Some(t.text_tertiary.opacity(0.35)),
+                _ => Some(t.overlay_strong),
+            }
+        };
+        let cells = |view: Option<&str>, cx: &mut Context<Self>| -> AnyElement {
+            let mut track = div().relative().w(px(grid_w)).h_full();
+            for day_ix in 0..SCHEDULE_DAYS {
+                for slot in 0..slots_per_day {
+                    let x = day_ix as f32 * day_w + slot as f32 * SLOT_W;
+                    let at = (from + chrono::Duration::days(day_ix))
+                        .and_hms_opt(SCHEDULE_FIRST_HOUR + slot as u32 / 2, (slot as u32 % 2) * 30, 0)
+                        .unwrap_or(draft.start);
+                    let color = fill(digit_at(view, day_ix, slot));
+                    track = track.child(
+                        div()
+                            .id(SharedString::from(format!("ev-cell-{day_ix}-{slot}")))
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(x))
+                            .w(px(SLOT_W))
+                            .border_l_1()
+                            .border_color(if slot % 2 == 0 { t.border } else { t.border.opacity(0.35) })
+                            .when_some(color, |d, c| d.bg(c))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .on_click(cx.listener(move |this, _, _, cx| this.move_event_start(at, cx))),
+                    );
+                }
+            }
+            track.into_any_element()
+        };
+        let label_w = 290.;
+        let row = |left: AnyElement, cells: Option<AnyElement>, height: f32, strong: bool| {
+            h_flex()
+                .h(px(height))
+                .border_b_1()
+                .border_color(t.border)
+                .when(strong, |d| d.bg(t.surface))
+                .child(div().w(px(label_w)).flex_none().h_full().flex().items_center().px(px(12.)).border_r_1().border_color(t.border).child(left))
+                .child(div().flex_1().h_full().min_w_0().children(cells))
+        };
+        let header_row = |title: &'static str| {
+            row(
+                h_flex().gap(px(8.)).items_center().child(icon("chevron-down", 12., t.text_secondary)).child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(title)).into_any_element(),
+                None,
+                34.,
+                true,
+            )
+        };
+        // "Add required attendee": the same field as the form's, typed into
+        // here; its placeholder names the row.
+        let adder = |id: &'static str, input: &Entity<InputState>, zone: &Zone| {
+            row(
+                h_flex()
+                    .id(id)
+                    .gap(px(8.))
+                    .items_center()
+                    .relative()
+                    .child(icon("circle-plus", 14., t.accent))
+                    .child(div().w(px(230.)).text_size(px(13.)).text_color(t.accent).child(Input::new(input).appearance(false)))
+                    .child(zone_recorder(zone))
+                    .into_any_element(),
+                None,
+                40.,
+                false,
+            )
+        };
+        let person_row = |email: Option<&str>, id: &str, name: &str, removable: bool, cx: &mut Context<Self>| {
+            let standing = self.standing(draft, email);
+            let (label, color) = match standing {
+                Standing::Available => ("Available", t.success),
+                Standing::Unavailable => ("Unavailable", t.danger),
+                Standing::Unknown => ("Unknown", t.text_tertiary),
+            };
+            let rid = id.to_string();
+            let left = h_flex()
+                .gap(px(10.))
+                .items_center()
+                .w_full()
+                .child(self.look().avatar_el(&self.shown_name(name), id, Some(id), 28.))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text).child(self.name_el(name)))
+                        .child(div().text_size(px(11.)).text_color(color).child(label)),
+                )
+                .when(removable, |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("ev-srm-{rid}")))
+                            .p(px(4.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(icon("x", 13., t.text_secondary))
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_event_attendee(&rid, cx))),
+                    )
+                });
+            let view = view_for(email);
+            row(left.into_any_element(), Some(cells(view, cx)), 44., false)
+        };
 
-        let form = v_flex()
-            .w_full()
-            .max_w(px(FORM_W))
-            .px(px(28.))
-            .pt(px(8.))
-            .pb(px(40.))
-            .gap(px(22.))
-            .child(row("pencil", title.into_any_element()))
-            .child(row("users", attendees.into_any_element()))
-            .child(row("clock", when.into_any_element()))
-            .child(row("map-pin", location.into_any_element()))
-            .child(row("align-left", details.into_any_element()));
-
-        let mut page = v_flex()
-            .id("new-event-page")
-            .size_full()
-            .bg(t.canvas)
-            .child(header)
-            .child(strip)
-            .child(div().id("new-event-scroll").flex_1().min_h_0().overflow_y_scroll().child(form))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    // A click elsewhere on the page dismisses the suggestions.
-                    if !this.attendee_results.is_empty() {
-                        this.attendee_results.clear();
-                        cx.notify();
-                    }
-                }),
+        // Days and hours across the top.
+        let mut days = h_flex().w(px(grid_w));
+        let mut hours = h_flex().w(px(grid_w));
+        for day_ix in 0..SCHEDULE_DAYS {
+            let d = from + chrono::Duration::days(day_ix);
+            days = days.child(
+                div()
+                    .w(px(day_w))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .border_l_1()
+                    .border_color(t.border)
+                    .text_size(px(13.))
+                    .text_color(if day_ix == 0 { t.accent } else { t.text })
+                    .child(d.format("%A, %B %-d, %Y").to_string()),
             );
-        if let Some(popover) = self.render_attendee_suggestions(cx) {
-            page = page.child(popover);
+            for h in SCHEDULE_FIRST_HOUR..SCHEDULE_LAST_HOUR {
+                hours = hours.child(
+                    div().w(px(SLOT_W * 2.)).h(px(26.)).pl(px(4.)).flex().items_center().text_size(px(11.)).text_color(t.text_tertiary).child(format_hour(h)),
+                );
+            }
         }
-        if let Some((which, pos)) = draft.picker {
-            page = page.child(self.render_event_picker(&draft, which, pos, cx));
+        // Everyone at once.
+        let combined: Option<String> = draft.schedule_from.filter(|f| *f == from).map(|_| {
+            let views: Vec<&str> = draft
+                .required
+                .iter()
+                .chain(draft.optional.iter())
+                .filter_map(|p| view_for(p.email.as_deref()))
+                .chain(view_for(self.my_email.as_deref()))
+                .collect();
+            let len = views.iter().map(|v| v.len()).max().unwrap_or(0);
+            (0..len)
+                .map(|i| views.iter().filter_map(|v| v.chars().nth(i)).max().unwrap_or('0'))
+                .collect()
+        });
+        let mut rows = v_flex().w(px(label_w + grid_w));
+        rows = rows.child(row(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Availability").into_any_element(), Some(cells(combined.as_deref(), cx)), 36., false));
+        rows = rows.child(header_row("Required attendees"));
+        rows = rows.child(person_row(self.my_email.as_deref(), &self.my_id, &self.my_name, false, cx));
+        for p in &draft.required {
+            rows = rows.child(person_row(p.email.as_deref(), &p.object_id, &p.display_name, true, cx));
         }
-        page.into_any_element()
+        rows = rows.child(adder("ev-s-add-req", &self.event_attendee_input, &self.attendee_zone));
+        rows = rows.child(header_row("Optional attendees"));
+        for p in &draft.optional {
+            rows = rows.child(person_row(p.email.as_deref(), &p.object_id, &p.display_name, true, cx));
+        }
+        rows = rows.child(adder("ev-s-add-opt", &self.event_optional_input, &self.optional_zone));
+
+        // The event's window, drawn over the grid.
+        let window_x = |at: chrono::NaiveDateTime| -> Option<f32> {
+            let day_ix = (at.date() - from).num_days();
+            if !(0..SCHEDULE_DAYS).contains(&day_ix) {
+                return None;
+            }
+            let minutes = at.time().num_seconds_from_midnight() as f32 / 60. - (SCHEDULE_FIRST_HOUR * 60) as f32;
+            Some(day_ix as f32 * day_w + minutes / 30. * SLOT_W)
+        };
+        let selection = match (window_x(draft.start), draft.all_day) {
+            (Some(x0), false) => {
+                let x1 = window_x(draft.end).unwrap_or(x0 + day_w);
+                Some(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(label_w + x0))
+                        .w(px((x1 - x0).max(SLOT_W / 2.)))
+                        .border_l_2()
+                        .border_r_2()
+                        .border_color(t.accent)
+                        .bg(t.accent.opacity(0.12)),
+                )
+            }
+            _ => None,
+        };
+        let sheet = div()
+            .relative()
+            .w(px(label_w + grid_w))
+            .child(
+                h_flex()
+                    .child(div().w(px(label_w)).flex_none().h(px(56.)).border_r_1().border_b_1().border_color(t.border))
+                    .child(v_flex().border_b_1().border_color(t.border).child(days).child(hours)),
+            )
+            .child(rows)
+            .children(selection);
+        let grid = div()
+            .id("ev-sched-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_scroll()
+            .track_scroll(&self.event_sched_scroll)
+            .child(sheet);
+
+        // Suggestions and the legend.
+        let has = !draft.suggestions.is_empty();
+        let arrow = |id: &'static str, glyph: &'static str, forward: bool| {
+            div()
+                .id(id)
+                .p(px(3.))
+                .rounded(px(5.))
+                .when(has, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
+                .child(icon(glyph, 12., if has { t.text_secondary } else { t.text_ghost }))
+                .when(has, |d| d.on_click(cx.listener(move |this, _, _, cx| this.step_suggestion(forward, cx))))
+        };
+        let suggestion_text = match draft.suggestion_ix {
+            Some(i) if has => format!("Time suggestions ({} of {})", i + 1, draft.suggestions.len()),
+            _ if has => format!("Time suggestions ({})", draft.suggestions.len()),
+            _ => "Time suggestions".into(),
+        };
+        let legend_item = |color: Hsla, label: &'static str| {
+            h_flex().gap(px(6.)).items_center().child(div().w(px(6.)).h(px(14.)).rounded(px(2.)).bg(color)).child(div().text_size(px(12.)).text_color(t.text_secondary).child(label))
+        };
+        let bottom = v_flex()
+            .child(
+                h_flex().h(px(40.)).px(px(16.)).items_center().justify_end().child(
+                    h_flex()
+                        .px(px(10.))
+                        .py(px(5.))
+                        .gap(px(8.))
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(t.surface)
+                        .border_1()
+                        .border_color(t.border)
+                        .child(icon("calendar", 13., t.text_secondary))
+                        .child(div().text_size(px(12.5)).text_color(t.text).child(suggestion_text))
+                        .child(arrow("ev-sug-prev", "chevron-left", false))
+                        .child(arrow("ev-sug-next", "chevron-right", true)),
+                ),
+            )
+            .child(
+                h_flex()
+                    .h(px(36.))
+                    .px(px(16.))
+                    .items_center()
+                    .gap(px(28.))
+                    .border_t_1()
+                    .border_color(t.border)
+                    .child(legend_item(busy_color(t), "Busy"))
+                    .child(legend_item(busy_color(t).opacity(0.45), "Tentative"))
+                    .child(legend_item(t.favorite.opacity(0.8), "Out of office"))
+                    .child(legend_item(t.overlay_strong, "Unknown"))
+                    .child(legend_item(t.text_tertiary.opacity(0.35), "Working elsewhere")),
+            );
+        v_flex().flex_1().min_h_0().child(toolbar).child(controls).child(grid).child(bottom).into_any_element()
     }
 
-    /// People matching what is typed, under the attendee field.
+    /// People matching what is typed, under the attendee field in use.
     fn render_attendee_suggestions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.attendee_results.is_empty() {
             return None;
         }
-        let zone = self.attendee_zone.get()?;
+        let zone = if self.attendee_results_for_optional { self.optional_zone.get()? } else { self.attendee_zone.get()? };
+        let optional = self.attendee_results_for_optional;
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let mut list = v_flex().w(px(360.)).p(px(4.)).bg(t.raised).rounded(px(10.)).border_1().border_color(t.border_strong).occlude();
@@ -503,19 +1683,64 @@ impl AppRoot {
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.add_event_attendee(pick.clone(), cx);
+                            this.add_event_attendee(pick.clone(), optional, cx);
                         }),
                     ),
             );
         }
         let at = gpui::point(zone.origin.x, zone.origin.y + zone.size.height + px(4.));
-        Some(overlay::Overlay::hover_card("attendee-suggest", at, 60).render(list.into_any_element(), overlay::Layer::EventPicker, cx))
+        Some(overlay::Overlay::hover_card("attendee-suggest", at, 70).render(list.into_any_element(), overlay::Layer::EventPicker, cx))
     }
 
-    /// A day or a time picker, by the button that opened it.
+    /// A picker or menu, by the control that opened it.
     fn render_event_picker(&self, draft: &NewEventDraft, which: EventPicker, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
+        let item = |id: SharedString, label: String, on: bool, cx: &mut Context<Self>, act: Box<dyn Fn(&mut Self, &mut Context<Self>) + 'static>| {
+            h_flex()
+                .id(id)
+                .px(px(10.))
+                .py(px(6.))
+                .gap(px(8.))
+                .items_center()
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .text_color(if on { t.accent } else { t.text })
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(div().w(px(14.)).children(on.then(|| icon("check", 12., t.accent))))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    act(this, cx);
+                    this.close_event_picker(cx);
+                }))
+        };
+        let toggle = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>, act: Box<dyn Fn(&mut Self) + 'static>| {
+            h_flex()
+                .id(id)
+                .px(px(10.))
+                .py(px(6.))
+                .gap(px(10.))
+                .items_center()
+                .justify_between()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(div().text_size(px(13.)).text_color(t.text).child(label))
+                .child(
+                    div()
+                        .w(px(30.))
+                        .h(px(16.))
+                        .rounded_full()
+                        .bg(if on { t.accent } else { t.overlay_strong })
+                        .relative()
+                        .child(div().absolute().top(px(2.)).left(px(if on { 16. } else { 2. })).size(px(12.)).rounded_full().bg(gpui::white())),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    act(this);
+                    cx.notify();
+                }))
+        };
         let panel: AnyElement = match which {
             EventPicker::StartDate | EventPicker::EndDate => {
                 let month = draft.picker_month;
@@ -542,10 +1767,8 @@ impl AppRoot {
                         div().w(px(34.)).h(px(22.)).flex().items_center().justify_center().text_size(px(11.)).text_color(t.text_tertiary).child(d)
                     })),
                 );
-                // Six weeks from the Sunday on or before the first.
-                let first = month;
-                let lead = first.weekday().num_days_from_sunday() as i64;
-                let mut day = first - chrono::Duration::days(lead);
+                let lead = month.weekday().num_days_from_sunday() as i64;
+                let mut day = month - chrono::Duration::days(lead);
                 for _ in 0..6 {
                     let mut week = h_flex();
                     for _ in 0..7 {
@@ -590,13 +1813,7 @@ impl AppRoot {
                     .into_any_element()
             }
             EventPicker::StartTime | EventPicker::EndTime => {
-                // Half hours round the clock from the current choice (the
-                // end's from just after the start, each with its length).
-                let (from, current) = if which == EventPicker::EndTime {
-                    (draft.start.time(), draft.end.time())
-                } else {
-                    (draft.start.time(), draft.start.time())
-                };
+                let (from, current) = (draft.start.time(), if which == EventPicker::EndTime { draft.end.time() } else { draft.start.time() });
                 let base = chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap().and_time(from);
                 let mut list = v_flex().p(px(4.));
                 let steps: Vec<chrono::NaiveDateTime> = if which == EventPicker::EndTime {
@@ -628,6 +1845,163 @@ impl AppRoot {
                 }
                 div().id("ev-time-scroll").w(px(190.)).h(px(280.)).overflow_y_scroll().child(list).into_any_element()
             }
+            EventPicker::ShowAs => {
+                let mut list = v_flex().p(px(4.)).w(px(200.));
+                for s in ShowAs::ALL {
+                    list = list.child(item(SharedString::from(format!("ev-showas-{}", s.graph())), s.label().into(), draft.show_as == s, cx, Box::new(move |this, _| {
+                        if let Some(d) = this.new_event.as_mut() {
+                            d.show_as = s;
+                        }
+                    })));
+                }
+                list.into_any_element()
+            }
+            EventPicker::Reminder => {
+                let mut list = v_flex().p(px(4.)).w(px(200.));
+                for (minutes, label) in REMINDERS {
+                    list = list.child(item(SharedString::from(format!("ev-rem-{}", minutes.unwrap_or(-1))), label.into(), draft.reminder == minutes, cx, Box::new(move |this, _| {
+                        if let Some(d) = this.new_event.as_mut() {
+                            d.reminder = minutes;
+                        }
+                    })));
+                }
+                list.into_any_element()
+            }
+            EventPicker::Category => {
+                let mut list = v_flex().p(px(4.)).w(px(220.));
+                list = list.child(item("ev-cat-none".into(), "None".into(), draft.category.is_none(), cx, Box::new(|this, _| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.category = None;
+                    }
+                })));
+                match &self.event_categories {
+                    Some(cats) => {
+                        for (name, preset) in cats {
+                            let (n, color) = (name.clone(), category_color(preset));
+                            let on = draft.category.as_deref() == Some(name.as_str());
+                            list = list.child(
+                                h_flex()
+                                    .id(SharedString::from(format!("ev-cat-{name}")))
+                                    .px(px(10.))
+                                    .py(px(6.))
+                                    .gap(px(8.))
+                                    .items_center()
+                                    .rounded(px(6.))
+                                    .text_size(px(13.))
+                                    .text_color(if on { t.accent } else { t.text })
+                                    .cursor_pointer()
+                                    .hover(move |d| d.bg(hover_bg))
+                                    .child(div().w(px(14.)).children(on.then(|| icon("check", 12., t.accent))))
+                                    .child(div().size(px(12.)).rounded(px(3.)).bg(color))
+                                    .child(name.clone())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(d) = this.new_event.as_mut() {
+                                            d.category = Some(n.clone());
+                                        }
+                                        this.close_event_picker(cx);
+                                    })),
+                            );
+                        }
+                    }
+                    None => list = list.child(div().px(px(10.)).py(px(6.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Loading categories…")),
+                }
+                list.into_any_element()
+            }
+            EventPicker::Sensitivity => v_flex()
+                .p(px(4.))
+                .w(px(180.))
+                .child(item("ev-sens-normal".into(), "Normal".into(), !draft.private, cx, Box::new(|this, _| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.private = false;
+                    }
+                })))
+                .child(item("ev-sens-private".into(), "Private".into(), draft.private, cx, Box::new(|this, _| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.private = true;
+                    }
+                })))
+                .into_any_element(),
+            EventPicker::Repeat => {
+                let mut list = v_flex().p(px(4.)).w(px(240.));
+                for r in Repeat::ALL {
+                    list = list.child(item(SharedString::from(format!("ev-rep-{}", r.label(draft.start.date()))), r.label(draft.start.date()), draft.repeat == r, cx, Box::new(move |this, _| {
+                        if let Some(d) = this.new_event.as_mut() {
+                            d.repeat = r;
+                        }
+                    })));
+                }
+                list.into_any_element()
+            }
+            EventPicker::Calendar => {
+                let mut list = v_flex().p(px(4.)).w(px(280.));
+                let cals: Vec<_> = self.graph_calendars.iter().map(|c| (c.id.clone(), c.name.clone(), c.is_default_calendar)).collect();
+                if cals.is_empty() {
+                    list = list.child(div().px(px(10.)).py(px(6.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Loading calendars…"));
+                }
+                for (id, name, is_default) in cals {
+                    let on = match &draft.calendar {
+                        Some(c) => *c == id,
+                        None => is_default,
+                    };
+                    let pick = (!is_default).then_some(id.clone());
+                    list = list.child(item(SharedString::from(format!("ev-cal-{id}")), name, on, cx, Box::new(move |this, _| {
+                        if let Some(d) = this.new_event.as_mut() {
+                            d.calendar = pick.clone();
+                        }
+                    })));
+                }
+                list.into_any_element()
+            }
+            EventPicker::Attendance => v_flex()
+                .p(px(4.))
+                .w(px(250.))
+                .child(toggle("ev-opt-optional", "Optional attendees", draft.show_optional, cx, Box::new(|this| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.show_optional = !d.show_optional;
+                    }
+                })))
+                .child(div().h(px(1.)).my(px(4.)).bg(t.border))
+                .child(toggle("ev-opt-responses", "Request responses", draft.request_responses, cx, Box::new(|this| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.request_responses = !d.request_responses;
+                    }
+                })))
+                .child(toggle("ev-opt-hide", "Hide attendee list", draft.hide_attendees, cx, Box::new(|this| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.hide_attendees = !d.hide_attendees;
+                    }
+                })))
+                .child(toggle("ev-opt-proposals", "Allow new time proposals", draft.allow_proposals, cx, Box::new(|this| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.allow_proposals = !d.allow_proposals;
+                    }
+                })))
+                .into_any_element(),
+            EventPicker::Options => v_flex()
+                .p(px(4.))
+                .w(px(250.))
+                .child(toggle("ev-o-responses", "Request responses", draft.request_responses, cx, Box::new(|this| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.request_responses = !d.request_responses;
+                    }
+                })))
+                .child(toggle("ev-o-hide", "Hide attendee list", draft.hide_attendees, cx, Box::new(|this| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.hide_attendees = !d.hide_attendees;
+                    }
+                })))
+                .child(toggle("ev-o-proposals", "Allow new time proposals", draft.allow_proposals, cx, Box::new(|this| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.allow_proposals = !d.allow_proposals;
+                    }
+                })))
+                .child(div().h(px(1.)).my(px(4.)).bg(t.border))
+                .child(toggle("ev-o-online", "Teams meeting", draft.online, cx, Box::new(|this| {
+                    if let Some(d) = this.new_event.as_mut() {
+                        d.online = !d.online;
+                    }
+                })))
+                .into_any_element(),
         };
         let panel = div()
             .bg(t.raised)
@@ -637,8 +2011,70 @@ impl AppRoot {
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(panel);
-        overlay::Overlay::popover("event-picker", pos, 60).render(panel.into_any_element(), overlay::Layer::EventPicker, cx)
+        overlay::Overlay::popover("event-picker", pos, 70).render(panel.into_any_element(), overlay::Layer::EventPicker, cx)
     }
+}
+
+/// The free/busy digits of a window: the half hours from `start` to
+/// `end`, within a view that begins at midnight on `from`.
+fn slot_digits(view: &str, from: chrono::NaiveDate, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime) -> Vec<char> {
+    let base = from.and_hms_opt(0, 0, 0).unwrap();
+    let first = (start - base).num_minutes();
+    let last = (end - base).num_minutes();
+    if first < 0 {
+        return Vec::new();
+    }
+    let chars: Vec<char> = view.chars().collect();
+    let mut out = Vec::new();
+    let mut m = first;
+    while m < last {
+        match chars.get((m / 30) as usize) {
+            Some(c) => out.push(*c),
+            None => return Vec::new(),
+        }
+        m += 30;
+    }
+    out
+}
+
+/// Minutes into `day` at `at` (a time on another day clamps to its edge).
+fn minutes_into(day: chrono::NaiveDate, at: chrono::NaiveDateTime) -> i64 {
+    (at - day.and_hms_opt(0, 0, 0).unwrap()).num_minutes().clamp(0, 24 * 60)
+}
+
+fn format_hour(h: u32) -> String {
+    match h {
+        0 => "12 AM".into(),
+        1..=11 => format!("{h} AM"),
+        12 => "12 PM".into(),
+        _ => format!("{} PM", h - 12),
+    }
+}
+
+/// The colour busy time draws in, near the official client's magenta.
+fn busy_color(t: &Theme) -> Hsla {
+    let _ = t;
+    gpui::hsla(0.86, 0.75, 0.55, 0.9)
+}
+
+/// Outlook's category presets as colours.
+fn category_color(preset: &str) -> Hsla {
+    let hue = match preset {
+        "preset0" => 0.0,
+        "preset1" => 0.08,
+        "preset2" => 0.14,
+        "preset3" => 0.33,
+        "preset4" => 0.5,
+        "preset5" => 0.6,
+        "preset6" => 0.75,
+        "preset7" => 0.83,
+        "preset8" => 0.92,
+        _ => 0.0,
+    };
+    if hue == 0.0 && !matches!(preset, "preset0") {
+        return gpui::hsla(0., 0., 0.6, 1.);
+    }
+    gpui::hsla(hue, 0.7, 0.55, 1.)
 }
 
 /// "30 min", "1 hr", "1.5 hr", "2 days".
@@ -673,7 +2109,7 @@ fn local_time_zone() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{length_label, shift_month};
+    use super::{length_label, shift_month, slot_digits, Repeat};
 
     #[test]
     fn lengths_and_months_read_right() {
@@ -685,5 +2121,27 @@ mod tests {
         let jan = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
         assert_eq!(shift_month(jan, false), chrono::NaiveDate::from_ymd_opt(2025, 12, 1).unwrap());
         assert_eq!(shift_month(shift_month(jan, true), true), chrono::NaiveDate::from_ymd_opt(2026, 3, 1).unwrap());
+    }
+
+    #[test]
+    fn a_window_reads_its_half_hours_from_the_view() {
+        let from = chrono::NaiveDate::from_ymd_opt(2026, 9, 8).unwrap();
+        let view = "0".repeat(28) + "22" + &"0".repeat(18);
+        let at = |h, m| from.and_hms_opt(h, m, 0).unwrap();
+        assert_eq!(slot_digits(&view, from, at(13, 0), at(14, 0)), vec!['0', '0']);
+        assert_eq!(slot_digits(&view, from, at(14, 0), at(15, 0)), vec!['2', '2']);
+        assert_eq!(slot_digits(&view, from, at(13, 30), at(14, 30)), vec!['0', '2']);
+        assert!(slot_digits(&view, from, at(23, 30), at(24 - 1, 59) + chrono::Duration::minutes(2)).is_empty());
+    }
+
+    #[test]
+    fn series_patterns_follow_the_start() {
+        let start = chrono::NaiveDate::from_ymd_opt(2026, 9, 8).unwrap();
+        assert_eq!(Repeat::Weekly.label(start), "Every week on Tuesday");
+        let weekly = Repeat::Weekly.graph(start).unwrap();
+        assert_eq!(weekly["pattern"]["daysOfWeek"][0], "tuesday");
+        assert_eq!(weekly["range"]["startDate"], "2026-09-08");
+        assert_eq!(Repeat::Monthly.graph(start).unwrap()["pattern"]["dayOfMonth"], 8);
+        assert!(Repeat::Never.graph(start).is_none());
     }
 }
