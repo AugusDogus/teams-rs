@@ -78,6 +78,12 @@ impl Preview {
     pub fn line(html: &str, from_me: bool) -> Preview {
         let prefix = if from_me { "You: " } else { "" };
         let mut p = Preview::of(html);
+        // Nothing to show (a deleted message comes back with empty content):
+        // an empty line, not a bare "You:", so the row can be filled from
+        // what is left of the chat's history.
+        if p.text.is_empty() && p.icon.is_none() {
+            return p;
+        }
         let mut s = format!("{prefix}{}", p.text);
         if s.chars().count() > 80 {
             s = s.chars().take(80).collect::<String>() + "…";
@@ -882,6 +888,8 @@ mod preview_tests {
         assert_eq!(p(r#"<img itemtype="http://schema.skype.com/Giphy" src="https://giphy.com/x.gif">"#), (None, "GIF".into()));
         assert_eq!(p(""), (None, String::new()));
         assert_eq!(Preview::line("<img src='a'>", true).text, "You: Image");
+        assert_eq!(Preview::line("", true).text, "");
+        assert_eq!(Preview::line("<div></div>", true).text, "");
     }
 }
 

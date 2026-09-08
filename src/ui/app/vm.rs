@@ -150,10 +150,14 @@ pub(super) fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm
         found = true;
         existing.unread = fresh.unread;
         existing.muted = fresh.muted;
+        // A delta that names a different last message replaces the preview
+        // even with an empty one (the message was deleted: the row is then
+        // filled from history); one that names none keeps what we show.
+        let last_changed = fresh.last_id.is_some() && fresh.last_id != existing.last_id;
         if fresh.last_id.is_some() {
             existing.last_id = fresh.last_id.clone();
         }
-        if !fresh.preview.is_empty() {
+        if !fresh.preview.is_empty() || last_changed {
             existing.preview = fresh.preview.clone();
             existing.preview_icon = fresh.preview_icon;
             existing.last_time = fresh.last_time.clone();
@@ -698,6 +702,16 @@ mod delta_tests {
         merge_chat_delta(&mut folders, &mut recent, chat("19:new@thread.v2", "hello", Some("2026-08-28T00:00:00Z")), false);
         assert_eq!(recent[0].id, "19:new@thread.v2");
         assert!(recent.windows(2).all(|w| w[0].last_time >= w[1].last_time));
+        // A delta with no last message keeps the preview; one naming a
+        // newer last message with nothing to show (deleted) clears it.
+        let mut same = chat("19:new@thread.v2", "", Some("2026-08-28T00:00:00Z"));
+        same.last_id = None;
+        merge_chat_delta(&mut folders, &mut recent, same, false);
+        assert_eq!(recent[0].preview, "hello");
+        let mut deleted = chat("19:new@thread.v2", "", Some("2026-08-29T00:00:00Z"));
+        deleted.last_id = Some("2".into());
+        merge_chat_delta(&mut folders, &mut recent, deleted, false);
+        assert_eq!(recent[0].preview, "");
     }
 
     #[test]

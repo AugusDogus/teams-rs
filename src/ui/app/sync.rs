@@ -213,6 +213,13 @@ impl AppRoot {
         self.folders = snap.folders;
         self.recent = snap.recent;
         self.teams = snap.teams;
+        // Earlier builds saved a bare "You:" for a chat whose last message
+        // was deleted; an empty line lets the backfill fill it from history.
+        for c in self.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(self.recent.iter_mut()) {
+            if c.preview.trim() == "You:" {
+                c.preview.clear();
+            }
+        }
         if !snap.names.is_empty() {
             self.names = snap.names;
         }
@@ -874,17 +881,22 @@ impl AppRoot {
     }
 
     /// Some chats come back from /updates without a hydrated lastMessage (the
-    /// "48:notes" self-chat, notably), leaving an empty preview line. Fetch
-    /// their newest message directly and fill the preview in.
+    /// "48:notes" self-chat, notably), and a chat whose last message was
+    /// deleted comes with nothing to show; either leaves an empty preview
+    /// line. Fetch their newest messages directly and fill the preview from
+    /// the newest one still there, once per last message.
     pub(super) fn backfill_previews(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self
+        let ids: Vec<(String, Option<String>)> = self
             .folders
             .iter()
             .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
             .filter(|c| c.preview.is_empty())
-            .map(|c| c.id.clone())
+            .filter(|c| self.preview_backfilled.get(&c.id) != Some(&c.last_id))
+            .map(|c| (c.id.clone(), c.last_id.clone()))
             .collect();
-        for chat_id in ids {
+        for (chat_id, last_id) in ids {
+            self.preview_backfilled.insert(chat_id.clone(), last_id);
             let client = self.client.clone();
             let my_id = self.my_id.clone();
             let fetch_id = chat_id.clone();
@@ -905,15 +917,19 @@ impl AppRoot {
                         }
                         reflow_log(&format!("backfill warmed cache for {chat_id}"));
                     }
-                    let Some(last) = vms.into_iter().next_back() else {
+                    // The newest message still there (a deleted one is gone
+                    // from the list), skipping call events as the row does.
+                    let Some(last) = vms.into_iter().rev().find(|m| m.call_event.is_none()) else {
                         return;
                     };
-                    let p = Preview::line(&last.html, last.from_me);
-                    for c in this.folders.iter_mut().flat_map(|f| f.chats.iter_mut()) {
+                    let p = Self::preview_of_message(&last);
+                    for c in this.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(this.recent.iter_mut()) {
                         if c.id == chat_id {
                             c.preview = p.text.clone();
                             c.preview_icon = p.icon;
-                            c.last_time = last_iso.clone();
+                            if !last.iso.is_empty() {
+                                c.last_time = Some(last.iso.clone());
+                            }
                         }
                     }
                     this.persist_sidebar();

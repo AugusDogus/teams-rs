@@ -1272,6 +1272,9 @@ pub struct AppRoot {
     /// conversations we've already checked on disk (for cache prefetching).
     cache_last_time: HashMap<String, String>,
     cache_checked: std::collections::HashSet<String>,
+    /// Chats whose empty preview was filled from history, by the last
+    /// message the row named at the time: a new one asks again.
+    preview_backfilled: HashMap<String, Option<String>>,
     /// Intrinsic pixel dimensions of fetched message images, keyed by object
     /// id (used to size the lightbox precisely for zooming).
     msg_image_dims: HashMap<String, (f32, f32)>,
@@ -2017,6 +2020,7 @@ impl AppRoot {
             lightbox_dragged: false,
             cache_last_time: HashMap::new(),
             cache_checked: std::collections::HashSet::new(),
+            preview_backfilled: HashMap::new(),
             msg_image_dims: HashMap::new(),
             people_results: Vec::new(),
             message_hits: Vec::new(),
