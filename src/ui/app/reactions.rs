@@ -535,8 +535,11 @@ impl AppRoot {
         // message but can't be typed into one.
         let usable = |key: &str| !for_composer || !key.contains(';');
         if q.is_empty() {
-            let recent: Vec<PickerCell> =
-                self.recent_reactions.iter().filter(|k| usable(k)).take(PICKER_COLS * 2).map(|k| cell(k)).collect();
+            let recent: Vec<PickerCell> = self
+                .distinct_reactions(self.recent_reactions.iter().map(String::as_str).filter(|k| usable(k)), PICKER_COLS * 2)
+                .iter()
+                .map(|k| cell(k))
+                .collect();
             if !recent.is_empty() {
                 sections.push(("Recent".into(), recent));
             }
@@ -578,21 +581,30 @@ impl AppRoot {
         rows
     }
 
+    /// The character a reaction key draws as, from the catalog (the
+    /// built-in set before it loads). Two keys can share one: "like" and
+    /// "yes" are both a thumbs up.
+    fn reaction_glyph(&self, key: &str) -> Option<String> {
+        self.emoji_catalog
+            .iter()
+            .flat_map(|c| c.emoticons.iter())
+            .find(|e| e.id == key)
+            .and_then(|e| e.unicode.clone())
+            .or_else(|| REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| g.to_string()))
+    }
+
+    /// The first `n` of `keys` that draw differently from each other.
+    fn distinct_reactions<'a>(&self, keys: impl Iterator<Item = &'a str>, n: usize) -> Vec<String> {
+        distinct_by_glyph(keys, |k| self.reaction_glyph(k), n)
+    }
+
     /// The three reactions the hover bar offers: the official client's
-    /// recent list, topped up from local usage.
+    /// recent list, topped up from local usage; each a different picture
+    /// (the recent list can hold "like" and "yes", both a thumbs up).
     pub(super) fn top_reactions(&self) -> Vec<String> {
-        let mut keys: Vec<String> = self.recent_reactions.iter().take(3).cloned().collect();
         let mut fallback: Vec<&'static str> = REACTION_SET.iter().map(|(k, _)| *k).collect();
         fallback.sort_by_key(|k| std::cmp::Reverse(self.reaction_usage.get(*k).copied().unwrap_or(0)));
-        for k in fallback {
-            if keys.len() >= 3 {
-                break;
-            }
-            if !keys.iter().any(|x| x == k) {
-                keys.push(k.to_string());
-            }
-        }
-        keys
+        self.distinct_reactions(self.recent_reactions.iter().map(String::as_str).chain(fallback), 3)
     }
 
     /// The composer's emoji button: the same picker as reactions, inserting
@@ -637,6 +649,42 @@ pub(super) fn reaction_key(key: &str) -> String {
 /// draw them as (the six classic ones have bundled artwork that wins in
 /// badges). The service accepts any key; official clients render the ones
 /// from their emoticon catalog.
+/// The first `n` keys whose pictures differ: a key with no known picture
+/// stands for itself.
+fn distinct_by_glyph<'a>(keys: impl Iterator<Item = &'a str>, glyph: impl Fn(&str) -> Option<String>, n: usize) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for key in keys {
+        if out.len() >= n {
+            break;
+        }
+        let picture = glyph(key).unwrap_or_else(|| key.to_string());
+        if seen.contains(&picture) {
+            continue;
+        }
+        seen.push(picture);
+        out.push(key.to_string());
+    }
+    out
+}
+
+#[cfg(test)]
+mod distinct_tests {
+    use super::distinct_by_glyph;
+
+    #[test]
+    fn keys_that_draw_alike_count_once() {
+        let glyph = |k: &str| match k {
+            "like" | "yes" => Some("👍".to_string()),
+            "heart" => Some("❤️".to_string()),
+            _ => None,
+        };
+        let keys = ["heart", "like", "yes", "custom;1", "custom;1", "laugh"];
+        assert_eq!(distinct_by_glyph(keys.into_iter(), glyph, 3), vec!["heart", "like", "custom;1"]);
+        assert_eq!(distinct_by_glyph(keys.into_iter(), glyph, 10), vec!["heart", "like", "custom;1", "laugh"]);
+    }
+}
+
 pub(super) const REACTION_SET: &[(&str, &str)] = &[
     ("like", "👍"),
     ("heart", "❤️"),
