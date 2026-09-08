@@ -1185,6 +1185,7 @@ impl AppRoot {
             .inset_0()
             .occlude()
             .bg(t.canvas)
+            .child(crate::ui::grain::grain())
             .flex()
             .flex_col()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

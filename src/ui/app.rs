@@ -1,4 +1,4 @@
-mod overlay;
+pub(in crate::ui) mod overlay;
 mod vm;
 pub(super) use vm::*;
 mod html;
@@ -1355,6 +1355,16 @@ pub struct AppRoot {
     /// The settings page, when it's showing instead of the app.
     pub(super) settings_page: Option<SettingsPage>,
     pub(super) settings_search: Entity<InputState>,
+    /// The Add theme dialog: open, its Open VSX search, what it is doing.
+    pub(super) add_theme_open: bool,
+    pub(super) theme_search_input: Entity<InputState>,
+    pub(super) theme_search: crate::ui::settings::ThemeSearch,
+    pub(super) theme_installing: Option<String>,
+    pub(super) theme_importing: bool,
+    /// What the dialog last said: a success or a failure.
+    pub(super) theme_message: Option<Result<String, String>>,
+    /// Themes an Open VSX install produced, kept for the next frame (which has the window).
+    pub(super) theme_install_pending: Option<Vec<crate::theme::ImportedTheme>>,
     pub(super) settings_scroll: ScrollHandle,
     /// The separate meeting window, while one is open.
     call_window: Option<gpui::WindowHandle<gpui_component::Root>>,
@@ -1417,6 +1427,9 @@ pub struct Prefs {
     pub light_theme: Option<String>,
     #[serde(default)]
     pub dark_theme: Option<String>,
+    /// Themes brought in from VS Code, kept with the choices.
+    #[serde(default)]
+    pub imported_themes: Vec<crate::theme::ImportedTheme>,
     /// Open meetings/calls in their own window instead of over the main one.
     pub meeting_window: bool,
     /// Tell the service what we've read (others then see "Seen"); off means
@@ -1465,6 +1478,7 @@ impl Default for Prefs {
             theme: ThemePreference::System,
             light_theme: None,
             dark_theme: None,
+            imported_themes: Vec::new(),
             meeting_window: true,
             read_receipts: true,
             streamer_mode: false,
@@ -1483,7 +1497,7 @@ impl Prefs {
         store::load::<Prefs>("prefs.json").unwrap_or_default()
     }
 
-    fn save(&self) {
+    pub(in crate::ui) fn save(&self) {
         store::save("prefs.json", self);
     }
 }
@@ -1639,6 +1653,7 @@ impl AppRoot {
         let dark = prefers_dark(prefs.theme, cx);
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         Self::tint_links(cx);
+        crate::theme::set_imported_themes(prefs.imported_themes.clone());
         set_preference(prefs.theme, prefs.light_theme.as_deref(), prefs.dark_theme.as_deref(), cx);
         // "System" follows the desktop live: re-resolve when its appearance changes.
         let this = cx.entity();
@@ -1696,6 +1711,13 @@ impl AppRoot {
             cx.new(move |_| SidebarView::new(app, empty, scroll, sidebar_bar))
         };
         let settings_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let theme_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search Open VSX themes"));
+        cx.subscribe(&theme_search_input, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.search_themes(cx);
+            }
+        })
+        .detach();
         cx.subscribe(&settings_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -2160,6 +2182,13 @@ impl AppRoot {
             prefs,
             settings_page: None,
             settings_search,
+            add_theme_open: false,
+            theme_search_input,
+            theme_search: crate::ui::settings::ThemeSearch::Idle,
+            theme_installing: None,
+            theme_importing: false,
+            theme_message: None,
+            theme_install_pending: None,
             settings_scroll: ScrollHandle::new(),
             call_window: None,
             call_window_opening: false,
@@ -2330,7 +2359,7 @@ impl AppRoot {
         this
     }
 
-    fn spawn_api<T, Fut, Done>(&self, cx: &mut Context<Self>, fut: Fut, on_done: Done)
+    pub(in crate::ui) fn spawn_api<T, Fut, Done>(&self, cx: &mut Context<Self>, fut: Fut, on_done: Done)
     where
         T: Send + 'static,
         Fut: std::future::Future<Output = Result<T>> + Send + 'static,
@@ -2479,7 +2508,7 @@ impl AppRoot {
     }
 
     /// Draw with the saved appearance and palettes.
-    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pref = self.prefs.theme;
         self.dark = prefers_dark(pref, cx);
         CpntTheme::change(if self.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
@@ -2910,9 +2939,14 @@ impl Render for AppRoot {
             || self.sidebar_slide.is_some()
             || self.thread_slide.is_some()
             || self.frame_flash.is_some();
+        // Themes an Open VSX install produced arrive without the window; take them here.
+        if let Some(themes) = self.theme_install_pending.take() {
+            self.install_themes(themes, window, cx);
+        }
         if self.settings_page.is_some() {
             let settings = self.render_settings(window, cx);
-            let root = self.with_frame_hud(self.with_autoscroll(div().size_full().child(settings), cx), window);
+            let page = div().size_full().relative().child(settings).when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)));
+            let root = self.with_frame_hud(self.with_autoscroll(page, cx), window);
             self.note_render_time(render_started);
             return super::chrome::window_frame(root.into_any_element(), window, cx);
         }
@@ -3303,6 +3337,7 @@ impl Render for AppRoot {
             .when_some(self.profile_card.clone(), |d, state| d.child(self.render_profile_card(state, cx)))
             .when_some(self.gif_picker, |d, pos| d.child(self.render_gif_picker(pos, cx)))
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
+            .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)))
             .when_some(self.new_event.clone(), |d, draft| d.child(self.render_new_event(draft, window, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))

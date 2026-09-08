@@ -4,6 +4,7 @@ pub mod call;
 pub mod logging;
 pub mod badge;
 pub mod notify;
+pub mod openvsx;
 pub mod player;
 pub mod realtime;
 pub mod store;

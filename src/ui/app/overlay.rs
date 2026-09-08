@@ -36,7 +36,7 @@ pub(super) enum OverlayKind {
     Popover(Point<Pixels>),
 }
 
-pub(super) struct Overlay {
+pub(in crate::ui) struct Overlay {
     id: SharedString,
     kind: OverlayKind,
     /// Deferred priority for a popover (a submenu sits above its parent).
@@ -64,7 +64,7 @@ pub(super) struct Overlay {
 
 impl Overlay {
     /// A centred modal over a dimmed backdrop.
-    pub(super) fn modal(id: impl Into<SharedString>) -> Self {
+    pub(in crate::ui) fn modal(id: impl Into<SharedString>) -> Self {
         Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: 0.6, anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
     }
 
@@ -107,7 +107,7 @@ impl Overlay {
     }
 
     /// The backdrop's dim (a modal over a lighter or heavier scrim).
-    pub(super) fn dim(mut self, dim: f32) -> Self {
+    pub(in crate::ui) fn dim(mut self, dim: f32) -> Self {
         self.dim = dim;
         self
     }
@@ -115,7 +115,7 @@ impl Overlay {
     /// Wrap `panel` in the scrim and anchoring; `dismiss` runs on a click on
     /// the backdrop. The panel is expected to occlude and stop its own
     /// mouse-downs so a click inside it doesn't dismiss.
-    pub(super) fn render(self, panel: AnyElement, layer: Layer, cx: &mut Context<AppRoot>) -> AnyElement {
+    pub(in crate::ui) fn render(self, panel: AnyElement, layer: Layer, cx: &mut Context<AppRoot>) -> AnyElement {
         let dismiss = Rc::new(move |this: &mut AppRoot, cx: &mut Context<AppRoot>| this.close_layer(layer, cx));
         let scrim_id = SharedString::from(format!("{}-scrim", self.id));
         match self.kind {
@@ -190,7 +190,7 @@ impl Overlay {
 /// consults to find what Escape or an outside click closes; keep it in
 /// step with the paint order in `AppRoot::render`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Layer {
+pub(in crate::ui) enum Layer {
     VideoPlayer,
     TextViewer,
     Recap,
@@ -212,12 +212,13 @@ pub(super) enum Layer {
     EventPicker,
     NewEventForm,
     EventMenu,
+    AddThemeDialog,
     OrgModal,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 22] = [
+    const STACK: [Layer; 23] = [
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
@@ -227,6 +228,7 @@ impl Layer {
         Layer::MembersMenu,
         Layer::CalendarsMenu,
         Layer::NewSectionDialog,
+        Layer::AddThemeDialog,
         Layer::RenameDialog,
         Layer::EventPicker,
         Layer::NewEventForm,
@@ -261,6 +263,7 @@ impl AppRoot {
             Layer::ReactionPicker => self.reaction_picker.is_some(),
             Layer::EventFlyout => self.event_flyout.is_some(),
             Layer::EventMenu => self.event_menu.is_some(),
+            Layer::AddThemeDialog => self.add_theme_open,
             Layer::EventModal => self.event_modal.is_some(),
             Layer::ProfileCard => self.profile_card.is_some(),
             Layer::GifPicker => self.gif_picker.is_some(),
@@ -278,7 +281,7 @@ impl AppRoot {
 
     /// Closes one layer and whatever only lives while it is open (a list's
     /// autoscroll, a menu's submenu). Every dismissal path ends here.
-    pub(super) fn close_layer(&mut self, layer: Layer, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn close_layer(&mut self, layer: Layer, cx: &mut Context<Self>) {
         match layer {
             Layer::VideoPlayer => self.video_player = None,
             Layer::TextViewer => {
@@ -334,6 +337,7 @@ impl AppRoot {
             }
             Layer::EventFlyout => self.event_flyout = None,
             Layer::EventMenu => self.event_menu = None,
+            Layer::AddThemeDialog => self.add_theme_open = false,
             Layer::EventModal => self.event_modal = None,
         }
         cx.notify();

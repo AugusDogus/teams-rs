@@ -11,7 +11,17 @@ use gpui_component::InteractiveElementExt as _;
 
 use super::app::{AppRoot, CloseAction};
 use super::icons::icon;
-use crate::theme::{Theme, ThemePreference};
+use super::app::overlay::{Layer, Overlay};
+use crate::theme::{ImportedTheme, Theme, ThemePreference};
+
+/// Where the Add theme dialog's Open VSX search stands.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::ui) enum ThemeSearch {
+    Idle,
+    Loading,
+    Ready(Vec<crate::openvsx::Extension>),
+    Error(String),
+}
 
 const SETTINGS_CONTENT_MAX_WIDTH: f32 = 760.0;
 const SETTINGS_SIDEBAR_WIDTH: f32 = 280.0;
@@ -192,7 +202,9 @@ impl AppRoot {
             .flex_none()
             .flex()
             .flex_col()
+            .relative()
             .bg(theme.sidebar)
+            .child(super::grain::grain())
             .child(self.settings_drag_region("settings-sidebar-titlebar", cx).h(px(12.)))
             .child(
                 div().px(px(12.)).child(
@@ -527,6 +539,69 @@ impl AppRoot {
                 cx,
             ));
         }
+        // Imported themes: one appearance each, with a way to remove them.
+        for t in &self.prefs.imported_themes {
+            let on = if t.dark { dark_choice.as_deref() == Some(t.id.as_str()) } else { light_choice.as_deref() == Some(t.id.as_str()) };
+            let (id, dark, pick) = (t.id.clone(), t.dark, Some(t.id.clone()));
+            let remove_id = t.id.clone();
+            let orb = div()
+                .id(SharedString::from(format!("orb-{}", t.id)))
+                .relative()
+                .size(px(64.))
+                .p(px(4.))
+                .rounded_full()
+                .cursor_pointer()
+                .when(on, |d| d.border_2().border_color(theme.accent))
+                .child(theme_orb(&Theme::from_palette(&t.colors, dark), dark, &theme))
+                .when(on, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(-2.))
+                            .bottom(px(-2.))
+                            .size(px(20.))
+                            .rounded_full()
+                            .bg(theme.raised)
+                            .border_1()
+                            .border_color(theme.border_strong)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(if dark { "moon" } else { "sun" }, 11., theme.text)),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)));
+            cards.push(
+                div()
+                    .min_w_0()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.raised)
+                    .child(div().h(px(96.)).px(px(12.)).pt(px(8.)).flex().items_center().justify_center().child(orb))
+                    .child(
+                        div()
+                            .h(px(36.))
+                            .px(px(12.))
+                            .pb(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(t.name.clone()))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("rm-{id}")))
+                                    .p(px(4.))
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(theme.overlay))
+                                    .child(icon("trash-2", 13., theme.text_tertiary))
+                                    .on_click(cx.listener(move |this, _, window, cx| this.remove_imported_theme(&remove_id, window, cx))),
+                            ),
+                    ),
+            );
+        }
         let mut library = div().flex().flex_col().gap(px(10.));
         let mut row = div().flex().gap(px(10.));
         let mut in_row = 0;
@@ -558,11 +633,344 @@ impl AppRoot {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(label("Themes"))
+                    .child(
+                        div().flex().items_center().justify_between().child(label("Themes")).child(
+                            div()
+                                .id("add-theme")
+                                .h(px(30.))
+                                .px(px(10.))
+                                .gap(px(6.))
+                                .rounded(px(7.))
+                                .border_1()
+                                .border_color(theme.border_strong)
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.5))
+                                .text_color(theme.text)
+                                .cursor_pointer()
+                                .hover(|d| d.bg(theme.overlay))
+                                .child(icon("plus", 13., theme.text_secondary))
+                                .child("Add theme")
+                                .on_click(cx.listener(|this, _, _, cx| this.open_add_theme(cx))),
+                        ),
+                    )
                     .child(library)
                     .child(div().text_size(px(12.)).text_color(theme.text_tertiary).child("Choose a light and dark palette independently. System follows your device.")),
             )
             .into_any_element()
+    }
+}
+
+impl AppRoot {
+    pub(in crate::ui) fn open_add_theme(&mut self, cx: &mut Context<Self>) {
+        self.add_theme_open = true;
+        self.theme_message = None;
+        cx.notify();
+    }
+
+    /// Keep these themes, and take one variant per appearance so System
+    /// can use both at once (as Nimbus does on install).
+    pub(in crate::ui) fn install_themes(&mut self, themes: Vec<ImportedTheme>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.imported_themes.len() + themes.len() > 100 {
+            self.theme_message = Some(Err("These themes could not be saved. Up to 100 saved themes are supported. Remove an unused theme and try again. Existing themes are unchanged.".into()));
+            cx.notify();
+            return;
+        }
+        let count = themes.len();
+        for dark in [false, true] {
+            if let Some(t) = themes.iter().find(|t| t.dark == dark) {
+                if dark {
+                    self.prefs.dark_theme = Some(t.id.clone());
+                } else {
+                    self.prefs.light_theme = Some(t.id.clone());
+                }
+            }
+        }
+        self.prefs.imported_themes.extend(themes);
+        self.prefs.save();
+        crate::theme::set_imported_themes(self.prefs.imported_themes.clone());
+        self.theme_message = Some(Ok(format!("Added {count} {}. Choose a theme above to switch variants.", if count == 1 { "theme" } else { "themes" })));
+        self.add_theme_open = false;
+        self.apply_theme(window, cx);
+    }
+
+    pub(in crate::ui) fn remove_imported_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.prefs.imported_themes.retain(|t| t.id != id);
+        if self.prefs.light_theme.as_deref() == Some(id) {
+            self.prefs.light_theme = None;
+        }
+        if self.prefs.dark_theme.as_deref() == Some(id) {
+            self.prefs.dark_theme = None;
+        }
+        self.prefs.save();
+        crate::theme::set_imported_themes(self.prefs.imported_themes.clone());
+        self.apply_theme(window, cx);
+    }
+
+    /// Pick VS Code theme files (JSON or JSONC, up to 40) and bring them in.
+    fn import_theme_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Import".into()) });
+        self.theme_importing = true;
+        self.theme_message = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match picked.await {
+                Ok(Ok(Some(paths))) => paths,
+                _ => Vec::new(),
+            };
+            let outcome: Result<Vec<ImportedTheme>, String> = (|| {
+                if paths.len() > 40 {
+                    return Err("Import up to 40 theme files at a time.".into());
+                }
+                let mut themes = Vec::new();
+                for path in &paths {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("theme.json").to_string();
+                    let text = std::fs::read_to_string(path).map_err(|_| format!("{name} could not be read. Select the file again. Your saved themes are unchanged."))?;
+                    themes.push(crate::theme::themes_from_file(&text, &name).map_err(|e| format!("{name}: {e}"))?);
+                }
+                Ok(themes)
+            })();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.theme_importing = false;
+                match outcome {
+                    Ok(themes) if themes.is_empty() => cx.notify(),
+                    Ok(themes) => this.install_themes(themes, window, cx),
+                    Err(e) => {
+                        this.theme_message = Some(Err(e));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::ui) fn search_themes(&mut self, cx: &mut Context<Self>) {
+        let query = self.theme_search_input.read(cx).value().trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        self.theme_search = ThemeSearch::Loading;
+        self.theme_message = None;
+        cx.notify();
+        self.spawn_api(cx, async move { crate::openvsx::search(&query).await }, |this, result, cx| {
+            this.theme_search = match result {
+                Ok(list) => ThemeSearch::Ready(list),
+                Err(e) => ThemeSearch::Error(format!("{e:#}")),
+            };
+            cx.notify();
+        });
+    }
+
+    fn install_extension(&mut self, ext: crate::openvsx::Extension, cx: &mut Context<Self>) {
+        let key = format!("{}/{}", ext.namespace, ext.name);
+        log::info!("theme: installing {key} from {}", ext.download_url);
+        self.theme_installing = Some(key);
+        self.theme_message = None;
+        cx.notify();
+        self.spawn_api(
+            cx,
+            async move {
+                let bytes = crate::openvsx::download(&ext).await?;
+                crate::theme::themes_from_vsix(&bytes).map_err(|e| anyhow::anyhow!("{e} No themes were installed. Try importing a complete theme JSON file instead."))
+            },
+            |this, result, cx| {
+                this.theme_installing = None;
+                match result {
+                    Ok(themes) => {
+                        log::info!("theme: extension gave {} theme(s)", themes.len());
+                        this.theme_install_pending = Some(themes);
+                    }
+                    Err(e) => {
+                        log::warn!("theme: install failed: {e:#}");
+                        this.theme_message = Some(Err(format!("{e:#}")));
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The Add theme dialog: theme files, and Open VSX's community themes.
+    pub(in crate::ui) fn render_add_theme_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let hover_bg = theme.overlay;
+        let button = |id: SharedString, glyph: &'static str, text: String| {
+            div()
+                .id(id)
+                .h(px(30.))
+                .px(px(10.))
+                .gap(px(6.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(theme.border_strong)
+                .flex()
+                .items_center()
+                .text_size(px(12.5))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(icon(glyph, 13., theme.text_secondary))
+                .child(text)
+        };
+        let importing = self.theme_importing;
+        let files = div()
+            .mx(px(20.))
+            .p(px(14.))
+            .rounded(px(8.))
+            .border_1()
+            .border_dashed()
+            .border_color(theme.border_strong)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Theme files"))
+                    .child(div().text_size(px(12.)).text_color(theme.text_tertiary).child("VS Code JSON or JSONC, up to 1 MB each.")),
+            )
+            .child(
+                button("import-theme".into(), "upload", if importing { "Importing…".into() } else { "Import VS Code theme".into() })
+                    .when(importing, |d| d.opacity(0.6))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if !this.theme_importing {
+                            this.import_theme_files(window, cx);
+                        }
+                    })),
+            );
+        let message = self.theme_message.clone().map(|m| {
+            let (text, color) = match m {
+                Ok(t) => (t, theme.text_secondary),
+                Err(t) => (t, theme.danger),
+            };
+            div().mx(px(20.)).text_size(px(12.5)).text_color(color).child(text)
+        });
+        let mut results = div().flex().flex_col().gap(px(4.));
+        match &self.theme_search {
+            ThemeSearch::Idle => {}
+            ThemeSearch::Loading => {
+                results = results.child(div().py(px(6.)).text_size(px(12.5)).text_color(theme.text_tertiary).child("Searching Open VSX…"));
+            }
+            ThemeSearch::Error(e) => {
+                results = results.child(div().py(px(6.)).text_size(px(12.5)).text_color(theme.danger).child(e.clone()));
+            }
+            ThemeSearch::Ready(list) if list.is_empty() => {
+                results = results.child(div().py(px(6.)).text_size(px(12.5)).text_color(theme.text_tertiary).child("No theme extensions match that."));
+            }
+            ThemeSearch::Ready(list) => {
+                for ext in list {
+                    let key = format!("{}/{}", ext.namespace, ext.name);
+                    let busy = self.theme_installing.as_deref() == Some(key.as_str());
+                    let title = if ext.display_name.is_empty() { ext.name.clone() } else { ext.display_name.clone() };
+                    let pick = ext.clone();
+                    results = results.child(
+                        div()
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.))
+                                    .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
+                                    .child(div().min_w_0().truncate().text_size(px(11.5)).text_color(theme.text_tertiary).child(format!("{key} · {} downloads", ext.downloads)))
+                                    .when(!ext.description.is_empty(), |d| {
+                                        d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme.text_secondary).child(ext.description.clone()))
+                                    }),
+                            )
+                            .child(
+                                button(SharedString::from(format!("vsx-add-{key}")), "plus", if busy { "Adding…".into() } else { "Add".into() })
+                                    .when(busy, |d| d.opacity(0.6))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.theme_installing.is_none() {
+                                            this.install_extension(pick.clone(), cx);
+                                        }
+                                    })),
+                            ),
+                    );
+                }
+            }
+        }
+        let community = div()
+            .mx(px(20.))
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(theme.border)
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Community themes"))
+            .child(div().text_size(px(12.)).text_color(theme.text_tertiary).child("Find VS Code color themes on open-vsx.org and add every variant an extension ships."))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(32.))
+                            .px(px(10.))
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(theme.border_strong)
+                            .bg(theme.canvas)
+                            .flex()
+                            .items_center()
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.theme_search_input).appearance(false))),
+                    )
+                    .child(button("vsx-search".into(), "search", "Search".into()).on_click(cx.listener(|this, _, _, cx| this.search_themes(cx)))),
+            )
+            .child(div().id("vsx-results").max_h(px(260.)).overflow_y_scroll().child(results));
+        let panel = div()
+            .flex()
+            .flex_col()
+            .w(px(560.))
+            .max_w_full()
+            .bg(theme.raised)
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme.border_strong)
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .px(px(20.))
+                    .pt(px(18.))
+                    .pb(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child("Add theme"))
+                    .child(
+                        div()
+                            .id("add-theme-close")
+                            .p(px(4.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(icon("x", 14., theme.text_secondary))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_layer(Layer::AddThemeDialog, cx))),
+                    ),
+            )
+            .child(div().px(px(20.)).pb(px(12.)).text_size(px(12.5)).text_color(theme.text_secondary).child("Import a VS Code theme or find one on Open VSX. Themes are saved with your preferences."))
+            .child(files)
+            .children(message)
+            .child(community)
+            .child(div().h(px(18.)));
+        Overlay::modal("add-theme").dim(0.45).render(panel.into_any_element(), Layer::AddThemeDialog, cx)
     }
 }
 

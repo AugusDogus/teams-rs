@@ -37,6 +37,7 @@ pub fn window_frame(content: AnyElement, window: &mut Window, cx: &App) -> AnyEl
         // Opaque content area; Root's window background is transparent so only
         // this framed region is filled and the shadow inset shows the desktop.
         .bg(theme.canvas)
+        .child(super::grain::grain())
         .when(!(tiling.top || tiling.left), |frame| {
             frame.rounded_tl(rounding)
         })

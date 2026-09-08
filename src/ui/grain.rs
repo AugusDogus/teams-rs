@@ -9,14 +9,15 @@ use gpui::{canvas, px, AnyElement, Bounds, IntoElement, Pixels, RenderImage, Sty
 
 /// The tile's side, as T3 Code's grain.svg (128 px, repeated).
 const TILE: u32 = 128;
-/// How strong the grain is: T3 Code's `opacity="0.045"`.
-const OPACITY: f32 = 0.045;
+/// How strong the grain is. T3 Code's is `opacity="0.045"` of browser-
+/// rasterised turbulence, whose features span more than a device pixel;
+/// ours is a pixel fine, so it sits a little lighter to read the same.
+const OPACITY: f32 = 0.035;
 
 /// One tile of grain, made once: T3 Code's is `feTurbulence` fractal
 /// noise at a frequency near one per pixel, desaturated. Fractal noise
-/// clusters around mid-grey (its spread is about half that of white
-/// noise), so each pixel here is the mean of four draws, which spreads
-/// the same way; at T3 Code's opacity the result reads the same.
+/// clusters around mid-grey (its spread is well under half that of white
+/// noise), so each pixel here is the mean of six draws.
 fn tile() -> Arc<RenderImage> {
     static TILE_IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
     TILE_IMAGE
@@ -27,7 +28,7 @@ fn tile() -> Arc<RenderImage> {
             let mut pixels = Vec::with_capacity((TILE * TILE * 4) as usize);
             for _ in 0..TILE * TILE {
                 // Straight alpha, as gpui takes its image data.
-                let grey = ((0..4).map(|_| rng.gen_range(0..=255u32)).sum::<u32>() / 4) as u8;
+                let grey = ((0..6).map(|_| rng.gen_range(0..=255u32)).sum::<u32>() / 6) as u8;
                 pixels.extend_from_slice(&[grey, grey, grey, alpha]);
             }
             let image = image::RgbaImage::from_raw(TILE, TILE, pixels).expect("the grain tile has its pixels");
