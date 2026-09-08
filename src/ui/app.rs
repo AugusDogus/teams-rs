@@ -2550,21 +2550,6 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// Whether something is drawn over the transcript that should get the
-    /// wheel (and other input) instead of it.
-    fn transcript_covered(&self) -> bool {
-        self.lightbox.is_some()
-            || self.text_viewer.is_some()
-            || self.recap.is_some()
-            || self.video_player.as_ref().is_some_and(|v| !v.inline)
-            || self.search_open
-            || self.reaction_picker.is_some()
-            || self.event_modal.is_some()
-            || self.duration_dialog.is_some()
-            || self.new_section_dialog.is_some()
-            || ((self.call.is_some() || self.prejoin.is_some()) && !self.call_in_own_window())
-    }
-
     /// Height assumed for a message the list hasn't measured yet.
     const TYPICAL_MESSAGE_H: f32 = 80.;
 

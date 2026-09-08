@@ -261,7 +261,7 @@ impl AppRoot {
             .child(header)
             .child(tabs)
             .child(body);
-        overlay::Overlay::popover("profile-card", state.pos + gpui::point(px(0.), px(14.)), 65).render(
+        overlay::Overlay::hover_card("profile-card", state.pos + gpui::point(px(0.), px(14.)), 65).render(
             panel.into_any_element(),
             overlay::Layer::ProfileCard,
             cx,

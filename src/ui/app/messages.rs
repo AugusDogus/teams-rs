@@ -1058,26 +1058,23 @@ impl AppRoot {
 
         // The list scrolls itself on wheel events; ours are eased along
         // Chromium's curve instead, so take the event ahead of it (capture
-        // phase) from a layer over the list. The layer has no hitbox: it
-        // blocks nothing else.
+        // phase) from a layer over the list. The layer's hitbox blocks
+        // nothing, but it is how the layer knows it is the topmost thing
+        // under the pointer: whatever floats above the transcript (a
+        // picker, a menu, a card, a viewer, a surface; each occludes)
+        // stops the hit test before it, and keeps the wheel. A capture
+        // listener fires regardless of what is on top, and without the
+        // check it scrolled the chat behind the overlay.
         let wheel_capture = {
             let app = cx.entity();
             let target = target.clone();
             gpui::canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
+                |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
                     let app = app.clone();
                     let target = target.clone();
                     window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, window, cx| {
-                        if phase != gpui::DispatchPhase::Capture || !bounds.contains(&e.position) {
-                            return;
-                        }
-                        // An overlay above the transcript (the image lightbox,
-                        // search, an event card, a call surface) owns the
-                        // wheel: this capture listener fires regardless of
-                        // what's on top, and stealing the event scrolled and
-                        // zoomed the chat behind the overlay.
-                        if app.read(cx).transcript_covered() {
+                        if phase != gpui::DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                             return;
                         }
                         let e = e.clone();

@@ -6,7 +6,8 @@
 //! - a [`OverlayKind::Modal`], centred over a dimmed backdrop (a dialog, a
 //!   file viewer, the video player);
 //! - a [`OverlayKind::Popover`], anchored at a point over a transparent
-//!   backdrop (a menu, a flyout, the emoji picker).
+//!   backdrop (a menu, a flyout, the emoji picker), or with no backdrop
+//!   at all for a card that lives by hover ([`Overlay::hover_card`]).
 //!
 //! The caller builds only its own panel (which should occlude and stop its
 //! own mouse-downs) and says what dismissing it does; [`Overlay::render`]
@@ -53,18 +54,30 @@ pub(super) struct Overlay {
     /// An extra child of the scrim, beside the panel (a menu's open submenu,
     /// itself a deferred layer above the panel).
     sibling: Option<AnyElement>,
+    /// Whether a popover has a backdrop at all. A hover card has none: it
+    /// closes by hover intent, not by a click, and its anchor must stay
+    /// hovered beneath it (a backdrop occludes the anchor, which reads as
+    /// the pointer leaving, which closes the card, which unhides the
+    /// anchor, which reopens it: a flicker).
+    backdrop: bool,
 }
 
 impl Overlay {
     /// A centred modal over a dimmed backdrop.
     pub(super) fn modal(id: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: 0.6, anchor: None, pop: (0., -4.), sibling: None }
+        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: 0.6, anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
     }
 
     /// A popover anchored at `at`, over a transparent backdrop. `priority`
     /// orders it against other popovers (a submenu above its parent).
     pub(super) fn popover(id: impl Into<SharedString>, at: Point<Pixels>, priority: usize) -> Self {
-        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: 0., anchor: None, pop: (0., -4.), sibling: None }
+        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: 0., anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
+    }
+
+    /// A popover that floats without a backdrop, for a card that opens and
+    /// closes by hover: what is under the pointer beside it stays live.
+    pub(super) fn hover_card(id: impl Into<SharedString>, at: Point<Pixels>, priority: usize) -> Self {
+        Self { backdrop: false, dismiss_on_click: false, ..Self::popover(id, at, priority) }
     }
 
     /// Which corner of the popover meets its anchor point (default top-left).
@@ -145,6 +158,9 @@ impl Overlay {
                     .when_some(self.anchor, |a, corner| a.anchor(corner))
                     .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
                     .child(crate::ui::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), dx, dy));
+                if !self.backdrop {
+                    return div().absolute().child(gpui::deferred(anchored).with_priority(self.priority)).into_any_element();
+                }
                 div()
                     .id(scrim_id)
                     .absolute()
