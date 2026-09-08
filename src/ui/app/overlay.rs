@@ -211,12 +211,13 @@ pub(super) enum Layer {
     RenameDialog,
     EventPicker,
     NewEventForm,
+    EventMenu,
     OrgModal,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 21] = [
+    const STACK: [Layer; 22] = [
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
@@ -236,6 +237,7 @@ impl Layer {
         Layer::ReactionPicker,
         Layer::GifPicker,
         Layer::ProfileCard,
+        Layer::EventMenu,
         Layer::EventFlyout,
         Layer::EventModal,
     ];
@@ -258,6 +260,7 @@ impl AppRoot {
             Layer::MsgMenu => self.msg_menu.is_some(),
             Layer::ReactionPicker => self.reaction_picker.is_some(),
             Layer::EventFlyout => self.event_flyout.is_some(),
+            Layer::EventMenu => self.event_menu.is_some(),
             Layer::EventModal => self.event_modal.is_some(),
             Layer::ProfileCard => self.profile_card.is_some(),
             Layer::GifPicker => self.gif_picker.is_some(),
@@ -330,6 +333,7 @@ impl AppRoot {
                 self.autoscroll = None;
             }
             Layer::EventFlyout => self.event_flyout = None,
+            Layer::EventMenu => self.event_menu = None,
             Layer::EventModal => self.event_modal = None,
         }
         cx.notify();

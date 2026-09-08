@@ -822,6 +822,10 @@ pub struct AppRoot {
     /// A gesture on the time grid: blocking out a window, or stretching
     /// one of our events by an edge.
     cal_drag: Option<calendar::CalDrag>,
+    /// A drag just moved an event: the release's click must not open it.
+    cal_just_dragged: bool,
+    /// The right-click menu on one of our events, and where it opened.
+    event_menu: Option<(EventVm, gpui::Point<Pixels>)>,
     /// Where each day column was painted, to turn a pointer into a time.
     cal_col_zones: Vec<Zone>,
     /// The month the sidebar's mini calendar shows when it isn't the one
@@ -1884,6 +1888,8 @@ impl AppRoot {
             cal_allday_expanded: false,
             cal_anchor: chrono::Local::now().date_naive(),
             cal_drag: None,
+            cal_just_dragged: false,
+            event_menu: None,
             cal_col_zones: (0..7).map(|_| Zone::default()).collect(),
             cal_mini_month: None,
             expanded: HashMap::new(),
@@ -3260,6 +3266,7 @@ impl Render for AppRoot {
             .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
             .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
             .when_some(self.msg_menu.clone(), |d, (loc, pos)| d.child(self.render_msg_menu(loc, pos, window, cx)))
+            .when_some(self.event_menu.clone(), |d, (ev, pos)| d.child(self.render_event_menu(ev, pos, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))

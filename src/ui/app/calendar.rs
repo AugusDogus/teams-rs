@@ -268,15 +268,125 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// A press on the body of one of our events picks it up; it moves
+    /// once the pointer does.
+    pub(super) fn begin_cal_move(&mut self, event: &EventVm, col: usize, y: Pixels, cx: &mut Context<Self>) {
+        let (Some(start), Some(end)) = (event.start, event.end) else { return };
+        let Some(zone) = self.cal_col_zones.get(col).and_then(|z| z.get()) else { return };
+        let (start, end) = (start.naive_local(), end.naive_local());
+        let pressed = Self::minute_at(&zone, y);
+        let grab_min = pressed - (start - start.date().and_hms_opt(0, 0, 0).unwrap()).num_minutes();
+        self.cal_drag = Some(CalDrag::Move { event_id: event.id.clone(), grab_min, start, end, original: (start, end), moved: false });
+        cx.notify();
+    }
+
+    /// The right-click menu on one of our events.
+    pub(super) fn open_event_menu(&mut self, event: EventVm, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.event_flyout = None;
+        self.event_menu = Some((event, pos));
+        cx.notify();
+    }
+
+    /// Take one of our events off the calendar; anyone invited is told.
+    fn delete_event(&mut self, id: String, cx: &mut Context<Self>) {
+        self.events.retain(|e| e.id != id);
+        self.own_events.retain(|e| e.id != id);
+        let client = self.client.clone();
+        self.spawn_api(cx, async move { client.delete_event(&id).await }, |this, result, cx| {
+            if let Err(e) = result {
+                this.status = Some(format!("Couldn't delete the event: {e:#}"));
+            }
+            this.load_calendar(cx);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(super) fn render_event_menu(&self, event: EventVm, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let id = event.id.clone();
+        let panel = v_flex()
+            .w(px(180.))
+            .p(px(4.))
+            .bg(t.raised)
+            .rounded(px(10.))
+            .border_1()
+            .border_color(t.border_strong)
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                h_flex()
+                    .id("ev-menu-open")
+                    .px(px(10.))
+                    .py(px(6.))
+                    .gap(px(8.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .text_size(px(13.))
+                    .text_color(t.text)
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(icon("calendar", 14., t.text_secondary))
+                    .child("Open")
+                    .on_click(cx.listener({
+                        let event = event.clone();
+                        move |this, _, _, cx| {
+                            this.close_layer(overlay::Layer::EventMenu, cx);
+                            this.open_event(event.clone(), cx);
+                        }
+                    })),
+            )
+            .child(
+                h_flex()
+                    .id("ev-menu-delete")
+                    .px(px(10.))
+                    .py(px(6.))
+                    .gap(px(8.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .text_size(px(13.))
+                    .text_color(t.danger)
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(icon("x", 14., t.danger))
+                    .child("Delete event")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_layer(overlay::Layer::EventMenu, cx);
+                        this.delete_event(id.clone(), cx);
+                    })),
+            );
+        overlay::Overlay::popover("event-menu", pos, 60).render(panel.into_any_element(), overlay::Layer::EventMenu, cx)
+    }
+
     /// The pointer moved with a gesture on: the window follows it.
     pub(super) fn cal_drag_moved(&mut self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(drag) = self.cal_drag.as_mut() else { return };
-        let col = match drag {
-            CalDrag::Create { col, .. } | CalDrag::Resize { col, .. } => *col,
+        let (start_day, _) = self.cal_range();
+        // A move follows the pointer across days; the others stay in their column.
+        let col = match &self.cal_drag {
+            None => return,
+            Some(CalDrag::Create { col, .. } | CalDrag::Resize { col, .. }) => *col,
+            Some(CalDrag::Move { .. }) => match self.cal_col_zones.iter().position(|z| z.get().is_some_and(|b| pos.x >= b.origin.x && pos.x < b.origin.x + b.size.width)) {
+                Some(c) => c,
+                None => return,
+            },
         };
         let Some(zone) = self.cal_col_zones.get(col).and_then(|z| z.get()) else { return };
         let minute = Self::minute_at(&zone, pos.y);
+        let Some(drag) = self.cal_drag.as_mut() else { return };
         match drag {
+            CalDrag::Move { grab_min, start, end, moved, .. } => {
+                let day = start_day + chrono::Duration::days(col as i64);
+                let length = *end - *start;
+                let m = ((minute - *grab_min) / 15 * 15).clamp(0, 24 * 60 - 15);
+                let new_start = day.and_hms_opt((m / 60) as u32, (m % 60) as u32, 0).unwrap_or(*start);
+                if new_start != *start {
+                    *start = new_start;
+                    *end = new_start + length;
+                    *moved = true;
+                    cx.notify();
+                }
+            }
             CalDrag::Create { cur_min, .. } => {
                 if *cur_min != minute {
                     *cur_min = minute;
@@ -322,11 +432,13 @@ impl AppRoot {
                 };
                 self.open_new_event_at(Some((at(a), at(b))), window, cx);
             }
-            CalDrag::Resize { event_id, start, end, original, .. } => {
+            CalDrag::Move { moved: false, .. } => {}
+            CalDrag::Resize { event_id, start, end, original, .. } | CalDrag::Move { event_id, start, end, original, .. } => {
                 if (start, end) == original {
                     cx.notify();
                     return;
                 }
+                self.cal_just_dragged = true;
                 // Shown at once; Exchange follows, and the grid reloads.
                 for e in self.events.iter_mut().chain(self.own_events.iter_mut()).filter(|e| e.id == event_id) {
                     e.start = start.and_local_timezone(chrono::Local).single();
@@ -424,6 +536,10 @@ impl AppRoot {
     /// A click on a calendar event: single opens the flyout beside it,
     /// double the full dialog (like Teams).
     pub(super) fn event_clicked(&mut self, e: EventVm, click: &gpui::ClickEvent, cx: &mut Context<Self>) {
+        // The release that ended a move is not a click on the event.
+        if std::mem::take(&mut self.cal_just_dragged) {
+            return;
+        }
         match click {
             gpui::ClickEvent::Mouse(c) if c.up.click_count >= 2 => self.open_event(e, cx),
             gpui::ClickEvent::Mouse(c) => {
@@ -1283,22 +1399,35 @@ impl AppRoot {
             col = col.child(lines);
             // Timed events, overlapping ones side by side: each cluster of
             // mutually overlapping events shares the column's width.
-            // An event being stretched shows where it is going.
+            // An event being stretched or carried shows where it is going,
+            // in the day it is going to.
             let stretching = match &self.cal_drag {
                 Some(CalDrag::Resize { event_id, start, end, .. }) => Some((event_id.clone(), *start, *end)),
+                Some(CalDrag::Move { event_id, start, end, moved: true, .. }) => Some((event_id.clone(), *start, *end)),
                 _ => None,
             };
-            let mut timed: Vec<(f32, f32, &EventVm)> = self
-                .events_on(day)
+            let mut on_day: Vec<&EventVm> = self.events_on(day);
+            // The one on the move, as it stands now, so its label reads
+            // the time it is at.
+            let moving: Option<EventVm> = stretching.as_ref().and_then(|(id, s, en)| {
+                on_day.retain(|e| e.id != *id);
+                if s.date() != day {
+                    return None;
+                }
+                self.events.iter().find(|e| e.id == *id).map(|e| EventVm {
+                    start: s.and_local_timezone(chrono::Local).single(),
+                    end: en.and_local_timezone(chrono::Local).single(),
+                    ..e.clone()
+                })
+            });
+            on_day.extend(moving.iter());
+            let mut timed: Vec<(f32, f32, &EventVm)> = on_day
                 .into_iter()
                 .filter(|e| !e.all_day)
                 .filter_map(|e| {
-                    let (s, en) = match &stretching {
-                        Some((id, s, en)) if *id == e.id => (s.time(), Some(en.time()).filter(|_| en.date() == day)),
-                        _ => (e.start?.time(), e.end.map(|en| en.time()).filter(|_| e.end.is_some_and(|en| en.date_naive() == day))),
-                    };
+                    let (s, en) = (e.start?.time(), e.end.map(|en| en.time()).filter(|_| e.end.is_some_and(|en| en.date_naive() == day)));
                     let sf = s.hour() as f32 + s.minute() as f32 / 60.0;
-                    let ef = en.map(|en| en.hour() as f32 + en.minute() as f32 / 60.0).unwrap_or(if e.end.is_some() || stretching.is_some() { 24.0 } else { sf + 0.5 }).max(sf + 0.25);
+                    let ef = en.map(|en| en.hour() as f32 + en.minute() as f32 / 60.0).unwrap_or(if e.end.is_some() { 24.0 } else { sf + 0.5 }).max(sf + 0.25);
                     Some((sf, ef, e))
                 })
                 .collect();
@@ -1612,13 +1741,25 @@ fn event_block(
         .cursor_pointer()
         // A double-click's second press can land before the flyout from the
         // first has painted; take it here as well as at the flyout's scrim.
+        // A single press on one of ours picks it up to move.
         .on_mouse_down(gpui::MouseButton::Left, {
             let (app, ev) = (app.clone(), ev.clone());
             move |e: &gpui::MouseDownEvent, _, cx| {
                 if e.click_count >= 2 {
                     app.update(cx, |this, cx| this.open_event(ev.clone(), cx));
+                } else if let Some(col) = ours {
+                    let y = e.position.y;
+                    app.update(cx, |this, cx| this.begin_cal_move(&ev, col, y, cx));
                 }
             }
+        })
+        .when(ours.is_some(), |d| {
+            let (app, ev) = (app.clone(), ev.clone());
+            d.on_mouse_down(gpui::MouseButton::Right, move |e: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let pos = e.position;
+                app.update(cx, |this, cx| this.open_event_menu(ev.clone(), pos, cx));
+            })
         })
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
@@ -1695,6 +1836,9 @@ pub(super) enum CalDrag {
     Create { col: usize, day: chrono::NaiveDate, anchor_min: i64, cur_min: i64 },
     /// Stretching one of our events by its top or bottom edge.
     Resize { event_id: String, col: usize, top: bool, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, original: (chrono::NaiveDateTime, chrono::NaiveDateTime) },
+    /// Carrying one of our events to another time, by the minute of it
+    /// that was grabbed. Nothing moves until the pointer has.
+    Move { event_id: String, grab_min: i64, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, original: (chrono::NaiveDateTime, chrono::NaiveDateTime), moved: bool },
 }
 
 /// Helper to sort a borrowed event list by start time.
