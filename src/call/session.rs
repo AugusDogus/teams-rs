@@ -64,6 +64,10 @@ pub struct CallParticipant {
     pub audio_source: Option<i64>,
     /// The SFU currently reports them as the dominant speaker.
     pub dominant: bool,
+    /// Their microphone is off: every endpoint of theirs says so in its
+    /// endpoint state (what our own client publishes when we mute), or the
+    /// organizer muted their audio from the server side.
+    pub muted: bool,
 }
 
 /// What we're joining.
@@ -872,8 +876,34 @@ pub(crate) fn participants_from(parts: &serde_json::Map<String, serde_json::Valu
             video_slot: None,
             audio_source: sending_source(p, "", "main-audio"),
             dominant: false,
+            muted: is_muted(p, my_endpoint),
         })
         .collect()
+}
+
+/// Whether a participant's microphone is off, from their endpoints other
+/// than ours: each reports `endpointState.state.isMuted`, and the audio
+/// stream carries `serverMuted` when an organizer muted them. An endpoint
+/// that has said nothing counts as open, as the official client shows it.
+fn is_muted(participant: &serde_json::Value, my_endpoint: &str) -> bool {
+    let Some(endpoints) = participant.get("endpoints").and_then(|e| e.as_object()) else {
+        return false;
+    };
+    let mut others = endpoints.iter().filter(|(ep_id, _)| ep_id.as_str() != my_endpoint).peekable();
+    if others.peek().is_none() {
+        return false;
+    }
+    others.all(|(_, ep)| {
+        let self_muted = ep.pointer("/endpointState/state/isMuted").and_then(|m| m.as_bool()).unwrap_or(false);
+        let server_muted = ep
+            .pointer("/call/mediaStreams")
+            .and_then(|s| s.as_array())
+            .into_iter()
+            .flatten()
+            .filter(|s| s.get("label").and_then(|l| l.as_str()) == Some("main-audio"))
+            .any(|s| s.get("serverMuted").and_then(|m| m.as_bool()).unwrap_or(false));
+        self_muted || server_muted
+    })
 }
 
 /// The `sourceId` of a stream labelled `label` that one of this participant's
@@ -1569,4 +1599,46 @@ fn urlencoding(s: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod roster_mute_tests {
+    use super::participants_from;
+    use serde_json::json;
+
+    fn roster(endpoints: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        json!({ "8:orgid:a": { "state": "active", "details": { "displayName": "A" }, "endpoints": endpoints } })
+            .as_object()
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn muted_when_the_endpoint_state_says_so() {
+        let parts = roster(json!({ "ep1": { "endpointState": { "state": { "isMuted": true } } } }));
+        assert!(participants_from(&parts, "mine")[0].muted);
+    }
+
+    #[test]
+    fn muted_when_the_server_muted_their_audio() {
+        let parts = roster(json!({ "ep1": { "call": { "mediaStreams": [{ "label": "main-audio", "serverMuted": true }] } } }));
+        assert!(participants_from(&parts, "mine")[0].muted);
+    }
+
+    #[test]
+    fn open_when_nothing_says_otherwise_or_one_endpoint_is_open() {
+        let parts = roster(json!({ "ep1": {} }));
+        assert!(!participants_from(&parts, "mine")[0].muted);
+        let parts = roster(json!({
+            "ep1": { "endpointState": { "state": { "isMuted": true } } },
+            "ep2": { "endpointState": { "state": { "isMuted": false } } }
+        }));
+        assert!(!participants_from(&parts, "mine")[0].muted);
+    }
+
+    #[test]
+    fn our_own_endpoint_does_not_count() {
+        let parts = roster(json!({ "mine": { "endpointState": { "state": { "isMuted": true } } } }));
+        assert!(!participants_from(&parts, "mine")[0].muted);
+    }
 }

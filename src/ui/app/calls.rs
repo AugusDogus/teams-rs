@@ -1149,7 +1149,8 @@ impl AppRoot {
             } else {
                 slot_frame
             };
-            let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, is_me && muted, ring, vid, cx);
+            // Our mute is what we set; theirs is what the roster reports.
+            let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, if is_me { muted } else { p.muted }, ring, vid, cx);
             push(el, &mut grid, &mut row, &mut in_row);
         }
         if in_row > 0 {
