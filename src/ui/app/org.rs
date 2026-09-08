@@ -192,7 +192,7 @@ impl AppRoot {
             .child(tab("org-tab-organization", "Organization", OrgTab::Organization));
         let body: AnyElement = match (state.tab, card.as_ref()) {
             (OrgTab::Organization, _) => self.render_org_chart(&state, &t, cx),
-            (OrgTab::Overview, Some(c)) => div().px(px(14.)).py(px(10.)).child(self.render_card_body(c, &t)).into_any_element(),
+            (OrgTab::Overview, Some(c)) => div().px(px(14.)).py(px(10.)).child(self.render_card_body(c, &t, cx)).into_any_element(),
             (OrgTab::Overview, None) => self.org_loading("org-card-loading", "Looking them up…", &t),
         };
         let panel = v_flex()

@@ -211,7 +211,7 @@ impl AppRoot {
                 move |this, _, _, cx| this.open_org_modal(&uid, &uname, org::OrgTab::Organization, cx)
             })));
         let body: AnyElement = match card.as_ref() {
-            Some(c) => self.render_card_body(c, &t),
+            Some(c) => self.render_card_body(c, &t, cx),
             None => div()
                 .px(px(14.))
                 .py(px(18.))
@@ -250,8 +250,24 @@ impl AppRoot {
         )
     }
 
+    /// Copy an address to the clipboard, and show it copied for a moment.
+    fn copy_email(&mut self, email: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(email.clone()));
+        self.copied_email = Some(email);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            this.update(cx, |this, cx| {
+                this.copied_email = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The card's facts: presence and hours, then how to reach them.
-    pub(super) fn render_card_body(&self, c: &PeopleCard, t: &Theme) -> AnyElement {
+    pub(super) fn render_card_body(&self, c: &PeopleCard, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut lines: Vec<String> = Vec::new();
         // "Last seen 53 m ago · Free"
         let seen = chrono::DateTime::parse_from_rfc3339(&c.last_active)
@@ -321,7 +337,24 @@ impl AppRoot {
         let mut contact = v_flex().px(px(14.)).pt(px(10.)).gap(px(6.));
         contact = contact.child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Contact"));
         if !c.email.is_empty() {
-            contact = contact.child(fact("send", c.email.clone(), false));
+            // The address, with a button that copies it (a check for a
+            // moment after).
+            let copied = self.copied_email.as_deref() == Some(c.email.as_str());
+            let hover_bg = t.overlay;
+            let email = c.email.clone();
+            contact = contact.child(
+                fact("send", c.email.clone(), false).child(
+                    div()
+                        .id("profile-copy-email")
+                        .flex_none()
+                        .p(px(3.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        .child(if copied { icon("check", 13., t.success) } else { icon("copy", 13., t.text_tertiary) })
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy_email(email.clone(), cx))),
+                ),
+            );
         }
         if !c.phone.is_empty() {
             contact = contact.child(fact("phone", c.phone.clone(), false));

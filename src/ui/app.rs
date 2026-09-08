@@ -1241,6 +1241,8 @@ pub struct AppRoot {
     /// root instead of a text field beneath it.
     org_focus: FocusHandle,
     org_focus_pending: bool,
+    /// An address just copied from a card, while its button shows a check.
+    copied_email: Option<String>,
     profile_hover: HoverIntent,
     /// The avatar under the pointer: who, their name, and where.
     profile_pending: Option<(String, String, gpui::Point<Pixels>)>,
@@ -1998,6 +2000,7 @@ impl AppRoot {
             org_modal: None,
             org_focus: cx.focus_handle(),
             org_focus_pending: false,
+            copied_email: None,
             profile_hover: Self::profile_hover_intent(),
             profile_pending: None,
             people_cards: HashMap::new(),
