@@ -998,10 +998,9 @@ pub struct AppRoot {
     gif_query: String,
     gifs: Vec<crate::api::models::Gif>,
     gif_focus_pending: bool,
-    /// The grid tile under the pointer, the one that animates.
-    gif_hovered: Option<String>,
     gif_scroll: gpui::UniformListScrollHandle,
     gif_smooth: SmoothScroll,
+    gif_bar: std::rc::Rc<ScrollbarState>,
     /// Which search is current, so a slow older answer is dropped.
     gif_search_seq: u64,
     emoji_query: String,
@@ -1675,8 +1674,11 @@ impl AppRoot {
         let gif_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search GIFs"));
         cx.subscribe(&gif_search, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.gif_query = input.read(cx).value().to_string();
-                this.search_gifs_soon(cx);
+                let value = input.read(cx).value().to_string();
+                if value != this.gif_query {
+                    this.gif_query = value;
+                    this.search_gifs_soon(cx);
+                }
             }
         })
         .detach();
@@ -1878,9 +1880,9 @@ impl AppRoot {
             gif_query: String::new(),
             gifs: Vec::new(),
             gif_focus_pending: false,
-            gif_hovered: None,
             gif_scroll: gpui::UniformListScrollHandle::new(),
             gif_smooth: SmoothScroll::default(),
+            gif_bar: ScrollbarState::new(),
             gif_search_seq: 0,
             emoji_query: String::new(),
             emoji_focus_pending: false,

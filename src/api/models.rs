@@ -350,9 +350,9 @@ pub struct Gif {
     pub preview: String,
     pub preview_width: u32,
     pub preview_height: u32,
-    /// A single still frame, what the grid shows until a tile is hovered
-    /// (the official picker's `giphy_s.gif`).
-    pub still: String,
+    /// The animated WebP rendition the official picker's grid plays,
+    /// beside the GIF at the same path.
+    pub webp: String,
 }
 
 // ---- Calling auth: /api/authsvc/v1.0/authz ----

@@ -33,14 +33,17 @@ impl AppRoot {
     }
 
     /// An avatar (or name) that opens the card: wraps `el` so hovering it
-    /// arms the card for this person at the pointer.
-    pub(in crate::ui) fn person_anchor(&self, el: AnyElement, id: String, name: String, cx: &mut Context<Self>) -> AnyElement {
+    /// arms the card for this person at the pointer. `key` tells this
+    /// placement from the same person's others (two messages of theirs in
+    /// one transcript): element ids must be unique, or gpui's hover
+    /// tracking flips between the twins every frame.
+    pub(in crate::ui) fn person_anchor(&self, el: AnyElement, id: String, name: String, key: &str, cx: &mut Context<Self>) -> AnyElement {
         if id.is_empty() || id == self.my_id {
             return el;
         }
         let (hover_id, hover_name) = (id.clone(), name);
         div()
-            .id(SharedString::from(format!("person-anchor-{id}")))
+            .id(SharedString::from(format!("person-anchor-{key}-{id}")))
             .flex_none()
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 this.person_anchor_hover(&hover_id, &hover_name, *hovered, window.mouse_position(), cx);

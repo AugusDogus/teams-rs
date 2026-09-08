@@ -75,10 +75,9 @@ impl AppRoot {
 
     pub(super) fn render_gif_picker(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        // Rows of three tiles, built only as they scroll into view. Each
-        // tile shows its still; the one under the pointer plays.
+        // Rows of three tiles, built only as they scroll into view, every
+        // tile playing (the official picker's animated WebP renditions).
         let rows: std::rc::Rc<Vec<Vec<Gif>>> = std::rc::Rc::new(self.gifs.chunks(3).map(|c| c.to_vec()).collect());
-        let hovered = self.gif_hovered.clone();
         let app = cx.entity();
         let list = gpui::uniform_list("gif-grid", rows.len(), {
             let rows = rows.clone();
@@ -87,40 +86,27 @@ impl AppRoot {
                     .map(|ix| {
                         let mut r = h_flex().h(px(TILE + 4.)).gap(px(4.)).pb(px(4.));
                         for gif in &rows[ix] {
-                            let playing = hovered.as_deref() == Some(gif.url.as_str());
-                            let src = if playing { gif.preview.clone() } else { gif.still.clone() };
-                            let (pick, hover_url) = (gif.clone(), gif.url.clone());
-                            let (app_pick, app_hover) = (app.clone(), app.clone());
+                            let (app, pick) = (app.clone(), gif.clone());
                             r = r.child(
+                                // A plain cell like the emoji picker's: no id
+                                // of its own, so it adds no hitbox to confuse
+                                // scroll routing. The image carries the id
+                                // gpui needs to animate it.
                                 div()
-                                    .id(SharedString::from(format!("gif-{}", gif.url)))
                                     .size(px(TILE))
                                     .rounded(px(6.))
                                     .overflow_hidden()
                                     .bg(t.inset)
                                     .cursor_pointer()
-                                    .active(|d| d.opacity(0.7))
-                                    // The image needs an id of its own to be animated.
                                     .child(
-                                        gpui::img(gpui::SharedUri::from(src))
+                                        gpui::img(gpui::SharedUri::from(gif.webp.clone()))
                                             .id(SharedString::from(format!("gif-img-{}", gif.url)))
                                             .size_full()
                                             .object_fit(gpui::ObjectFit::Cover),
                                     )
-                                    .on_hover(move |h: &bool, _, cx| {
-                                        let url = hover_url.clone();
-                                        app_hover
-                                            .update(cx, |this, cx| {
-                                                let now = if *h { Some(url.clone()) } else { None };
-                                                if this.gif_hovered != now && (*h || this.gif_hovered.as_deref() == Some(url.as_str())) {
-                                                    this.gif_hovered = now;
-                                                    cx.notify();
-                                                }
-                                            });
-                                    })
-                                    .on_click(move |_, _, cx| {
+                                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                                         let gif = pick.clone();
-                                        app_pick.update(cx, |this, cx| this.send_gif(gif, cx));
+                                        app.update(cx, |this, cx| this.send_gif(gif, cx));
                                     }),
                             );
                         }
@@ -130,8 +116,8 @@ impl AppRoot {
             }
         })
         .track_scroll(&self.gif_scroll)
-        .h(px(if rows.is_empty() { 0. } else { (rows.len() as f32 * (TILE + 4.)).min(340.) }))
-        .w_full();
+        .size_full();
+        let grid_h = if rows.is_empty() { 0. } else { (rows.len() as f32 * (TILE + 4.)).min(340.) };
         let grid: AnyElement = if self.gifs.is_empty() {
             div()
                 .h(px(80.))
@@ -144,15 +130,19 @@ impl AppRoot {
                 .child(if self.gif_query.trim().is_empty() { "Loading GIFs…" } else { "No GIFs for that" })
                 .into_any_element()
         } else {
+            let target = uniform_target(&self.gif_scroll);
             div()
                 .id("gif-grid-scroll")
                 .relative()
                 .w_full()
+                .h(px(grid_h))
                 .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
                     this.gif_smooth.on_wheel(&uniform_target(&this.gif_scroll), e, window.viewport_size(), true);
                     cx.notify();
                 }))
+                .map(|d| self.autoscroll_on_middle_click(d, &target, cx))
                 .child(list)
+                .child(crate::ui::scrollbar::vertical(&target, &self.gif_bar))
                 .into_any_element()
         };
         let panel = v_flex()
@@ -176,9 +166,9 @@ impl AppRoot {
             )
             .child(div().p(px(6.)).child(grid))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        overlay::Overlay::popover("gif-picker", pos, 60)
-            .anchor(gpui::Anchor::BottomRight)
-            .pop(0., 4.)
-            .render(panel.into_any_element(), overlay::Layer::GifPicker, cx)
+        // Placed like the emoji picker: at the click, snapped up into the
+        // window. (Anchoring the panel by its bottom-right corner put its
+        // hitboxes elsewhere than its pixels: wheel events never reached it.)
+        overlay::Overlay::popover("gif-picker", pos, 60).render(panel.into_any_element(), overlay::Layer::GifPicker, cx)
     }
 }
