@@ -402,6 +402,9 @@ impl AppRoot {
                 .text_color(t.text_tertiary)
                 .child(format!("{} members", people.len())),
         );
+        // A group (not a 1:1, not a meeting chat) can be changed here.
+        let group = chat.filter(|c| c.user_id.is_none() && !c.is_meeting()).map(|c| c.id.clone());
+        let hover_bg = t.overlay;
         let mut rows = v_flex().id("members-list").gap(px(1.)).overflow_y_scroll().max_h(px(370.));
         for (id, name) in people {
             let availability = if id == self.my_id {
@@ -409,19 +412,90 @@ impl AppRoot {
             } else {
                 self.presence_by_id.get(&id).cloned()
             };
+            let removable = group.is_some() && id != self.my_id;
+            let hovered = self.member_hovered.as_deref() == Some(id.as_str());
+            let (hover_id, remove_id, conv) = (id.clone(), id.clone(), group.clone().unwrap_or_default());
             rows = rows.child(
                 h_flex()
+                    .id(SharedString::from(format!("member-{id}")))
                     .gap(px(8.))
                     .items_center()
                     .px(px(10.))
                     .py(px(4.))
                     .rounded(px(6.))
+                    .when(removable, |d| {
+                        d.on_hover(cx.listener(move |this, h: &bool, _, cx| {
+                            let now = if *h { Some(hover_id.clone()) } else { None };
+                            if this.member_hovered != now && (*h || this.member_hovered.as_deref() == Some(hover_id.as_str())) {
+                                this.member_hovered = now;
+                                cx.notify();
+                            }
+                        }))
+                    })
                     .child(self.look().avatar_el(&self.shown_name(&name), &id, Some(&id), 22.))
                     .child(div().flex_1().min_w_0().map(|d| self.name_clip(d)).text_size(px(13.)).child(self.name_el(&name)))
-                    .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t))),
+                    .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                    .when(removable && hovered, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("member-remove-{id}")))
+                                .size(px(20.))
+                                .rounded(px(5.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |d| d.bg(hover_bg))
+                                .child(icon("x", 11., t.text_secondary))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.remove_member(conv.clone(), remove_id.clone(), cx);
+                                })),
+                        )
+                    }),
             );
         }
         list = list.child(rows);
+        if let Some(conv) = group {
+            let action = |id: &'static str, glyph: &'static str, label: String| {
+                h_flex()
+                    .id(id)
+                    .gap(px(8.))
+                    .items_center()
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .text_color(t.text)
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(div().w(px(22.)).flex().justify_center().child(icon(glyph, 14., t.text_secondary)))
+                    .child(label)
+            };
+            let leave_label = if self.leave_armed { "Leave the chat? Click again".to_string() } else { "Leave".to_string() };
+            list = list
+                .child(div().h(px(1.)).my(px(3.)).bg(t.border))
+                .child(action("members-add", "users", "Add people".into()).on_click(cx.listener({
+                    let conv = conv.clone();
+                    move |this, _, window, cx| this.open_add_people(conv.clone(), window, cx)
+                })))
+                .child(action("members-rename", "pencil", "Name the group".into()).on_click(cx.listener({
+                    let conv = conv.clone();
+                    move |this, _, window, cx| this.open_rename_dialog(conv.clone(), window, cx)
+                })))
+                .child(action("members-leave", "x", leave_label).on_click(cx.listener({
+                    let conv = conv.clone();
+                    move |this, _, _, cx| {
+                        if this.leave_armed {
+                            let me = this.my_id.clone();
+                            this.remove_member(conv.clone(), me, cx);
+                        } else {
+                            this.leave_armed = true;
+                            cx.notify();
+                        }
+                    }
+                })));
+        }
         overlay::Overlay::popover("members-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
             list.bg(t.raised)
                 .rounded(px(8.))

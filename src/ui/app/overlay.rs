@@ -185,11 +185,12 @@ pub(super) enum Layer {
     EventModal,
     ProfileCard,
     GifPicker,
+    RenameDialog,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 17] = [
+    const STACK: [Layer; 18] = [
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
@@ -198,6 +199,7 @@ impl Layer {
         Layer::MembersMenu,
         Layer::CalendarsMenu,
         Layer::NewSectionDialog,
+        Layer::RenameDialog,
         Layer::DurationDialog,
         Layer::PresenceMenu,
         Layer::SidebarMenu,
@@ -230,6 +232,7 @@ impl AppRoot {
             Layer::EventModal => self.event_modal.is_some(),
             Layer::ProfileCard => self.profile_card.is_some(),
             Layer::GifPicker => self.gif_picker.is_some(),
+            Layer::RenameDialog => self.rename_dialog.is_some(),
         }
     }
 
@@ -254,7 +257,11 @@ impl AppRoot {
                 self.lightbox_drag = None;
                 self.lightbox_dragged = false;
             }
-            Layer::MembersMenu => self.members_menu = None,
+            Layer::MembersMenu => {
+                self.members_menu = None;
+                self.leave_armed = false;
+                self.member_hovered = None;
+            }
             Layer::CalendarsMenu => self.calendars_menu = None,
             Layer::NewSectionDialog => self.new_section_dialog = None,
             Layer::DurationDialog => self.duration_dialog = None,
@@ -266,6 +273,7 @@ impl AppRoot {
             Layer::SidebarMenu => self.sidebar_menu = None,
             Layer::MsgMenu => self.msg_menu = None,
             Layer::GifPicker => self.gif_picker = None,
+            Layer::RenameDialog => self.rename_dialog = None,
             Layer::ProfileCard => {
                 self.profile_card = None;
                 self.profile_pending = None;

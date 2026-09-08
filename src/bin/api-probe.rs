@@ -114,6 +114,30 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "members" => {
+            // Membership changes with the conversation spelled out: only
+            // for a test group. members <conv> add|remove <object id> [share]
+            // | topic <conv> <name>
+            let conv = std::env::args().nth(2).context("need <conv>")?;
+            let what = std::env::args().nth(3).context("need add|remove|topic")?;
+            let arg = std::env::args().nth(4).unwrap_or_default();
+            match what.as_str() {
+                "add" => {
+                    let share: i64 = std::env::args().nth(5).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    client.add_members(&conv, &[arg.clone()], share).await?;
+                    println!("added {arg} to {conv} (shareHistoryTime {share})");
+                }
+                "remove" => {
+                    client.remove_member(&conv, &arg).await?;
+                    println!("removed {arg} from {conv}");
+                }
+                "topic" => {
+                    client.set_topic(&conv, &arg).await?;
+                    println!("topic of {conv} is now {arg:?}");
+                }
+                other => anyhow::bail!("unknown members action {other}"),
+            }
+        }
         "people-card" => {
             // The profile card's data for a person, from the People Cards
             // service (read-only).

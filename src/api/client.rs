@@ -1718,6 +1718,62 @@ impl TeamsClient {
         self.post_message(conv_id, html, serde_json::json!({}), &[]).await
     }
 
+    /// Add people to a group chat. `share_history_time` is what the official
+    /// client's dialog sends: 0 for none, -1 for all of it, or a time in
+    /// epoch ms to share from.
+    pub async fn add_members(&self, conv_id: &str, object_ids: &[String], share_history_time: i64) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!("{}/api/chatsvc/{}/v1/threads/{}/members", consts::API_BASE, consts::REGION, encode_conv_id(conv_id));
+        let members: Vec<serde_json::Value> = object_ids
+            .iter()
+            .map(|id| json!({ "id": format!("8:orgid:{id}"), "role": "Admin", "shareHistoryTime": share_history_time }))
+            .collect();
+        let body = json!({ "members": members });
+        trace_request("PUT", &url);
+        let resp = self.http.put(&url).bearer_auth(token).json(&body).send().await.context("add members request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("add members returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    /// Remove someone from a group chat (ourselves included: that is
+    /// leaving it).
+    pub async fn remove_member(&self, conv_id: &str, object_id: &str) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/threads/{}/members/8:orgid:{object_id}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id)
+        );
+        trace_request("DELETE", &url);
+        let resp = self.http.delete(&url).bearer_auth(token).send().await.context("remove member request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("remove member returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    /// Name a group chat (an empty name takes the name away, so it reads
+    /// as its members again).
+    pub async fn set_topic(&self, conv_id: &str, topic: &str) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!("{}/api/chatsvc/{}/v1/threads/{}/properties?name=topic", consts::API_BASE, consts::REGION, encode_conv_id(conv_id));
+        trace_request("PUT", &url);
+        let resp = self.http.put(&url).bearer_auth(token).json(&json!({ "topic": topic })).send().await.context("topic request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("topic returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
     /// GIFs for the picker: the Giphy message extension the official client
     /// runs through the middle tier, trending when `query` is empty.
     pub async fn search_gifs(&self, query: &str) -> Result<Vec<crate::api::models::Gif>> {

@@ -23,6 +23,7 @@ mod activity;
 mod profile;
 use profile::*;
 mod gifs;
+mod members;
 use activity::*;
 pub(in crate::ui) use activity::ActivityCard;
 
@@ -187,6 +188,8 @@ enum SearchMode {
     Forward(String),
     /// The presence choices, as a submenu of the palette.
     Status,
+    /// People to add to this group chat.
+    AddMember(String),
 }
 
 #[derive(Clone)]
@@ -1052,6 +1055,16 @@ pub struct AppRoot {
     status_editing: bool,
     status_input: Entity<InputState>,
     /// The "New section" dialog: the chat it will hold, and its name box.
+    /// The group being renamed, and its dialog's field.
+    rename_dialog: Option<String>,
+    rename_input: Entity<InputState>,
+    rename_focus_pending: bool,
+    /// The members menu's Leave is armed (a second click leaves).
+    leave_armed: bool,
+    /// The member row under the pointer, whose remove button shows.
+    member_hovered: Option<String>,
+    /// Adding people shares the chat's history with them.
+    add_share_history: bool,
     new_section_dialog: Option<String>,
     new_section_focus_pending: bool,
     section_name_input: Entity<InputState>,
@@ -1599,6 +1612,13 @@ impl AppRoot {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
         let section_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Section name"));
+        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
+        cx.subscribe(&rename_input, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.rename_group(cx);
+            }
+        })
+        .detach();
         let thread_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply in thread").auto_grow(1, 6).submit_on_enter(true));
         cx.subscribe(&thread_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
@@ -1658,7 +1678,7 @@ impl AppRoot {
             if matches!(event, InputEvent::Change) {
                 this.search_query = input.read(cx).value().to_string();
                 this.search_ix = 0;
-                if matches!(this.search_mode, SearchMode::All | SearchMode::People) {
+                if matches!(this.search_mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_)) {
                     this.run_people_search(cx);
                 }
                 cx.notify();
@@ -1854,6 +1874,12 @@ impl AppRoot {
             duration_dialog: None,
             status_editing: false,
             status_input,
+            rename_dialog: None,
+            rename_input,
+            rename_focus_pending: false,
+            leave_armed: false,
+            member_hovered: None,
+            add_share_history: false,
             new_section_dialog: None,
             new_section_focus_pending: false,
             section_name_input,
@@ -2706,6 +2732,10 @@ impl Render for AppRoot {
             let handle = self.emoji_search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.rename_dialog.is_some() && std::mem::take(&mut self.rename_focus_pending) {
+            let handle = self.rename_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         if self.new_section_dialog.is_some() && std::mem::take(&mut self.new_section_focus_pending) {
             let handle = self.section_name_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -3015,6 +3045,7 @@ impl Render for AppRoot {
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))
             .when_some(self.new_section_dialog.clone(), |d, conv| d.child(self.render_new_section_dialog(conv, cx)))
+            .when_some(self.rename_dialog.clone(), |d, conv| d.child(self.render_rename_dialog(conv, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
             .when_some(self.profile_card.clone(), |d, state| d.child(self.render_profile_card(state, cx)))

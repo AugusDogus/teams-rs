@@ -126,7 +126,9 @@ impl AppRoot {
                     .collect();
                 groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items });
             }
-            SearchMode::People => {
+            SearchMode::People | SearchMode::AddMember(_) => {
+                let adding = matches!(self.search_mode, SearchMode::AddMember(_));
+                let action_for = |p: Person| if adding { PaletteAction::AddMember(p) } else { PaletteAction::OpenPerson(p) };
                 if q.is_empty() {
                     // The people from the recent 1:1 chats, newest first.
                     let mut seen: HashSet<String> = HashSet::new();
@@ -144,7 +146,7 @@ impl AppRoot {
                                 title: self.name_el(&c.title),
                                 subtitle: Some(availability_label(self.presence_by_id.get(&uid).map(String::as_str)).to_string()),
                                 trailing: c.last_time.as_deref().and_then(rel_time),
-                                action: PaletteAction::OpenPerson(person),
+                                action: action_for(person),
                             }
                         })
                         .collect();
@@ -159,7 +161,7 @@ impl AppRoot {
                             title: self.name_el(&p.display_name),
                             subtitle: p.email.clone(),
                             trailing: None,
-                            action: PaletteAction::OpenPerson(p.clone()),
+                            action: action_for(p.clone()),
                         })
                         .collect();
                     groups.push(PaletteGroup { label: "People", items });
@@ -334,6 +336,12 @@ impl AppRoot {
                     self.close_search(cx);
                 }
             }
+            PaletteAction::AddMember(person) => {
+                if let SearchMode::AddMember(conv) = self.search_mode.clone() {
+                    self.close_search(cx);
+                    self.add_member(conv, person, cx);
+                }
+            }
             PaletteAction::ForwardTo { conv, msg_id } => self.forward_to(conv, &msg_id, cx),
             PaletteAction::Submenu(mode) => self.enter_search_mode(mode, window, cx),
             PaletteAction::Calendar => {
@@ -372,6 +380,7 @@ impl AppRoot {
             SearchMode::People => Some("New chat"),
             SearchMode::Forward(_) => Some("Forward to"),
             SearchMode::Status => Some("Set status"),
+            SearchMode::AddMember(_) => Some("Add people"),
         };
 
         let mut results = v_flex().p(px(6.)).gap(px(1.));
@@ -401,8 +410,8 @@ impl AppRoot {
                     .text_size(px(13.))
                     .text_color(t.text_tertiary)
                     .child(match (&self.search_mode, q.is_empty()) {
-                        (SearchMode::People, true) => "Type a name to find someone",
-                        (SearchMode::People, false) if q.len() < 2 => "Keep typing…",
+                        (SearchMode::People | SearchMode::AddMember(_), true) => "Type a name to find someone",
+                        (SearchMode::People | SearchMode::AddMember(_), false) if q.len() < 2 => "Keep typing…",
                         (_, false) => "No matches",
                         _ => "Nothing here yet",
                     }),
@@ -474,6 +483,38 @@ impl AppRoot {
                             })
                             .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
                     )
+                    .when(matches!(self.search_mode, SearchMode::AddMember(_)), |d| {
+                        let on = self.add_share_history;
+                        d.child(
+                            h_flex()
+                                .id("add-share-history")
+                                .px(px(12.))
+                                .h(px(30.))
+                                .gap(px(8.))
+                                .items_center()
+                                .border_b_1()
+                                .border_color(t.border)
+                                .cursor_pointer()
+                                .text_size(px(12.))
+                                .text_color(t.text_secondary)
+                                .child(
+                                    div()
+                                        .size(px(14.))
+                                        .rounded(px(3.))
+                                        .border_1()
+                                        .border_color(if on { t.accent } else { t.border_strong })
+                                        .when(on, |b| b.bg(t.accent).child(icon("check", 10., gpui::white())))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center(),
+                                )
+                                .child("Include the chat's history")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.add_share_history = !this.add_share_history;
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(
                         div()
                             .id("search-results")
@@ -520,6 +561,7 @@ struct PaletteGroup {
 enum PaletteAction {
     OpenChat { id: String, title: String },
     OpenPerson(Person),
+    AddMember(Person),
     ForwardTo { conv: String, msg_id: String },
     Submenu(SearchMode),
     Calendar,
