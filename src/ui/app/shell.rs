@@ -97,6 +97,7 @@ impl AppRoot {
             selected: self.selected.clone(),
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,
+            mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
             activity_active: self.view == AppView::Activity,
             activity_cards: self.activity_cards(),
             search: self.sidebar_search.clone(),
@@ -775,9 +776,7 @@ impl AppRoot {
                         .on_click(cx.listener(|this, _, _, cx| this.cal_shift(false, cx))),
                 )
                 .child(pill("cal-today", "Today", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.cal_anchor = chrono::Local::now().date_naive();
-                    this.load_calendar(cx);
-                    cx.notify();
+                    this.cal_go_to(chrono::Local::now().date_naive(), cx);
                 })))
                 .child(
                     div()

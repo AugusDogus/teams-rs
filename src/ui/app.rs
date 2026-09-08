@@ -819,6 +819,14 @@ pub struct AppRoot {
     /// The week's all-day band shows every lane, not just the first six.
     cal_allday_expanded: bool,
     cal_anchor: chrono::NaiveDate,
+    /// A gesture on the time grid: blocking out a window, or stretching
+    /// one of our events by an edge.
+    cal_drag: Option<calendar::CalDrag>,
+    /// Where each day column was painted, to turn a pointer into a time.
+    cal_col_zones: Vec<Zone>,
+    /// The month the sidebar's mini calendar shows when it isn't the one
+    /// the grid is on.
+    cal_mini_month: Option<chrono::NaiveDate>,
     expanded: HashMap<String, bool>,
     /// Resolved display names, keyed by user object id (cached to avoid title
     /// flicker across sidebar rebuilds, and to name group chats by members).
@@ -1661,6 +1669,7 @@ impl AppRoot {
                 selected: None,
                 chat_view: true,
                 calendar_active: false,
+                mini_month: None,
                 activity_active: false,
                 activity_cards: Vec::new(),
                 search: sidebar_search.clone(),
@@ -1874,6 +1883,9 @@ impl AppRoot {
             cal_view: CalView::WorkWeek,
             cal_allday_expanded: false,
             cal_anchor: chrono::Local::now().date_naive(),
+            cal_drag: None,
+            cal_col_zones: (0..7).map(|_| Zone::default()).collect(),
+            cal_mini_month: None,
             expanded: HashMap::new(),
             names: HashMap::new(),
             avatars: Arc::new(HashMap::new()),
@@ -2604,7 +2616,9 @@ impl AppRoot {
             if e.pressed_button != Some(gpui::MouseButton::Left) {
                 gpui_base::TextSelection::end(window, cx);
                 this.thread_resize = None;
+                this.cal_drag = None;
             }
+            this.cal_drag_moved(e.position, cx);
             if let Some((x0, w0)) = this.thread_resize {
                 let w = (w0 + (x0 - f32::from(e.position.x))).clamp(280., 720.);
                 if (w - this.prefs.thread_panel_w).abs() > 0.5 {
@@ -2625,10 +2639,13 @@ impl AppRoot {
                 cx.notify();
             }
         }))
-        .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+        .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, window, cx| {
             if e.button == gpui::MouseButton::Left && this.thread_resize.take().is_some() {
                 this.prefs.save();
                 cx.notify();
+            }
+            if e.button == gpui::MouseButton::Left {
+                this.cal_drag_released(window, cx);
             }
             if e.button != gpui::MouseButton::Middle {
                 return;

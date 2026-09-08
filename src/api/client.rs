@@ -1294,6 +1294,17 @@ impl TeamsClient {
             .context("no address on our profile")
     }
 
+    /// Move an event of ours to new times (wall-clock in `time_zone`).
+    pub async fn update_event_times(&self, event_id: &str, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, time_zone: &str) -> Result<()> {
+        let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let body = serde_json::json!({
+            "start": { "dateTime": stamp(start), "timeZone": time_zone },
+            "end": { "dateTime": stamp(end), "timeZone": time_zone },
+        });
+        self.graph_send(reqwest::Method::PATCH, &format!("me/events/{event_id}"), GraphBody::Json(body)).await?;
+        Ok(())
+    }
+
     /// Take an event of ours off the calendar.
     pub async fn delete_event(&self, event_id: &str) -> Result<()> {
         self.graph_send(reqwest::Method::DELETE, &format!("me/events/{event_id}"), GraphBody::None).await?;

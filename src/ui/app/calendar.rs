@@ -189,6 +189,7 @@ impl AppRoot {
         } else {
             self.cal_anchor - delta
         };
+        self.cal_mini_month = None;
         self.load_calendar(cx);
         cx.notify();
     }
@@ -204,6 +205,155 @@ impl AppRoot {
     }
 
     /// The "Calendars" menu: tick which Graph calendars are drawn.
+    /// Open the grid on a day (the week or month with it).
+    pub(in crate::ui) fn cal_go_to(&mut self, day: chrono::NaiveDate, cx: &mut Context<Self>) {
+        self.cal_anchor = day;
+        self.cal_mini_month = None;
+        self.view = AppView::Calendar;
+        self.load_calendar(cx);
+        cx.notify();
+    }
+
+    /// The sidebar's month walks without moving the grid.
+    pub(in crate::ui) fn cal_mini_shift(&mut self, forward: bool, cx: &mut Context<Self>) {
+        use chrono::Datelike as _;
+        let current = self.cal_mini_month.unwrap_or_else(|| self.cal_anchor.with_day(1).unwrap_or(self.cal_anchor));
+        self.cal_mini_month = Some(super::new_event::shift_month(current, forward));
+        cx.notify();
+    }
+
+    pub(super) fn mini_month(&self) -> crate::ui::sidebar::MiniMonth {
+        use chrono::Datelike as _;
+        let (range_start, range_end) = self.cal_range();
+        crate::ui::sidebar::MiniMonth {
+            month: self.cal_mini_month.unwrap_or_else(|| self.cal_anchor.with_day(1).unwrap_or(self.cal_anchor)),
+            today: chrono::Local::now().date_naive(),
+            range_start,
+            range_end,
+        }
+    }
+
+    // ---- Gestures on the time grid ----
+
+    /// The minute of the day under `y` in a day column, to the quarter hour.
+    fn minute_at(zone: &gpui::Bounds<Pixels>, y: Pixels) -> i64 {
+        let minutes = f32::from(y - zone.origin.y) / HOUR_H * 60.;
+        ((minutes / 15.).round() as i64 * 15).clamp(0, 24 * 60)
+    }
+
+    /// A press on empty time starts blocking out a window from there.
+    fn begin_cal_create(&mut self, col: usize, day: chrono::NaiveDate, y: Pixels, cx: &mut Context<Self>) {
+        let Some(zone) = self.cal_col_zones.get(col).and_then(|z| z.get()) else { return };
+        let minute = Self::minute_at(&zone, y);
+        // Not over an event: those take their own clicks.
+        let at = day.and_hms_opt((minute / 60).min(23) as u32, (minute % 60) as u32, 0).unwrap_or_default();
+        let covered = self.events_on(day).iter().any(|e| {
+            !e.all_day
+                && e.start.is_some_and(|s| s.naive_local() <= at)
+                && e.end.is_some_and(|en| at < en.naive_local())
+        });
+        if covered {
+            return;
+        }
+        let anchor = (minute / 15) * 15;
+        self.cal_drag = Some(CalDrag::Create { col, day, anchor_min: anchor, cur_min: anchor });
+        cx.notify();
+    }
+
+    /// A press on an edge of one of our events starts stretching it.
+    pub(super) fn begin_cal_resize(&mut self, event: &EventVm, col: usize, top: bool, cx: &mut Context<Self>) {
+        let (Some(start), Some(end)) = (event.start, event.end) else { return };
+        let (start, end) = (start.naive_local(), end.naive_local());
+        self.cal_drag = Some(CalDrag::Resize { event_id: event.id.clone(), col, top, start, end, original: (start, end) });
+        cx.notify();
+    }
+
+    /// The pointer moved with a gesture on: the window follows it.
+    pub(super) fn cal_drag_moved(&mut self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = self.cal_drag.as_mut() else { return };
+        let col = match drag {
+            CalDrag::Create { col, .. } | CalDrag::Resize { col, .. } => *col,
+        };
+        let Some(zone) = self.cal_col_zones.get(col).and_then(|z| z.get()) else { return };
+        let minute = Self::minute_at(&zone, pos.y);
+        match drag {
+            CalDrag::Create { cur_min, .. } => {
+                if *cur_min != minute {
+                    *cur_min = minute;
+                    cx.notify();
+                }
+            }
+            CalDrag::Resize { top, start, end, .. } => {
+                let day = start.date();
+                let at = day.and_hms_opt((minute / 60).min(23) as u32, (minute % 60) as u32, 0).unwrap_or(*start);
+                let at = if minute >= 24 * 60 { day.succ_opt().unwrap_or(day).and_hms_opt(0, 0, 0).unwrap_or(*end) } else { at };
+                let quarter = chrono::Duration::minutes(15);
+                if *top {
+                    let new_start = at.min(*end - quarter);
+                    if new_start != *start {
+                        *start = new_start;
+                        cx.notify();
+                    }
+                } else {
+                    let new_end = at.max(*start + quarter);
+                    if new_end != *end {
+                        *end = new_end;
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The button came up: a blocked-out window opens the New event
+    /// dialog for it; a stretched event is saved to Exchange.
+    pub(super) fn cal_drag_released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.cal_drag.take() else { return };
+        match drag {
+            CalDrag::Create { day, anchor_min, cur_min, .. } => {
+                let (a, b) = if cur_min >= anchor_min { (anchor_min, cur_min) } else { (cur_min, anchor_min) };
+                let b = b.max(a + 30);
+                let at = |m: i64| {
+                    if m >= 24 * 60 {
+                        day.succ_opt().unwrap_or(day).and_hms_opt(0, 0, 0).unwrap()
+                    } else {
+                        day.and_hms_opt((m / 60) as u32, (m % 60) as u32, 0).unwrap()
+                    }
+                };
+                self.open_new_event_at(Some((at(a), at(b))), window, cx);
+            }
+            CalDrag::Resize { event_id, start, end, original, .. } => {
+                if (start, end) == original {
+                    cx.notify();
+                    return;
+                }
+                // Shown at once; Exchange follows, and the grid reloads.
+                for e in self.events.iter_mut().chain(self.own_events.iter_mut()).filter(|e| e.id == event_id) {
+                    e.start = start.and_local_timezone(chrono::Local).single();
+                    e.end = end.and_local_timezone(chrono::Local).single();
+                }
+                let client = self.client.clone();
+                let tz = super::new_event::local_time_zone();
+                self.spawn_api(cx, async move { client.update_event_times(&event_id, start, end, &tz).await }, |this, result, cx| {
+                    if let Err(e) = result {
+                        this.status = Some(format!("Couldn't move the event: {e:#}"));
+                    }
+                    this.load_calendar(cx);
+                    cx.notify();
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    /// Whether an event is ours to stretch: we organised it, on our own
+    /// calendar.
+    fn event_is_ours(&self, e: &EventVm) -> bool {
+        e.calendar.is_none()
+            && !e.all_day
+            && (e.response.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("organizer")) || (!e.organizer.is_empty() && e.organizer == self.my_name))
+    }
+
     pub(super) fn render_calendars_menu(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
@@ -1053,7 +1203,8 @@ impl AppRoot {
         });
 
         // ---- Time body ----
-        let mut gutter = v_flex().w(px(GUTTER_W)).flex_none();
+        let range_has_today = (0..days).any(|i| start + Duration::days(i) == today);
+        let mut gutter = v_flex().w(px(GUTTER_W)).flex_none().relative();
         for h in 0..24u32 {
             gutter = gutter.child(
                 div()
@@ -1073,17 +1224,51 @@ impl AppRoot {
             );
         }
 
+        // The time now, as a pill on the axis where the line crosses.
+        if range_has_today {
+            gutter = gutter.child(
+                div()
+                    .absolute()
+                    .right(px(4.))
+                    .top(px(now_frac * HOUR_H - 9.))
+                    .px(px(5.))
+                    .h(px(18.))
+                    .rounded(px(4.))
+                    .bg(t.inverse)
+                    .flex()
+                    .items_center()
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.on_inverse)
+                    .child(now.format("%-I:%M %p").to_string()),
+            );
+        }
+
         let mut grid = h_flex().w_full().items_start().child(gutter);
         for i in 0..days {
             let day = start + Duration::days(i);
             let is_today = day == today;
+            let col_ix = i as usize;
             let mut col = div()
+                .id(SharedString::from(format!("cal-col-{i}")))
                 .relative()
                 .flex_1()
                 .min_w_0()
                 .h(px(24.0 * HOUR_H))
                 .border_r_1()
-                .border_color(t.border);
+                .border_color(t.border)
+                // A press on empty time begins blocking out a window.
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        if e.click_count == 1 {
+                            this.begin_cal_create(col_ix, day, e.position.y, cx);
+                        }
+                    }),
+                );
+            if let Some(zone) = self.cal_col_zones.get(col_ix) {
+                col = col.child(zone_recorder(zone));
+            }
             // Hour gridlines.
             let mut lines = v_flex().absolute().inset_0();
             for _ in 0..24 {
@@ -1098,29 +1283,29 @@ impl AppRoot {
             col = col.child(lines);
             // Timed events, overlapping ones side by side: each cluster of
             // mutually overlapping events shares the column's width.
+            // An event being stretched shows where it is going.
+            let stretching = match &self.cal_drag {
+                Some(CalDrag::Resize { event_id, start, end, .. }) => Some((event_id.clone(), *start, *end)),
+                _ => None,
+            };
             let mut timed: Vec<(f32, f32, &EventVm)> = self
                 .events_on(day)
                 .into_iter()
                 .filter(|e| !e.all_day)
                 .filter_map(|e| {
-                    let s = e.start?;
+                    let (s, en) = match &stretching {
+                        Some((id, s, en)) if *id == e.id => (s.time(), Some(en.time()).filter(|_| en.date() == day)),
+                        _ => (e.start?.time(), e.end.map(|en| en.time()).filter(|_| e.end.is_some_and(|en| en.date_naive() == day))),
+                    };
                     let sf = s.hour() as f32 + s.minute() as f32 / 60.0;
-                    let ef = e
-                        .end
-                        .map(|en| {
-                            if en.date_naive() == day {
-                                en.hour() as f32 + en.minute() as f32 / 60.0
-                            } else {
-                                24.0
-                            }
-                        })
-                        .unwrap_or(sf + 0.5)
-                        .max(sf + 0.25);
+                    let ef = en.map(|en| en.hour() as f32 + en.minute() as f32 / 60.0).unwrap_or(if e.end.is_some() || stretching.is_some() { 24.0 } else { sf + 0.5 }).max(sf + 0.25);
                     Some((sf, ef, e))
                 })
                 .collect();
             timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             for (lane, lanes, (sf, ef, e)) in lay_out_lanes(&timed) {
+                let ours = self.event_is_ours(e);
+                let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
                 col = col.child(event_block(
                     e,
                     &t,
@@ -1130,7 +1315,35 @@ impl AppRoot {
                     lanes,
                     &app,
                     self.prefs.streamer_mode,
+                    ours.then_some(col_ix),
+                    active,
                 ));
+            }
+            // The window being blocked out.
+            if let Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }) = &self.cal_drag {
+                if *drag_col == col_ix {
+                    let (a, b) = if cur_min >= anchor_min { (*anchor_min, *cur_min) } else { (*cur_min, *anchor_min) };
+                    let b = b.max(a + 30);
+                    let label = format!("{} – {}", format_minute(a), format_minute(b));
+                    col = col.child(
+                        div()
+                            .absolute()
+                            .left(px(2.))
+                            .right(px(2.))
+                            .top(px(a as f32 / 60. * HOUR_H))
+                            .h(px((b - a) as f32 / 60. * HOUR_H))
+                            .rounded(px(5.))
+                            .bg(t.accent.opacity(0.22))
+                            .border_1()
+                            .border_color(t.accent)
+                            .px_1()
+                            .py(px(1.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            .child(label),
+                    );
+                }
             }
             // Live "now" line.
             if is_today {
@@ -1351,6 +1564,9 @@ fn lay_out_lanes<T: Copy>(items: &[(f32, f32, T)]) -> Vec<(usize, usize, (f32, f
     out
 }
 
+/// `ours` names the day column when the event is ours to stretch by its
+/// edges; `active` draws it as the one being stretched.
+#[allow(clippy::too_many_arguments)]
 fn event_block(
     e: &EventVm,
     t: &Theme,
@@ -1360,11 +1576,13 @@ fn event_block(
     lanes: usize,
     app: &Entity<AppRoot>,
     streamer: bool,
+    ours: Option<usize>,
+    active: bool,
 ) -> AnyElement {
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     let mut bg = hue;
-    bg.a = 0.16;
+    bg.a = if active { 0.32 } else { 0.16 };
     let time = e
         .start
         .map(|s| s.format("%-I:%M %p").to_string())
@@ -1376,6 +1594,7 @@ fn event_block(
     };
     let compact = height < 34.0;
     let ev = e.clone();
+    let grips_app = app.clone();
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
     v_flex()
@@ -1427,7 +1646,51 @@ fn event_block(
                     }),
             )
         })
+        .when_some(ours, |d, col| {
+            // Thin grips along the top and bottom edges: a press on one
+            // starts stretching the event, and is the grip's alone.
+            let grip = |id: String, top: bool, ev: EventVm, app: Entity<AppRoot>| {
+                div()
+                    .id(SharedString::from(id))
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .h(px(6.))
+                    .when(top, |d| d.top_0())
+                    .when(!top, |d| d.bottom_0())
+                    .cursor(gpui::CursorStyle::ResizeUpDown)
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        app.update(cx, |this, cx| this.begin_cal_resize(&ev, col, top, cx));
+                    })
+            };
+            d.child(grip(format!("evg-t-{}", e.id), true, e.clone(), grips_app.clone()))
+                .child(grip(format!("evg-b-{}", e.id), false, e.clone(), grips_app.clone()))
+        })
         .into_any_element()
+}
+
+/// "9:15 AM" for a minute of the day.
+fn format_minute(m: i64) -> String {
+    let m = m.clamp(0, 24 * 60);
+    let (h, mi) = ((m / 60) % 24, m % 60);
+    let (h12, half) = match h {
+        0 => (12, "AM"),
+        1..=11 => (h, "AM"),
+        12 => (12, "PM"),
+        _ => (h - 12, "PM"),
+    };
+    format!("{h12}:{mi:02} {half}")
+}
+
+/// A gesture on the time grid.
+#[derive(Clone, Debug)]
+pub(super) enum CalDrag {
+    /// Blocking out a window in a day column, from the minute pressed to
+    /// the minute under the pointer.
+    Create { col: usize, day: chrono::NaiveDate, anchor_min: i64, cur_min: i64 },
+    /// Stretching one of our events by its top or bottom edge.
+    Resize { event_id: String, col: usize, top: bool, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, original: (chrono::NaiveDateTime, chrono::NaiveDateTime) },
 }
 
 /// Helper to sort a borrowed event list by start time.

@@ -176,6 +176,12 @@ impl AppRoot {
     /// Open the dialog with a fresh draft: the calendar's day (today when
     /// the week shown has it), the next half hour, and thirty minutes.
     pub(super) fn open_new_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_new_event_at(None, window, cx);
+    }
+
+    /// Open the dialog for a window chosen on the grid (a drag across
+    /// empty time), or for the default one.
+    pub(super) fn open_new_event_at(&mut self, at: Option<(chrono::NaiveDateTime, chrono::NaiveDateTime)>, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_event.is_some() {
             return;
         }
@@ -185,7 +191,11 @@ impl AppRoot {
         let now = chrono::Local::now().naive_local();
         let next_half = now.with_minute(0).and_then(|t| t.with_second(0)).and_then(|t| t.with_nanosecond(0)).unwrap_or(now)
             + chrono::Duration::minutes(if now.minute() < 30 { 30 } else { 60 });
-        let start = day.and_time(next_half.time());
+        let (start, end) = at.unwrap_or_else(|| {
+            let start = day.and_time(next_half.time());
+            (start, start + chrono::Duration::minutes(30))
+        });
+        let day = start.date();
         for input in [&self.event_title_input, &self.event_attendee_input, &self.event_optional_input, &self.event_location_input] {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
@@ -195,7 +205,7 @@ impl AppRoot {
             required: Vec::new(),
             optional: Vec::new(),
             start,
-            end: start + chrono::Duration::minutes(30),
+            end,
             all_day: false,
             online: true,
             show_as: ShowAs::Busy,
@@ -2092,7 +2102,7 @@ fn length_label(length: chrono::Duration) -> String {
     }
 }
 
-fn shift_month(month: chrono::NaiveDate, forward: bool) -> chrono::NaiveDate {
+pub(super) fn shift_month(month: chrono::NaiveDate, forward: bool) -> chrono::NaiveDate {
     let (y, m) = (month.year(), month.month() as i32 + if forward { 1 } else { -1 });
     let (y, m) = if m < 1 { (y - 1, 12) } else if m > 12 { (y + 1, 1) } else { (y, m) };
     chrono::NaiveDate::from_ymd_opt(y, m as u32, 1).unwrap_or(month)
@@ -2100,7 +2110,7 @@ fn shift_month(month: chrono::NaiveDate, forward: bool) -> chrono::NaiveDate {
 
 /// The machine's zone by its IANA name (`/etc/localtime` points into the
 /// zoneinfo tree), which Exchange takes as is; UTC when it can't be told.
-fn local_time_zone() -> String {
+pub(super) fn local_time_zone() -> String {
     std::fs::read_link("/etc/localtime")
         .ok()
         .and_then(|p| p.to_str().and_then(|s| s.split("zoneinfo/").nth(1)).map(String::from))

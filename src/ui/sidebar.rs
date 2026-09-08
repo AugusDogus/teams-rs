@@ -37,6 +37,8 @@ pub struct SidebarData {
     /// The chat view is showing (so the selected chat's row is highlighted).
     pub chat_view: bool,
     pub calendar_active: bool,
+    /// The month grid under the Calendar row while the calendar shows.
+    pub mini_month: Option<MiniMonth>,
     pub activity_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
@@ -53,6 +55,16 @@ pub struct SidebarData {
     pub presence: HashMap<String, String>,
     /// The chat list is being (re)loaded, and has been for a moment.
     pub loading: bool,
+}
+
+/// The sidebar's small month: which month, today, and the days the grid
+/// is showing.
+#[derive(Clone, PartialEq)]
+pub struct MiniMonth {
+    pub month: chrono::NaiveDate,
+    pub today: chrono::NaiveDate,
+    pub range_start: chrono::NaiveDate,
+    pub range_end: chrono::NaiveDate,
 }
 
 pub struct SidebarView {
@@ -88,6 +100,73 @@ impl SidebarView {
 
     fn with_app(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut AppRoot, &mut Context<AppRoot>)) {
         let _ = self.app.update(cx, f);
+    }
+
+    /// The month under the Calendar row: the grid's days marked, today
+    /// ringed; a day opens the grid there, the arrows walk the months.
+    fn render_mini_month(&self, m: MiniMonth, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use chrono::Datelike as _;
+        let hover_bg = t.overlay;
+        let cell_w = (SIDEBAR_W - 24.) / 7.;
+        let header = h_flex()
+            .h(px(26.))
+            .items_center()
+            .justify_between()
+            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(m.month.format("%B %Y").to_string()))
+            .child(
+                h_flex()
+                    .child(
+                        glyph_button("mini-prev", svg_icon("chevron-up", 14., t.text_secondary), false, t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.cal_mini_shift(false, cx)))),
+                    )
+                    .child(
+                        glyph_button("mini-next", svg_icon("chevron-down", 14., t.text_secondary), false, t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.cal_mini_shift(true, cx)))),
+                    ),
+            );
+        let mut grid = v_flex().gap(px(1.));
+        grid = grid.child(h_flex().children(["S", "M", "T", "W", "T", "F", "S"].into_iter().map(|d| {
+            div().w(px(cell_w)).h(px(18.)).flex().items_center().justify_center().text_size(px(10.)).text_color(t.text_tertiary).child(d)
+        })));
+        let lead = m.month.weekday().num_days_from_sunday() as i64;
+        let mut day = m.month - chrono::Duration::days(lead);
+        for _ in 0..6 {
+            let mut week = h_flex();
+            for _ in 0..7 {
+                let in_month = day.month() == m.month.month();
+                let shown = day >= m.range_start && day < m.range_end;
+                let is_today = day == m.today;
+                let pick = day;
+                week = week.child(
+                    div()
+                        .id(SharedString::from(format!("mini-{day}")))
+                        .w(px(cell_w))
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(shown, |d| d.bg(t.sidebar_item_background))
+                        .child(
+                            div()
+                                .size(px(22.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.5))
+                                .text_color(if is_today { gpui::white() } else if in_month { t.text } else { t.text_ghost })
+                                .when(is_today, |d| d.bg(t.accent))
+                                .when(!is_today, |d| d.hover(move |d| d.bg(hover_bg)))
+                                .child(format!("{}", day.day())),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.with_app(cx, |app, cx| app.cal_go_to(pick, cx)))),
+                );
+                day = day.succ_opt().unwrap_or(day);
+            }
+            grid = grid.child(week);
+        }
+        v_flex().px(px(12.)).pb(px(8.)).gap(px(2.)).child(header).child(grid).into_any_element()
     }
 
     fn render_side_row(&self, ix: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -764,6 +843,7 @@ impl Render for SidebarView {
                         .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
                 ),
             )
+            .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
             // Virtualized chat / teams list.
             .child(
                 div()

@@ -339,6 +339,62 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "event-create" => {
+            // A private hour on our own calendar tomorrow at 3 PM local, to
+            // try the calendar's editing on; remove it with event-delete.
+            let start = (chrono::Local::now() + chrono::Duration::days(1)).date_naive().and_hms_opt(15, 0, 0).unwrap();
+            let ev = teams_client::api::client::NewEvent {
+                subject: "teams-client test (delete me)".into(),
+                start,
+                end: start + chrono::Duration::hours(1),
+                time_zone: "America/Chicago".into(),
+                all_day: false,
+                required: Vec::new(),
+                optional: Vec::new(),
+                location: String::new(),
+                body_html: String::new(),
+                online: false,
+                show_as: "free".into(),
+                reminder: None,
+                categories: Vec::new(),
+                private: true,
+                recurrence: None,
+                response_requested: false,
+                hide_attendees: false,
+                allow_new_time_proposals: false,
+                calendar_id: None,
+            };
+            let id = client.create_event(&ev).await?;
+            println!("created {id}");
+        }
+        "cal-raw" => {
+            // A day's events as the Teams calendar API sends them, one per line.
+            let day = std::env::args().nth(2).context("cal-raw <yyyy-mm-dd>")?;
+            let d = chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d")?;
+            let to_utc = |d: chrono::NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_local_timezone(chrono::Local).single().unwrap().with_timezone(&chrono::Utc).to_rfc3339();
+            let text = client.list_calendar_raw(&to_utc(d), &to_utc(d + chrono::Duration::days(1))).await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            for e in v.get("value").and_then(|a| a.as_array()).into_iter().flatten() {
+                let pick: serde_json::Map<String, serde_json::Value> = e
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(k, _)| ["subject", "myResponseType", "organizerName", "isOrganizer", "showAs", "isResponseRequested", "eventType"].contains(&k.as_str()))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                println!("{}", serde_json::Value::Object(pick));
+            }
+        }
+        "event-show" => {
+            let id = std::env::args().nth(2).context("event-show <id>")?;
+            let got = client.graph_event(&id).await?;
+            println!("{:?} start={:?} end={:?}", got.subject, got.start.as_ref().map(|s| s.date_time.clone()), got.end.as_ref().map(|s| s.date_time.clone()));
+        }
+        "event-delete" => {
+            let id = std::env::args().nth(2).context("event-delete <id>")?;
+            client.delete_event(&id).await?;
+            println!("deleted");
+        }
         "event-roundtrip" => {
             // A short meeting of our own, days out and at night, made and
             // taken away again: proves the create works without leaving a
