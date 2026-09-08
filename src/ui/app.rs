@@ -1162,11 +1162,7 @@ pub struct AppRoot {
     window_active: bool,
     /// The activity feed, newest first.
     activity: Vec<ActivityVm>,
-    /// The newest feed row's time (epoch ms) as of the last look at the feed.
-    activity_seen: String,
     loading_activity: bool,
-    /// Activities dismissed from the sidebar's stack, by id.
-    activity_dismissed: HashSet<String>,
     /// The feed's list: eased wheel scrolling, a scrollbar and
     /// middle-click autoscroll like the other long lists.
     activity_scroll: gpui::UniformListScrollHandle,
@@ -1878,9 +1874,7 @@ impl AppRoot {
             own_events: Vec::new(),
             window_active: true,
             activity: Vec::new(),
-            activity_seen: store::load::<String>("activity-seen.json").unwrap_or_default(),
             loading_activity: false,
-            activity_dismissed: store::load::<HashSet<String>>("activity-dismissed.json").unwrap_or_default(),
             activity_scroll: gpui::UniformListScrollHandle::new(),
             activity_smooth: SmoothScroll::default(),
             activity_bar: ScrollbarState::new(),

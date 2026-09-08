@@ -330,6 +330,9 @@ pub struct Message {
     /// Freeform; we only read `emotions` (reactions) out of it.
     #[serde(default)]
     pub properties: Option<serde_json::Value>,
+    /// On activity feed rows, the source thread and message, or a clump.
+    #[serde(default, alias = "secondaryReferenceId")]
+    pub secondary_reference_id: Option<String>,
 }
 
 // ---- Calling auth: /api/authsvc/v1.0/authz ----

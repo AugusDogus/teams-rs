@@ -46,6 +46,12 @@ pub(super) struct ActivityVm {
     pub(super) reply_chain_id: Option<String>,
     /// The channel's or group's name, when the service names it.
     pub(super) topic: Option<String>,
+    /// The service's read mark on the row (`isread`), the same one the
+    /// official client shows and sets.
+    pub(super) read: bool,
+    /// The row's clump item, the third part of the feed's consumption
+    /// horizon.
+    pub(super) horizon_ref: String,
 }
 
 /// An unread activity as the sidebar's notification stack shows it.
@@ -83,6 +89,19 @@ fn activity_row(m: &Message) -> Option<ActivityVm> {
         return None;
     }
     let a = props.get("activity")?;
+    // "isread" comes as the string "true"/"false" (or, on older rows, a
+    // bool); a row without it has nothing to read.
+    let read = match props.get("isread") {
+        Some(serde_json::Value::String(s)) => s != "false",
+        Some(serde_json::Value::Bool(b)) => *b,
+        _ => true,
+    };
+    let horizon_ref = m
+        .secondary_reference_id
+        .as_deref()
+        .and_then(|r| r.rsplit("_I_").next().filter(|tail| tail.chars().all(|c| c.is_ascii_digit())))
+        .map(str::to_string)
+        .unwrap_or_else(|| m.id.clone());
     // Ids come as numbers or strings depending on the activity.
     let field = |k: &str| -> Option<String> {
         match a.get(k)? {
@@ -119,6 +138,8 @@ fn activity_row(m: &Message) -> Option<ActivityVm> {
         message_id: field("sourceMessageId").filter(|id| id != "1"),
         reply_chain_id: field("sourceReplyChainId"),
         topic: field("sourceThreadTopic"),
+        read,
+        horizon_ref,
     })
 }
 
@@ -127,13 +148,13 @@ impl AppRoot {
         self.transcript_leaving();
         self.view = AppView::Activity;
         self.composer_focus_pending = true;
-        self.mark_activity_seen();
         self.load_activity(cx);
         cx.notify();
     }
 
     /// Fetch the feed (the same page the official client asks for on
-    /// startup): once at startup and whenever the view opens.
+    /// startup): once at startup and whenever the view opens, which also
+    /// moves the feed's consumption horizon as the official client does.
     pub(super) fn load_activity(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self.loading_activity = true;
@@ -142,10 +163,8 @@ impl AppRoot {
             match result {
                 Ok(msgs) => {
                     this.activity = build_activity_list(msgs);
-                    // The first look counts the history as seen; only what
-                    // comes from now on stacks up in the sidebar.
-                    if this.view == AppView::Activity || this.activity_seen.is_empty() {
-                        this.mark_activity_seen();
+                    if this.view == AppView::Activity {
+                        this.touch_activity_horizon();
                     }
                     let ids: Vec<String> = this.activity.iter().filter_map(|a| a.actor_id.clone()).collect();
                     this.fetch_avatars_for(ids, cx);
@@ -156,11 +175,19 @@ impl AppRoot {
         });
     }
 
-    /// Newer than the last look at the feed, and not dismissed from the
-    /// sidebar's stack.
+    fn touch_activity_horizon(&self) {
+        let Some(newest) = self.activity.iter().max_by_key(|a| a.id.parse::<i64>().unwrap_or(0)) else { return };
+        let client = self.client.clone();
+        let (id, reference) = (newest.id.clone(), newest.horizon_ref.clone());
+        self.rt.spawn(async move {
+            if let Err(e) = client.set_activity_horizon(&id, &reference).await {
+                log::debug!("activity horizon: {e:#}");
+            }
+        });
+    }
+
     fn is_unread(&self, a: &ActivityVm) -> bool {
-        let seen = self.activity_seen.parse::<i64>().unwrap_or(0);
-        a.when_ms > seen && !self.activity_dismissed.contains(&a.id)
+        !a.read
     }
 
     pub(super) fn activity_unread(&self) -> usize {
@@ -190,12 +217,49 @@ impl AppRoot {
             .collect()
     }
 
-    /// Take one activity off the stack.
+    /// Mark one row read, here and on the service (the official client
+    /// does this when a row is opened; the stack's dismiss does the same).
     pub(in crate::ui) fn dismiss_activity(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.activity_dismissed.insert(id.to_string()) {
-            store::save("activity-dismissed.json", &self.activity_dismissed);
-            cx.notify();
+        let Some(a) = self.activity.iter_mut().find(|a| a.id == id) else { return };
+        if a.read {
+            return;
         }
+        a.read = true;
+        let client = self.client.clone();
+        let id = id.to_string();
+        self.rt.spawn(async move {
+            if let Err(e) = client.mark_activity_read(&id).await {
+                log::warn!("marking activity {id} read: {e:#}");
+            }
+        });
+        cx.notify();
+    }
+
+    /// Every unread row read, as the official client's "Mark all as read":
+    /// the rows' marks, then the feed's bookmark and horizon.
+    pub(super) fn mark_all_activity_read(&mut self, cx: &mut Context<Self>) {
+        let unread: Vec<String> = self.activity.iter().filter(|a| !a.read).map(|a| a.id.clone()).collect();
+        for a in self.activity.iter_mut() {
+            a.read = true;
+        }
+        let client = self.client.clone();
+        let newest = self.activity.iter().max_by_key(|a| a.id.parse::<i64>().unwrap_or(0)).map(|a| (a.id.clone(), a.horizon_ref.clone()));
+        self.rt.spawn(async move {
+            for id in unread {
+                if let Err(e) = client.mark_activity_read(&id).await {
+                    log::warn!("marking activity {id} read: {e:#}");
+                }
+            }
+            if let Err(e) = client.mark_unread(FEED_CONV).await {
+                log::debug!("activity bookmark: {e:#}");
+            }
+            if let Some((id, reference)) = newest {
+                if let Err(e) = client.set_activity_horizon(&id, &reference).await {
+                    log::debug!("activity horizon: {e:#}");
+                }
+            }
+        });
+        cx.notify();
     }
 
     /// A card in the stack was clicked: go there, and it's dealt with.
@@ -237,14 +301,6 @@ impl AppRoot {
         }
     }
 
-    fn mark_activity_seen(&mut self) {
-        let Some(newest) = self.activity.first() else { return };
-        if newest.when_ms.to_string() != self.activity_seen {
-            self.activity_seen = newest.when_ms.to_string();
-            store::save("activity-seen.json", &self.activity_seen);
-        }
-    }
-
     /// Where an activity happened, as the row words it.
     fn activity_place(&self, a: &ActivityVm) -> String {
         if let Some(chat) = self.find_chat(&a.thread_id) {
@@ -263,7 +319,7 @@ impl AppRoot {
     /// thread in its channel, or the calendar for a meeting notice.
     fn open_activity(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(a) = self.activity.get(ix).cloned() else { return };
-        self.mark_activity_seen();
+        self.dismiss_activity(&a.id, cx);
         self.open_activity_row(&a, cx);
     }
 
@@ -427,6 +483,22 @@ mod activity_tests {
         assert_eq!(rows[1].actor_id.as_deref(), Some("5332"));
         assert_eq!(rows[1].reply_chain_id.as_deref(), Some("1787668541887"));
         assert!(rows[1].in_channel());
+    }
+
+    /// The service's read mark: a string on recent rows, a bool on older
+    /// ones, absent on some.
+    #[test]
+    fn read_marks_come_from_isread() {
+        let row = |isread: serde_json::Value| Message {
+            id: "5".into(),
+            secondary_reference_id: Some("G_ef56c0de_I_3473054595905681".into()),
+            properties: Some(serde_json::json!({ "isread": isread, "activity": { "activityType": "reply", "sourceThreadId": "19:x@thread.tacv2" } })),
+            ..Message::default()
+        };
+        assert!(!build_activity_list(vec![row(serde_json::Value::from("false"))])[0].read);
+        assert!(build_activity_list(vec![row(serde_json::Value::from("true"))])[0].read);
+        assert!(!build_activity_list(vec![row(serde_json::Value::Bool(false))])[0].read);
+        assert_eq!(build_activity_list(vec![row(serde_json::Value::from("true"))])[0].horizon_ref, "3473054595905681");
     }
 
     #[test]

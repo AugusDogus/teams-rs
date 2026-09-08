@@ -446,6 +446,55 @@ impl TeamsClient {
     /// Add (`on = true`) or remove our reaction `key` on a message. Adding
     /// PUTs the `emotions` property with the key and the click's timestamp;
     /// removal goes through [`Self::delete_reaction`].
+    /// Set one property on a message: `PUT .../messages/{id}/properties?name=<name>`
+    /// with `{ "<name>": value }`, the shape the official client uses for
+    /// reactions and for the activity feed's read marks.
+    pub async fn set_message_property(&self, conv_id: &str, message_id: &str, name: &str, value: serde_json::Value) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name={name}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id),
+            message_id
+        );
+        let body = serde_json::json!({ name: value });
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(token)
+            .header("behavioroverride", "redirectAs404")
+            .json(&body)
+            .send()
+            .await
+            .context("message property request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("message property {name} returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    /// Mark an activity feed row read: `isread` "true" on its message, as
+    /// the official client does when the row is opened.
+    pub async fn mark_activity_read(&self, message_id: &str) -> Result<()> {
+        self.set_message_property("48:notifications", message_id, "isread", serde_json::Value::from("true")).await
+    }
+
+    /// The feed's consumption horizon, as the official client sets it when
+    /// Activity opens: `<newest id>;<now>;<newest's clump item>`.
+    pub async fn set_activity_horizon(&self, newest_id: &str, newest_ref: &str) -> Result<()> {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.set_conversation_property(
+            "48:notifications",
+            "consumptionhorizon",
+            serde_json::Value::from(format!("{newest_id};{now};{newest_ref}")),
+        )
+        .await
+    }
+
     pub async fn set_reaction(&self, conv_id: &str, message_id: &str, key: &str, on: bool) -> Result<()> {
         if !on {
             return self.delete_reaction(conv_id, message_id, key).await;

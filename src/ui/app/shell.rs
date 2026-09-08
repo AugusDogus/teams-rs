@@ -626,6 +626,23 @@ impl AppRoot {
                         d.child(div().ml(px(10.)).child(crate::ui::motion::spinner("header-loading", 14., t.text_tertiary)))
                     }),
             )
+            .when(self.view == AppView::Activity && self.activity_unread() > 0, |bar| {
+                bar.child(div().flex_1()).child(
+                    div()
+                        .id("activity-mark-read")
+                        .px(px(10.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.))
+                        .text_color(t.text_secondary)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay).text_color(t.text))
+                        .child("Mark all as read")
+                        .on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx))),
+                )
+            })
             .when(self.view == AppView::Calendar, |bar| {
                 let pill = |id: &'static str, label: &'static str, selected: bool| {
                     div()

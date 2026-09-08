@@ -35,7 +35,7 @@ async fn main() -> Result<()> {
                 println!("  {} {:?} {:?} ({} items)", folder.id, folder.name, folder.folder_type, folder.conversation_folder_items.len());
             }
         }
-        "unread" => {
+        "unread-state" => {
             // What the service calls unread right now: chats and channels
             // from /updates, and the newest activity feed rows.
             let text = client.list_updates_raw().await?;
