@@ -1117,7 +1117,10 @@ impl AppRoot {
                                 )
                                 .size_full()
                                 .pt(px(14.))
-                                .pb(px(14.)),
+                                // Room below the last message for the typing
+                                // line, which floats in the 18 px above the
+                                // composer (see `render_typing`), plus a gap.
+                                .pb(px(24.)),
                             ),
                     )
                     .child(wheel_capture)
