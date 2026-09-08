@@ -126,13 +126,9 @@ impl AppRoot {
                     .collect();
                 groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items });
             }
-            SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddAttendee => {
-                let mode = self.search_mode.clone();
-                let action_for = move |p: Person| match mode {
-                    SearchMode::AddMember(_) => PaletteAction::AddMember(p),
-                    SearchMode::AddAttendee => PaletteAction::AddAttendee(p),
-                    _ => PaletteAction::OpenPerson(p),
-                };
+            SearchMode::People | SearchMode::AddMember(_) => {
+                let adding = matches!(self.search_mode, SearchMode::AddMember(_));
+                let action_for = |p: Person| if adding { PaletteAction::AddMember(p) } else { PaletteAction::OpenPerson(p) };
                 if q.is_empty() {
                     // The people from the recent 1:1 chats, newest first.
                     let mut seen: HashSet<String> = HashSet::new();
@@ -347,10 +343,6 @@ impl AppRoot {
                     self.add_member(conv, person, cx);
                 }
             }
-            PaletteAction::AddAttendee(person) => {
-                self.close_search(cx);
-                self.add_event_attendee(person, cx);
-            }
             PaletteAction::NewMeeting => {
                 self.close_search(cx);
                 self.show_calendar(cx);
@@ -395,7 +387,6 @@ impl AppRoot {
             SearchMode::Forward(_) => Some("Forward to"),
             SearchMode::Status => Some("Set status"),
             SearchMode::AddMember(_) => Some("Add people"),
-            SearchMode::AddAttendee => Some("Invite"),
         };
 
         let mut results = v_flex().p(px(6.)).gap(px(1.));
@@ -425,8 +416,8 @@ impl AppRoot {
                     .text_size(px(13.))
                     .text_color(t.text_tertiary)
                     .child(match (&self.search_mode, q.is_empty()) {
-                        (SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddAttendee, true) => "Type a name to find someone",
-                        (SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddAttendee, false) if q.len() < 2 => "Keep typing…",
+                        (SearchMode::People | SearchMode::AddMember(_), true) => "Type a name to find someone",
+                        (SearchMode::People | SearchMode::AddMember(_), false) if q.len() < 2 => "Keep typing…",
                         (_, false) => "No matches",
                         _ => "Nothing here yet",
                     }),
@@ -617,7 +608,6 @@ enum PaletteAction {
     OpenChat { id: String, title: String },
     OpenPerson(Person),
     AddMember(Person),
-    AddAttendee(Person),
     NewMeeting,
     ForwardTo { conv: String, msg_id: String },
     Submenu(SearchMode),

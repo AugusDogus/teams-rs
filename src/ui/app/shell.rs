@@ -650,6 +650,7 @@ impl AppRoot {
     pub(super) fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let title: AnyElement = match self.view {
+            AppView::Calendar if self.new_event.is_some() => "Calendar".into_any_element(),
             AppView::Calendar => self.cal_title().into_any_element(),
             AppView::Activity => "Activity".into_any_element(),
             AppView::Chat => match self.selected.as_deref().and_then(|id| self.find_chat(id)) {
@@ -745,7 +746,7 @@ impl AppRoot {
                         .on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx))),
                 )
             })
-            .when(self.view == AppView::Calendar, |bar| {
+            .when(self.view == AppView::Calendar && self.new_event.is_none(), |bar| {
                 let pill = |id: &'static str, label: &'static str, selected: bool| {
                     div()
                         .id(id)

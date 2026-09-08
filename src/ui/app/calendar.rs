@@ -805,6 +805,9 @@ impl AppRoot {
     }
 
     pub(super) fn render_calendar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(draft) = self.new_event.clone() {
+            return self.render_new_event_form(draft, cx);
+        }
         let (start, _end) = self.cal_range();
         match self.cal_view {
             CalView::Month => div()

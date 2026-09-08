@@ -26,13 +26,19 @@ fn encode_path_segment(s: &str) -> String {
     out
 }
 
-/// A meeting to put on the calendar.
+/// A meeting to put on the calendar. Times are wall-clock in `time_zone`
+/// (an IANA name), as the official client sends them; an all-day meeting
+/// runs from midnight on its first day to midnight after its last.
 pub struct NewEvent {
     pub subject: String,
-    pub start: chrono::DateTime<chrono::Utc>,
-    pub end: chrono::DateTime<chrono::Utc>,
+    pub start: chrono::NaiveDateTime,
+    pub end: chrono::NaiveDateTime,
+    pub time_zone: String,
+    pub all_day: bool,
     /// Each attendee's address and name.
     pub attendees: Vec<(String, String)>,
+    pub location: String,
+    pub body_html: String,
 }
 
 /// What a Graph request carries.
@@ -1133,7 +1139,7 @@ impl TeamsClient {
     /// Put a meeting on our calendar: a Teams meeting (Exchange makes the
     /// meeting and its join link), inviting the attendees. Times in UTC.
     pub async fn create_event(&self, ev: &NewEvent) -> Result<String> {
-        let stamp = |t: &chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let stamp = |t: &chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
         let attendees: Vec<serde_json::Value> = ev
             .attendees
             .iter()
@@ -1141,9 +1147,11 @@ impl TeamsClient {
             .collect();
         let body = serde_json::json!({
             "subject": ev.subject,
-            "body": { "contentType": "HTML", "content": "" },
-            "start": { "dateTime": stamp(&ev.start), "timeZone": "UTC" },
-            "end": { "dateTime": stamp(&ev.end), "timeZone": "UTC" },
+            "body": { "contentType": "HTML", "content": ev.body_html },
+            "start": { "dateTime": stamp(&ev.start), "timeZone": ev.time_zone },
+            "end": { "dateTime": stamp(&ev.end), "timeZone": ev.time_zone },
+            "isAllDay": ev.all_day,
+            "location": { "displayName": ev.location },
             "attendees": attendees,
             "isOnlineMeeting": true,
             "onlineMeetingProvider": "teamsForBusiness",

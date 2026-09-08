@@ -343,13 +343,16 @@ async fn main() -> Result<()> {
             // A short meeting of our own, days out and at night, made and
             // taken away again: proves the create works without leaving a
             // trace or inviting anyone.
-            let start = chrono::Utc::now() + chrono::Duration::days(3);
-            let start = start.date_naive().and_hms_opt(8, 0, 0).unwrap().and_utc();
+            let start = (chrono::Local::now() + chrono::Duration::days(3)).date_naive().and_hms_opt(3, 0, 0).unwrap();
             let ev = teams_client::api::client::NewEvent {
                 subject: "teams-client test (delete me)".into(),
                 start,
                 end: start + chrono::Duration::minutes(15),
+                time_zone: "UTC".into(),
+                all_day: false,
                 attendees: Vec::new(),
+                location: String::new(),
+                body_html: String::new(),
             };
             let id = client.create_event(&ev).await?;
             println!("created {id}");
