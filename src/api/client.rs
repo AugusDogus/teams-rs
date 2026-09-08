@@ -906,6 +906,52 @@ impl TeamsClient {
 
     // ---- Microsoft Graph: calendars beyond the Teams feed ----
 
+    /// A channel's files folder: the drive it lives in and the folder's
+    /// item id, from Graph (`teams/{group}/channels/{channel}/filesFolder`).
+    pub async fn channel_files_folder(&self, group_id: &str, channel_id: &str) -> Result<(String, String)> {
+        let text = self.graph_get(&format!("teams/{group_id}/channels/{}/filesFolder", urlencode(channel_id))).await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing files folder")?;
+        let drive = v.pointer("/parentReference/driveId").and_then(|x| x.as_str()).context("files folder has no drive")?;
+        let id = v.get("id").and_then(|x| x.as_str()).context("files folder has no id")?;
+        Ok((drive.to_string(), id.to_string()))
+    }
+
+    /// What a folder holds, folders first then files, each by name.
+    pub async fn drive_children(&self, drive_id: &str, item_id: &str) -> Result<Vec<crate::api::models::DriveEntry>> {
+        let text = self
+            .graph_get(&format!(
+                "drives/{drive_id}/items/{item_id}/children?$top=200&$select=id,name,size,folder,file,lastModifiedDateTime,webUrl,@microsoft.graph.downloadUrl"
+            ))
+            .await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing folder children")?;
+        let mut out: Vec<crate::api::models::DriveEntry> = v
+            .get("value")
+            .and_then(|x| x.as_array())
+            .into_iter()
+            .flatten()
+            .map(|item| {
+                let s = |k: &str| item.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                crate::api::models::DriveEntry {
+                    id: s("id"),
+                    name: s("name"),
+                    size: item.get("size").and_then(|x| x.as_u64()).unwrap_or(0),
+                    is_folder: item.get("folder").is_some(),
+                    modified: s("lastModifiedDateTime"),
+                    web_url: s("webUrl"),
+                    download_url: item.get("@microsoft.graph.downloadUrl").and_then(|x| x.as_str()).map(str::to_string),
+                    child_count: item.pointer("/folder/childCount").and_then(|x| x.as_u64()).unwrap_or(0),
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| b.is_folder.cmp(&a.is_folder).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        Ok(out)
+    }
+
+    /// A Graph GET's body, for probing what Graph answers.
+    pub async fn graph_get_raw(&self, path_and_query: &str) -> Result<String> {
+        self.graph_get(path_and_query).await
+    }
+
     async fn graph_get(&self, path_and_query: &str) -> Result<String> {
         let token = self.tokens.token(consts::RES_GRAPH).await?;
         let url = format!("https://graph.microsoft.com/v1.0/{path_and_query}");

@@ -219,6 +219,9 @@ pub struct Channel {
     /// 0 standard, 1 private ("locked"), 2 shared.
     #[serde(default)]
     pub channel_type: i64,
+    /// The team's AAD group, which Graph names the team by.
+    #[serde(default)]
+    pub group_id: Option<String>,
 }
 
 // ---- Calendar: /api/mt .../calendarView ----
@@ -976,6 +979,22 @@ pub struct PostReplies {
     pub messages: Vec<Message>,
 }
 
+
+/// An entry of a channel's folder, from Graph.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveEntry {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub is_folder: bool,
+    /// ISO-8601.
+    pub modified: String,
+    pub web_url: String,
+    /// A short-lived direct download link, on files.
+    pub download_url: Option<String>,
+    /// Items inside, on folders.
+    pub child_count: u64,
+}
 
 /// A OneDrive item as the drive API describes it.
 #[derive(Debug, Clone)]

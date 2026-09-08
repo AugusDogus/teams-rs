@@ -26,6 +26,8 @@ mod gifs;
 mod members;
 mod follow;
 use follow::*;
+mod files;
+use files::*;
 use activity::*;
 pub(in crate::ui) use activity::ActivityCard;
 
@@ -151,6 +153,9 @@ pub(super) struct ChatVm {
     /// A private (locked) or shared channel, drawn with a lock.
     #[serde(default)]
     pub(super) private_channel: bool,
+    /// A channel's team as Graph names it (the AAD group).
+    #[serde(default)]
+    pub(super) group_id: Option<String>,
     /// A meeting chat's join link.
     #[serde(default)]
     pub(super) meeting_join_url: Option<String>,
@@ -192,6 +197,27 @@ enum SearchMode {
     Status,
     /// People to add to this group chat.
     AddMember(String),
+}
+
+/// The official client's choice when adding people: none of the chat's
+/// history, the last so many days of it, or all of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryShare {
+    None,
+    Days(u32),
+    All,
+}
+
+impl HistoryShare {
+    /// The `shareHistoryTime` the request carries: 0, a time in epoch ms
+    /// to share from, or -1 for all.
+    fn share_history_time(self) -> i64 {
+        match self {
+            HistoryShare::None => 0,
+            HistoryShare::All => -1,
+            HistoryShare::Days(n) => chrono::Utc::now().timestamp_millis() - i64::from(n) * 24 * 60 * 60 * 1000,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1065,8 +1091,8 @@ pub struct AppRoot {
     leave_armed: bool,
     /// The member row under the pointer, whose remove button shows.
     member_hovered: Option<String>,
-    /// Adding people shares the chat's history with them.
-    add_share_history: bool,
+    /// How much of the chat's history the people being added get.
+    add_history: HistoryShare,
     new_section_dialog: Option<String>,
     new_section_focus_pending: bool,
     section_name_input: Entity<InputState>,
@@ -1123,6 +1149,8 @@ pub struct AppRoot {
     failed_send: Option<FailedSend>,
     /// Channels: replies per thread root, shown in the thread panel.
     channel_threads: HashMap<String, Vec<MessageVm>>,
+    /// The Files panel of the open channel, when it is showing.
+    channel_files: Option<FilesPanel>,
     /// Our follow state per thread root, from the channels we have loaded.
     thread_follow: HashMap<String, ThreadFollow>,
     /// Threads we follow with replies we haven't read, across channels.
@@ -1886,7 +1914,7 @@ impl AppRoot {
             rename_focus_pending: false,
             leave_armed: false,
             member_hovered: None,
-            add_share_history: false,
+            add_history: HistoryShare::None,
             new_section_dialog: None,
             new_section_focus_pending: false,
             section_name_input,
@@ -1911,6 +1939,7 @@ impl AppRoot {
             status_shown: None,
             failed_send: None,
             channel_threads: HashMap::new(),
+            channel_files: None,
             thread_follow: HashMap::new(),
             followed_threads: Vec::new(),
             followed_fetched_at: None,
@@ -2194,6 +2223,7 @@ impl AppRoot {
         // Opening the chat answers its notification.
         cx.dismiss_system_notification(&id);
         self.open_thread = None;
+        self.channel_files = None;
         self.channel_threads.clear();
         // Opening a chat reads it: clear the badge now instead of waiting a
         // sidebar refresh round-trip (the receipt itself goes out once the
@@ -2702,6 +2732,7 @@ impl Render for AppRoot {
         let body = match self.view {
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
             AppView::Activity => self.render_activity(cx).into_any_element(),
+            AppView::Chat if self.channel_files.is_some() => self.render_files_panel(cx).into_any_element(),
             AppView::Chat => self.render_transcript(cx).into_any_element(),
         };
         let main = v_flex()
@@ -3018,6 +3049,9 @@ impl Render for AppRoot {
                         this.close_layer(layer, cx);
                     } else if this.search_open {
                         this.close_search(cx);
+                    } else if this.channel_files.is_some() {
+                        this.channel_files = None;
+                        cx.notify();
                     } else if this.video_player.is_some() {
                         this.close_layer(overlay::Layer::VideoPlayer, cx);
                     } else if this.editing_msg.is_some() || this.composing_reply.is_some() || !this.pending_images.is_empty() {

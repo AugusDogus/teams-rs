@@ -9,19 +9,25 @@ use super::*;
 /// The Followed threads list is asked for again after this long.
 const REFRESH_EVERY: Duration = Duration::from_secs(5 * 60);
 
+/// The stream of threads we follow, one row per thread, each with the
+/// service's read mark: what the official client's Followed threads view
+/// reads.
+pub(super) const THREADS_CONV: &str = "48:threads";
+
 /// A thread we follow, as the list shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct FollowedThread {
+    /// The stream row's id, whose read mark is the thread's.
+    pub(super) feed_id: String,
     pub(super) channel_id: String,
-    pub(super) team_id: String,
     pub(super) channel_name: String,
     pub(super) root_id: String,
-    /// The root's text, one line.
-    pub(super) preview: String,
-    pub(super) replies: usize,
     /// The newest reply's id and time.
     pub(super) latest_id: i64,
     pub(super) latest_time: String,
+    /// Who replied last, and the reply's text.
+    pub(super) actor: String,
+    pub(super) preview: String,
     pub(super) unread: bool,
 }
 
@@ -68,75 +74,59 @@ impl AppRoot {
         });
     }
 
-    /// Ask every channel for its threads and our follow state, no more than
-    /// every few minutes: what the official client does when Followed
-    /// threads opens.
+    /// Read the followed-threads stream, no more than every few minutes:
+    /// one request, as the official client makes when the view opens.
     pub(super) fn refresh_followed_threads(&mut self, cx: &mut Context<Self>) {
         if self.followed_fetched_at.is_some_and(|at| at.elapsed() < REFRESH_EVERY) {
             return;
         }
         self.followed_fetched_at = Some(Instant::now());
-        let channels: Vec<(String, String, String)> = self
-            .teams
-            .iter()
-            .flat_map(|t| t.channels.iter().map(move |c| (c.id.clone(), t.id.clone(), c.title.clone())))
-            .collect();
         let client = self.client.clone();
-        self.spawn_api(
-            cx,
-            async move {
-                let mut out: Vec<FollowedThread> = Vec::new();
-                for (channel_id, team_id, channel_name) in channels {
-                    let page = match client.followed_thread_page(&channel_id, &team_id).await {
-                        Ok(p) => p,
-                        Err(e) => {
-                            log::debug!("followed threads in {channel_name}: {e:#}");
-                            continue;
+        self.spawn_api(cx, async move { client.get_messages(THREADS_CONV, 200).await }, |this, result, cx| match result {
+            Ok(msgs) => {
+                let rows = build_activity_list(msgs);
+                this.followed_threads = rows
+                    .into_iter()
+                    .filter(|a| !a.thread_id.is_empty())
+                    .map(|a| {
+                        let channel_name = this
+                            .find_chat(&a.thread_id)
+                            .map(|c| c.title.clone())
+                            .or_else(|| a.topic.clone())
+                            .unwrap_or_else(|| "a channel".into());
+                        FollowedThread {
+                            feed_id: a.id.clone(),
+                            channel_id: a.thread_id.clone(),
+                            channel_name,
+                            root_id: a.reply_chain_id.clone().or_else(|| a.message_id.clone()).unwrap_or_default(),
+                            latest_id: a.message_id.as_deref().and_then(|m| m.parse().ok()).unwrap_or(0),
+                            latest_time: a.when.clone(),
+                            actor: a.actor.clone(),
+                            preview: a.preview.clone(),
+                            unread: !a.read,
                         }
-                    };
-                    for post in page.posts {
-                        let Some(rc) = post.rc_metadata_response.as_ref().and_then(|r| r.rc_metadata.as_ref()) else { continue };
-                        if !rc.follow_state.ends_with("Follow") {
-                            continue;
-                        }
-                        let replies: Vec<&Message> = post.replies.as_ref().map(|r| r.messages.iter().collect()).unwrap_or_default();
-                        let latest = replies.iter().filter_map(|m| m.id.parse::<i64>().ok()).max().unwrap_or(0);
-                        let latest_time = replies
-                            .iter()
-                            .max_by_key(|m| m.id.parse::<i64>().unwrap_or(0))
-                            .and_then(|m| m.composetime.clone())
-                            .or(post.latest_message_time.clone())
-                            .unwrap_or_default();
-                        let preview = post
-                            .message
-                            .as_ref()
-                            .and_then(|m| m.content.as_deref())
-                            .map(|c| crate::util::Preview::line(c, false).text)
-                            .unwrap_or_default();
-                        out.push(FollowedThread {
-                            channel_id: channel_id.clone(),
-                            team_id: team_id.clone(),
-                            channel_name: channel_name.clone(),
-                            root_id: post.id.clone(),
-                            preview,
-                            replies: replies.len(),
-                            latest_id: latest,
-                            latest_time,
-                            unread: latest > rc.l2ch.unwrap_or(0),
-                        });
-                    }
-                }
-                out.sort_by(|a, b| b.latest_id.cmp(&a.latest_id));
-                Ok(out)
-            },
-            |this, result, cx| match result {
-                Ok(list) => {
-                    this.followed_threads = list;
-                    cx.notify();
-                }
-                Err(e) => log::warn!("followed threads: {e:#}"),
-            },
-        );
+                    })
+                    .collect();
+                cx.notify();
+            }
+            Err(e) => log::warn!("followed threads: {e:#}"),
+        });
+    }
+
+    /// A followed thread was opened from the list: its stream row is read.
+    fn mark_followed_read(&mut self, feed_id: &str, cx: &mut Context<Self>) {
+        let Some(f) = self.followed_threads.iter_mut().find(|f| f.feed_id == feed_id) else { return };
+        if !f.unread {
+            return;
+        }
+        f.unread = false;
+        let client = self.client.clone();
+        let id = feed_id.to_string();
+        self.spawn_api(cx, async move { client.set_message_property(THREADS_CONV, &id, "isread", serde_json::Value::from("true")).await }, |_, result, _| {
+            if let Err(e) = result {
+                log::debug!("followed thread read mark: {e:#}");
+            }
+        });
     }
 
     /// The followed threads with unread replies, above the feed.
@@ -149,7 +139,7 @@ impl AppRoot {
         let mut section = v_flex().px(px(8.)).pt(px(8.)).pb(px(4.)).border_b_1().border_color(t.border);
         section = section.child(div().px(px(10.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child(format!("Followed threads · {}", unread.len())));
         for f in unread.into_iter().take(6) {
-            let (channel, root, title) = (f.channel_id.clone(), f.root_id.clone(), f.channel_name.clone());
+            let (channel, root, title, feed_id) = (f.channel_id.clone(), f.root_id.clone(), f.channel_name.clone(), f.feed_id.clone());
             section = section.child(
                 h_flex()
                     .id(SharedString::from(format!("followed-{}", f.root_id)))
@@ -169,16 +159,14 @@ impl AppRoot {
                                 h_flex()
                                     .gap(px(6.))
                                     .min_w_0()
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(f.channel_name.clone()))
-                                    .child(div().text_size(px(13.)).text_color(t.text_secondary).child(match f.replies {
-                                        1 => "1 reply".to_string(),
-                                        n => format!("{n} replies"),
-                                    })),
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(f.actor.clone()))
+                                    .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(format!("replied in {}", f.channel_name))),
                             )
                             .child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(f.preview.clone())),
                     )
                     .children(rel_time(&f.latest_time).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age)))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mark_followed_read(&feed_id, cx);
                         this.jump_to_message(channel.clone(), Some(root.clone()), title.clone(), cx);
                         this.open_thread = Some(root.clone());
                     })),

@@ -20,7 +20,7 @@ impl AppRoot {
     }
 
     pub(super) fn add_member(&mut self, conv: String, person: Person, cx: &mut Context<Self>) {
-        let share = if self.add_share_history { -1 } else { 0 };
+        let share = self.add_history.share_history_time();
         let client = self.client.clone();
         let name = person.display_name.clone();
         let ids = vec![person.object_id.clone()];

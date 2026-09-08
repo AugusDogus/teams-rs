@@ -116,6 +116,7 @@ pub(super) fn build_sidebar(
                     last_id: None,
                     muted: false,
                     private_channel: c.channel_type != 0,
+                    group_id: c.group_id.clone(),
                     meeting_join_url: None,
                     meeting_organizer_id: None,
                 })
@@ -226,6 +227,7 @@ pub(super) fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> Chat
         last_id: None,
         muted: false,
         private_channel: false,
+        group_id: None,
         meeting_join_url: None,
         meeting_organizer_id: None,
     }
@@ -338,6 +340,7 @@ pub(super) fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashM
         last_id: last.and_then(|m| m.id.clone()),
         muted: c.is_muted,
         private_channel: false,
+        group_id: None,
         meeting_join_url: c.meeting_information.as_ref().and_then(|m| m.meeting_join_url.clone()),
         meeting_organizer_id: c.meeting_information.as_ref().and_then(|m| m.organizer_id.clone()),
     }
@@ -654,6 +657,7 @@ mod delta_tests {
             last_id: None,
             muted: false,
             private_channel: false,
+        group_id: None,
             meeting_join_url: None,
             meeting_organizer_id: None,
         }

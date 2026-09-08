@@ -114,6 +114,21 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "channel-files" => {
+            // Whether Graph will list a channel's folder for us (read-only).
+            let team = std::env::args().nth(2).context("need <team id>")?;
+            let channel = std::env::args().nth(3).context("need <channel id>")?;
+            let folder = client.graph_get_raw(&format!("teams/{team}/channels/{}/filesFolder", urlencoding_probe(&channel))).await?;
+            println!("filesFolder: {}", &folder[..folder.len().min(600)]);
+            let v: serde_json::Value = serde_json::from_str(&folder)?;
+            if let (Some(drive), Some(id)) = (v.pointer("/parentReference/driveId").and_then(|x| x.as_str()), v.get("id").and_then(|x| x.as_str())) {
+                let children = client.graph_get_raw(&format!("drives/{drive}/items/{id}/children?$select=id,name,size,folder,file,lastModifiedDateTime,webUrl&$top=50")).await?;
+                let c: serde_json::Value = serde_json::from_str(&children)?;
+                for item in c.get("value").and_then(|x| x.as_array()).into_iter().flatten() {
+                    println!("  {} {} {}", if item.get("folder").is_some() { "dir " } else { "file" }, item.get("name").and_then(|x| x.as_str()).unwrap_or(""), item.get("size").and_then(|x| x.as_u64()).unwrap_or(0));
+                }
+            }
+        }
         "followed" => {
             // Followed threads across every channel, with whether they hold
             // replies we haven't read (read-only).
@@ -512,4 +527,8 @@ async fn main() -> Result<()> {
         other => println!("unknown probe {other}"),
     }
     Ok(())
+}
+
+fn urlencoding_probe(s: &str) -> String {
+    s.replace(':', "%3A").replace('@', "%40")
 }

@@ -271,6 +271,34 @@ impl AppRoot {
                     .into_any_element(),
             );
         }
+        // A channel: its Files tab.
+        if let Some(group) = chat.group_id.clone().filter(|_| self.channel_team(&chat.id).is_some()) {
+            let open = self.channel_files.is_some();
+            let (channel, name) = (chat.id.clone(), chat.title.clone());
+            let hover_bg = t.overlay;
+            return Some(
+                h_flex()
+                    .id("channel-files-btn")
+                    .ml(px(10.))
+                    .h(px(24.))
+                    .px(px(8.))
+                    .gap(px(5.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .when(open, |d| d.bg(t.sidebar_item_background))
+                    .hover(move |d| d.bg(hover_bg))
+                    .active(|d| d.opacity(0.65))
+                    .child(icon("file", 13., t.text_tertiary))
+                    .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child("Files"))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_channel_files(group.clone(), channel.clone(), name.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
         if chat.member_ids.len() < 2 {
             return None;
         }
