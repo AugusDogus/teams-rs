@@ -816,6 +816,8 @@ impl AppRoot {
                         cx.notify();
                     },
                 )))
+                .child(div().w(px(8.)))
+                .child(pill("cal-new", "New meeting", false).on_click(cx.listener(|this, _, window, cx| this.open_new_event(window, cx))))
                 .when(!self.graph_calendars.is_empty(), |d| {
                     d.child(div().w(px(8.))).child(pill("cal-list", "Calendars", self.calendars_menu.is_some()).on_mouse_down(
                         gpui::MouseButton::Left,

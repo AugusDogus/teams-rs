@@ -339,6 +339,25 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "event-roundtrip" => {
+            // A short meeting of our own, days out and at night, made and
+            // taken away again: proves the create works without leaving a
+            // trace or inviting anyone.
+            let start = chrono::Utc::now() + chrono::Duration::days(3);
+            let start = start.date_naive().and_hms_opt(8, 0, 0).unwrap().and_utc();
+            let ev = teams_client::api::client::NewEvent {
+                subject: "teams-client test (delete me)".into(),
+                start,
+                end: start + chrono::Duration::minutes(15),
+                attendees: Vec::new(),
+            };
+            let id = client.create_event(&ev).await?;
+            println!("created {id}");
+            let got = client.graph_event(&id).await?;
+            println!("read back: {:?} online={} start={:?}", got.subject, got.is_online_meeting, got.start.as_ref().map(|s| s.date_time.clone()));
+            client.delete_event(&id).await?;
+            println!("deleted");
+        }
         "delete-own" => {
             // Delete our newest message in a chat whose content contains a
             // substring (a test message sent to the wrong place).

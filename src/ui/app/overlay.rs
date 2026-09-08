@@ -202,12 +202,13 @@ pub(super) enum Layer {
     ProfileCard,
     GifPicker,
     RenameDialog,
+    NewEventDialog,
     OrgModal,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 19] = [
+    const STACK: [Layer; 20] = [
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
@@ -218,6 +219,7 @@ impl Layer {
         Layer::CalendarsMenu,
         Layer::NewSectionDialog,
         Layer::RenameDialog,
+        Layer::NewEventDialog,
         Layer::DurationDialog,
         Layer::PresenceMenu,
         Layer::SidebarMenu,
@@ -251,6 +253,8 @@ impl AppRoot {
             Layer::ProfileCard => self.profile_card.is_some(),
             Layer::GifPicker => self.gif_picker.is_some(),
             Layer::RenameDialog => self.rename_dialog.is_some(),
+            // Not while the palette picks an attendee: Escape closes that first.
+            Layer::NewEventDialog => self.new_event.is_some() && !self.search_open,
             Layer::OrgModal => self.org_modal.is_some(),
         }
     }
@@ -293,6 +297,7 @@ impl AppRoot {
             Layer::MsgMenu => self.msg_menu = None,
             Layer::GifPicker => self.gif_picker = None,
             Layer::RenameDialog => self.rename_dialog = None,
+            Layer::NewEventDialog => self.new_event = None,
             Layer::OrgModal => {
                 self.org_modal = None;
                 self.composer_focus_pending = true;

@@ -26,6 +26,15 @@ fn encode_path_segment(s: &str) -> String {
     out
 }
 
+/// A meeting to put on the calendar.
+pub struct NewEvent {
+    pub subject: String,
+    pub start: chrono::DateTime<chrono::Utc>,
+    pub end: chrono::DateTime<chrono::Utc>,
+    /// Each attendee's address and name.
+    pub attendees: Vec<(String, String)>,
+}
+
 /// What a Graph request carries.
 enum GraphBody {
     Json(serde_json::Value),
@@ -1121,6 +1130,36 @@ impl TeamsClient {
     }
 
     /// One event with attendees, responses and the HTML body.
+    /// Put a meeting on our calendar: a Teams meeting (Exchange makes the
+    /// meeting and its join link), inviting the attendees. Times in UTC.
+    pub async fn create_event(&self, ev: &NewEvent) -> Result<String> {
+        let stamp = |t: &chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let attendees: Vec<serde_json::Value> = ev
+            .attendees
+            .iter()
+            .map(|(email, name)| serde_json::json!({ "emailAddress": { "address": email, "name": name }, "type": "required" }))
+            .collect();
+        let body = serde_json::json!({
+            "subject": ev.subject,
+            "body": { "contentType": "HTML", "content": "" },
+            "start": { "dateTime": stamp(&ev.start), "timeZone": "UTC" },
+            "end": { "dateTime": stamp(&ev.end), "timeZone": "UTC" },
+            "attendees": attendees,
+            "isOnlineMeeting": true,
+            "onlineMeetingProvider": "teamsForBusiness",
+            "reminderMinutesBeforeStart": 15,
+        });
+        let text = self.graph_send(reqwest::Method::POST, "me/events", GraphBody::Json(body)).await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing the created event")?;
+        v.get("id").and_then(|i| i.as_str()).map(String::from).context("created event has no id")
+    }
+
+    /// Take an event of ours off the calendar.
+    pub async fn delete_event(&self, event_id: &str) -> Result<()> {
+        self.graph_send(reqwest::Method::DELETE, &format!("me/events/{event_id}"), GraphBody::None).await?;
+        Ok(())
+    }
+
     pub async fn graph_event(&self, event_id: &str) -> Result<crate::api::models::GraphEvent> {
         let path = format!(
             "me/events/{}?$select=id,subject,body,bodyPreview,organizer,attendees,responseStatus,isOnlineMeeting,isAllDay,start,end,location,onlineMeeting,seriesMasterId,webLink",

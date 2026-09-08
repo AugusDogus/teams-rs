@@ -17,6 +17,7 @@ mod recordings;
 mod folders;
 mod presence;
 mod calendar;
+mod new_event;
 mod calls;
 mod call_chat;
 mod typing;
@@ -199,6 +200,8 @@ enum SearchMode {
     Status,
     /// People to add to this group chat.
     AddMember(String),
+    /// People to invite to the meeting being made.
+    AddAttendee,
 }
 
 /// The official client's choice when adding people: none of the chat's
@@ -1091,6 +1094,15 @@ pub struct AppRoot {
     /// The group being renamed, and its dialog's field.
     rename_dialog: Option<String>,
     rename_input: Entity<InputState>,
+    /// The New meeting dialog: its draft (open while `Some`), its fields,
+    /// and whether it is on its way.
+    new_event: Option<new_event::NewEventDraft>,
+    new_event_focus_pending: bool,
+    new_event_sending: bool,
+    event_title_input: Entity<InputState>,
+    event_date_input: Entity<InputState>,
+    event_start_input: Entity<InputState>,
+    event_end_input: Entity<InputState>,
     rename_focus_pending: bool,
     /// The members menu's Leave is armed (a second click leaves).
     leave_armed: bool,
@@ -1684,6 +1696,18 @@ impl AppRoot {
             }
         })
         .detach();
+        let event_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a title"));
+        let event_date_input = cx.new(|cx| InputState::new(window, cx).placeholder("Sep 8, 2026"));
+        let event_start_input = cx.new(|cx| InputState::new(window, cx).placeholder("1:30 PM"));
+        let event_end_input = cx.new(|cx| InputState::new(window, cx).placeholder("2:00 PM"));
+        for input in [&event_title_input, &event_date_input, &event_start_input, &event_end_input] {
+            cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.send_new_event(cx);
+                }
+            })
+            .detach();
+        }
         let thread_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply in thread").auto_grow(1, 6).submit_on_enter(true));
         cx.subscribe(&thread_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
@@ -1753,7 +1777,7 @@ impl AppRoot {
             if matches!(event, InputEvent::Change) {
                 this.search_query = input.read(cx).value().to_string();
                 this.search_ix = 0;
-                if matches!(this.search_mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_)) {
+                if matches!(this.search_mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddAttendee) {
                     this.run_people_search(cx);
                 }
                 cx.notify();
@@ -1954,6 +1978,13 @@ impl AppRoot {
             status_input,
             rename_dialog: None,
             rename_input,
+            new_event: None,
+            new_event_focus_pending: false,
+            new_event_sending: false,
+            event_title_input,
+            event_date_input,
+            event_start_input,
+            event_end_input,
             rename_focus_pending: false,
             leave_armed: false,
             member_hovered: None,
@@ -2850,6 +2881,10 @@ impl Render for AppRoot {
             let handle = self.rename_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.new_event.is_some() && !self.search_open && std::mem::take(&mut self.new_event_focus_pending) {
+            let handle = self.event_title_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         if self.new_section_dialog.is_some() && std::mem::take(&mut self.new_section_focus_pending) {
             let handle = self.section_name_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -3166,6 +3201,8 @@ impl Render for AppRoot {
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))
             .when_some(self.new_section_dialog.clone(), |d, conv| d.child(self.render_new_section_dialog(conv, cx)))
             .when_some(self.rename_dialog.clone(), |d, conv| d.child(self.render_rename_dialog(conv, cx)))
+            // Hidden while the palette picks an attendee, which it would otherwise cover.
+            .when_some(self.new_event.clone().filter(|_| !self.search_open), |d, draft| d.child(self.render_new_event_dialog(draft, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
             .when_some(self.profile_card.clone(), |d, state| d.child(self.render_profile_card(state, cx)))
