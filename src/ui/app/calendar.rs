@@ -1244,7 +1244,7 @@ impl AppRoot {
             );
         }
 
-        let mut grid = h_flex().w_full().items_start().child(gutter);
+        let mut grid = h_flex().w_full().items_start().relative().child(gutter);
         for i in 0..days {
             let day = start + Duration::days(i);
             let is_today = day == today;
@@ -1345,28 +1345,32 @@ impl AppRoot {
                     );
                 }
             }
-            // Live "now" line.
+            // The now line's dot marks today's column; the line itself
+            // runs across every day, below.
             if is_today {
                 col = col.child(
                     div()
                         .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(px(now_frac * HOUR_H))
-                        .h(px(2.))
-                        .bg(t.accent)
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(-3.))
-                                .left(px(-3.))
-                                .size(px(8.))
-                                .rounded_full()
-                                .bg(t.accent),
-                        ),
+                        .top(px(now_frac * HOUR_H - 3.))
+                        .left(px(-3.))
+                        .size(px(8.))
+                        .rounded_full()
+                        .bg(t.accent),
                 );
             }
             grid = grid.child(col);
+        }
+        // Live "now" line, across the week from the axis.
+        if range_has_today {
+            grid = grid.child(
+                div()
+                    .absolute()
+                    .left(px(GUTTER_W))
+                    .right_0()
+                    .top(px(now_frac * HOUR_H))
+                    .h(px(2.))
+                    .bg(t.accent),
+            );
         }
 
         v_flex()
