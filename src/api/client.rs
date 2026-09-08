@@ -8,6 +8,9 @@ use crate::api::models::{EmojiCatalog, MessagesPage, FetchUsersResponse, Message
 use crate::auth::TokenManager;
 use crate::consts;
 
+mod people;
+pub use people::{OrgChart, OrgPerson, PeopleCard, PersonRef, RES_PEOPLE_CARDS};
+
 /// Thin async client over the Teams middle-tier REST APIs.
 /// Debug trace of every request (`RUST_LOG=teams_client::api=debug`).
 /// `s` as one path segment of a URL: everything but unreserved

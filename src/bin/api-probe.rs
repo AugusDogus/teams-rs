@@ -114,6 +114,19 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "people-card" => {
+            // The profile card's data for a person, from the People Cards
+            // service (read-only).
+            let id = std::env::args().nth(2).context("need <object id>")?;
+            let name = std::env::args().nth(3).unwrap_or_default();
+            let email = std::env::args().nth(4);
+            let card = client.people_card(teams_client::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await?;
+            println!("{card:#?}");
+            match client.org_chart(teams_client::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await {
+                Ok(org) => println!("org: chain={:?} directs={} works_with={}", org.chain.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), org.directs.len(), org.works_with.len()),
+                Err(e) => println!("org chart: {e:#}"),
+            }
+        }
         "event" => {
             let id = std::env::args().nth(2).context("need <graph event id>")?;
             let e = client.graph_event(&id).await?;
