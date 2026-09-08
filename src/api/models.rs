@@ -238,6 +238,9 @@ pub struct CalendarEvent {
     pub start_time: Option<String>,
     #[serde(default)]
     pub end_time: Option<String>,
+    /// A date (or a run of dates), given as UTC midnight.
+    #[serde(default)]
+    pub is_all_day_event: bool,
     #[serde(default)]
     pub location: Option<String>,
     #[serde(default)]

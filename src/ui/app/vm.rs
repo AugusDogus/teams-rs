@@ -498,18 +498,25 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
 }
 
 pub(super) fn build_event(e: CalendarEvent) -> EventVm {
+    let all_day_event = e.is_all_day_event;
     let fmt = |iso: &Option<String>| {
-        iso.as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Local))
+        let dt = chrono::DateTime::parse_from_rfc3339(iso.as_deref()?).ok()?;
+        // An all-day event is a date, given as UTC midnight: it starts at
+        // local midnight of that date, not the evening before.
+        if all_day_event {
+            dt.naive_utc().date().and_hms_opt(0, 0, 0)?.and_local_timezone(chrono::Local).single()
+        } else {
+            Some(dt.with_timezone(&chrono::Local))
+        }
     };
     let start = fmt(&e.start_time);
     let end = fmt(&e.end_time);
     // Treat multi-hour spans covering (almost) a whole day as all-day.
-    let all_day = match (start, end) {
-        (Some(s), Some(en)) => (en - s) >= chrono::Duration::hours(22),
-        _ => false,
-    };
+    let all_day = all_day_event
+        || match (start, end) {
+            (Some(s), Some(en)) => (en - s) >= chrono::Duration::hours(22),
+            _ => false,
+        };
     EventVm {
         id: e.object_id.clone().unwrap_or_else(|| format!("{:?}-{:?}", e.subject, e.start_time)),
         subject: e.subject.unwrap_or_else(|| "(no subject)".into()),
@@ -530,12 +537,19 @@ pub(super) fn build_event(e: CalendarEvent) -> EventVm {
 
 /// A Graph event (from a shared calendar) in the calendar's terms.
 pub(super) fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar: &str) -> EventVm {
+    let all_day = e.is_all_day;
     let parse = |dt: &Option<crate::api::models::GraphDateTime>| {
         let dt = dt.as_ref()?;
         // Graph gives "2026-09-01T14:00:00.0000000" in the zone we asked for
-        // (UTC via the Prefer header).
+        // (UTC via the Prefer header). An all-day event is a date, given as
+        // midnight: it starts at local midnight of that date, not at UTC
+        // midnight shifted into our zone (which lands it on the day before).
         let naive = chrono::NaiveDateTime::parse_from_str(&dt.date_time, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
-        Some(naive.and_utc().with_timezone(&chrono::Local))
+        if all_day {
+            naive.and_local_timezone(chrono::Local).single()
+        } else {
+            Some(naive.and_utc().with_timezone(&chrono::Local))
+        }
     };
     let start = parse(&e.start);
     let end = parse(&e.end);
@@ -549,7 +563,7 @@ pub(super) fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar
         online: e.is_online_meeting,
         start,
         end,
-        all_day: e.is_all_day || matches!((start, end), (Some(s), Some(en)) if (en - s) >= chrono::Duration::hours(22)),
+        all_day: all_day || matches!((start, end), (Some(s), Some(en)) if (en - s) >= chrono::Duration::hours(22)),
         join_url,
         series: e.series_master_id.is_some(),
         response: Some(match e.response_status.response.as_str() {

@@ -46,6 +46,35 @@ async fn main() -> Result<()> {
                 println!("{} default={} owner={:?}\n   {}", c.name, c.is_default_calendar, c.owner.map(|o| o.address), c.id);
             }
         }
+        "long-events" => {
+            // How each calendar source encodes all-day and multi-day
+            // events, raw: this week's events of a day or more.
+            let start = std::env::args().nth(2).unwrap_or_else(|| "2026-09-07".into());
+            let s = chrono::NaiveDate::parse_from_str(&start, "%Y-%m-%d")?;
+            let to_utc = |d: chrono::NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_local_timezone(chrono::Local).single().unwrap().with_timezone(&chrono::Utc).to_rfc3339();
+            let (from, to) = (to_utc(s), to_utc(s + chrono::Duration::days(6)));
+            println!("range {from} .. {to}");
+            let text = client.list_calendar_raw(&from, &to).await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            println!("== teams calendar");
+            for e in v.get("value").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                let g = |k: &str| e.get(k).map(|x| x.to_string()).unwrap_or_default();
+                let (st, en) = (g("startTime"), g("endTime"));
+                let long = chrono::DateTime::parse_from_rfc3339(st.trim_matches('"')).ok().zip(chrono::DateTime::parse_from_rfc3339(en.trim_matches('"')).ok()).map(|(a, b)| (b - a) >= chrono::Duration::hours(22)).unwrap_or(false);
+                if long {
+                    println!("  {:<40} start={st} end={en} tz={} utcOffset={} allDay={} type={}", g("subject"), g("eventTimeZone"), g("utcOffset"), g("isAllDayEvent"), g("eventType"));
+                }
+            }
+            for c in client.graph_calendars().await? {
+                let evs = client.graph_calendar_view(&c.id, &from, &to).await?;
+                let long: Vec<_> = evs.iter().filter(|e| e.is_all_day || e.start.as_ref().zip(e.end.as_ref()).map(|(a, b)| a.date_time[..10] != b.date_time[..10]).unwrap_or(false)).collect();
+                if long.is_empty() { continue; }
+                println!("== graph calendar {}", c.name);
+                for e in long {
+                    println!("  {:<40} allDay={} start={:?} end={:?}", e.subject, e.is_all_day, e.start.as_ref().map(|d| format!("{} {}", d.date_time, d.time_zone)), e.end.as_ref().map(|d| format!("{} {}", d.date_time, d.time_zone)));
+                }
+            }
+        }
         "event" => {
             let id = std::env::args().nth(2).context("need <graph event id>")?;
             let e = client.graph_event(&id).await?;

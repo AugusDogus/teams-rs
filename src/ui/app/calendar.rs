@@ -26,8 +26,20 @@ impl AppRoot {
 
     pub(super) fn load_calendar(&mut self, cx: &mut Context<Self>) {
         let (start_d, end_d) = self.cal_range();
-        let start = start_d.and_hms_opt(0, 0, 0).unwrap().and_utc().to_rfc3339();
-        let end = end_d.and_hms_opt(0, 0, 0).unwrap().and_utc().to_rfc3339();
+        // The range's days are local: ask from local midnight (as the
+        // official client does), not UTC midnight, which is the evening
+        // before here and would miss the last evening of the range.
+        let local_midnight = |d: chrono::NaiveDate| {
+            d.and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_local_timezone(chrono::Local)
+                .single()
+                .map(|t| t.with_timezone(&chrono::Utc))
+                .unwrap_or_else(|| d.and_hms_opt(0, 0, 0).unwrap().and_utc())
+                .to_rfc3339()
+        };
+        let start = local_midnight(start_d);
+        let end = local_midnight(end_d);
         let client = self.client.clone();
         let (s2, e2) = (start.clone(), end.clone());
         self.spawn_api(
@@ -838,10 +850,19 @@ impl AppRoot {
         }
     }
 
+    /// The events of a day: timed ones by their start, all-day ones on every
+    /// day they cover (a three-day PTO is on all three).
     pub(super) fn events_on(&self, day: chrono::NaiveDate) -> Vec<&EventVm> {
         self.events
             .iter()
-            .filter(|e| e.start.map(|s| s.date_naive() == day).unwrap_or(false))
+            .filter(|e| {
+                let Some(s) = e.start else { return false };
+                if !e.all_day {
+                    return s.date_naive() == day;
+                }
+                let (first, last) = all_day_span(e);
+                first <= day && day <= last
+            })
             .collect::<Vec<_>>()
             .tap_sort()
     }
@@ -865,8 +886,6 @@ impl AppRoot {
         // ---- Day header + all-day band ----
         let mut header = h_flex().w_full().border_b_1().border_color(t.border);
         header = header.child(div().w(px(GUTTER_W)).flex_none());
-        let mut allday_cells: Vec<AnyElement> = Vec::new();
-        let mut any_allday = false;
         for i in 0..days {
             let day = start + Duration::days(i);
             let is_today = day == today;
@@ -891,19 +910,56 @@ impl AppRoot {
                             .child(day.format("%-d").to_string()),
                     ),
             );
-            let mut cell = v_flex()
-                .flex_1()
-                .min_w_0()
-                .p(px(2.))
-                .gap(px(2.))
-                .border_r_1()
-                .border_color(t.border);
-            for e in self.events_on(day).into_iter().filter(|e| e.all_day) {
-                any_allday = true;
+        }
+        // All-day events as bars across the days they cover, in lanes so
+        // none overlap (the official client's layout): a bar that began
+        // before the range or runs past it says so at its edge.
+        let range_end = start + Duration::days(days);
+        let mut spans: Vec<(i64, i64, bool, bool, &EventVm)> = Vec::new();
+        for e in self.events.iter().filter(|e| e.all_day && e.start.is_some()) {
+            let (first, last) = all_day_span(e);
+            if last < start || first >= range_end {
+                continue;
+            }
+            let c0 = (first.max(start) - start).num_days();
+            let c1 = (last.min(range_end - Duration::days(1)) - start).num_days();
+            spans.push((c0, c1, first < start, last >= range_end, e));
+        }
+        spans.sort_by(|a, b| a.0.cmp(&b.0).then((b.1 - b.0).cmp(&(a.1 - a.0))).then(a.4.subject.cmp(&b.4.subject)));
+        let mut lane_last: Vec<i64> = Vec::new();
+        let mut placed: Vec<(usize, (i64, i64, bool, bool, &EventVm))> = Vec::new();
+        for span in spans {
+            let lane = match lane_last.iter().position(|last| *last < span.0) {
+                Some(l) => l,
+                None => {
+                    lane_last.push(-1);
+                    lane_last.len() - 1
+                }
+            };
+            lane_last[lane] = span.1;
+            placed.push((lane, span));
+        }
+        const ALLDAY_ROW_H: f32 = 22.;
+        let allday_row = (!placed.is_empty()).then(|| {
+            let lanes = lane_last.len();
+            let mut band = div().relative().flex_1().min_w_0().h(px(lanes as f32 * ALLDAY_ROW_H + 4.));
+            // Column dividers, under the bars.
+            let mut dividers = h_flex().absolute().inset_0();
+            for _ in 0..days {
+                dividers = dividers.child(div().flex_1().h_full().border_r_1().border_color(t.border));
+            }
+            band = band.child(dividers);
+            for (lane, (c0, c1, before, after, e)) in placed {
                 let ev = e.clone();
-                cell = cell.child(
+                band = band.child(
                     div()
-                        .id(SharedString::from(format!("eva-{}", e.id)))
+                        .id(SharedString::from(format!("eva-{}-{c0}", e.id)))
+                        .absolute()
+                        .top(px(2. + lane as f32 * ALLDAY_ROW_H))
+                        .left(gpui::relative(c0 as f32 / days as f32))
+                        .w(gpui::relative((c1 - c0 + 1) as f32 / days as f32))
+                        .h(px(ALLDAY_ROW_H - 2.))
+                        .px(px(2.))
                         .cursor_pointer()
                         .on_mouse_down(gpui::MouseButton::Left, {
                             let ev = ev.clone();
@@ -914,32 +970,26 @@ impl AppRoot {
                             })
                         })
                         .on_click(cx.listener(move |this, c: &gpui::ClickEvent, _, cx| this.event_clicked(ev.clone(), c, cx)))
-                        .child(allday_chip(e, &t, self.prefs.streamer_mode)),
+                        .child(allday_chip(e, before, after, &t, self.prefs.streamer_mode)),
                 );
             }
-            allday_cells.push(cell.into_any_element());
-        }
-        let allday_row = any_allday.then(|| {
-            let mut row = h_flex()
+            h_flex()
                 .w_full()
                 .items_start()
                 .border_b_1()
-                .border_color(t.border);
-            row = row.child(
-                div()
-                    .w(px(GUTTER_W))
-                    .flex_none()
-                    .py(px(4.))
-                    .pr_2()
-                    .text_right()
-                    .text_size(px(10.))
-                    .text_color(t.text_tertiary)
-                    .child("all day"),
-            );
-            for c in allday_cells {
-                row = row.child(c);
-            }
-            row
+                .border_color(t.border)
+                .child(
+                    div()
+                        .w(px(GUTTER_W))
+                        .flex_none()
+                        .py(px(4.))
+                        .pr_2()
+                        .text_right()
+                        .text_size(px(10.))
+                        .text_color(t.text_tertiary)
+                        .child("all day"),
+                )
+                .child(band)
         });
 
         // ---- Time body ----
@@ -1164,20 +1214,43 @@ fn format_hour(h: u32) -> String {
 
 /// A pill shown in the all-day band above the time grid.
 /// A compact event card used inside week-view day columns.
-fn allday_chip(e: &EventVm, t: &Theme, streamer: bool) -> AnyElement {
+/// The first and last day an all-day event covers: its end is the
+/// midnight after its last day, so an end at midnight means "up to but
+/// not including" that date.
+fn all_day_span(e: &EventVm) -> (chrono::NaiveDate, chrono::NaiveDate) {
+    use chrono::Timelike;
+    let first = e.start.map(|s| s.date_naive()).unwrap_or_default();
+    let last = match e.end {
+        Some(en) if en.date_naive() > first => {
+            let at_midnight = en.hour() == 0 && en.minute() == 0;
+            if at_midnight { en.date_naive() - chrono::Duration::days(1) } else { en.date_naive() }
+        }
+        _ => first,
+    };
+    (first, last.max(first))
+}
+
+/// An all-day bar: the subject, its calendar when it isn't ours, and an
+/// edge mark where it continues past the visible days.
+fn allday_chip(e: &EventVm, continues_before: bool, continues_after: bool, t: &Theme, streamer: bool) -> AnyElement {
     let mut bg = t.accent;
     bg.a = 0.18;
-    div()
+    h_flex()
+        .size_full()
         .map(|d| clip_name(d, streamer))
         .px_1()
-        .py(px(1.))
+        .gap(px(4.))
+        .items_center()
         .rounded(px(4.))
         .bg(bg)
-        .border_l_2()
-        .border_color(t.accent)
+        .when(!continues_before, |d| d.border_l_2().border_color(t.accent))
         .text_size(px(11.))
         .text_color(t.text)
-        .child(title_el(&e.subject, streamer))
+        .when(continues_before, |d| d.child(div().text_color(t.text_tertiary).child("‹")))
+        .child(div().min_w_0().truncate().child(title_el(&e.subject, streamer)))
+        .when_some(e.calendar.as_deref(), |d, cal| d.child(div().min_w_0().truncate().text_color(t.text_tertiary).child(cal.to_string())))
+        .child(div().flex_1())
+        .when(continues_after, |d| d.child(div().text_color(t.text_tertiary).child("›")))
         .into_any_element()
 }
 
