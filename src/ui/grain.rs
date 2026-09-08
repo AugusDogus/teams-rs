@@ -13,8 +13,10 @@ const TILE: u32 = 128;
 const OPACITY: f32 = 0.045;
 
 /// One tile of grain, made once: T3 Code's is `feTurbulence` fractal
-/// noise at a frequency near one per pixel, desaturated; per-pixel grey
-/// noise at the same strength reads the same.
+/// noise at a frequency near one per pixel, desaturated. Fractal noise
+/// clusters around mid-grey (its spread is about half that of white
+/// noise), so each pixel here is the mean of four draws, which spreads
+/// the same way; at T3 Code's opacity the result reads the same.
 fn tile() -> Arc<RenderImage> {
     static TILE_IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
     TILE_IMAGE
@@ -25,7 +27,7 @@ fn tile() -> Arc<RenderImage> {
             let mut pixels = Vec::with_capacity((TILE * TILE * 4) as usize);
             for _ in 0..TILE * TILE {
                 // Straight alpha, as gpui takes its image data.
-                let grey: u8 = rng.gen_range(0..=255);
+                let grey = ((0..4).map(|_| rng.gen_range(0..=255u32)).sum::<u32>() / 4) as u8;
                 pixels.extend_from_slice(&[grey, grey, grey, alpha]);
             }
             let image = image::RgbaImage::from_raw(TILE, TILE, pixels).expect("the grain tile has its pixels");
@@ -35,13 +37,15 @@ fn tile() -> Arc<RenderImage> {
 }
 
 /// The grain over the element's whole box; add it as a child under the
-/// content of a surface that paints a flat background.
+/// content of a surface that paints a flat background. The tile is laid
+/// at device pixels, one noise pixel each, so it stays fine on a dense
+/// display instead of turning into blocks.
 pub fn grain() -> AnyElement {
     canvas(
         |_, _, _| (),
         |bounds: Bounds<Pixels>, _, window, _| {
             let image = tile();
-            let side = px(TILE as f32);
+            let side = px(TILE as f32 / window.scale_factor());
             let mut y = bounds.origin.y;
             while y < bounds.origin.y + bounds.size.height {
                 let mut x = bounds.origin.x;

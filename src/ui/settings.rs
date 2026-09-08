@@ -632,35 +632,89 @@ fn wireframe(t: &Theme, half: Option<bool>) -> AnyElement {
     }
 }
 
-/// A theme as an orb: its canvas leaning to white or black, with a glow of
-/// its accent in one corner (T3 Code's preview circle, without the blur).
+/// A theme as an orb, T3 Code's preview circle: its canvas leaning toward
+/// white or black, an accent glow from one corner and a softer tint from
+/// the opposite one, as a radial gradient. gpui draws no gradients of that
+/// kind, so the orb is an image made once per palette and painted round.
 fn theme_orb(t: &Theme, dark: bool, ui: &Theme) -> AnyElement {
-    let target = if dark { gpui::black() } else { gpui::white() };
-    let base = crate::theme::mix(t.canvas, target, 0.2);
-    let (ax, ay) = if dark { (0.28, 0.78) } else { (0.72, 0.22) };
-    let (bx, by) = if dark { (0.82, 0.18) } else { (0.18, 0.82) };
-    let glow = |cx: f32, cy: f32, radius: f32, color: gpui::Hsla| {
-        div()
-            .absolute()
-            .left(gpui::relative(cx - radius))
-            .top(gpui::relative(cy - radius))
-            .w(gpui::relative(radius * 2.))
-            .h(gpui::relative(radius * 2.))
-            .rounded_full()
-            .bg(color)
-    };
+    let image = orb_image(t, dark);
+    let ring = if dark { gpui::hsla(0., 0., 1., 0.14) } else { gpui::hsla(0., 0., 0., 0.10) };
+    let _ = ui;
     div()
         .size_full()
         .relative()
-        .rounded_full()
-        .overflow_hidden()
-        .bg(base)
-        .border_1()
-        .border_color(if dark { gpui::hsla(0., 0., 1., 0.14) } else { gpui::hsla(0., 0., 0., 0.10) })
-        .child(glow(ax, ay, 0.58, gpui::Hsla { a: 0.35, ..t.accent }))
-        .child(glow(ax, ay, 0.40, gpui::Hsla { a: 0.55, ..t.accent }))
-        .child(glow(ax, ay, 0.22, t.accent))
-        .child(glow(bx, by, 0.45, gpui::Hsla { a: 0.22, ..t.accent }))
-        .child(div().absolute().inset_0().rounded_full().border_2().border_color(ui.raised))
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let radius = bounds.size.width / 2.;
+                    let _ = window.paint_image(bounds, bounds, gpui::Corners::all(radius), image.clone(), 0, false);
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(div().absolute().inset_0().rounded_full().border_1().border_color(ring))
         .into_any_element()
+}
+
+/// The orb's pixels, from T3 Code's preview spec: the base is the canvas
+/// mixed a fifth of the way toward white (light) or black (dark); the
+/// accent glows from its corner, full at the centre, most of the way at
+/// 0.28 of the size and gone by 0.58; the action tint fades from the far
+/// corner over 0.55. Cached by the colours that make it.
+fn orb_image(t: &Theme, dark: bool) -> std::sync::Arc<gpui::RenderImage> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static ORBS: OnceLock<Mutex<HashMap<(u32, u32, bool), Arc<gpui::RenderImage>>>> = OnceLock::new();
+    let key_of = |c: gpui::Hsla| {
+        let rgb = c.to_rgb();
+        ((rgb.r * 255.) as u32) << 16 | ((rgb.g * 255.) as u32) << 8 | (rgb.b * 255.) as u32
+    };
+    let key = (key_of(t.canvas), key_of(t.accent), dark);
+    let cache = ORBS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(img) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return img;
+    }
+    const N: u32 = 112;
+    let target = if dark { gpui::black() } else { gpui::white() };
+    let base = crate::theme::mix(t.canvas, target, 0.2).to_rgb();
+    let accent = t.accent.to_rgb();
+    let (ax, ay, mid_opacity) = if dark { (0.28f32, 0.78f32, 0.62f32) } else { (0.72, 0.22, 0.72) };
+    let (bx, by) = if dark { (0.82f32, 0.18f32) } else { (0.18, 0.82) };
+    let mut pixels = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let (u, v) = ((x as f32 + 0.5) / N as f32, (y as f32 + 0.5) / N as f32);
+            // The accent glow's strength at this point.
+            let d = ((u - ax).powi(2) + (v - ay).powi(2)).sqrt() / 1.1;
+            let glow = if d <= 0.28 {
+                1.0 - (1.0 - mid_opacity) * (d / 0.28)
+            } else if d < 0.58 {
+                mid_opacity * (1.0 - (d - 0.28) / 0.30)
+            } else {
+                0.0
+            };
+            let d2 = ((u - bx).powi(2) + (v - by).powi(2)).sqrt() / 1.1;
+            let tint = if d2 < 0.55 { 0.45 * (1.0 - d2 / 0.55) } else { 0.0 };
+            let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
+            let mut r = lerp(base.r, accent.r, glow);
+            let mut g = lerp(base.g, accent.g, glow);
+            let mut b = lerp(base.b, accent.b, glow);
+            r = lerp(r, accent.r, tint);
+            g = lerp(g, accent.g, tint);
+            b = lerp(b, accent.b, tint);
+            // Round, with a soft edge.
+            let edge = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt();
+            let alpha = ((0.5 - edge) * N as f32).clamp(0.0, 1.0);
+            // BGRA, straight alpha, as gpui takes it.
+            pixels.extend_from_slice(&[(b * 255.) as u8, (g * 255.) as u8, (r * 255.) as u8, (alpha * 255.) as u8]);
+        }
+    }
+    let image = image::RgbaImage::from_raw(N, N, pixels).expect("the orb has its pixels");
+    let img = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(image)]));
+    if let Ok(mut c) = cache.lock() {
+        c.insert(key, img.clone());
+    }
+    img
 }
