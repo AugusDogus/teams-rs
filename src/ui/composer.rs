@@ -168,7 +168,7 @@ impl Render for ComposerView {
                     .when_some(picker, |col, picker| col.child(picker))
                     .px(px(16.))
                     .pt(px(4.))
-                    .pb(px(if has_text { 6. } else { 14. }))
+                    .pb(px(6.))
                     .child(
                         h_flex()
                             // The buttons sit centred beside a single line
@@ -239,16 +239,18 @@ impl Render for ComposerView {
                                     ),
                             ),
                     )
-                    .when(has_text, |col| {
-                        col.child(
-                            div()
-                                .pt(px(4.))
-                                .pl(px(6.))
-                                .text_size(px(11.))
-                                .text_color(t.text_ghost)
-                                .child("Enter to send · Shift+Enter for a new line"),
-                        )
-                    }),
+                    // The hint's line is always there, the words only once
+                    // there is text: appearing as a new line, it pushed the
+                    // transcript up by its height.
+                    .child(
+                        div()
+                            .pt(px(4.))
+                            .pl(px(6.))
+                            .text_size(px(11.))
+                            .text_color(t.text_ghost)
+                            .when(!has_text, |d| d.invisible())
+                            .child("Enter to send · Shift+Enter for a new line"),
+                    ),
             )
             .into_any_element()
     }
