@@ -1159,10 +1159,15 @@ impl AppRoot {
                     // menu item clears the window selection before any action
                     // could read it, so dispatching Copy would copy nothing.
             )
-            .children(self.render_typing(&t))
-            .children(self.has_pending_attachments().then(|| self.render_pending_images(cx)))
-            .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
-            .child(self.render_composer_view(has_selection, sending, cx));
+            .child(
+                v_flex()
+                    .relative()
+                    .w_full()
+                    .children(self.render_typing(&t))
+                    .children(self.has_pending_attachments().then(|| self.render_pending_images(cx)))
+                    .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
+                    .child(self.render_composer_view(has_selection, sending, cx)),
+            );
         div()
             .flex()
             .flex_row()

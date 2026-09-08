@@ -2143,6 +2143,25 @@ impl AppRoot {
             this.start_call_tick(cx);
             cx.notify();
         }
+        // TEAMS_DEBUG_TYPIST=<name>: someone of that name is typing in the
+        // open chat, for looking at the typing line.
+        if let Ok(name) = std::env::var("TEAMS_DEBUG_TYPIST") {
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let name = name.clone();
+                if this
+                    .update(cx, |this, cx| {
+                        if let Some(conv) = this.selected.clone() {
+                            this.note_typing(conv, "8:orgid:debug-typist".into(), name, true, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            })
+            .detach();
+        }
         if let Ok(url) = std::env::var("TEAMS_DEBUG_JOIN") {
             this.start_call(&url, cx);
             this.join_from_prejoin(cx);

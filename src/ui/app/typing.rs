@@ -93,16 +93,29 @@ impl AppRoot {
         })
     }
 
-    /// The typing line under the transcript, when someone is.
+    /// The typing line, when someone is: floated in the air above the
+    /// composer's box, in the box's column and flush with its text, so it
+    /// sits by the box at any window width and moves nothing when it comes
+    /// and goes.
     pub(super) fn render_typing(&self, t: &Theme) -> Option<AnyElement> {
         let line = self.typing_line()?;
         Some(
             div()
-                .px(px(20.))
-                .pb(px(2.))
-                .text_size(px(12.))
-                .text_color(t.text_secondary)
-                .child(line)
+                .absolute()
+                .top(px(-18.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(crate::ui::composer::MAX_W))
+                        .px(px(30.))
+                        .text_size(px(12.))
+                        .text_color(t.text_secondary)
+                        .child(line),
+                )
                 .into_any_element(),
         )
     }
