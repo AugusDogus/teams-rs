@@ -346,10 +346,13 @@ pub struct Gif {
     pub url: String,
     pub width: u32,
     pub height: u32,
-    /// A small rendition for the grid, and its size.
+    /// A small animated rendition, and its size.
     pub preview: String,
     pub preview_width: u32,
     pub preview_height: u32,
+    /// A single still frame, what the grid shows until a tile is hovered
+    /// (the official picker's `giphy_s.gif`).
+    pub still: String,
 }
 
 // ---- Calling auth: /api/authsvc/v1.0/authz ----

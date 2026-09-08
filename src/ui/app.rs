@@ -998,6 +998,10 @@ pub struct AppRoot {
     gif_query: String,
     gifs: Vec<crate::api::models::Gif>,
     gif_focus_pending: bool,
+    /// The grid tile under the pointer, the one that animates.
+    gif_hovered: Option<String>,
+    gif_scroll: gpui::UniformListScrollHandle,
+    gif_smooth: SmoothScroll,
     /// Which search is current, so a slow older answer is dropped.
     gif_search_seq: u64,
     emoji_query: String,
@@ -1874,6 +1878,9 @@ impl AppRoot {
             gif_query: String::new(),
             gifs: Vec::new(),
             gif_focus_pending: false,
+            gif_hovered: None,
+            gif_scroll: gpui::UniformListScrollHandle::new(),
+            gif_smooth: SmoothScroll::default(),
             gif_search_seq: 0,
             emoji_query: String::new(),
             emoji_focus_pending: false,
@@ -2710,7 +2717,8 @@ impl Render for AppRoot {
             | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
             | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))
-            | self.activity_smooth.tick(&uniform_target(&self.activity_scroll));
+            | self.activity_smooth.tick(&uniform_target(&self.activity_scroll))
+            | self.gif_smooth.tick(&uniform_target(&self.gif_scroll));
         if animating {
             window.request_animation_frame();
         }

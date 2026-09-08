@@ -1952,7 +1952,13 @@ impl TeamsClient {
                 if url.is_empty() {
                     continue;
                 }
+                // Giphy's still frame sits beside the animation: `giphy_s.gif`.
+                let still = match url.rsplit_once("/giphy.gif") {
+                    Some((head, tail)) => format!("{head}/giphy_s.gif{tail}"),
+                    None => fields.get("previewImage").cloned().unwrap_or_else(|| url.clone()),
+                };
                 out.push(crate::api::models::Gif {
+                    still,
                     title: fields.get("title").cloned().unwrap_or_default(),
                     url,
                     width: num("width"),

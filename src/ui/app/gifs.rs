@@ -75,44 +75,86 @@ impl AppRoot {
 
     pub(super) fn render_gif_picker(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let mut grid = v_flex().gap(px(4.));
-        for row in self.gifs.chunks(3) {
-            let mut r = h_flex().gap(px(4.));
-            for gif in row {
-                let pick = gif.clone();
-                r = r.child(
-                    div()
-                        .id(SharedString::from(format!("gif-{}", gif.url)))
-                        .size(px(TILE))
-                        .rounded(px(6.))
-                        .overflow_hidden()
-                        .bg(t.inset)
-                        .cursor_pointer()
-                        .hover(|d| d.opacity(0.85))
-                        .active(|d| d.opacity(0.7))
-                        .child(
-                            gpui::img(gpui::SharedUri::from(gif.preview.clone()))
-                                .size_full()
-                                .object_fit(gpui::ObjectFit::Cover),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| this.send_gif(pick.clone(), cx))),
-                );
+        // Rows of three tiles, built only as they scroll into view. Each
+        // tile shows its still; the one under the pointer plays.
+        let rows: std::rc::Rc<Vec<Vec<Gif>>> = std::rc::Rc::new(self.gifs.chunks(3).map(|c| c.to_vec()).collect());
+        let hovered = self.gif_hovered.clone();
+        let app = cx.entity();
+        let list = gpui::uniform_list("gif-grid", rows.len(), {
+            let rows = rows.clone();
+            move |range, _window, _cx| {
+                range
+                    .map(|ix| {
+                        let mut r = h_flex().h(px(TILE + 4.)).gap(px(4.)).pb(px(4.));
+                        for gif in &rows[ix] {
+                            let playing = hovered.as_deref() == Some(gif.url.as_str());
+                            let src = if playing { gif.preview.clone() } else { gif.still.clone() };
+                            let (pick, hover_url) = (gif.clone(), gif.url.clone());
+                            let (app_pick, app_hover) = (app.clone(), app.clone());
+                            r = r.child(
+                                div()
+                                    .id(SharedString::from(format!("gif-{}", gif.url)))
+                                    .size(px(TILE))
+                                    .rounded(px(6.))
+                                    .overflow_hidden()
+                                    .bg(t.inset)
+                                    .cursor_pointer()
+                                    .active(|d| d.opacity(0.7))
+                                    // The image needs an id of its own to be animated.
+                                    .child(
+                                        gpui::img(gpui::SharedUri::from(src))
+                                            .id(SharedString::from(format!("gif-img-{}", gif.url)))
+                                            .size_full()
+                                            .object_fit(gpui::ObjectFit::Cover),
+                                    )
+                                    .on_hover(move |h: &bool, _, cx| {
+                                        let url = hover_url.clone();
+                                        app_hover
+                                            .update(cx, |this, cx| {
+                                                let now = if *h { Some(url.clone()) } else { None };
+                                                if this.gif_hovered != now && (*h || this.gif_hovered.as_deref() == Some(url.as_str())) {
+                                                    this.gif_hovered = now;
+                                                    cx.notify();
+                                                }
+                                            });
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        let gif = pick.clone();
+                                        app_pick.update(cx, |this, cx| this.send_gif(gif, cx));
+                                    }),
+                            );
+                        }
+                        r.into_any_element()
+                    })
+                    .collect::<Vec<_>>()
             }
-            grid = grid.child(r);
-        }
-        if self.gifs.is_empty() {
-            grid = grid.child(
-                div()
-                    .h(px(80.))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(12.))
-                    .text_color(t.text_tertiary)
-                    .child(if self.gif_query.trim().is_empty() { "Loading GIFs…" } else { "No GIFs for that" }),
-            );
-        }
+        })
+        .track_scroll(&self.gif_scroll)
+        .h(px(if rows.is_empty() { 0. } else { (rows.len() as f32 * (TILE + 4.)).min(340.) }))
+        .w_full();
+        let grid: AnyElement = if self.gifs.is_empty() {
+            div()
+                .h(px(80.))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.))
+                .text_color(t.text_tertiary)
+                .child(if self.gif_query.trim().is_empty() { "Loading GIFs…" } else { "No GIFs for that" })
+                .into_any_element()
+        } else {
+            div()
+                .id("gif-grid-scroll")
+                .relative()
+                .w_full()
+                .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                    this.gif_smooth.on_wheel(&uniform_target(&this.gif_scroll), e, window.viewport_size(), true);
+                    cx.notify();
+                }))
+                .child(list)
+                .into_any_element()
+        };
         let panel = v_flex()
             .w(px(TILE * 3. + 4. * 2. + 12.))
             .bg(t.raised)
@@ -132,7 +174,7 @@ impl AppRoot {
                     .child(div().flex_1().child(Input::new(&self.gif_search).appearance(false)))
                     .child(div().text_size(px(10.)).text_color(t.text_ghost).child("GIPHY")),
             )
-            .child(div().id("gif-grid").p(px(6.)).max_h(px(340.)).overflow_y_scroll().child(grid))
+            .child(div().p(px(6.)).child(grid))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
         overlay::Overlay::popover("gif-picker", pos, 60)
             .anchor(gpui::Anchor::BottomRight)
