@@ -184,11 +184,12 @@ pub(super) enum Layer {
     EventFlyout,
     EventModal,
     ProfileCard,
+    GifPicker,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 16] = [
+    const STACK: [Layer; 17] = [
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
@@ -202,6 +203,7 @@ impl Layer {
         Layer::SidebarMenu,
         Layer::MsgMenu,
         Layer::ReactionPicker,
+        Layer::GifPicker,
         Layer::ProfileCard,
         Layer::EventFlyout,
         Layer::EventModal,
@@ -227,6 +229,7 @@ impl AppRoot {
             Layer::EventFlyout => self.event_flyout.is_some(),
             Layer::EventModal => self.event_modal.is_some(),
             Layer::ProfileCard => self.profile_card.is_some(),
+            Layer::GifPicker => self.gif_picker.is_some(),
         }
     }
 
@@ -262,6 +265,7 @@ impl AppRoot {
             }
             Layer::SidebarMenu => self.sidebar_menu = None,
             Layer::MsgMenu => self.msg_menu = None,
+            Layer::GifPicker => self.gif_picker = None,
             Layer::ProfileCard => {
                 self.profile_card = None;
                 self.profile_pending = None;

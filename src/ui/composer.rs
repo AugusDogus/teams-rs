@@ -198,6 +198,27 @@ impl Render for ComposerView {
                                     .h(one_line_h)
                                     .items_center()
                                     .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .id("composer-gif")
+                                            .h(px(28.))
+                                            .px(px(5.))
+                                            .rounded(px(7.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(move |d| d.bg(hover_bg))
+                                            .active(|d| d.opacity(0.65))
+                                            .text_size(px(11.))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(t.text_secondary)
+                                            .child("GIF")
+                                            .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                                                let pos = e.position();
+                                                this.with_app(cx, move |app, cx| app.open_gif_picker(pos, window, cx));
+                                            })),
+                                    )
                                     .child(button("composer-emoji", "smile-plus", t.text_secondary).on_click(cx.listener(
                                         |this, e: &gpui::ClickEvent, window, cx| {
                                             let pos = e.position();

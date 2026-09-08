@@ -1718,6 +1718,90 @@ impl TeamsClient {
         self.post_message(conv_id, html, serde_json::json!({}), &[]).await
     }
 
+    /// GIFs for the picker: the Giphy message extension the official client
+    /// runs through the middle tier, trending when `query` is empty.
+    pub async fn search_gifs(&self, query: &str) -> Result<Vec<crate::api::models::Gif>> {
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let skype_token = self.authorize_calling().await?.skype_token;
+        let url = format!(
+            "{}/api/mt/{}/beta/commands/com.microsoft.teamspace.inputextension.giphy/execute?version=1.0",
+            consts::API_BASE,
+            consts::REGION
+        );
+        let body = json!([
+            { "name": "query", "value": query },
+            { "name": "rating", "value": "y" },
+            { "name": "limit", "value": "27" },
+            { "name": "lang", "value": "en-us" }
+        ]);
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("x-skypetoken", skype_token)
+            .header("x-ms-client-type", "cdlworker")
+            .header("x-ms-client-version", "1415/26081319314")
+            .json(&body)
+            .send()
+            .await
+            .context("gif search request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading gif search response")?;
+        if !status.is_success() {
+            bail!("gif search returned {status}: {}", truncate(&text));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing gif search")?;
+        let mut out = Vec::new();
+        for grid in v.get("result").and_then(|r| r.as_array()).into_iter().flatten() {
+            for item in grid.get("result").and_then(|r| r.as_array()).into_iter().flatten() {
+                let fields: HashMap<String, String> = item
+                    .get("fieldValues")
+                    .and_then(|f| f.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|f| Some((f.get("fieldName")?.as_str()?.to_string(), f.get("fieldValue")?.as_str()?.to_string())))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let num = |k: &str| fields.get(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+                let url = item.get("composeValue").and_then(|c| c.as_str()).or(fields.get("image").map(String::as_str)).unwrap_or("").to_string();
+                if url.is_empty() {
+                    continue;
+                }
+                out.push(crate::api::models::Gif {
+                    title: fields.get("title").cloned().unwrap_or_default(),
+                    url,
+                    width: num("width"),
+                    height: num("height"),
+                    preview: fields.get("previewImageFW").or(fields.get("previewImage")).cloned().unwrap_or_default(),
+                    preview_width: num("previewImageFWWidth"),
+                    preview_height: num("previewImageFWHeight"),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Send a GIF: the read-only Giphy block the official client's composer
+    /// inserts, between two empty paragraphs, with the usual properties.
+    pub async fn send_gif(&self, conv_id: &str, gif: &crate::api::models::Gif) -> Result<()> {
+        let label = format!("{} (GIF Image)", gif.title);
+        let esc = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+        let html = format!(
+            "<p>&nbsp;</p><readonly aria-label=\"{label}\" contenteditable=\"false\" itemtype=\"http://schema.skype.com/Giphy\" title=\"{label}\"><img style=\"height:auto;margin-top:4px;max-width:100%;\" src=\"{src}\" width=\"{w}\" height=\"{h}\" alt=\"{label}\"></readonly><p>&nbsp;</p>",
+            label = esc(&label),
+            src = esc(&gif.url),
+            w = gif.width,
+            h = gif.height
+        );
+        let properties = json!({
+            "importance": "", "subject": "", "title": "", "cards": "[]", "links": "[]", "mentions": "[]",
+            "onbehalfof": null, "files": "[]", "policyViolation": null, "formatVariant": "TEAMS"
+        });
+        self.post_message(conv_id, &html, properties, &[]).await
+    }
+
     /// Tell a conversation we're composing: the empty `Control/Typing`
     /// control message the official client posts (at most every 20 s while
     /// typing).

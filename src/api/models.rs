@@ -335,6 +335,20 @@ pub struct Message {
     pub secondary_reference_id: Option<String>,
 }
 
+/// A GIF from the picker: the picture to send and its preview.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gif {
+    pub title: String,
+    /// The full picture, what goes in the message.
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+    /// A small rendition for the grid, and its size.
+    pub preview: String,
+    pub preview_width: u32,
+    pub preview_height: u32,
+}
+
 // ---- Calling auth: /api/authsvc/v1.0/authz ----
 
 #[derive(Debug, Clone, Deserialize)]

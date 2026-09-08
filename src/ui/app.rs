@@ -22,6 +22,7 @@ mod typing;
 mod activity;
 mod profile;
 use profile::*;
+mod gifs;
 use activity::*;
 pub(in crate::ui) use activity::ActivityCard;
 
@@ -960,6 +961,14 @@ pub struct AppRoot {
     sidebar_filter_clear_pending: bool,
     /// The reaction picker's search box and what's typed in it.
     emoji_search: Entity<InputState>,
+    /// The GIF picker: where it is open, its search, and what it found.
+    gif_picker: Option<gpui::Point<Pixels>>,
+    gif_search: Entity<InputState>,
+    gif_query: String,
+    gifs: Vec<crate::api::models::Gif>,
+    gif_focus_pending: bool,
+    /// Which search is current, so a slow older answer is dropped.
+    gif_search_seq: u64,
     emoji_query: String,
     emoji_focus_pending: bool,
     /// The Fluent emoji catalog (the official picker's categories, in
@@ -1604,6 +1613,14 @@ impl AppRoot {
         })
         .detach();
         let emoji_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji"));
+        let gif_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search GIFs"));
+        cx.subscribe(&gif_search, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.gif_query = input.read(cx).value().to_string();
+                this.search_gifs_soon(cx);
+            }
+        })
+        .detach();
         cx.subscribe(&emoji_search, |this, input, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 this.emoji_query = input.read(cx).value().to_string();
@@ -1797,6 +1814,12 @@ impl AppRoot {
             sidebar_filter_ix: 0,
             sidebar_filter_clear_pending: false,
             emoji_search,
+            gif_picker: None,
+            gif_search,
+            gif_query: String::new(),
+            gifs: Vec::new(),
+            gif_focus_pending: false,
+            gif_search_seq: 0,
             emoji_query: String::new(),
             emoji_focus_pending: false,
             emoji_catalog: Vec::new(),
@@ -2675,6 +2698,10 @@ impl Render for AppRoot {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.gif_picker.is_some() && std::mem::take(&mut self.gif_focus_pending) {
+            let handle = self.gif_search.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         if self.reaction_picker.is_some() && std::mem::take(&mut self.emoji_focus_pending) {
             let handle = self.emoji_search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -2991,6 +3018,7 @@ impl Render for AppRoot {
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
             .when_some(self.profile_card.clone(), |d, state| d.child(self.render_profile_card(state, cx)))
+            .when_some(self.gif_picker, |d, pos| d.child(self.render_gif_picker(pos, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
