@@ -1,0 +1,14 @@
+Theme settings components and built-in palettes adapted from T3 Code.
+Copyright (c) 2026 T3 Tools Inc.
+Licensed under the MIT License (see LICENSE).
+Source: https://github.com/pingdotgg/t3code
+Revision: cd096b9ad5a4156ffeab85de617cbb219057007f
+
+Adapted from apps/web/src/components/settings/ThemeSettings.tsx,
+ThemePreviewCircles.tsx, ThemeWireframe.tsx, and packages/shared/src/
+themePalettes.ts and themePreview.ts. Palette roles mapped to Nimbus
+and OKLCH colors converted to sRGB hex for Nimbus theme persistence.
+
+Settings navigation adapted from SettingsSidebarNav.tsx,
+SettingsBreadcrumb.tsx, and apps/web/src/routes/settings.tsx
+at the same revision, using Nimbus routes and sidebar primitives.

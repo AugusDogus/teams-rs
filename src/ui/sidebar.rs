@@ -714,7 +714,9 @@ impl Render for SidebarView {
             .w(px(SIDEBAR_W))
             .h_full()
             .flex_none()
+            .relative()
             .bg(t.sidebar)
+            .child(super::grain::grain())
             .border_r_1()
             .border_color(t.sidebar_border)
             .child(

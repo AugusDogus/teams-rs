@@ -1356,7 +1356,6 @@ pub struct AppRoot {
     pub(super) settings_page: Option<SettingsPage>,
     pub(super) settings_search: Entity<InputState>,
     pub(super) settings_scroll: ScrollHandle,
-    pub(super) settings_theme_menu_open: bool,
     /// The separate meeting window, while one is open.
     call_window: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// Set between asking for the meeting window and it existing (opening is
@@ -1412,6 +1411,12 @@ enum DevicePicker {
 #[serde(default)]
 pub struct Prefs {
     pub theme: ThemePreference,
+    /// The palette for each appearance, by id (`builtin:<palette>:<mode>`);
+    /// `None` is the app's own.
+    #[serde(default)]
+    pub light_theme: Option<String>,
+    #[serde(default)]
+    pub dark_theme: Option<String>,
     /// Open meetings/calls in their own window instead of over the main one.
     pub meeting_window: bool,
     /// Tell the service what we've read (others then see "Seen"); off means
@@ -1458,6 +1463,8 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             theme: ThemePreference::System,
+            light_theme: None,
+            dark_theme: None,
             meeting_window: true,
             read_receipts: true,
             streamer_mode: false,
@@ -1632,7 +1639,7 @@ impl AppRoot {
         let dark = prefers_dark(prefs.theme, cx);
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         Self::tint_links(cx);
-        set_preference(prefs.theme, cx);
+        set_preference(prefs.theme, prefs.light_theme.as_deref(), prefs.dark_theme.as_deref(), cx);
         // "System" follows the desktop live: re-resolve when its appearance changes.
         let this = cx.entity();
         window
@@ -2154,7 +2161,6 @@ impl AppRoot {
             settings_page: None,
             settings_search,
             settings_scroll: ScrollHandle::new(),
-            settings_theme_menu_open: false,
             call_window: None,
             call_window_opening: false,
             call_sharing: false,
@@ -2458,10 +2464,27 @@ impl AppRoot {
     pub(super) fn set_theme_preference(&mut self, pref: ThemePreference, window: &mut Window, cx: &mut Context<Self>) {
         self.prefs.theme = pref;
         self.prefs.save();
+        self.apply_theme(window, cx);
+    }
+
+    /// Pick the palette an appearance draws with (`None`: the app's own).
+    pub(super) fn choose_palette(&mut self, dark: bool, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if dark {
+            self.prefs.dark_theme = id;
+        } else {
+            self.prefs.light_theme = id;
+        }
+        self.prefs.save();
+        self.apply_theme(window, cx);
+    }
+
+    /// Draw with the saved appearance and palettes.
+    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pref = self.prefs.theme;
         self.dark = prefers_dark(pref, cx);
         CpntTheme::change(if self.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         Self::tint_links(cx);
-        set_preference(pref, cx);
+        set_preference(pref, self.prefs.light_theme.as_deref(), self.prefs.dark_theme.as_deref(), cx);
         self.refresh_child_views(cx);
         cx.notify();
     }
@@ -2904,7 +2927,9 @@ impl Render for AppRoot {
             .flex_1()
             .min_w_0()
             .h_full()
+            .relative()
             .bg(t.canvas)
+            .child(crate::ui::grain::grain())
             .child(self.render_topbar(window, cx))
             .child(div().flex_1().min_h_0().child(body));
 
@@ -3000,6 +3025,7 @@ impl Render for AppRoot {
             .size_full()
             .relative()
             .bg(t.canvas)
+            .child(crate::ui::grain::grain())
             .text_color(t.text)
             .track_focus(&self.focus_handle)
             // Ahead of the focused TextView's own Copy: a selection spanning

@@ -28,6 +28,67 @@ pub fn prefers_dark(pref: ThemePreference, cx: &App) -> bool {
     resolves_to_dark(pref, cx.window_appearance())
 }
 
+/// A palette as T3 Code defines one: a light and a dark set of the same
+/// named colours (background, foreground, card, primary, sidebar, …), hex.
+/// The built-in ones are T3 Code's (MIT; see assets/licenses/t3-code).
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct Palette {
+    pub id: String,
+    pub name: String,
+    pub light: PaletteColors,
+    pub dark: PaletteColors,
+}
+
+pub type PaletteColors = std::collections::HashMap<String, String>;
+
+impl Palette {
+    /// The id a choice is saved under: which palette, for which appearance.
+    pub fn theme_id(&self, dark: bool) -> String {
+        format!("builtin:{}:{}", self.id, if dark { "dark" } else { "light" })
+    }
+
+    pub fn colors(&self, dark: bool) -> &PaletteColors {
+        if dark { &self.dark } else { &self.light }
+    }
+}
+
+static BUILT_IN: std::sync::LazyLock<Vec<Palette>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../assets/themes/built-in.json")).expect("the built-in palettes parse")
+});
+
+/// T3 Code's palettes, in its order.
+pub fn built_in_palettes() -> &'static [Palette] {
+    &BUILT_IN
+}
+
+/// The palette a saved choice names, for an appearance; `None` for the
+/// app's own palette, or a choice that names nothing we have.
+pub fn palette_for(id: Option<&str>, dark: bool) -> Option<&'static Palette> {
+    let id = id?;
+    built_in_palettes().iter().find(|p| p.theme_id(dark) == id)
+}
+
+/// The theme an appearance resolves to under the saved choices.
+pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
+    match palette_for(choice, dark) {
+        Some(p) => Theme::from_palette(p.colors(dark), dark),
+        None if dark => Theme::dark(),
+        None => Theme::light(),
+    }
+}
+
+/// `#rrggbb` as a colour.
+pub fn hex_color(hex: &str) -> Option<Hsla> {
+    let v = u32::from_str_radix(hex.trim().trim_start_matches('#'), 16).ok()?;
+    Some(rgb(v).into())
+}
+
+/// `top` laid over `base` at `alpha`, flattened.
+pub fn mix(base: Hsla, top: Hsla, alpha: f32) -> Hsla {
+    let (b, t) = (base.to_rgb(), top.to_rgb());
+    gpui::Rgba { r: b.r + (t.r - b.r) * alpha, g: b.g + (t.g - b.g) * alpha, b: b.b + (t.b - b.b) * alpha, a: 1.0 }.into()
+}
+
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub is_dark: bool,
@@ -162,6 +223,54 @@ impl Theme {
     }
 }
 
+impl Theme {
+    /// Our surfaces from a T3 Code palette: its background is the canvas,
+    /// its sidebar the sidebar, its card the raised surfaces, its primary
+    /// the accent; the translucent tones come from its foreground over
+    /// its background at the strengths our own palettes use.
+    pub fn from_palette(c: &PaletteColors, dark: bool) -> Self {
+        let base = if dark { Self::dark() } else { Self::light() };
+        let color = |key: &str, fallback: Hsla| c.get(key).and_then(|h| hex_color(h)).unwrap_or(fallback);
+        let background = color("background", base.canvas);
+        let foreground = color("foreground", base.text);
+        let card = color("card", base.raised);
+        let primary = color("primary", base.accent);
+        let sidebar = color("sidebar", base.sidebar);
+        let destructive = color("destructive", base.danger);
+        let wash = |alpha: f32| Hsla { a: alpha, ..foreground };
+        Self {
+            is_dark: dark,
+            canvas: background,
+            sidebar,
+            sidebar_item_background: color("sidebar-accent", base.sidebar_item_background),
+            surface: background,
+            raised: card,
+            composer: card,
+            inset: color("secondary", base.inset),
+            overlay: wash(0.06),
+            overlay_strong: wash(0.11),
+            border: color("border", base.border),
+            border_strong: color("input", base.border_strong),
+            sidebar_border: color("sidebar-border", base.sidebar_border),
+            text: foreground,
+            text_secondary: color("muted-foreground", base.text_secondary),
+            text_tertiary: mix(background, foreground, 0.55),
+            text_ghost: mix(background, foreground, 0.35),
+            accent: primary,
+            selection: Hsla { a: 0.45, ..color("ring", primary) },
+            code_text: base.code_text,
+            code_wash: wash(0.08),
+            inverse: foreground,
+            on_inverse: background,
+            warning: base.warning,
+            success: base.success,
+            favorite: base.favorite,
+            danger: destructive,
+            danger_soft: Hsla { a: 0.10, ..destructive },
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ActiveTheme(Theme);
 impl Global for ActiveTheme {}
@@ -232,8 +341,28 @@ fn resolve_ui_font(cx: &App) -> gpui::SharedString {
     ".SystemUIFont".into()
 }
 
-/// Switch the active palette.
-pub fn set_preference(pref: ThemePreference, cx: &mut App) {
-    let dark = resolves_to_dark(pref, cx.window_appearance());
-    cx.set_global(ActiveTheme(if dark { Theme::dark() } else { Theme::light() }));
+/// Switch the active palette: the appearance `pref` resolves to, drawn
+/// with the palette chosen for it (`light` and `dark` name saved choices).
+pub fn set_preference(pref: ThemePreference, light: Option<&str>, dark: Option<&str>, cx: &mut App) {
+    let is_dark = resolves_to_dark(pref, cx.window_appearance());
+    cx.set_global(ActiveTheme(theme_for(if is_dark { dark } else { light }, is_dark)));
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    #[test]
+    fn the_built_in_palettes_load_and_map() {
+        let palettes = built_in_palettes();
+        assert_eq!(palettes.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["t3-chat", "grove", "ocean", "ember", "iris"]);
+        let t3 = &palettes[0];
+        let dark = Theme::from_palette(&t3.dark, true);
+        assert!(dark.is_dark);
+        assert_eq!(dark.canvas, hex_color("#1f1a24").unwrap());
+        assert_eq!(dark.accent, hex_color("#a3004c").unwrap());
+        assert!(palette_for(Some("builtin:grove:light"), false).is_some_and(|p| p.name == "Grove"));
+        assert!(palette_for(Some("builtin:grove:light"), true).is_none());
+        assert!(palette_for(None, true).is_none());
+    }
 }

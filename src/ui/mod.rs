@@ -3,6 +3,7 @@ mod autoscroll;
 mod chrome;
 mod composer;
 mod fling;
+mod grain;
 mod hover_intent;
 mod look;
 mod motion;

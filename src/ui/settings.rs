@@ -132,13 +132,11 @@ impl AppRoot {
     pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.transcript_leaving();
         self.settings_page = Some(page);
-        self.settings_theme_menu_open = false;
         cx.notify();
     }
 
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_page = None;
-        self.settings_theme_menu_open = false;
         self.transcript_returned(cx);
         cx.notify();
     }
@@ -152,17 +150,10 @@ impl AppRoot {
         div()
             .size_full()
             .flex()
+            .relative()
             .bg(theme.canvas)
+            .child(super::grain::grain())
             .text_color(theme.text)
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.settings_theme_menu_open {
-                        this.settings_theme_menu_open = false;
-                        cx.notify();
-                    }
-                }),
-            )
             .child(self.render_settings_sidebar(cx))
             .child(self.render_settings_content(window, cx))
             .into_any_element()
@@ -417,92 +408,259 @@ impl AppRoot {
         .into_any_element()
     }
 
+    /// Appearance, laid out as T3 Code's theme settings (adapted through
+    /// Nimbus, MIT; see assets/licenses/t3-code): a colour scheme picked
+    /// from three miniatures of the app, then the palettes, each with a
+    /// light and a dark orb to take for that appearance.
     fn render_appearance_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
         let selected = self.prefs.theme;
-        let open = self.settings_theme_menu_open;
-        // Waku's outlined menu chip, with the menu as an anchored popover.
-        let mut chip_wrap = div().relative().child(
+        let (light_choice, dark_choice) = (self.prefs.light_theme.clone(), self.prefs.dark_theme.clone());
+        let resolved = |dark: bool| crate::theme::theme_for(if dark { dark_choice.as_deref() } else { light_choice.as_deref() }, dark);
+
+        // Colour scheme: System, Light, Dark, each a miniature of the app in
+        // the palette it would draw with (System split down the middle).
+        let mut modes = div().flex().gap(px(10.));
+        for pref in ThemePreference::ALL {
+            let on = pref == selected;
+            let panes: Vec<(Theme, Option<bool>)> = match pref {
+                ThemePreference::System => vec![(resolved(false), Some(false)), (resolved(true), Some(true))],
+                ThemePreference::Light => vec![(resolved(false), None)],
+                ThemePreference::Dark => vec![(resolved(true), None)],
+            };
+            let mut frame = div().relative().w_full().h(px(112.)).rounded(px(8.)).overflow_hidden().border_1().border_color(theme.border);
+            for (t, half) in panes {
+                frame = frame.child(wireframe(&t, half));
+            }
+            modes = modes.child(
+                div()
+                    .id(SharedString::from(format!("scheme-{}", pref.label().to_lowercase())))
+                    .flex_1()
+                    .min_w_0()
+                    .p(px(6.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(if on { theme.accent } else { theme.border })
+                    .bg(theme.raised)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.overlay))
+                    .child(frame)
+                    .child(
+                        div()
+                            .pt(px(6.))
+                            .pb(px(2.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if on { theme.text } else { theme.text_secondary })
+                            .flex()
+                            .justify_center()
+                            .child(pref.label()),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| this.set_theme_preference(pref, window, cx))),
+            );
+        }
+
+        // The palettes: the app's own, then T3 Code's; each card offers a
+        // light and a dark orb, taken for that appearance with a click.
+        let mut cards: Vec<gpui::Div> = Vec::new();
+        let card_for = |id: String, name: String, light: Theme, dark: Theme, light_id: Option<String>, dark_id: Option<String>, cx: &mut Context<Self>| {
+            let light_on = light_choice == light_id;
+            let dark_on = dark_choice == dark_id;
+            let orb = |key: String, t: Theme, dark: bool, on: bool, pick: Option<String>, cx: &mut Context<Self>| {
+                div()
+                    .id(SharedString::from(key))
+                    .relative()
+                    .size(px(64.))
+                    .p(px(4.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .when(on, |d| d.border_2().border_color(theme.accent))
+                    .child(theme_orb(&t, dark, &theme))
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-2.))
+                                .bottom(px(-2.))
+                                .size(px(20.))
+                                .rounded_full()
+                                .bg(theme.raised)
+                                .border_1()
+                                .border_color(theme.border_strong)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(if dark { "moon" } else { "sun" }, 11., theme.text)),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
+            };
             div()
-                .id("theme-selector")
-                .h(px(30.))
-                .w(px(116.))
-                .px(px(10.))
-                .rounded(px(7.))
+                .min_w_0()
+                .rounded(px(12.))
                 .border_1()
-                .border_color(theme.border_strong)
+                .border_color(theme.border)
                 .bg(theme.raised)
-                .when(open, |e| e.bg(theme.overlay))
-                .hover(|e| e.bg(theme.overlay))
+                .child(
+                    div()
+                        .h(px(96.))
+                        .px(px(12.))
+                        .pt(px(8.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(12.))
+                        .child(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx))
+                        .child(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx)),
+                )
+                .child(div().h(px(36.)).px(px(12.)).pb(px(6.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(name))
+        };
+        cards.push(card_for("default".into(), "Teams".into(), Theme::light(), Theme::dark(), None, None, cx));
+        for p in crate::theme::built_in_palettes() {
+            cards.push(card_for(
+                p.id.clone(),
+                p.name.clone(),
+                Theme::from_palette(&p.light, false),
+                Theme::from_palette(&p.dark, true),
+                Some(p.theme_id(false)),
+                Some(p.theme_id(true)),
+                cx,
+            ));
+        }
+        let mut library = div().flex().flex_col().gap(px(10.));
+        let mut row = div().flex().gap(px(10.));
+        let mut in_row = 0;
+        for card_el in cards {
+            row = row.child(div().flex_1().min_w_0().child(card_el));
+            in_row += 1;
+            if in_row == 3 {
+                library = library.child(row);
+                row = div().flex().gap(px(10.));
+                in_row = 0;
+            }
+        }
+        if in_row > 0 {
+            for _ in in_row..3 {
+                row = row.child(div().flex_1());
+            }
+            library = library.child(row);
+        }
+
+        let label = |text: &'static str| div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        div()
+            .mt(px(15.))
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .child(div().flex().flex_col().gap(px(10.)).child(label("Color scheme")).child(modes))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(label("Themes"))
+                    .child(library)
+                    .child(div().text_size(px(12.)).text_color(theme.text_tertiary).child("Choose a light and dark palette independently. System follows your device.")),
+            )
+            .into_any_element()
+    }
+}
+
+/// A miniature of the app in a theme: sidebar with rows, a conversation,
+/// the composer, and a panel floating over it (T3 Code's wireframe, with
+/// our surfaces). `half` clips it to the left or right half of the frame.
+fn wireframe(t: &Theme, half: Option<bool>) -> AnyElement {
+    let line = gpui::hsla(0., 0., 0.5, 0.25);
+    let block = |l: f32, top: f32, w: f32, h: f32, color: gpui::Hsla, radius: f32| {
+        div().absolute().left(gpui::relative(l)).top(gpui::relative(top)).w(gpui::relative(w)).h(gpui::relative(h)).rounded(px(radius)).bg(color)
+    };
+    let pane = div()
+        .absolute()
+        .inset_0()
+        .bg(t.canvas)
+        .child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(0.22)).bg(t.sidebar).border_r_1().border_color(line))
+        .child(block(0.03, 0.08, 0.16, 0.08, t.raised, 3.).border_1().border_color(line))
+        .child(block(0.03, 0.22, 0.16, 0.07, t.sidebar_item_background, 3.))
+        .child(block(0.03, 0.32, 0.16, 0.07, t.raised, 3.).opacity(0.7))
+        .child(block(0.03, 0.42, 0.16, 0.07, t.raised, 3.).opacity(0.5))
+        .child(block(0.48, 0.11, 0.24, 0.09, t.raised, 5.))
+        .child(block(0.27, 0.28, 0.34, 0.05, line, 2.))
+        .child(block(0.27, 0.38, 0.26, 0.05, line, 2.))
+        .child(
+            block(0.26, 0.77, 0.68, 0.15, t.composer, 4.)
+                .border_1()
+                .border_color(line)
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .child(div().min_w_0().text_color(theme.text_secondary).child(selected.label()))
-                .child(icon("chevron-down", 10.5, theme.text_ghost))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.settings_theme_menu_open = !this.settings_theme_menu_open;
-                    cx.notify();
-                })),
-        );
-        if open {
-            let mut menu = div()
-                .id("theme-selector-menu")
-                .min_w(px(176.))
-                .py(px(4.))
-                .rounded(px(9.))
-                .border_1()
-                .border_color(theme.border_strong)
-                .bg(theme.raised)
-                .shadow_lg()
-                .flex()
-                .flex_col()
-                .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
-            for pref in ThemePreference::ALL {
-                let is_sel = pref == selected;
-                menu = menu.child(
-                    div()
-                        .id(SharedString::from(format!("theme-{}", pref.label().to_lowercase())))
-                        .mx(px(4.))
-                        .px(px(8.))
-                        .min_h(px(26.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(12.5))
-                        .cursor_pointer()
-                        .text_color(if is_sel { theme.text } else { theme.text_secondary })
-                        .when(is_sel, |e| e.font_weight(FontWeight::MEDIUM))
-                        .hover(|e| e.bg(theme.overlay))
-                        .child(div().flex_1().min_w_0().child(pref.label()))
-                        .when(is_sel, |e| e.child(icon("check", 11., theme.text_tertiary)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.settings_theme_menu_open = false;
-                            this.set_theme_preference(pref, window, cx);
-                        })),
-                );
-            }
-            chip_wrap = chip_wrap.child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .anchor(gpui::Anchor::TopRight)
-                        .offset(gpui::point(px(116.), px(4.)))
-                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(super::motion::pop_in("theme-menu-in", menu, 0., -4.)),
-                )
-                .with_priority(10),
-            );
-        }
-        card(
-            theme,
-            vec![setting_row(theme, "Theme", "Follow the system, or pick light or dark.", chip_wrap.into_any_element())],
+                .px(gpui::relative(0.025))
+                .child(div().w(gpui::relative(0.34)).h(gpui::relative(0.26)).rounded_full().bg(line).opacity(0.7))
+                .child(div().w(gpui::relative(0.08)).h(gpui::relative(0.58)).rounded_full().bg(t.accent)),
         )
-        .into_any_element()
+        .child(
+            block(0.75, 0.08, 0.20, 0.46, t.raised, 5.).border_1().border_color(line).children((0..3).map(|row| {
+                let dot = match row {
+                    0 => t.success,
+                    1 => t.accent,
+                    _ => t.warning,
+                };
+                div()
+                    .absolute()
+                    .left(gpui::relative(0.11))
+                    .right(gpui::relative(0.11))
+                    .top(gpui::relative(0.10 + row as f32 * 0.30))
+                    .h(gpui::relative(0.20))
+                    .flex()
+                    .items_center()
+                    .gap(gpui::relative(0.05))
+                    .child(div().w(gpui::relative(0.16)).h(gpui::relative(0.26)).rounded_full().bg(dot).opacity(0.55))
+                    .child(div().w(gpui::relative(0.52)).h(gpui::relative(0.30)).rounded(px(1.)).bg(line))
+            })),
+        );
+    match half {
+        None => pane.into_any_element(),
+        Some(right) => div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .when(!right, |d| d.left_0())
+            .when(right, |d| d.right_0())
+            .w(gpui::relative(0.5))
+            .overflow_hidden()
+            .child(div().absolute().top_0().bottom_0().w(gpui::relative(2.0)).when(!right, |d| d.left_0()).when(right, |d| d.right_0()).child(pane))
+            .into_any_element(),
     }
+}
+
+/// A theme as an orb: its canvas leaning to white or black, with a glow of
+/// its accent in one corner (T3 Code's preview circle, without the blur).
+fn theme_orb(t: &Theme, dark: bool, ui: &Theme) -> AnyElement {
+    let target = if dark { gpui::black() } else { gpui::white() };
+    let base = crate::theme::mix(t.canvas, target, 0.2);
+    let (ax, ay) = if dark { (0.28, 0.78) } else { (0.72, 0.22) };
+    let (bx, by) = if dark { (0.82, 0.18) } else { (0.18, 0.82) };
+    let glow = |cx: f32, cy: f32, radius: f32, color: gpui::Hsla| {
+        div()
+            .absolute()
+            .left(gpui::relative(cx - radius))
+            .top(gpui::relative(cy - radius))
+            .w(gpui::relative(radius * 2.))
+            .h(gpui::relative(radius * 2.))
+            .rounded_full()
+            .bg(color)
+    };
+    div()
+        .size_full()
+        .relative()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(base)
+        .border_1()
+        .border_color(if dark { gpui::hsla(0., 0., 1., 0.14) } else { gpui::hsla(0., 0., 0., 0.10) })
+        .child(glow(ax, ay, 0.58, gpui::Hsla { a: 0.35, ..t.accent }))
+        .child(glow(ax, ay, 0.40, gpui::Hsla { a: 0.55, ..t.accent }))
+        .child(glow(ax, ay, 0.22, t.accent))
+        .child(glow(bx, by, 0.45, gpui::Hsla { a: 0.22, ..t.accent }))
+        .child(div().absolute().inset_0().rounded_full().border_2().border_color(ui.raised))
+        .into_any_element()
 }
