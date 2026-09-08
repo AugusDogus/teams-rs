@@ -779,6 +779,8 @@ pub struct AppRoot {
     teams: Vec<TeamVm>,
     events: Vec<EventVm>,
     cal_view: CalView,
+    /// The week's all-day band shows every lane, not just the first six.
+    cal_allday_expanded: bool,
     cal_anchor: chrono::NaiveDate,
     expanded: HashMap<String, bool>,
     /// Resolved display names, keyed by user object id (cached to avoid title
@@ -1704,6 +1706,7 @@ impl AppRoot {
             teams: Vec::new(),
             events: Vec::new(),
             cal_view: CalView::WorkWeek,
+            cal_allday_expanded: false,
             cal_anchor: chrono::Local::now().date_naive(),
             expanded: HashMap::new(),
             names: HashMap::new(),

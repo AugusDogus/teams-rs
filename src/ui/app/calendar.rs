@@ -940,9 +940,19 @@ impl AppRoot {
             placed.push((lane, span));
         }
         const ALLDAY_ROW_H: f32 = 22.;
+        // Past six lanes the band would eat the day: the rest fold into a
+        // "+N" per day, as the official client does, until expanded.
+        const ALLDAY_MAX_LANES: usize = 6;
+        let all_lanes = lane_last.len();
+        let expanded = self.cal_allday_expanded;
+        let folded = !expanded && all_lanes > ALLDAY_MAX_LANES;
+        let hidden_per_day: Vec<usize> = (0..days)
+            .map(|col| placed.iter().filter(|(lane, (c0, c1, _, _, _))| folded && *lane >= ALLDAY_MAX_LANES && *c0 <= col && col <= *c1).count())
+            .collect();
         let allday_row = (!placed.is_empty()).then(|| {
-            let lanes = lane_last.len();
-            let mut band = div().relative().flex_1().min_w_0().h(px(lanes as f32 * ALLDAY_ROW_H + 4.));
+            let lanes = if folded { ALLDAY_MAX_LANES } else { all_lanes };
+            let more_row = if folded { ALLDAY_ROW_H } else { 0. };
+            let mut band = div().relative().flex_1().min_w_0().h(px(lanes as f32 * ALLDAY_ROW_H + more_row + 4.));
             // Column dividers, under the bars.
             let mut dividers = h_flex().absolute().inset_0();
             for _ in 0..days {
@@ -950,6 +960,9 @@ impl AppRoot {
             }
             band = band.child(dividers);
             for (lane, (c0, c1, before, after, e)) in placed {
+                if folded && lane >= ALLDAY_MAX_LANES {
+                    continue;
+                }
                 let ev = e.clone();
                 band = band.child(
                     div()
@@ -973,6 +986,40 @@ impl AppRoot {
                         .child(allday_chip(e, before, after, &t, self.prefs.streamer_mode)),
                 );
             }
+            if folded {
+                let mut more = h_flex().absolute().left_0().right_0().top(px(2. + ALLDAY_MAX_LANES as f32 * ALLDAY_ROW_H)).h(px(ALLDAY_ROW_H - 2.));
+                for (col, n) in hidden_per_day.iter().enumerate() {
+                    more = more.child(
+                        div()
+                            .id(SharedString::from(format!("allday-more-{col}")))
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .px(px(2.))
+                            .when(*n > 0, |d| {
+                                d.cursor_pointer()
+                                    .child(
+                                        div()
+                                            .size_full()
+                                            .rounded(px(4.))
+                                            .bg(t.sidebar_item_background)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.))
+                                            .text_color(t.text_secondary)
+                                            .child(format!("+{n}")),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cal_allday_expanded = true;
+                                        cx.notify();
+                                    }))
+                            }),
+                    );
+                }
+                band = band.child(more);
+            }
+            let can_fold = all_lanes > ALLDAY_MAX_LANES;
             h_flex()
                 .w_full()
                 .items_start()
@@ -980,13 +1027,26 @@ impl AppRoot {
                 .border_color(t.border)
                 .child(
                     div()
+                        .id("allday-gutter")
                         .w(px(GUTTER_W))
                         .flex_none()
                         .py(px(4.))
                         .pr_2()
-                        .text_right()
+                        .flex()
+                        .justify_end()
+                        .items_center()
+                        .gap(px(3.))
                         .text_size(px(10.))
                         .text_color(t.text_tertiary)
+                        .when(can_fold, |d| {
+                            d.cursor_pointer()
+                                .hover(|d| d.text_color(t.text))
+                                .child(icon(if expanded { "chevron-down" } else { "chevron-right" }, 10., t.text_tertiary))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cal_allday_expanded = !this.cal_allday_expanded;
+                                    cx.notify();
+                                }))
+                        })
                         .child("all day"),
                 )
                 .child(band)
