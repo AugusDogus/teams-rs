@@ -53,6 +53,7 @@ impl AppRoot {
                 if open {
                     self.load_messages(true, cx);
                 }
+                self.note_call_chat_push(&ev.conversation_id, Some(&msg.sender_mri), cx);
                 self.typist_sent(&ev.conversation_id, &msg.sender_mri);
                 self.note_pushed_message(&ev.conversation_id, &msg, open, cx);
                 self.maybe_notify(&ev.conversation_id, msg, open, cx);
@@ -64,6 +65,7 @@ impl AppRoot {
                 if open {
                     self.load_messages(true, cx);
                 }
+                self.note_call_chat_push(&ev.conversation_id, None, cx);
             }
         }
     }
@@ -905,7 +907,6 @@ impl AppRoot {
                 async move { client.get_messages(&fetch_id, 50).await },
                 move |this, result, cx| {
                     let Ok(msgs) = result else { return };
-                    let last_iso = msgs.last().and_then(|m| m.composetime.clone());
                     let vms = build_message_list(&my_id, msgs);
                     // These chats never get a hydrated lastMessage from the
                     // sidebar API, so the prefetcher can't see them go stale —

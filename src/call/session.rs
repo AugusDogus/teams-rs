@@ -195,6 +195,9 @@ enum CallControl {
 pub struct CallHandle {
     state: watch::Receiver<CallState>,
     roster: watch::Receiver<Vec<CallParticipant>>,
+    /// The meeting's chat thread: known from the target for a thread or a
+    /// running call, learned from the join for a meeting link.
+    thread: watch::Receiver<Option<String>>,
     control: mpsc::UnboundedSender<CallControl>,
     /// Local mic activity, published by the media plane once it's up.
     local: Arc<std::sync::Mutex<Option<LocalMic>>>,
@@ -228,6 +231,12 @@ impl CallHandle {
     /// A receiver that changes whenever the roster changes.
     pub fn roster_watch(&self) -> watch::Receiver<Vec<CallParticipant>> {
         self.roster.clone()
+    }
+
+    /// The meeting's chat thread id, once known (`None` for a 1:1 call, or
+    /// before a meeting link has resolved).
+    pub fn thread_id(&self) -> Option<String> {
+        self.thread.borrow().clone()
     }
 
     /// Whether our mic currently hears speech (RNNoise VAD, gated by mute).
@@ -346,13 +355,14 @@ pub fn join_call(
 ) -> CallHandle {
     let (state_tx, state_rx) = watch::channel(CallState::Connecting);
     let (roster_tx, roster_rx) = watch::channel(Vec::new());
+    let (thread_tx, thread_rx) = watch::channel(target.thread_id());
     let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
     let local: Arc<std::sync::Mutex<Option<LocalMic>>> = Arc::new(std::sync::Mutex::new(None));
     let state_for_err = state_tx.clone();
     let local2 = local.clone();
     rt.spawn(async move {
         if let Err(e) = run_call(
-            tokens, my_id, my_name, target, media, state_tx, roster_tx, ctl_rx, local2, warm,
+            tokens, my_id, my_name, target, media, state_tx, roster_tx, thread_tx, ctl_rx, local2, warm,
         )
         .await
         {
@@ -363,9 +373,24 @@ pub fn join_call(
     CallHandle {
         state: state_rx,
         roster: roster_rx,
+        thread: thread_rx,
         control: ctl_tx,
         local,
     }
+}
+
+/// A stand-in for a call that connects to nothing, so the call surface can
+/// be looked at without joining a meeting (`TEAMS_DEBUG_CALL=<chat id>`):
+/// connected, nobody else in it, its chat the given conversation. The
+/// senders are kept alive for the process so no watcher sees the channel
+/// close and takes the call for ended.
+pub fn stub_call(thread: Option<String>) -> CallHandle {
+    let (state_tx, state) = watch::channel(CallState::Connected);
+    let (roster_tx, roster) = watch::channel(Vec::new());
+    let (thread_tx, thread) = watch::channel(thread);
+    let (control, ctl_rx) = mpsc::unbounded_channel();
+    std::mem::forget((state_tx, roster_tx, thread_tx, ctl_rx));
+    CallHandle { state, roster, thread, control, local: Arc::new(std::sync::Mutex::new(None)) }
 }
 
 /// The full call flow. Returns when the call ends (leave, meeting end, or error).
@@ -378,6 +403,7 @@ async fn run_call(
     media: MediaOptions,
     state_tx: watch::Sender<CallState>,
     roster_tx: watch::Sender<Vec<CallParticipant>>,
+    thread_tx: watch::Sender<Option<String>>,
     mut control: mpsc::UnboundedReceiver<CallControl>,
     local: Arc<std::sync::Mutex<Option<LocalMic>>>,
     warm: Option<Arc<CallingSession>>,
@@ -449,6 +475,9 @@ async fn run_call(
                     .await
                     .context("epconv")?;
             log::debug!("epconv {:.1}s", started.elapsed().as_secs_f32());
+            if let Some(m) = &meeting {
+                let _ = thread_tx.send(Some(m.group_chat.thread_id.clone()));
+            }
             let preferences = meeting.as_ref().map(|_| json!({"shouldResurrect": "resurrect"}));
             (controller, meeting, preferences)
         }

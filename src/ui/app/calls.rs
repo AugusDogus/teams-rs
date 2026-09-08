@@ -88,6 +88,15 @@ impl AppRoot {
     pub(super) fn join_from_prejoin(&mut self, cx: &mut Context<Self>) {
         let Some(pre) = self.prejoin.take() else { return };
         let target = pre.target.clone();
+        // A direct call's chat is the 1:1 conversation; a meeting's thread
+        // comes from the call once it is known.
+        self.call_chat_direct = match &target {
+            crate::call::Target::Mri(mri) => Some(one_on_one_thread_id(&self.my_id, mri.trim_start_matches("8:orgid:"))),
+            _ => None,
+        };
+        self.call_chat_open = false;
+        self.call_chat.clear();
+        self.call_chat_unseen = 0;
         let media = MediaOptions {
             mic: MicSource::Default,
             mic_device: pre.mic_device.clone(),
@@ -166,6 +175,10 @@ impl AppRoot {
         self.call_sharing = false;
         self.call_share_requested = None;
         self.call_devices = None;
+        self.call_chat_open = false;
+        self.call_chat.clear();
+        self.call_chat_direct = None;
+        self.call_chat_unseen = 0;
         self.video_images.clear();
         self.close_call_window(cx);
         cx.notify();
@@ -980,8 +993,17 @@ impl AppRoot {
     }
 
     /// In-call surface: header (title, timer), participant tiles, control bar.
-    pub(super) fn render_call_overlay(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_call_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
+        // The chat box lives in whichever window hosts the call, so its
+        // focus and clearing happen here rather than in the main render.
+        if self.call_chat_open && std::mem::take(&mut self.call_chat_focus_pending) {
+            let handle = self.call_chat_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if std::mem::take(&mut self.call_chat_clear_pending) {
+            self.call_chat_input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
         // Video: resolve frames into GPU images up front (needs &mut for the cache).
         let frames: Vec<(usize, VideoFrame)> = self.call.as_ref().map(|c| c.video_frames()).unwrap_or_default();
         let mut video: HashMap<usize, Arc<gpui::RenderImage>> = HashMap::new();
@@ -1228,9 +1250,11 @@ impl AppRoot {
             // lets the stage shrink to what's left above the control bar
             // instead of growing to the image's natural size.
             .child(
+                h_flex().flex_1().min_h_0().child(
                 div()
                     .flex_1()
-                    .min_h_0()
+                    .min_w_0()
+                    .h_full()
                     .overflow_hidden()
                     .flex()
                     .flex_col()
@@ -1255,7 +1279,8 @@ impl AppRoot {
                         // scaled to width and got clipped instead of letterboxed.
                         let strip_h = tile_w * 0.62 + 4.;
                         let stage_h = (window.viewport_size().height - px(44. + 92. + 48. + 16. + strip_h)).max(px(120.));
-                        let stage_w = (window.viewport_size().width - px(48.)).max(px(160.));
+                        let chat_w = if self.call_chat_open { call_chat::CALL_CHAT_W } else { 0. };
+                        let stage_w = (window.viewport_size().width - px(48. + chat_w)).max(px(160.));
                         // Letterbox by hand (gpui's Contain scaled to width here).
                         let (fw, fh) = frames
                             .iter()
@@ -1295,6 +1320,9 @@ impl AppRoot {
                         d.child(div().text_size(px(12.)).text_color(t.text_secondary).child("Starting your screen share…"))
                     })
                     .child(grid),
+                )
+                // The meeting chat, beside the stage.
+                .when(self.call_chat_open, |d| d.child(self.render_call_chat_panel(t, cx))),
             )
             // Control bar
             .child(
@@ -1378,6 +1406,46 @@ impl AppRoot {
                             );
                         }
                         wrap
+                    })
+                    .child({
+                        // Chat: the meeting's chat in a panel beside the stage,
+                        // with a count of what arrived while it was closed.
+                        let open = self.call_chat_open;
+                        let unseen = self.call_chat_unseen;
+                        let has_chat = self.call_chat_conv().is_some();
+                        div()
+                            .relative()
+                            .child(
+                                Self::call_button(
+                                    "call-chat",
+                                    "message-square",
+                                    "Chat",
+                                    if open { t.accent } else { t.overlay_strong },
+                                    if open { gpui::white() } else { t.text },
+                                    has_chat,
+                                    t,
+                                )
+                                .when(has_chat, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_chat(cx)))),
+                            )
+                            .when(!open && unseen > 0, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-4.))
+                                        .right(px(-6.))
+                                        .min_w(px(18.))
+                                        .h(px(18.))
+                                        .px(px(5.))
+                                        .rounded_full()
+                                        .bg(t.danger)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(11.))
+                                        .text_color(gpui::white())
+                                        .child(format!("{unseen}")),
+                                )
+                            })
                     })
                     .child(
                         Self::call_button("call-leave", "phone-off", "Leave", t.danger, gpui::white(), true, t)

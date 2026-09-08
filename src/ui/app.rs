@@ -18,6 +18,7 @@ mod folders;
 mod presence;
 mod calendar;
 mod calls;
+mod call_chat;
 mod typing;
 mod activity;
 mod profile;
@@ -1330,6 +1331,20 @@ pub struct AppRoot {
     video_images: HashMap<usize, (u64, Arc<gpui::RenderImage>)>,
     /// When media came up, for the call timer.
     call_connected_at: Option<std::time::Instant>,
+    /// The meeting chat beside the call: whether its panel is open, its
+    /// messages, how many arrived while it was closed, and its box.
+    call_chat_open: bool,
+    call_chat: Vec<MessageVm>,
+    /// The 1:1 conversation of a direct call; a meeting's thread comes from
+    /// the call itself (see `call_chat_conv`).
+    call_chat_direct: Option<String>,
+    call_chat_unseen: usize,
+    call_chat_sending: bool,
+    call_chat_clear_pending: bool,
+    call_chat_focus_pending: bool,
+    call_chat_input: Entity<TextareaState>,
+    call_chat_scroll: ScrollHandle,
+    call_chat_smooth: SmoothScroll,
     /// Meeting title shown in the call surface (from the link).
     call_title: String,
     /// Pre-join screen (devices, mute) shown before actually joining.
@@ -1673,6 +1688,13 @@ impl AppRoot {
         cx.subscribe(&thread_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
                 this.send_thread_reply(cx);
+            }
+        })
+        .detach();
+        let call_chat_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Type a message").auto_grow(1, 5).submit_on_enter(true));
+        cx.subscribe(&call_chat_input, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { shift: false, .. } = event {
+                this.send_call_chat(cx);
             }
         })
         .detach();
@@ -2053,6 +2075,16 @@ impl AppRoot {
             call_share_requested: None,
             video_images: HashMap::new(),
             call_connected_at: None,
+            call_chat_open: false,
+            call_chat: Vec::new(),
+            call_chat_direct: None,
+            call_chat_unseen: 0,
+            call_chat_sending: false,
+            call_chat_clear_pending: false,
+            call_chat_focus_pending: false,
+            call_chat_input,
+            call_chat_scroll: ScrollHandle::new(),
+            call_chat_smooth: SmoothScroll::default(),
             call_title: String::new(),
             prejoin: None,
             call_tick_running: false,
@@ -2102,6 +2134,15 @@ impl AppRoot {
         // TEAMS_DEBUG_JOIN=<meeting link>: skip the pre-join and join right away.
         // TEAMS_DEBUG_CAMERA=test additionally sends a synthetic camera pattern
         // once connected (headless video pipeline check).
+        // TEAMS_DEBUG_CALL=<chat id>: show the call surface over a stand-in
+        // call whose chat is that conversation, without joining anything.
+        if let Ok(conv) = std::env::var("TEAMS_DEBUG_CALL") {
+            this.call = Some(crate::call::stub_call(Some(conv)));
+            this.call_title = "Call".into();
+            this.call_connected_at = Some(std::time::Instant::now());
+            this.start_call_tick(cx);
+            cx.notify();
+        }
         if let Ok(url) = std::env::var("TEAMS_DEBUG_JOIN") {
             this.start_call(&url, cx);
             this.join_from_prejoin(cx);
@@ -2719,6 +2760,7 @@ impl Render for AppRoot {
             | self.cal_smooth.tick(&ScrollTarget::from(&self.cal_scroll))
             | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
             | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll))
+            | self.call_chat_smooth.tick(&ScrollTarget::from(&self.call_chat_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
             | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))
             | self.activity_smooth.tick(&uniform_target(&self.activity_scroll))

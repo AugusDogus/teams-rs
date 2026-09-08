@@ -20,5 +20,5 @@ pub mod warm;
 
 pub use join::{JoinParams, JoinRequest, MeetingContext};
 pub use peek::{start_roster_peek, PeekTarget, RosterPeek};
-pub use session::{join_call, CallHandle, CallParticipant, CallState, Target};
+pub use session::{join_call, stub_call, CallHandle, CallParticipant, CallState, Target};
 pub use warm::CallingSession;
