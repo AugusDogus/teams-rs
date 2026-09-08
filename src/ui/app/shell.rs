@@ -78,7 +78,7 @@ impl AppRoot {
             .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
             .filter(|c| c.unread && !c.muted && seen.insert(c.id.as_str()))
             .count();
-        let count = (unread_chats + self.activity_unread()) as u64;
+        let count = (unread_chats + self.activity_unread() + self.followed_threads.iter().filter(|f| f.unread).count()) as u64;
         if self.badge_shown == Some(count) {
             return;
         }

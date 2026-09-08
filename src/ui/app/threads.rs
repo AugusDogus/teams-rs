@@ -39,7 +39,8 @@ impl AppRoot {
                 }
                 match result {
                     Ok(page) => {
-                        let (roots, threads) = build_thread_view(&my_id, page.posts);
+                        let (roots, threads, follows) = build_thread_view(&my_id, page.posts);
+                        this.thread_follow.extend(follows);
                         let changed = roots != this.messages || threads != this.channel_threads;
                         if !silent {
                             this.loading_messages_since = None;
@@ -119,6 +120,7 @@ impl AppRoot {
                     this.thread_slide = Some(WidthTween::new(0.));
                 }
                 this.open_thread = Some(id.clone());
+                this.mark_thread_read_if_followed(&id, cx);
             this.fetch_thread_images(&this.open_thread.clone().unwrap_or_default(), cx);
                 this.thread_focus_pending = true;
                 cx.notify();
@@ -231,6 +233,25 @@ impl AppRoot {
                     .border_b_1()
                     .border_color(t.border)
                     .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Thread"))
+                    .child(div().flex_1())
+                    .child({
+                        let following = self.thread_follow.get(root_id).is_some_and(|f| f.following());
+                        let root = root_id.to_string();
+                        div()
+                            .id("thread-follow")
+                            .px(px(8.))
+                            .py(px(3.))
+                            .mr(px(6.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(if following { t.accent } else { t.border })
+                            .text_size(px(12.))
+                            .text_color(if following { t.accent } else { t.text_secondary })
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(if following { "Following" } else { "Follow" })
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_thread_follow(&root, cx)))
+                    })
                     .child(
                         div()
                             .id("thread-close")

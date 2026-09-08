@@ -516,6 +516,9 @@ impl Message {
             .iter()
             .filter_map(|e| {
                 let key = e.get("key")?.as_str()?.to_string();
+                if key == "follow" {
+                    return None;
+                }
                 let users: Vec<String> = e
                     .get("users")
                     .and_then(|u| u.as_array())
@@ -549,6 +552,10 @@ impl Message {
             .iter()
             .filter_map(|e| {
                 let key = e.get("key")?.as_str()?.to_string();
+                // "follow" is the thread-follow marker, not a reaction.
+                if key == "follow" {
+                    return None;
+                }
                 let users: Vec<&serde_json::Value> = e
                     .get("users")
                     .and_then(|u| u.as_array())
@@ -908,8 +915,19 @@ mod chat_listing_tests {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PostsResponse {
-    #[serde(default)]
+    /// `null` on a channel without any (a Followed threads page of a
+    /// channel with no threads), so it is read as empty.
+    #[serde(default, deserialize_with = "null_as_empty")]
     pub posts: Vec<ChannelPost>,
+}
+
+/// A list the service sends as `null` when it is empty.
+fn null_as_empty<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
 }
 
 /// One thread: the root message and its replies (`threadedPostsOnly=true`
@@ -925,6 +943,30 @@ pub struct ChannelPost {
     pub message: Option<Message>,
     #[serde(default)]
     pub replies: Option<PostReplies>,
+    /// Our relation to the thread: following it, and how far into it we
+    /// have read.
+    #[serde(default)]
+    pub rc_metadata_response: Option<RcMetadataResponse>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RcMetadataResponse {
+    #[serde(default)]
+    pub rc_metadata: Option<RcMetadata>,
+    #[serde(default)]
+    pub status_code: u16,
+}
+
+/// "none", "implicitFollow" (we posted or replied) or "explicitFollow";
+/// `l2ch` is the id of the last reply we have read.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RcMetadata {
+    #[serde(default)]
+    pub follow_state: String,
+    #[serde(default)]
+    pub l2ch: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

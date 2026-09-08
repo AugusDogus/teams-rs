@@ -388,12 +388,16 @@ pub(in crate::ui) fn rel_time(iso: &str) -> Option<String> {
 pub(super) fn build_thread_view(
     my_id: &str,
     mut posts: Vec<crate::api::models::ChannelPost>,
-) -> (Vec<MessageVm>, HashMap<String, Vec<MessageVm>>) {
+) -> (Vec<MessageVm>, HashMap<String, Vec<MessageVm>>, HashMap<String, ThreadFollow>) {
     posts.sort_by_key(|p| p.id.parse::<i64>().unwrap_or(i64::MAX));
     let mut roots = Vec::new();
     let mut threads = HashMap::new();
+    let mut follows = HashMap::new();
     for post in posts {
         let root_id = post.id.clone();
+        if let Some(rc) = post.rc_metadata_response.as_ref().and_then(|r| r.rc_metadata.as_ref()) {
+            follows.insert(root_id.clone(), ThreadFollow { state: rc.follow_state.clone(), read_until: rc.l2ch.unwrap_or(0) });
+        }
         let tag = |mut vms: Vec<MessageVm>| {
             for vm in &mut vms {
                 vm.thread_root = Some(root_id.clone());
@@ -407,7 +411,22 @@ pub(super) fn build_thread_view(
             threads.insert(root_id, replies);
         }
     }
-    (roots, threads)
+    (roots, threads, follows)
+}
+
+/// Our relation to a channel thread, from its rcMetadata.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(super) struct ThreadFollow {
+    /// "none", "implicitFollow" or "explicitFollow".
+    pub(super) state: String,
+    /// The id of the last reply we have read.
+    pub(super) read_until: i64,
+}
+
+impl ThreadFollow {
+    pub(super) fn following(&self) -> bool {
+        self.state.ends_with("Follow")
+    }
 }
 
 pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {

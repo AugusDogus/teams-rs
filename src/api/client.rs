@@ -33,6 +33,9 @@ enum GraphBody {
     None,
 }
 
+/// Channels known to be classic (no threads modality), in the cache dir.
+const CLASSIC_CHANNELS_FILE: &str = "classic-channels.json";
+
 fn trace_request(method: &str, url: &str) {
     let delta = if url.contains("syncState=") { " [delta]" } else { "" };
     log::debug!(target: "teams_client::api", "{method} {}{delta}", url.split('?').next().unwrap_or(url));
@@ -68,7 +71,17 @@ impl TeamsClient {
         Self {
             http: reqwest::Client::new(),
             tokens,
-            classic_channels: Arc::default(),
+            // Remembered across launches: a classic channel refuses the
+            // threads query every time, so ask it once ever.
+            classic_channels: Arc::new(std::sync::Mutex::new(crate::store::load(CLASSIC_CHANNELS_FILE).unwrap_or_default())),
+        }
+    }
+
+    fn note_classic_channel(&self, channel_id: &str) {
+        if let Ok(mut c) = self.classic_channels.lock() {
+            if c.insert(channel_id.to_string()) {
+                crate::store::save(CLASSIC_CHANNELS_FILE, &*c);
+            }
         }
     }
 
@@ -1288,9 +1301,7 @@ impl TeamsClient {
             Ok(page) => page,
             Err(e) if e.to_string().contains("undefined modality") => {
                 log::info!("channel {channel_id} is a classic channel (no threads modality); using its roots page alone");
-                if let Ok(mut c) = self.classic_channels.lock() {
-                    c.insert(channel_id.to_string());
-                }
+                self.note_classic_channel(channel_id);
                 return Ok(roots);
             }
             Err(e) => return Err(e),
@@ -1323,9 +1334,13 @@ impl TeamsClient {
     }
 
     async fn channel_posts_page(&self, channel_id: &str, team_id: &str, query: &str) -> Result<crate::api::models::PostsResponse> {
+        self.channel_posts_page_sized(channel_id, team_id, query, 40).await
+    }
+
+    async fn channel_posts_page_sized(&self, channel_id: &str, team_id: &str, query: &str, page_size: u32) -> Result<crate::api::models::PostsResponse> {
         let token = self.tokens.token(consts::RES_CSA).await?;
         let url = format!(
-            "{}/api/csa/{}/api/v1/containers/{}/posts?{}&pageSize=40&teamId={}",
+            "{}/api/csa/{}/api/v1/containers/{}/posts?{}&pageSize={page_size}&teamId={}",
             consts::API_BASE,
             consts::REGION,
             encode_conv_id(channel_id),
@@ -1716,6 +1731,72 @@ impl TeamsClient {
     /// Send an HTML message to a conversation. Returns on 201.
     pub async fn send_message(&self, conv_id: &str, html: &str) -> Result<()> {
         self.post_message(conv_id, html, serde_json::json!({}), &[]).await
+    }
+
+    /// Follow or unfollow a channel thread, the two writes the official
+    /// client makes: the thread's rcmetadata flag (`f` 1 to follow, 3 to
+    /// stop) and a `follow` emotion on its root (1 on, 0 off).
+    pub async fn set_thread_follow(&self, channel_id: &str, root_id: &str, follow: bool) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let me = self.tokens.user_id().await;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/8:orgid:{me}/conversations/{}/rcmetadata/{root_id}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(channel_id)
+        );
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(token)
+            .json(&json!({ "f": if follow { 1 } else { 3 } }))
+            .send()
+            .await
+            .context("thread follow request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("thread follow returned {status}: {}", truncate(&text));
+        }
+        self.set_message_property(channel_id, root_id, "emotions", json!({ "key": "follow", "value": if follow { 1 } else { 0 } })).await
+    }
+
+    /// We have read a thread up to `latest_reply_id`.
+    pub async fn mark_thread_read(&self, channel_id: &str, root_id: &str, latest_reply_id: i64) -> Result<()> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!(
+            "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/rcmetadata/{root_id}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(channel_id)
+        );
+        trace_request("PUT", &url);
+        let resp = self.http.put(&url).bearer_auth(token).json(&json!({ "ch": latest_reply_id })).send().await.context("thread read request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("thread read returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
+    /// A channel's threads with our follow state, the page the official
+    /// client's Followed threads view asks each channel for.
+    pub async fn followed_thread_page(&self, channel_id: &str, team_id: &str) -> Result<crate::api::models::PostsResponse> {
+        // Classic channels have no threads to follow and refuse the query;
+        // once one has said so it isn't asked again.
+        if self.classic_channels.lock().map(|c| c.contains(channel_id)).unwrap_or(false) {
+            return Ok(crate::api::models::PostsResponse::default());
+        }
+        match self.channel_posts_page_sized(channel_id, team_id, "threadedPostsOnly=true&includeRcMetadata=true", 20).await {
+            Ok(page) => Ok(page),
+            Err(e) if e.to_string().contains("undefined modality") => {
+                self.note_classic_channel(channel_id);
+                Ok(crate::api::models::PostsResponse::default())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Add people to a group chat. `share_history_time` is what the official

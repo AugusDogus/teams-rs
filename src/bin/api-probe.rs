@@ -114,6 +114,36 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "followed" => {
+            // Followed threads across every channel, with whether they hold
+            // replies we haven't read (read-only).
+            let updates = client.list_updates(None).await?;
+            let mut channels: Vec<(String, String, String)> = Vec::new();
+            for t in &updates.teams {
+                for c in t.channels.iter().chain(t.available_channels.iter()) {
+                    channels.push((c.id.clone(), t.id.clone(), c.display_name.clone().unwrap_or_default()));
+                }
+            }
+            println!("{} channels", channels.len());
+            for (channel, team, name) in channels {
+                let page = match client.followed_thread_page(&channel, &team).await {
+                    Ok(p) => p,
+                    Err(e) => {
+                        println!("  {name}: {e:#}");
+                        continue;
+                    }
+                };
+                for post in page.posts {
+                    let Some(rc) = post.rc_metadata_response.as_ref().and_then(|r| r.rc_metadata.as_ref()) else { continue };
+                    if rc.follow_state == "none" {
+                        continue;
+                    }
+                    let latest = post.replies.as_ref().map(|r| r.messages.iter().filter_map(|m| m.id.parse::<i64>().ok()).max().unwrap_or(0)).unwrap_or(0);
+                    let unread = latest > rc.l2ch.unwrap_or(0);
+                    println!("  {name}: root {} {} replies latest={latest} read_until={:?} unread={unread} state={}", post.id, post.replies.as_ref().map(|r| r.messages.len()).unwrap_or(0), rc.l2ch, rc.follow_state);
+                }
+            }
+        }
         "members" => {
             // Membership changes with the conversation spelled out: only
             // for a test group. members <conv> add|remove <object id> [share]

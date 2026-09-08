@@ -149,6 +149,7 @@ impl AppRoot {
         self.view = AppView::Activity;
         self.composer_focus_pending = true;
         self.load_activity(cx);
+        self.refresh_followed_threads(cx);
         cx.notify();
     }
 
@@ -366,18 +367,24 @@ impl AppRoot {
         .track_scroll(&self.activity_scroll)
         .size_full();
         let target = uniform_target(&self.activity_scroll);
-        div()
-            .id("activity")
-            .relative()
+        v_flex()
             .size_full()
-            .py(px(6.))
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
-                this.activity_smooth.on_wheel(&uniform_target(&this.activity_scroll), e, window.viewport_size(), true);
-                cx.notify();
-            }))
-            .map(|d| self.autoscroll_on_middle_click(d, &target, cx))
-            .child(list)
-            .child(crate::ui::scrollbar::vertical(&target, &self.activity_bar))
+            .children(self.render_followed_section(&t, cx))
+            .child(
+                div()
+                    .id("activity")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .py(px(6.))
+                    .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                        this.activity_smooth.on_wheel(&uniform_target(&this.activity_scroll), e, window.viewport_size(), true);
+                        cx.notify();
+                    }))
+                    .map(|d| self.autoscroll_on_middle_click(d, &target, cx))
+                    .child(list)
+                    .child(crate::ui::scrollbar::vertical(&target, &self.activity_bar)),
+            )
             .into_any_element()
     }
 

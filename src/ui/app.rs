@@ -24,6 +24,8 @@ mod profile;
 use profile::*;
 mod gifs;
 mod members;
+mod follow;
+use follow::*;
 use activity::*;
 pub(in crate::ui) use activity::ActivityCard;
 
@@ -1121,6 +1123,11 @@ pub struct AppRoot {
     failed_send: Option<FailedSend>,
     /// Channels: replies per thread root, shown in the thread panel.
     channel_threads: HashMap<String, Vec<MessageVm>>,
+    /// Our follow state per thread root, from the channels we have loaded.
+    thread_follow: HashMap<String, ThreadFollow>,
+    /// Threads we follow with replies we haven't read, across channels.
+    followed_threads: Vec<FollowedThread>,
+    followed_fetched_at: Option<std::time::Instant>,
     /// The thread panel's root message id, while open.
     open_thread: Option<String>,
     /// The panel sliding open (width eased from zero).
@@ -1904,6 +1911,9 @@ impl AppRoot {
             status_shown: None,
             failed_send: None,
             channel_threads: HashMap::new(),
+            thread_follow: HashMap::new(),
+            followed_threads: Vec::new(),
+            followed_fetched_at: None,
             open_thread: None,
             thread_slide: None,
             toggle_flipped: None,
