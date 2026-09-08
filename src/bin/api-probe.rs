@@ -35,6 +35,45 @@ async fn main() -> Result<()> {
                 println!("  {} {:?} {:?} ({} items)", folder.id, folder.name, folder.folder_type, folder.conversation_folder_items.len());
             }
         }
+        "unread" => {
+            // What the service calls unread right now: chats and channels
+            // from /updates, and the newest activity feed rows.
+            let text = client.list_updates_raw().await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            for key in ["chats", "channels"] {
+                for c in v.get(key).and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                    let read = c.get("isRead").and_then(|x| x.as_bool());
+                    if read == Some(false) {
+                        let last = c.get("lastMessage").cloned().unwrap_or_default();
+                        println!(
+                            "{key} unread: {:?} id={} type={:?} last={:?} from={:?} muted={:?} horizon={:?}",
+                            c.get("title").or(c.get("displayName")).and_then(|x| x.as_str()).unwrap_or("-"),
+                            c.get("id").and_then(|x| x.as_str()).unwrap_or("-"),
+                            c.get("chatType").and_then(|x| x.as_str()),
+                            last.get("composeTime").and_then(|x| x.as_str()),
+                            last.get("imDisplayName").and_then(|x| x.as_str()),
+                            c.get("isMuted").or(c.get("alerts")),
+                            c.get("consumptionHorizon").and_then(|x| x.as_str()),
+                        );
+                    }
+                }
+                let n = v.get(key).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                println!("{key}: {n} total");
+            }
+            let msgs = client.get_messages("48:notifications", 8).await?;
+            for m in msgs {
+                let a = m.properties.as_ref().and_then(|p| p.get("activity")).cloned().unwrap_or_default();
+                println!(
+                    "activity {} {:?} {:?} in {:?} by {:?} deleted={}",
+                    m.id,
+                    a.get("activityType").and_then(|x| x.as_str()),
+                    a.get("activityTimestamp").and_then(|x| x.as_str()),
+                    a.get("sourceThreadTopic").and_then(|x| x.as_str()),
+                    a.get("sourceUserImDisplayName").and_then(|x| x.as_str()),
+                    m.properties.as_ref().and_then(|p| p.get("deletetime")).is_some()
+                );
+            }
+        }
         "props" => {
             let v = client.get_user_properties().await?;
             let keys: Vec<_> = v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
