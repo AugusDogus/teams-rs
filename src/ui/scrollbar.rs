@@ -245,13 +245,18 @@ pub fn vertical(handle: &ScrollTarget, state: &Rc<ScrollbarState>) -> impl IntoE
             window.on_mouse_event({
                 let handle = handle.clone();
                 let state = state.clone();
-                move |event: &MouseDownEvent, phase, window, _| {
+                move |event: &MouseDownEvent, phase, window, cx| {
                     if phase != gpui::DispatchPhase::Bubble
                         || event.button != MouseButton::Left
                         || !track.contains(&event.position)
                     {
                         return;
                     }
+                    // The press is the bar's alone: the bar has no hitbox, so
+                    // whatever it overlays still counts as hovered, and would
+                    // otherwise take the press too (a GIF tile under the
+                    // thumb sent its GIF).
+                    cx.stop_propagation();
                     handle.drag_started();
                     if geometry.thumb.contains(&event.position) {
                         state.grab_offset.set(Some(f32::from(event.position.y - geometry.thumb.top())));
@@ -276,6 +281,16 @@ pub fn vertical(handle: &ScrollTarget, state: &Rc<ScrollbarState>) -> impl IntoE
                     let Some(grab) = state.grab_offset.get() else {
                         return;
                     };
+                    // A release the bar never saw (its surface closed under
+                    // the drag, or the button came up outside the window)
+                    // ends the drag at the next movement instead of
+                    // resuming it when the surface reappears.
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        state.grab_offset.set(None);
+                        handle.drag_ended();
+                        window.refresh();
+                        return;
+                    }
                     scroll_to(&handle, offset_for_thumb_top(track.top(), event.position.y - px(grab), &geometry), geometry.max_offset);
                     window.refresh();
                 }
