@@ -53,6 +53,8 @@ pub struct OrgPerson {
     pub title: String,
     pub department: String,
     pub email: String,
+    /// Their office ("Chicago Corporate").
+    pub location: String,
     pub reports: usize,
 }
 
@@ -301,6 +303,7 @@ impl TeamsClient {
             title: n.get("jobTitle").and_then(|x| x.as_str()).unwrap_or("").into(),
             department: n.get("department").and_then(|x| x.as_str()).unwrap_or("").into(),
             email: n.get("email").and_then(|x| x.as_str()).unwrap_or("").into(),
+            location: n.get("location").and_then(|x| x.as_str()).unwrap_or("").into(),
             reports: n.get("transitiveReportsCount").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
         };
         let list = |path: &str| -> Vec<OrgPerson> {
@@ -320,4 +323,4 @@ impl TeamsClient {
 }
 
 /// The card's org explorer query, cut down to the fields the chart draws.
-const ORG_QUERY: &str = "query useOrgExplorerQueryRef_OrganizationQuery($personIds: OneGQL_PersonIdsInput!, $directsToLoad: Int!, $worksWithToLoad: Int!, $isMto: Boolean = false) { orgexplorer { personInFocusV2(personIds: $personIds, isMto: $isMto) { aadObjectId email fullName isMe jobTitle department transitiveReportsCount id managerChainTopToBottom { nodes { aadObjectId fullName email department jobTitle transitiveReportsCount directReportsCount id } } directs(first: $directsToLoad) { edges { node { aadObjectId fullName email jobTitle department transitiveReportsCount id } } } workingWith(first: $worksWithToLoad) { nodes { aadObjectId fullName email jobTitle department id } } } } }";
+const ORG_QUERY: &str = "query useOrgExplorerQueryRef_OrganizationQuery($personIds: OneGQL_PersonIdsInput!, $directsToLoad: Int!, $worksWithToLoad: Int!, $isMto: Boolean = false) { orgexplorer { personInFocusV2(personIds: $personIds, isMto: $isMto) { aadObjectId email fullName isMe jobTitle department location transitiveReportsCount id managerChainTopToBottom { nodes { aadObjectId fullName email department jobTitle location transitiveReportsCount directReportsCount id } } directs(first: $directsToLoad) { edges { node { aadObjectId fullName email jobTitle department location transitiveReportsCount id } } } workingWith(first: $worksWithToLoad) { nodes { aadObjectId fullName email jobTitle department location id } } } } }";

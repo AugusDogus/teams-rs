@@ -1,27 +1,20 @@
 //! The profile card that opens when a person's avatar is hovered, as the
 //! official client's: who they are, their presence and hours, how to reach
-//! them, and an org chart tab. Its data comes from the People Cards
-//! service, fetched once per person per session.
+//! them, and a way into the organization view. Its data comes from the
+//! People Cards service, fetched once per person per session.
 
 use std::time::Duration;
 
 use super::*;
-use crate::api::{OrgChart, OrgPerson, PeopleCard, PersonRef};
+use crate::api::{PeopleCard, PersonRef};
 use crate::ui::hover_intent::Tick;
 
-/// The card as it is open: whose, where, and which tab.
+/// The card as it is open: whose and where.
 #[derive(Clone)]
 pub(super) struct ProfileCardState {
     pub(super) user_id: String,
     pub(super) name: String,
     pub(super) pos: gpui::Point<Pixels>,
-    pub(super) tab: CardTab,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CardTab {
-    Card,
-    Org,
 }
 
 /// The pointer rests this long on an avatar before the card opens.
@@ -88,14 +81,14 @@ impl AppRoot {
         }
         if self.profile_card.is_none() && self.profile_hover.is_open() {
             if let Some((id, name, pos)) = self.profile_pending.clone() {
-                self.profile_card = Some(ProfileCardState { user_id: id.clone(), name: name.clone(), pos, tab: CardTab::Card });
+                self.profile_card = Some(ProfileCardState { user_id: id.clone(), name: name.clone(), pos });
                 self.ensure_people_card(&id, &name, cx);
                 cx.notify();
             }
         }
     }
 
-    fn ensure_people_card(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+    pub(super) fn ensure_people_card(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         if self.people_cards.contains_key(id) || !self.people_loading.insert(id.to_string()) {
             return;
         }
@@ -118,7 +111,7 @@ impl AppRoot {
         );
     }
 
-    fn ensure_org_chart(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+    pub(super) fn ensure_org_chart(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         if self.org_charts.contains_key(id) || !self.people_loading.insert(format!("org:{id}")) {
             return;
         }
@@ -132,7 +125,7 @@ impl AppRoot {
                 this.people_loading.remove(&format!("org:{key}"));
                 match result {
                     Ok(org) => {
-                        this.fetch_avatars_for(org_people_ids(&org), cx);
+                        this.fetch_avatars_for(org::org_people_ids(&org), cx);
                         this.org_charts.insert(key, org);
                         cx.notify();
                     }
@@ -143,7 +136,7 @@ impl AppRoot {
     }
 
     /// Open (or start) the 1:1 chat with the card's person.
-    fn message_person(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+    pub(super) fn message_person(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         let person = Person { object_id: id.to_string(), display_name: name.to_string(), email: None };
         self.profile_card = None;
         self.profile_hover.reset();
@@ -213,24 +206,13 @@ impl AppRoot {
                 let (uid, uname) = (uid.clone(), uname.clone());
                 move |this, _, _, cx| this.message_person(&uid, &uname, cx)
             })))
-            .child(
-                action("profile-org", "users", "Org")
-                    .when(state.tab == CardTab::Org, |d| d.bg(t.sidebar_item_background))
-                    .on_click(cx.listener({
-                        let (uid, uname) = (uid.clone(), uname.clone());
-                        move |this, _, _, cx| {
-                            if let Some(c) = this.profile_card.as_mut() {
-                                c.tab = if c.tab == CardTab::Org { CardTab::Card } else { CardTab::Org };
-                            }
-                            this.ensure_org_chart(&uid, &uname, cx);
-                            cx.notify();
-                        }
-                    })),
-            );
-        let body: AnyElement = match (state.tab, card.as_ref()) {
-            (CardTab::Org, _) => self.render_org_tab(&state.user_id, &t, cx),
-            (CardTab::Card, Some(c)) => self.render_card_body(c, &t),
-            (CardTab::Card, None) => div()
+            .child(action("profile-org", "users", "Org").on_click(cx.listener({
+                let (uid, uname) = (uid.clone(), uname.clone());
+                move |this, _, _, cx| this.open_org_modal(&uid, &uname, org::OrgTab::Organization, cx)
+            })));
+        let body: AnyElement = match card.as_ref() {
+            Some(c) => self.render_card_body(c, &t),
+            None => div()
                 .px(px(14.))
                 .py(px(18.))
                 .flex()
@@ -269,7 +251,7 @@ impl AppRoot {
     }
 
     /// The card's facts: presence and hours, then how to reach them.
-    fn render_card_body(&self, c: &PeopleCard, t: &Theme) -> AnyElement {
+    pub(super) fn render_card_body(&self, c: &PeopleCard, t: &Theme) -> AnyElement {
         let mut lines: Vec<String> = Vec::new();
         // "Last seen 53 m ago · Free"
         let seen = chrono::DateTime::parse_from_rfc3339(&c.last_active)
@@ -352,81 +334,4 @@ impl AppRoot {
         }
         v_flex().child(facts).child(contact).into_any_element()
     }
-
-    /// The org tab: the chain above, the person, their directs, and who
-    /// they work with.
-    fn render_org_tab(&self, user_id: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let Some(org) = self.org_charts.get(user_id) else {
-            return div()
-                .px(px(14.))
-                .py(px(18.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .text_color(t.text_tertiary)
-                .child(crate::ui::motion::spinner("org-loading", 13., t.text_tertiary))
-                .child("Loading the org chart…")
-                .into_any_element();
-        };
-        let row = |p: &OrgPerson, highlight: bool, cx: &mut Context<Self>| {
-            let (pid, pname) = (p.id.clone(), p.name.clone());
-            h_flex()
-                .id(SharedString::from(format!("org-{}", p.id)))
-                .px(px(8.))
-                .py(px(5.))
-                .gap(px(8.))
-                .items_center()
-                .rounded(px(7.))
-                .when(highlight, |d| d.bg(t.sidebar_item_background))
-                .cursor_pointer()
-                .hover(|d| d.bg(t.overlay))
-                .child(self.look().avatar_el(&self.shown_name(&p.name), &p.id, Some(&p.id), 26.))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().min_w_0().truncate().text_size(px(12.5)).text_color(t.text).child(self.name_el(&p.name)))
-                        .child(div().min_w_0().truncate().text_size(px(11.)).text_color(t.text_tertiary).child(p.title.clone())),
-                )
-                .when(p.reports > 0, |d| d.child(div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(format!("{}", p.reports))))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    // Walk the chart: the card moves to this person.
-                    if let Some(c) = this.profile_card.as_mut() {
-                        c.user_id = pid.clone();
-                        c.name = pname.clone();
-                    }
-                    this.ensure_people_card(&pid, &pname, cx);
-                    this.ensure_org_chart(&pid, &pname, cx);
-                    cx.notify();
-                }))
-        };
-        let label = |text: &'static str| div().px(px(8.)).pt(px(8.)).pb(px(2.)).text_size(px(11.)).text_color(t.text_tertiary).child(text);
-        let mut list = v_flex().id("org-chart").px(px(6.)).max_h(px(380.)).overflow_y_scroll();
-        if !org.chain.is_empty() {
-            list = list.child(label("Reports to"));
-            for p in &org.chain {
-                list = list.child(row(p, false, cx));
-            }
-        }
-        list = list.child(row(&org.person, true, cx));
-        if !org.directs.is_empty() {
-            list = list.child(label("Direct reports"));
-            for p in &org.directs {
-                list = list.child(row(p, false, cx));
-            }
-        }
-        if !org.works_with.is_empty() {
-            list = list.child(label("Works with"));
-            for p in org.works_with.iter().take(8) {
-                list = list.child(row(p, false, cx));
-            }
-        }
-        list.into_any_element()
-    }
-}
-
-/// Avatars for the chart's people, once the chart is in hand.
-pub(super) fn org_people_ids(org: &OrgChart) -> Vec<String> {
-    org.chain.iter().chain(org.directs.iter()).chain(org.works_with.iter().take(8)).map(|p| p.id.clone()).collect()
 }

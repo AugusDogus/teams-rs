@@ -21,6 +21,7 @@ mod calls;
 mod typing;
 mod activity;
 mod profile;
+mod org;
 use profile::*;
 mod gifs;
 mod members;
@@ -1234,6 +1235,12 @@ pub struct AppRoot {
     badge_shown: Option<u64>,
     /// The profile card over a hovered avatar, and the hover that opens it.
     profile_card: Option<ProfileCardState>,
+    /// The organization view opened from a card.
+    org_modal: Option<org::OrgModalState>,
+    /// The view holds keyboard focus while open, so Escape reaches the
+    /// root instead of a text field beneath it.
+    org_focus: FocusHandle,
+    org_focus_pending: bool,
     profile_hover: HoverIntent,
     /// The avatar under the pointer: who, their name, and where.
     profile_pending: Option<(String, String, gpui::Point<Pixels>)>,
@@ -1988,6 +1995,9 @@ impl AppRoot {
             activity_bar: ScrollbarState::new(),
             badge_shown: None,
             profile_card: None,
+            org_modal: None,
+            org_focus: cx.focus_handle(),
+            org_focus_pending: false,
             profile_hover: Self::profile_hover_intent(),
             profile_pending: None,
             people_cards: HashMap::new(),
@@ -2797,6 +2807,9 @@ impl Render for AppRoot {
         if std::mem::take(&mut self.video_focus_pending) && self.video_player.is_some() {
             window.focus(&self.video_focus, cx);
         }
+        if std::mem::take(&mut self.org_focus_pending) && self.org_modal.is_some() {
+            window.focus(&self.org_focus, cx);
+        }
         if let Some(text) = self.composer_insert_pending.take() {
             self.input.update(cx, |state, cx| state.insert(text, window, cx));
             let handle = self.input.read(cx).focus_handle(cx);
@@ -3089,6 +3102,7 @@ impl Render for AppRoot {
             .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
             .when_some(self.profile_card.clone(), |d, state| d.child(self.render_profile_card(state, cx)))
             .when_some(self.gif_picker, |d, pos| d.child(self.render_gif_picker(pos, cx)))
+            .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })

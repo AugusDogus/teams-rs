@@ -9,6 +9,10 @@ use gpui::{svg, AssetSource, Hsla, Result, SharedString, Styled, Svg};
 const ICONS: &[(&str, &[u8])] = &[
     ("icons/appearance.svg", include_bytes!("../../assets/icons/appearance.svg")),
     ("icons/arrow-left.svg", include_bytes!("../../assets/icons/arrow-left.svg")),
+    ("icons/arrow-right.svg", include_bytes!("../../assets/icons/arrow-right.svg")),
+    ("icons/house.svg", include_bytes!("../../assets/icons/house.svg")),
+    ("icons/info.svg", include_bytes!("../../assets/icons/info.svg")),
+    ("icons/chevron-left.svg", include_bytes!("../../assets/icons/chevron-left.svg")),
     ("icons/check.svg", include_bytes!("../../assets/icons/check.svg")),
     ("icons/search.svg", include_bytes!("../../assets/icons/search.svg")),
     ("icons/send.svg", include_bytes!("../../assets/icons/send.svg")),

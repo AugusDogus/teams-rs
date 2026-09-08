@@ -202,16 +202,18 @@ pub(super) enum Layer {
     ProfileCard,
     GifPicker,
     RenameDialog,
+    OrgModal,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 18] = [
+    const STACK: [Layer; 19] = [
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
         Layer::ImageMenu,
         Layer::Lightbox,
+        Layer::OrgModal,
         Layer::MembersMenu,
         Layer::CalendarsMenu,
         Layer::NewSectionDialog,
@@ -249,6 +251,7 @@ impl AppRoot {
             Layer::ProfileCard => self.profile_card.is_some(),
             Layer::GifPicker => self.gif_picker.is_some(),
             Layer::RenameDialog => self.rename_dialog.is_some(),
+            Layer::OrgModal => self.org_modal.is_some(),
         }
     }
 
@@ -290,6 +293,10 @@ impl AppRoot {
             Layer::MsgMenu => self.msg_menu = None,
             Layer::GifPicker => self.gif_picker = None,
             Layer::RenameDialog => self.rename_dialog = None,
+            Layer::OrgModal => {
+                self.org_modal = None;
+                self.composer_focus_pending = true;
+            }
             Layer::ProfileCard => {
                 self.profile_card = None;
                 self.profile_pending = None;
