@@ -238,6 +238,22 @@ impl SidebarView {
         }
 
         let avatar = look.chat_avatar_el(chat, 32.);
+        // A person's avatar opens their profile card on hover.
+        let avatar: AnyElement = match chat.user_id.clone() {
+            Some(uid) => {
+                let name = chat.title.clone();
+                div()
+                    .id(SharedString::from(format!("person-anchor-{uid}")))
+                    .flex_none()
+                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                        let (uid, name, hovered, pos) = (uid.clone(), name.clone(), *hovered, window.mouse_position());
+                        this.with_app(cx, move |app, cx| app.person_anchor_hover(&uid, &name, hovered, pos, cx));
+                    }))
+                    .child(avatar)
+                    .into_any_element()
+            }
+            None => avatar,
+        };
         let menu_id = chat.id.clone();
         let menu_unread = chat.unread;
         // A presence dot on people (1:1 chats), as the official client shows.

@@ -1433,6 +1433,7 @@ impl AppRoot {
             32.,
             cx,
         );
+        let avatar = self.person_anchor(avatar, msg.sender_id.clone().unwrap_or_default(), msg.sender.clone(), cx);
         h_flex()
             .w_full()
             .gap(px(10.))

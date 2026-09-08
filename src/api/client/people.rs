@@ -215,8 +215,11 @@ impl TeamsClient {
             if out.email.is_empty() {
                 out.email = first("emailAddresses", "/value/address");
             }
-            if out.office.is_empty() {
-                out.office = first("workDetails", "/value/office");
+            // The person record names the office ("Chicago Corporate"); the
+            // card header's location is the department again.
+            let office = first("workDetails", "/value/office");
+            if !office.is_empty() {
+                out.office = office;
             }
             if out.title.is_empty() {
                 out.title = first("workDetails", "/value/jobTitle");

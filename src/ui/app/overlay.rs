@@ -183,11 +183,12 @@ pub(super) enum Layer {
     ReactionPicker,
     EventFlyout,
     EventModal,
+    ProfileCard,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 15] = [
+    const STACK: [Layer; 16] = [
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
@@ -201,6 +202,7 @@ impl Layer {
         Layer::SidebarMenu,
         Layer::MsgMenu,
         Layer::ReactionPicker,
+        Layer::ProfileCard,
         Layer::EventFlyout,
         Layer::EventModal,
     ];
@@ -224,6 +226,7 @@ impl AppRoot {
             Layer::ReactionPicker => self.reaction_picker.is_some(),
             Layer::EventFlyout => self.event_flyout.is_some(),
             Layer::EventModal => self.event_modal.is_some(),
+            Layer::ProfileCard => self.profile_card.is_some(),
         }
     }
 
@@ -259,6 +262,11 @@ impl AppRoot {
             }
             Layer::SidebarMenu => self.sidebar_menu = None,
             Layer::MsgMenu => self.msg_menu = None,
+            Layer::ProfileCard => {
+                self.profile_card = None;
+                self.profile_pending = None;
+                self.profile_hover.reset();
+            }
             Layer::ReactionPicker => {
                 self.reaction_picker = None;
                 self.autoscroll = None;

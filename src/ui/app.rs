@@ -20,6 +20,8 @@ mod calendar;
 mod calls;
 mod typing;
 mod activity;
+mod profile;
+use profile::*;
 use activity::*;
 pub(in crate::ui) use activity::ActivityCard;
 
@@ -1170,6 +1172,15 @@ pub struct AppRoot {
     activity_bar: std::rc::Rc<ScrollbarState>,
     /// The unread count last put on the launcher icon.
     badge_shown: Option<u64>,
+    /// The profile card over a hovered avatar, and the hover that opens it.
+    profile_card: Option<ProfileCardState>,
+    profile_hover: HoverIntent,
+    /// The avatar under the pointer: who, their name, and where.
+    profile_pending: Option<(String, String, gpui::Point<Pixels>)>,
+    /// Cards and org charts fetched this session, by object id.
+    people_cards: HashMap<String, crate::api::PeopleCard>,
+    org_charts: HashMap<String, crate::api::OrgChart>,
+    people_loading: HashSet<String>,
     /// Who is composing, per conversation, from typing pushes.
     typing_by_conv: HashMap<String, Vec<typing::Typist>>,
     /// The conversation we last told we were typing, and when.
@@ -1879,6 +1890,12 @@ impl AppRoot {
             activity_smooth: SmoothScroll::default(),
             activity_bar: ScrollbarState::new(),
             badge_shown: None,
+            profile_card: None,
+            profile_hover: Self::profile_hover_intent(),
+            profile_pending: None,
+            people_cards: HashMap::new(),
+            org_charts: HashMap::new(),
+            people_loading: HashSet::new(),
             typing_by_conv: HashMap::new(),
             typing_sent: None,
             notify_sound: None,
@@ -2575,6 +2592,7 @@ impl Render for AppRoot {
             Tick::Waiting => window.request_animation_frame(),
             Tick::Idle => {}
         }
+        self.tick_profile_hover(window, cx);
         if self.seen_hover.tick(false, pointer, clip) == Tick::Waiting {
             window.request_animation_frame();
         }
@@ -2972,6 +2990,7 @@ impl Render for AppRoot {
             .when_some(self.new_section_dialog.clone(), |d, conv| d.child(self.render_new_section_dialog(conv, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
+            .when_some(self.profile_card.clone(), |d, state| d.child(self.render_profile_card(state, cx)))
             .when_some(self.lightbox.clone(), |d, oid| {
                 d.child(self.render_lightbox(&oid, window, cx))
             })
