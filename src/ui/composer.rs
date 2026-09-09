@@ -57,12 +57,19 @@ pub(super) const MAX_W: f32 = 900.;
 
 /// Lay `el` out as the composer box is: centred, at most `MAX_W` wide with
 /// the box's side padding, so what sits above the box lines up with it.
+/// The air at the composer's sides: what the transcript's padding leaves
+/// above the box and the hint's line leaves below.
+pub(super) const SIDE_PAD: f32 = 24.;
+
+/// The composer's column: centred, capped at its width, padded at the
+/// sides like the box. What sits above the box (a reply or edit card, the
+/// staged attachments) goes through here so its edges meet the box's.
 pub(super) fn composer_column(el: impl IntoElement) -> gpui::Div {
     div()
         .w_full()
         .flex()
         .justify_center()
-        .child(div().w_full().max_w(px(MAX_W)).px(px(16.)).child(el))
+        .child(div().w_full().max_w(px(MAX_W)).px(px(SIDE_PAD)).child(el))
 }
 
 impl Render for ComposerView {
@@ -166,10 +173,7 @@ impl Render for ComposerView {
                     .w_full()
                     .max_w(px(MAX_W))
                     .when_some(picker, |col, picker| col.child(picker))
-                    // Even air around the box: the sides match what the
-                    // transcript's padding leaves above and the hint's line
-                    // leaves below.
-                    .px(px(24.))
+                    .px(px(SIDE_PAD))
                     .pt(px(4.))
                     .pb(px(6.))
                     .child(

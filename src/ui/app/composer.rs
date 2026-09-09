@@ -180,8 +180,8 @@ impl AppRoot {
                 let preview: String = r.preview.chars().take(80).collect();
                 h_flex()
                     .min_w_0()
-                    .gap(px(4.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.name_el(&r.author)))
+                    .gap(px(10.))
+                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(self.name_el(&r.author)))
                     .child(div().min_w_0().truncate().text_color(t.text_tertiary).child(preview))
                     .into_any_element()
             })
