@@ -1,8 +1,8 @@
 diff --git a/crates/gpui_wgpu/src/wgpu_renderer.rs b/crates/gpui_wgpu/src/wgpu_renderer.rs
-index b0cd40a..f6539b2 100644
+index 81d669d..772eb6a 100644
 --- a/crates/gpui_wgpu/src/wgpu_renderer.rs
 +++ b/crates/gpui_wgpu/src/wgpu_renderer.rs
-@@ -416,8 +416,8 @@ impl WgpuRenderer {
+@@ -459,8 +459,8 @@ impl WgpuRenderer {
              format: surface_format,
              width: clamped_width.max(1),
              height: clamped_height.max(1),
@@ -13,7 +13,7 @@ index b0cd40a..f6539b2 100644
                  .filter(|mode| surface_caps.present_modes.contains(mode))
                  .unwrap_or(wgpu::PresentMode::Fifo),
              desired_maximum_frame_latency: 2,
-@@ -2017,7 +2017,7 @@ impl WgpuRenderer {
+@@ -2085,7 +2085,7 @@ impl WgpuRenderer {
          self.surface_config.width = width;
          self.surface_config.height = height;
          self.surface_config.alpha_mode = alpha_mode;
@@ -22,8 +22,8 @@ index b0cd40a..f6539b2 100644
              self.surface_config.present_mode = mode;
          }
  
-@@ -2241,3 +2241,22 @@ mod tests {
-         assert_eq!(std::mem::size_of::<PolychromeSprite>(), 24 * 4);
+@@ -2326,3 +2326,22 @@ mod tests {
+         assert_eq!(std::mem::size_of::<PolychromeSprite>() % 8, 0);
      }
  }
 +
