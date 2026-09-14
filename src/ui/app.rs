@@ -1398,17 +1398,11 @@ pub struct AppRoot {
     call_chat_open: bool,
     /// The participants pane, in the chat's place beside the stage.
     call_people_open: bool,
-    call_chat: Vec<MessageVm>,
     /// The 1:1 conversation of a direct call; a meeting's thread comes from
     /// the call itself (see `call_chat_conv`).
     call_chat_direct: Option<String>,
     call_chat_unseen: usize,
-    call_chat_sending: bool,
-    call_chat_clear_pending: bool,
     call_chat_focus_pending: bool,
-    call_chat_input: Entity<TextareaState>,
-    call_chat_scroll: ScrollHandle,
-    call_chat_smooth: SmoothScroll,
     /// Meeting title shown in the call surface (from the link).
     call_title: String,
     /// Pre-join screen (devices, mute) shown before actually joining.
@@ -1539,7 +1533,10 @@ impl Render for CallWindow {
             if app.prejoin.is_some() {
                 app.render_prejoin(window, cx)
             } else if app.call.is_some() {
-                app.render_call_overlay(window, cx)
+                let surface = app.render_call_overlay(window, cx);
+                // The chat's menus and pickers belong in the window the chat is in.
+                let overlays = if app.call_chat_elsewhere() { app.render_chat_overlays(window, cx) } else { Vec::new() };
+                div().size_full().relative().child(surface).children(overlays).into_any_element()
             } else {
                 div().into_any_element()
             }
@@ -1794,13 +1791,6 @@ impl AppRoot {
         cx.subscribe(&thread_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
                 this.send_thread_reply(cx);
-            }
-        })
-        .detach();
-        let call_chat_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Type a message").auto_grow(1, 5).submit_on_enter(true));
-        cx.subscribe(&call_chat_input, |this, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                this.send_call_chat(cx);
             }
         })
         .detach();
@@ -2229,15 +2219,9 @@ impl AppRoot {
             call_connected_at: None,
             call_chat_open: false,
             call_people_open: false,
-            call_chat: Vec::new(),
             call_chat_direct: None,
             call_chat_unseen: 0,
-            call_chat_sending: false,
-            call_chat_clear_pending: false,
             call_chat_focus_pending: false,
-            call_chat_input,
-            call_chat_scroll: ScrollHandle::new(),
-            call_chat_smooth: SmoothScroll::default(),
             call_title: String::new(),
             prejoin: None,
             call_tick_running: false,
@@ -2983,7 +2967,6 @@ impl Render for AppRoot {
             | self.cal_smooth.tick(&ScrollTarget::from(&self.cal_scroll))
             | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
             | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll))
-            | self.call_chat_smooth.tick(&ScrollTarget::from(&self.call_chat_scroll))
             | self.event_preview_smooth.tick(&ScrollTarget::from(&self.event_preview_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
             | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))
@@ -3016,6 +2999,7 @@ impl Render for AppRoot {
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
             AppView::Activity => self.render_activity(cx).into_any_element(),
             AppView::Chat if self.channel_files.is_some() => self.render_files_panel(cx).into_any_element(),
+            AppView::Chat if self.call_chat_elsewhere() => self.render_chat_elsewhere(cx),
             AppView::Chat => self.render_transcript(cx).into_any_element(),
         };
         let main = v_flex()
@@ -3385,8 +3369,7 @@ impl Render for AppRoot {
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
             .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
-            .when_some(self.reaction_picker.clone(), |d, (id, pos)| d.child(self.render_reaction_picker(id, pos, cx)))
-            .when_some(self.msg_menu.clone(), |d, (loc, pos)| d.child(self.render_msg_menu(loc, pos, window, cx)))
+            .children(if self.call_chat_elsewhere() { Vec::new() } else { self.render_chat_overlays(window, cx) })
             .when_some(self.event_menu.clone(), |d, (ev, pos)| d.child(self.render_event_menu(ev, pos, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
@@ -3395,16 +3378,9 @@ impl Render for AppRoot {
             .when_some(self.rename_dialog.clone(), |d, conv| d.child(self.render_rename_dialog(conv, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
-            .when_some(self.profile_card.clone(), |d, state| d.child(self.render_profile_card(state, cx)))
-            .when_some(self.gif_picker, |d, pos| d.child(self.render_gif_picker(pos, cx)))
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
             .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)))
             .when_some(self.new_event.clone(), |d, draft| d.child(self.render_new_event(draft, window, cx)))
-            .when_some(self.lightbox.clone(), |d, oid| {
-                d.child(self.render_lightbox(&oid, window, cx))
-            })
-            // Above the lightbox: the image menu opens from there too.
-            .when_some(self.image_menu.clone(), |d, (oid, pos)| d.child(self.render_image_menu(oid, pos, cx)))
             .when_some(self.recap.clone(), |d, view| d.child(self.render_recap(&view, cx)))
             .when_some(self.text_viewer.clone(), |d, view| d.child(self.render_text_viewer(&view, cx)))
             .when(self.video_player.as_ref().is_some_and(|v| !v.inline), |d| d.child(self.render_video_player(player_image.clone(), cx)))
@@ -3417,6 +3393,45 @@ impl Render for AppRoot {
 }
 
 impl AppRoot {
+    /// The floating layers a chat can open (its menus, pickers, cards and
+    /// the lightbox), drawn in whichever window the chat is in.
+    pub(super) fn render_chat_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        if let Some((id, pos)) = self.reaction_picker.clone() {
+            out.push(self.render_reaction_picker(id, pos, cx).into_any_element());
+        }
+        if let Some((loc, pos)) = self.msg_menu.clone() {
+            out.push(self.render_msg_menu(loc, pos, window, cx).into_any_element());
+        }
+        if let Some(state) = self.profile_card.clone() {
+            out.push(self.render_profile_card(state, cx).into_any_element());
+        }
+        if let Some(pos) = self.gif_picker {
+            out.push(self.render_gif_picker(pos, cx).into_any_element());
+        }
+        if let Some(oid) = self.lightbox.clone() {
+            out.push(self.render_lightbox(&oid, window, cx).into_any_element());
+        }
+        // Above the lightbox: the image menu opens from there too.
+        if let Some((oid, pos)) = self.image_menu.clone() {
+            out.push(self.render_image_menu(oid, pos, cx).into_any_element());
+        }
+        out
+    }
+
+    /// The chat pane while its conversation is drawn in the meeting window.
+    fn render_chat_elsewhere(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .child(icon("message-square", 22., t.text_ghost))
+            .child(div().text_size(px(13.)).text_color(t.text_tertiary).child("This chat is open in the meeting window."))
+            .into_any_element()
+    }
+
 }
 
 // ---- view-model builders ----

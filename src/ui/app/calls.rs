@@ -97,7 +97,6 @@ impl AppRoot {
         };
         self.call_chat_open = false;
         self.call_people_open = false;
-        self.call_chat.clear();
         self.call_chat_unseen = 0;
         let media = MediaOptions {
             mic: MicSource::Default,
@@ -265,7 +264,6 @@ impl AppRoot {
         self.call_devices = None;
         self.call_chat_open = false;
         self.call_people_open = false;
-        self.call_chat.clear();
         self.call_chat_direct = None;
         self.call_chat_unseen = 0;
         self.video_images.clear();
@@ -1090,12 +1088,22 @@ impl AppRoot {
         // The chat box lives in whichever window hosts the call, so its
         // focus and clearing happen here rather than in the main render.
         if self.call_chat_open && std::mem::take(&mut self.call_chat_focus_pending) {
-            let handle = self.call_chat_input.read(cx).focus_handle(cx);
+            let handle = self.input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
-        if std::mem::take(&mut self.call_chat_clear_pending) {
-            self.call_chat_input.update(cx, |state, cx| state.set_value("", window, cx));
-        }
+        // The side panel is the chat (the main transcript, drawn here) or
+        // the participants; built ahead of the tree, as the transcript
+        // draws from the whole app.
+        let panel_theme = Theme::current(cx);
+        let side_panel: Option<AnyElement> = if self.call_chat_open {
+            Some(self.render_call_chat_panel(panel_theme, cx))
+        } else if self.call_people_open {
+            let roster = self.call.as_ref().map(|c| c.roster()).unwrap_or_default();
+            let me_id = format!("8:orgid:{}", self.my_id);
+            Some(self.render_call_people_panel(&roster, &me_id, panel_theme, cx))
+        } else {
+            None
+        };
         // Video: resolve frames into GPU images up front (needs &mut for the cache).
         let frames: Vec<(usize, VideoFrame)> = self.call.as_ref().map(|c| c.video_frames()).unwrap_or_default();
         let mut video: HashMap<usize, Arc<gpui::RenderImage>> = HashMap::new();
@@ -1428,8 +1436,7 @@ impl AppRoot {
                     .child(grid),
                 )
                 // The meeting chat or the participants, beside the stage.
-                .when(self.call_chat_open, |d| d.child(self.render_call_chat_panel(t, cx)))
-                .when(self.call_people_open && !self.call_chat_open, |d| d.child(self.render_call_people_panel(&roster, &me_id, t, cx))),
+                .children(side_panel),
             )
             // Control bar
             .child(
