@@ -1163,6 +1163,9 @@ impl AppRoot {
                         // 5 % tint on its own it left the button see-through
                         // over the messages it floats on.
                         let hover_bg = crate::theme::mix(t.raised, gpui::Hsla { a: 1., ..t.overlay }, t.overlay.a);
+                        // Pressed: a stronger solid fill, not a dimming of the
+                        // button (which likewise showed the messages through).
+                        let active_bg = crate::theme::mix(t.raised, gpui::Hsla { a: 1., ..t.overlay }, t.overlay.a * 2.5);
                         d.child(
                             div()
                                 .absolute()
@@ -1187,7 +1190,7 @@ impl AppRoot {
                                         .justify_center()
                                         .cursor_pointer()
                                         .hover(move |d| d.bg(hover_bg))
-                                        .active(|d| d.opacity(0.65))
+                                        .active(move |d| d.bg(active_bg))
                                         .child(icon("chevron-down", 16., t.text_secondary))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.transcript_smooth.glide_to_end(&ScrollTarget::from(&this.transcript_list));
