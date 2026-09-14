@@ -184,6 +184,9 @@ fn maximum_dimension(d: Point<f64>) -> f64 {
 }
 
 /// `cc::ScrollOffsetAnimationCurve` for `kMouseWheel` / `kInverseDelta`.
+/// How long the "Scroll to end" glide takes, whatever the distance.
+const GLIDE_TO_END_SECS: f64 = 0.35;
+
 struct Curve {
     initial: Point<f64>,
     target: Point<f64>,
@@ -328,6 +331,10 @@ pub struct SmoothScroll {
     fling: Option<fling::Curve>,
     finger: fling::Sampler,
     booster: fling::Booster,
+    /// The running curve is a glide to the end: when it is over, land at
+    /// the end proper (a list's range is an estimate until every item has
+    /// been measured, so the curve's target can fall short of it).
+    to_end: bool,
 }
 
 impl SmoothScroll {
@@ -336,8 +343,29 @@ impl SmoothScroll {
     /// target itself, as a scrolled `div` does; a list we intercept ahead of
     /// gets them applied here. `window` is the window's size: a fling is
     /// capped at three window heights, like Chromium's root viewport.
+    /// "Scroll to end": glide from where the view is to the end of the
+    /// content over a fixed, short time, the way T3 Code's list animates
+    /// its scroll to end, instead of jumping there.
+    pub fn glide_to_end(&mut self, handle: &ScrollTarget) {
+        let now = Instant::now();
+        self.fling = None;
+        self.booster.reset();
+        let shown = handle.clamp(self.shown.map(|(s, _)| s).unwrap_or_else(|| handle.offset()));
+        let target = point(shown.x, -handle.max_offset().y);
+        if to_px(to_f64(shown)) == to_px(to_f64(target)) {
+            handle.go_to_end();
+            return;
+        }
+        let mut curve = Curve::new(to_f64(shown), to_f64(target), now);
+        curve.total_duration = GLIDE_TO_END_SECS;
+        self.curve = Some(curve);
+        self.to_end = true;
+        self.shown = Some((shown, handle.position()));
+    }
+
     pub fn on_wheel(&mut self, handle: &ScrollTarget, e: &ScrollWheelEvent, window: Size<Pixels>, gpui_applied: bool) {
         let now = Instant::now();
+        self.to_end = false;
         // macOS supplies momentum events itself, including final pixel deltas.
         if !cfg!(target_os = "macos") && e.touch_phase == TouchPhase::Ended {
             self.fingers_lifted(handle, window, now);
@@ -462,6 +490,7 @@ impl SmoothScroll {
             }
             self.curve = None;
             self.fling = None;
+            self.to_end = false;
             self.booster.reset();
         }
         let shown = self.shown.map(|(s, _)| s).unwrap_or(current);
@@ -504,6 +533,10 @@ impl SmoothScroll {
         self.shown = Some((value, handle.position()));
         if curve.finished(t) || Self::hit_end(handle, value.y - shown.y) {
             self.curve = None;
+            if std::mem::take(&mut self.to_end) {
+                handle.go_to_end();
+                self.shown = Some((handle.offset(), handle.position()));
+            }
             false
         } else {
             true

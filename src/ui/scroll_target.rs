@@ -144,6 +144,19 @@ impl ScrollTarget {
         }
     }
 
+    /// The end proper: a list resumes following its tail (which also
+    /// clears whatever its estimated range fell short by), a `div` goes
+    /// to its maximum.
+    pub fn go_to_end(&self) {
+        match self {
+            ScrollTarget::Handle(h) => {
+                let o = h.offset();
+                h.set_offset(point(o.x, -h.max_offset().y));
+            }
+            ScrollTarget::List(l) => l.set_follow_mode(FollowMode::Tail),
+        }
+    }
+
     /// Scroll by a delta in offset space (negative moves the content up).
     pub fn scroll_by(&self, delta_y: Pixels) {
         match self {

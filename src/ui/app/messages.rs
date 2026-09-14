@@ -1189,7 +1189,7 @@ impl AppRoot {
                                         .child(icon("chevron-down", 14., t.text_secondary))
                                         .child("Scroll to end")
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.transcript_list.set_follow_mode(FollowMode::Tail);
+                                            this.transcript_smooth.glide_to_end(&ScrollTarget::from(&this.transcript_list));
                                             cx.notify();
                                         })),
                                 ),
