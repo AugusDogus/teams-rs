@@ -908,8 +908,9 @@ impl AppRoot {
                                             "prejoin-mic",
                                             if mic_on { "mic" } else { "mic-off" },
                                             if mic_on { "Mic on" } else { "Mic off" },
-                                            if mic_on { t.overlay_strong } else { t.danger },
-                                            if mic_on { t.text } else { gpui::white() },
+                                            // Lit when live, plain when off: the camera's rule too.
+                                            if mic_on { t.accent } else { t.overlay_strong },
+                                            if mic_on { gpui::white() } else { t.text },
                                             true,
                                             t,
                                         )
@@ -1341,8 +1342,8 @@ impl AppRoot {
                             "call-mic",
                             if muted { "mic-off" } else { "mic" },
                             if muted { "Unmute" } else { "Mute" },
-                            if muted { t.danger } else { t.overlay_strong },
-                            if muted { gpui::white() } else { t.text },
+                            if muted { t.overlay_strong } else { t.accent },
+                            if muted { t.text } else { gpui::white() },
                             true,
                             t,
                         )
