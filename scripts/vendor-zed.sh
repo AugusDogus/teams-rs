@@ -20,6 +20,12 @@
 #                                measurements, as hints) across its first
 #                                layout and width changes instead of zeroing
 #                                them, so the scroll range and scrollbar hold.
+#   zed-list-max-offset-padding.patch
+#                                `list`'s maximum scroll offset (the
+#                                scrollbar's range) includes its padding, as
+#                                its offsets do: without it, a position the
+#                                padding's height short of the end read as
+#                                the end.
 #   zed-notification-dismiss.patch
 #                                dismiss_system_notification() really closes
 #                                the notification: server ids are remembered

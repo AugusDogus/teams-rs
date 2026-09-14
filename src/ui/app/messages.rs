@@ -1011,6 +1011,28 @@ impl AppRoot {
         }
     }
 
+    /// Records the composer overlay's painted bounds, and asks for another
+    /// frame when its height changed: the list's bottom padding is taken
+    /// from the record at render time, a frame behind, and the frame that
+    /// would catch up is not otherwise requested.
+    fn composer_zone_recorder(&self, cx: &mut Context<Self>) -> AnyElement {
+        let zone = self.composer_zone.clone();
+        let me = cx.entity_id();
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, _, cx| {
+                let grew = zone.get().map(|b| b.size.height) != Some(bounds.size.height);
+                zone.set(Some(bounds));
+                if grew {
+                    cx.notify(me);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+
     pub(super) fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(root) = self.open_thread.clone() {
             let keys: Vec<String> = self
@@ -1173,7 +1195,7 @@ impl AppRoot {
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            .child(zone_recorder(&self.composer_zone))
+                            .child(self.composer_zone_recorder(cx))
                             .children(self.render_typing(&t))
                             .children(self.has_pending_attachments().then(|| self.render_pending_images(cx)))
                             .children(has_selection.then(|| self.render_compose_context(cx)).flatten())

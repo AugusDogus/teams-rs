@@ -1,0 +1,24 @@
+diff --git a/crates/gpui/src/elements/list.rs b/crates/gpui/src/elements/list.rs
+index 96658b1..ae81df3 100644
+--- a/crates/gpui/src/elements/list.rs
++++ b/crates/gpui/src/elements/list.rs
+@@ -875,12 +875,18 @@ impl StateInner {
+         };
+     }
+ 
++    /// How far the list scrolls, its padding included: the pixel offset
++    /// at the end (from the tail layout's offset within the top item) covers
++    /// the padding, so a maximum without it fell short of the real end by
++    /// the padding's height, and a scrollbar mapping offsets against it
++    /// read a position that far from the end as the end.
+     fn max_scroll_offset(&self) -> Pixels {
+         let bounds = self.last_layout_bounds.unwrap_or_default();
++        let padding = self.last_padding.unwrap_or_default();
+         let height = self
+             .scrollbar_drag_start_height
+             .unwrap_or_else(|| self.items.summary().height);
+-        (height - bounds.size.height).max(px(0.))
++        (height + padding.top + padding.bottom - bounds.size.height).max(px(0.))
+     }
+ 
+     fn visible_range(
