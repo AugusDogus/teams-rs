@@ -245,12 +245,19 @@ impl AppRoot {
     fn begin_cal_create(&mut self, col: usize, day: chrono::NaiveDate, y: Pixels, cx: &mut Context<Self>) {
         let Some(zone) = self.cal_col_zones.get(col).and_then(|z| z.get()) else { return };
         let minute = Self::minute_at(&zone, y);
-        // Not over an event: those take their own clicks.
-        let at = day.and_hms_opt((minute / 60).min(23) as u32, (minute % 60) as u32, 0).unwrap_or_default();
+        // Not over an event: those take their own clicks. Judged by the
+        // block as drawn, not the minutes it spans: a short meeting is drawn
+        // at least 18 px tall, and a press in that extra height is on it.
+        let offset = f32::from(y - zone.origin.y);
         let covered = self.events_on(day).iter().any(|e| {
-            !e.all_day
-                && e.start.is_some_and(|s| s.naive_local() <= at)
-                && e.end.is_some_and(|en| at < en.naive_local())
+            let (Some(s), Some(en)) = (e.start, e.end) else { return false };
+            if e.all_day {
+                return false;
+            }
+            let (s, en) = (s.naive_local(), en.naive_local());
+            let top = minutes_into(day, s) as f32 / 60. * HOUR_H;
+            let height = ((en - s).num_minutes().max(15) as f32 / 60. * HOUR_H).max(18.0);
+            offset >= top && offset < top + height
         });
         if covered {
             return;
@@ -1867,4 +1874,9 @@ mod lane_tests {
         assert_eq!(get("C"), (0, 2), "reuses A's lane, still in the 2-lane cluster with B");
         assert_eq!(get("D"), (0, 1), "its own cluster, full width");
     }
+}
+
+/// Minutes into `day` at `at` (a time on another day clamps to its edge).
+fn minutes_into(day: chrono::NaiveDate, at: chrono::NaiveDateTime) -> i64 {
+    (at - day.and_hms_opt(0, 0, 0).unwrap()).num_minutes().clamp(0, 24 * 60)
 }
