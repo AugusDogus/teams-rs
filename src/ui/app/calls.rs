@@ -908,9 +908,11 @@ impl AppRoot {
                                             "prejoin-mic",
                                             if mic_on { "mic" } else { "mic-off" },
                                             if mic_on { "Mic on" } else { "Mic off" },
-                                            // Lit when live, plain when off: the camera's rule too.
-                                            if mic_on { t.accent } else { t.overlay_strong },
-                                            if mic_on { gpui::white() } else { t.text },
+                                            // Off draws in the danger colour, on stays plain, mic
+                                            // and camera alike: what Meet and Zoom do, so the state
+                                            // to notice is the one that shows.
+                                            if mic_on { t.overlay_strong } else { t.danger },
+                                            if mic_on { t.text } else { gpui::white() },
                                             true,
                                             t,
                                         )
@@ -927,8 +929,8 @@ impl AppRoot {
                                             "prejoin-camera",
                                             if camera_on { "video" } else { "video-off" },
                                             if camera_on { "Camera on" } else { "Camera off" },
-                                            if camera_on { t.accent } else { t.overlay_strong },
-                                            if camera_on { gpui::white() } else { t.text },
+                                            if camera_on { t.overlay_strong } else { t.danger },
+                                            if camera_on { t.text } else { gpui::white() },
                                             has_camera,
                                             t,
                                         )
@@ -1342,8 +1344,8 @@ impl AppRoot {
                             "call-mic",
                             if muted { "mic-off" } else { "mic" },
                             if muted { "Unmute" } else { "Mute" },
-                            if muted { t.overlay_strong } else { t.accent },
-                            if muted { t.text } else { gpui::white() },
+                            if muted { t.danger } else { t.overlay_strong },
+                            if muted { gpui::white() } else { t.text },
                             true,
                             t,
                         )
@@ -1355,8 +1357,8 @@ impl AppRoot {
                             "call-video",
                             if cam { "video" } else { "video-off" },
                             if cam { "Camera on" } else { "Camera" },
-                            if cam { t.accent } else { t.overlay_strong },
-                            if cam { gpui::white() } else { t.text },
+                            if cam { t.overlay_strong } else { t.danger },
+                            if cam { t.text } else { gpui::white() },
                             true,
                             t,
                         )
