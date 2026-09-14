@@ -1580,7 +1580,7 @@ impl PreJoin {
         Self {
             target,
             title: meeting_title(url),
-            mic_on: true,
+            mic_on: false,
             camera_on: false,
             mic_device: None,
             speaker_device: None,
