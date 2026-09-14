@@ -18,6 +18,7 @@ impl AppRoot {
     pub(super) fn toggle_call_chat(&mut self, cx: &mut Context<Self>) {
         self.call_chat_open = !self.call_chat_open;
         if self.call_chat_open {
+            self.call_people_open = false;
             self.call_chat_unseen = 0;
             self.call_chat_focus_pending = true;
             self.load_call_chat(cx);

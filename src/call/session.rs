@@ -384,9 +384,9 @@ pub fn join_call(
 /// connected, nobody else in it, its chat the given conversation. The
 /// senders are kept alive for the process so no watcher sees the channel
 /// close and takes the call for ended.
-pub fn stub_call(thread: Option<String>) -> CallHandle {
+pub fn stub_call(thread: Option<String>, roster: Vec<CallParticipant>) -> CallHandle {
     let (state_tx, state) = watch::channel(CallState::Connected);
-    let (roster_tx, roster) = watch::channel(Vec::new());
+    let (roster_tx, roster) = watch::channel(roster);
     let (thread_tx, thread) = watch::channel(thread);
     let (control, ctl_rx) = mpsc::unbounded_channel();
     std::mem::forget((state_tx, roster_tx, thread_tx, ctl_rx));

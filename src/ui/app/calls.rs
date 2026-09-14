@@ -96,6 +96,7 @@ impl AppRoot {
             _ => None,
         };
         self.call_chat_open = false;
+        self.call_people_open = false;
         self.call_chat.clear();
         self.call_chat_unseen = 0;
         let media = MediaOptions {
@@ -173,6 +174,83 @@ impl AppRoot {
         .detach();
     }
 
+    /// The participants pane, in the chat's slot beside the stage.
+    pub(super) fn toggle_call_people(&mut self, cx: &mut Context<Self>) {
+        self.call_people_open = !self.call_people_open;
+        if self.call_people_open {
+            self.call_chat_open = false;
+        }
+        cx.notify();
+    }
+
+    /// Everyone in the call: face, name, and whether their microphone is
+    /// off, as the official client's participants pane lists them.
+    fn render_call_people_panel(&self, roster: &[crate::call::CallParticipant], me_id: &str, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover_bg = t.overlay;
+        let mut people: Vec<&crate::call::CallParticipant> = roster.iter().filter(|p| p.active).collect();
+        people.sort_by_key(|p| (p.id != me_id, p.name.to_lowercase()));
+        let in_roster = people.iter().any(|p| p.id == me_id);
+        let count = people.len() + usize::from(!in_roster);
+        let row = |id: String, name: String, is_me: bool, muted: bool, cx: &mut Context<Self>| {
+            let user_id = id.strip_prefix("8:orgid:").map(String::from);
+            h_flex()
+                .px(px(14.))
+                .py(px(6.))
+                .gap(px(10.))
+                .items_center()
+                .child(self.avatar_el(&self.shown_name(&name), &id, user_id.as_deref(), 32., cx))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .items_center()
+                        .text_size(px(13.))
+                        .text_color(t.text)
+                        .child(div().min_w_0().map(|d| self.name_clip(d)).child(self.name_el(&name)))
+                        .when(is_me, |d| d.child(div().flex_none().text_color(t.text_secondary).child("(You)"))),
+                )
+                .child(icon(if muted { "mic-off" } else { "mic" }, 14., if muted { t.danger } else { t.text_tertiary }))
+        };
+        let mut list = v_flex().py(px(6.));
+        list = list.child(div().px(px(14.)).py(px(6.)).text_size(px(12.)).text_color(t.text_tertiary).child(format!("In this meeting ({count})")));
+        if !in_roster {
+            list = list.child(row(format!("8:orgid:{}", self.my_id), self.my_name.clone(), true, self.call_muted, cx));
+        }
+        for p in people {
+            let is_me = p.id == me_id;
+            list = list.child(row(p.id.clone(), p.name.clone(), is_me, if is_me { self.call_muted } else { p.muted }, cx));
+        }
+        v_flex()
+            .w(px(call_chat::CALL_CHAT_W))
+            .flex_none()
+            .h_full()
+            .border_l_1()
+            .border_color(t.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(14.))
+                    .h(px(40.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Participants"))
+                    .child(
+                        div()
+                            .id("call-people-close")
+                            .p(px(4.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(icon("x", 14., t.text_secondary))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx))),
+                    ),
+            )
+            .child(div().id("call-people-scroll").flex_1().min_h_0().overflow_y_scroll().child(list))
+            .into_any_element()
+    }
+
     /// Leave the active call and hide the surface.
     pub(super) fn end_call(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = self.call.take() {
@@ -186,6 +264,7 @@ impl AppRoot {
         self.call_share_requested = None;
         self.call_devices = None;
         self.call_chat_open = false;
+        self.call_people_open = false;
         self.call_chat.clear();
         self.call_chat_direct = None;
         self.call_chat_unseen = 0;
@@ -1251,8 +1330,21 @@ impl AppRoot {
                             .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.call_title.clone()))
                             .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(status))
                             .child(div().flex_1())
-                            .child(icon("users", 14., t.text_tertiary))
-                            .child(div().text_size(px(12.)).text_color(t.text_tertiary).mr(px(12.)).child(format!("{count}"))),
+                            .child(
+                                h_flex()
+                                    .id("call-people-count")
+                                    .gap(px(4.))
+                                    .items_center()
+                                    .px(px(6.))
+                                    .h(px(24.))
+                                    .mr(px(8.))
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(t.overlay))
+                                    .child(icon("users", 14., t.text_tertiary))
+                                    .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{count}")))
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx))),
+                            ),
                     )
                     .child(window_controls_with(
                         window,
@@ -1293,7 +1385,7 @@ impl AppRoot {
                         // scaled to width and got clipped instead of letterboxed.
                         let strip_h = tile_w * 0.62 + 4.;
                         let stage_h = (window.viewport_size().height - px(44. + 92. + 48. + 16. + strip_h)).max(px(120.));
-                        let chat_w = if self.call_chat_open { call_chat::CALL_CHAT_W } else { 0. };
+                        let chat_w = if self.call_chat_open || self.call_people_open { call_chat::CALL_CHAT_W } else { 0. };
                         let stage_w = (window.viewport_size().width - px(48. + chat_w)).max(px(160.));
                         // Letterbox by hand (gpui's Contain scaled to width here).
                         let (fw, fh) = frames
@@ -1335,8 +1427,9 @@ impl AppRoot {
                     })
                     .child(grid),
                 )
-                // The meeting chat, beside the stage.
-                .when(self.call_chat_open, |d| d.child(self.render_call_chat_panel(t, cx))),
+                // The meeting chat or the participants, beside the stage.
+                .when(self.call_chat_open, |d| d.child(self.render_call_chat_panel(t, cx)))
+                .when(self.call_people_open && !self.call_chat_open, |d| d.child(self.render_call_people_panel(&roster, &me_id, t, cx))),
             )
             // Control bar
             .child(
@@ -1420,6 +1513,12 @@ impl AppRoot {
                             );
                         }
                         wrap
+                    })
+                    .child({
+                        // People: who is in the call, in a panel beside the stage.
+                        let open = self.call_people_open;
+                        Self::call_button("call-people", "users", "People", if open { t.accent } else { t.overlay_strong }, if open { gpui::white() } else { t.text }, true, t)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx)))
                     })
                     .child({
                         // Chat: the meeting's chat in a panel beside the stage,

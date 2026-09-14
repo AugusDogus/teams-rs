@@ -1396,6 +1396,8 @@ pub struct AppRoot {
     /// The meeting chat beside the call: whether its panel is open, its
     /// messages, how many arrived while it was closed, and its box.
     call_chat_open: bool,
+    /// The participants pane, in the chat's place beside the stage.
+    call_people_open: bool,
     call_chat: Vec<MessageVm>,
     /// The 1:1 conversation of a direct call; a meeting's thread comes from
     /// the call itself (see `call_chat_conv`).
@@ -2226,6 +2228,7 @@ impl AppRoot {
             video_images: HashMap::new(),
             call_connected_at: None,
             call_chat_open: false,
+            call_people_open: false,
             call_chat: Vec::new(),
             call_chat_direct: None,
             call_chat_unseen: 0,
@@ -2287,7 +2290,20 @@ impl AppRoot {
         // TEAMS_DEBUG_CALL=<chat id>: show the call surface over a stand-in
         // call whose chat is that conversation, without joining anything.
         if let Ok(conv) = std::env::var("TEAMS_DEBUG_CALL") {
-            this.call = Some(crate::call::stub_call(Some(conv)));
+            // Two stand-ins in the roster, one muted, for the participants pane.
+            let person = |id: &str, name: &str, muted: bool| crate::call::CallParticipant {
+                id: id.into(),
+                name: name.into(),
+                active: true,
+                video_source: None,
+                share_source: None,
+                video_slot: None,
+                audio_source: None,
+                dominant: false,
+                muted,
+            };
+            let roster = vec![person("8:orgid:stand-in-1", "Dana Whitfield", true), person("8:orgid:stand-in-2", "Marcus Bell", false)];
+            this.call = Some(crate::call::stub_call(Some(conv), roster));
             this.call_title = "Call".into();
             this.call_connected_at = Some(std::time::Instant::now());
             this.start_call_tick(cx);
