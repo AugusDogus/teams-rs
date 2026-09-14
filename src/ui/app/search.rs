@@ -493,7 +493,7 @@ impl AppRoot {
                     .mt(px(90.))
                     .w(px(560.))
                     .max_h(px(460.))
-                    .bg(t.raised)
+                    .map(|d| t.glass(d))
                     .rounded(px(12.))
                     .border_1()
                     .border_color(t.border_strong)

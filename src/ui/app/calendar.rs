@@ -316,7 +316,7 @@ impl AppRoot {
         let panel = v_flex()
             .w(px(180.))
             .p(px(4.))
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .rounded(px(10.))
             .border_1()
             .border_color(t.border_strong)
@@ -520,7 +520,7 @@ impl AppRoot {
             );
         }
         overlay::Overlay::popover("calendars-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
-            menu.bg(t.raised)
+            t.glass(menu)
                 .rounded(px(8.))
                 .border_1()
                 .border_color(t.border_strong)
@@ -598,7 +598,7 @@ impl AppRoot {
             .w(px(380.))
             .p(px(16.))
             .gap(px(4.))
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .rounded(px(10.))
             .border_1()
             .border_color(t.border_strong)
@@ -1009,7 +1009,7 @@ impl AppRoot {
                     .w(px(960.))
                     .max_w_full()
                     .max_h(px(720.))
-                    .bg(t.raised)
+                    .map(|d| t.glass(d))
                     .rounded(px(12.))
                     .border_1()
                     .border_color(t.border_strong)

@@ -129,7 +129,7 @@ impl AppRoot {
 
     /// Child views render from snapshots and read the theme as a global, so
     /// a palette change has to tell them.
-    pub(super) fn refresh_child_views(&self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn refresh_child_views(&self, cx: &mut Context<Self>) {
         self.sidebar.update(cx, |v, cx| v.refresh(cx));
         self.composer.update(cx, |v, cx| v.refresh(cx));
     }
@@ -526,7 +526,7 @@ impl AppRoot {
                 })));
         }
         overlay::Overlay::popover("members-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
-            list.bg(t.raised)
+            t.glass(list)
                 .rounded(px(8.))
                 .border_1()
                 .border_color(t.border_strong)
@@ -572,7 +572,7 @@ impl AppRoot {
             .px(px(12.))
             .py(px(7.))
             .rounded(px(9.))
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .border_1()
             .border_color(t.border_strong)
             .text_size(px(12.5))

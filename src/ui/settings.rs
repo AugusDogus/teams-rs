@@ -3,10 +3,12 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    div, px, AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement,
+    div, px, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::input::Input;
+use gpui_component::select::{Select, SelectState};
+use gpui_component::slider::{Slider, SliderState};
 use gpui_component::InteractiveElementExt as _;
 
 use super::app::{AppRoot, CloseAction};
@@ -127,6 +129,174 @@ fn card(theme: Theme, rows: Vec<gpui::Div>) -> gpui::Div {
 }
 
 impl AppRoot {
+    // ---- Settings > Appearance > Interface, Motion, Typography ----
+
+    pub(super) fn set_contrast(&mut self, contrast: u16, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.contrast == contrast {
+            return;
+        }
+        self.prefs.contrast = contrast;
+        self.prefs.save();
+        self.apply_theme(window, cx);
+    }
+
+    pub(super) fn set_glass_opacity(&mut self, opacity: u16, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.glass_opacity == opacity {
+            return;
+        }
+        self.prefs.glass_opacity = opacity;
+        self.prefs.save();
+        self.apply_theme(window, cx);
+    }
+
+    pub(super) fn set_panel_animation_ms(&mut self, ms: u16, cx: &mut Context<Self>) {
+        if self.prefs.panel_animation_ms == ms {
+            return;
+        }
+        self.prefs.panel_animation_ms = ms;
+        self.prefs.save();
+        super::motion::set_panel_ms(ms);
+        cx.notify();
+    }
+
+    pub(super) fn set_ui_font(&mut self, family: Option<String>, cx: &mut Context<Self>) {
+        if self.prefs.ui_font == family {
+            return;
+        }
+        self.prefs.ui_font = family;
+        self.prefs.save();
+        crate::theme::set_ui_font(self.prefs.ui_font.as_deref(), cx);
+        self.refresh_child_views(cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_mono_font(&mut self, family: Option<String>, cx: &mut Context<Self>) {
+        if self.prefs.mono_font == family {
+            return;
+        }
+        self.prefs.mono_font = family;
+        self.prefs.save();
+        crate::theme::set_mono_font(self.prefs.mono_font.as_deref(), cx);
+        self.refresh_child_views(cx);
+        cx.notify();
+    }
+
+    /// A slider with its value beside it and, once it has left its
+    /// default, a reset arrow before it, as T3 Code lays them out.
+    fn slider_control(
+        &self,
+        id: &'static str,
+        state: &Entity<SliderState>,
+        value_label: String,
+        at_default: bool,
+        reset_to: f32,
+        on_reset: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state_for_reset = state.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .when(!at_default, |d| {
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("{id}-reset")))
+                        .size(px(24.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme.overlay))
+                        .child(icon("rotate-ccw", 13., theme.text_tertiary))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            state_for_reset.update(cx, |s, cx| s.set_value(reset_to, window, cx));
+                            on_reset(this, window, cx);
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .h(px(24.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .bg(theme.inset)
+                    .flex()
+                    .items_center()
+                    .font_family(gpui_component::ActiveTheme::theme(&**cx).mono_font_family.clone())
+                    .text_size(px(11.5))
+                    .text_color(theme.text)
+                    .child(value_label),
+            )
+            .child(div().w(px(150.)).child(Slider::new(state)))
+            .into_any_element()
+    }
+
+    /// The rows under the palettes: contrast and glass, panel motion, and
+    /// the fonts.
+    fn render_interface_settings(&mut self, theme: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        let contrast = self.slider_control(
+            "contrast",
+            &self.contrast_slider,
+            format!("{}%", self.prefs.contrast),
+            self.prefs.contrast == 100,
+            100.,
+            |this, window, cx| this.set_contrast(100, window, cx),
+            theme,
+            cx,
+        );
+        let glass = self.slider_control(
+            "glass-opacity",
+            &self.glass_slider,
+            format!("{}%", self.prefs.glass_opacity),
+            self.prefs.glass_opacity == 80,
+            80.,
+            |this, window, cx| this.set_glass_opacity(80, window, cx),
+            theme,
+            cx,
+        );
+        let motion = self.slider_control(
+            "panel-animations",
+            &self.motion_slider,
+            format!("{} ms", self.prefs.panel_animation_ms),
+            self.prefs.panel_animation_ms == 200,
+            200.,
+            |this, _, cx| this.set_panel_animation_ms(200, cx),
+            theme,
+            cx,
+        );
+        let font_select = |state: &Entity<SelectState<Vec<SharedString>>>| {
+            div().w(px(220.)).child(Select::new(state).menu_max_h(px(320.)).search_placeholder("Search fonts")).into_any_element()
+        };
+        let ui_font = font_select(&self.ui_font_select);
+        let mono_font = font_select(&self.mono_font_select);
+        vec![
+            label("Interface").into_any_element(),
+            card(
+                theme,
+                vec![
+                    setting_row(theme, "Contrast", "Adjust the contrast of colors and borders across the interface.", contrast),
+                    setting_row(theme, "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", glass),
+                ],
+            )
+            .into_any_element(),
+            label("Motion").into_any_element(),
+            card(theme, vec![setting_row(theme, "Panel animations", "Set how fast panels open and close.", motion)]).into_any_element(),
+            label("Typography").into_any_element(),
+            card(
+                theme,
+                vec![
+                    setting_row(theme, "Interface font", "Everything outside code blocks and the terminal.", ui_font),
+                    setting_row(theme, "Monospace font", "Code blocks, diffs, file previews, and the terminal.", mono_font),
+                ],
+            )
+            .into_any_element(),
+        ]
+    }
+
     /// Show the settings page (the window's content becomes settings).
     /// Remember the toggle the user just flipped: its knob slides, while a
     /// knob merely being drawn stays put.
@@ -654,6 +824,7 @@ impl AppRoot {
                     .child(library)
                     .child(div().text_size(px(12.)).text_color(theme.text_tertiary).child("Choose a light and dark palette independently. System follows your device.")),
             )
+            .children(self.render_interface_settings(theme, cx))
             .into_any_element()
     }
 }
@@ -936,7 +1107,7 @@ impl AppRoot {
             .flex_col()
             .w(px(560.))
             .max_w_full()
-            .bg(theme.raised)
+            .map(|d| theme.glass(d))
             .rounded(px(12.))
             .border_1()
             .border_color(theme.border_strong)

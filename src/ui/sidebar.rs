@@ -624,7 +624,7 @@ impl SidebarView {
             } else {
                 body.with_animation(
                     animation_id,
-                    gpui::Animation::new(super::motion::PANEL).with_easing(super::motion::ease_out()),
+                    gpui::Animation::new(super::motion::panel()).with_easing(super::motion::ease_out()),
                     move |card, k| {
                         let b = from_b + (to_b - from_b) * k;
                         let x = from_x + (to_x - from_x) * k;
@@ -661,7 +661,7 @@ impl SidebarView {
             stack
                 .with_animation(
                     SharedString::from(format!("activity-stack-height-{}", open as u8)),
-                    gpui::Animation::new(super::motion::PANEL).with_easing(super::motion::ease_out()),
+                    gpui::Animation::new(super::motion::panel()).with_easing(super::motion::ease_out()),
                     move |stack, k| stack.h(px(from_h + (to_h - from_h) * k)),
                 )
                 .into_any_element()

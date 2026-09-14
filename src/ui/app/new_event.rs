@@ -632,7 +632,7 @@ impl AppRoot {
             .id("new-event-dialog")
             .w(w)
             .h(h)
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .rounded(px(10.))
             .border_1()
             .border_color(t.border_strong)
@@ -1670,7 +1670,7 @@ impl AppRoot {
         let optional = self.attendee_results_for_optional;
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let mut list = v_flex().w(px(360.)).p(px(4.)).bg(t.raised).rounded(px(10.)).border_1().border_color(t.border_strong).occlude();
+        let mut list = v_flex().w(px(360.)).p(px(4.)).map(|d| t.glass(d)).rounded(px(10.)).border_1().border_color(t.border_strong).occlude();
         for p in &self.attendee_results {
             let pick = p.clone();
             list = list.child(
@@ -2015,7 +2015,7 @@ impl AppRoot {
                 .into_any_element(),
         };
         let panel = div()
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .rounded(px(10.))
             .border_1()
             .border_color(t.border_strong)

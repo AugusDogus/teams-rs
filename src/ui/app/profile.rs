@@ -228,7 +228,7 @@ impl AppRoot {
             .id("profile-card-panel")
             .w(px(340.))
             .pb(px(12.))
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .rounded(px(12.))
             .border_1()
             .border_color(t.border_strong)

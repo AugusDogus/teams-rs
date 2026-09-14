@@ -27,8 +27,19 @@ use super::scroll::CubicBezier;
 pub const POPOVER: Duration = Duration::from_millis(150);
 /// Dialogs and the lightbox.
 pub const MODAL: Duration = Duration::from_millis(220);
-/// Panels sliding open (sidebar, thread panel).
-pub const PANEL: Duration = Duration::from_millis(200);
+/// Panels sliding open (sidebar, thread panel): Settings > Appearance >
+/// Panel animations, in ms (0 is instant).
+static PANEL_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(200);
+
+/// How long a panel takes to slide open or closed (never zero: an
+/// animation of no length divides by it; 1 ms reads as instant).
+pub fn panel() -> Duration {
+    Duration::from_millis(u64::from(PANEL_MS.load(std::sync::atomic::Ordering::Relaxed).max(1)))
+}
+
+pub fn set_panel_ms(ms: u16) {
+    PANEL_MS.store(u32::from(ms), std::sync::atomic::Ordering::Relaxed);
+}
 /// A toggle's knob.
 pub const TOGGLE: Duration = Duration::from_millis(140);
 /// What everything shrinks to under reduced motion: a quick cross-fade.

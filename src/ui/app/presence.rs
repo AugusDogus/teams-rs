@@ -132,7 +132,7 @@ impl AppRoot {
                 .child(label.to_string())
         };
         let panel = |menu: gpui::Div| {
-            menu.bg(t.raised)
+            t.glass(menu)
                 .rounded(px(10.))
                 .border_1()
                 .border_color(t.border_strong)
@@ -401,7 +401,7 @@ impl AppRoot {
         let panel = v_flex()
                     .w(px(440.))
                     .max_w_full()
-                    .bg(t.raised)
+                    .map(|d| t.glass(d))
                     .rounded(px(12.))
                     .border_1()
                     .border_color(t.border_strong)

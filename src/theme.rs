@@ -442,6 +442,9 @@ pub fn mix(base: Hsla, top: Hsla, alpha: f32) -> Hsla {
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub is_dark: bool,
+    /// How solid the frosted glass (menus, dialogs, the composer) is, 0.4
+    /// to 1 (Settings > Appearance > Glass opacity).
+    pub glass_opacity: f32,
     pub canvas: Hsla,
     pub sidebar: Hsla,
     pub sidebar_item_background: Hsla,
@@ -477,7 +480,67 @@ pub struct Theme {
     pub danger_soft: Hsla,
 }
 
+/// The interface settings that shape every palette (Settings >
+/// Appearance > Interface): T3 Code's contrast and glass opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// 50 to 200 %; 100 leaves the palette as it is.
+    pub contrast: u16,
+    /// 40 to 100 %.
+    pub glass_opacity: u16,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { contrast: 100, glass_opacity: 80 }
+    }
+}
+
 impl Theme {
+    /// The frosted glass a floating surface is drawn on: the raised colour
+    /// at the glass opacity over what is under it, blurred.
+    pub fn glass<E: gpui::Styled>(&self, el: E) -> E {
+        el.bg(Hsla { a: self.glass_opacity, ..self.raised })
+            .backdrop_blur(gpui::px(if self.is_dark { 16. } else { 12. }))
+    }
+
+    /// T3 Code's contrast setting: below 100 % the text is mixed toward the
+    /// canvas and the borders fade, above it the text is pushed toward
+    /// white (dark) or black (light) and the borders take a quarter of that.
+    pub fn with_look(mut self, look: Look) -> Self {
+        self.glass_opacity = f32::from(look.glass_opacity.clamp(40, 100)) / 100.;
+        let contrast = look.contrast.clamp(50, 200);
+        if contrast == 100 {
+            return self;
+        }
+        let base = f32::from(contrast.min(100)) / 100.;
+        let boost = f32::from(contrast.saturating_sub(100)) / 100.;
+        let target = if self.is_dark { gpui::white() } else { gpui::black() };
+        let canvas = self.canvas;
+        let text = |c: Hsla| {
+            let eased = if base < 1. { mix(canvas, c, base) } else { c };
+            if boost > 0. { mix(eased, target, boost) } else { eased }
+        };
+        self.text = text(self.text);
+        self.text_secondary = text(self.text_secondary);
+        self.text_tertiary = text(self.text_tertiary);
+        self.text_ghost = text(self.text_ghost);
+        let strong_text = self.text;
+        let border = |b: Hsla| {
+            let mut out = b;
+            out.a *= base;
+            if boost > 0. {
+                let mixed = mix(b, strong_text, boost / 4.);
+                out = Hsla { a: out.a, ..mixed };
+            }
+            out
+        };
+        self.border = border(self.border);
+        self.border_strong = border(self.border_strong);
+        self.sidebar_border = border(self.sidebar_border);
+        self
+    }
+
     pub fn current(cx: &App) -> Self {
         if cx.has_global::<ActiveTheme>() {
             cx.global::<ActiveTheme>().0
@@ -489,6 +552,7 @@ impl Theme {
     pub fn dark() -> Self {
         Self {
             is_dark: true,
+            glass_opacity: 0.8,
             canvas: rgb(0x1A1A1A).into(),
             sidebar: if cfg!(target_os = "macos") {
                 transparent_black()
@@ -532,6 +596,7 @@ impl Theme {
     pub fn light() -> Self {
         Self {
             is_dark: false,
+            glass_opacity: 0.8,
             canvas: rgb(0xF6F5F6).into(),
             sidebar: if cfg!(target_os = "macos") {
                 transparent_black()
@@ -590,6 +655,7 @@ impl Theme {
         let wash = |alpha: f32| Hsla { a: alpha, ..foreground };
         Self {
             is_dark: dark,
+            glass_opacity: 0.8,
             canvas: background,
             sidebar,
             sidebar_item_background: color("sidebar-accent", base.sidebar_item_background),
@@ -693,9 +759,45 @@ fn resolve_ui_font(cx: &App) -> gpui::SharedString {
 
 /// Switch the active palette: the appearance `pref` resolves to, drawn
 /// with the palette chosen for it (`light` and `dark` name saved choices).
-pub fn set_preference(pref: ThemePreference, light: Option<&str>, dark: Option<&str>, cx: &mut App) {
+pub fn set_preference(pref: ThemePreference, light: Option<&str>, dark: Option<&str>, look: Look, cx: &mut App) {
     let is_dark = resolves_to_dark(pref, cx.window_appearance());
-    cx.set_global(ActiveTheme(theme_for(if is_dark { dark } else { light }, is_dark)));
+    cx.set_global(ActiveTheme(theme_for(if is_dark { dark } else { light }, is_dark).with_look(look)));
+}
+
+/// The font families gpui can see, sorted, for the typography pickers.
+pub fn installed_fonts(cx: &App) -> Vec<String> {
+    let mut names = cx.text_system().all_font_names();
+    // gpui's own aliases (".SystemUIFont", ".ZedSans") are not fonts to pick.
+    names.retain(|n| !n.starts_with('.'));
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
+}
+
+/// Settings > Appearance > Interface font: `family` when it is installed,
+/// else the resolved system font.
+pub fn set_ui_font(family: Option<&str>, cx: &mut App) {
+    let chosen = family.filter(|f| !f.is_empty()).filter(|f| cx.text_system().all_font_names().iter().any(|n| n == f));
+    cx.set_global(UiFont(match chosen {
+        Some(f) => f.to_string().into(),
+        None => resolve_ui_font(cx),
+    }));
+}
+
+/// Settings > Appearance > Monospace font: `family` for code blocks and
+/// file previews, else the platform's default.
+pub fn set_mono_font(family: Option<&str>, cx: &mut App) {
+    let default: gpui::SharedString = if cfg!(target_os = "macos") {
+        "Menlo".into()
+    } else if cfg!(target_os = "windows") {
+        "Consolas".into()
+    } else {
+        "DejaVu Sans Mono".into()
+    };
+    gpui_component::Theme::global_mut(cx).mono_font_family = match family.filter(|f| !f.is_empty()) {
+        Some(f) => f.to_string().into(),
+        None => default,
+    };
 }
 
 #[cfg(test)]

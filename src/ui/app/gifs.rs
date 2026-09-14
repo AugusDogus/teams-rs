@@ -147,7 +147,7 @@ impl AppRoot {
         };
         let panel = v_flex()
             .w(px(TILE * 3. + 4. * 2. + 12.))
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .rounded(px(10.))
             .border_1()
             .border_color(t.border_strong)

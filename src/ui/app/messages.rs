@@ -319,7 +319,7 @@ impl AppRoot {
             ));
         }
         overlay::Overlay::popover(format!("msg-menu-{}", loc.key()), pos, 60).render(
-            menu.bg(t.raised)
+            t.glass(menu)
                 .rounded(px(8.))
                 .border_1()
                 .border_color(t.border_strong)
@@ -458,7 +458,7 @@ impl AppRoot {
         let mut list = v_flex()
             .p(px(4.))
             .gap(px(1.))
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .rounded(px(8.))
             .border_1()
             .border_color(t.border_strong)

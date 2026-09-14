@@ -69,7 +69,7 @@ impl Glass {
     fn for_theme(t: &Theme) -> Self {
         if t.is_dark {
             let mut surface = crate::theme::mix(t.canvas, gpui::white(), 0.04);
-            surface.a = 0.8;
+            surface.a = t.glass_opacity;
             Self {
                 surface,
                 outline: gpui::white().opacity(0.05),
@@ -80,7 +80,7 @@ impl Glass {
             }
         } else {
             let mut surface = t.composer;
-            surface.a = 0.8;
+            surface.a = t.glass_opacity;
             Self {
                 surface,
                 outline: gpui::black().opacity(0.08),

@@ -95,7 +95,7 @@ impl AppRoot {
         let panel = v_flex()
             .w(px(400.))
             .max_w_full()
-            .bg(t.raised)
+            .map(|d| t.glass(d))
             .rounded(px(12.))
             .border_1()
             .border_color(t.border_strong)

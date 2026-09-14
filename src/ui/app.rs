@@ -55,6 +55,8 @@ use super::composer::ComposerView;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
 use super::sidebar::{SidebarData, SidebarView};
+use gpui_component::select::{SelectEvent, SelectState};
+use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_component::text::{TextView, TextViewState};
 use gpui_component::{
     h_flex, v_flex, Icon, IconName, InteractiveElementExt as _,
@@ -84,7 +86,6 @@ pub(super) const RECENT_PAGE: usize = 20;
 
 /// Sidebar width, and its Waku-style slide (200ms, ease-out-quint).
 const SIDEBAR_W: f32 = 280.0;
-const PANEL_SLIDE: Duration = super::motion::PANEL;
 /// The thread panel's resting width.
 const THREAD_PANEL_W: f32 = 400.;
 
@@ -106,7 +107,7 @@ impl WidthTween {
 
     /// Eased width on the way to `target`, or `None` once the slide is over.
     fn width_toward(&self, target: f32) -> Option<f32> {
-        let progress = self.started.elapsed().as_secs_f32() / PANEL_SLIDE.as_secs_f32();
+        let progress = self.started.elapsed().as_secs_f32() / super::motion::panel().as_secs_f32();
         (progress < 1.0)
             .then(|| self.from + (target - self.from) * super::motion::ease_out()(progress.max(0.0)))
     }
@@ -1378,6 +1379,12 @@ pub struct AppRoot {
     /// The settings page, when it's showing instead of the app.
     pub(super) settings_page: Option<SettingsPage>,
     pub(super) settings_search: Entity<InputState>,
+    /// Settings > Appearance > Interface, Motion and Typography controls.
+    pub(super) contrast_slider: Entity<SliderState>,
+    pub(super) glass_slider: Entity<SliderState>,
+    pub(super) motion_slider: Entity<SliderState>,
+    pub(super) ui_font_select: Entity<SelectState<Vec<SharedString>>>,
+    pub(super) mono_font_select: Entity<SelectState<Vec<SharedString>>>,
     /// The Add theme dialog: open, its Open VSX search, what it is doing.
     pub(super) add_theme_open: bool,
     pub(super) theme_search_input: Entity<InputState>,
@@ -1480,6 +1487,35 @@ pub struct Prefs {
     /// The video player's loudness, 0 to 1.
     #[serde(default = "default_volume")]
     pub video_volume: f32,
+    /// Settings > Appearance > Interface, as T3 Code has them.
+    #[serde(default = "default_contrast")]
+    pub contrast: u16,
+    #[serde(default = "default_glass_opacity")]
+    pub glass_opacity: u16,
+    /// How long panels take to slide open or closed, in ms (0: instant).
+    #[serde(default = "default_panel_animation_ms")]
+    pub panel_animation_ms: u16,
+    /// Font families for the interface and for code; `None` is the
+    /// system's.
+    #[serde(default)]
+    pub ui_font: Option<String>,
+    #[serde(default)]
+    pub mono_font: Option<String>,
+}
+
+/// The font pickers' first entry: the system's own.
+pub(super) const FONT_DEFAULT: &str = "System default";
+
+fn default_contrast() -> u16 {
+    100
+}
+
+fn default_glass_opacity() -> u16 {
+    80
+}
+
+fn default_panel_animation_ms() -> u16 {
+    200
 }
 
 fn default_volume() -> f32 {
@@ -1511,7 +1547,19 @@ impl Default for Prefs {
             meeting_reminders: true,
             notification_sound: true,
             thread_panel_w: THREAD_PANEL_W,
+            contrast: default_contrast(),
+            glass_opacity: default_glass_opacity(),
+            panel_animation_ms: default_panel_animation_ms(),
+            ui_font: None,
+            mono_font: None,
         }
+    }
+}
+
+impl Prefs {
+    /// The palette-shaping settings.
+    pub fn look(&self) -> crate::theme::Look {
+        crate::theme::Look { contrast: self.contrast, glass_opacity: self.glass_opacity }
     }
 }
 
@@ -1680,7 +1728,10 @@ impl AppRoot {
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         Self::tint_links(cx);
         crate::theme::set_imported_themes(prefs.imported_themes.clone());
-        set_preference(prefs.theme, prefs.light_theme.as_deref(), prefs.dark_theme.as_deref(), cx);
+        set_preference(prefs.theme, prefs.light_theme.as_deref(), prefs.dark_theme.as_deref(), prefs.look(), cx);
+        crate::theme::set_ui_font(prefs.ui_font.as_deref(), cx);
+        crate::theme::set_mono_font(prefs.mono_font.as_deref(), cx);
+        super::motion::set_panel_ms(prefs.panel_animation_ms);
         // "System" follows the desktop live: re-resolve when its appearance changes.
         let this = cx.entity();
         window
@@ -1738,6 +1789,48 @@ impl AppRoot {
         };
         let settings_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let theme_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search Open VSX themes"));
+        // The appearance sliders and font pickers: each change is kept and
+        // applied at once.
+        let contrast_slider = cx.new(|_| SliderState::new().min(50.).max(200.).step(1.).default_value(f32::from(prefs.contrast)));
+        let glass_slider = cx.new(|_| SliderState::new().min(40.).max(100.).step(1.).default_value(f32::from(prefs.glass_opacity)));
+        let motion_slider = cx.new(|_| SliderState::new().min(0.).max(400.).step(5.).default_value(f32::from(prefs.panel_animation_ms)));
+        cx.subscribe_in(&contrast_slider, window, |this, _, ev: &SliderEvent, window, cx| {
+            if let SliderEvent::Change(SliderValue::Single(v)) = ev {
+                this.set_contrast(v.round() as u16, window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&glass_slider, window, |this, _, ev: &SliderEvent, window, cx| {
+            if let SliderEvent::Change(SliderValue::Single(v)) = ev {
+                this.set_glass_opacity(v.round() as u16, window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&motion_slider, |this, _, ev: &SliderEvent, cx| {
+            if let SliderEvent::Change(SliderValue::Single(v)) = ev {
+                this.set_panel_animation_ms(v.round() as u16, cx);
+            }
+        })
+        .detach();
+        let font_choices: Vec<SharedString> = std::iter::once(SharedString::from(FONT_DEFAULT))
+            .chain(crate::theme::installed_fonts(cx).into_iter().map(SharedString::from))
+            .collect();
+        let font_index = |chosen: Option<&str>| {
+            let ix = chosen.and_then(|c| font_choices.iter().position(|f| f.as_ref() == c)).unwrap_or(0);
+            Some(gpui_component::IndexPath::new(ix))
+        };
+        let ui_font_select = cx.new(|cx| SelectState::new(font_choices.clone(), font_index(prefs.ui_font.as_deref()), window, cx).searchable(true));
+        let mono_font_select = cx.new(|cx| SelectState::new(font_choices.clone(), font_index(prefs.mono_font.as_deref()), window, cx).searchable(true));
+        cx.subscribe(&ui_font_select, |this, _, ev: &SelectEvent<Vec<SharedString>>, cx| {
+            let SelectEvent::Confirm(value) = ev;
+            this.set_ui_font(value.as_ref().map(|v| v.to_string()).filter(|v| v != FONT_DEFAULT), cx);
+        })
+        .detach();
+        cx.subscribe(&mono_font_select, |this, _, ev: &SelectEvent<Vec<SharedString>>, cx| {
+            let SelectEvent::Confirm(value) = ev;
+            this.set_mono_font(value.as_ref().map(|v| v.to_string()).filter(|v| v != FONT_DEFAULT), cx);
+        })
+        .detach();
         cx.subscribe(&theme_search_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.search_themes(cx);
@@ -2221,6 +2314,11 @@ impl AppRoot {
             settings_search,
             add_theme_open: false,
             theme_search_input,
+            contrast_slider,
+            glass_slider,
+            motion_slider,
+            ui_font_select,
+            mono_font_select,
             theme_search: crate::ui::settings::ThemeSearch::Idle,
             theme_installing: None,
             theme_importing: false,
@@ -2566,7 +2664,7 @@ impl AppRoot {
         self.dark = prefers_dark(pref, cx);
         CpntTheme::change(if self.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         Self::tint_links(cx);
-        set_preference(pref, self.prefs.light_theme.as_deref(), self.prefs.dark_theme.as_deref(), cx);
+        set_preference(pref, self.prefs.light_theme.as_deref(), self.prefs.dark_theme.as_deref(), self.prefs.look(), cx);
         self.refresh_child_views(cx);
         cx.notify();
     }
