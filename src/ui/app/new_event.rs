@@ -632,7 +632,7 @@ impl AppRoot {
             .id("new-event-dialog")
             .w(w)
             .h(h)
-            .map(|d| t.glass(d))
+            .map(|d| t.glass_dialog(d))
             .rounded(px(10.))
             .border_1()
             .border_color(t.border_strong)
@@ -655,7 +655,7 @@ impl AppRoot {
         if let Some((which, pos)) = draft.picker {
             panel = panel.child(self.render_event_picker(&draft, which, pos, cx));
         }
-        overlay::Overlay::modal("new-event").dim(0.55).keep_on_backdrop_click().render(panel.into_any_element(), overlay::Layer::NewEventForm, cx)
+        overlay::Overlay::modal("new-event").keep_on_backdrop_click().render(panel.into_any_element(), overlay::Layer::NewEventForm, cx)
     }
 
     /// A toolbar button with a glyph, a label and a chevron, opening a menu.

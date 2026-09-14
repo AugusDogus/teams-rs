@@ -589,6 +589,18 @@ pub fn hex_color(hex: &str) -> Option<Hsla> {
     Some(rgb(v).into())
 }
 
+/// CSS `filter: saturate(s)` as a colour matrix (the luminance weights of
+/// the Filter Effects spec).
+pub fn saturate(s: f32) -> gpui::ColorMatrix {
+    let (r, g, b) = (0.213, 0.715, 0.072);
+    gpui::ColorMatrix([
+        r + (1. - r) * s, g - g * s, b - b * s, 0., 0., //
+        r - r * s, g + (1. - g) * s, b - b * s, 0., 0., //
+        r - r * s, g - g * s, b + (1. - b) * s, 0., 0., //
+        0., 0., 0., 1., 0.,
+    ])
+}
+
 /// `top` laid over `base` at `alpha`, flattened.
 pub fn mix(base: Hsla, top: Hsla, alpha: f32) -> Hsla {
     let (b, t) = (base.to_rgb(), top.to_rgb());
@@ -674,11 +686,59 @@ impl Default for Look {
 }
 
 impl Theme {
-    /// The frosted glass a floating surface is drawn on: the popover colour
-    /// at the glass opacity over what is under it, blurred.
+    /// The blur and saturation behind every glass: T3 Code's `--glass-blur`
+    /// and `--glass-saturation`, stronger blur and gentler saturation in
+    /// the dark.
+    fn frost<E: gpui::Styled>(&self, el: E) -> E {
+        el.backdrop_blur(gpui::px(if self.is_dark { 16. } else { 12. }))
+            .backdrop_matrix(saturate(if self.is_dark { 1.08 } else { 1.14 }))
+    }
+
+    /// The glass a menu, picker, card or toast floats on (T3 Code's
+    /// dropdown glass): the popover colour, a little more solid than the
+    /// glass opacity (an 18 % layer of itself over it), frosted, under the
+    /// soft shadow its menus carry.
     pub fn glass<E: gpui::Styled>(&self, el: E) -> E {
-        el.bg(Hsla { a: self.glass_opacity, ..self.popover })
-            .backdrop_blur(gpui::px(if self.is_dark { 16. } else { 12. }))
+        let solid = 1. - (1. - self.glass_opacity) * 0.82;
+        let shadow = gpui::BoxShadow {
+            color: gpui::black().opacity(if self.is_dark { 0.8 } else { 0.55 }),
+            offset: gpui::point(gpui::px(0.), gpui::px(if self.is_dark { 18. } else { 16. })),
+            blur_radius: gpui::px(if self.is_dark { 44. } else { 40. }),
+            spread_radius: gpui::px(-18.),
+            inset: false,
+        };
+        self.frost(el.bg(Hsla { a: solid, ..self.popover }).shadow(vec![shadow]))
+    }
+
+    /// The glass a dialog (and the command palette) sits on (T3 Code's
+    /// dialog glass): the canvas at the glass opacity, frosted, with its
+    /// own outline and a deep shadow (in the dark, a hair of light along
+    /// the top edge inside as well).
+    pub fn glass_dialog<E: gpui::Styled>(&self, el: E) -> E {
+        let mut shadows = vec![gpui::BoxShadow {
+            color: gpui::black().opacity(if self.is_dark { 0.9 } else { 0.65 }),
+            offset: gpui::point(gpui::px(0.), gpui::px(24.)),
+            blur_radius: gpui::px(if self.is_dark { 72. } else { 64. }),
+            spread_radius: gpui::px(if self.is_dark { -20. } else { -24. }),
+            inset: false,
+        }];
+        if self.is_dark {
+            shadows.push(gpui::BoxShadow {
+                color: gpui::white().opacity(0.04),
+                offset: gpui::point(gpui::px(0.), gpui::px(1.)),
+                blur_radius: gpui::px(0.),
+                spread_radius: gpui::px(0.),
+                inset: true,
+            });
+        }
+        let outline = if self.is_dark { gpui::white().opacity(0.08) } else { Hsla { a: 0.10, ..self.text } };
+        self.frost(el.bg(Hsla { a: self.glass_opacity, ..self.canvas }).border_1().border_color(outline).shadow(shadows))
+    }
+
+    /// What a dialog dims the window with (T3 Code's dialog backdrop): the
+    /// canvas at 60 % (64 % in the dark) with a light blur behind it.
+    pub fn glass_backdrop<E: gpui::Styled>(&self, el: E) -> E {
+        el.bg(Hsla { a: if self.is_dark { 0.64 } else { 0.60 }, ..self.canvas }).backdrop_blur(gpui::px(4.))
     }
 
     /// T3 Code's contrast setting: below 100 % the text is mixed toward the

@@ -97,18 +97,6 @@ impl Glass {
             }
         }
     }
-
-    /// CSS `filter: saturate(s)` as a colour matrix (the luminance weights
-    /// of the Filter Effects spec).
-    fn saturate(s: f32) -> gpui::ColorMatrix {
-        let (r, g, b) = (0.213, 0.715, 0.072);
-        gpui::ColorMatrix([
-            r + (1. - r) * s, g - g * s, b - b * s, 0., 0., //
-            r - r * s, g + (1. - g) * s, b - b * s, 0., 0., //
-            r - r * s, g - g * s, b + (1. - b) * s, 0., 0., //
-            0., 0., 0., 1., 0.,
-        ])
-    }
 }
 
 /// Lay `el` out as the composer box is: centred, at most `MAX_W` wide with
@@ -233,7 +221,7 @@ impl Render for ComposerView {
                             // The frosted glass: what is under the box,
                             // blurred and a little richer, under the tint.
                             .backdrop_blur(px(glass.blur))
-                            .backdrop_matrix(Glass::saturate(glass.saturation))
+                            .backdrop_matrix(crate::theme::saturate(glass.saturation))
                             .when_some(glass.shadow, |d, shadow| d.shadow(vec![shadow]))
                             // Dark: a hair of light along the top edge inside.
                             .when_some(glass.highlight, |d, color| {

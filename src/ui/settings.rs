@@ -1107,7 +1107,7 @@ impl AppRoot {
             .flex_col()
             .w(px(560.))
             .max_w_full()
-            .map(|d| theme.glass(d))
+            .map(|d| theme.glass_dialog(d))
             .rounded(px(12.))
             .border_1()
             .border_color(theme.border_strong)
@@ -1138,7 +1138,7 @@ impl AppRoot {
             .children(message)
             .child(community)
             .child(div().h(px(18.)));
-        Overlay::modal("add-theme").dim(0.45).render(panel.into_any_element(), Layer::AddThemeDialog, cx)
+        Overlay::modal("add-theme").render(panel.into_any_element(), Layer::AddThemeDialog, cx)
     }
 }
 

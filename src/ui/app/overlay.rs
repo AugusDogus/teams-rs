@@ -46,7 +46,7 @@ pub(in crate::ui) struct Overlay {
     /// an overlay that must be dismissed deliberately.
     dismiss_on_click: bool,
     /// The dim of a modal's backdrop.
-    dim: f32,
+    dim: Option<f32>,
     /// Which corner of the popover meets its anchor point.
     anchor: Option<gpui::Anchor>,
     /// The popover's entrance travel (dx, dy).
@@ -65,13 +65,13 @@ pub(in crate::ui) struct Overlay {
 impl Overlay {
     /// A centred modal over a dimmed backdrop.
     pub(in crate::ui) fn modal(id: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: 0.6, anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
+        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: None, anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
     }
 
     /// A popover anchored at `at`, over a transparent backdrop. `priority`
     /// orders it against other popovers (a submenu above its parent).
     pub(super) fn popover(id: impl Into<SharedString>, at: Point<Pixels>, priority: usize) -> Self {
-        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: 0., anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
+        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: None, anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
     }
 
     /// A popover that floats without a backdrop, for a card that opens and
@@ -106,9 +106,10 @@ impl Overlay {
         self
     }
 
-    /// The backdrop's dim (a modal over a lighter or heavier scrim).
+    /// A plain dark scrim at `dim` instead of the frosted backdrop (the
+    /// lightbox, which wants the window dark behind a picture).
     pub(in crate::ui) fn dim(mut self, dim: f32) -> Self {
-        self.dim = dim;
+        self.dim = Some(dim);
         self
     }
 
@@ -137,7 +138,12 @@ impl Overlay {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(gpui::hsla(0., 0., 0., self.dim))
+                    // T3 Code's dialog backdrop: the canvas dimmed over a
+                    // light blur; the lightbox asks for plain darkness.
+                    .map(|d| match self.dim {
+                        Some(dim) => d.bg(gpui::hsla(0., 0., 0., dim)),
+                        None => crate::theme::Theme::current(cx).glass_backdrop(d),
+                    })
                     .occlude()
                     .when(self.dismiss_on_click, |d| d.on_click(on_backdrop))
                     .child(panel);

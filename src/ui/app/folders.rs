@@ -169,7 +169,7 @@ impl AppRoot {
         let panel = v_flex()
                     .w(px(400.))
                     .max_w_full()
-                    .map(|d| t.glass(d))
+                    .map(|d| t.glass_dialog(d))
                     .rounded(px(12.))
                     .border_1()
                     .border_color(t.border_strong)
@@ -213,7 +213,7 @@ impl AppRoot {
                                 cx.listener(|this, _, _, cx| this.create_section(cx)),
                             )),
                     );
-        overlay::Overlay::modal("new-section-dialog").dim(0.45).render(
+        overlay::Overlay::modal("new-section-dialog").render(
             panel.into_any_element(),
             overlay::Layer::NewSectionDialog,
             cx,

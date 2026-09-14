@@ -1009,7 +1009,7 @@ impl AppRoot {
                     .w(px(960.))
                     .max_w_full()
                     .max_h(px(720.))
-                    .map(|d| t.glass(d))
+                    .map(|d| t.glass_dialog(d))
                     .rounded(px(12.))
                     .border_1()
                     .border_color(t.border_strong)
@@ -1070,7 +1070,7 @@ impl AppRoot {
                             )
                             .child(tracking),
                     );
-        overlay::Overlay::modal("event-modal").dim(0.45).render(
+        overlay::Overlay::modal("event-modal").render(
             panel.into_any_element(),
             overlay::Layer::EventModal,
             cx,

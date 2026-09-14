@@ -200,7 +200,7 @@ impl AppRoot {
             .track_focus(&self.org_focus)
             .w(px(780.))
             .max_h(max_h)
-            .map(|d| t.glass(d))
+            .map(|d| t.glass_dialog(d))
             .rounded(px(12.))
             .border_1()
             .border_color(t.border_strong)
@@ -209,7 +209,7 @@ impl AppRoot {
             .child(header)
             .child(tabs)
             .child(div().id("org-modal-body").flex_1().min_h_0().overflow_y_scroll().child(body));
-        overlay::Overlay::modal("org-modal").dim(0.5).render(panel.into_any_element(), overlay::Layer::OrgModal, cx)
+        overlay::Overlay::modal("org-modal").render(panel.into_any_element(), overlay::Layer::OrgModal, cx)
     }
 
     fn org_loading(&self, id: &'static str, text: &'static str, t: &Theme) -> AnyElement {
