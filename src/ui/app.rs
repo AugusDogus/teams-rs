@@ -967,6 +967,9 @@ pub struct AppRoot {
     members_btn_zone: Zone,
 
     sidebar_scroll: VirtualListScrollHandle,
+    /// The Ctrl+K palette's results column, for keeping the highlighted
+    /// row in view as the arrow keys move it.
+    search_scroll: ScrollHandle,
     /// The text viewer's and the emoji picker's lists: eased wheel
     /// scrolling, a scrollbar and middle-click autoscroll like the rest.
     viewer_scroll: gpui::UniformListScrollHandle,
@@ -1849,6 +1852,7 @@ impl AppRoot {
             if matches!(event, InputEvent::Change) {
                 this.search_query = input.read(cx).value().to_string();
                 this.search_ix = 0;
+                this.search_scroll.set_offset(gpui::Point::default());
                 if matches!(this.search_mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_)) {
                     this.run_people_search(cx);
                 }
@@ -1991,6 +1995,7 @@ impl AppRoot {
             flash_msg: None,
             members_btn_zone: Zone::default(),
             sidebar_scroll: sidebar_scroll.clone(),
+            search_scroll: ScrollHandle::new(),
             viewer_scroll: gpui::UniformListScrollHandle::new(),
             viewer_smooth: SmoothScroll::default(),
             viewer_bar: ScrollbarState::new(),
@@ -3168,6 +3173,7 @@ impl Render for AppRoot {
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
                 if this.search_open {
                     this.search_ix = this.search_ix.saturating_sub(1);
+                    this.follow_palette_selection(true, cx);
                     cx.notify();
                     cx.stop_propagation();
                 } else if this.sidebar_filter_focused(window, cx) && !this.sidebar_filter.is_empty() {
@@ -3182,6 +3188,7 @@ impl Render for AppRoot {
                     if n > 0 {
                         this.search_ix = (this.search_ix + 1).min(n - 1);
                     }
+                    this.follow_palette_selection(false, cx);
                     cx.notify();
                     cx.stop_propagation();
                 } else if this.sidebar_filter_focused(window, cx) && !this.sidebar_filter.is_empty() {

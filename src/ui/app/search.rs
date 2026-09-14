@@ -3,6 +3,7 @@ use super::*;
 impl AppRoot {
     pub(in crate::ui) fn open_search(&mut self, cx: &mut Context<Self>) {
         self.search_open = true;
+        self.search_scroll.set_offset(gpui::Point::default());
         self.search_mode = SearchMode::All;
         self.search_focus_pending = true;
         cx.notify();
@@ -313,6 +314,33 @@ impl AppRoot {
         self.palette_groups(cx).iter().map(|g| g.items.len()).sum()
     }
 
+    /// Keep the highlighted row in view after the arrow keys move it: the
+    /// results column scrolls the least it can to show the row, and,
+    /// stepping up onto a group's first row, the group's label above it.
+    pub(super) fn follow_palette_selection(&mut self, up: bool, cx: &mut Context<Self>) {
+        let groups = self.palette_groups(cx);
+        let total: usize = groups.iter().map(|g| g.items.len()).sum();
+        let highlighted = self.search_ix.min(total.saturating_sub(1));
+        // The column's children are each group's label and then its rows.
+        let mut child_ix = 0;
+        let mut flat = 0;
+        for g in groups.iter().filter(|g| !g.items.is_empty()) {
+            if highlighted < flat + g.items.len() {
+                let within = highlighted - flat;
+                let target = if within == 0 && up { child_ix } else { child_ix + 1 + within };
+                if target == 0 {
+                    // The first label, and the padding above it.
+                    self.search_scroll.set_offset(gpui::Point::default());
+                } else {
+                    self.search_scroll.scroll_to_item(target);
+                }
+                return;
+            }
+            flat += g.items.len();
+            child_ix += 1 + g.items.len();
+        }
+    }
+
     pub(super) fn run_highlighted_palette_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let action = self
             .palette_groups(cx)
@@ -389,7 +417,14 @@ impl AppRoot {
             SearchMode::AddMember(_) => Some("Add people"),
         };
 
-        let mut results = v_flex().p(px(6.)).gap(px(1.));
+        let mut results = v_flex()
+            .id("search-results")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.search_scroll)
+            .p(px(6.))
+            .gap(px(1.));
         let mut flat_ix = 0usize;
         for group in groups {
             if group.items.is_empty() {
@@ -561,14 +596,7 @@ impl AppRoot {
                                 }))),
                         )
                     })
-                    .child(
-                        div()
-                            .id("search-results")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .child(results),
-                    )
+                    .child(results)
                     .child(
                         h_flex()
                             .h(px(32.))
