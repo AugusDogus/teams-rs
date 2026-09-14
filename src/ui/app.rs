@@ -1898,6 +1898,11 @@ impl AppRoot {
                     if n % 10 == 0 {
                         this.tick_reminders(cx);
                     }
+                    // The activity feed, every five minutes, in case a push
+                    // for it was missed.
+                    if n % 100 == 0 && n > 0 {
+                        this.load_activity(cx);
+                    }
                     // Keep our presence endpoint fresh (every five minutes);
                     // Busy while a call is up.
                     if n % 100 == 0 && n > 0 {

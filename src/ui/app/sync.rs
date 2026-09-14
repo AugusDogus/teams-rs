@@ -45,6 +45,13 @@ impl AppRoot {
     }
 
     pub(super) fn on_trouter_event(&mut self, ev: TrouterEvent, cx: &mut Context<Self>) {
+        // The activity feed is a conversation of its own: a push on it is a
+        // new activity (or one read elsewhere), which the sidebar's stack
+        // and the launcher badge show only once the feed is fetched again.
+        if ev.conversation_id == super::activity::FEED_CONV {
+            self.load_activity(cx);
+            return;
+        }
         // Refresh the open conversation immediately when it gets a new message.
         let open = self.selected.as_deref() == Some(ev.conversation_id.as_str());
         match ev.kind {
