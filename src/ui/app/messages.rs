@@ -1170,6 +1170,9 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .id("jump-to-latest")
+                                        // Over the transcript: a press on it is its own,
+                                        // never also the message (a video's play) under it.
+                                        .occlude()
                                         .h(px(26.))
                                         .pl(px(9.))
                                         .pr(px(11.))

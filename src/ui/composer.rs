@@ -222,6 +222,10 @@ impl Render for ComposerView {
                     .child(
                         v_flex()
                             .relative()
+                            // Floating over the transcript: presses on the box
+                            // stay with it rather than reaching the messages
+                            // scrolled under it.
+                            .occlude()
                             .rounded(px(22.))
                             .border_1()
                             .border_color(glass.outline)
