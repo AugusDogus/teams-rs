@@ -1156,30 +1156,43 @@ impl AppRoot {
                     .children(if self.lightbox.is_none() { self.render_toast(cx) } else { None })
                     .when(self.file_drag_over && has_selection, |d| d.child(self.render_drop_zone(&t)))
                     // Scrolled up into history: a way back to the newest.
+                    // Scrolled up into history: T3 Code's "Scroll to end"
+                    // pill, centred just above the composer, on glass.
                     .when(!self.messages.is_empty() && !self.transcript_list.is_following_tail(), |d| {
-                        let hover_bg = t.overlay;
                         d.child(
                             div()
-                                .id("jump-to-latest")
                                 .absolute()
-                                .bottom(px(composer_h + 12.))
-                                .right(px(28.))
-                                .size(px(34.))
-                                .rounded_full()
-                                .bg(t.raised)
-                                .border_1()
-                                .border_color(t.border_strong)
+                                .left_0()
+                                .right_0()
+                                .bottom(px(composer_h + 10.))
                                 .flex()
-                                .items_center()
                                 .justify_center()
-                                .cursor_pointer()
-                                .hover(move |d| d.bg(hover_bg))
-                                .active(|d| d.opacity(0.65))
-                                .child(icon("chevron-down", 16., t.text_secondary))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.transcript_list.set_follow_mode(FollowMode::Tail);
-                                    cx.notify();
-                                })),
+                                .child(
+                                    div()
+                                        .id("jump-to-latest")
+                                        .h(px(26.))
+                                        .pl(px(9.))
+                                        .pr(px(11.))
+                                        .rounded_full()
+                                        .map(|d| t.glass(d))
+                                        .border_1()
+                                        .border_color(t.border)
+                                        .shadow_sm()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .text_size(px(12.))
+                                        .text_color(t.text)
+                                        .cursor_pointer()
+                                        .hover(move |d| d.border_color(t.border_strong))
+                                        .active(|d| d.opacity(0.65))
+                                        .child(icon("chevron-down", 14., t.text_secondary))
+                                        .child("Scroll to end")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.transcript_list.set_follow_mode(FollowMode::Tail);
+                                            cx.notify();
+                                        })),
+                                ),
                         )
                     })
                     // Right-click → Copy for selected message text. The text is
