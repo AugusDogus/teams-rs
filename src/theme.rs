@@ -102,7 +102,7 @@ pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
         // panel border (the two equal is that fallback's signature): the
         // derived one instead, as a fresh import would carry.
         if t.colors.get("sidebar-border").is_some() && t.colors.get("sidebar-border") == t.colors.get("border") {
-            theme.sidebar_border = mix(theme.sidebar, theme.text, if dark { 0.35 } else { 0.12 });
+            theme.sidebar_border = mix(theme.sidebar, theme.text, if dark { 0.17 } else { 0.12 });
         }
         return theme;
     }
@@ -123,7 +123,11 @@ struct Rgb {
 impl Rgb {
     /// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
     fn parse(value: &serde_json::Value) -> Option<Rgb> {
-        let hex = value.as_str()?.trim().trim_start_matches('#');
+        let text = value.as_str()?.trim();
+        if let Some(inner) = text.strip_prefix("color(").and_then(|t| t.strip_suffix(')')) {
+            return Rgb::parse_color_function(inner);
+        }
+        let hex = text.trim_start_matches('#');
         if !hex.chars().all(|c| c.is_ascii_hexdigit()) || !matches!(hex.len(), 3 | 4 | 6 | 8) {
             return None;
         }
@@ -137,8 +141,45 @@ impl Rgb {
         })
     }
 
+    /// CSS `color(display-p3 r g b [/ a])` and `color(srgb r g b [/ a])`,
+    /// which some newer themes use for their vivid colours, as T3 Code
+    /// reads them: P3 is brought to sRGB through linear light and clipped.
+    fn parse_color_function(inner: &str) -> Option<Rgb> {
+        let (space, rest) = inner.trim().split_once(char::is_whitespace)?;
+        let (channels, alpha) = match rest.split_once('/') {
+            Some((c, a)) => (c, a.trim().trim_end_matches('%').parse::<f32>().ok().map(|a| if a > 1. { a / 100. } else { a })?),
+            None => (rest, 1.),
+        };
+        let mut c = channels.split_whitespace().map(|v| v.trim_end_matches('%').parse::<f32>().ok().map(|n| if v.ends_with('%') { n / 100. } else { n }));
+        let (r, g, b) = (c.next()??, c.next()??, c.next()??);
+        let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let gamma = |v: f32| {
+            let v = v.clamp(0., 1.);
+            if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
+        };
+        let (r, g, b) = match space.trim() {
+            "srgb" => (r, g, b),
+            "display-p3" => {
+                let (lr, lg, lb) = (linear(r), linear(g), linear(b));
+                // Linear Display P3 to linear sRGB (CSS Color 4).
+                (
+                    gamma(1.224_940_2 * lr - 0.224_940_4 * lg),
+                    gamma(-0.042_056_9 * lr + 1.042_057_1 * lg),
+                    gamma(-0.019_637_6 * lr - 0.078_636_1 * lg + 1.098_273_5 * lb),
+                )
+            }
+            _ => return None,
+        };
+        Some(Rgb { r: r.clamp(0., 1.) * 255., g: g.clamp(0., 1.) * 255., b: b.clamp(0., 1.) * 255., a: alpha.clamp(0., 1.) })
+    }
+
     fn hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r.round() as u8, self.g.round() as u8, self.b.round() as u8)
+    }
+
+    fn contrast(self, other: Rgb) -> f32 {
+        let (a, b) = (self.luminance(), other.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
     fn luminance(self) -> f32 {
@@ -154,16 +195,60 @@ impl Rgb {
         Rgb { r: self.r * self.a + base.r * (1. - self.a), g: self.g * self.a + base.g * (1. - self.a), b: self.b * self.a + base.b * (1. - self.a), a: 1. }
     }
 
-    /// `candidate` if it contrasts enough with `surface` (4.5:1), else
-    /// plain white or black, whichever does.
+    /// `candidate` if it contrasts enough with `surface` (4.5:1); else the
+    /// candidate pushed toward white (on a dark surface) or black until it
+    /// does, keeping its hue, as T3 Code's readability solving keeps a tint
+    /// rather than snapping to pure white or black; the near-white and
+    /// near-black it uses as a last resort.
     fn readable(surface: Rgb, candidate: Rgb) -> Rgb {
-        let (a, b) = (surface.luminance(), candidate.luminance());
-        if (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5 {
+        if surface.contrast(candidate) >= 4.5 {
             return candidate;
         }
-        let channel = if a < 0.179 { 255. } else { 0. };
-        Rgb { r: channel, g: channel, b: channel, a: 1. }
+        let toward = if surface.luminance() < 0.179 { Rgb { r: 255., g: 250., b: 255., a: 1. } } else { Rgb { r: 36., g: 21., b: 35., a: 1. } };
+        for step in 1..=20 {
+            let pushed = Rgb { a: step as f32 / 20., ..toward }.flatten(candidate);
+            if surface.contrast(pushed) >= 4.5 {
+                return pushed;
+            }
+        }
+        toward
     }
+
+    /// `foreground` faded toward `surface` as far as it goes while still
+    /// reading at `target` contrast: T3 Code's muted and placeholder text,
+    /// which it solves to a measured ratio rather than taking the text
+    /// as it is.
+    fn dimmed(surface: Rgb, foreground: Rgb, target: f32) -> Rgb {
+        let mut best = foreground;
+        for step in 1..=40 {
+            let faded = Rgb { a: 1. - step as f32 / 50., ..foreground }.flatten(surface);
+            if surface.contrast(faded) < target {
+                break;
+            }
+            best = faded;
+        }
+        best
+    }
+}
+
+/// A theme's name as T3 Code shows it: a slug (`pierre-dark-soft`) becomes
+/// words in title case; a name with spaces stays as written.
+fn humanize_theme_name(name: &str) -> String {
+    let name = name.trim();
+    if name.contains(' ') || !name.contains(['-', '_']) {
+        return name.to_string();
+    }
+    name.split(['-', '_'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A VS Code colour theme's `colors` in the palette's terms. `type` names
@@ -180,7 +265,7 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
         .and_then(Rgb::parse)
         .ok_or("The theme needs a valid editor.background hex color. Export a complete color theme from VS Code and try again.")?;
     let background = Rgb { a: 1., ..canvas };
-    let dark = match source.get("type").and_then(|t| t.as_str()) {
+    let dark = match source.get("type").and_then(|t| t.as_str()).map(|t| t.trim().to_ascii_lowercase()).as_deref() {
         Some("light" | "hc-light") => false,
         Some("dark" | "hc-black") => true,
         _ => background.luminance() < 0.179,
@@ -192,15 +277,55 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
     let card = pick(background, mix(background, 0.035), &["editorWidget.background"]);
     let popover = pick(background, card, &["menu.background", "quickInput.background", "dropdown.background"]);
     let sidebar = pick(background, mix(background, 0.025), &["sideBar.background", "activityBar.background"]);
-    let primary = pick(background, foreground, &["button.background", "focusBorder", "textLink.foreground"]);
+    // The accent as T3 Code picks it: the focus ring first, the button
+    // after, then the link and the badges.
+    let primary = pick(
+        background,
+        foreground,
+        &["focusBorder", "button.background", "textLink.foreground", "activityBarBadge.background", "progressBar.background", "badge.background"],
+    );
     let primary_text = Rgb::readable(primary, pick(primary, foreground, &["button.foreground"]));
+    let action = pick(background, primary, &["button.background"]);
+    let action_text = Rgb::readable(action, pick(action, foreground, &["button.foreground"]));
     let secondary = pick(background, mix(background, 0.08), &["button.secondaryBackground"]);
-    let accent = pick(background, mix(background, 0.1), &["list.hoverBackground", "list.activeSelectionBackground"]);
+    let accent = pick(background, mix(background, 0.1), &["list.activeSelectionBackground", "list.hoverBackground"]);
     let sidebar_accent = pick(sidebar, mix(sidebar, 0.1), &["list.inactiveSelectionBackground", "list.hoverBackground"]);
     let border = pick(background, mix(background, 0.15), &["panel.border", "editorGroup.border", "contrastBorder"]);
     let ring = pick(background, primary, &["focusBorder"]);
     let readable = |base: Rgb, keys: &[&str]| Rgb::readable(base, pick(base, foreground, keys)).hex();
-    let destructive_fallback = if dark { Rgb { r: 252., g: 165., b: 165., a: 1. } } else { Rgb { r: 185., g: 28., b: 28., a: 1. } };
+    // Muted text solved to T3 Code's measured ratios when the theme names
+    // none, rather than the text at full strength.
+    let muted_target = if dark { 5.08 } else { 4.7 };
+    let muted = colors
+        .get("descriptionForeground")
+        .or_else(|| colors.get("disabledForeground"))
+        .and_then(Rgb::parse)
+        .map(|c| Rgb::readable(background, c.flatten(background)))
+        .unwrap_or_else(|| Rgb::dimmed(background, foreground, muted_target));
+    let placeholder = colors
+        .get("input.placeholderForeground")
+        .and_then(Rgb::parse)
+        .map(|c| Rgb::readable(background, c.flatten(background)))
+        .unwrap_or_else(|| Rgb::dimmed(background, foreground, 4.6));
+    let sidebar_text = Rgb::readable(sidebar, pick(sidebar, foreground, &["sideBar.foreground"]));
+    let sidebar_muted = Rgb::dimmed(sidebar, sidebar_text, muted_target);
+    // Status colours: the theme's own, else T3 Code's standard red and
+    // amber, each over a wash of itself for its surface.
+    let standard_error = if dark { Rgb { r: 251., g: 65., b: 74., a: 1. } } else { Rgb { r: 251., g: 44., b: 54., a: 1. } };
+    let standard_warning = if dark { Rgb { r: 255., g: 185., b: 0., a: 1. } } else { Rgb { r: 254., g: 154., b: 0., a: 1. } };
+    let destructive = Rgb::readable(background, pick(background, standard_error, &["editorError.foreground", "errorForeground"]));
+    let warning = Rgb::readable(background, pick(background, standard_warning, &["editorWarning.foreground"]));
+    let status_wash = if dark { 0.16 } else { 0.08 };
+    // The newer surfaces, from the theme where it has them and derived as
+    // T3 Code derives them otherwise: lifts of the text over the surface.
+    let surface_raised = pick(background, mix(background, 0.05), &["editorWidget.background", "dropdown.background"]);
+    let row_hover = pick(sidebar, mix(sidebar, if dark { 0.08 } else { 0.06 }), &["list.hoverBackground"]);
+    let row_active = pick(sidebar, mix(sidebar, if dark { 0.12 } else { 0.09 }), &["list.inactiveSelectionBackground"]);
+    let row_selected = pick(sidebar, mix(sidebar, if dark { 0.14 } else { 0.10 }), &["list.activeSelectionBackground"]);
+    let sidebar_control = mix(sidebar, if dark { 0.16 } else { 0.08 });
+    let message_surface = mix(background, if dark { 0.16 } else { 0.10 });
+    let message_text = Rgb::readable(message_surface, foreground);
+    let code_background = pick(background, mix(background, 0.035), &["textCodeBlock.background"]);
     let name = source
         .get("displayName")
         .or_else(|| source.get("name"))
@@ -211,8 +336,8 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
             let stem = filename.trim_end_matches(".jsonc").trim_end_matches(".json").trim_end_matches("-color-theme");
             if stem.is_empty() { "VS Code theme".into() } else { stem.into() }
         });
-    let name: String = name.chars().take(80).collect();
-    let entries: [(&str, String); 28] = [
+    let name: String = humanize_theme_name(&name).chars().take(80).collect();
+    let entries: [(&str, String); 48] = [
         ("background", background.hex()),
         ("foreground", foreground.hex()),
         ("card", card.hex()),
@@ -226,23 +351,44 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
         ("secondary", secondary.hex()),
         ("secondary-foreground", readable(secondary, &["button.secondaryForeground"])),
         ("muted", card.hex()),
-        ("muted-foreground", readable(background, &["descriptionForeground"])),
+        ("muted-foreground", muted.hex()),
+        ("placeholder", placeholder.hex()),
+        ("secondary-label", muted.hex()),
+        ("icon-muted", muted.hex()),
         ("accent", accent.hex()),
         ("accent-foreground", readable(accent, &["list.hoverForeground"])),
-        ("destructive", Rgb::readable(background, pick(background, destructive_fallback, &["errorForeground", "editorError.foreground"])).hex()),
+        ("destructive", destructive.hex()),
+        ("error-surface", Rgb { a: status_wash, ..destructive }.flatten(background).hex()),
+        ("warning", warning.hex()),
+        ("warning-foreground", warning.hex()),
+        ("warning-surface", Rgb { a: status_wash, ..warning }.flatten(background).hex()),
         ("border", border.hex()),
-        ("input", pick(background, border, &["input.border", "dropdown.border"]).hex()),
+        // A stronger tier than the border when the theme names none.
+        ("input", pick(background, mix(background, 0.22), &["input.border", "dropdown.border"]).hex()),
         ("ring", ring.hex()),
+        ("surface-raised", surface_raised.hex()),
+        ("message-surface", message_surface.hex()),
+        ("message-foreground", message_text.hex()),
+        ("message-action", action.hex()),
+        ("message-action-foreground", action_text.hex()),
+        ("message-action-hover", mix(action, 0.08).hex()),
+        ("code-background", code_background.hex()),
+        ("code-foreground", Rgb::readable(code_background, foreground).hex()),
         ("sidebar", sidebar.hex()),
-        ("sidebar-foreground", readable(sidebar, &["sideBar.foreground"])),
+        ("sidebar-foreground", sidebar_text.hex()),
+        ("sidebar-muted-foreground", sidebar_muted.hex()),
+        ("sidebar-control-surface", sidebar_control.hex()),
+        ("sidebar-row-hover", row_hover.hex()),
+        ("sidebar-row-active", row_active.hex()),
+        ("sidebar-row-selected", row_selected.hex()),
         ("sidebar-primary", primary.hex()),
         ("sidebar-primary-foreground", primary_text.hex()),
         ("sidebar-accent", sidebar_accent.hex()),
         ("sidebar-accent-foreground", readable(sidebar_accent, &["list.inactiveSelectionForeground", "sideBar.foreground"])),
         // The theme's own sidebar border when it has one; otherwise T3 Code's
-        // derived one, a tint of the text over the sidebar, rather than the
+        // derived one, a step of the text over the sidebar, rather than the
         // panel border, which `contrastBorder` and the like can make loud.
-        ("sidebar-border", pick(sidebar, mix(sidebar, if dark { 0.35 } else { 0.12 }), &["sideBar.border"]).hex()),
+        ("sidebar-border", pick(sidebar, mix(sidebar, if dark { 0.17 } else { 0.12 }), &["sideBar.border"]).hex()),
         ("sidebar-ring", ring.hex()),
     ];
     Ok(ImportedTheme {
@@ -883,14 +1029,43 @@ mod palette_tests {
         assert_eq!(theme.colors["background"], "#1e1e2e");
         assert_eq!(theme.colors["primary"], "#89b4fa");
         assert_eq!(theme.colors["sidebar"], "#181825");
-        // The primary's text turns black where the accent is light.
-        assert_eq!(theme.colors["primary-foreground"], "#000000");
+        // The primary's text darkens until it reads on the light accent,
+        // keeping a tint rather than snapping to black.
+        let contrast = |a: &str, b: &str| Rgb::parse(&serde_json::Value::from(a)).unwrap().contrast(Rgb::parse(&serde_json::Value::from(b)).unwrap());
+        assert!(contrast(&theme.colors["primary-foreground"], "#89b4fa") >= 4.5);
+        assert_ne!(theme.colors["primary-foreground"], "#000000");
+        // Muted text is solved dimmer than the text when the theme names none.
+        assert_ne!(theme.colors["muted-foreground"], theme.colors["foreground"]);
+        assert!(contrast(&theme.colors["muted-foreground"], "#1e1e2e") >= 4.5);
+        // The newer surfaces are derived for the sidebar's rows and the messages.
+        assert!(theme.colors.contains_key("sidebar-row-hover") && theme.colors.contains_key("message-surface") && theme.colors.contains_key("code-background"));
         // Without a type, the background decides.
         let light = themes_from_file(r##"{"colors":{"editor.background":"#fafafa"}}"##, "day.json").expect("reads");
         assert!(!light.dark);
         assert_eq!(light.name, "day");
         assert!(themes_from_file(r#"{"colors":{}}"#, "x.json").is_err());
         assert!(themes_from_file(r##"{"include":"./base.json","colors":{"editor.background":"#000"}}"##, "x.json").is_err());
+    }
+
+    /// As T3 Code reads them: the focus ring is the accent ahead of the
+    /// button, `type` reads regardless of case, a slug of a name becomes
+    /// words, and a P3 colour is brought to sRGB.
+    #[test]
+    fn vscode_import_follows_t3_codes_choices() {
+        let text = r##"{
+            "name": "pierre-dark-soft", "type": "Dark",
+            "colors": { "editor.background": "color(display-p3 0.1 0.1 0.12)", "focusBorder": "#ff0000", "button.background": "#00ff00" }
+        }"##;
+        let theme = themes_from_file(text, "x.json").expect("reads");
+        assert!(theme.dark);
+        assert_eq!(theme.name, "Pierre Dark Soft");
+        assert_eq!(theme.colors["primary"], "#ff0000");
+        assert_eq!(theme.colors["message-action"], "#00ff00");
+        let bg = &theme.colors["background"];
+        assert!(bg.starts_with('#') && bg != "#000000", "{bg}");
+        assert_eq!(Rgb::parse(&serde_json::Value::from("color(srgb 1 0.5 0 / 50%)")).map(|c| (c.hex(), c.a)), Some(("#ff8000".to_string(), 0.5)));
+        assert_eq!(humanize_theme_name("Night Owl"), "Night Owl");
+        assert_eq!(humanize_theme_name("catppuccin_mocha"), "Catppuccin Mocha");
     }
 
     #[test]
