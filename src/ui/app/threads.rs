@@ -170,6 +170,7 @@ impl AppRoot {
                             .child(
                                 TextView::html(SharedString::from(format!("tp-{}", m.id)), m.html.clone())
                                     .selectable(true)
+                                    .style(Self::body_text_style(t))
                                     .spanning_copy_text(format!("{}{}", self.message_copy_context(m), crate::util::html_to_markdown(&m.html))),
                             ),
                     )

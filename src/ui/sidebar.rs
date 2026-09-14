@@ -188,7 +188,7 @@ impl SidebarView {
                 .cursor_pointer()
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_tertiary)
+                .text_color(t.sidebar_text_muted)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let key = key.clone();
                     this.with_app(cx, |app, cx| app.toggle(&key, true, cx));
@@ -292,8 +292,8 @@ impl SidebarView {
                 .rounded(px(7.))
                 .items_center()
                 .cursor_pointer()
-                .when(is_sel, |d| d.bg(t.sidebar_item_background))
-                .hover(|d| d.bg(t.sidebar_item_background))
+                .when(is_sel, |d| d.bg(t.sidebar_row_active))
+                .hover(|d| d.bg(t.sidebar_row_hover))
                 .active(|e| e.opacity(0.7))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let (id, title) = (id.clone(), title.clone());
@@ -372,8 +372,8 @@ impl SidebarView {
             .rounded(px(7.))
             .items_center()
             .cursor_pointer()
-            .when(is_sel, |d| d.bg(t.sidebar_item_background))
-            .hover(|d| d.bg(t.sidebar_item_background))
+            .when(is_sel, |d| d.bg(t.sidebar_row_active))
+            .hover(|d| d.bg(t.sidebar_row_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let (id, title) = (id.clone(), title.clone());
                 this.with_app(cx, |app, cx| app.select_conversation(id, title, cx));
@@ -388,7 +388,7 @@ impl SidebarView {
                         div()
                             .map(|d| look.name_clip(d))
                             .text_size(px(13.5))
-                            .text_color(t.text)
+                            .text_color(t.sidebar_text)
                             .when(chat.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(look.chat_title_el(chat)),
                     )
@@ -396,7 +396,7 @@ impl SidebarView {
                         None => div()
                             .truncate()
                             .text_size(px(12.5))
-                            .text_color(t.text_tertiary)
+                            .text_color(t.sidebar_text_muted)
                             .child(chat.preview.clone()),
                         Some(kind) => {
                             // "You: " stays in front of the icon.

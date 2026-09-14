@@ -458,7 +458,7 @@ impl AppRoot {
             .rounded(px(8.))
             .border_1()
             .border_color(if focus { t.accent } else { t.border })
-            .bg(t.surface)
+            .bg(t.canvas)
             .child(top);
         if focus {
             card = card.child(div().h(px(1.)).bg(t.border)).child(
@@ -506,7 +506,7 @@ impl AppRoot {
             .rounded(px(8.))
             .border_1()
             .border_color(t.border)
-            .bg(t.surface)
+            .bg(t.canvas)
             .cursor_pointer()
             .hover(move |d| d.bg(hover_bg))
             .child(div().pb(px(6.)).child(self.org_avatar(&p.name, &p.id, presence, 48., t)))

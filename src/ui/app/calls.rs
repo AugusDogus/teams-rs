@@ -1202,7 +1202,7 @@ impl AppRoot {
                 .w(px(tile_w))
                 .h(px(tile_w * 0.62))
                 .rounded(px(12.))
-                .bg(t.surface)
+                .bg(t.canvas)
                 .border_2()
                 .border_color(if ring { t.accent } else { t.border })
                 .relative()
@@ -1448,7 +1448,7 @@ impl AppRoot {
                     .justify_center()
                     .border_t_1()
                     .border_color(t.border)
-                    .bg(t.surface)
+                    .bg(t.canvas)
                     .child(
                         Self::call_button(
                             "call-mic",

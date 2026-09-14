@@ -129,7 +129,8 @@ impl AppRoot {
             .rounded(px(8.))
             .border_1()
             .border_color(t.border)
-            .bg(t.canvas)
+            .bg(t.code_bg)
+            .text_color(t.code_text)
             .overflow_hidden()
             .child(
                 h_flex()
@@ -559,14 +560,27 @@ impl AppRoot {
         }
     }
 
+    /// A message body's text style: inline code on the code surface in the
+    /// code text colour (the renderer would otherwise fall back to its own
+    /// theme's accent behind it).
+    pub(super) fn body_text_style(t: &Theme) -> gpui_component::text::TextViewStyle {
+        gpui_component::text::TextViewStyle::default().inline_code(gpui::HighlightStyle {
+            background_color: Some(t.code_bg),
+            color: Some(t.code_text),
+            ..Default::default()
+        })
+    }
+
     /// Links and mentions in message text take our accent, as the official
     /// client draws them, instead of the HTML renderer's default link colour.
     pub(super) fn tint_links(cx: &mut App) {
-        let accent = Theme::current(cx).accent;
+        let t = Theme::current(cx);
         let theme = CpntTheme::global_mut(cx);
-        theme.link = accent;
-        theme.link_hover = accent;
-        theme.link_active = accent;
+        theme.link = t.accent;
+        theme.link_hover = t.accent;
+        theme.link_active = t.accent;
+        // And the text selection, which the renderer paints from its theme.
+        theme.selection = t.selection;
     }
 
     /// A channel post's title, over its body.
@@ -1294,7 +1308,11 @@ impl AppRoot {
                             Some((last, state)) if *last == h => TextView::new(state),
                             _ => TextView::html(SharedString::from(key), h),
                         };
-                        view.selectable(true).spanning_copy_text(spanning).on_link_click(on_link.clone()).into_any_element()
+                        view.selectable(true)
+                            .spanning_copy_text(spanning)
+                            .style(Self::body_text_style(&t))
+                            .on_link_click(on_link.clone())
+                            .into_any_element()
                     }
                     BodySegment::Code { language, code } => self.render_code_block(&msg.id, n, language.as_deref(), code, lead, &t, cx),
                 });
@@ -1409,9 +1427,9 @@ impl AppRoot {
                                                     .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
                                                     .rounded(px(12.))
                                                     // A recording card frames itself; no bubble around it.
-                                                    .when(msg.recording.is_none(), |d| d.bg(t.raised).px(px(12.)).py(px(8.)))
+                                                    .when(msg.recording.is_none(), |d| d.bg(t.message).px(px(12.)).py(px(8.)))
                                                     .text_size(px(14.))
-                                                    .text_color(t.text)
+                                                    .text_color(t.message_text)
                                                     .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
                                                     .children(self.subject_el(msg, &t))
                                                     .child(body)

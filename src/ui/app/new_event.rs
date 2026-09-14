@@ -1026,7 +1026,7 @@ impl AppRoot {
 
         let form = v_flex()
             .rounded(px(8.))
-            .bg(t.surface)
+            .bg(t.canvas)
             .pb(px(6.))
             .child(calendar)
             .child(title)
@@ -1037,7 +1037,7 @@ impl AppRoot {
             .child(teams);
         let details = h_flex()
             .rounded(px(8.))
-            .bg(t.surface)
+            .bg(t.canvas)
             .items_start()
             .gap(px(14.))
             .px(px(16.))
@@ -1256,7 +1256,7 @@ impl AppRoot {
                                 .rounded_full()
                                 .bg(color)
                                 .border_2()
-                                .border_color(t.surface)
+                                .border_color(t.canvas)
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1272,7 +1272,7 @@ impl AppRoot {
             .w(px(360.))
             .flex_none()
             .rounded(px(8.))
-            .bg(t.surface)
+            .bg(t.canvas)
             .child(header)
             .child(
                 div()
@@ -1444,7 +1444,7 @@ impl AppRoot {
                 .h(px(height))
                 .border_b_1()
                 .border_color(t.border)
-                .when(strong, |d| d.bg(t.surface))
+                .when(strong, |d| d.bg(t.canvas))
                 .child(div().w(px(label_w)).flex_none().h_full().flex().items_center().px(px(12.)).border_r_1().border_color(t.border).child(left))
                 .child(div().flex_1().h_full().min_w_0().children(cells))
         };
@@ -1635,7 +1635,7 @@ impl AppRoot {
                         .gap(px(8.))
                         .items_center()
                         .rounded(px(6.))
-                        .bg(t.surface)
+                        .bg(t.canvas)
                         .border_1()
                         .border_color(t.border)
                         .child(icon("calendar", 13., t.text_secondary))

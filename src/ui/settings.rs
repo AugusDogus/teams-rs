@@ -469,7 +469,7 @@ impl AppRoot {
             .flex_col()
             .border_l_1()
             .border_color(theme.sidebar_border)
-            .bg(theme.surface)
+            .bg(theme.canvas)
             .child(
                 self.settings_drag_region("settings-content-titlebar", cx)
                     .h(px(48.))

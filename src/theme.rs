@@ -457,9 +457,29 @@ pub struct Theme {
     pub glass_opacity: f32,
     pub canvas: Hsla,
     pub sidebar: Hsla,
+    /// A chosen item in a list (T3 Code's `sidebar-accent`).
     pub sidebar_item_background: Hsla,
-    pub surface: Hsla,
+    /// The sidebar's rows, as T3 Code tells them apart: under the pointer,
+    /// the open one, and one picked but not open.
+    pub sidebar_row_hover: Hsla,
+    pub sidebar_row_active: Hsla,
+    pub sidebar_row_selected: Hsla,
+    /// The sidebar's own text tones and its control surface (the search
+    /// field), which a palette can set apart from the canvas's.
+    pub sidebar_text: Hsla,
+    pub sidebar_text_muted: Hsla,
+    pub sidebar_control: Hsla,
+    /// Cards and incoming bubbles (T3 Code's `card`).
     pub raised: Hsla,
+    /// Menus, pickers and cards that float (T3 Code's `popover`).
+    pub popover: Hsla,
+    /// Our own bubbles and their text (T3 Code's message surface).
+    pub message: Hsla,
+    pub message_text: Hsla,
+    /// The send button (T3 Code's message action, an off-accent hue).
+    pub action: Hsla,
+    pub on_action: Hsla,
+    /// The composer box (T3 Code's raised surface).
     pub composer: Hsla,
     pub inset: Hsla,
     pub overlay: Hsla,
@@ -477,8 +497,9 @@ pub struct Theme {
     pub accent: Hsla,
 
     pub selection: Hsla,
+    /// Code blocks: their own surface and text.
+    pub code_bg: Hsla,
     pub code_text: Hsla,
-    pub code_wash: Hsla,
 
     pub inverse: Hsla,
     pub on_inverse: Hsla,
@@ -507,10 +528,10 @@ impl Default for Look {
 }
 
 impl Theme {
-    /// The frosted glass a floating surface is drawn on: the raised colour
+    /// The frosted glass a floating surface is drawn on: the popover colour
     /// at the glass opacity over what is under it, blurred.
     pub fn glass<E: gpui::Styled>(&self, el: E) -> E {
-        el.bg(Hsla { a: self.glass_opacity, ..self.raised })
+        el.bg(Hsla { a: self.glass_opacity, ..self.popover })
             .backdrop_blur(gpui::px(if self.is_dark { 16. } else { 12. }))
     }
 
@@ -570,8 +591,18 @@ impl Theme {
                 rgb(0x181818).into()
             },
             sidebar_item_background: hsla(0.0, 0.0, 0.941, 0.06),
-            surface: rgb(0x1A1A1A).into(),
+            sidebar_row_hover: hsla(0.0, 0.0, 0.941, 0.06),
+            sidebar_row_active: hsla(0.0, 0.0, 0.941, 0.06),
+            sidebar_row_selected: hsla(0.0, 0.0, 0.941, 0.06),
+            sidebar_text: rgb(0xE2E2E2).into(),
+            sidebar_text_muted: rgb(0x7D7D7D).into(),
+            sidebar_control: rgb(0x151515).into(),
             raised: rgb(0x232323).into(),
+            popover: rgb(0x232323).into(),
+            message: rgb(0x232323).into(),
+            message_text: rgb(0xE2E2E2).into(),
+            action: rgb(0x7F85F5).into(),
+            on_action: rgb(0xFFFFFF).into(),
             composer: rgb(0x212121).into(),
             inset: rgb(0x151515).into(),
             overlay: hsla(220.0 / 360.0, 0.10, 0.90, 0.05),
@@ -589,8 +620,8 @@ impl Theme {
             accent: rgb(0x7F85F5).into(),
 
             selection: hsla(211.0 / 360.0, 1.0, 0.50, 0.55),
-            code_text: rgb(0xE0A882).into(),
-            code_wash: hsla(220.0 / 360.0, 0.10, 0.90, 0.08),
+            code_bg: rgb(0x222222).into(),
+            code_text: rgb(0xE2E2E2).into(),
 
             inverse: rgb(0xE7E9EC).into(),
             on_inverse: rgb(0x17181C).into(),
@@ -614,8 +645,18 @@ impl Theme {
                 rgb(0xF3F3F3).into()
             },
             sidebar_item_background: hsla(0.0, 0.0, 0.078, 0.06),
-            surface: rgb(0xF6F5F6).into(),
+            sidebar_row_hover: hsla(0.0, 0.0, 0.078, 0.06),
+            sidebar_row_active: hsla(0.0, 0.0, 0.078, 0.06),
+            sidebar_row_selected: hsla(0.0, 0.0, 0.078, 0.06),
+            sidebar_text: rgb(0x242424).into(),
+            sidebar_text_muted: rgb(0x858585).into(),
+            sidebar_control: rgb(0xE6E6E6).into(),
             raised: rgb(0xECECEC).into(),
+            popover: rgb(0xFFFFFF).into(),
+            message: rgb(0xECECEC).into(),
+            message_text: rgb(0x242424).into(),
+            action: rgb(0x5B5FC7).into(),
+            on_action: rgb(0xFFFFFF).into(),
             composer: rgb(0xFFFFFF).into(),
             inset: rgb(0xE6E6E6).into(),
             overlay: hsla(220.0 / 360.0, 0.10, 0.12, 0.05),
@@ -633,8 +674,8 @@ impl Theme {
             accent: rgb(0x5B5FC7).into(),
 
             selection: hsla(211.0 / 360.0, 1.0, 0.50, 0.35),
-            code_text: rgb(0x9A5528).into(),
-            code_wash: hsla(220.0 / 360.0, 0.10, 0.12, 0.07),
+            code_bg: rgb(0xEDEDED).into(),
+            code_text: rgb(0x242424).into(),
 
             inverse: rgb(0x202227).into(),
             on_inverse: rgb(0xF8F8F9).into(),
@@ -650,9 +691,12 @@ impl Theme {
 
 impl Theme {
     /// Our surfaces from a T3 Code palette: its background is the canvas,
-    /// its sidebar the sidebar, its card the raised surfaces, its primary
-    /// the accent; the translucent tones come from its foreground over
-    /// its background at the strengths our own palettes use.
+    /// its sidebar the sidebar, its card the raised surfaces, its popover
+    /// the floating ones, its primary the accent, and its newer roles
+    /// (message surface, code surface, the sidebar's three row states and
+    /// its own text) where the palette carries them, each falling back to
+    /// the older token it grew out of; the translucent tones come from its
+    /// foreground over its background at the strengths our own palettes use.
     pub fn from_palette(c: &PaletteColors, dark: bool) -> Self {
         let base = if dark { Self::dark() } else { Self::light() };
         let color = |key: &str, fallback: Hsla| c.get(key).and_then(|h| hex_color(h)).unwrap_or(fallback);
@@ -661,17 +705,29 @@ impl Theme {
         let card = color("card", base.raised);
         let primary = color("primary", base.accent);
         let sidebar = color("sidebar", base.sidebar);
+        let sidebar_accent = color("sidebar-accent", base.sidebar_item_background);
         let destructive = color("destructive", base.danger);
+        let text_tertiary = mix(background, foreground, 0.55);
         let wash = |alpha: f32| Hsla { a: alpha, ..foreground };
         Self {
             is_dark: dark,
             glass_opacity: 0.8,
             canvas: background,
             sidebar,
-            sidebar_item_background: color("sidebar-accent", base.sidebar_item_background),
-            surface: background,
+            sidebar_item_background: sidebar_accent,
+            sidebar_row_hover: color("sidebar-row-hover", sidebar_accent),
+            sidebar_row_active: color("sidebar-row-active", sidebar_accent),
+            sidebar_row_selected: color("sidebar-row-selected", sidebar_accent),
+            sidebar_text: color("sidebar-foreground", foreground),
+            sidebar_text_muted: color("sidebar-muted-foreground", text_tertiary),
+            sidebar_control: color("sidebar-control-surface", color("secondary", base.inset)),
             raised: card,
-            composer: card,
+            popover: color("popover", card),
+            message: color("message-surface", card),
+            message_text: color("message-foreground", foreground),
+            action: color("message-action", primary),
+            on_action: color("message-action-foreground", color("primary-foreground", base.on_action)),
+            composer: color("surface-raised", card),
             inset: color("secondary", base.inset),
             overlay: wash(0.06),
             overlay_strong: wash(0.11),
@@ -680,19 +736,19 @@ impl Theme {
             sidebar_border: color("sidebar-border", base.sidebar_border),
             text: foreground,
             text_secondary: color("muted-foreground", base.text_secondary),
-            text_tertiary: mix(background, foreground, 0.55),
+            text_tertiary,
             text_ghost: mix(background, foreground, 0.35),
             accent: primary,
             selection: Hsla { a: 0.45, ..color("ring", primary) },
-            code_text: base.code_text,
-            code_wash: wash(0.08),
+            code_bg: color("code-background", mix(background, card, 0.9)),
+            code_text: color("code-foreground", foreground),
             inverse: foreground,
             on_inverse: background,
-            warning: base.warning,
+            warning: color("warning", base.warning),
             success: base.success,
             favorite: base.favorite,
             danger: destructive,
-            danger_soft: Hsla { a: 0.10, ..destructive },
+            danger_soft: color("error-surface", Hsla { a: 0.10, ..destructive }),
         }
     }
 }

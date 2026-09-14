@@ -311,8 +311,8 @@ impl Render for ComposerView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .bg(t.accent)
-                                            .text_color(gpui::white())
+                                            .bg(t.action)
+                                            .text_color(t.on_action)
                                             .map(|d| {
                                                 if can_send {
                                                     d.cursor_pointer().hover(|d| d.opacity(0.9)).active(|d| d.opacity(0.75))
@@ -320,7 +320,7 @@ impl Render for ComposerView {
                                                     d.opacity(0.3).cursor_default()
                                                 }
                                             })
-                                            .child(icon("send", 15., gpui::white()))
+                                            .child(icon("send", 15., t.on_action))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if can_send {
                                                     this.with_app(cx, |app, cx| app.send_current_message(cx));
