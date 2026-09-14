@@ -311,6 +311,19 @@ async fn main() -> Result<()> {
             client.mark_unread(&conv).await?;
             println!("marked {conv} unread");
         }
+        // Read a chat from "another device": move our read horizon to its
+        // last message, as the phone does when the chat is opened there; or
+        // with `back`, to the message before it, which leaves the chat unread.
+        "read" => {
+            let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());
+            let back = std::env::args().nth(3).as_deref() == Some("back");
+            let msgs = client.get_messages(&conv, 5).await?;
+            let mut ids: Vec<i64> = msgs.iter().filter_map(|m| m.id.parse::<i64>().ok()).collect();
+            ids.sort_unstable();
+            let target = if back { ids.iter().rev().nth(1) } else { ids.last() }.context("not enough messages in the chat")?;
+            client.set_consumption_horizon(&conv, *target).await?;
+            println!("read {conv} up to {target} (newest {:?})", ids.last());
+        }
         "delete-test" => {
             // What a soft-deleted message looks like afterwards, in the
             // conversation's messages and in /updates. Writes to the notes

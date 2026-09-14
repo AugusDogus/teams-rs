@@ -42,6 +42,10 @@ pub enum PushKind {
     Typing { sender_mri: String, sender_name: String, active: bool },
     /// An edit, reaction, read receipt or other change to a message.
     Update,
+    /// The conversation's own read position moved (a `ConversationUpdate`
+    /// carrying `consumptionhorizon`): read on another device, or our own
+    /// receipt echoed back. `last_read_id` is the id of the last message read.
+    Read { last_read_id: i64 },
 }
 
 /// What a new-message push carries that a notification needs.
@@ -191,6 +195,9 @@ async fn connect_once(
                                 log::debug!("trouter: {sender_name} typing={active} in {}", ev.conversation_id)
                             }
                             PushKind::Update => log::debug!("trouter: message update in {}", ev.conversation_id),
+                            PushKind::Read { last_read_id } => {
+                                log::debug!("trouter: {} read up to {last_read_id}", ev.conversation_id)
+                            }
                         }
                         let _ = tx.unbounded_send(ev);
                     }
@@ -246,6 +253,9 @@ fn parse_push(data: &str) -> Option<TrouterEvent> {
     let body_str = envelope.get("body")?.as_str()?;
     let body: serde_json::Value = serde_json::from_str(body_str).ok()?;
     let rt = body.get("resourceType").and_then(|r| r.as_str()).unwrap_or("");
+    if rt == "ConversationUpdate" {
+        return parse_read_push(&body);
+    }
     if !matches!(rt, "NewMessage" | "MessageUpdate") {
         return None;
     }
@@ -294,6 +304,24 @@ fn parse_push(data: &str) -> Option<TrouterEvent> {
     Some(TrouterEvent { conversation_id, kind })
 }
 
+/// A `ConversationUpdate` is about the conversation itself (its `id`) and
+/// carries its properties, naming the changed ones in `propertiesUpdated`;
+/// the one that matters here is the read position, `consumptionhorizon` as
+/// `"<last read id>;<read time ms>;<last read id>"`. An update about
+/// something else (membership, pinning, a mark-unread bookmark) carries the
+/// unchanged horizon too and is dropped, as that isn't a read.
+fn parse_read_push(body: &serde_json::Value) -> Option<TrouterEvent> {
+    let resource = body.get("resource")?;
+    let conversation_id = resource.get("id")?.as_str()?.to_string();
+    let changed = resource.get("propertiesUpdated")?.as_array()?;
+    if !changed.iter().any(|p| p.as_str() == Some("consumptionhorizon")) {
+        return None;
+    }
+    let horizon = resource.get("properties")?.get("consumptionhorizon")?.as_str()?;
+    let last_read_id = horizon.split(';').next()?.parse::<i64>().ok()?;
+    Some(TrouterEvent { conversation_id, kind: PushKind::Read { last_read_id } })
+}
+
 #[cfg(test)]
 mod push_tests {
     use super::{parse_push, PushKind};
@@ -331,6 +359,44 @@ mod push_tests {
         .unwrap();
         assert_eq!(ev.conversation_id, "19:abc@thread.v2");
         assert!(matches!(ev.kind, PushKind::Update));
+    }
+
+    /// As captured on 2026-09-08: the chat's properties carry the read
+    /// position, first field the id of the last message read.
+    #[test]
+    fn a_conversation_update_with_a_read_horizon_says_where_it_was_read_to() {
+        let ev = parse_push(&envelope(serde_json::json!({
+            "resourceType": "ConversationUpdate",
+            "resource": {
+                "id": "19:abc@thread.v2",
+                "targetLink": "https://notifications.skype.net/v1/threads/19:abc@thread.v2",
+                "propertiesUpdated": ["consumptionhorizon"],
+                "properties": { "consumptionhorizon": "1788840242819;1788840243005;2379144148216979909" }
+            }
+        })))
+        .unwrap();
+        assert_eq!(ev.conversation_id, "19:abc@thread.v2");
+        assert!(matches!(ev.kind, PushKind::Read { last_read_id: 1788840242819 }));
+    }
+
+    /// As captured on 2026-09-14: marking a chat unread echoes the
+    /// conversation with its bookmark changed and its horizon as it was.
+    #[test]
+    fn a_conversation_update_that_didnt_move_the_read_horizon_is_ignored() {
+        assert!(parse_push(&envelope(serde_json::json!({
+            "resourceType": "ConversationUpdate",
+            "resource": {
+                "id": "19:abc@thread.v2",
+                "propertiesUpdated": ["consumptionHorizonBookmark"],
+                "properties": { "consumptionhorizon": "1788840242819;1788840243005;1788840242819", "consumptionHorizonBookmark": "0;1788840300000;0" }
+            }
+        })))
+        .is_none());
+        assert!(parse_push(&envelope(serde_json::json!({
+            "resourceType": "ConversationUpdate",
+            "resource": { "id": "19:abc@thread.v2", "properties": { "addedBy": "8:orgid:x" } }
+        })))
+        .is_none());
     }
 
     /// As captured on 2026-09-01: `imdisplayname` is empty and the name is

@@ -74,7 +74,24 @@ impl AppRoot {
                 }
                 self.note_call_chat_push(&ev.conversation_id, None, cx);
             }
+            PushKind::Read { last_read_id } => self.note_read_elsewhere(&ev.conversation_id, last_read_id, cx),
         }
+    }
+
+    /// The chat's read position moved on another device (or our own receipt
+    /// came back): once it covers the chat's last message the chat is read
+    /// everywhere, so its badge clears here and its desktop notification is
+    /// withdrawn, as the official client does.
+    pub(super) fn note_read_elsewhere(&mut self, conv_id: &str, last_read_id: i64, cx: &mut Context<Self>) {
+        let Some(chat) = self.find_chat(conv_id) else { return };
+        let covered = chat.last_id.as_deref().and_then(|id| id.parse::<i64>().ok()).is_none_or(|last| last <= last_read_id);
+        if !chat.unread || !covered {
+            return;
+        }
+        log::info!("{conv_id} read elsewhere up to {last_read_id}");
+        self.set_chat_unread(conv_id, false);
+        cx.dismiss_system_notification(conv_id);
+        cx.notify();
     }
 
     /// A pushed message reaches the sidebar at once: the chat's preview,
@@ -437,14 +454,14 @@ impl AppRoot {
                                 this.updates_cold_at = None;
                                 this.updates_sync_token = None;
                             }
-                            this.merge_sidebar_delta(updates);
+                            this.merge_sidebar_delta(updates, cx);
                             cx.notify();
                             return;
                         }
                         // A delta carries no folder tree, only the chats that
                         // changed: fold them into what we have.
                         if !cold && updates.conversation_folders.conversation_folders.is_empty() {
-                            this.merge_sidebar_delta(updates);
+                            this.merge_sidebar_delta(updates, cx);
                             this.resolve_profiles(cx);
                             this.fetch_avatars(cx);
                             this.backfill_previews(cx);
@@ -914,12 +931,17 @@ impl AppRoot {
     /// (title, preview, time, unread), keeping a preview the delta doesn't
     /// carry; chats we don't know yet go to the top of Recent until the next
     /// cold boot places them in their folder.
-    pub(super) fn merge_sidebar_delta(&mut self, updates: UpdatesResponse) {
+    pub(super) fn merge_sidebar_delta(&mut self, updates: UpdatesResponse, cx: &mut Context<Self>) {
         self.learn_names_from_updates(&updates);
         let my_mri = format!("8:orgid:{}", self.my_id);
         for c in &updates.chats {
             let fresh = build_chat_vm(&my_mri, &self.my_name, c, &self.names);
+            let was_unread = self.find_chat(&c.id).is_some_and(|c| c.unread);
             merge_chat_delta(&mut self.folders, &mut self.recent, fresh, !c.listed());
+            // Read elsewhere between polls: its notification goes with the badge.
+            if was_unread && c.is_read {
+                cx.dismiss_system_notification(&c.id);
+            }
         }
         if let Some(sel) = self.selected.clone() {
             if let Some(c) = self.find_chat(&sel) {
