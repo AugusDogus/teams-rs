@@ -97,7 +97,14 @@ pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
         return Theme::from_palette(p.colors(dark), dark);
     }
     if let Some(t) = choice.and_then(|id| imported_theme(id, dark)) {
-        return Theme::from_palette(&t.colors, dark);
+        let mut theme = Theme::from_palette(&t.colors, dark);
+        // Imported before the sidebar border stopped falling back to the
+        // panel border (the two equal is that fallback's signature): the
+        // derived one instead, as a fresh import would carry.
+        if t.colors.get("sidebar-border").is_some() && t.colors.get("sidebar-border") == t.colors.get("border") {
+            theme.sidebar_border = mix(theme.sidebar, theme.text, if dark { 0.35 } else { 0.12 });
+        }
+        return theme;
     }
     if dark { Theme::dark() } else { Theme::light() }
 }
@@ -232,7 +239,10 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
         ("sidebar-primary-foreground", primary_text.hex()),
         ("sidebar-accent", sidebar_accent.hex()),
         ("sidebar-accent-foreground", readable(sidebar_accent, &["list.inactiveSelectionForeground", "sideBar.foreground"])),
-        ("sidebar-border", pick(sidebar, border, &["sideBar.border"]).hex()),
+        // The theme's own sidebar border when it has one; otherwise T3 Code's
+        // derived one, a tint of the text over the sidebar, rather than the
+        // panel border, which `contrastBorder` and the like can make loud.
+        ("sidebar-border", pick(sidebar, mix(sidebar, if dark { 0.35 } else { 0.12 }), &["sideBar.border"]).hex()),
         ("sidebar-ring", ring.hex()),
     ];
     Ok(ImportedTheme {
