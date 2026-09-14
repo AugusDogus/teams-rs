@@ -45,6 +45,10 @@
 #                                Follows the vendored gpui's notification
 #                                image field (zed-notification-with-image):
 #                                its own notification carries none.
+#   gpui-component-effect-layers-compat.patch
+#                                Builds against the vendored gpui with
+#                                zed-effect-layers.patch: PaintQuad's
+#                                corner_shapes and LinearColorStop's hint.
 #   gpui-component-spanning-copy-text.patch
 #                                A selection participant can carry a
 #                                spanning copy text: what it contributes to

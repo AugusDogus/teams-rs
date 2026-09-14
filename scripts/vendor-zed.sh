@@ -11,6 +11,17 @@
 #                                used by middle-click autoscroll.
 #   zed-draw-timing.patch        `GPUI_DRAW_TIMING=1` prints per-second
 #                                averages of the draw phases to stderr.
+#   zed-effect-layers.patch      Mateo M.'s effect layers for gpui (zed PRs
+#                                #63771, #63792, #63793, #63773, #63777,
+#                                #63778, closed unmerged; the stack's diff
+#                                from its fork point ba6b83f, rebased onto
+#                                our revision): an element can have
+#                                backdrop_blur(), backdrop_matrix(), blur(),
+#                                color_matrix(), mask() and blend_mode(),
+#                                drawn through offscreen passes by the wgpu
+#                                renderer (and Metal, DirectX); plus corner
+#                                shapes and multi-stop gradients it builds
+#                                on. The composer's frosted glass.
 #   zed-present-mode-env.patch   `GPUI_PRESENT_MODE=fifo|mailbox|...` overrides
 #                                the swapchain present mode (frame pacing).
 #   zed-wayland-axis-stop.patch  Wayland `wl_pointer.axis_stop` (fingers off

@@ -58,14 +58,17 @@ pub(super) const MAX_W: f32 = 900.;
 /// The box's frosted glass, T3 Code's composer's: its surface at 80 %, in
 /// the dark a little lighter than the canvas with a hair of light along
 /// its top edge, in the light the card colour under a soft shadow; a faint
-/// outline either way. (The blur behind real frosted glass needs a
-/// backdrop pass the renderer doesn't have; the transcript shows through
-/// the tint alone.)
+/// outline either way; and what is under it blurred and saturated (gpui's
+/// effect layers, vendored as zed-effect-layers.patch).
 struct Glass {
     surface: Hsla,
     outline: Hsla,
     highlight: Option<Hsla>,
     shadow: Option<gpui::BoxShadow>,
+    /// The blur's standard deviation (CSS `blur()`'s length).
+    blur: f32,
+    /// `saturate()` on what is behind.
+    saturation: f32,
 }
 
 impl Glass {
@@ -78,6 +81,8 @@ impl Glass {
                 outline: gpui::white().opacity(0.05),
                 highlight: Some(gpui::white().opacity(0.03)),
                 shadow: None,
+                blur: 16.,
+                saturation: 1.08,
             }
         } else {
             let mut surface = t.composer;
@@ -86,6 +91,8 @@ impl Glass {
                 surface,
                 outline: gpui::black().opacity(0.08),
                 highlight: None,
+                blur: 12.,
+                saturation: 1.14,
                 shadow: Some(gpui::BoxShadow {
                     color: gpui::black().opacity(0.4),
                     offset: gpui::point(px(0.), px(12.)),
@@ -95,6 +102,18 @@ impl Glass {
                 }),
             }
         }
+    }
+
+    /// CSS `filter: saturate(s)` as a colour matrix (the luminance weights
+    /// of the Filter Effects spec).
+    fn saturate(s: f32) -> gpui::ColorMatrix {
+        let (r, g, b) = (0.213, 0.715, 0.072);
+        gpui::ColorMatrix([
+            r + (1. - r) * s, g - g * s, b - b * s, 0., 0., //
+            r - r * s, g + (1. - g) * s, b - b * s, 0., 0., //
+            r - r * s, g - g * s, b + (1. - b) * s, 0., 0., //
+            0., 0., 0., 1., 0.,
+        ])
     }
 }
 
@@ -233,6 +252,10 @@ impl Render for ComposerView {
                             .border_1()
                             .border_color(glass.outline)
                             .bg(glass.surface)
+                            // The frosted glass: what is under the box,
+                            // blurred and a little richer, under the tint.
+                            .backdrop_blur(px(glass.blur))
+                            .backdrop_matrix(Glass::saturate(glass.saturation))
                             .when_some(glass.shadow, |d, shadow| d.shadow(vec![shadow]))
                             // Dark: a hair of light along the top edge inside.
                             .when_some(glass.highlight, |d, color| {
