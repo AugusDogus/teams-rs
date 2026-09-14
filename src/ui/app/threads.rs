@@ -167,10 +167,14 @@ impl AppRoot {
                     .child(
                         div()
                             .text_size(px(13.5))
-                            .child(TextView::html(SharedString::from(format!("tp-{}", m.id)), m.html.clone()).selectable(true)),
+                            .child(
+                                TextView::html(SharedString::from(format!("tp-{}", m.id)), m.html.clone())
+                                    .selectable(true)
+                                    .spanning_copy_text(format!("{}{}", self.message_copy_context(m), crate::util::html_to_markdown(&m.html))),
+                            ),
                     )
                     // The panel's column: its width less padding, avatar and gap.
-                    .children(self.render_msg_images(m, t, self.prefs.thread_panel_w - 28. - 26. - 8. - 4., cx))
+                    .children(self.render_msg_images(m, t, self.prefs.thread_panel_w - 28. - 26. - 8. - 4., None, cx))
                     .when(!m.reactions.is_empty(), |d| {
                         d.child(self.render_reactions(m, *t, cx))
                     }),

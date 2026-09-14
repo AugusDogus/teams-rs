@@ -1020,7 +1020,7 @@ impl AppRoot {
                                     .w_full()
                                     .h(px(TEXT_H))
                                     .overflow_hidden()
-                                    .child(self.render_code_block(&msg.id, 1000 + n, Self::preview_language(&file.ext), shown, t, cx))
+                                    .child(self.render_code_block(&msg.id, 1000 + n, Self::preview_language(&file.ext), shown, "", t, cx))
                                     .into_any_element(),
                             ),
                             true,
@@ -1194,16 +1194,38 @@ impl AppRoot {
     }
 
     /// Rendered inline images for a message (only those already fetched).
+    /// Each picture is a selection participant copying `[Image]`; the
+    /// first carries `lead` (the message's context) ahead of it in a
+    /// selection spanning further, when the pictures are the message.
     pub(super) fn render_msg_images(
         &self,
         msg: &MessageVm,
         t: &Theme,
         max_w: f32,
+        lead: Option<String>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        msg.images
+        let drawn: Vec<(String, AnyElement)> = msg
+            .images
             .iter()
-            .filter_map(|im| {
+            .filter_map(|im| Some((im.id.clone(), self.render_msg_image(im, t, max_w, cx)?)))
+            .collect();
+        drawn
+            .into_iter()
+            .enumerate()
+            .map(|(i, (id, el))| {
+                let spanning = match (&lead, i) {
+                    (Some(lead), 0) => format!("{lead}[Image]"),
+                    _ => "[Image]".to_string(),
+                };
+                self.stand_in(&format!("img-{}-{id}", msg.id), "[Image]", spanning, el)
+            })
+            .collect()
+    }
+
+    fn render_msg_image(&self, im: &MsgImage, t: &Theme, max_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        {
+            {
                 // Fit the declared size within the same box the image renders
                 // at, so a placeholder of that exact size holds the layout
                 // steady until the bytes arrive (no scroll jump on load). When
@@ -1283,8 +1305,8 @@ impl AppRoot {
                             .into_any_element(),
                     ),
                 }
-            })
-            .collect()
+            }
+        }
     }
 
     /// Cursor-anchored zoom, ported from Zed's image viewer: keep the point

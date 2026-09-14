@@ -2,6 +2,7 @@ mod app;
 mod autoscroll;
 mod chrome;
 mod composer;
+mod copy_stand_in;
 mod fling;
 mod grain;
 mod hover_intent;

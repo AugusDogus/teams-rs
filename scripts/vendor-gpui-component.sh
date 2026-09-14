@@ -45,6 +45,18 @@
 #                                Follows the vendored gpui's notification
 #                                image field (zed-notification-with-image):
 #                                its own notification carries none.
+#   gpui-component-spanning-copy-text.patch
+#                                A selection participant can carry a
+#                                spanning copy text: what it contributes to
+#                                a copy of a selection that spans other
+#                                participants too, in place of its selected
+#                                text (a structured form of itself, as alt
+#                                text stands in for a picture); TextView
+#                                takes one with spanning_copy_text(). Also
+#                                text::document_order_base() and
+#                                text::selection_document_order(), so a
+#                                host's own participants sort among the
+#                                views around them.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)

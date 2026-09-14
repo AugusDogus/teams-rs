@@ -890,6 +890,11 @@ pub struct AppRoot {
     /// that goes a frame unpainted, and a window selection that began in a
     /// message needs that message's text to outlive its unmounting.
     body_states: HashMap<String, (String, Entity<TextViewState>)>,
+    /// The selection participants standing in for the transcript's
+    /// pictures, recordings and standalone emoji (see `copy_stand_in`),
+    /// by key, kept so they outlive their items' unmounting like the body
+    /// states do.
+    copy_handles: HashMap<String, gpui_base::TextSelectionHandle>,
     /// Added to a message's index for its selection document order, so the
     /// loaded messages keep their order when older ones are put in front.
     transcript_order_base: u64,
@@ -1955,6 +1960,7 @@ impl AppRoot {
             read_sent: None,
             transcript_list: ListState::new(0, ListAlignment::Bottom, px(600.)),
             body_states: HashMap::new(),
+            copy_handles: HashMap::new(),
             transcript_order_base: 0,
             transcript_items: Vec::new(),
             transcript_last_own: None,
@@ -2484,6 +2490,7 @@ impl AppRoot {
         self.selected_title = title;
         self.messages.clear();
         self.body_states.clear();
+        self.copy_handles.clear();
         self.transcript_order_base = 0;
         self.mention_picker = None;
         self.composer_mentions.clear();
@@ -3197,13 +3204,6 @@ impl Render for AppRoot {
                         this.sidebar_filter_ix = (this.sidebar_filter_ix + 1).min(n - 1);
                     }
                     cx.notify();
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &gpui_component::input::Copy, window, cx| {
-                let selection = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
-                if let Some(markdown) = this.selection_as_markdown(&selection) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
                     cx.stop_propagation();
                 }
             }))

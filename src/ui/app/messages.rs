@@ -102,7 +102,7 @@ impl AppRoot {
     /// A message's code block, like the official client's: a header with
     /// the language and Copy, then the code in a monospaced, selectable
     /// block that keeps its whitespace.
-    pub(super) fn render_code_block(&self, msg_id: &str, n: usize, language: Option<&str>, code: String, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_code_block(&self, msg_id: &str, n: usize, language: Option<&str>, code: String, lead: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let hover_bg = t.overlay;
         let (label, fence_lang) = match language.map(|l| l.to_ascii_lowercase()) {
             None => ("Plain Text".to_string(), String::new()),
@@ -120,6 +120,7 @@ impl AppRoot {
         let longest_run = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
         let fence = "`".repeat(longest_run.max(2) + 1);
         let markdown = format!("{fence}{fence_lang}\n{code}\n{fence}");
+        let spanning = format!("{lead}{markdown}");
         let copy_text = code;
         // Long lines scroll sideways, as in the official client, instead of wrapping.
         let mut code_style = gpui::StyleRefinement::default().bg(gpui::transparent_black()).whitespace_nowrap();
@@ -161,6 +162,7 @@ impl AppRoot {
                 div().px(px(4.)).child(
                     TextView::markdown(SharedString::from(format!("m-{msg_id}-{n}")), markdown)
                         .selectable(true)
+                        .spanning_copy_text(spanning)
                         .style(gpui_component::text::TextViewStyle::default().code_block(code_style)),
                 ),
             )
@@ -253,7 +255,7 @@ impl AppRoot {
             menu = menu.child(r).child(div().h(px(1.)).my(px(2.)).bg(t.border));
         }
         if !selection.is_empty() {
-            let payload = self.selection_as_markdown(&selection).unwrap_or_else(|| selection.clone());
+            let payload = selection.clone();
             menu = menu.child(row("Copy").on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
@@ -672,7 +674,9 @@ impl AppRoot {
     pub(super) fn render_message_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         if let Some(msg) = self.messages.get(ix) {
             let (id, html, files, links) = (msg.id.clone(), self.body_html(msg), msg.files.clone(), msg.links.clone());
+            let handle_keys = Self::copy_handle_keys(msg);
             self.ensure_body_states(&id, &html, cx);
+            self.ensure_copy_handles(handle_keys, cx);
             self.ensure_file_previews(&files, cx);
             self.ensure_link_thumbs(&links, cx);
         }
@@ -948,45 +952,11 @@ impl AppRoot {
         bar.into_any_element()
     }
 
-    /// The messages of `list` a window selection touches, as `(first,
-    /// last)` indices: the selection's first and last lines matched against
-    /// the messages' texts (only message bodies take part in a selection).
-    pub(super) fn selection_range_in(list: &[&MessageVm], selection: &str) -> Option<(usize, usize)> {
-        let texts: Vec<String> = list.iter().map(|m| html_to_text(&m.html)).collect();
-        selection_range_in_texts(&texts, selection)
-    }
-
-    /// A selection spanning messages, rendered as a markdown transcript
-    /// (name, time, reply/forward context, body with links and fences);
-    /// `None` within a single message, where the plain text is less
-    /// surprising. The open thread panel's messages are tried first, then
-    /// the feed.
-    pub(super) fn selection_as_markdown(&self, selection: &str) -> Option<String> {
-        let thread: Vec<&MessageVm> = self
-            .open_thread
-            .as_ref()
-            .map(|root| {
-                self.messages
-                    .iter()
-                    .filter(|m| &m.id == root)
-                    .chain(self.channel_threads.get(root).into_iter().flatten())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let feed: Vec<&MessageVm> = self.messages.iter().collect();
-        for list in [&thread, &feed] {
-            let Some((first, last)) = Self::selection_range_in(list, selection) else { continue };
-            if first == last {
-                return None;
-            }
-            let blocks: Vec<String> = list[first..=last].iter().map(|m| self.message_markdown(m)).collect();
-            return Some(blocks.join("\n").trim_end().to_string());
-        }
-        None
-    }
-
-    /// One message's block of the copied markdown transcript.
-    pub(super) fn message_markdown(&self, m: &MessageVm) -> String {
+    /// What a message contributes to a copy beyond its body, as the head
+    /// of its first piece's spanning text (see `spanning_copy_text`): its
+    /// name and time, and a quoted line naming where a forward came from
+    /// or what a reply answers.
+    pub(super) fn message_copy_context(&self, m: &MessageVm) -> String {
         let mut out = String::new();
         let name = if m.from_me { self.my_name.clone() } else { m.sender.clone() };
         out.push_str(&format!("**{name}** · {}\n", m.time));
@@ -1000,26 +970,58 @@ impl AppRoot {
             let preview: String = r.preview.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
             out.push_str(&format!("> ↩ Replying to **{}**: {preview}\n", r.author));
         }
-        match &m.recording {
-            Some(card) => {
-                let duration = card.duration.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
-                out.push_str(&format!("[Meeting recording: {}]({}){duration}\n", card.title, card.href));
-            }
-            None => {
-                let body = crate::util::html_to_markdown(&m.html);
-                if !body.is_empty() {
-                    out.push_str(&body);
-                    out.push('\n');
-                }
-            }
-        }
-        for _ in &m.images {
-            out.push_str("[Image]\n");
-        }
         out
     }
 
+    /// A recording card's line in a copy.
+    pub(super) fn recording_copy_line(card: &RecordingCard) -> String {
+        let duration = card.duration.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+        format!("[Meeting recording: {}]({}){duration}", card.title, card.href)
+    }
+
+    /// The keys of the stand-in participants a message's pictures,
+    /// recording and standalone emoji select and copy by.
+    pub(super) fn copy_handle_keys(m: &MessageVm) -> Vec<String> {
+        let mut keys: Vec<String> = m.images.iter().map(|im| format!("img-{}-{}", m.id, im.id)).collect();
+        if m.recording.is_some() {
+            keys.push(format!("rec-{}", m.id));
+        }
+        if m.standalone_emoji.is_some() {
+            keys.push(format!("emoji-{}", m.id));
+        }
+        keys
+    }
+
+    /// Create the stand-in participants for `keys` that don't exist yet.
+    pub(super) fn ensure_copy_handles(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        for key in keys {
+            if !self.copy_handles.contains_key(&key) {
+                self.copy_handles.insert(key, gpui_base::TextSelectionHandle::new("", cx));
+            }
+        }
+    }
+
+    /// `child` as a selection participant copying `text` on its own and
+    /// `spanning` within a wider selection, when its handle exists (it is
+    /// made before the item renders); the bare child otherwise.
+    pub(super) fn stand_in(&self, key: &str, text: impl Into<SharedString>, spanning: impl Into<SharedString>, child: AnyElement) -> AnyElement {
+        match self.copy_handles.get(key) {
+            Some(handle) => crate::ui::copy_stand_in::copy_stand_in(handle, text, spanning, child).into_any_element(),
+            None => child,
+        }
+    }
+
     pub(super) fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(root) = self.open_thread.clone() {
+            let keys: Vec<String> = self
+                .messages
+                .iter()
+                .filter(|m| m.id == root)
+                .chain(self.channel_threads.get(&root).into_iter().flatten())
+                .flat_map(Self::copy_handle_keys)
+                .collect();
+            self.ensure_copy_handles(keys, cx);
+        }
         let has_selection = self.selected.is_some();
         let sending = self.sending;
         let t = Theme::current(cx);
@@ -1219,23 +1221,31 @@ impl AppRoot {
         };
         // Code blocks are drawn apart from the prose: the HTML renderer would
         // flatten their whitespace and line breaks.
+        // A selection spanning messages copies each as markdown: the
+        // message's context (name, time, quoted reply) heads its first
+        // piece's text, and every piece speaks for itself.
+        let context = self.message_copy_context(msg);
         let body = if let Some(card) = &msg.recording {
-            self.render_recording_card(msg, card, &t, cx)
+            let line = Self::recording_copy_line(card);
+            let card = self.render_recording_card(msg, card, &t, cx);
+            self.stand_in(&format!("rec-{}", msg.id), line.clone(), format!("{context}{line}"), card)
         } else {
             let mut body_col = v_flex().gap(px(6.));
             for (n, segment) in crate::util::split_code_blocks(&html).into_iter().enumerate() {
+                let lead = if n == 0 { context.as_str() } else { "" };
                 body_col = body_col.child(match segment {
                     BodySegment::Html(h) => {
                         let key = format!("m-{}-{n}", msg.id);
+                        let spanning = format!("{lead}{}", crate::util::html_to_markdown(&h));
                         // The state held in `body_states` when it has this
                         // text; a throwaway keyed one otherwise.
                         let view = match self.body_states.get(&key) {
                             Some((last, state)) if *last == h => TextView::new(state),
                             _ => TextView::html(SharedString::from(key), h),
                         };
-                        view.selectable(true).on_link_click(on_link.clone()).into_any_element()
+                        view.selectable(true).spanning_copy_text(spanning).on_link_click(on_link.clone()).into_any_element()
                     }
-                    BodySegment::Code { language, code } => self.render_code_block(&msg.id, n, language.as_deref(), code, &t, cx),
+                    BodySegment::Code { language, code } => self.render_code_block(&msg.id, n, language.as_deref(), code, lead, &t, cx),
                 });
             }
             body_col.into_any_element()
@@ -1280,8 +1290,9 @@ impl AppRoot {
         let align_end = msg.from_me;
         // Images go inside the bubble under the text, or stand alone when
         // there is no text; a little air above them either way.
+        // Bare pictures are the message: the first carries its context.
         let images: Vec<AnyElement> = self
-            .render_msg_images(msg, &t, 380., cx)
+            .render_msg_images(msg, &t, 380., image_only.then(|| context.clone()), cx)
             .into_iter()
             .map(|img| div().pt(px(6.)).child(img).into_any_element())
             .collect();
@@ -1330,7 +1341,10 @@ impl AppRoot {
                                                 // Fixed 40x40 slot whether the animated artwork has
                                                 // loaded yet or not, so the swap never reflows the
                                                 // transcript.
-                                                standalone_emoji_el(&msg.id, key, anim)
+                                                {
+                                                    let text = crate::util::html_to_markdown(&msg.html);
+                                                    self.stand_in(&format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), standalone_emoji_el(&msg.id, key, anim))
+                                                }
                                             } else {
                                                 // The pixel max_w must be on the bubble itself: an
                                                 // auto-width div sizes to max-content, so list-heavy
@@ -1484,7 +1498,10 @@ impl AppRoot {
                                     .map(|col| if align_end { col.items_end() } else { col.items_start() })
                                     .when(!image_only, |col| {
                                         col.child(if let Some(key) = &msg.standalone_emoji {
-                                            standalone_emoji_el(&msg.id, key, anim)
+                                            {
+                                                    let text = crate::util::html_to_markdown(&msg.html);
+                                                    self.stand_in(&format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), standalone_emoji_el(&msg.id, key, anim))
+                                                }
                                         } else {
                                             div()
                                                 .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
@@ -1556,94 +1573,5 @@ impl AppRoot {
             })
             .child(label)
             .into_any_element()
-    }
-}
-
-
-/// The messages of `texts` (in transcript order) a window selection
-/// touches, as `(first, last)` indices. The selection's first line lies in
-/// the first message and its last line in the last; the messages between
-/// are selected whole, so each of their texts is in the selection. Of the
-/// spans that hold, the shortest: a first line like a bare mention occurs in
-/// many earlier messages, and the earliest of those would drag in
-/// everything from there down. A selection within one message has that
-/// message's text containing it.
-pub(super) fn selection_range_in_texts(texts: &[String], selection: &str) -> Option<(usize, usize)> {
-    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lines: Vec<String> = selection.lines().map(norm).filter(|l| !l.is_empty()).collect();
-    let (first, last) = (lines.first()?, lines.last()?);
-    let whole = norm(selection);
-    let texts: Vec<String> = texts.iter().map(|t| norm(t)).collect();
-    let ends: Vec<usize> = (0..texts.len()).filter(|&i| texts[i].contains(last.as_str())).collect();
-    let mut best: Option<(usize, usize)> = None;
-    for (start, text) in texts.iter().enumerate() {
-        if !text.contains(first.as_str()) {
-            continue;
-        }
-        for &end in ends.iter().filter(|&&e| e >= start) {
-            let holds = if start == end {
-                text.contains(whole.as_str())
-            } else {
-                texts[start + 1..end].iter().all(|t| whole.contains(t.as_str()))
-            };
-            if holds && best.is_none_or(|(s, e)| end - start < e - s) {
-                best = Some((start, end));
-            }
-        }
-    }
-    best
-}
-
-#[cfg(test)]
-mod selection_tests {
-    use super::selection_range_in_texts;
-
-    fn texts(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
-
-    /// As reported on 2026-09-14: the last three messages were selected;
-    /// their first line, a bare mention, also opens a message far above,
-    /// and the copy began there.
-    #[test]
-    fn a_selection_starting_with_a_common_line_is_matched_to_the_nearest_messages() {
-        let t = texts(&[
-            "Hi Nora, waiting for Augie Luebbers to merge our fixes",
-            "Augie Luebbers we're still looking into the comments",
-            "Sure thing, will open a PR",
-            "Augie Luebbers
-1. availability is absolute
-cc Julian Ashford",
-            "This means I have a few fixes to throw on the PR",
-            "The noindex was only working because of alpha",
-        ]);
-        let selection = "Augie Luebbers
-1. availability is absolute
-cc Julian Ashford
-This means I have a few fixes to throw on the PR
-The noindex was only working because of alpha";
-        assert_eq!(selection_range_in_texts(&t, selection), Some((3, 5)));
-    }
-
-    #[test]
-    fn a_selection_spanning_two_messages_is_their_pair() {
-        let t = texts(&["one two three", "four five six", "seven eight nine"]);
-        assert_eq!(selection_range_in_texts(&t, "two three
-four"), Some((0, 1)));
-        assert_eq!(selection_range_in_texts(&t, "six
-seven eight"), Some((1, 2)));
-    }
-
-    #[test]
-    fn a_selection_within_one_message_is_that_message() {
-        let t = texts(&["one two three", "two three four", "five six"]);
-        assert_eq!(selection_range_in_texts(&t, "three four"), Some((1, 1)));
-    }
-
-    #[test]
-    fn a_selection_that_skips_a_message_between_is_not_matched() {
-        let t = texts(&["one two", "three four", "five six"]);
-        assert_eq!(selection_range_in_texts(&t, "two
-six"), None);
     }
 }
