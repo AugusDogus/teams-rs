@@ -1252,6 +1252,10 @@ pub struct AppRoot {
     /// its edges (a bubble scrolled partly under the header still records
     /// its full bounds).
     transcript_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// The composer overlay's painted bounds: it floats over the bottom of
+    /// the transcript, whose list keeps that much clear below its last
+    /// message (from the previous frame; the overlay grows with its text).
+    composer_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Where the sidebar menu's "Move to section" row was painted, for the
     /// submenu to hang off.
     section_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
@@ -2147,6 +2151,7 @@ impl AppRoot {
             reaction_art_requested: HashSet::new(),
             msg_hover: HoverIntent::default(),
             transcript_zone: Default::default(),
+            composer_zone: Default::default(),
             section_row_zone: Default::default(),
             event_modal: None,
             event_flyout: None,

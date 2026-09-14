@@ -1088,6 +1088,11 @@ impl AppRoot {
             .inset_0()
         };
 
+        // The composer floats over the bottom of the transcript (as T3
+        // Code's does), the messages scrolling under its glass and its
+        // sides open, so the list keeps the overlay's height clear below
+        // its last message and the jump button sits above it.
+        let composer_h: f32 = self.composer_zone.get().map(|b| f32::from(b.size.height)).unwrap_or(0.);
         let column = v_flex()
             .flex_1()
             .min_w_0()
@@ -1114,10 +1119,11 @@ impl AppRoot {
                                 )
                                 .size_full()
                                 .pt(px(14.))
-                                // Room below the last message for the typing
-                                // line, which floats in the 18 px above the
-                                // composer (see `render_typing`), plus a gap.
-                                .pb(px(24.)),
+                                // Room below the last message for the composer
+                                // overlay and the typing line, which floats in
+                                // the 18 px above it (see `render_typing`),
+                                // plus a gap.
+                                .pb(px(composer_h + 24.)),
                             ),
                     )
                     .child(wheel_capture)
@@ -1134,7 +1140,7 @@ impl AppRoot {
                             div()
                                 .id("jump-to-latest")
                                 .absolute()
-                                .bottom(px(12.))
+                                .bottom(px(composer_h + 12.))
                                 .right(px(28.))
                                 .size(px(34.))
                                 .rounded_full()
@@ -1158,15 +1164,21 @@ impl AppRoot {
                     // captured when the menu opens: the later left-click on the
                     // menu item clears the window selection before any action
                     // could read it, so dispatching Copy would copy nothing.
-            )
-            .child(
-                v_flex()
-                    .relative()
-                    .w_full()
-                    .children(self.render_typing(&t))
-                    .children(self.has_pending_attachments().then(|| self.render_pending_images(cx)))
-                    .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
-                    .child(self.render_composer_view(has_selection, sending, cx)),
+                    // The composer overlay, painted last so it is over the
+                    // list. Its open sides hold no hitbox: the messages
+                    // beside the box are clicked and scrolled as usual.
+                    .child(
+                        v_flex()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .child(zone_recorder(&self.composer_zone))
+                            .children(self.render_typing(&t))
+                            .children(self.has_pending_attachments().then(|| self.render_pending_images(cx)))
+                            .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
+                            .child(self.render_composer_view(has_selection, sending, cx)),
+                    ),
             );
         div()
             .flex()

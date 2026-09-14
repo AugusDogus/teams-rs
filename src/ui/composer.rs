@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{div, px, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window};
+use gpui::{div, px, Context, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window};
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
@@ -55,6 +55,49 @@ impl ComposerView {
 /// Matches the transcript column's cap.
 pub(super) const MAX_W: f32 = 900.;
 
+/// The box's frosted glass, T3 Code's composer's: its surface at 80 %, in
+/// the dark a little lighter than the canvas with a hair of light along
+/// its top edge, in the light the card colour under a soft shadow; a faint
+/// outline either way. (The blur behind real frosted glass needs a
+/// backdrop pass the renderer doesn't have; the transcript shows through
+/// the tint alone.)
+struct Glass {
+    surface: Hsla,
+    outline: Hsla,
+    highlight: Option<Hsla>,
+    shadow: Option<gpui::BoxShadow>,
+}
+
+impl Glass {
+    fn for_theme(t: &Theme) -> Self {
+        if t.is_dark {
+            let mut surface = crate::theme::mix(t.canvas, gpui::white(), 0.04);
+            surface.a = 0.8;
+            Self {
+                surface,
+                outline: gpui::white().opacity(0.05),
+                highlight: Some(gpui::white().opacity(0.03)),
+                shadow: None,
+            }
+        } else {
+            let mut surface = t.composer;
+            surface.a = 0.8;
+            Self {
+                surface,
+                outline: gpui::black().opacity(0.08),
+                highlight: None,
+                shadow: Some(gpui::BoxShadow {
+                    color: gpui::black().opacity(0.4),
+                    offset: gpui::point(px(0.), px(12.)),
+                    blur_radius: px(28.),
+                    spread_radius: px(-18.),
+                    inset: false,
+                }),
+            }
+        }
+    }
+}
+
 /// Lay `el` out as the composer box is: centred, at most `MAX_W` wide with
 /// the box's side padding, so what sits above the box lines up with it.
 /// The air at the composer's sides: what the transcript's padding leaves
@@ -98,6 +141,7 @@ impl Render for ComposerView {
             .size_full()
         });
         let one_line_h = self.one_line_h.get().unwrap_or(px(28.));
+        let glass = Glass::for_theme(&t);
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_attachments()));
         let hover_bg = t.overlay;
         // The @mention picker, over the box while an `@query` is typed:
@@ -184,10 +228,16 @@ impl Render for ComposerView {
                             // stay with its last line at the bottom.
                             .items_end()
                             .gap(px(4.))
+                            .relative()
                             .rounded(px(12.))
                             .border_1()
-                            .border_color(t.border_strong)
-                            .bg(t.composer)
+                            .border_color(glass.outline)
+                            .bg(glass.surface)
+                            .when_some(glass.shadow, |d, shadow| d.shadow(vec![shadow]))
+                            // Dark: a hair of light along the top edge inside.
+                            .when_some(glass.highlight, |d, color| {
+                                d.child(div().absolute().top_0().left(px(10.)).right(px(10.)).h(px(1.)).bg(color))
+                            })
                             .pl(px(12.))
                             .pr(px(6.))
                             .py(px(4.))
