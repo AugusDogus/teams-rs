@@ -11,6 +11,14 @@ use anyhow::{Context, Result};
 pub const SOUND_URL: &str =
     "https://teams.public.onecdn.static.microsoft/evergreen-assets/audio/00_teams_basic_notification_r4_default.mp3";
 
+/// The call sounds the web client plays, by name: joining a meeting,
+/// leaving one, and a call ending.
+pub const CALL_SOUNDS: [(&str, &str); 3] = [
+    ("meeting-join", "https://teams.public.onecdn.static.microsoft/evergreen-assets/audio/Teams_Meet_Up_Jump_In.mp3"),
+    ("meeting-leave", "https://teams.public.onecdn.static.microsoft/evergreen-assets/audio/Teams_Meet_Up_Leave.mp3"),
+    ("call-ended", "https://teams.public.onecdn.static.microsoft/evergreen-assets/audio/Teams_Call_Ended.mp3"),
+];
+
 /// A decoded sound: interleaved f32 samples.
 pub struct Sound {
     samples: Arc<Vec<f32>>,

@@ -88,6 +88,7 @@ impl AppRoot {
     pub(super) fn join_from_prejoin(&mut self, cx: &mut Context<Self>) {
         let Some(pre) = self.prejoin.take() else { return };
         let target = pre.target.clone();
+        self.call_is_meeting = !matches!(target, crate::call::Target::Mri(_));
         // A direct call's chat is the 1:1 conversation; a meeting's thread
         // comes from the call once it is known.
         self.call_chat_direct = match &target {
@@ -145,6 +146,9 @@ impl AppRoot {
                 .update(cx, |this, cx| {
                     if connected && this.call_connected_at.is_none() {
                         this.call_connected_at = Some(std::time::Instant::now());
+                        if this.call_is_meeting {
+                            this.play_call_sound("meeting-join");
+                        }
                     }
                     cx.notify();
                 })
@@ -154,6 +158,10 @@ impl AppRoot {
             }
             if ended {
                 let _ = this.update(cx, |this, cx| {
+                    // Ended from the other side (Leave already played ours).
+                    if this.call.is_some() {
+                        this.play_call_sound("call-ended");
+                    }
                     this.call = None;
                     this.call_connected_at = None;
                     this.close_call_window(cx);
@@ -169,6 +177,8 @@ impl AppRoot {
     pub(super) fn end_call(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = self.call.take() {
             call.leave();
+            // The web client's leaving sound: the meeting's, or a call's end.
+            self.play_call_sound(if self.call_is_meeting { "meeting-leave" } else { "call-ended" });
         }
         self.call_connected_at = None;
         self.call_camera = false;

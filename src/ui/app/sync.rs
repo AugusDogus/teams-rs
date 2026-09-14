@@ -205,6 +205,45 @@ impl AppRoot {
         );
     }
 
+    /// Fetch Teams' call sounds once (disk-cached) and decode them.
+    pub(super) fn load_call_sounds(&mut self, cx: &mut Context<Self>) {
+        for (name, url) in crate::notify::CALL_SOUNDS {
+            let file = format!("sound-{name}.mp3");
+            if let Some(bytes) = store::load_image(&file) {
+                match crate::notify::Sound::from_mp3(bytes) {
+                    Ok(s) => {
+                        self.call_sounds.insert(name, Arc::new(s));
+                    }
+                    Err(e) => log::warn!("call sound {name}: {e:#}"),
+                }
+                continue;
+            }
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.fetch_public(url).await }, move |this, result, _| match result {
+                Ok(bytes) => {
+                    store::save_image(&file, &bytes);
+                    match crate::notify::Sound::from_mp3(bytes) {
+                        Ok(s) => {
+                            this.call_sounds.insert(name, Arc::new(s));
+                        }
+                        Err(e) => log::warn!("call sound {name}: {e:#}"),
+                    }
+                }
+                Err(e) => log::warn!("call sound {name}: {e:#}"),
+            });
+        }
+    }
+
+    /// Play one of the call sounds, when it has loaded and sounds are on.
+    pub(super) fn play_call_sound(&self, name: &str) {
+        if !self.prefs.notification_sound {
+            return;
+        }
+        if let Some(sound) = self.call_sounds.get(name) {
+            sound.play();
+        }
+    }
+
     /// Populate the sidebar and last-open conversation from the local cache so
     /// the first frame shows real content instead of an empty list. Live fetches
     /// run afterward and overwrite this with fresh data.

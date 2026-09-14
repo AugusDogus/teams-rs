@@ -1300,6 +1300,11 @@ pub struct AppRoot {
     typing_sent: Option<(String, std::time::Instant)>,
     /// The decoded notification sound, once fetched.
     notify_sound: Option<Arc<crate::notify::Sound>>,
+    /// Teams' call sounds by name (see `notify::CALL_SOUNDS`), once fetched.
+    call_sounds: HashMap<&'static str, Arc<crate::notify::Sound>>,
+    /// The call is a meeting rather than a direct call: it gets the
+    /// meeting sounds.
+    call_is_meeting: bool,
     /// The day's meeting reminders from Exchange, when fetched, and the
     /// ones already raised.
     reminders: Vec<crate::api::client::GraphReminder>,
@@ -2163,6 +2168,8 @@ impl AppRoot {
             typing_by_conv: HashMap::new(),
             typing_sent: None,
             notify_sound: None,
+            call_sounds: HashMap::new(),
+            call_is_meeting: false,
             reminders: Vec::new(),
             reminders_loaded_at: None,
             reminders_fired: HashSet::new(),
@@ -2351,6 +2358,7 @@ impl AppRoot {
         this.load_recent_reactions(cx);
         this.load_emoji_catalog(cx);
         this.load_notification_sound(cx);
+        this.load_call_sounds(cx);
         // A click on a notification brings the window forward and opens the
         // chat it was about (the tag is the conversation id).
         let me = cx.entity().downgrade();
