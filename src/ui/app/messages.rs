@@ -1159,7 +1159,10 @@ impl AppRoot {
                     // Scrolled up into history: the round button back to the
                     // newest, centred just above the composer.
                     .when(!self.messages.is_empty() && !self.transcript_list.is_following_tail(), |d| {
-                        let hover_bg = t.overlay;
+                        // The hover wash flattened onto the raised colour: as a
+                        // 5 % tint on its own it left the button see-through
+                        // over the messages it floats on.
+                        let hover_bg = crate::theme::mix(t.raised, gpui::Hsla { a: 1., ..t.overlay }, t.overlay.a);
                         d.child(
                             div()
                                 .absolute()
