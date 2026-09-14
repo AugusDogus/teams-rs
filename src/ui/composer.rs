@@ -3,8 +3,6 @@
 //! attach and send buttons beside it. `AppRoot` pushes the two flags it
 //! needs and handles the actions.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
@@ -24,15 +22,11 @@ pub struct ComposerView {
     sending: bool,
     /// When this view last rebuilt its element tree (for the debug outline).
     pub last_render: Instant,
-    /// The text box's height with a single line in it, measured while the
-    /// box is empty: the buttons beside it are given this height, so they
-    /// sit centred on the first line and stay there as the text wraps.
-    one_line_h: Rc<Cell<Option<gpui::Pixels>>>,
 }
 
 impl ComposerView {
     pub fn new(app: WeakEntity<AppRoot>, input: Entity<TextareaState>) -> Self {
-        Self { app, input, visible: false, sending: false, last_render: Instant::now(), one_line_h: Rc::new(Cell::new(None)) }
+        Self { app, input, visible: false, sending: false, last_render: Instant::now() }
     }
 
     pub fn set_state(&mut self, visible: bool, sending: bool, cx: &mut Context<Self>) {
@@ -121,7 +115,7 @@ impl Glass {
 /// the box's side padding, so what sits above the box lines up with it.
 /// The air at the composer's sides: what the transcript's padding leaves
 /// above the box and the hint's line leaves below.
-pub(super) const SIDE_PAD: f32 = 24.;
+pub(super) const SIDE_PAD: f32 = 20.;
 
 /// The composer's column: centred, capped at its width, padded at the
 /// sides like the box. What sits above the box (a reply or edit card, the
@@ -143,23 +137,6 @@ impl Render for ComposerView {
         }
         let value = self.input.read(cx).value();
         let has_text = !value.trim().is_empty();
-        let measure = value.is_empty().then(|| {
-            let cell = self.one_line_h.clone();
-            let me = cx.entity_id();
-            gpui::canvas(
-                move |bounds, _, cx| {
-                    let h = bounds.size.height;
-                    if cell.get() != Some(h) {
-                        cell.set(Some(h));
-                        cx.notify(me);
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full()
-        });
-        let one_line_h = self.one_line_h.get().unwrap_or(px(28.));
         let glass = Glass::for_theme(&t);
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_attachments()));
         let hover_bg = t.overlay;
@@ -238,17 +215,11 @@ impl Render for ComposerView {
                     .when_some(picker, |col, picker| col.child(picker))
                     .px(px(SIDE_PAD))
                     .pt(px(4.))
-                    .pb(px(6.))
+                    .pb(px(12.))
                     .child(
-                        h_flex()
-                            // The buttons sit centred beside a single line
-                            // of text (their strip is as tall as the text
-                            // box's one line) and, once the text wraps,
-                            // stay with its last line at the bottom.
-                            .items_end()
-                            .gap(px(4.))
+                        v_flex()
                             .relative()
-                            .rounded(px(12.))
+                            .rounded(px(22.))
                             .border_1()
                             .border_color(glass.outline)
                             .bg(glass.surface)
@@ -259,58 +230,90 @@ impl Render for ComposerView {
                             .when_some(glass.shadow, |d, shadow| d.shadow(vec![shadow]))
                             // Dark: a hair of light along the top edge inside.
                             .when_some(glass.highlight, |d, color| {
-                                d.child(div().absolute().top_0().left(px(10.)).right(px(10.)).h(px(1.)).bg(color))
+                                d.child(div().absolute().top_0().left(px(16.)).right(px(16.)).h(px(1.)).bg(color))
                             })
-                            .pl(px(12.))
-                            .pr(px(6.))
-                            .py(px(4.))
+                            .px(px(14.))
+                            .pt(px(10.))
+                            .pb(px(8.))
+                            // The text sits over a row of controls, as in
+                            // T3 Code's composer: at least three lines tall
+                            // before it grows.
                             .child(
                                 div()
-                                    .relative()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(Textarea::new(&self.input).appearance(false).disabled(self.sending))
-                                    .children(measure),
+                                    .w_full()
+                                    .min_h(px(70.))
+                                    .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
                             )
                             .child(
                                 h_flex()
-                                    .flex_none()
-                                    .h(one_line_h)
+                                    .pt(px(6.))
                                     .items_center()
-                                    .gap(px(2.))
+                                    .justify_between()
+                                    .child(
+                                        h_flex()
+                                            .gap(px(2.))
+                                            .ml(px(-6.))
+                                            .child(
+                                                div()
+                                                    .id("composer-gif")
+                                                    .h(px(28.))
+                                                    .px(px(6.))
+                                                    .rounded(px(7.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(move |d| d.bg(hover_bg))
+                                                    .active(|d| d.opacity(0.65))
+                                                    .text_size(px(11.))
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_color(t.text_secondary)
+                                                    .child("GIF")
+                                                    .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                                                        let pos = e.position();
+                                                        this.with_app(cx, move |app, cx| app.open_gif_picker(pos, window, cx));
+                                                    })),
+                                            )
+                                            .child(button("composer-emoji", "smile-plus", t.text_secondary).on_click(cx.listener(
+                                                |this, e: &gpui::ClickEvent, window, cx| {
+                                                    let pos = e.position();
+                                                    this.with_app(cx, move |app, cx| app.open_composer_emoji(pos, window, cx));
+                                                },
+                                            )))
+                                            .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
+                                                |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
+                                            )))
+                                            // The hint, once there is text (the row is
+                                            // there either way, so nothing shifts).
+                                            .child(
+                                                div()
+                                                    .ml(px(10.))
+                                                    .text_size(px(11.))
+                                                    .text_color(t.text_ghost)
+                                                    .when(!has_text, |d| d.invisible())
+                                                    .child("Enter to send · Shift+Enter for a new line"),
+                                            ),
+                                    )
+                                    // T3 Code's send: a filled round button
+                                    // at the right, dimmed with nothing to send.
                                     .child(
                                         div()
-                                            .id("composer-gif")
-                                            .h(px(28.))
-                                            .px(px(5.))
-                                            .rounded(px(7.))
+                                            .id("composer-send")
+                                            .size(px(32.))
+                                            .rounded_full()
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .cursor_pointer()
-                                            .hover(move |d| d.bg(hover_bg))
-                                            .active(|d| d.opacity(0.65))
-                                            .text_size(px(11.))
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_color(t.text_secondary)
-                                            .child("GIF")
-                                            .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
-                                                let pos = e.position();
-                                                this.with_app(cx, move |app, cx| app.open_gif_picker(pos, window, cx));
-                                            })),
-                                    )
-                                    .child(button("composer-emoji", "smile-plus", t.text_secondary).on_click(cx.listener(
-                                        |this, e: &gpui::ClickEvent, window, cx| {
-                                            let pos = e.position();
-                                            this.with_app(cx, move |app, cx| app.open_composer_emoji(pos, window, cx));
-                                        },
-                                    )))
-                                    .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
-                                        |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
-                                    )))
-                                    .child(
-                                        button("composer-send", "send", if can_send { t.accent } else { t.text_ghost })
-                                            .when(!can_send, |d| d.cursor_default())
+                                            .bg(t.accent)
+                                            .text_color(gpui::white())
+                                            .map(|d| {
+                                                if can_send {
+                                                    d.cursor_pointer().hover(|d| d.opacity(0.9)).active(|d| d.opacity(0.75))
+                                                } else {
+                                                    d.opacity(0.3).cursor_default()
+                                                }
+                                            })
+                                            .child(icon("send", 15., gpui::white()))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if can_send {
                                                     this.with_app(cx, |app, cx| app.send_current_message(cx));
@@ -319,18 +322,6 @@ impl Render for ComposerView {
                                     ),
                             ),
                     )
-                    // The hint's line is always there, the words only once
-                    // there is text: appearing as a new line, it pushed the
-                    // transcript up by its height.
-                    .child(
-                        div()
-                            .pt(px(4.))
-                            .pl(px(6.))
-                            .text_size(px(11.))
-                            .text_color(t.text_ghost)
-                            .when(!has_text, |d| d.invisible())
-                            .child("Enter to send · Shift+Enter for a new line"),
-                    ),
             )
             .into_any_element()
     }
