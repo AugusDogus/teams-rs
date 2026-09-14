@@ -590,6 +590,7 @@ impl AppRoot {
                         this.new_event = None;
                         this.status = Some("Event saved".into());
                         this.load_calendar(cx);
+                        this.load_reminders(cx);
                     }
                     Err(e) => this.status = Some(format!("Event not saved: {e:#}")),
                 }

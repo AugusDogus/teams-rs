@@ -57,6 +57,16 @@ pub struct NewEvent {
     pub calendar_id: Option<String>,
 }
 
+/// A reminder Exchange holds for an event of ours.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphReminder {
+    pub event_id: String,
+    pub subject: String,
+    pub location: String,
+    pub start: chrono::DateTime<chrono::Utc>,
+    pub fire: chrono::DateTime<chrono::Utc>,
+}
+
 /// One person's free/busy over a window, at fixed steps: a digit per step
 /// (0 free, 1 tentative, 2 busy, 3 out of office, 4 working elsewhere).
 #[derive(Clone, Debug)]
@@ -1303,6 +1313,35 @@ impl TeamsClient {
         });
         self.graph_send(reqwest::Method::PATCH, &format!("me/events/{event_id}"), GraphBody::Json(body)).await?;
         Ok(())
+    }
+
+    /// The reminders due between two instants (UTC): each names its event,
+    /// when the event starts and when the reminder should fire.
+    pub async fn reminder_view(&self, from: chrono::DateTime<chrono::Utc>, to: chrono::DateTime<chrono::Utc>) -> Result<Vec<GraphReminder>> {
+        let stamp = |t: chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let path = format!("me/reminderView(startDateTime='{}',endDateTime='{}')", stamp(from), stamp(to));
+        let text = self.graph_get(&path).await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing reminders")?;
+        let time = |t: Option<&serde_json::Value>| -> Option<chrono::DateTime<chrono::Utc>> {
+            let raw = t?.get("dateTime")?.as_str()?;
+            let raw = raw.split('.').next().unwrap_or(raw);
+            chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").ok().map(|n| n.and_utc())
+        };
+        Ok(v
+            .get("value")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|r| {
+                Some(GraphReminder {
+                    event_id: r.get("eventId")?.as_str()?.to_string(),
+                    subject: r.get("eventSubject").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    location: r.pointer("/eventLocation/displayName").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    start: time(r.get("eventStartTime"))?,
+                    fire: time(r.get("reminderFireTime"))?,
+                })
+            })
+            .collect())
     }
 
     /// Take an event of ours off the calendar.

@@ -395,6 +395,40 @@ async fn main() -> Result<()> {
             client.delete_event(&id).await?;
             println!("deleted");
         }
+        "reminders" => {
+            let now = chrono::Utc::now();
+            for r in client.reminder_view(now, now + chrono::Duration::hours(24)).await? {
+                println!("{} | fires {} | starts {} | {}", r.subject, r.fire.with_timezone(&chrono::Local).format("%-I:%M %p"), r.start.with_timezone(&chrono::Local).format("%a %-I:%M %p"), r.location);
+            }
+        }
+        "event-soon" => {
+            // A private event of ours starting in three minutes, reminding
+            // one minute before: for watching a reminder fire.
+            let start = chrono::Local::now().naive_local() + chrono::Duration::minutes(3);
+            let ev = teams_client::api::client::NewEvent {
+                subject: "teams-client reminder test (delete me)".into(),
+                start,
+                end: start + chrono::Duration::minutes(15),
+                time_zone: "America/Chicago".into(),
+                all_day: false,
+                required: Vec::new(),
+                optional: Vec::new(),
+                location: "Nowhere".into(),
+                body_html: String::new(),
+                online: false,
+                show_as: "free".into(),
+                reminder: Some(1),
+                categories: Vec::new(),
+                private: true,
+                recurrence: None,
+                response_requested: false,
+                hide_attendees: false,
+                allow_new_time_proposals: false,
+                calendar_id: None,
+            };
+            let id = client.create_event(&ev).await?;
+            println!("created {id}");
+        }
         "event-roundtrip" => {
             // A short meeting of our own, days out and at night, made and
             // taken away again: proves the create works without leaving a

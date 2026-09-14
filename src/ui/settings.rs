@@ -371,6 +371,11 @@ impl AppRoot {
             this.note_toggle("notification-sound-toggle");
             this.toggle_notification_sound_pref(cx)
         });
+        let meeting_reminders = self.prefs.meeting_reminders;
+        let reminders_toggle = toggle_switch("meeting-reminders-toggle", meeting_reminders, self.toggle_just_flipped("meeting-reminders-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("meeting-reminders-toggle");
+            this.toggle_meeting_reminders_pref(cx)
+        });
         let anonymise = self.prefs.anonymise_file_names;
         let anonymise_toggle = toggle_switch("anonymise-files-toggle", anonymise, self.toggle_just_flipped("anonymise-files-toggle"), theme, cx, |this, _, cx| {
             this.note_toggle("anonymise-files-toggle");
@@ -396,6 +401,12 @@ impl AppRoot {
                     "Notifications",
                     "A desktop notification for each new message that isn't in the chat you're looking at; click it to jump there. Muted chats and Do not disturb stay quiet.",
                     notifications_toggle.into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Meeting reminders",
+                    "A desktop notification when a meeting's reminder comes due, with Join (to the pre-join screen) and Dismiss. Do not disturb stays quiet.",
+                    reminders_toggle.into_any_element(),
                 ),
                 setting_row(
                     theme,

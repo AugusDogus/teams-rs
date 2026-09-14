@@ -18,6 +18,7 @@ mod folders;
 mod presence;
 mod calendar;
 mod new_event;
+mod reminders;
 mod calls;
 mod call_chat;
 mod typing;
@@ -1299,6 +1300,11 @@ pub struct AppRoot {
     typing_sent: Option<(String, std::time::Instant)>,
     /// The decoded notification sound, once fetched.
     notify_sound: Option<Arc<crate::notify::Sound>>,
+    /// The day's meeting reminders from Exchange, when fetched, and the
+    /// ones already raised.
+    reminders: Vec<crate::api::client::GraphReminder>,
+    reminders_loaded_at: Option<std::time::Instant>,
+    reminders_fired: HashSet<String>,
     /// Our main window, to bring it forward from a notification click.
     window_handle: gpui::AnyWindowHandle,
     /// AMS object id of the message image expanded in the lightbox overlay.
@@ -1445,6 +1451,9 @@ pub struct Prefs {
     /// Desktop notifications for new messages.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// A desktop notification when a meeting's reminder comes due.
+    #[serde(default = "default_true")]
+    pub meeting_reminders: bool,
     /// Play Teams' notification sound with them.
     #[serde(default = "default_true")]
     pub notification_sound: bool,
@@ -1486,6 +1495,7 @@ impl Default for Prefs {
             video_volume: 1.0,
             shown_calendars: Vec::new(),
             notifications: true,
+            meeting_reminders: true,
             notification_sound: true,
             thread_panel_w: THREAD_PANEL_W,
         }
@@ -1879,6 +1889,10 @@ impl AppRoot {
                     if n % 20 == 0 {
                         this.refresh_presence(cx);
                     }
+                    // Meeting reminders: what has come due, every half minute.
+                    if n % 10 == 0 {
+                        this.tick_reminders(cx);
+                    }
                     // Keep our presence endpoint fresh (every five minutes);
                     // Busy while a call is up.
                     if n % 100 == 0 && n > 0 {
@@ -2149,6 +2163,9 @@ impl AppRoot {
             typing_by_conv: HashMap::new(),
             typing_sent: None,
             notify_sound: None,
+            reminders: Vec::new(),
+            reminders_loaded_at: None,
+            reminders_fired: HashSet::new(),
             window_handle: window.window_handle(),
             lightbox: None,
             lightbox_zoom: 1.0,
@@ -2343,6 +2360,11 @@ impl AppRoot {
             let _ = me.update(cx, |this, cx| {
                 let handle = this.window_handle;
                 let _ = handle.update(cx, |_, window, _| window.activate_window());
+                // A meeting reminder: Join or open the event.
+                if let Some(event_id) = conv.strip_prefix("reminder:") {
+                    this.reminder_response(event_id.to_string(), response.action_id.as_deref(), cx);
+                    return;
+                }
                 let title = this.find_chat(&conv).map(|c| c.title.clone()).unwrap_or_else(|| "Chat".into());
                 this.view = AppView::Chat;
                 this.settings_page = None;
@@ -2356,6 +2378,7 @@ impl AppRoot {
         }
         this.load_calendar(cx);
         this.scroll_cal_to_morning(cx);
+        this.load_reminders(cx);
         this
     }
 
@@ -2533,6 +2556,15 @@ impl AppRoot {
     pub(super) fn toggle_anonymise_file_names_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.anonymise_file_names = !self.prefs.anonymise_file_names;
         self.prefs.save();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_meeting_reminders_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.meeting_reminders = !self.prefs.meeting_reminders;
+        self.prefs.save();
+        if self.prefs.meeting_reminders {
+            self.load_reminders(cx);
+        }
         cx.notify();
     }
 
