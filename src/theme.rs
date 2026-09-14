@@ -741,9 +741,11 @@ impl Theme {
         el.bg(Hsla { a: if self.is_dark { 0.64 } else { 0.60 }, ..self.canvas }).backdrop_blur(gpui::px(4.))
     }
 
-    /// T3 Code's contrast setting: below 100 % the text is mixed toward the
-    /// canvas and the borders fade, above it the text is pushed toward
-    /// white (dark) or black (light) and the borders take a quarter of that.
+    /// T3 Code's contrast setting: below 100 % each text tone is mixed
+    /// toward the surface it sits on (the canvas, the sidebar, our bubble,
+    /// the code block) and the borders fade; above it the text is pushed
+    /// toward white (dark) or black (light) and the borders take a quarter
+    /// of that, toward the text as it was.
     pub fn with_look(mut self, look: Look) -> Self {
         self.glass_opacity = f32::from(look.glass_opacity.clamp(40, 100)) / 100.;
         let contrast = look.contrast.clamp(50, 200);
@@ -753,28 +755,32 @@ impl Theme {
         let base = f32::from(contrast.min(100)) / 100.;
         let boost = f32::from(contrast.saturating_sub(100)) / 100.;
         let target = if self.is_dark { gpui::white() } else { gpui::black() };
-        let canvas = self.canvas;
-        let text = |c: Hsla| {
-            let eased = if base < 1. { mix(canvas, c, base) } else { c };
+        let text = |c: Hsla, surface: Hsla| {
+            let eased = if base < 1. { mix(surface, c, base) } else { c };
             if boost > 0. { mix(eased, target, boost) } else { eased }
         };
-        self.text = text(self.text);
-        self.text_secondary = text(self.text_secondary);
-        self.text_tertiary = text(self.text_tertiary);
-        self.text_ghost = text(self.text_ghost);
-        let strong_text = self.text;
-        let border = |b: Hsla| {
+        let (canvas, sidebar, message, code_bg) = (self.canvas, self.sidebar, self.message, self.code_bg);
+        let (foreground, sidebar_foreground) = (self.text, self.sidebar_text);
+        self.text = text(self.text, canvas);
+        self.text_secondary = text(self.text_secondary, canvas);
+        self.text_tertiary = text(self.text_tertiary, canvas);
+        self.text_ghost = text(self.text_ghost, canvas);
+        self.sidebar_text = text(self.sidebar_text, sidebar);
+        self.sidebar_text_muted = text(self.sidebar_text_muted, sidebar);
+        self.message_text = text(self.message_text, message);
+        self.code_text = text(self.code_text, code_bg);
+        let border = |b: Hsla, toward: Hsla| {
             let mut out = b;
             out.a *= base;
             if boost > 0. {
-                let mixed = mix(b, strong_text, boost / 4.);
+                let mixed = mix(b, toward, boost / 4.);
                 out = Hsla { a: out.a, ..mixed };
             }
             out
         };
-        self.border = border(self.border);
-        self.border_strong = border(self.border_strong);
-        self.sidebar_border = border(self.sidebar_border);
+        self.border = border(self.border, foreground);
+        self.border_strong = border(self.border_strong, foreground);
+        self.sidebar_border = border(self.sidebar_border, sidebar_foreground);
         self
     }
 
