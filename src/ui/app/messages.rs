@@ -952,13 +952,8 @@ impl AppRoot {
     /// last)` indices: the selection's first and last lines matched against
     /// the messages' texts (only message bodies take part in a selection).
     pub(super) fn selection_range_in(list: &[&MessageVm], selection: &str) -> Option<(usize, usize)> {
-        let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let lines: Vec<String> = selection.lines().map(norm).filter(|l| !l.is_empty()).collect();
-        let (first, last) = (lines.first()?, lines.last()?);
-        let texts: Vec<String> = list.iter().map(|m| norm(&html_to_text(&m.html))).collect();
-        let start = texts.iter().position(|t| t.contains(first.as_str()))?;
-        let end = start + texts[start..].iter().position(|t| t.contains(last.as_str()))?;
-        Some((start, end))
+        let texts: Vec<String> = list.iter().map(|m| html_to_text(&m.html)).collect();
+        selection_range_in_texts(&texts, selection)
     }
 
     /// A selection spanning messages, rendered as a markdown transcript
@@ -1561,5 +1556,94 @@ impl AppRoot {
             })
             .child(label)
             .into_any_element()
+    }
+}
+
+
+/// The messages of `texts` (in transcript order) a window selection
+/// touches, as `(first, last)` indices. The selection's first line lies in
+/// the first message and its last line in the last; the messages between
+/// are selected whole, so each of their texts is in the selection. Of the
+/// spans that hold, the shortest: a first line like a bare mention occurs in
+/// many earlier messages, and the earliest of those would drag in
+/// everything from there down. A selection within one message has that
+/// message's text containing it.
+pub(super) fn selection_range_in_texts(texts: &[String], selection: &str) -> Option<(usize, usize)> {
+    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lines: Vec<String> = selection.lines().map(norm).filter(|l| !l.is_empty()).collect();
+    let (first, last) = (lines.first()?, lines.last()?);
+    let whole = norm(selection);
+    let texts: Vec<String> = texts.iter().map(|t| norm(t)).collect();
+    let ends: Vec<usize> = (0..texts.len()).filter(|&i| texts[i].contains(last.as_str())).collect();
+    let mut best: Option<(usize, usize)> = None;
+    for (start, text) in texts.iter().enumerate() {
+        if !text.contains(first.as_str()) {
+            continue;
+        }
+        for &end in ends.iter().filter(|&&e| e >= start) {
+            let holds = if start == end {
+                text.contains(whole.as_str())
+            } else {
+                texts[start + 1..end].iter().all(|t| whole.contains(t.as_str()))
+            };
+            if holds && best.is_none_or(|(s, e)| end - start < e - s) {
+                best = Some((start, end));
+            }
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::selection_range_in_texts;
+
+    fn texts(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// As reported on 2026-09-14: the last three messages were selected;
+    /// their first line, a bare mention, also opens a message far above,
+    /// and the copy began there.
+    #[test]
+    fn a_selection_starting_with_a_common_line_is_matched_to_the_nearest_messages() {
+        let t = texts(&[
+            "Hi Nora, waiting for Augie Luebbers to merge our fixes",
+            "Augie Luebbers we're still looking into the comments",
+            "Sure thing, will open a PR",
+            "Augie Luebbers
+1. availability is absolute
+cc Julian Ashford",
+            "This means I have a few fixes to throw on the PR",
+            "The noindex was only working because of alpha",
+        ]);
+        let selection = "Augie Luebbers
+1. availability is absolute
+cc Julian Ashford
+This means I have a few fixes to throw on the PR
+The noindex was only working because of alpha";
+        assert_eq!(selection_range_in_texts(&t, selection), Some((3, 5)));
+    }
+
+    #[test]
+    fn a_selection_spanning_two_messages_is_their_pair() {
+        let t = texts(&["one two three", "four five six", "seven eight nine"]);
+        assert_eq!(selection_range_in_texts(&t, "two three
+four"), Some((0, 1)));
+        assert_eq!(selection_range_in_texts(&t, "six
+seven eight"), Some((1, 2)));
+    }
+
+    #[test]
+    fn a_selection_within_one_message_is_that_message() {
+        let t = texts(&["one two three", "two three four", "five six"]);
+        assert_eq!(selection_range_in_texts(&t, "three four"), Some((1, 1)));
+    }
+
+    #[test]
+    fn a_selection_that_skips_a_message_between_is_not_matched() {
+        let t = texts(&["one two", "three four", "five six"]);
+        assert_eq!(selection_range_in_texts(&t, "two
+six"), None);
     }
 }
