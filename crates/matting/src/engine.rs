@@ -1,25 +1,37 @@
 //! Frames in, alphas out: the tracker prompted from a segmentation when it
 //! has no one to follow, checked against a fresh segmentation now and then,
-//! and prompted again when the person leaves and comes back.
+//! and prompted again when the person leaves and comes back or the tracked
+//! mask has grown onto something that isn't a person.
 
 use anyhow::Result;
 
 use crate::frame;
 use crate::prompt::{self, Prompt};
-use crate::sam2::Tracker;
+use crate::sam2::{Point, Tracker, MAX_POINTS};
 
 /// Frames the score may say "gone" before the tracker gives the person up
 /// and looks for them afresh (half a second at 30 fps: a brief occlusion,
 /// a hand over the lens, shouldn't restart tracking).
 const GONE_FRAMES: u32 = 15;
 /// How often the tracked mask is checked against a fresh segmentation.
-const CHECK_EVERY: u32 = 90;
+const CHECK_EVERY: u32 = 60;
+/// The share of the tracked mask a fresh segmentation doesn't count as
+/// person above which the tracker is prompted again: it has taken a chair,
+/// a basket or a second person along. The segmentation is coarse and has
+/// its own bad frames, so it takes two checks in a row to say so.
+const MAX_EXTRA: f32 = 0.25;
+const STRIKES: u32 = 2;
 /// Below this overlap between the two the tracker is prompted again: it
-/// has drifted onto something else, or a second person has taken over.
-const MIN_OVERLAP: f32 = 0.6;
-/// The share of the low-resolution mask a segmentation must mark as person
-/// before it counts as one (a few stray pixels aren't a caller).
+/// has drifted off the caller altogether.
+const MIN_OVERLAP: f32 = 0.5;
+/// The share of the segmentation's square marked person before it counts
+/// as one (a few stray pixels aren't a caller).
 const MIN_PERSON: f32 = 0.005;
+/// Pixels (at the segmentation's square) the prompt mask is worn away by
+/// before it is kept to its largest piece: whatever touches the person
+/// through a thin bridge is cut off, and SAM 2 grows the person back out
+/// from what's left.
+const PROMPT_ERODE: usize = 3;
 
 /// One frame's alpha.
 pub struct Alpha<'a> {
@@ -34,14 +46,16 @@ pub struct Engine {
     tracker: Tracker,
     prompt: Prompt,
     image: Vec<f32>,
-    prob_low: Vec<f32>,
     alpha: Vec<f32>,
     present: bool,
     gone: u32,
     since_check: u32,
+    /// Checks in a row the segmentation disagreed with the tracker.
+    strikes: u32,
     frames: u32,
     spent_ms: f32,
     reported: std::time::Instant,
+    dump: Option<Dump>,
 }
 
 impl Engine {
@@ -51,14 +65,15 @@ impl Engine {
             tracker,
             prompt,
             image: Vec::new(),
-            prob_low: Vec::new(),
             alpha: vec![0.; a * a],
             present: false,
             gone: 0,
             since_check: 0,
+            strikes: 0,
             frames: 0,
             spent_ms: 0.,
             reported: std::time::Instant::now(),
+            dump: Dump::from_env(),
         }
     }
 
@@ -67,11 +82,22 @@ impl Engine {
         self.tracker.geometry().side()
     }
 
+    /// Forget the person: the next frame is prompted afresh (a new camera,
+    /// a new call).
+    pub fn reset(&mut self) {
+        self.tracker.reset();
+        self.present = false;
+        self.gone = 0;
+        self.since_check = 0;
+        self.strikes = 0;
+    }
+
     /// The alpha of `rgb_square` (`side` by `side`, see [`Self::side`]).
     pub fn alpha(&mut self, rgb_square: &[u8]) -> Result<Alpha<'_>> {
         let started = std::time::Instant::now();
         let g = self.tracker.geometry();
         frame::normalise(rgb_square, g.side, &mut self.image);
+        let mut checked: Option<Vec<f32>> = None;
         if self.tracker.started() {
             let step = self.tracker.next(&self.image)?;
             self.alpha = step.alpha;
@@ -85,30 +111,45 @@ impl Engine {
             } else if self.since_check >= CHECK_EVERY {
                 self.since_check = 0;
                 let prob = self.prompt.probability(rgb_square, g.side)?;
-                let overlap = overlap(prob, prompt::SIDE, &self.alpha, g.alpha());
-                if overlap < MIN_OVERLAP {
-                    log::info!("matting: the tracked mask and a fresh segmentation overlap {overlap:.2}; prompting again");
+                let (overlap, extra) = agreement(prob, prompt::SIDE, &self.alpha, g.alpha());
+                self.strikes = if overlap < MIN_OVERLAP || extra > MAX_EXTRA { self.strikes + 1 } else { 0 };
+                if self.strikes >= STRIKES {
+                    log::info!("matting: the tracked mask overlaps a fresh segmentation {overlap:.2} with {:.0}% beyond it, {STRIKES} checks running; prompting again", extra * 100.);
                     self.tracker.reset();
+                    self.strikes = 0;
                 } else {
                     self.present = true;
                 }
+                checked = Some(prob.to_vec());
             } else {
                 self.present = true;
             }
         }
         if !self.tracker.started() {
-            let prob = self.prompt.probability(rgb_square, g.side)?;
-            let person = prob.iter().filter(|p| **p > 0.5).count() as f32 / prob.len() as f32;
-            if person >= MIN_PERSON {
-                frame::shrink(prob, prompt::SIDE, prompt::SIDE / g.low(), &mut self.prob_low);
-                self.alpha = self.tracker.start(&self.image, &self.prob_low)?;
+            let prob = match checked {
+                Some(p) => p,
+                None => self.prompt.probability(rgb_square, g.side)?.to_vec(),
+            };
+            let mut mask = person_mask(&prob, prompt::SIDE);
+            let person = mask.iter().filter(|p| **p > 0.5).count() as f32 / mask.len() as f32;
+            let points = person_points(&mask, prompt::SIDE, g.side);
+            if person >= MIN_PERSON && !points.is_empty() {
+                self.alpha = self.tracker.start(&self.image, &points)?;
                 self.present = true;
                 self.gone = 0;
                 self.since_check = 0;
+                self.strikes = 0;
+                if let Some(d) = &mut self.dump {
+                    d.prompt(&prob, &mask);
+                }
             } else {
                 self.present = false;
                 self.alpha.iter_mut().for_each(|a| *a = 0.);
+                mask.clear();
             }
+        }
+        if let Some(d) = &mut self.dump {
+            d.frame(rgb_square, g.side, &self.alpha, g.alpha());
         }
         self.frames += 1;
         self.spent_ms += started.elapsed().as_secs_f32() * 1000.;
@@ -122,24 +163,107 @@ impl Engine {
     }
 }
 
-/// Intersection over union of two masks at different squares, each
-/// thresholded at a half, sampled at the coarser one's grid.
-fn overlap(a: &[f32], a_side: usize, b: &[f32], b_side: usize) -> f32 {
+/// The prompt from a segmentation's probabilities: thresholded, worn away
+/// by [`PROMPT_ERODE`], and kept to its largest connected piece, so what
+/// the segmentation lumped in beside the person (through a thin bridge, or
+/// as a separate blob) doesn't become part of the person for the tracker.
+/// Returned at the segmentation's square, 0 or 1.
+pub fn person_mask(prob: &[f32], side: usize) -> Vec<f32> {
+    let mut mask: Vec<u8> = prob.iter().map(|p| u8::from(*p > 0.5)).collect();
+    for _ in 0..PROMPT_ERODE {
+        let before = mask.clone();
+        for y in 0..side {
+            for x in 0..side {
+                let i = y * side + x;
+                if before[i] == 0 {
+                    continue;
+                }
+                let edge = x == 0 || y == 0 || x + 1 == side || y + 1 == side;
+                let bare = edge || before[i - 1] == 0 || before[i + 1] == 0 || before[i - side] == 0 || before[i + side] == 0;
+                // The frame's own edge isn't a boundary of the person.
+                let bare = if edge {
+                    (x > 0 && before[i - 1] == 0) || (x + 1 < side && before[i + 1] == 0) || (y > 0 && before[i - side] == 0) || (y + 1 < side && before[i + side] == 0)
+                } else {
+                    bare
+                };
+                if bare {
+                    mask[i] = 0;
+                }
+            }
+        }
+    }
+    // The largest 4-connected piece.
+    let mut label = vec![0u32; side * side];
+    let mut sizes: Vec<usize> = vec![0];
+    let mut stack = Vec::new();
+    for start in 0..side * side {
+        if mask[start] == 0 || label[start] != 0 {
+            continue;
+        }
+        let id = sizes.len() as u32;
+        sizes.push(0);
+        stack.push(start);
+        label[start] = id;
+        while let Some(i) = stack.pop() {
+            sizes[id as usize] += 1;
+            let (x, y) = (i % side, i / side);
+            for n in [(x > 0).then(|| i - 1), (x + 1 < side).then(|| i + 1), (y > 0).then(|| i - side), (y + 1 < side).then(|| i + side)].into_iter().flatten() {
+                if mask[n] != 0 && label[n] == 0 {
+                    label[n] = id;
+                    stack.push(n);
+                }
+            }
+        }
+    }
+    let biggest = sizes.iter().enumerate().skip(1).max_by_key(|(_, s)| **s).map(|(id, _)| id as u32).unwrap_or(0);
+    label.iter().map(|l| if *l != 0 && *l == biggest { 1. } else { 0. }).collect()
+}
+
+/// Points on the person for SAM 2, from the prompt mask: at several
+/// heights down the mask's extent, the middle of the mask's run in that
+/// row, scaled from the mask's square to the frame's.
+pub fn person_points(mask: &[f32], mask_side: usize, side: usize) -> Vec<Point> {
+    let rows: Vec<usize> = (0..mask_side).filter(|y| mask[y * mask_side..(y + 1) * mask_side].iter().any(|v| *v > 0.5)).collect();
+    let (Some(&top), Some(&bottom)) = (rows.first(), rows.last()) else { return Vec::new() };
+    let scale = side as f32 / mask_side as f32;
+    let mut points = Vec::new();
+    for frac in [0.1, 0.3, 0.45, 0.6, 0.75, 0.9] {
+        let y = top + ((bottom - top) as f32 * frac) as usize;
+        let xs: Vec<usize> = (0..mask_side).filter(|x| mask[y * mask_side + x] > 0.5).collect();
+        if xs.is_empty() {
+            continue;
+        }
+        let x = xs[xs.len() / 2];
+        let p = Point { x: (x as f32 + 0.5) * scale, y: (y as f32 + 0.5) * scale, person: true };
+        if !points.contains(&p) {
+            points.push(p);
+        }
+        if points.len() == MAX_POINTS {
+            break;
+        }
+    }
+    points
+}
+
+/// How the tracked alpha `b` agrees with a fresh segmentation `a` (each at
+/// its own square, thresholded at a half, sampled at the coarser grid):
+/// their intersection over union, and the share of the tracked mask the
+/// segmentation doesn't count as person.
+fn agreement(a: &[f32], a_side: usize, b: &[f32], b_side: usize) -> (f32, f32) {
     let side = a_side.min(b_side);
-    let (mut inter, mut union) = (0u32, 0u32);
+    let (mut inter, mut union, mut tracked) = (0u32, 0u32, 0u32);
     for y in 0..side {
         for x in 0..side {
             let pa = a[(y * a_side / side) * a_side + x * a_side / side] > 0.5;
             let pb = b[(y * b_side / side) * b_side + x * b_side / side] > 0.5;
             inter += u32::from(pa && pb);
             union += u32::from(pa || pb);
+            tracked += u32::from(pb);
         }
     }
-    if union == 0 {
-        1.
-    } else {
-        inter as f32 / union as f32
-    }
+    let overlap = if union == 0 { 1. } else { inter as f32 / union as f32 };
+    let extra = if tracked == 0 { 0. } else { (tracked - inter) as f32 / tracked as f32 };
+    (overlap, extra)
 }
 
 impl crate::sam2::Geometry {
@@ -148,17 +272,108 @@ impl crate::sam2::Geometry {
     }
 }
 
+/// Frames, alphas and prompts written out for a look, when
+/// `TEAMS_MATTING_DUMP` names a directory: every thirtieth frame as a PPM
+/// with its alpha as a PGM, and each prompt (the segmentation and the mask
+/// made of it) as PGMs.
+struct Dump {
+    dir: std::path::PathBuf,
+    frames: u64,
+    prompts: u64,
+}
+
+impl Dump {
+    fn from_env() -> Option<Self> {
+        let dir = std::path::PathBuf::from(std::env::var_os("TEAMS_MATTING_DUMP")?);
+        std::fs::create_dir_all(&dir).ok()?;
+        log::info!("matting: dumping frames, alphas and prompts to {}", dir.display());
+        Some(Self { dir, frames: 0, prompts: 0 })
+    }
+
+    fn pgm(&self, name: &str, plane: &[f32], side: usize) {
+        let mut out = format!("P5\n{side} {side}\n255\n").into_bytes();
+        out.extend(plane.iter().map(|v| (v.clamp(0., 1.) * 255.).round() as u8));
+        let _ = std::fs::write(self.dir.join(name), out);
+    }
+
+    fn frame(&mut self, rgb: &[u8], side: usize, alpha: &[f32], alpha_side: usize) {
+        self.frames += 1;
+        if self.frames % 30 != 1 {
+            return;
+        }
+        let mut out = format!("P6\n{side} {side}\n255\n").into_bytes();
+        out.extend_from_slice(&rgb[..side * side * 3]);
+        let _ = std::fs::write(self.dir.join(format!("frame{:05}.ppm", self.frames)), out);
+        self.pgm(&format!("alpha{:05}.pgm", self.frames), alpha, alpha_side);
+    }
+
+    fn prompt(&mut self, prob: &[f32], mask: &[f32]) {
+        self.prompts += 1;
+        self.pgm(&format!("prompt{:03}-segmentation.pgm", self.prompts), prob, prompt::SIDE);
+        self.pgm(&format!("prompt{:03}-mask.pgm", self.prompts), mask, prompt::SIDE);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn overlap_is_intersection_over_union_across_grids() {
-        // 4x4 mask with the top half set; 2x2 with the top-left set.
+    fn agreement_is_overlap_and_the_tracked_excess() {
+        // 4x4 segmentation with the top half person; 2x2 tracked with the top-left only.
         let mut a = vec![0.; 16];
         a[..8].iter_mut().for_each(|v| *v = 1.);
         let b = vec![1., 0., 0., 0.];
-        assert!((overlap(&a, 4, &b, 2) - 0.5).abs() < 1e-6);
-        assert_eq!(overlap(&[0.; 4], 2, &[0.; 4], 2), 1.);
+        let (overlap, extra) = agreement(&a, 4, &b, 2);
+        assert!((overlap - 0.5).abs() < 1e-6);
+        assert_eq!(extra, 0.);
+        // Tracked covers the whole square: half of it is beyond the person.
+        let (overlap, extra) = agreement(&a, 4, &[1.; 4], 2);
+        assert!((overlap - 0.5).abs() < 1e-6 && (extra - 0.5).abs() < 1e-6);
+        assert_eq!(agreement(&[0.; 4], 2, &[0.; 4], 2), (1., 0.));
+    }
+
+    #[test]
+    fn the_prompt_keeps_the_largest_piece_and_cuts_thin_bridges() {
+        let side = 32;
+        let mut prob = vec![0.; side * side];
+        let fill = |prob: &mut Vec<f32>, x0: usize, x1: usize, y0: usize, y1: usize| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    prob[y * side + x] = 1.;
+                }
+            }
+        };
+        fill(&mut prob, 2, 14, 2, 30); // the person, 12 wide
+        fill(&mut prob, 14, 20, 15, 17); // a bridge 2 tall to...
+        fill(&mut prob, 20, 30, 10, 22); // ...a basket, 10 wide
+        fill(&mut prob, 0, 3, 0, 3); // a stray blob in the corner
+        let mask = person_mask(&prob, side);
+        let at = |x: usize, y: usize| mask[y * side + x];
+        assert_eq!(at(8, 16), 1., "the person's middle is kept");
+        assert_eq!(at(25, 16), 0., "the basket over the bridge is cut off");
+        assert_eq!(at(1, 1), 0., "the stray blob goes");
+        assert_eq!(at(2, 2), 0., "the person's rim is worn away");
+        // Nothing at all stays nothing.
+        assert!(person_mask(&vec![0.; side * side], side).iter().all(|v| *v == 0.));
+    }
+
+    #[test]
+    fn points_run_down_the_persons_middle() {
+        let side = 32;
+        let mut mask = vec![0.; side * side];
+        for y in 4..28 {
+            for x in 10..14 {
+                mask[y * side + x] = 1.;
+            }
+        }
+        let points = person_points(&mask, side, 512);
+        assert!(points.len() >= 4 && points.len() <= MAX_POINTS);
+        for p in &points {
+            assert!(p.person);
+            assert!((p.x - 12. * 16.).abs() <= 16., "x {}", p.x);
+            assert!(p.y > 4. * 16. && p.y < 28. * 16., "y {}", p.y);
+        }
+        assert!(person_points(&vec![0.; side * side], side, 512).is_empty());
     }
 }

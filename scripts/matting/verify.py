@@ -19,11 +19,26 @@ state["images"] = state["images"][:N]
 mask = np.array(Image.open("demo/video/mask.png").convert("L")).astype(np.float32) / 255.0
 mask = torch.from_numpy((mask > 0.005).astype(np.float32) * 20 - 10)[None, None]
 mask = F.interpolate(mask, size=(LOW, LOW), mode="bilinear", align_corners=False)
-mask256 = ((mask + 10) / 20).numpy()  # probability map, as the segmenter will supply
+# Point prompts from the demo mask: the median column of the mask's rows at a few heights, in video coordinates.
+full = (np.array(Image.open("demo/video/mask.png").convert("L")) > 1)
+rows = np.nonzero(full.any(axis=1))[0]
+pts = []
+for frac in [0.1, 0.3, 0.45, 0.6, 0.75, 0.9]:
+    y = rows[0] + int((rows[-1] - rows[0]) * frac)
+    xs = np.nonzero(full[y])[0]
+    if len(xs):
+        pts.append([float(np.median(xs)), float(y)])
+labels = [1] * len(pts)
+while len(pts) < 6:
+    pts.append([0., 0.]); labels.append(-1)
+points_video = np.array(pts, np.float32); labels = np.array(labels, np.int32)
+vh0, vw0 = state["video_height"], state["video_width"]
+point_coords = (points_video * np.array([size / vw0, size / vh0], np.float32))[None].astype(np.float32)  # [1,6,2] in model space
+point_labels = labels[None]
 ref = {}
 t0 = time.time()
 with torch.inference_mode():
-    m.add_new_mask(inference_state=state, frame_idx=0, obj_id=1, mask=mask)
+    m.add_new_points_or_box(inference_state=state, frame_idx=0, obj_id=1, points=points_video[labels >= 0], labels=labels[labels >= 0])
     for fi, _, _, alpha, _ in m.propagate_in_video(state):
         ref[fi] = alpha.float().numpy()
 print("reference %d frames in %.1fs" % (len(ref), time.time() - t0))
@@ -46,7 +61,7 @@ def to_video(alpha):
 mem = {}   # frame -> (maskmem, obj_ptr)
 t0 = time.time()
 f0, f1, f2 = feats(0)
-maskmem, obj_ptr, alpha = init.run(None, {"feat0": f0, "feat1": f1, "feat2": f2, "image": images[0:1], "mask256": mask256})
+maskmem, obj_ptr, score0, alpha = init.run(None, {"feat0": f0, "feat1": f1, "feat2": f2, "image": images[0:1], "point_coords": point_coords, "point_labels": point_labels})
 mem[0] = (maskmem, obj_ptr); alpha_init = alpha
 errs = []
 a = to_video(alpha); d = np.abs(a - ref[0]); errs.append((0, d.mean(), d.max(), (d > 0.05).sum()))
@@ -80,8 +95,9 @@ for t in range(1, N):
 print("onnx %d frames in %.1fs" % (N, time.time() - t0))
 for t, mae, mx, n in errs:
     print("frame %3d  alpha MAE %.2e  max %.2e  pixels>0.05: %d of %d" % (t, mae, mx, n, vh * vw))
-np.savez(f"{out}/fixture.npz", image0=images[0:1], image1=images[1:2], mask256=mask256, alpha0=ref[0], alpha1=ref[1])
-for name, arr in [("image0", images[0:1]), ("image1", images[1:2]), ("mask256", mask256), ("alpha0_512", alpha_init)]:
+np.savez(f"{out}/fixture.npz", image0=images[0:1], image1=images[1:2], point_coords=point_coords, point_labels=point_labels, alpha0=ref[0], alpha1=ref[1])
+point_labels.astype(np.int32).tofile(f"{out}/point_labels.i32")
+for name, arr in [("image0", images[0:1]), ("image1", images[1:2]), ("point_coords", point_coords), ("alpha0_512", alpha_init)]:
     np.ascontiguousarray(arr, dtype=np.float32).tofile(f"{out}/{name}.f32")
 np.save(f"{out}/alpha_video.npy", np.stack([ref[t] for t in range(N)]))
 for t in range(N):

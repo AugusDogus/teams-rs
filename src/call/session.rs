@@ -184,6 +184,8 @@ enum CallControl {
     SetMuted(bool),
     /// Turn the camera on (from a source, under a background effect) or off.
     SetCamera(Option<(CameraSource, crate::call::background::Background)>),
+    /// Change the running camera's background effect.
+    SetBackground(crate::call::background::Background),
     /// Start or stop sharing the screen.
     SetScreenShare(bool),
     /// Switch mic/speaker (`None` = system default).
@@ -297,6 +299,11 @@ impl CallHandle {
     /// Start sending the camera from `source` or stop it (`None`).
     pub fn set_camera(&self, camera: Option<(CameraSource, crate::call::background::Background)>) {
         let _ = self.control.send(CallControl::SetCamera(camera));
+    }
+
+    /// Change the camera's background effect without restarting it.
+    pub fn set_background(&self, background: crate::call::background::Background) {
+        let _ = self.control.send(CallControl::SetBackground(background));
     }
 
     /// Start (opens the desktop's source picker) or stop sharing the screen.
@@ -724,6 +731,10 @@ async fn run_call(
                     }
                     Some(CallControl::SetDevices { mic, speaker }) => {
                         call.set_devices(mic, speaker);
+                        None
+                    }
+                    Some(CallControl::SetBackground(background)) => {
+                        call.set_background(background);
                         None
                     }
                     Some(CallControl::SetCamera(device)) => {

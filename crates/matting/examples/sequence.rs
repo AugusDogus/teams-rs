@@ -15,11 +15,18 @@ fn main() -> anyhow::Result<()> {
     teams_matting::init_runtime();
     let side = teams_matting::SIDE;
     let mut tracker = teams_matting::sam2::Tracker::load(&teams_matting::sam2::Files::in_dir(models), side, &[])?;
-    let prob = read_f32(&seq.join("mask256.f32"));
+    let coords = read_f32(&seq.join("point_coords.f32"));
+    let labels: Vec<i32> = std::fs::read(seq.join("point_labels.i32"))?.chunks_exact(4).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let points: Vec<teams_matting::sam2::Point> = labels
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| **l >= 0)
+        .map(|(i, l)| teams_matting::sam2::Point { x: coords[i * 2], y: coords[i * 2 + 1], person: *l == 1 })
+        .collect();
     let started = std::time::Instant::now();
     for t in 0..frames {
         let image = read_f32(&seq.join(format!("seq_image{t}.f32")));
-        let alpha = if t == 0 { tracker.start(&image, &prob)? } else { tracker.next(&image)?.alpha };
+        let alpha = if t == 0 { tracker.start(&image, &points)? } else { tracker.next(&image)?.alpha };
         std::fs::write(seq.join(format!("rust_alpha{t}.f32")), alpha.iter().flat_map(|a| a.to_le_bytes()).collect::<Vec<u8>>())?;
         println!("frame {t} in {:.0} ms", started.elapsed().as_millis());
     }

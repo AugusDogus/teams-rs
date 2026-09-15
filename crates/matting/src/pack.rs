@@ -63,7 +63,7 @@ pub const MODEL_FP16: Pack = Pack {
     licence_url: "https://github.com/FudanCVL/SAM2Matting#%EF%B8%8F-license",
     sources: &[
         Source::File { name: "encoder.onnx", url: concat_url!("sam2matting-tiny-512-fp16-encoder.onnx"), sha256: "21a7d103191f9d8a566ba0941db27857db15edda2f96a90eb345372f2f0d171e", bytes: 58_157_762 },
-        Source::File { name: "init.onnx", url: concat_url!("sam2matting-tiny-512-fp16-init.onnx"), sha256: "dda02cab91a37848a95dcb5b6b84603542968a2fd1fdfecffdc83add3056bac3", bytes: 20_183_791 },
+        Source::File { name: "init.onnx", url: concat_url!("sam2matting-tiny-512-fp16-init.onnx"), sha256: "0deedebba6be895a22c55c61e37f90af2eb56ce49849f8ec3033638218068c32", bytes: 21_732_742 },
         Source::File { name: "step.onnx", url: concat_url!("sam2matting-tiny-512-fp16-step.onnx"), sha256: "0ba02122e46468306f520cabd0ba8281acea8bddcbd4ed04a8c48f8880ea6df9", bytes: 34_961_193 },
     ],
 };
@@ -75,7 +75,7 @@ pub const MODEL_FP32: Pack = Pack {
     licence_url: "https://github.com/FudanCVL/SAM2Matting#%EF%B8%8F-license",
     sources: &[
         Source::File { name: "encoder.onnx", url: concat_url!("sam2matting-tiny-512-fp32-encoder.onnx"), sha256: "76cc64b38fe24566e19a68264d70b7651da202c8196459d0b0be020715437340", bytes: 115_613_728 },
-        Source::File { name: "init.onnx", url: concat_url!("sam2matting-tiny-512-fp32-init.onnx"), sha256: "f464b58f62a1ef44dd64c89912327314af48f3e7a762d035fa36eb85d734a94b", bytes: 40_042_663 },
+        Source::File { name: "init.onnx", url: concat_url!("sam2matting-tiny-512-fp32-init.onnx"), sha256: "9bfb4269c2ca76e186d44ec0139bb0cc33a615a97fbf27a51acf14040e9ff1d1", bytes: 43_111_167 },
         Source::File { name: "step.onnx", url: concat_url!("sam2matting-tiny-512-fp32-step.onnx"), sha256: "88cd222634eeab1a470a6b6fd95d64b7abb2064679643c5e62070b4220128be0", bytes: 69_342_085 },
     ],
 };

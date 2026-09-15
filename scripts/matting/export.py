@@ -2,7 +2,9 @@
 for a single tracked person on a live camera:
 
   encoder.onnx  image[1,3,1024,1024] -> feat0[1,32,256,256], feat1[1,64,128,128], feat2[1,256,64,64]
-  init.onnx     feats + image + mask256[1,1,256,256]           -> maskmem[1,64,64,64], obj_ptr[1,256], alpha[1,1,512,512]
+  init.onnx     feats + image + points[1,6,2] labels[1,6]       -> maskmem[1,64,64,64], obj_ptr[1,256], object_score[1,1], alpha[1,1,512,512]
+                (SAM 2's own decoder on point prompts: label 1 person, 0 not, -1 padding; the mask's
+                extent is SAM's idea of the object the points are on)
   step.onnx     feats + image + memory bank (7 frames, masked) + object pointers (16, masked)
                 -> maskmem, obj_ptr, object_score[1,1], alpha
 
@@ -30,6 +32,7 @@ LOW = 256        # IMG / 4: low-res mask size
 MEM_DIM = 64
 HID = 256
 NEG = -10000.0
+MAX_POINTS = 6
 
 
 def configure(size: int):
@@ -189,23 +192,22 @@ class Common(nn.Module):
 
 
 class Init(Common):
-    """First frame, conditioned on a 256x256 binary mask (add_new_mask + preflight)."""
+    """First frame, prompted with points through SAM 2's prompt encoder and
+    mask decoder (add_new_points_or_box + preflight): the object the points
+    are on, at its own extent."""
 
-    def forward(self, f0, f1, f2, image, mask256):
+    def forward(self, f0, f1, f2, image, point_coords, point_labels):
         m = self.m
-        # add_new_mask receives the mask as +-10 logits, upsamples and thresholds at 0.5
-        mask1024 = F.interpolate(mask256 * 20.0 - 10.0, size=(IMG, IMG), mode="bilinear", align_corners=False)
-        mask1024 = (mask1024 >= 0.5).float()
-        high_res_masks = mask1024 * 20.0 - 10.0
-        low_res_masks = antialias_down4(high_res_masks)
-        _, _, _, _, _, obj_ptr, _ = self.sam_heads(f2, f0, f1, mask_inputs=m.mask_downsample(mask1024))
-        is_obj = torch.any(mask1024.flatten(1) > 0.0, dim=1)[..., None].float()
-        object_score_logits = 20.0 * is_obj - 10.0
-        obj_ptr = is_obj * obj_ptr + (1 - is_obj) * m.no_obj_ptr
+        # An init frame has no memory: the no-memory embedding is added instead.
+        pix = f2 + m.no_mem_embed.reshape(1, HID, 1, 1)
+        point_inputs = {"point_coords": point_coords, "point_labels": point_labels}
+        _, _, _, low_res_masks, high_res_masks, obj_ptr, object_score_logits = m._forward_sam_heads(
+            backbone_features=pix, point_inputs=point_inputs, mask_inputs=None, high_res_features=[f0, f1], multimask_output=False
+        )
         mem_masks = F.interpolate(low_res_masks, size=(IMG, IMG), mode="bilinear", align_corners=False)
         maskmem = self.encode_memory(f2, mem_masks, object_score_logits, binarize=True)
         alpha = self.alpha(f0, f1, f2, low_res_masks, image)
-        return maskmem, obj_ptr, alpha
+        return maskmem, obj_ptr, object_score_logits, alpha
 
 
 class Step(Common):
@@ -301,9 +303,10 @@ def main():
         export(enc, (image,), f"{a.out}/encoder.onnx", ["image"], ["feat0", "feat1", "feat2"])
 
         init = Init(m)
-        mask256 = (torch.rand(1, 1, LOW, LOW) > 0.5).float()
-        export(init, (f0, f1, f2, image, mask256), f"{a.out}/init.onnx",
-               ["feat0", "feat1", "feat2", "image", "mask256"], ["maskmem", "obj_ptr", "alpha"])
+        point_coords = torch.tensor([[[IMG * 0.5, IMG * 0.3], [IMG * 0.5, IMG * 0.5], [IMG * 0.5, IMG * 0.7], [0., 0.], [0., 0.], [0., 0.]]])
+        point_labels = torch.tensor([[1, 1, 1, -1, -1, -1]], dtype=torch.int32)
+        export(init, (f0, f1, f2, image, point_coords, point_labels), f"{a.out}/init.onnx",
+               ["feat0", "feat1", "feat2", "image", "point_coords", "point_labels"], ["maskmem", "obj_ptr", "object_score", "alpha"])
 
         step = Step(m, pos2, maskmem_pos)
         mem_feats = torch.randn(NUM_MEM, MEM_DIM, FEAT, FEAT)

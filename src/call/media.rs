@@ -193,6 +193,9 @@ pub struct RustMedia {
     /// Bumped on every camera start/stop; a capture publishes and cleans up
     /// the preview only while it's the current generation.
     camera_gen: Arc<std::sync::atomic::AtomicU64>,
+    /// The camera's background effect, read by the capture each frame so
+    /// it can change without the camera restarting.
+    background: Arc<Mutex<crate::call::background::Background>>,
     /// Set to true to stop the running screen-share threads.
     screen_stop: Arc<AtomicBool>,
     /// True while a screen share is running.
@@ -261,6 +264,7 @@ impl RustMedia {
         let (video_tx, video_rx) = mpsc::channel::<VideoOut>();
         let camera_stop = Mutex::new(None);
         let camera_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let background = Arc::new(Mutex::new(Default::default()));
         let screen_stop = Arc::new(AtomicBool::new(false));
         let sharing = Arc::new(AtomicBool::new(false));
         let keyframe_wanted = Arc::new(AtomicBool::new(false));
@@ -330,6 +334,7 @@ impl RustMedia {
             video_tx,
             camera_stop,
             camera_gen,
+            background,
             screen_stop,
             sharing,
             keyframe_wanted,
@@ -426,9 +431,17 @@ impl RustMedia {
         self.video.clone()
     }
 
+    /// Change the camera's background effect while it runs.
+    pub fn set_background(&self, background: crate::call::background::Background) {
+        if let Ok(mut b) = self.background.lock() {
+            *b = background;
+        }
+    }
+
     /// Start (or stop) sending the camera on [`CAMERA_SLOT`], its frames
     /// under `background`.
     pub fn set_camera(&self, on: bool, source: CameraSource, background: crate::call::background::Background) {
+        self.set_background(background);
         let Ok(mut slot) = self.camera_stop.lock() else { return };
         // Stop the running capture (it may still be inside a blocking frame
         // read; the generation bump keeps its late frames off the preview).
@@ -448,6 +461,7 @@ impl RustMedia {
         let video = self.video.clone();
         let gen = self.camera_gen.clone();
         let keyframe_wanted = self.keyframe_wanted.clone();
+        let background = self.background.clone();
         let _ = std::thread::Builder::new()
             .name("teams-camera".into())
             .spawn(move || {
@@ -1585,6 +1599,7 @@ fn rgb_to_bgra(rgb: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
 pub struct CameraPreview {
     stop: Arc<AtomicBool>,
     frame: Arc<Mutex<Option<VideoFrame>>>,
+    background: Arc<Mutex<crate::call::background::Background>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -1594,7 +1609,8 @@ impl CameraPreview {
     pub fn start(source: CameraSource, background: crate::call::background::Background) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let frame: Arc<Mutex<Option<VideoFrame>>> = Default::default();
-        let (stop2, frame2) = (stop.clone(), frame.clone());
+        let background = Arc::new(Mutex::new(background));
+        let (stop2, frame2, background2) = (stop.clone(), frame.clone(), background.clone());
         let thread = std::thread::Builder::new()
             .name("teams-camera-preview".into())
             .spawn(move || {
@@ -1606,12 +1622,17 @@ impl CameraPreview {
                         return;
                     }
                 };
-                let mut effect = crate::call::background::BackgroundEffect::new(background);
+                let mut effect = crate::call::background::BackgroundEffect::new(background2.lock().map(|b| b.clone()).unwrap_or_default());
                 let mut bgra = Vec::new();
                 let mut seq = 0u64;
                 while !stop2.load(Ordering::Relaxed) {
                     match src.next() {
                         Ok((w, h, mut rgb)) => {
+                            if let Ok(b) = background2.lock() {
+                                if *b != *effect.background() {
+                                    effect.set(b.clone());
+                                }
+                            }
                             effect.apply(&mut rgb, w, h);
                             rgb_to_bgra(&rgb, w, h, &mut bgra);
                             seq += 1;
@@ -1628,7 +1649,14 @@ impl CameraPreview {
                 src.stop();
             })
             .ok();
-        Self { stop, frame, thread }
+        Self { stop, frame, background, thread }
+    }
+
+    /// Change the background effect without reopening the camera.
+    pub fn set_background(&self, background: crate::call::background::Background) {
+        if let Ok(mut b) = self.background.lock() {
+            *b = background;
+        }
     }
 
     /// The latest frame, if the camera has produced one.
@@ -1651,7 +1679,7 @@ impl Drop for CameraPreview {
 #[allow(clippy::too_many_arguments)]
 fn camera_loop(
     source: CameraSource,
-    background: crate::call::background::Background,
+    background: Arc<Mutex<crate::call::background::Background>>,
     video_tx: mpsc::Sender<VideoOut>,
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
@@ -1666,7 +1694,7 @@ fn camera_loop(
     let Some((mut src, fps)) = FrameSource::open(source, || stop.load(Ordering::Relaxed) || !current())? else {
         return Ok(());
     };
-    let mut effect = crate::call::background::BackgroundEffect::new(background);
+    let mut effect = crate::call::background::BackgroundEffect::new(background.lock().map(|b| b.clone()).unwrap_or_default());
 
     let cfg = EncoderConfig::new()
         .usage_type(UsageType::CameraVideoRealTime)
@@ -1697,6 +1725,11 @@ fn camera_loop(
             break; // a frame that arrived after we were told to stop
         }
         // The background effect, before the preview and the encoder alike.
+        if let Ok(b) = background.lock() {
+            if *b != *effect.background() {
+                effect.set(b.clone());
+            }
+        }
         effect.apply(&mut rgb_owned, w, h);
         let rgb: &[u8] = &rgb_owned;
 

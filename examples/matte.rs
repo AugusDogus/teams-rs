@@ -3,6 +3,9 @@
 //!
 //!   cargo run --example matte -- <frames dir> <out dir> [blur | <picture>]
 //!
+//! Halfway through, the effect is switched off and back on (and to the
+//! picture, if one was given), as the picker would do it mid-call.
+//!
 //! `TEAMS_MATTING_NV` picks the NVIDIA helper (or `/nonexistent` to force
 //! WebGPU); the packs must be in the app's data directory.
 use std::time::{Duration, Instant};
@@ -20,7 +23,7 @@ fn main() {
     std::fs::create_dir_all(out_dir).unwrap();
     let mut frames: Vec<_> = std::fs::read_dir(frames_dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jpg" || x == "png")).collect();
     frames.sort();
-    let mut effect = BackgroundEffect::new(background);
+    let mut effect = BackgroundEffect::new(background.clone());
     let started = Instant::now();
     let (mut spent, mut n) = (0f32, 0u32);
     for (i, path) in frames.iter().enumerate() {
@@ -36,6 +39,12 @@ fn main() {
                 assert!(started.elapsed() < Duration::from_secs(120), "the model never produced an alpha");
             }
             println!("first alpha after {:.1} s", started.elapsed().as_secs_f32());
+        }
+        if i == frames.len() / 2 {
+            let t = Instant::now();
+            effect.set(Background::Off);
+            effect.set(background.clone());
+            println!("frame {i}: switched off and on in {:.1} ms; alpha ready again: {}", t.elapsed().as_secs_f32() * 1000., effect.ready());
         }
         let t = Instant::now();
         effect.apply(&mut rgb, w, h);

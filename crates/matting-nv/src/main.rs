@@ -87,10 +87,15 @@ fn run(a: Args) -> Result<()> {
     let alpha_side = (a.side / 2) as u32;
     protocol::write_hello(&mut output, a.side as u32, alpha_side)?;
     let mut rgb = Vec::new();
-    while let Some(side) = protocol::read_frame(&mut input, &mut rgb)? {
-        anyhow::ensure!(side as usize == engine.side(), "a frame of side {side} for an engine of {}", engine.side());
-        let alpha = engine.alpha(&rgb)?;
-        protocol::write_alpha(&mut output, alpha.side as u32, alpha.present, alpha.data)?;
+    while let Some(message) = protocol::read_message(&mut input, &mut rgb)? {
+        match message {
+            protocol::Message::Reset => engine.reset(),
+            protocol::Message::Frame(side) => {
+                anyhow::ensure!(side as usize == engine.side(), "a frame of side {side} for an engine of {}", engine.side());
+                let alpha = engine.alpha(&rgb)?;
+                protocol::write_alpha(&mut output, alpha.side as u32, alpha.present, alpha.data)?;
+            }
+        }
     }
     Ok(())
 }

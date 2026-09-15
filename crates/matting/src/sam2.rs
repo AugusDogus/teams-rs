@@ -18,6 +18,17 @@ pub const MAX_PTR: usize = 16;
 /// A memory frame's channels; a pointer's width.
 pub const MEM_DIM: usize = 64;
 pub const HID: usize = 256;
+/// Point prompts the first frame takes (fewer are padded).
+pub const MAX_POINTS: usize = 6;
+
+/// A point prompt on the first frame, in the square's pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    /// Whether the point is on the person (`true`) or off them.
+    pub person: bool,
+}
 
 /// The three graph files of one export.
 #[derive(Clone, Debug)]
@@ -232,15 +243,22 @@ impl Tracker {
     }
 
     /// Start tracking from `image` (the encoder's tensor, see
-    /// [`crate::frame::normalise`]) and `prob`, the person's probability
-    /// per pixel at the low resolution ([`Geometry::low`] squared).
-    pub fn start(&mut self, image: &[f32], prob: &[f32]) -> Result<Vec<f32>> {
-        let g = self.geometry;
-        let low = g.low();
-        anyhow::ensure!(prob.len() == low * low, "the prompt mask isn't {low}x{low}");
+    /// [`crate::frame::normalise`]) and `points` on (and off) the person,
+    /// at most [`MAX_POINTS`]: SAM 2's decoder makes the object they name
+    /// the person, at its own extent.
+    pub fn start(&mut self, image: &[f32], points: &[Point]) -> Result<Vec<f32>> {
+        anyhow::ensure!(!points.is_empty() && points.len() <= MAX_POINTS, "between 1 and {MAX_POINTS} points");
         let (f0, f1, f2) = self.encode(image)?;
+        let mut coords = vec![0f32; MAX_POINTS * 2];
+        let mut labels = vec![-1i32; MAX_POINTS];
+        for (i, p) in points.iter().enumerate() {
+            coords[i * 2] = p.x;
+            coords[i * 2 + 1] = p.y;
+            labels[i] = i32::from(p.person);
+        }
         let mut inputs = self.feature_inputs(f0, f1, f2, image)?;
-        inputs.push(("mask256".to_string(), tensor(&[1, 1, low as i64, low as i64], prob.to_vec())?));
+        inputs.push(("point_coords".to_string(), tensor(&[1, MAX_POINTS as i64, 2], coords)?));
+        inputs.push(("point_labels".to_string(), Tensor::from_array((vec![1i64, MAX_POINTS as i64], labels)).context("the point labels")?.into_dyn()));
         let out = self.init.run(inputs).context("running the first frame")?;
         let (maskmem, obj_ptr, alpha) = (output(&out, "maskmem")?, output(&out, "obj_ptr")?, output(&out, "alpha")?);
         drop(out);

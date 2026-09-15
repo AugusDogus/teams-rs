@@ -347,12 +347,18 @@ impl AppRoot {
         }
         self.prefs.camera_background = background.clone();
         self.prefs.save();
+        // The running camera takes the change as it is; nothing reopens.
         if let Some(p) = &mut self.prejoin {
             p.background = background.clone();
-            p.restart_camera_preview();
+            if let Some(preview) = &p.camera_preview {
+                preview.set_background(background.clone());
+            }
         }
-        if let (Some(call), true) = (&self.call, self.call_camera) {
-            call.set_camera(Some((self.call_camera_source.clone(), background)));
+        if let Some(call) = &self.call {
+            call.set_background(background.clone());
+        }
+        if background == crate::call::background::Background::Off {
+            crate::call::background::Matting::release();
         }
         cx.notify();
     }

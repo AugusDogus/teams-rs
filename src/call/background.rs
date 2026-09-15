@@ -130,8 +130,17 @@ pub struct AlphaFrame {
 struct Mailbox {
     /// The latest frame handed in, not yet taken.
     frame: Option<Vec<u8>>,
+    /// Forget the person before the next frame (a new camera).
+    reset: bool,
     stop: bool,
 }
+
+/// The matting kept for the process: loading the model takes seconds (the
+/// NVIDIA helper about eight), so the one engine serves the pre-join
+/// preview and then the call, and outlives a camera restart by a moment.
+static SHARED: Mutex<Option<Arc<Matting>>> = Mutex::new(None);
+/// How long an unused engine is kept before it is let go.
+const LINGER: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The matting on its own thread.
 pub struct Matting {
@@ -142,6 +151,44 @@ pub struct Matting {
 }
 
 impl Matting {
+    /// The process's engine, started under `plan` if it isn't running.
+    pub fn shared(plan: Plan) -> Arc<Matting> {
+        let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = slot.as_ref().filter(|m| m.alive()) {
+            return m.clone();
+        }
+        let m = Arc::new(Matting::start(plan));
+        *slot = Some(m.clone());
+        m
+    }
+
+    /// Let the process's engine go now (the background was turned off).
+    pub fn release() {
+        let taken = SHARED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(taken);
+    }
+
+    /// Let the process's engine go after [`LINGER`], unless something has
+    /// taken it up again by then.
+    pub fn release_later() {
+        std::thread::Builder::new()
+            .name("teams-matting-linger".into())
+            .spawn(|| {
+                std::thread::sleep(LINGER);
+                let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.as_ref().is_some_and(|m| Arc::strong_count(m) == 1) {
+                    log::info!("background: the matting engine has been idle for {}s; letting it go", LINGER.as_secs());
+                    *slot = None;
+                }
+            })
+            .ok();
+    }
+
+    /// Whether the matting thread is still running (it stops on an error).
+    fn alive(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
     /// Start matting under `plan` (whose packs must be fetched). Frames
     /// handed in before the model is loaded are dropped.
     pub fn start(plan: Plan) -> Self {
@@ -178,6 +225,19 @@ impl Matting {
     pub fn latest(&self) -> Option<Arc<AlphaFrame>> {
         self.latest.lock().ok().and_then(|l| l.clone())
     }
+
+    /// Forget the person and the last alpha: a new camera is starting.
+    pub fn reset(&self) {
+        let (lock, cv) = &*self.inbox;
+        if let Ok(mut m) = lock.lock() {
+            m.reset = true;
+            m.frame = None;
+            cv.notify_one();
+        }
+        if let Ok(mut l) = self.latest.lock() {
+            *l = None;
+        }
+    }
 }
 
 impl Drop for Matting {
@@ -193,16 +253,25 @@ impl Drop for Matting {
     }
 }
 
-/// The next frame handed in, or `None` to stop.
-fn next_frame(inbox: &(Mutex<Mailbox>, Condvar)) -> Option<Vec<u8>> {
+/// What the mailbox hands the matting thread.
+enum Job {
+    Frame(Vec<u8>),
+    Reset,
+}
+
+/// The next job handed in, or `None` to stop.
+fn next_job(inbox: &(Mutex<Mailbox>, Condvar)) -> Option<Job> {
     let (lock, cv) = inbox;
     let mut m = lock.lock().ok()?;
     loop {
         if m.stop {
             return None;
         }
+        if std::mem::take(&mut m.reset) {
+            return Some(Job::Reset);
+        }
         if let Some(f) = m.frame.take() {
-            return Some(f);
+            return Some(Job::Frame(f));
         }
         m = cv.wait(m).ok()?;
     }
@@ -210,6 +279,7 @@ fn next_frame(inbox: &(Mutex<Mailbox>, Condvar)) -> Option<Vec<u8>> {
 
 trait Matter {
     fn alpha(&mut self, rgb_square: &[u8]) -> Result<AlphaFrame>;
+    fn reset(&mut self) -> Result<()>;
 }
 
 fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<Option<Arc<AlphaFrame>>>) -> Result<()> {
@@ -226,7 +296,14 @@ fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<
         Backend::WebGpu => Box::new(Local::start(&plan)?),
     };
     let (mut frames, mut spent, mut reported) = (0u32, 0f32, Instant::now());
-    while let Some(frame) = next_frame(inbox) {
+    while let Some(job) = next_job(inbox) {
+        let frame = match job {
+            Job::Frame(f) => f,
+            Job::Reset => {
+                matter.reset()?;
+                continue;
+            }
+        };
         let started = Instant::now();
         let alpha = matter.alpha(&frame)?;
         if let Ok(mut l) = latest.lock() {
@@ -264,6 +341,11 @@ impl Matter for Local {
     fn alpha(&mut self, rgb_square: &[u8]) -> Result<AlphaFrame> {
         let a = self.engine.alpha(rgb_square)?;
         Ok(AlphaFrame { side: a.side, data: a.data.to_vec(), present: a.present })
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        self.engine.reset();
+        Ok(())
     }
 }
 
@@ -326,6 +408,11 @@ impl Matter for Helper {
         protocol::write_frame(stdin, self.side, rgb_square).context("sending a frame to the helper")?;
         let (side, present) = protocol::read_alpha(&mut self.stdout, &mut self.alpha, &mut self.scratch).context("reading the helper's alpha")?;
         Ok(AlphaFrame { side: side as usize, data: self.alpha.clone(), present })
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        let stdin = self.stdin.as_mut().context("the helper's input is closed")?;
+        protocol::write_reset(stdin).context("resetting the helper")
     }
 }
 
@@ -450,7 +537,7 @@ fn box_blur_cols(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
 /// The effect a camera loop applies to each frame it captures.
 pub struct BackgroundEffect {
     background: Background,
-    matting: Option<Matting>,
+    matting: Option<Arc<Matting>>,
     picture: Option<Picture>,
     blur: Blur,
     square: Vec<u8>,
@@ -475,28 +562,52 @@ impl BackgroundEffect {
             spent: 0.,
             reported: Instant::now(),
         };
+        effect.set(background);
+        effect
+    }
+
+    /// Change what is done with the room, on the fly: the model stays
+    /// loaded across a switch between blur and a picture, and is started
+    /// (shared with the process) when the effect comes on.
+    pub fn set(&mut self, background: Background) {
+        if background == self.background {
+            return;
+        }
         if background == Background::Off {
-            return effect;
+            self.background = Background::Off;
+            self.picture = None;
+            self.matting = None;
+            Matting::release_later();
+            return;
         }
-        let plan = Plan::for_this_machine();
-        if !plan.ready() {
-            log::warn!("background: the matting weights aren't fetched; the camera goes out as it is");
-            return effect;
-        }
+        self.picture = None;
         if let Background::Image(path) = &background {
             match Picture::load(path) {
-                Ok(p) => effect.picture = Some(p),
+                Ok(p) => self.picture = Some(p),
                 Err(e) => {
                     log::warn!("background: the picture can't be used, blurring instead: {e:#}");
-                    effect.background = Background::Blur;
-                    effect.matting = Some(Matting::start(plan));
-                    return effect;
+                    return self.set(Background::Blur);
                 }
             }
         }
-        effect.background = background;
-        effect.matting = Some(Matting::start(plan));
-        effect
+        if self.matting.is_none() {
+            let plan = Plan::for_this_machine();
+            if !plan.ready() {
+                log::warn!("background: the matting weights aren't fetched; the camera goes out as it is");
+                self.background = Background::Off;
+                self.picture = None;
+                return;
+            }
+            let matting = Matting::shared(plan);
+            // A fresh camera: whatever it followed before is gone.
+            matting.reset();
+            self.matting = Some(matting);
+        }
+        self.background = background;
+    }
+
+    pub fn background(&self) -> &Background {
+        &self.background
     }
 
     pub fn is_on(&self) -> bool {
@@ -605,6 +716,14 @@ fn composite_rows(rows: &mut [u8], w: usize, h: usize, y0: usize, alpha: Option<
     }
 }
 
+impl Drop for BackgroundEffect {
+    fn drop(&mut self) {
+        if self.matting.take().is_some() {
+            Matting::release_later();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,12 +788,14 @@ mod tests {
     }
 
     #[test]
-    fn the_mailbox_keeps_only_the_latest_frame_and_stops() {
+    fn the_mailbox_keeps_only_the_latest_frame_resets_first_and_stops() {
         let inbox: (Mutex<Mailbox>, Condvar) = Default::default();
         inbox.0.lock().unwrap().frame = Some(vec![1]);
         inbox.0.lock().unwrap().frame = Some(vec![2]);
-        assert_eq!(next_frame(&inbox), Some(vec![2]));
+        inbox.0.lock().unwrap().reset = true;
+        assert!(matches!(next_job(&inbox), Some(Job::Reset)));
+        assert!(matches!(next_job(&inbox), Some(Job::Frame(f)) if f == vec![2]));
         inbox.0.lock().unwrap().stop = true;
-        assert_eq!(next_frame(&inbox), None);
+        assert!(next_job(&inbox).is_none());
     }
 }

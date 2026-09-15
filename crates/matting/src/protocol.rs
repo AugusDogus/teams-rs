@@ -6,6 +6,7 @@
 //! ```text
 //! helper -> app   "MATT" u32 side u32 alpha_side          (once, when ready)
 //! app -> helper   "FRAM" u32 side  then side*side*3 bytes RGB
+//! app -> helper   "RSET"                                 (forget the person: a new camera)
 //! helper -> app   "ALPH" u32 alpha_side u8 present then alpha_side^2 f32
 //! ```
 
@@ -14,6 +15,15 @@ use std::io::{self, Read, Write};
 pub const HELLO: &[u8; 4] = b"MATT";
 pub const FRAME: &[u8; 4] = b"FRAM";
 pub const ALPHA: &[u8; 4] = b"ALPH";
+pub const RESET: &[u8; 4] = b"RSET";
+
+/// What the app sends down.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Message {
+    /// A frame of `side`, now in the buffer.
+    Frame(u32),
+    Reset,
+}
 
 fn read_u32(r: &mut impl Read) -> io::Result<u32> {
     let mut b = [0u8; 4];
@@ -51,13 +61,22 @@ pub fn write_frame(w: &mut impl Write, side: u32, rgb: &[u8]) -> io::Result<()> 
     w.flush()
 }
 
-/// The next frame into `rgb`; `None` when the app has closed the pipe.
-pub fn read_frame(r: &mut impl Read, rgb: &mut Vec<u8>) -> io::Result<Option<u32>> {
+pub fn write_reset(w: &mut impl Write) -> io::Result<()> {
+    w.write_all(RESET)?;
+    w.flush()
+}
+
+/// The next message, a frame landing in `rgb`; `None` when the app has
+/// closed the pipe.
+pub fn read_message(r: &mut impl Read, rgb: &mut Vec<u8>) -> io::Result<Option<Message>> {
     let mut tag = [0u8; 4];
     match r.read_exact(&mut tag) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e),
+    }
+    if &tag == RESET {
+        return Ok(Some(Message::Reset));
     }
     if &tag != FRAME {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "expected a frame on the matting pipe"));
@@ -68,7 +87,7 @@ pub fn read_frame(r: &mut impl Read, rgb: &mut Vec<u8>) -> io::Result<Option<u32
     }
     rgb.resize((side * side * 3) as usize, 0);
     r.read_exact(rgb)?;
-    Ok(Some(side))
+    Ok(Some(Message::Frame(side)))
 }
 
 pub fn write_alpha(w: &mut impl Write, alpha_side: u32, present: bool, alpha: &[f32]) -> io::Result<()> {
@@ -112,12 +131,15 @@ mod tests {
         let mut r = pipe.as_slice();
         assert_eq!(read_hello(&mut r).unwrap(), (8, 4));
         let mut rgb = Vec::new();
-        assert_eq!(read_frame(&mut r, &mut rgb).unwrap(), Some(2));
+        assert_eq!(read_message(&mut r, &mut rgb).unwrap(), Some(Message::Frame(2)));
         assert_eq!(rgb, vec![1; 12]);
         let (mut alpha, mut scratch) = (Vec::new(), Vec::new());
         assert_eq!(read_alpha(&mut r, &mut alpha, &mut scratch).unwrap(), (2, true));
         assert_eq!(alpha, vec![0., 0.5, 1., 0.25]);
-        assert_eq!(read_frame(&mut r, &mut rgb).unwrap(), None);
+        assert_eq!(read_message(&mut r, &mut rgb).unwrap(), None);
+        let mut pipe = Vec::new();
+        write_reset(&mut pipe).unwrap();
+        assert_eq!(read_message(&mut pipe.as_slice(), &mut rgb).unwrap(), Some(Message::Reset));
     }
 
     #[test]
