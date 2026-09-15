@@ -1,6 +1,6 @@
 //! Dev utility: read-only probes through the real client, to confirm the
 //! endpoints seen in captures answer for this session and how.
-//! Usage: api-probe presence | folders | props | calendars | event <graph event id> | emoji | section <conv> [name] | names <object id>...
+//! Usage: api-probe raw <conv> [count] | presence | folders | props | calendars | event <graph event id> | emoji | section <conv> [name] | names <object id>...
 
 use std::sync::Arc;
 
@@ -15,6 +15,16 @@ async fn main() -> Result<()> {
     let me = format!("8:orgid:{}", session.user_id);
     let client = TeamsClient::new(Arc::new(TokenManager::new(session)));
     match what.as_str() {
+        // The newest messages of a chat as the service holds them: type and
+        // raw content, for a look at markup other clients send.
+        "raw" => {
+            let conv = std::env::args().nth(2).context("raw <conv> [count]")?;
+            let count: u32 = std::env::args().nth(3).and_then(|n| n.parse().ok()).unwrap_or(20);
+            let page = client.get_messages_page(&conv, count).await?;
+            for m in page.messages.iter().rev() {
+                println!("--- {} {:?} from {:?}\n{}", m.id, m.messagetype, m.from, m.content.as_deref().unwrap_or(""));
+            }
+        }
         "presence" => {
             for p in client.get_presence(&[me]).await? {
                 let pr = p.presence.unwrap_or_default();
