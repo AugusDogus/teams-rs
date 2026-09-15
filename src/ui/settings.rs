@@ -409,7 +409,7 @@ impl AppRoot {
                     .flex()
                     .items_center()
                     .border_t_1()
-                    .border_color(theme.border)
+                    .border_color(theme.sidebar_border)
                     .child(
                         div()
                             .id("settings-back")
