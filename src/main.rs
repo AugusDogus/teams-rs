@@ -144,6 +144,8 @@ fn main() -> Result<()> {
         })
         .detach();
     });
+    // The model thread must not be mid-inference when the process exits.
+    teams_client::call::background::Matting::shutdown();
 
     Ok(())
 }

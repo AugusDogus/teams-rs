@@ -33,6 +33,7 @@
 //! helper process, which runs the same [`engine::Engine`] on a different
 //! execution provider.
 
+mod dump;
 pub mod engine;
 pub mod frame;
 pub mod kalman;
@@ -41,7 +42,7 @@ pub mod prompt;
 pub mod protocol;
 pub mod sam2;
 
-pub use engine::{Alpha, Engine};
+pub use engine::{Alpha, AlphaFrame, Engine};
 pub use ort::ep::ExecutionProviderDispatch;
 
 /// The square the graphs were exported for.

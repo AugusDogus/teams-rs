@@ -5,9 +5,13 @@
 
 use anyhow::Result;
 
+use std::path::Path;
+
+use crate::dump::Dump;
 use crate::frame;
 use crate::prompt::{self, Prompt};
-use crate::sam2::{Mark, Point, Tracker, MAX_POINTS};
+use crate::sam2::{EngineCache, Files, Mark, Point, Tracker, MAX_POINTS};
+use crate::ExecutionProviderDispatch;
 
 /// Frames the score may say "gone" (below SAMURAI's presence threshold)
 /// before the tracker gives the person up and looks for them afresh (half a
@@ -34,10 +38,25 @@ const MIN_PERSON: f32 = 0.005;
 /// from what's left.
 const PROMPT_ERODE: usize = 3;
 
-/// One frame's alpha.
+/// One frame's alpha, borrowed from the engine.
 pub struct Alpha<'a> {
     /// `side` by `side`, 0 room to 1 person.
     pub data: &'a [f32],
+    pub side: usize,
+    /// Whether a person is in view at all (when not, `data` is all room).
+    pub present: bool,
+}
+
+impl Alpha<'_> {
+    pub fn to_owned(&self) -> AlphaFrame {
+        AlphaFrame { data: self.data.to_vec(), side: self.side, present: self.present }
+    }
+}
+
+/// One frame's alpha, owned (handed between threads or processes).
+pub struct AlphaFrame {
+    /// `side` by `side`, 0 room to 1 person.
+    pub data: Vec<f32>,
     pub side: usize,
     /// Whether a person is in view at all (when not, `data` is all room).
     pub present: bool,
@@ -60,6 +79,16 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// The engine on `providers` from the export in `models`, warmed up
+    /// (see [`Self::warm_up`]); `cache` keeps a provider's compiled graphs.
+    pub fn load(models: &Path, side: usize, providers: &[ExecutionProviderDispatch], cache: Option<&EngineCache>) -> Result<Self> {
+        let tracker = Tracker::load(&Files::in_dir(models), side, providers, cache)?;
+        let prompt = Prompt::load(providers, cache)?;
+        let mut engine = Self::new(tracker, prompt);
+        engine.warm_up()?;
+        Ok(engine)
+    }
+
     pub fn new(tracker: Tracker, prompt: Prompt) -> Self {
         let a = tracker.geometry().alpha();
         Self {
@@ -302,62 +331,6 @@ fn agreement(a: &[f32], a_side: usize, b: &[f32], b_side: usize) -> (f32, f32) {
     let overlap = if union == 0 { 1. } else { inter as f32 / union as f32 };
     let extra = if tracked == 0 { 0. } else { (tracked - inter) as f32 / tracked as f32 };
     (overlap, extra)
-}
-
-impl crate::sam2::Geometry {
-    pub fn side(self) -> usize {
-        self.side
-    }
-}
-
-/// Frames, alphas and prompts written out for a look, when
-/// `TEAMS_MATTING_DUMP` names a directory: every thirtieth frame as a PPM
-/// with its alpha as a PGM, and each prompt (the segmentation and the mask
-/// made of it) as PGMs.
-struct Dump {
-    dir: std::path::PathBuf,
-    frames: u64,
-    prompts: u64,
-}
-
-impl Dump {
-    fn from_env() -> Option<Self> {
-        let dir = std::path::PathBuf::from(std::env::var_os("TEAMS_MATTING_DUMP")?);
-        std::fs::create_dir_all(&dir).ok()?;
-        log::info!("matting: dumping frames, alphas and prompts to {}", dir.display());
-        Some(Self { dir, frames: 0, prompts: 0 })
-    }
-
-    fn pgm(&self, name: &str, plane: &[f32], side: usize) {
-        let mut out = format!("P5\n{side} {side}\n255\n").into_bytes();
-        out.extend(plane.iter().map(|v| (v.clamp(0., 1.) * 255.).round() as u8));
-        let _ = std::fs::write(self.dir.join(name), out);
-    }
-
-    fn frame(&mut self, rgb: &[u8], side: usize, alpha: &[f32], alpha_side: usize) {
-        self.frames += 1;
-        if self.frames % 30 != 1 {
-            return;
-        }
-        let mut out = format!("P6\n{side} {side}\n255\n").into_bytes();
-        out.extend_from_slice(&rgb[..side * side * 3]);
-        let _ = std::fs::write(self.dir.join(format!("frame{:05}.ppm", self.frames)), out);
-        self.pgm(&format!("alpha{:05}.pgm", self.frames), alpha, alpha_side);
-    }
-
-    /// A line in the dump's `events.log`, with the frame count.
-    fn event(&mut self, what: &str) {
-        use std::io::Write as _;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("events.log")) {
-            let _ = writeln!(f, "frame {}: {what}", self.frames);
-        }
-    }
-
-    fn prompt(&mut self, prob: &[f32], mask: &[f32]) {
-        self.prompts += 1;
-        self.pgm(&format!("prompt{:03}-segmentation.pgm", self.prompts), prob, prompt::SIDE);
-        self.pgm(&format!("prompt{:03}-mask.pgm", self.prompts), mask, prompt::SIDE);
-    }
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ pub mod peek;
 pub mod screen;
 pub mod sdp;
 pub mod session;
+pub mod video_caps;
 pub mod warm;
 
 pub use join::{JoinParams, JoinRequest, MeetingContext};

@@ -5,7 +5,7 @@
 //! `sam2/utils/kalman_filter.py`, with its weights.
 
 /// A box as `[x1, y1, x2, y2]`, inclusive pixel indices; all zeros when empty.
-pub type Box = [f64; 4];
+pub type Rect = [f64; 4];
 
 /// The state: centre x, centre y, aspect (w/h), height, and their velocities.
 #[derive(Clone, Debug)]
@@ -18,19 +18,19 @@ const STD_POSITION: f64 = 1. / 20.;
 const STD_VELOCITY: f64 = 1. / 160.;
 
 /// `[x1, y1, x2, y2]` to `[cx, cy, a, h]` (a height of zero counts as one).
-pub fn xyxy_to_xyah(b: Box) -> [f64; 4] {
+pub fn xyxy_to_xyah(b: Rect) -> [f64; 4] {
     let [x1, y1, x2, y2] = b;
     let h = if y2 - y1 == 0. { 1. } else { y2 - y1 };
     [(x1 + x2) / 2., (y1 + y2) / 2., (x2 - x1) / h, h]
 }
 
-pub fn xyah_to_xyxy(m: [f64; 4]) -> Box {
+pub fn xyah_to_xyxy(m: [f64; 4]) -> Rect {
     let [cx, cy, a, h] = m;
     [cx - a * h / 2., cy - h / 2., cx + a * h / 2., cy + h / 2.]
 }
 
 /// Intersection over union of two boxes; zero against an empty box.
-pub fn iou(a: Box, b: Box) -> f64 {
+pub fn iou(a: Rect, b: Rect) -> f64 {
     if b == [0.; 4] {
         return 0.;
     }
@@ -96,7 +96,7 @@ impl Track {
     }
 
     /// The predicted box.
-    pub fn predicted(&self) -> Box {
+    pub fn predicted(&self) -> Rect {
         xyah_to_xyxy([self.mean[0], self.mean[1], self.mean[2], self.mean[3]])
     }
 

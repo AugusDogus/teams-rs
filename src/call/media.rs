@@ -36,6 +36,8 @@ use str0m::net::Receive;
 use str0m::bwe::Bitrate;
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
+use crate::call::video_caps::VideoCaps;
+
 /// Everything runs at 48 kHz mono internally (Opus' native rate).
 pub const SAMPLE_RATE: u32 = 48_000;
 /// RNNoise frame: 10 ms.
@@ -176,54 +178,6 @@ pub struct MediaOptions {
 }
 
 /// A live media session. Drop to stop everything.
-/// What the SFU's viewers can take of our camera, as its
-/// `controlVideoStreaming` relays it: the frame size in macroblocks, the
-/// rate in hundredths of a frame a second, the bitrate in kbit/s. The SFU
-/// forwards nothing larger, so the encoder follows these.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VideoCaps {
-    pub max_fs: u32,
-    pub max_fps: u32,
-    pub max_br_kbps: u32,
-}
-
-impl VideoCaps {
-    /// `KeyFrame=1;max-br=208;max-fps=1500.000000;max-fs=240;...`; what isn't
-    /// named is left uncapped.
-    pub fn parse(fmt: &str) -> Self {
-        let mut caps = Self { max_fs: u32::MAX, max_fps: u32::MAX, max_br_kbps: u32::MAX };
-        for kv in fmt.split(';') {
-            let Some((k, v)) = kv.split_once('=') else { continue };
-            let v: Option<u32> = v.trim().parse::<f64>().ok().map(|f| f.max(0.) as u32);
-            match (k.trim(), v) {
-                ("max-fs", Some(v)) => caps.max_fs = v,
-                ("max-fps", Some(v)) => caps.max_fps = v,
-                ("max-br", Some(v)) => caps.max_br_kbps = v,
-                _ => {}
-            }
-        }
-        caps
-    }
-
-    /// The largest height of the usual ladder whose frame, at the source's
-    /// own aspect, fits `max_fs` (and the source), with the bitrate that
-    /// suits it (what the web client spends at each size when the SFU
-    /// allows it), capped by `max_br`. A 4:3 camera stays 4:3.
-    pub fn target(&self, src_w: usize, src_h: usize) -> (usize, usize, u32) {
-        const LADDER: [(usize, u32); 7] = [(720, 2_500), (540, 1_500), (480, 1_000), (360, 700), (270, 400), (180, 250), (90, 100)];
-        let aspect = if src_w > 0 && src_h > 0 { src_w as f64 / src_h as f64 } else { 16. / 9. };
-        let width = |h: usize| (((h as f64 * aspect / 2.).round() as usize) * 2).max(2);
-        let fits = |w: usize, h: usize| (w.div_ceil(16) * h.div_ceil(16)) as u32 <= self.max_fs;
-        let (h, br) = LADDER.iter().copied().find(|&(h, _)| fits(width(h), h) && h <= src_h.max(90)).unwrap_or(LADDER[6]);
-        (width(h), h, br.min(self.max_br_kbps.max(50)))
-    }
-
-    /// Frames a second, at most.
-    pub fn fps(&self) -> f32 {
-        (self.max_fps as f32 / 100.).clamp(1., 60.)
-    }
-}
-
 pub struct RustMedia {
     offer: String,
     cmd_tx: mpsc::Sender<Cmd>,
@@ -1653,37 +1607,6 @@ impl FrameSource {
     }
 }
 
-/// `src` (`w` by `h` RGB) shrunk to `dw` by `dh` into `out`, each output
-/// pixel the average of the source pixels its cell covers.
-fn resize_rgb(src: &[u8], w: usize, h: usize, dw: usize, dh: usize, out: &mut Vec<u8>) {
-    out.clear();
-    out.resize(dw * dh * 3, 0);
-    if w == 0 || h == 0 || dw == 0 || dh == 0 {
-        return;
-    }
-    for oy in 0..dh {
-        let y0 = oy * h / dh;
-        let y1 = ((oy + 1) * h / dh).max(y0 + 1).min(h);
-        for ox in 0..dw {
-            let x0 = ox * w / dw;
-            let x1 = ((ox + 1) * w / dw).max(x0 + 1).min(w);
-            let (mut sum, mut n) = ([0u32; 3], 0u32);
-            for y in y0..y1 {
-                for px in src[(y * w + x0) * 3..(y * w + x1) * 3].chunks_exact(3) {
-                    sum[0] += u32::from(px[0]);
-                    sum[1] += u32::from(px[1]);
-                    sum[2] += u32::from(px[2]);
-                    n += 1;
-                }
-            }
-            let o = (oy * dw + ox) * 3;
-            for c in 0..3 {
-                out[o + c] = ((sum[c] + n / 2) / n.max(1)) as u8;
-            }
-        }
-    }
-}
-
 /// RGB8 → BGRA8 (opaque) into `out`.
 fn rgb_to_bgra(rgb: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     out.resize(w * h * 4, 255);
@@ -1727,12 +1650,7 @@ impl CameraPreview {
                 while !stop2.load(Ordering::Relaxed) {
                     match src.next() {
                         Ok((w, h, mut rgb)) => {
-                            // The wish is copied out before the lock is let go: a
-                            // switch loads a picture or starts the engine.
-                            let wanted = background2.lock().map(|b| b.clone()).unwrap_or_default();
-                            if wanted != *effect.background() {
-                                effect.set(wanted);
-                            }
+                            effect.follow(&background2);
                             effect.apply(&mut rgb, w, h);
                             rgb_to_bgra(&rgb, w, h, &mut bgra);
                             seq += 1;
@@ -1835,13 +1753,8 @@ fn camera_loop(
         if stop.load(Ordering::Relaxed) || !current() {
             break; // a frame that arrived after we were told to stop
         }
-        // The background effect, before the preview and the encoder alike
-        // (the wish copied out before the lock is let go: a switch loads a
-        // picture or starts the engine).
-        let wanted = background.lock().map(|b| b.clone()).unwrap_or_default();
-        if wanted != *effect.background() {
-            effect.set(wanted);
-        }
+        // The background effect, before the preview and the encoder alike.
+        effect.follow(&background);
         effect.apply(&mut rgb_owned, w, h);
         let rgb: &[u8] = &rgb_owned;
 
@@ -1877,7 +1790,7 @@ fn camera_loop(
         last_sent_at = Some(Instant::now());
         let (rgb, w, h) = match target {
             Some((tw, th, _)) if (tw, th) != (w, h) => {
-                resize_rgb(rgb, w, h, tw, th, &mut scaled);
+                teams_matting::frame::resize(rgb, w, h, tw, th, &mut scaled);
                 (scaled.as_slice(), tw, th)
             }
             _ => (rgb, w, h),
@@ -2175,38 +2088,5 @@ fn pick_config(dev: &cpal::Device, input: bool) -> Result<cpal::SupportedStreamC
         } else {
             dev.default_output_config().context("output config")
         },
-    }
-}
-
-#[cfg(test)]
-mod caps_tests {
-    use super::*;
-
-    #[test]
-    fn the_sfus_fmt_params_pick_a_size_from_the_ladder() {
-        let caps = VideoCaps::parse("KeyFrame=1;max-br=208;max-fps=1500.000000;max-fs=240;max-mbps=3600;sequence-number=0;ssrc=2744723179;profile-level-id=42C02A;packetization-mode=1");
-        assert_eq!(caps, VideoCaps { max_fs: 240, max_fps: 1500, max_br_kbps: 208 });
-        assert_eq!(caps.target(1280, 720), (320, 180, 208), "the SFU's cap holds when it's the lower");
-        assert_eq!(caps.fps(), 15.);
-        let caps = VideoCaps::parse("max-fs=920;max-fps=3000;max-br=2000");
-        assert_eq!(caps.target(1280, 720), (640, 360, 700));
-        let caps = VideoCaps::parse("max-fs=3600;max-fps=3000;max-br=1000");
-        assert_eq!(caps.target(1280, 720), (1280, 720, 1000));
-        assert_eq!(caps.target(640, 360), (640, 360, 700), "never above the source");
-        assert_eq!(VideoCaps::parse("nothing").target(1280, 720), (1280, 720, 2500));
-        // A 4:3 camera keeps its aspect: the tallest rung that fits, at its own width.
-        assert_eq!(VideoCaps::parse("max-fs=3600").target(640, 480), (640, 480, 1000));
-        assert_eq!(VideoCaps::parse("max-fs=240").target(640, 480), (240, 180, 250));
-    }
-
-    #[test]
-    fn resize_averages_cells() {
-        let mut rgb = Vec::new();
-        for _ in 0..2 {
-            rgb.extend_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255]);
-        }
-        let mut out = Vec::new();
-        resize_rgb(&rgb, 4, 2, 2, 1, &mut out);
-        assert_eq!(out, vec![255, 0, 0, 0, 0, 255]);
     }
 }

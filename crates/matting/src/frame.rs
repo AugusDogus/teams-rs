@@ -6,22 +6,28 @@ pub const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 pub const STD: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// `rgb` (`w` by `h`, three bytes a pixel) squashed to `side` by `side`
-/// into `out`: each output pixel the average of the source pixels its cell
-/// covers (the aspect goes, as SAM 2 works on a square; alphas come back
-/// the same way). When the source is smaller than the square the cells
-/// are single pixels, repeated.
+/// into `out` (the aspect goes, as SAM 2 works on a square; alphas come
+/// back the same way).
 pub fn squash(rgb: &[u8], w: usize, h: usize, side: usize, out: &mut Vec<u8>) {
+    resize(rgb, w, h, side, side, out);
+}
+
+/// `rgb` (`w` by `h`, three bytes a pixel) resized to `dw` by `dh` into
+/// `out`: each output pixel the average of the source pixels its cell
+/// covers. When the source is smaller the cells are single pixels,
+/// repeated.
+pub fn resize(rgb: &[u8], w: usize, h: usize, dw: usize, dh: usize, out: &mut Vec<u8>) {
     out.clear();
-    out.resize(side * side * 3, 0);
-    if w == 0 || h == 0 || rgb.len() < w * h * 3 {
+    out.resize(dw * dh * 3, 0);
+    if w == 0 || h == 0 || dw == 0 || dh == 0 || rgb.len() < w * h * 3 {
         return;
     }
-    for oy in 0..side {
-        let y0 = oy * h / side;
-        let y1 = ((oy + 1) * h / side).max(y0 + 1).min(h);
-        for ox in 0..side {
-            let x0 = ox * w / side;
-            let x1 = ((ox + 1) * w / side).max(x0 + 1).min(w);
+    for oy in 0..dh {
+        let y0 = oy * h / dh;
+        let y1 = ((oy + 1) * h / dh).max(y0 + 1).min(h);
+        for ox in 0..dw {
+            let x0 = ox * w / dw;
+            let x1 = ((ox + 1) * w / dw).max(x0 + 1).min(w);
             let (mut sum, mut n) = ([0u32; 3], 0u32);
             for y in y0..y1 {
                 for px in rgb[(y * w + x0) * 3..(y * w + x1) * 3].chunks_exact(3) {
@@ -31,7 +37,7 @@ pub fn squash(rgb: &[u8], w: usize, h: usize, side: usize, out: &mut Vec<u8>) {
                     n += 1;
                 }
             }
-            let o = (oy * side + ox) * 3;
+            let o = (oy * dw + ox) * 3;
             for c in 0..3 {
                 out[o + c] = ((sum[c] + n / 2) / n.max(1)) as u8;
             }
@@ -68,6 +74,8 @@ mod tests {
         let mut out = Vec::new();
         squash(&rgb, 4, 2, 2, &mut out);
         assert_eq!(out, vec![255, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0, 255]);
+        resize(&rgb, 4, 2, 2, 1, &mut out);
+        assert_eq!(out, vec![255, 0, 0, 0, 0, 255]);
     }
 
     #[test]

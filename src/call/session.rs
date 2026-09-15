@@ -19,6 +19,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::auth::TokenManager;
+use crate::call::video_caps::VideoCaps;
 use crate::call::media::{CameraSource, McpEvent, MediaOptions, RustMedia, VideoState, CAMERA_SLOT, SHARE_SLOT, VIDEO_SLOTS};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
@@ -658,8 +659,8 @@ async fn run_call(
                     if let Some(controls) = video_controls_from_frame(&frame) {
                         // Our own sources are named by the same ids as the
                         // `x-source-streamid`s of our sections.
-                        for (control, source, fmt) in controls {
-                            let source = source.to_string();
+                        for VideoControl { control, source_id, caps } in controls {
+                            let source = source_id.to_string();
                             let slot = if Some(&source) == subs.camera_msid.as_ref() {
                                 Some(CAMERA_SLOT)
                             } else if Some(&source) == subs.share_msid.as_ref() {
@@ -667,7 +668,6 @@ async fn run_call(
                             } else {
                                 None
                             };
-                            let caps = fmt.as_deref().map(crate::call::media::VideoCaps::parse);
                             log::info!("SFU video control {control} for source {source} (slot {slot:?}): {caps:?}");
                             if let (0, Some(slot)) = (control, slot) {
                                 // The SFU forwards only what fits its viewers'
@@ -977,11 +977,18 @@ fn sending_source(participant: &serde_json::Value, my_endpoint: &str, label: &st
 
 /// Participants mentioned by a `rosterUpdate` frame. Teams sends the full
 /// roster once (in the join response) and only *deltas* afterwards, so this
-/// `controlVideoStreaming` notifications: the SFU telling us which of our
-/// sources to (re)start, as `(control, sourceId, fmtParams)`; control 0 =
-/// start, and `fmtParams` (`max-fs=240;max-fps=1500;max-br=208;...`) says
-/// what its viewers can take, the largest of them.
-fn video_controls_from_frame(frame: &str) -> Option<Vec<(i64, i64, Option<String>)>> {
+/// One entry of a `controlVideoStreaming` notification: the SFU telling us
+/// to (re)start (`control` 0) one of our sources, and what its viewers can
+/// take of it (`fmtParams`, `max-fs=240;max-fps=1500;max-br=208;...`, the
+/// largest of their requests).
+#[derive(Debug, PartialEq)]
+struct VideoControl {
+    control: i64,
+    source_id: i64,
+    caps: Option<VideoCaps>,
+}
+
+fn video_controls_from_frame(frame: &str) -> Option<Vec<VideoControl>> {
     let data = frame.splitn(4, ':').nth(3)?;
     let outer: serde_json::Value = serde_json::from_str(data).ok()?;
     if !outer.get("url").and_then(|u| u.as_str())?.contains("controlVideoStreaming") {
@@ -993,12 +1000,12 @@ fn video_controls_from_frame(frame: &str) -> Option<Vec<(i64, i64, Option<String
             .as_array()?
             .iter()
             .filter_map(|c| {
-                let fmt = c
+                let caps = c
                     .get("fmtParams")
                     .and_then(|f| f.as_str())
                     .or_else(|| c.get("fmtParamsList").and_then(|l| l.as_array()).and_then(|l| l.first()).and_then(|f| f.as_str()))
-                    .map(str::to_string);
-                Some((c.get("control")?.as_i64()?, c.get("sourceId")?.as_i64()?, fmt))
+                    .map(VideoCaps::parse);
+                Some(VideoControl { control: c.get("control")?.as_i64()?, source_id: c.get("sourceId")?.as_i64()?, caps })
             })
             .collect(),
     )
@@ -1699,5 +1706,29 @@ mod roster_mute_tests {
     fn our_own_endpoint_does_not_count() {
         let parts = roster(json!({ "mine": { "endpointState": { "state": { "isMuted": true } } } }));
         assert!(!participants_from(&parts, "mine")[0].muted);
+    }
+}
+
+#[cfg(test)]
+mod video_control_tests {
+    use super::{video_controls_from_frame, VideoControl};
+    use crate::call::video_caps::VideoCaps;
+
+    #[test]
+    fn the_sfus_video_control_carries_what_the_viewers_can_take() {
+        let body = serde_json::json!({"controlVideoStreaming": {"sequenceNumber": 1, "controlInfo": [
+            {"control": 0, "sourceId": 202, "fmtParams": "KeyFrame=1;max-br=208;max-fps=1500.000000;max-fs=240;max-mbps=3600"},
+            {"control": 1, "sourceId": 203, "fmtParamsList": ["max-fs=920;max-fps=3000;max-br=700"]},
+            {"control": 0, "sourceId": 204}
+        ]}});
+        let outer = serde_json::json!({"url": "https://x/call/controlVideoStreaming/", "body": body.to_string()});
+        let frame = format!("3:::{outer}");
+        let controls = video_controls_from_frame(&frame).expect("a control notification");
+        assert_eq!(controls.len(), 3);
+        assert_eq!(controls[0], VideoControl { control: 0, source_id: 202, caps: Some(VideoCaps { max_fs: 240, max_fps: 1500, max_br_kbps: 208 }) });
+        assert_eq!(controls[1], VideoControl { control: 1, source_id: 203, caps: Some(VideoCaps { max_fs: 920, max_fps: 3000, max_br_kbps: 700 }) });
+        assert_eq!(controls[2], VideoControl { control: 0, source_id: 204, caps: None });
+        let other = format!("3:::{}", serde_json::json!({"url": "https://x/call/rosterUpdate/", "body": "{}"}));
+        assert!(video_controls_from_frame(&other).is_none());
     }
 }

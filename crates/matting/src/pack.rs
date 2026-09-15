@@ -46,15 +46,6 @@ pub struct Pack {
     pub sources: &'static [Source],
 }
 
-/// The weights' precision: the graphs come in two, for the two runtimes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Variant {
-    /// Half precision: what WebGPU runs at speed.
-    Fp16,
-    /// Full precision: what TensorRT for RTX runs at speed and exactly.
-    Fp32,
-}
-
 /// SAM2Matting SAM2.1-Tiny at 512, exported by `scripts/matting`.
 pub const MODEL_FP16: Pack = Pack {
     id: "sam2matting-tiny-512-fp16",
@@ -117,13 +108,6 @@ macro_rules! concat_url {
 use concat_url;
 
 impl Pack {
-    pub fn model(variant: Variant) -> Pack {
-        match variant {
-            Variant::Fp16 => MODEL_FP16,
-            Variant::Fp32 => MODEL_FP32,
-        }
-    }
-
     /// The pack's directory under `root` (the packs' root, say the app's
     /// data directory plus `matting`).
     pub fn dir(&self, root: &Path) -> PathBuf {

@@ -24,6 +24,7 @@ pub const NUM_MEM: usize = 7;
 pub const MAX_PTR: usize = 16;
 /// A memory frame's channels; a pointer's width.
 pub const MEM_DIM: usize = 64;
+/// SAM 2's hidden width: a feature vector's, an object pointer's.
 pub const HID: usize = 256;
 /// Point prompts the first frame takes (fewer are padded).
 pub const MAX_POINTS: usize = 6;
@@ -100,6 +101,9 @@ impl Geometry {
     /// The alpha (half the side).
     pub fn alpha(self) -> usize {
         self.side / 2
+    }
+    pub fn side(self) -> usize {
+        self.side
     }
     pub fn tokens(self) -> usize {
         self.feat() * self.feat()
@@ -226,6 +230,62 @@ pub struct Step {
     pub score: f32,
 }
 
+/// SAMURAI's choice among SAM's candidate masks: SAM's own confidence
+/// until a motion model of the person's box has agreed with it for
+/// [`STABLE_FRAMES`] frames, then a blend of that confidence with each
+/// candidate's overlap with the box the model predicts. The model restarts
+/// when the chosen mask's confidence falls under [`STABLE_IOU`].
+#[derive(Default)]
+pub struct Chooser {
+    track: Option<Track>,
+    /// Frames in a row the motion model has agreed with SAM.
+    stable: u32,
+}
+
+impl Chooser {
+    pub fn reset(&mut self) {
+        self.track = None;
+        self.stable = 0;
+    }
+
+    /// The index of the candidate to keep, given SAM's confidences and the
+    /// candidates' boxes.
+    pub fn choose(&mut self, ious: &[f32], boxes: &[kalman::Rect]) -> usize {
+        let argmax = |v: &[f32]| v.iter().enumerate().fold(0, |b, (i, x)| if *x > v[b] { i } else { b });
+        match self.track.as_mut() {
+            None => {
+                let best = argmax(ious);
+                self.track = Some(Track::initiate(kalman::xyxy_to_xyah(boxes[best])));
+                self.stable = 1;
+                best
+            }
+            Some(track) if self.stable < STABLE_FRAMES => {
+                track.predict();
+                let best = argmax(ious);
+                if ious[best] > STABLE_IOU {
+                    track.update(kalman::xyxy_to_xyah(boxes[best]));
+                    self.stable += 1;
+                } else {
+                    self.reset();
+                }
+                best
+            }
+            Some(track) => {
+                track.predict();
+                let predicted = track.predicted();
+                let weighted: Vec<f32> = ious.iter().zip(boxes).map(|(iou, b)| KF_WEIGHT * kalman::iou(predicted, *b) as f32 + (1. - KF_WEIGHT) * iou).collect();
+                let best = argmax(&weighted);
+                if ious[best] < STABLE_IOU {
+                    self.reset();
+                } else {
+                    track.update(kalman::xyxy_to_xyah(boxes[best]));
+                }
+                best
+            }
+        }
+    }
+}
+
 /// The tracker: the sessions and what it remembers.
 pub struct Tracker {
     geometry: Geometry,
@@ -236,10 +296,7 @@ pub struct Tracker {
     frame: u64,
     cond: Option<Remembered>,
     recent: VecDeque<Remembered>,
-    /// SAMURAI's motion model of the person's box, and how many frames in
-    /// a row it has agreed with SAM (it is trusted after [`STABLE_FRAMES`]).
-    track: Option<Track>,
-    stable: u32,
+    chooser: Chooser,
 }
 
 fn tensor(dims: &[i64], data: Vec<f32>) -> Result<Value> {
@@ -333,7 +390,7 @@ impl Tracker {
         let decode = session(&files.decode, providers, cache)?;
         let commit = session(&files.commit, providers, cache)?;
         log::info!("matting: SAM2Matting graphs ready at {side} in {:.1} s", started.elapsed().as_secs_f32());
-        Ok(Self { geometry: Geometry { side }, encoder, init, decode, commit, frame: 0, cond: None, recent: VecDeque::new(), track: None, stable: 0 })
+        Ok(Self { geometry: Geometry { side }, encoder, init, decode, commit, frame: 0, cond: None, recent: VecDeque::new(), chooser: Chooser::default() })
     }
 
     pub fn geometry(&self) -> Geometry {
@@ -350,8 +407,7 @@ impl Tracker {
         self.frame = 0;
         self.cond = None;
         self.recent.clear();
-        self.track = None;
-        self.stable = 0;
+        self.chooser.reset();
     }
 
     fn encode(&mut self, image: &[f32]) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>)> {
@@ -395,51 +451,8 @@ impl Tracker {
         self.frame = 0;
         self.cond = Some(Remembered { frame: 0, maskmem, obj_ptr, best_iou: 1., score: 10. });
         self.recent.clear();
-        self.track = None;
-        self.stable = 0;
+        self.chooser.reset();
         Ok(alpha)
-    }
-
-    /// SAMURAI's choice among SAM's candidates: SAM's own confidence until
-    /// the motion model has agreed with it for [`STABLE_FRAMES`] frames,
-    /// then a blend of that confidence with each candidate's overlap with
-    /// the box the motion model predicts. The model restarts when the chosen
-    /// mask's confidence falls under [`STABLE_IOU`].
-    fn choose(&mut self, ious: &[f32], boxes: &[kalman::Box]) -> usize {
-        let argmax = |v: &[f32]| v.iter().enumerate().fold(0, |b, (i, x)| if *x > v[b] { i } else { b });
-        match self.track.as_mut() {
-            None => {
-                let best = argmax(ious);
-                self.track = Some(Track::initiate(kalman::xyxy_to_xyah(boxes[best])));
-                self.stable = 1;
-                best
-            }
-            Some(track) if self.stable < STABLE_FRAMES => {
-                track.predict();
-                let best = argmax(ious);
-                if ious[best] > STABLE_IOU {
-                    track.update(kalman::xyxy_to_xyah(boxes[best]));
-                    self.stable += 1;
-                } else {
-                    self.stable = 0;
-                    self.track = None;
-                }
-                best
-            }
-            Some(track) => {
-                track.predict();
-                let predicted = track.predicted();
-                let weighted: Vec<f32> = ious.iter().zip(boxes).map(|(iou, b)| KF_WEIGHT * kalman::iou(predicted, *b) as f32 + (1. - KF_WEIGHT) * iou).collect();
-                let best = argmax(&weighted);
-                if ious[best] < STABLE_IOU {
-                    self.stable = 0;
-                    self.track = None;
-                } else {
-                    track.update(kalman::xyxy_to_xyah(boxes[best]));
-                }
-                best
-            }
-        }
     }
 
     /// Run each graph once on an empty frame, so a provider's first-run
@@ -483,9 +496,9 @@ impl Tracker {
             (output(&out, "masks")?, output(&out, "ious")?, output(&out, "tokens")?, output(&out, "object_score")?, output(&out, "boxes")?)
         };
         let score = score.first().copied().unwrap_or(0.);
-        let boxes: Vec<kalman::Box> = boxes.chunks_exact(4).map(|b| [b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64]).collect();
+        let boxes: Vec<kalman::Rect> = boxes.chunks_exact(4).map(|b| [b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64]).collect();
         anyhow::ensure!(ious.len() == CANDIDATES && boxes.len() == CANDIDATES, "the decoder gave {} candidates", ious.len());
-        let best = self.choose(&ious, &boxes);
+        let best = self.chooser.choose(&ious, &boxes);
         let low = g.low();
         let per_mask = low * low;
         let mask = masks[best * per_mask..(best + 1) * per_mask].to_vec();
@@ -583,6 +596,31 @@ mod tests {
         assert_eq!(b.mem_valid, vec![1., 1., 0., 0., 0., 0., 0.]);
         assert_eq!(b.mem_tpos_idx[1], 0);
         assert_eq!(b.ptr_valid[..3], [1., 1., 0.]);
+    }
+
+    #[test]
+    fn the_chooser_trusts_sam_first_then_the_motion_model() {
+        let mut c = Chooser::default();
+        let boxes = [[100., 100., 200., 300.], [120., 100., 180., 200.], [0., 0., 0., 0.]];
+        // First frame: SAM's best, the model started on its box.
+        assert_eq!(c.choose(&[0.6, 0.9, 0.1], &boxes), 1);
+        assert_eq!(c.stable, 1);
+        // Not yet stable: SAM's best still; a doubtful frame restarts the model.
+        assert_eq!(c.choose(&[0.9, 0.5, 0.1], &boxes), 0);
+        assert_eq!(c.stable, 2);
+        assert_eq!(c.choose(&[0.2, 0.1, 0.1], &boxes), 0);
+        assert!(c.track.is_none() && c.stable == 0);
+        // Fifteen agreeing frames on the first box, then the model votes.
+        for _ in 0..STABLE_FRAMES {
+            assert_eq!(c.choose(&[0.9, 0.5, 0.1], &boxes), 0);
+        }
+        assert_eq!(c.stable, STABLE_FRAMES);
+        // SAM slightly prefers the small box now, but the model's box is
+        // the big one: the motion score tips it.
+        let chosen = c.choose(&[0.80, 0.84, 0.1], &boxes);
+        assert_eq!(chosen, 0);
+        // An empty candidate never wins on motion (its overlap is zero).
+        assert_ne!(c.choose(&[0.5, 0.5, 0.55], &boxes), 2);
     }
 
     #[test]

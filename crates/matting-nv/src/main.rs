@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use teams_matting::{protocol, sam2, Engine, ExecutionProviderDispatch};
 
+
 struct Args {
     models: Option<PathBuf>,
     runtime: PathBuf,
@@ -78,10 +79,7 @@ fn run(a: Args) -> Result<()> {
     // The built engines are kept beside the kernel cache: a session then
     // loads in a moment instead of the ten seconds TensorRT takes to build.
     let engines = a.cache.as_ref().map(|c| sam2::EngineCache { dir: c.join("engines") });
-    let tracker = sam2::Tracker::load(&sam2::Files::in_dir(&models), a.side, &providers(a.cache.as_deref()), engines.as_ref())?;
-    let prompt = teams_matting::prompt::Prompt::load(&providers(a.cache.as_deref()), engines.as_ref())?;
-    let mut engine = Engine::new(tracker, prompt);
-    engine.warm_up()?;
+    let mut engine = Engine::load(&models, a.side, &providers(a.cache.as_deref()), engines.as_ref())?;
     log::info!("matting-nv: ready in {:.1} s", started.elapsed().as_secs_f32());
 
     let stdin = std::io::stdin();

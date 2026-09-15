@@ -10,11 +10,15 @@
 //! WebGPU); the packs must be in the app's data directory.
 use std::time::{Duration, Instant};
 
-use teams_client::call::background::{Background, BackgroundEffect};
+use teams_client::call::background::{Background, BackgroundEffect, Matting};
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args: Vec<String> = std::env::args().collect();
+    if args.len() < 3 {
+        eprintln!("usage: matte <frames dir> <out dir> [blur | <picture>]");
+        std::process::exit(2);
+    }
     let (frames_dir, out_dir) = (&args[1], &args[2]);
     let background = match args.get(3).map(String::as_str) {
         None | Some("blur") => Background::Blur,
@@ -58,4 +62,6 @@ fn main() {
         std::thread::sleep(Duration::from_millis(33));
     }
     println!("{n} frames, compositing {:.1} ms a frame on the camera thread", spent / n as f32);
+    drop(effect);
+    Matting::shutdown();
 }

@@ -1,7 +1,7 @@
 //! The wire between the app and the NVIDIA helper process: frames down its
 //! standard input, alphas up its standard output, one reply per frame, in
 //! order. Everything is little-endian and fixed-size once the square is
-//! known, so neither side allocates per frame.
+//! known; the buffers on each side are reused frame to frame.
 //!
 //! ```text
 //! helper -> app   "MATT" u32 side u32 alpha_side          (once, when ready)

@@ -15,6 +15,7 @@ pub const SIDE: usize = 256;
 
 pub struct Prompt {
     session: Session,
+    square: Vec<u8>,
     input: Vec<f32>,
     prob: Vec<f32>,
 }
@@ -34,7 +35,7 @@ impl Prompt {
             }
             None => crate::sam2::builder(providers)?.commit_from_memory(MODEL).context("loading the selfie segmentation model")?,
         };
-        Ok(Self { session, input: vec![0.; 3 * SIDE * SIDE], prob: Vec::new() })
+        Ok(Self { session, square: Vec::new(), input: vec![0.; 3 * SIDE * SIDE], prob: Vec::new() })
     }
 
     /// The person's probability per pixel of `rgb_square` (`side` by
@@ -42,28 +43,12 @@ impl Prompt {
     pub fn probability(&mut self, rgb_square: &[u8], side: usize) -> Result<&[f32]> {
         anyhow::ensure!(rgb_square.len() >= side * side * 3, "the frame isn't {side}x{side}");
         let n = SIDE * SIDE;
-        // Down (or up) to the model's square by cell averages.
-        for oy in 0..SIDE {
-            let y0 = oy * side / SIDE;
-            let y1 = ((oy + 1) * side / SIDE).max(y0 + 1).min(side);
-            for ox in 0..SIDE {
-                let x0 = ox * side / SIDE;
-                let x1 = ((ox + 1) * side / SIDE).max(x0 + 1).min(side);
-                let (mut sum, mut count) = ([0u32; 3], 0u32);
-                for y in y0..y1 {
-                    for px in rgb_square[(y * side + x0) * 3..(y * side + x1) * 3].chunks_exact(3) {
-                        sum[0] += u32::from(px[0]);
-                        sum[1] += u32::from(px[1]);
-                        sum[2] += u32::from(px[2]);
-                        count += 1;
-                    }
-                }
-                let scale = 1. / (count.max(1) as f32 * 255.);
-                let at = oy * SIDE + ox;
-                self.input[at] = sum[0] as f32 * scale;
-                self.input[n + at] = sum[1] as f32 * scale;
-                self.input[2 * n + at] = sum[2] as f32 * scale;
-            }
+        // Down (or up) to the model's square, then planar in 0..1.
+        crate::frame::resize(rgb_square, side, side, SIDE, SIDE, &mut self.square);
+        for (i, px) in self.square.chunks_exact(3).enumerate() {
+            self.input[i] = f32::from(px[0]) / 255.;
+            self.input[n + i] = f32::from(px[1]) / 255.;
+            self.input[2 * n + i] = f32::from(px[2]) / 255.;
         }
         let input = Tensor::from_array((vec![1i64, 3, SIDE as i64, SIDE as i64], self.input.clone())).context("the prompt's input")?;
         let out = self.session.run(vec![("pixel_values".to_string(), input.into_dyn())]).context("running the selfie segmentation")?;
