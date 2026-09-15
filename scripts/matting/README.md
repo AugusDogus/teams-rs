@@ -1,8 +1,11 @@
 # The camera matting's model files
 
 The client's camera backgrounds run [SAM2Matting](https://github.com/FudanCVL/SAM2Matting)
-(Fudan CVL, ECCV 2026), SAM2.1-Tiny variant, as three ONNX graphs exported
-by the scripts here from the authors' PyTorch checkpoint. The export is a
+(Fudan CVL, ECCV 2026), SAM2.1-Tiny variant, as four ONNX graphs exported
+by the scripts here from the authors' PyTorch checkpoint, tracked with
+[SAMURAI](https://github.com/yangchris11/samurai)'s motion-aware candidate
+choice and memory admission (Yang et al., Apache-2.0; its `sam2_base.py` and
+`kalman_filter.py` are kept under `samurai/` for the reference run). The export is a
 one-off: nothing here runs at build time or ships in the binary. The app
 downloads the resulting files on first use (see `crates/matting/src/pack.rs`
 for the release they are published under and their hashes).
@@ -20,8 +23,16 @@ uv venv --python 3.11 .venv
 VIRTUAL_ENV=.venv uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0 torchvision==0.23.0
 VIRTUAL_ENV=.venv uv pip install onnx onnxscript onnxruntime hydra-core omegaconf iopath pillow numpy opencv-python-headless tqdm
 cp /path/to/teams/scripts/matting/*.py .
-.venv/bin/python export.py --size 512          # onnx512/{encoder,init,step}.onnx (fp32)
-.venv/bin/python verify.py 12 512              # against the official predictor on demo/video
+# SAMURAI's tracking in place of SAM 2's, for the export and the reference alike
+cp /path/to/teams/scripts/matting/samurai/sam2_base.py sam2/modeling/sam2_base.py
+cp /path/to/teams/scripts/matting/samurai/kalman_filter.py sam2/utils/kalman_filter.py
+VIRTUAL_ENV=.venv uv pip install loguru scipy
+# append SAMURAI's tiny-config values to sam2/configs/sam2matting-sam2.1tiny.yaml:
+#   samurai_mode: true, stable_frames_threshold: 15, stable_ious_threshold: 0.3, min_obj_score_logits: -1,
+#   kf_score_weight: 0.25, memory_bank_iou_threshold: 0.5, memory_bank_obj_score_threshold: 0.0, memory_bank_kf_score_threshold: 0.0
+# and make sam2matting_video_predictor's compact output carry best_iou_score and kf_ious (see verify.py)
+.venv/bin/python export.py --size 512          # onnx512/{encoder,init,decode,commit}.onnx (fp32)
+.venv/bin/python verify.py 40 512              # against the official predictor (SAMURAI mode) on demo/video
 .venv/bin/python fp16.py onnx512               # onnx512/*_fp16.onnx for WebGPU
 sha256sum onnx512/*.onnx
 ```

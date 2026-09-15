@@ -5,8 +5,13 @@ for a single tracked person on a live camera:
   init.onnx     feats + image + points[1,6,2] labels[1,6]       -> maskmem[1,64,64,64], obj_ptr[1,256], object_score[1,1], alpha[1,1,512,512]
                 (SAM 2's own decoder on point prompts: label 1 person, 0 not, -1 padding; the mask's
                 extent is SAM's idea of the object the points are on)
-  step.onnx     feats + image + memory bank (7 frames, masked) + object pointers (16, masked)
-                -> maskmem, obj_ptr, object_score[1,1], alpha
+  decode.onnx   feats + image + memory bank (7 frames, masked) + object pointers (16, masked)
+                -> masks[1,3,LOW,LOW] (the three candidates), ious[1,3], tokens[1,3,256], object_score[1,1],
+                   boxes[1,3,4] (each candidate's box at the square, zeros when empty)
+  commit.onnx   feats + image + the chosen mask[1,1,LOW,LOW] + token[1,256] + object_score
+                -> maskmem, obj_ptr, alpha
+                (the choice between the candidates is SAMURAI's, made outside: a Kalman filter on the
+                 person's box scores each candidate's motion consistency against SAM's predicted IoU)
 
 The memory bank and pointer list are fixed-size and padded; a 0/1 validity
 vector per slot masks padded entries out of the cross-attention, so the graphs
@@ -33,6 +38,9 @@ MEM_DIM = 64
 HID = 256
 NEG = -10000.0
 MAX_POINTS = 6
+NO_OBJ_SCORE = -1024.0
+# SAMURAI's object-presence threshold on the score logit (SAM 2's is 0).
+MIN_OBJ_SCORE = -1.0
 
 
 def configure(size: int):
@@ -201,17 +209,40 @@ class Init(Common):
         # An init frame has no memory: the no-memory embedding is added instead.
         pix = f2 + m.no_mem_embed.reshape(1, HID, 1, 1)
         point_inputs = {"point_coords": point_coords, "point_labels": point_labels}
-        _, _, _, low_res_masks, high_res_masks, obj_ptr, object_score_logits = m._forward_sam_heads(
+        outs = m._forward_sam_heads(
             backbone_features=pix, point_inputs=point_inputs, mask_inputs=None, high_res_features=[f0, f1], multimask_output=False
         )
+        low_res_masks, high_res_masks, obj_ptr, object_score_logits = outs[3], outs[4], outs[5], outs[6]
         mem_masks = F.interpolate(low_res_masks, size=(IMG, IMG), mode="bilinear", align_corners=False)
         maskmem = self.encode_memory(f2, mem_masks, object_score_logits, binarize=True)
         alpha = self.alpha(f0, f1, f2, low_res_masks, image)
         return maskmem, obj_ptr, object_score_logits, alpha
 
 
-class Step(Common):
-    """Every later frame: memory attention, SAM decoder, memory encoder, alpha heads."""
+def candidate_boxes(high: torch.Tensor) -> torch.Tensor:
+    """Each mask's box [x1, y1, x2, y2] (inclusive pixel indices of where it is
+    above zero; zeros for an empty mask), as SAMURAI takes them from the
+    high-resolution masks. `high`: [1, K, H, W] logits -> [1, K, 4]."""
+    present = high > 0.0
+    cols = present.any(dim=2)  # [1,K,W]
+    rows = present.any(dim=3)  # [1,K,H]
+    w = high.shape[-1]
+    h = high.shape[-2]
+    ix = torch.arange(w, dtype=torch.float32)
+    iy = torch.arange(h, dtype=torch.float32)
+    x1 = torch.where(cols, ix, torch.full_like(ix, float(w))).amin(dim=-1)
+    x2 = torch.where(cols, ix, torch.full_like(ix, -1.0)).amax(dim=-1)
+    y1 = torch.where(rows, iy, torch.full_like(iy, float(h))).amin(dim=-1)
+    y2 = torch.where(rows, iy, torch.full_like(iy, -1.0)).amax(dim=-1)
+    empty = ~cols.any(dim=-1)
+    boxes = torch.stack([x1, y1, x2, y2], dim=-1)
+    return torch.where(empty[..., None], torch.zeros_like(boxes), boxes)
+
+
+class Decode(Common):
+    """Every later frame up to the candidate choice: memory attention, SAM's
+    decoder with its three candidate masks, their predicted IoUs, output
+    tokens, the object score, and each candidate's box."""
 
     def __init__(self, m, pos2, maskmem_pos):
         super().__init__(m)
@@ -237,10 +268,39 @@ class Step(Common):
         curr = f2.flatten(2).permute(2, 0, 1)
         pix = self.attn(curr, self.pos2, memory, memory_pos, MAX_PTR * 4, bias)
         pix = pix.permute(1, 2, 0).view(1, HID, FEAT, FEAT)
-        _, _, _, low_res_masks, high_res_masks, obj_ptr, object_score_logits = self.sam_heads(pix, f0, f1, multimask=True)
+        # SAM's decoder without a prompt (the memory is the prompt), all three masks.
+        coords = torch.zeros(1, 1, 2)
+        labels = -torch.ones(1, 1, dtype=torch.int32)
+        sparse, dense = m.sam_prompt_encoder(points=(coords, labels), boxes=None, masks=None)
+        low_res_multimasks, ious, tokens, object_score_logits = m.sam_mask_decoder(
+            image_embeddings=pix,
+            image_pe=m.sam_prompt_encoder.get_dense_pe(),
+            sparse_prompt_embeddings=sparse,
+            dense_prompt_embeddings=dense,
+            multimask_output=True,
+            repeat_image=False,
+            high_res_features=[f0, f1],
+        )
+        is_obj = object_score_logits > MIN_OBJ_SCORE
+        masks = torch.where(is_obj[:, None, None], low_res_multimasks, NO_OBJ_SCORE).float()
+        high = F.interpolate(masks, size=(IMG, IMG), mode="bilinear", align_corners=False)
+        boxes = candidate_boxes(high)
+        return masks, ious, tokens, object_score_logits, boxes
+
+
+class Commit(Common):
+    """The chosen candidate carried forward: its object pointer, its memory
+    and the frame's alpha."""
+
+    def forward(self, f0, f1, f2, image, mask, token, object_score_logits):
+        m = self.m
+        obj_ptr = m.obj_ptr_proj(token)
+        is_obj = (object_score_logits > MIN_OBJ_SCORE).float()
+        obj_ptr = is_obj * obj_ptr + (1 - is_obj) * m.no_obj_ptr
+        high_res_masks = F.interpolate(mask, size=(IMG, IMG), mode="bilinear", align_corners=False)
         maskmem = self.encode_memory(f2, high_res_masks, object_score_logits)
-        alpha = self.alpha(f0, f1, f2, low_res_masks, image)
-        return maskmem, obj_ptr, object_score_logits, alpha
+        alpha = self.alpha(f0, f1, f2, mask, image)
+        return maskmem, obj_ptr, alpha
 
 
 def sine_pe(pos: np.ndarray, dim: int = HID, temperature: float = 10000.0) -> np.ndarray:
@@ -308,17 +368,23 @@ def main():
         export(init, (f0, f1, f2, image, point_coords, point_labels), f"{a.out}/init.onnx",
                ["feat0", "feat1", "feat2", "image", "point_coords", "point_labels"], ["maskmem", "obj_ptr", "object_score", "alpha"])
 
-        step = Step(m, pos2, maskmem_pos)
+        decode = Decode(m, pos2, maskmem_pos)
         mem_feats = torch.randn(NUM_MEM, MEM_DIM, FEAT, FEAT)
         mem_tpos_idx = torch.tensor([6, 0, 1, 2, 3, 4, 5], dtype=torch.int64)
         mem_valid = torch.ones(NUM_MEM)
         obj_ptrs = torch.randn(MAX_PTR, HID)
         obj_pos_pe = torch.from_numpy(sine_pe(np.arange(MAX_PTR, dtype=np.float32) / (MAX_PTR - 1)))
         ptr_valid = torch.ones(MAX_PTR)
-        export(step, (f0, f1, f2, image, mem_feats, mem_tpos_idx, mem_valid, obj_ptrs, obj_pos_pe, ptr_valid),
-               f"{a.out}/step.onnx",
+        export(decode, (f0, f1, f2, image, mem_feats, mem_tpos_idx, mem_valid, obj_ptrs, obj_pos_pe, ptr_valid),
+               f"{a.out}/decode.onnx",
                ["feat0", "feat1", "feat2", "image", "mem_feats", "mem_tpos_idx", "mem_valid", "obj_ptrs", "obj_pos_pe", "ptr_valid"],
-               ["maskmem", "obj_ptr", "object_score", "alpha"])
+               ["masks", "ious", "tokens", "object_score", "boxes"])
+        commit = Commit(m)
+        mask = torch.randn(1, 1, LOW, LOW)
+        token = torch.randn(1, HID)
+        score = torch.tensor([[5.0]])
+        export(commit, (f0, f1, f2, image, mask, token, score), f"{a.out}/commit.onnx",
+               ["feat0", "feat1", "feat2", "image", "mask", "token", "object_score"], ["maskmem", "obj_ptr", "alpha"])
 
 
 if __name__ == "__main__":

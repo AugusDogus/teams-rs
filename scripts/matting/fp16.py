@@ -6,7 +6,7 @@ import onnx, onnxruntime as ort
 from onnxruntime.transformers import float16
 
 src = sys.argv[1] if len(sys.argv) > 1 else "onnx512"
-for name in ["encoder", "init", "step"]:
+for name in ["encoder", "init", "decode", "commit"]:
     m = onnx.load(f"{src}/{name}.onnx")
     h = float16.convert_float_to_float16(m, keep_io_types=True)
     seen = {}

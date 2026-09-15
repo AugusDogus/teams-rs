@@ -1,7 +1,12 @@
-//! SAM2Matting's three graphs and the memory the tracker carries from frame
-//! to frame, kept the way SAM 2's video predictor keeps it: the first
-//! (prompted) frame's memory for good, the last six frames' memories, and
-//! object pointers from the first frame and the last fifteen.
+//! SAM2Matting's graphs and the memory the tracker carries from frame to
+//! frame, with SAMURAI's two changes to SAM 2's tracking (Yang et al.,
+//! "Adapting Segment Anything Model for Zero-Shot Visual Tracking with
+//! Motion-Aware Memory", training-free): the candidate mask is chosen by a
+//! Kalman filter's view of the person's motion as well as SAM's own
+//! confidence, and a frame's memory is admitted only when its mask was
+//! confident and the object present, so a bad frame never steers the
+//! frames after it. The first (prompted) frame's memory is kept for good,
+//! object pointers come from the first frame and the last fifteen.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -10,6 +15,8 @@ use anyhow::{Context as _, Result};
 use ort::ep::ExecutionProviderDispatch;
 use ort::session::Session;
 use ort::value::{Tensor, Value};
+
+use crate::kalman::{self, Track};
 
 /// Memory frames the step graph attends to: the prompted frame and six more.
 pub const NUM_MEM: usize = 7;
@@ -20,6 +27,20 @@ pub const MEM_DIM: usize = 64;
 pub const HID: usize = 256;
 /// Point prompts the first frame takes (fewer are padded).
 pub const MAX_POINTS: usize = 6;
+/// SAM's candidate masks a frame.
+pub const CANDIDATES: usize = 3;
+/// SAMURAI's settings (its SAM2.1-Tiny configuration): frames of agreement
+/// before the motion model is trusted, the confidence below which the
+/// track restarts, the motion score's weight against SAM's confidence, and
+/// the confidence and object score a frame needs to enter the memory.
+const STABLE_FRAMES: u32 = 15;
+const STABLE_IOU: f32 = 0.3;
+const KF_WEIGHT: f32 = 0.25;
+const MEMORY_IOU: f32 = 0.5;
+const MEMORY_OBJECT: f32 = 0.0;
+/// SAMURAI's object-presence threshold on the score logit (SAM 2's is 0);
+/// the graphs blank the masks below it.
+pub const MIN_OBJECT_SCORE: f32 = -1.0;
 
 /// What a prompt point says, as SAM 2 labels points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,18 +63,22 @@ pub struct Point {
     pub mark: Mark,
 }
 
-/// The three graph files of one export.
+/// The four graph files of one export.
 #[derive(Clone, Debug)]
 pub struct Files {
     pub encoder: PathBuf,
     pub init: PathBuf,
-    pub step: PathBuf,
+    /// Memory attention and SAM's decoder: the candidate masks with their
+    /// scores, boxes and tokens.
+    pub decode: PathBuf,
+    /// The chosen candidate's memory, pointer and alpha.
+    pub commit: PathBuf,
 }
 
 impl Files {
     /// The export's files in `dir`, named as `scripts/matting` writes them.
     pub fn in_dir(dir: &Path) -> Self {
-        Self { encoder: dir.join("encoder.onnx"), init: dir.join("init.onnx"), step: dir.join("step.onnx") }
+        Self { encoder: dir.join("encoder.onnx"), init: dir.join("init.onnx"), decode: dir.join("decode.onnx"), commit: dir.join("commit.onnx") }
     }
 }
 
@@ -92,6 +117,10 @@ struct Remembered {
     frame: u64,
     maskmem: Vec<f32>,
     obj_ptr: Vec<f32>,
+    /// SAM's confidence in the chosen mask and the object score: what
+    /// SAMURAI admits the frame to the memory by.
+    best_iou: f32,
+    score: f32,
 }
 
 /// The step graph's memory inputs, assembled for one frame.
@@ -117,11 +146,37 @@ fn sine_pe(pos: f32) -> [f32; HID] {
     pe
 }
 
+/// The frames SAMURAI lets into the memory for `frame`: of the frames from
+/// 2 up to `frame - 1`, those whose chosen mask was confident and object
+/// present, the fifteen most recent at most, and `frame - 1` regardless;
+/// oldest first. (Frame 1 enters only as `frame - 1`, as in SAMURAI's
+/// code.)
+fn admitted(frame: u64, recent: &VecDeque<Remembered>) -> Vec<u64> {
+    let mut valid: Vec<u64> = Vec::new();
+    let mut i = frame.saturating_sub(1);
+    while i >= 2 {
+        if let Some(r) = recent.iter().find(|r| r.frame == i) {
+            if r.best_iou > MEMORY_IOU && r.score > MEMORY_OBJECT {
+                valid.insert(0, i);
+            }
+        }
+        if valid.len() >= MAX_PTR - 1 {
+            break;
+        }
+        i -= 1;
+    }
+    if frame >= 1 && !valid.contains(&(frame - 1)) {
+        valid.push(frame - 1);
+    }
+    valid
+}
+
 /// The bank for `frame`, from the prompted frame's memory and the recent
 /// frames' (most recent last). The prompted frame takes the first slot of
-/// each list; then the frames 1..6 back fill memory slots and the frames
-/// 1..15 back fill pointer slots, each slot's time index and validity set
-/// as SAM 2's predictor computes them.
+/// each list; then the six most recent admitted frames (see [`admitted`])
+/// fill memory slots, each slot's time index by its rank (the most recent
+/// nearest, as SAM 2 encodes it), and the frames 1..15 back fill pointer
+/// slots by their distance.
 fn bank(frame: u64, cond: &Remembered, recent: &VecDeque<Remembered>, g: Geometry) -> Bank {
     let mem_len = g.mem_len();
     let mut b = Bank {
@@ -136,11 +191,13 @@ fn bank(frame: u64, cond: &Remembered, recent: &VecDeque<Remembered>, g: Geometr
     b.mem_feats[..mem_len].copy_from_slice(&cond.maskmem);
     b.mem_tpos_idx[0] = (NUM_MEM - 1) as i64;
     b.mem_valid[0] = 1.;
+    let valid = admitted(frame, recent);
     let mut slot = 1;
-    for d in 1..NUM_MEM as u64 {
-        if let Some(r) = back(d) {
+    // The last six admitted frames, most recent first (rank 0 nearest).
+    for (rank, fr) in valid.iter().rev().take(NUM_MEM - 1).enumerate() {
+        if let Some(r) = recent.iter().find(|r| r.frame == *fr) {
             b.mem_feats[slot * mem_len..(slot + 1) * mem_len].copy_from_slice(&r.maskmem);
-            b.mem_tpos_idx[slot] = d as i64 - 1;
+            b.mem_tpos_idx[slot] = rank as i64;
             b.mem_valid[slot] = 1.;
             slot += 1;
         }
@@ -169,15 +226,20 @@ pub struct Step {
     pub score: f32,
 }
 
-/// The tracker: the three sessions and what it remembers.
+/// The tracker: the sessions and what it remembers.
 pub struct Tracker {
     geometry: Geometry,
     encoder: Session,
     init: Session,
-    step: Session,
+    decode: Session,
+    commit: Session,
     frame: u64,
     cond: Option<Remembered>,
     recent: VecDeque<Remembered>,
+    /// SAMURAI's motion model of the person's box, and how many frames in
+    /// a row it has agreed with SAM (it is trusted after [`STABLE_FRAMES`]).
+    track: Option<Track>,
+    stable: u32,
 }
 
 fn tensor(dims: &[i64], data: Vec<f32>) -> Result<Value> {
@@ -268,9 +330,10 @@ impl Tracker {
         let started = std::time::Instant::now();
         let encoder = session(&files.encoder, providers, cache)?;
         let init = session(&files.init, providers, cache)?;
-        let step = session(&files.step, providers, cache)?;
+        let decode = session(&files.decode, providers, cache)?;
+        let commit = session(&files.commit, providers, cache)?;
         log::info!("matting: SAM2Matting graphs ready at {side} in {:.1} s", started.elapsed().as_secs_f32());
-        Ok(Self { geometry: Geometry { side }, encoder, init, step, frame: 0, cond: None, recent: VecDeque::new() })
+        Ok(Self { geometry: Geometry { side }, encoder, init, decode, commit, frame: 0, cond: None, recent: VecDeque::new(), track: None, stable: 0 })
     }
 
     pub fn geometry(&self) -> Geometry {
@@ -287,6 +350,8 @@ impl Tracker {
         self.frame = 0;
         self.cond = None;
         self.recent.clear();
+        self.track = None;
+        self.stable = 0;
     }
 
     fn encode(&mut self, image: &[f32]) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>)> {
@@ -328,9 +393,53 @@ impl Tracker {
         let (maskmem, obj_ptr, alpha) = (output(&out, "maskmem")?, output(&out, "obj_ptr")?, output(&out, "alpha")?);
         drop(out);
         self.frame = 0;
-        self.cond = Some(Remembered { frame: 0, maskmem, obj_ptr });
+        self.cond = Some(Remembered { frame: 0, maskmem, obj_ptr, best_iou: 1., score: 10. });
         self.recent.clear();
+        self.track = None;
+        self.stable = 0;
         Ok(alpha)
+    }
+
+    /// SAMURAI's choice among SAM's candidates: SAM's own confidence until
+    /// the motion model has agreed with it for [`STABLE_FRAMES`] frames,
+    /// then a blend of that confidence with each candidate's overlap with
+    /// the box the motion model predicts. The model restarts when the chosen
+    /// mask's confidence falls under [`STABLE_IOU`].
+    fn choose(&mut self, ious: &[f32], boxes: &[kalman::Box]) -> usize {
+        let argmax = |v: &[f32]| v.iter().enumerate().fold(0, |b, (i, x)| if *x > v[b] { i } else { b });
+        match self.track.as_mut() {
+            None => {
+                let best = argmax(ious);
+                self.track = Some(Track::initiate(kalman::xyxy_to_xyah(boxes[best])));
+                self.stable = 1;
+                best
+            }
+            Some(track) if self.stable < STABLE_FRAMES => {
+                track.predict();
+                let best = argmax(ious);
+                if ious[best] > STABLE_IOU {
+                    track.update(kalman::xyxy_to_xyah(boxes[best]));
+                    self.stable += 1;
+                } else {
+                    self.stable = 0;
+                    self.track = None;
+                }
+                best
+            }
+            Some(track) => {
+                track.predict();
+                let predicted = track.predicted();
+                let weighted: Vec<f32> = ious.iter().zip(boxes).map(|(iou, b)| KF_WEIGHT * kalman::iou(predicted, *b) as f32 + (1. - KF_WEIGHT) * iou).collect();
+                let best = argmax(&weighted);
+                if ious[best] < STABLE_IOU {
+                    self.stable = 0;
+                    self.track = None;
+                } else {
+                    track.update(kalman::xyxy_to_xyah(boxes[best]));
+                }
+                best
+            }
+        }
     }
 
     /// Run each graph once on an empty frame, so a provider's first-run
@@ -358,7 +467,9 @@ impl Tracker {
         let b = bank(frame, &cond, &self.recent, g);
         let banked = started.elapsed();
         let feat = g.feat() as i64;
-        let mut inputs = self.feature_inputs(f0, f1, f2, image)?;
+        let mut inputs = self.feature_inputs(f0.clone(), f1.clone(), f2.clone(), image)?;
+        // The decoder has no use for the image; the commit does.
+        inputs.retain(|(name, _)| name != "image");
         inputs.extend([
             ("mem_feats".to_string(), tensor(&[NUM_MEM as i64, MEM_DIM as i64, feat, feat], b.mem_feats)?),
             ("mem_tpos_idx".to_string(), tensor_i64(&[NUM_MEM as i64], b.mem_tpos_idx)?),
@@ -367,19 +478,38 @@ impl Tracker {
             ("obj_pos_pe".to_string(), tensor(&[MAX_PTR as i64, HID as i64], b.obj_pos_pe)?),
             ("ptr_valid".to_string(), tensor(&[MAX_PTR as i64], b.ptr_valid)?),
         ]);
-        let out = self.step.run(inputs).context("running a frame")?;
+        let (masks, ious, tokens, score, boxes) = {
+            let out = self.decode.run(inputs).context("running a frame's decoder")?;
+            (output(&out, "masks")?, output(&out, "ious")?, output(&out, "tokens")?, output(&out, "object_score")?, output(&out, "boxes")?)
+        };
+        let score = score.first().copied().unwrap_or(0.);
+        let boxes: Vec<kalman::Box> = boxes.chunks_exact(4).map(|b| [b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64]).collect();
+        anyhow::ensure!(ious.len() == CANDIDATES && boxes.len() == CANDIDATES, "the decoder gave {} candidates", ious.len());
+        let best = self.choose(&ious, &boxes);
+        let low = g.low();
+        let per_mask = low * low;
+        let mask = masks[best * per_mask..(best + 1) * per_mask].to_vec();
+        let token = tokens[best * HID..(best + 1) * HID].to_vec();
+        let inputs = {
+            let mut v = self.feature_inputs(f0, f1, f2, image)?;
+            v.push(("mask".to_string(), tensor(&[1, 1, low as i64, low as i64], mask)?));
+            v.push(("token".to_string(), tensor(&[1, HID as i64], token)?));
+            v.push(("object_score".to_string(), tensor(&[1, 1], vec![score])?));
+            v
+        };
+        let out = self.commit.run(inputs).context("committing a frame")?;
         let (maskmem, obj_ptr, alpha) = (output(&out, "maskmem")?, output(&out, "obj_ptr")?, output(&out, "alpha")?);
-        let score = output(&out, "object_score")?.first().copied().unwrap_or(0.);
         drop(out);
         if frame % 60 == 0 {
             log::debug!(
-                "matting: frame {frame}: encoder {:.1} ms, bank {:.1} ms, step {:.1} ms",
+                "matting: frame {frame}: encoder {:.1} ms, bank {:.1} ms, decode+commit {:.1} ms; chose {best} of {:?}",
                 encoded.as_secs_f32() * 1000.,
                 (banked - encoded).as_secs_f32() * 1000.,
-                (started.elapsed() - banked).as_secs_f32() * 1000.
+                (started.elapsed() - banked).as_secs_f32() * 1000.,
+                ious
             );
         }
-        self.recent.push_back(Remembered { frame, maskmem, obj_ptr });
+        self.recent.push_back(Remembered { frame, maskmem, obj_ptr, best_iou: ious[best], score });
         while self.recent.len() > MAX_PTR - 1 {
             self.recent.pop_front();
         }
@@ -392,7 +522,32 @@ mod tests {
     use super::*;
 
     fn remembered(frame: u64, g: Geometry) -> Remembered {
-        Remembered { frame, maskmem: vec![frame as f32; g.mem_len()], obj_ptr: vec![frame as f32 + 0.5; HID] }
+        Remembered { frame, maskmem: vec![frame as f32; g.mem_len()], obj_ptr: vec![frame as f32 + 0.5; HID], best_iou: 0.9, score: 5. }
+    }
+
+    #[test]
+    fn a_frame_with_a_doubtful_mask_is_skipped_in_the_memory_but_the_last_never_is() {
+        let g = Geometry { side: 64 };
+        let cond = remembered(0, g);
+        let mut recent: VecDeque<_> = (1..=9).map(|f| remembered(f, g)).collect();
+        recent[6].best_iou = 0.2; // frame 7: SAM wasn't sure
+        recent[4].score = -0.5; // frame 5: the object had gone
+        assert_eq!(admitted(10, &recent), vec![2, 3, 4, 6, 8, 9]);
+        let b = bank(10, &cond, &recent, g);
+        let m = g.mem_len();
+        assert_eq!(&b.mem_feats[m..m + 1], &[9.]);
+        assert_eq!(&b.mem_feats[2 * m..2 * m + 1], &[8.]);
+        assert_eq!(&b.mem_feats[3 * m..3 * m + 1], &[6.], "frame 7 is skipped");
+        assert_eq!(&b.mem_feats[4 * m..4 * m + 1], &[4.], "frame 5 is skipped");
+        assert_eq!(b.mem_tpos_idx, vec![6, 0, 1, 2, 3, 4, 5]);
+        // The last frame is admitted even when doubtful.
+        recent[8].best_iou = 0.1;
+        assert_eq!(admitted(10, &recent), vec![2, 3, 4, 6, 8, 9]);
+        // Frame 1 only ever enters as the last frame.
+        let recent: VecDeque<_> = [remembered(1, g)].into();
+        assert_eq!(admitted(2, &recent), vec![1]);
+        let recent: VecDeque<_> = [remembered(1, g), remembered(2, g)].into();
+        assert_eq!(admitted(3, &recent), vec![2]);
     }
 
     #[test]

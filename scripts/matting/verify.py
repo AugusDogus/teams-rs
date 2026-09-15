@@ -54,7 +54,9 @@ print("images", images.shape, images.dtype)
 so = ort.SessionOptions()
 enc = ort.InferenceSession(f"{out}/encoder.onnx", so, providers=["CPUExecutionProvider"])
 init = ort.InferenceSession(f"{out}/init.onnx", so, providers=["CPUExecutionProvider"])
-step = ort.InferenceSession(f"{out}/step.onnx", so, providers=["CPUExecutionProvider"])
+decode = ort.InferenceSession(f"{out}/decode.onnx", so, providers=["CPUExecutionProvider"])
+commit = ort.InferenceSession(f"{out}/commit.onnx", so, providers=["CPUExecutionProvider"])
+from sam2.utils.kalman_filter import KalmanFilter
 
 def feats(i):
     f0, f1, f2 = enc.run(None, {"image": images[i:i+1]})
@@ -64,40 +66,77 @@ vh, vw = state["video_height"], state["video_width"]
 def to_video(alpha):
     return F.interpolate(torch.from_numpy(alpha), size=(vh, vw), mode="bilinear", align_corners=False).squeeze(0).numpy()
 
-mem = {}   # frame -> (maskmem, obj_ptr)
+# SAMURAI's parameters (its sam2.1_hiera_t.yaml)
+STABLE_FRAMES, STABLE_IOU, KF_WEIGHT, MEM_IOU, MEM_OBJ = 15, 0.3, 0.25, 0.5, 0.0
+kf = KalmanFilter(); kf_mean = None; kf_cov = None; stable = 0
+mem = {}   # frame -> dict(maskmem, obj_ptr, best_iou, score)
 t0 = time.time()
 f0, f1, f2 = feats(0)
 maskmem, obj_ptr, score0, alpha = init.run(None, {"feat0": f0, "feat1": f1, "feat2": f2, "image": images[0:1], "point_coords": point_coords, "point_labels": point_labels})
-mem[0] = (maskmem, obj_ptr); alpha_init = alpha
+mem[0] = dict(maskmem=maskmem, obj_ptr=obj_ptr)
+alpha_init = alpha
 errs = []
 a = to_video(alpha); d = np.abs(a - ref[0]); errs.append((0, d.mean(), d.max(), (d > 0.05).sum()))
-od = state["output_dict_per_obj"][0]["cond_frame_outputs"][0]
-print("frame 0 maskmem max err %.2e obj_ptr max err %.2e" % (np.abs(od["maskmem_features"].float().numpy() - maskmem).max(), np.abs(od["obj_ptr"].float().numpy() - obj_ptr).max()))
+choices = []
 for t in range(1, N):
     f0, f1, f2 = feats(t)
+    # Memory: SAMURAI's admission (frames from 2 up to t-1 with good affinity and object scores, up to 15,
+    # oldest first; t-1 always), the six most recent taking slots ranked by recency.
+    valid = []
+    for i in range(t - 1, 1, -1):
+        if mem[i]["best_iou"] > MEM_IOU and mem[i]["score"] > MEM_OBJ:
+            valid.insert(0, i)
+        if len(valid) >= MAX_PTR - 1:
+            break
+    if t - 1 not in valid:
+        valid.append(t - 1)
     mem_feats = np.zeros((NUM_MEM, MEM_DIM, FEAT, FEAT), np.float32); mem_idx = np.zeros(NUM_MEM, np.int64); mem_valid = np.zeros(NUM_MEM, np.float32)
-    mem_feats[0] = mem[0][0][0]; mem_idx[0] = NUM_MEM - 1; mem_valid[0] = 1
+    mem_feats[0] = mem[0]["maskmem"][0]; mem_idx[0] = NUM_MEM - 1; mem_valid[0] = 1
     slot = 1
-    for d_ in range(1, NUM_MEM):
-        prev = t - d_
-        if prev >= 1:
-            mem_feats[slot] = mem[prev][0][0]; mem_idx[slot] = d_ - 1; mem_valid[slot] = 1; slot += 1
+    for t_pos in range(1, NUM_MEM):
+        idx = t_pos - NUM_MEM
+        if idx < -len(valid):
+            continue
+        fr = valid[idx]
+        mem_feats[slot] = mem[fr]["maskmem"][0]; mem_idx[slot] = NUM_MEM - t_pos - 1; mem_valid[slot] = 1; slot += 1
     ptrs = np.zeros((MAX_PTR, HID), np.float32); pos = np.zeros(MAX_PTR, np.float32); ptr_valid = np.zeros(MAX_PTR, np.float32)
-    ptrs[0] = mem[0][1][0]; pos[0] = t; ptr_valid[0] = 1
+    ptrs[0] = mem[0]["obj_ptr"][0]; pos[0] = t; ptr_valid[0] = 1
     slot = 1
     for d_ in range(1, MAX_PTR):
         prev = t - d_
         if prev >= 1:
-            ptrs[slot] = mem[prev][1][0]; pos[slot] = d_; ptr_valid[slot] = 1; slot += 1
+            ptrs[slot] = mem[prev]["obj_ptr"][0]; pos[slot] = d_; ptr_valid[slot] = 1; slot += 1
     pe = sine_pe(pos / (MAX_PTR - 1))
-    maskmem, obj_ptr, score, alpha = step.run(None, {
-        "feat0": f0, "feat1": f1, "feat2": f2, "image": images[t:t+1],
+    masks, ious, tokens, score, boxes = decode.run(None, {
+        "feat0": f0, "feat1": f1, "feat2": f2,
         "mem_feats": mem_feats, "mem_tpos_idx": mem_idx, "mem_valid": mem_valid,
         "obj_ptrs": ptrs, "obj_pos_pe": pe, "ptr_valid": ptr_valid})
-    mem[t] = (maskmem, obj_ptr)
+    ious = ious[0]; boxes = [list(b) for b in boxes[0]]
+    # SAMURAI's choice among the three.
+    if kf_mean is None or stable == 0:
+        best = int(np.argmax(ious))
+        kf_mean, kf_cov = kf.initiate(kf.xyxy_to_xyah(boxes[best])); stable += 1
+    elif stable < STABLE_FRAMES:
+        kf_mean, kf_cov = kf.predict(kf_mean, kf_cov)
+        best = int(np.argmax(ious))
+        if ious[best] > STABLE_IOU:
+            kf_mean, kf_cov = kf.update(kf_mean, kf_cov, kf.xyxy_to_xyah(boxes[best])); stable += 1
+        else:
+            stable = 0
+    else:
+        kf_mean, kf_cov = kf.predict(kf_mean, kf_cov)
+        kf_ious = np.array(kf.compute_iou(kf_mean[:4], boxes), np.float32)
+        best = int(np.argmax(KF_WEIGHT * kf_ious + (1 - KF_WEIGHT) * ious))
+        if ious[best] < STABLE_IOU:
+            stable = 0
+        else:
+            kf_mean, kf_cov = kf.update(kf_mean, kf_cov, kf.xyxy_to_xyah(boxes[best]))
+    choices.append(best)
+    maskmem, obj_ptr, alpha = commit.run(None, {"feat0": f0, "feat1": f1, "feat2": f2, "image": images[t:t+1], "mask": masks[:, best:best+1], "token": tokens[:, best], "object_score": score})
+    mem[t] = dict(maskmem=maskmem, obj_ptr=obj_ptr, best_iou=float(ious[best]), score=float(score[0, 0]))
     a = to_video(alpha); d = np.abs(a - ref[t]); errs.append((t, d.mean(), d.max(), (d > 0.05).sum()))
     od = state["output_dict_per_obj"][0]["non_cond_frame_outputs"][t]
-    print("frame %d maskmem max err %.2e obj_ptr max err %.2e score %.3f vs %.3f" % (t, np.abs(od["maskmem_features"].float().numpy() - maskmem).max(), np.abs(od["obj_ptr"].float().numpy() - obj_ptr).max(), od["object_score_logits"].item(), score.item()))
+    print("frame %d chose %d (ious %s) vs official best_iou %.3f; maskmem max err %.2e obj_ptr max err %.2e score %.3f vs %.3f" % (t, best, np.round(ious, 3), od["best_iou_score"].item(), np.abs(od["maskmem_features"].float().numpy() - maskmem).max(), np.abs(od["obj_ptr"].float().numpy() - obj_ptr).max(), od["object_score_logits"].item(), score.item()))
 print("onnx %d frames in %.1fs" % (N, time.time() - t0))
 for t, mae, mx, n in errs:
     print("frame %3d  alpha MAE %.2e  max %.2e  pixels>0.05: %d of %d" % (t, mae, mx, n, vh * vw))

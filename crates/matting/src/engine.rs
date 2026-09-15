@@ -9,9 +9,10 @@ use crate::frame;
 use crate::prompt::{self, Prompt};
 use crate::sam2::{Mark, Point, Tracker, MAX_POINTS};
 
-/// Frames the score may say "gone" before the tracker gives the person up
-/// and looks for them afresh (half a second at 30 fps: a brief occlusion,
-/// a hand over the lens, shouldn't restart tracking).
+/// Frames the score may say "gone" (below SAMURAI's presence threshold)
+/// before the tracker gives the person up and looks for them afresh (half a
+/// second at 30 fps: a brief occlusion, a hand over the lens, shouldn't
+/// restart tracking).
 const GONE_FRAMES: u32 = 15;
 /// How often the tracked mask is checked against a fresh segmentation.
 const CHECK_EVERY: u32 = 60;
@@ -112,7 +113,7 @@ impl Engine {
         if self.tracker.started() {
             let step = self.tracker.next(&self.image)?;
             self.alpha = step.alpha;
-            self.gone = if step.score > 0. { 0 } else { self.gone + 1 };
+            self.gone = if step.score > crate::sam2::MIN_OBJECT_SCORE { 0 } else { self.gone + 1 };
             self.since_check += 1;
             if self.gone >= GONE_FRAMES {
                 log::info!("matting: the person left view; looking for them again");
