@@ -651,7 +651,7 @@ impl BackgroundEffect {
     }
 
     /// Whether the model has produced an alpha yet (frames before that go
-    /// out as they are).
+    /// out as room alone).
     pub fn ready(&self) -> bool {
         self.matting.as_ref().is_some_and(|m| m.latest().is_some())
     }
@@ -665,8 +665,10 @@ impl BackgroundEffect {
         let started = Instant::now();
         frame::squash(rgb, w, h, matting.side(), &mut self.square);
         matting.submit(std::mem::take(&mut self.square));
-        // Until the model has spoken, the frame goes out as it is.
-        let Some(alpha) = matting.latest() else { return };
+        // Until the model has spoken (loading, or a fresh camera), the
+        // frame is all room: nothing of the real background ever goes out
+        // with the effect on, and the caller appears with the first alpha.
+        let alpha = matting.latest();
         let room = match (&self.background, self.picture.as_mut()) {
             (Background::Image(_), Some(picture)) => Room::Picture(picture.fitted(w, h)),
             _ => {
@@ -674,7 +676,7 @@ impl BackgroundEffect {
                 Room::Blurred(small, sw, sh)
             }
         };
-        let alpha_plane = if alpha.present { Some((alpha.data.as_slice(), alpha.side)) } else { None };
+        let alpha_plane = alpha.as_ref().filter(|a| a.present).map(|a| (a.data.as_slice(), a.side));
         composite(rgb, w, h, alpha_plane, room);
         self.frames += 1;
         self.spent += started.elapsed().as_secs_f32() * 1000.;

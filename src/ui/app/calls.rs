@@ -386,7 +386,7 @@ impl AppRoot {
     }
 
     /// A word over the camera tile while the background's model loads (the
-    /// picture goes out as it is until then), or when it has failed.
+    /// room alone goes out until then), or when it has failed.
     pub(super) fn background_status_pill(&self, background: &crate::call::background::Background, t: Theme) -> Option<AnyElement> {
         use crate::call::background::{matting_status, Background, MattingStatus};
         if *background == Background::Off {
