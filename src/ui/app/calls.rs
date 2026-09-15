@@ -49,6 +49,11 @@ impl AppRoot {
         }
         let mut pre = PreJoin::new(url, target, cx);
         pre.background = self.prefs.camera_background.clone();
+        if pre.background != crate::call::background::Background::Off {
+            // The matting engine takes seconds to load: start it now, not
+            // when the camera comes on.
+            crate::call::background::Matting::warm();
+        }
         self.prejoin = Some(pre);
         self.open_call_window(cx);
         self.start_call_tick(cx);
@@ -82,6 +87,7 @@ impl AppRoot {
 
     pub(super) fn cancel_prejoin(&mut self, cx: &mut Context<Self>) {
         self.prejoin = None;
+        crate::call::background::Matting::release_later();
         self.close_call_window(cx);
         cx.notify();
     }

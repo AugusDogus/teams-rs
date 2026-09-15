@@ -187,6 +187,15 @@ impl Matting {
         m
     }
 
+    /// Start the process's engine ahead of the camera (the pre-join screen
+    /// opening with a background chosen), so it is ready when the camera is.
+    pub fn warm() {
+        let plan = Plan::for_this_machine();
+        if plan.ready() {
+            let _ = Matting::shared(plan);
+        }
+    }
+
     /// Let the process's engine go now (the background was turned off).
     pub fn release() {
         let taken = SHARED.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -356,8 +365,8 @@ impl Local {
         teams_matting::init_runtime();
         let dir = plan.model.dir(&packs_root());
         let providers = vec![ort::ep::WebGPU::default().build().error_on_failure()];
-        let tracker = teams_matting::sam2::Tracker::load(&teams_matting::sam2::Files::in_dir(&dir), teams_matting::SIDE, &providers)?;
-        let prompt = teams_matting::prompt::Prompt::load(&providers)?;
+        let tracker = teams_matting::sam2::Tracker::load(&teams_matting::sam2::Files::in_dir(&dir), teams_matting::SIDE, &providers, None)?;
+        let prompt = teams_matting::prompt::Prompt::load(&providers, None)?;
         Ok(Self { engine: teams_matting::Engine::new(tracker, prompt) })
     }
 }

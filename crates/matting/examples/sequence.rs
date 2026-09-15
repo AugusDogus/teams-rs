@@ -14,7 +14,7 @@ fn main() -> anyhow::Result<()> {
     let (models, seq, frames) = (Path::new(&args[1]), Path::new(&args[2]), args[3].parse::<usize>()?);
     teams_matting::init_runtime();
     let side = teams_matting::SIDE;
-    let mut tracker = teams_matting::sam2::Tracker::load(&teams_matting::sam2::Files::in_dir(models), side, &[])?;
+    let mut tracker = teams_matting::sam2::Tracker::load(&teams_matting::sam2::Files::in_dir(models), side, &[], None)?;
     let coords = read_f32(&seq.join("point_coords.f32"));
     let labels: Vec<i32> = std::fs::read(seq.join("point_labels.i32"))?.chunks_exact(4).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
     let points: Vec<teams_matting::sam2::Point> = labels

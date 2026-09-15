@@ -202,20 +202,73 @@ pub fn builder(providers: &[ExecutionProviderDispatch]) -> Result<ort::session::
         .map_err(|e| anyhow::anyhow!("the execution provider: {e}"))
 }
 
-/// A session for `path` on `providers`, its shapes fixed.
-pub fn session(path: &Path, providers: &[ExecutionProviderDispatch]) -> Result<Session> {
+/// Where a provider may keep a graph's compiled form (TensorRT for RTX
+/// builds an engine for each graph, ten seconds' work a session; ONNX
+/// Runtime can write the built engine into an "EP context" model and load
+/// that in a moment). `None` compiles every time.
+#[derive(Clone, Debug)]
+pub struct EngineCache {
+    pub dir: PathBuf,
+}
+
+impl EngineCache {
+    /// The compiled model for `path`, named after the file and its size and
+    /// modification time, so a replaced model file gets a new engine.
+    fn compiled_for(&self, path: &Path) -> PathBuf {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
+        let (len, mtime) = path
+            .metadata()
+            .map(|m| (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)))
+            .unwrap_or((0, 0));
+        self.dir.join(format!("{stem}-{len}-{mtime}_ctx.onnx"))
+    }
+}
+
+/// A session for `path` on `providers`, its shapes fixed; with a `cache`,
+/// from the compiled form if one is there, else compiled and written for
+/// next time.
+pub fn session(path: &Path, providers: &[ExecutionProviderDispatch], cache: Option<&EngineCache>) -> Result<Session> {
+    if let Some(cache) = cache {
+        let compiled = cache.compiled_for(path);
+        if compiled.is_file() {
+            let started = std::time::Instant::now();
+            match builder(providers)?.commit_from_file(&compiled) {
+                Ok(s) => {
+                    log::info!("matting: {} loaded from its compiled form in {:.1} s", path.display(), started.elapsed().as_secs_f32());
+                    return Ok(s);
+                }
+                Err(e) => {
+                    log::warn!("matting: the compiled {} didn't load ({e}); compiling afresh", compiled.display());
+                    let _ = std::fs::remove_file(&compiled);
+                }
+            }
+        }
+        let _ = std::fs::create_dir_all(&cache.dir);
+        let started = std::time::Instant::now();
+        let session = builder(providers)?
+            .with_config_entry("ep.context_enable", "1")
+            .map_err(|e| anyhow::anyhow!("ep.context_enable: {e}"))?
+            .with_config_entry("ep.context_file_path", compiled.to_string_lossy())
+            .map_err(|e| anyhow::anyhow!("ep.context_file_path: {e}"))?
+            .with_config_entry("ep.context_embed_mode", "1")
+            .map_err(|e| anyhow::anyhow!("ep.context_embed_mode: {e}"))?
+            .commit_from_file(path)
+            .with_context(|| format!("loading {}", path.display()))?;
+        log::info!("matting: {} compiled in {:.1} s{}", path.display(), started.elapsed().as_secs_f32(), if compiled.is_file() { ", kept for next time" } else { "" });
+        return Ok(session);
+    }
     builder(providers)?.commit_from_file(path).with_context(|| format!("loading {}", path.display()))
 }
 
 impl Tracker {
     /// Load the export in `files` (for the `side` it was exported at) on the
     /// execution providers, first that works.
-    pub fn load(files: &Files, side: usize, providers: &[ExecutionProviderDispatch]) -> Result<Self> {
+    pub fn load(files: &Files, side: usize, providers: &[ExecutionProviderDispatch], cache: Option<&EngineCache>) -> Result<Self> {
         anyhow::ensure!(side % 16 == 0 && side >= 64, "the side must be a multiple of 16");
         let started = std::time::Instant::now();
-        let encoder = session(&files.encoder, providers)?;
-        let init = session(&files.init, providers)?;
-        let step = session(&files.step, providers)?;
+        let encoder = session(&files.encoder, providers, cache)?;
+        let init = session(&files.init, providers, cache)?;
+        let step = session(&files.step, providers, cache)?;
         log::info!("matting: SAM2Matting graphs ready at {side} in {:.1} s", started.elapsed().as_secs_f32());
         Ok(Self { geometry: Geometry { side }, encoder, init, step, frame: 0, cond: None, recent: VecDeque::new() })
     }

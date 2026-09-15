@@ -20,8 +20,20 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    pub fn load(providers: &[ExecutionProviderDispatch]) -> Result<Self> {
-        let session = crate::sam2::builder(providers)?.commit_from_memory(MODEL).context("loading the selfie segmentation model")?;
+    pub fn load(providers: &[ExecutionProviderDispatch], cache: Option<&crate::sam2::EngineCache>) -> Result<Self> {
+        // The bundled model is written out beside the compiled forms so a
+        // provider can keep its engine for it too.
+        let session = match cache {
+            Some(cache) => {
+                let _ = std::fs::create_dir_all(&cache.dir);
+                let path = cache.dir.join("selfie_segmentation.onnx");
+                if std::fs::read(&path).ok().as_deref() != Some(MODEL) {
+                    std::fs::write(&path, MODEL).with_context(|| format!("writing {}", path.display()))?;
+                }
+                crate::sam2::session(&path, providers, Some(cache))?
+            }
+            None => crate::sam2::builder(providers)?.commit_from_memory(MODEL).context("loading the selfie segmentation model")?,
+        };
         Ok(Self { session, input: vec![0.; 3 * SIDE * SIDE], prob: Vec::new() })
     }
 

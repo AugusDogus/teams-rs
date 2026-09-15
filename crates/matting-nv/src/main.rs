@@ -70,13 +70,16 @@ fn run(a: Args) -> Result<()> {
     teams_matting::init_runtime();
     if a.probe {
         // A session of the small model proves the card, the driver and the runtime agree.
-        teams_matting::prompt::Prompt::load(&providers(a.cache.as_deref())).context("the probe session")?;
+        teams_matting::prompt::Prompt::load(&providers(a.cache.as_deref()), None).context("the probe session")?;
         return Ok(());
     }
     let models = a.models.context("--models is required")?;
     let started = std::time::Instant::now();
-    let tracker = sam2::Tracker::load(&sam2::Files::in_dir(&models), a.side, &providers(a.cache.as_deref()))?;
-    let prompt = teams_matting::prompt::Prompt::load(&providers(a.cache.as_deref()))?;
+    // The built engines are kept beside the kernel cache: a session then
+    // loads in a moment instead of the ten seconds TensorRT takes to build.
+    let engines = a.cache.as_ref().map(|c| sam2::EngineCache { dir: c.join("engines") });
+    let tracker = sam2::Tracker::load(&sam2::Files::in_dir(&models), a.side, &providers(a.cache.as_deref()), engines.as_ref())?;
+    let prompt = teams_matting::prompt::Prompt::load(&providers(a.cache.as_deref()), engines.as_ref())?;
     let mut engine = Engine::new(tracker, prompt);
     log::info!("matting-nv: ready in {:.1} s", started.elapsed().as_secs_f32());
 
