@@ -7,7 +7,7 @@ use anyhow::Result;
 
 use crate::frame;
 use crate::prompt::{self, Prompt};
-use crate::sam2::{Point, Tracker, MAX_POINTS};
+use crate::sam2::{Mark, Point, Tracker, MAX_POINTS};
 
 /// Frames the score may say "gone" before the tracker gives the person up
 /// and looks for them afresh (half a second at 30 fps: a brief occlusion,
@@ -18,9 +18,9 @@ const CHECK_EVERY: u32 = 60;
 /// The share of the tracked mask a fresh segmentation doesn't count as
 /// person above which the tracker is prompted again: it has taken a chair,
 /// a basket or a second person along. The segmentation is coarse and has
-/// its own bad frames, so it takes two checks in a row to say so.
-const MAX_EXTRA: f32 = 0.25;
-const STRIKES: u32 = 2;
+/// its own bad frames, so it takes three checks in a row to say so.
+const MAX_EXTRA: f32 = 0.5;
+const STRIKES: u32 = 3;
 /// Below this overlap between the two the tracker is prompted again: it
 /// has drifted off the caller altogether.
 const MIN_OVERLAP: f32 = 0.5;
@@ -105,6 +105,9 @@ impl Engine {
             self.since_check += 1;
             if self.gone >= GONE_FRAMES {
                 log::info!("matting: the person left view; looking for them again");
+                if let Some(d) = &mut self.dump {
+                    d.event("the person left view (score below zero for 15 frames)");
+                }
                 self.tracker.reset();
                 self.present = false;
                 self.alpha.iter_mut().for_each(|a| *a = 0.);
@@ -113,6 +116,9 @@ impl Engine {
                 let prob = self.prompt.probability(rgb_square, g.side)?;
                 let (overlap, extra) = agreement(prob, prompt::SIDE, &self.alpha, g.alpha());
                 self.strikes = if overlap < MIN_OVERLAP || extra > MAX_EXTRA { self.strikes + 1 } else { 0 };
+                if let Some(d) = &mut self.dump {
+                    d.event(&format!("check: overlap {overlap:.2}, {:.0}% beyond the segmentation, strikes {}", extra * 100., self.strikes));
+                }
                 if self.strikes >= STRIKES {
                     log::info!("matting: the tracked mask overlaps a fresh segmentation {overlap:.2} with {:.0}% beyond it, {STRIKES} checks running; prompting again", extra * 100.);
                     self.tracker.reset();
@@ -140,6 +146,7 @@ impl Engine {
                 self.since_check = 0;
                 self.strikes = 0;
                 if let Some(d) = &mut self.dump {
+                    d.event(&format!("prompted with {points:?}"));
                     d.prompt(&prob, &mask);
                 }
             } else {
@@ -219,22 +226,41 @@ pub fn person_mask(prob: &[f32], side: usize) -> Vec<f32> {
     label.iter().map(|l| if *l != 0 && *l == biggest { 1. } else { 0. }).collect()
 }
 
-/// Points on the person for SAM 2, from the prompt mask: at several
-/// heights down the mask's extent, the middle of the mask's run in that
-/// row, scaled from the mask's square to the frame's.
+/// The margin, as a share of the side, the prompt box is widened by beyond
+/// the mask (the segmentation runs a little tight; the box should not).
+const BOX_MARGIN: f32 = 0.04;
+
+/// The prompt for SAM 2, from the prompt mask: a box around it (widened a
+/// little, and to the frame's edge where the mask reaches it, so a person
+/// cut off by the frame isn't boxed short), and points down its middle at
+/// a few heights, the middle of the mask's run in each row. The box pins
+/// the object's extent, which points alone leave to SAM's judgement (a
+/// face rather than the person wearing it); the points say which object
+/// in the box. Scaled from the mask's square to the frame's.
 pub fn person_points(mask: &[f32], mask_side: usize, side: usize) -> Vec<Point> {
     let rows: Vec<usize> = (0..mask_side).filter(|y| mask[y * mask_side..(y + 1) * mask_side].iter().any(|v| *v > 0.5)).collect();
     let (Some(&top), Some(&bottom)) = (rows.first(), rows.last()) else { return Vec::new() };
+    let cols: Vec<usize> = (0..mask_side).filter(|x| (0..mask_side).any(|y| mask[y * mask_side + x] > 0.5)).collect();
+    let (left, right) = (cols[0], cols[cols.len() - 1]);
     let scale = side as f32 / mask_side as f32;
-    let mut points = Vec::new();
-    for frac in [0.1, 0.3, 0.45, 0.6, 0.75, 0.9] {
+    let margin = BOX_MARGIN * mask_side as f32;
+    let last = (mask_side - 1) as f32;
+    let widen = |lo: usize, hi: usize| -> (f32, f32) {
+        let lo = if lo == 0 { 0. } else { (lo as f32 - margin).max(0.) };
+        let hi = if hi + 1 == mask_side { last + 1. } else { (hi as f32 + 1. + margin).min(last + 1.) };
+        (lo * scale, hi * scale)
+    };
+    let (x0, x1) = widen(left, right);
+    let (y0, y1) = widen(top, bottom);
+    let mut points = vec![Point { x: x0, y: y0, mark: Mark::BoxTopLeft }, Point { x: x1, y: y1, mark: Mark::BoxBottomRight }];
+    for frac in [0.2, 0.45, 0.65, 0.85] {
         let y = top + ((bottom - top) as f32 * frac) as usize;
         let xs: Vec<usize> = (0..mask_side).filter(|x| mask[y * mask_side + x] > 0.5).collect();
         if xs.is_empty() {
             continue;
         }
         let x = xs[xs.len() / 2];
-        let p = Point { x: (x as f32 + 0.5) * scale, y: (y as f32 + 0.5) * scale, person: true };
+        let p = Point { x: (x as f32 + 0.5) * scale, y: (y as f32 + 0.5) * scale, mark: Mark::Person };
         if !points.contains(&p) {
             points.push(p);
         }
@@ -307,6 +333,14 @@ impl Dump {
         self.pgm(&format!("alpha{:05}.pgm", self.frames), alpha, alpha_side);
     }
 
+    /// A line in the dump's `events.log`, with the frame count.
+    fn event(&mut self, what: &str) {
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("events.log")) {
+            let _ = writeln!(f, "frame {}: {what}", self.frames);
+        }
+    }
+
     fn prompt(&mut self, prob: &[f32], mask: &[f32]) {
         self.prompts += 1;
         self.pgm(&format!("prompt{:03}-segmentation.pgm", self.prompts), prob, prompt::SIDE);
@@ -369,11 +403,23 @@ mod tests {
         }
         let points = person_points(&mask, side, 512);
         assert!(points.len() >= 4 && points.len() <= MAX_POINTS);
-        for p in &points {
-            assert!(p.person);
+        // The box first, widened by the margin (1.28 px at this square) and scaled 16x.
+        assert_eq!(points[0].mark, Mark::BoxTopLeft);
+        assert_eq!(points[1].mark, Mark::BoxBottomRight);
+        assert!((points[0].x - (10. - 1.28) * 16.).abs() < 1e-3 && (points[0].y - (4. - 1.28) * 16.).abs() < 1e-3, "{:?}", points[0]);
+        assert!((points[1].x - (14. + 1.28) * 16.).abs() < 1e-3 && (points[1].y - (28. + 1.28) * 16.).abs() < 1e-3, "{:?}", points[1]);
+        for p in &points[2..] {
+            assert_eq!(p.mark, Mark::Person);
             assert!((p.x - 12. * 16.).abs() <= 16., "x {}", p.x);
             assert!(p.y > 4. * 16. && p.y < 28. * 16., "y {}", p.y);
         }
+        // A mask reaching the frame's bottom is boxed to the edge, not short of it.
+        let mut mask = vec![0.; side * side];
+        for y in 10..side {
+            mask[y * side + 16] = 1.;
+        }
+        let points = person_points(&mask, side, 512);
+        assert_eq!(points[1].y, 512.);
         assert!(person_points(&vec![0.; side * side], side, 512).is_empty());
     }
 }

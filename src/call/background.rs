@@ -107,16 +107,18 @@ impl Plan {
     }
 }
 
-/// The helper next to the app's own executable, or where `TEAMS_MATTING_NV`
-/// points.
+/// The helper next to the app's own executable (or, for a development
+/// build, in the release profile's directory beside this one, where
+/// `cargo build -p teams-matting-nv --release` puts it), or where
+/// `TEAMS_MATTING_NV` points.
 fn helper_binary() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("TEAMS_MATTING_NV") {
         let p = PathBuf::from(p);
         return p.is_file().then_some(p);
     }
     let exe = std::env::current_exe().ok()?;
-    let beside = exe.parent()?.join("teams-matting-nv");
-    beside.is_file().then_some(beside)
+    let dir = exe.parent()?;
+    [dir.join("teams-matting-nv"), dir.join("../release/teams-matting-nv")].into_iter().find(|p| p.is_file())
 }
 
 /// One frame's alpha, at the model's square.

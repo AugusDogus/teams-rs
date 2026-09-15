@@ -21,13 +21,25 @@ pub const HID: usize = 256;
 /// Point prompts the first frame takes (fewer are padded).
 pub const MAX_POINTS: usize = 6;
 
+/// What a prompt point says, as SAM 2 labels points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// On the person.
+    Person = 1,
+    /// Off the person.
+    Room = 0,
+    /// A box around the person: its top-left corner...
+    BoxTopLeft = 2,
+    /// ...and its bottom-right.
+    BoxBottomRight = 3,
+}
+
 /// A point prompt on the first frame, in the square's pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub x: f32,
     pub y: f32,
-    /// Whether the point is on the person (`true`) or off them.
-    pub person: bool,
+    pub mark: Mark,
 }
 
 /// The three graph files of one export.
@@ -254,7 +266,7 @@ impl Tracker {
         for (i, p) in points.iter().enumerate() {
             coords[i * 2] = p.x;
             coords[i * 2 + 1] = p.y;
-            labels[i] = i32::from(p.person);
+            labels[i] = p.mark as i32;
         }
         let mut inputs = self.feature_inputs(f0, f1, f2, image)?;
         inputs.push(("point_coords".to_string(), tensor(&[1, MAX_POINTS as i64, 2], coords)?));

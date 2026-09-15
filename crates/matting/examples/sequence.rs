@@ -21,7 +21,16 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .enumerate()
         .filter(|(_, l)| **l >= 0)
-        .map(|(i, l)| teams_matting::sam2::Point { x: coords[i * 2], y: coords[i * 2 + 1], person: *l == 1 })
+        .map(|(i, l)| teams_matting::sam2::Point {
+            x: coords[i * 2],
+            y: coords[i * 2 + 1],
+            mark: match l {
+                1 => teams_matting::sam2::Mark::Person,
+                2 => teams_matting::sam2::Mark::BoxTopLeft,
+                3 => teams_matting::sam2::Mark::BoxBottomRight,
+                _ => teams_matting::sam2::Mark::Room,
+            },
+        })
         .collect();
     let started = std::time::Instant::now();
     for t in 0..frames {

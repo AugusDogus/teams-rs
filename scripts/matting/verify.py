@@ -19,16 +19,22 @@ state["images"] = state["images"][:N]
 mask = np.array(Image.open("demo/video/mask.png").convert("L")).astype(np.float32) / 255.0
 mask = torch.from_numpy((mask > 0.005).astype(np.float32) * 20 - 10)[None, None]
 mask = F.interpolate(mask, size=(LOW, LOW), mode="bilinear", align_corners=False)
-# Point prompts from the demo mask: the median column of the mask's rows at a few heights, in video coordinates.
+# A box and point prompts from the demo mask, as the app builds them: the mask's box widened a little
+# (to the edge where it touches), then the median column of the mask's rows at four heights, in video coordinates.
 full = (np.array(Image.open("demo/video/mask.png").convert("L")) > 1)
-rows = np.nonzero(full.any(axis=1))[0]
-pts = []
-for frac in [0.1, 0.3, 0.45, 0.6, 0.75, 0.9]:
+rows = np.nonzero(full.any(axis=1))[0]; cols = np.nonzero(full.any(axis=0))[0]
+fh, fw = full.shape
+mx, my = 0.04 * fw, 0.04 * fh
+box = [0. if cols[0] == 0 else max(cols[0] - mx, 0.), 0. if rows[0] == 0 else max(rows[0] - my, 0.),
+       fw if cols[-1] + 1 == fw else min(cols[-1] + 1 + mx, fw), fh if rows[-1] + 1 == fh else min(rows[-1] + 1 + my, fh)]
+clicks = []
+for frac in [0.2, 0.45, 0.65, 0.85]:
     y = rows[0] + int((rows[-1] - rows[0]) * frac)
     xs = np.nonzero(full[y])[0]
     if len(xs):
-        pts.append([float(np.median(xs)), float(y)])
-labels = [1] * len(pts)
+        clicks.append([float(xs[len(xs) // 2]) + 0.5, float(y) + 0.5])
+pts = [[box[0], box[1]], [box[2], box[3]]] + clicks
+labels = [2, 3] + [1] * len(clicks)
 while len(pts) < 6:
     pts.append([0., 0.]); labels.append(-1)
 points_video = np.array(pts, np.float32); labels = np.array(labels, np.int32)
@@ -38,7 +44,7 @@ point_labels = labels[None]
 ref = {}
 t0 = time.time()
 with torch.inference_mode():
-    m.add_new_points_or_box(inference_state=state, frame_idx=0, obj_id=1, points=points_video[labels >= 0], labels=labels[labels >= 0])
+    m.add_new_points_or_box(inference_state=state, frame_idx=0, obj_id=1, points=points_video[labels == 1], labels=labels[labels == 1], box=np.array(box, np.float32))
     for fi, _, _, alpha, _ in m.propagate_in_video(state):
         ref[fi] = alpha.float().numpy()
 print("reference %d frames in %.1fs" % (len(ref), time.time() - t0))

@@ -187,9 +187,11 @@ pub struct RustMedia {
     remote_speaking: Arc<AtomicBool>,
     video: Arc<Mutex<VideoState>>,
     video_tx: mpsc::Sender<VideoOut>,
-    /// Stop flag of the running camera capture, if any (each capture gets
-    /// its own, so a quick off/on can't leave two threads racing).
-    camera_stop: Mutex<Option<Arc<AtomicBool>>>,
+    /// The running camera capture, if any: its stop flag and its thread
+    /// (each capture gets its own flag, so a quick off/on can't leave two
+    /// threads racing; the thread is joined before the device is reopened,
+    /// or the next capture finds it busy).
+    camera_stop: Mutex<Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>>,
     /// Bumped on every camera start/stop; a capture publishes and cleans up
     /// the preview only while it's the current generation.
     camera_gen: Arc<std::sync::atomic::AtomicU64>,
@@ -443,12 +445,14 @@ impl RustMedia {
     pub fn set_camera(&self, on: bool, source: CameraSource, background: crate::call::background::Background) {
         self.set_background(background);
         let Ok(mut slot) = self.camera_stop.lock() else { return };
-        // Stop the running capture (it may still be inside a blocking frame
-        // read; the generation bump keeps its late frames off the preview).
-        if let Some(old) = slot.take() {
-            old.store(true, Ordering::Relaxed);
-        }
+        // Stop the running capture and wait for it to let the device go (it
+        // may be inside a blocking frame read, a frame's worth at most; the
+        // generation bump keeps its late frames off the preview).
         let my_gen = self.camera_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some((old, thread)) = slot.take() {
+            old.store(true, Ordering::Relaxed);
+            let _ = thread.join();
+        }
         if !on {
             if let Ok(mut v) = self.video.lock() {
                 v.frames.remove(&LOCAL_PREVIEW);
@@ -456,19 +460,22 @@ impl RustMedia {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
-        *slot = Some(stop.clone());
         let video_tx = self.video_tx.clone();
         let video = self.video.clone();
         let gen = self.camera_gen.clone();
         let keyframe_wanted = self.keyframe_wanted.clone();
         let background = self.background.clone();
-        let _ = std::thread::Builder::new()
+        let stop2 = stop.clone();
+        let thread = std::thread::Builder::new()
             .name("teams-camera".into())
             .spawn(move || {
-                if let Err(e) = camera_loop(source, background, video_tx, video, keyframe_wanted, stop, gen, my_gen) {
+                if let Err(e) = camera_loop(source, background, video_tx, video, keyframe_wanted, stop2, gen, my_gen) {
                     log::warn!("camera loop ended: {e:#}");
                 }
             });
+        if let Ok(thread) = thread {
+            *slot = Some((stop, thread));
+        }
     }
 
     /// Shared "remote audio arriving" flag (for a UI handle).
