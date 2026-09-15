@@ -55,8 +55,8 @@ pub fn packs_root() -> PathBuf {
 
 /// The effect a camera loop applies to each frame it captures.
 pub struct BackgroundEffect {
-    /// What was asked for (what [`Self::background`] reports, and what a
-    /// caller compares its wish against).
+    /// What was asked for (what [`Self::follow`] compares the wish against:
+    /// a fallback in effect doesn't make it ask again each frame).
     requested: Background,
     /// What is in effect: the request, or what it fell back to (blur for
     /// an unreadable picture; off without the weights).
@@ -143,12 +143,6 @@ impl BackgroundEffect {
         if wanted != self.requested {
             self.set(wanted);
         }
-    }
-
-    /// What was asked for (a fallback in effect doesn't change it, so a
-    /// caller comparing its wish against this doesn't ask again each frame).
-    pub fn background(&self) -> &Background {
-        &self.requested
     }
 
     pub fn is_on(&self) -> bool {

@@ -4,6 +4,9 @@
 //! they follow the motion so far. A port of SAMURAI's
 //! `sam2/utils/kalman_filter.py`, with its weights.
 
+// The matrices are indexed as in the numpy source they are ported from.
+#![allow(clippy::needless_range_loop)]
+
 /// A box as `[x1, y1, x2, y2]`, inclusive pixel indices; all zeros when empty.
 pub type Rect = [f64; 4];
 
@@ -71,9 +74,7 @@ impl Track {
         }
         // cov' = F cov F^T + Q
         let f = |i: usize, j: usize| -> f64 {
-            if i == j {
-                1.
-            } else if j == i + 4 {
+            if i == j || j == i + 4 {
                 1.
             } else {
                 0.

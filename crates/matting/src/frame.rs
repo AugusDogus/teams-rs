@@ -30,7 +30,7 @@ pub fn resize(rgb: &[u8], w: usize, h: usize, dw: usize, dh: usize, out: &mut Ve
             let x1 = ((ox + 1) * w / dw).max(x0 + 1).min(w);
             let (mut sum, mut n) = ([0u32; 3], 0u32);
             for y in y0..y1 {
-                for px in rgb[(y * w + x0) * 3..(y * w + x1) * 3].chunks_exact(3) {
+                for px in rgb[(y * w + x0) * 3..(y * w + x1) * 3].as_chunks::<3>().0 {
                     sum[0] += u32::from(px[0]);
                     sum[1] += u32::from(px[1]);
                     sum[2] += u32::from(px[2]);
@@ -53,7 +53,7 @@ pub fn normalise(rgb_square: &[u8], side: usize, out: &mut Vec<f32>) {
     out.resize(3 * n, 0.);
     let (r, rest) = out.split_at_mut(n);
     let (g, b) = rest.split_at_mut(n);
-    for (i, px) in rgb_square.chunks_exact(3).take(n).enumerate() {
+    for (i, px) in rgb_square.as_chunks::<3>().0.iter().take(n).enumerate() {
         r[i] = (f32::from(px[0]) / 255. - MEAN[0]) / STD[0];
         g[i] = (f32::from(px[1]) / 255. - MEAN[1]) / STD[1];
         b[i] = (f32::from(px[2]) / 255. - MEAN[2]) / STD[2];

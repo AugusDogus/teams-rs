@@ -114,7 +114,7 @@ pub fn read_alpha(r: &mut impl Read, alpha: &mut Vec<f32>, scratch: &mut Vec<u8>
     scratch.resize(n * 4, 0);
     r.read_exact(scratch)?;
     alpha.clear();
-    alpha.extend(scratch.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])));
+    alpha.extend(scratch.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)));
     Ok((side, present[0] != 0))
 }
 

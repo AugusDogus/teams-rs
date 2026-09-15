@@ -714,7 +714,7 @@ fn net_loop(n: NetLoop) {
                                 rgba_buf.resize(w * h * 4, 0);
                                 yuv.write_rgba8(&mut rgba_buf);
                                 // RGBA → BGRA in place.
-                                for px in rgba_buf.chunks_exact_mut(4) {
+                                for px in rgba_buf.as_chunks_mut::<4>().0 {
                                     px.swap(0, 2);
                                 }
                                 video_seq += 1;
@@ -754,8 +754,8 @@ fn net_loop(n: NetLoop) {
                                 let rms_db = 10.0 * (sumsq / n.max(1) as f32).max(1e-12).log10();
                                 if rms_db > -45.0 {
                                     remote_hang = 15; // ~300 ms of 20 ms frames
-                                } else if remote_hang > 0 {
-                                    remote_hang -= 1;
+                                } else {
+                                    remote_hang = remote_hang.saturating_sub(1);
                                 }
                                 remote_speaking.store(remote_hang > 0, Ordering::Relaxed);
                                 let (t, pk, sm) = rx_stats.get();
@@ -1087,7 +1087,7 @@ fn open_capture(
     let rate = cfg.sample_rate();
     log::info!(
         "mic: {} ({} ch, {} Hz, {:?})",
-        dev.to_string(),
+        dev,
         channels,
         rate,
         cfg.sample_format()
@@ -1127,7 +1127,7 @@ fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, far: Arc<M
     let rate = cfg.sample_rate();
     log::info!(
         "speaker: {} ({} ch, {} Hz, {:?})",
-        dev.to_string(),
+        dev,
         channels,
         rate,
         cfg.sample_format()
@@ -1401,7 +1401,7 @@ impl MicAnalyzer {
             if talking {
                 out.extend(self.dout.iter().map(|s| (s / 32767.0).clamp(-1.0, 1.0)));
             } else {
-                out.extend(std::iter::repeat(0.0f32).take(DENOISE_FRAME));
+                out.extend(std::iter::repeat_n(0.0f32, DENOISE_FRAME));
             }
         }
     }
@@ -1610,7 +1610,7 @@ impl FrameSource {
 /// RGB8 → BGRA8 (opaque) into `out`.
 fn rgb_to_bgra(rgb: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     out.resize(w * h * 4, 255);
-    for (i, px) in rgb.chunks_exact(3).enumerate() {
+    for (i, px) in rgb.as_chunks::<3>().0.iter().enumerate() {
         out[i * 4] = px[2];
         out[i * 4 + 1] = px[1];
         out[i * 4 + 2] = px[0];
@@ -1852,7 +1852,7 @@ fn synthetic_screen(frames: mpsc::SyncSender<crate::call::screen::ScreenFrame>, 
             let band = (y / 24 + (n / 15) as usize) % 3;
             for x in 0..w {
                 let i = (y * w + x) * 3;
-                let on = band == 0 && (x / 12 + y / 24 + n as usize / 4) % 3 != 0 && x > 40 && x < w - 40;
+                let on = band == 0 && !(x / 12 + y / 24 + n as usize / 4).is_multiple_of(3) && x > 40 && x < w - 40;
                 if on {
                     rgb[i] = 30;
                     rgb[i + 1] = 30;
@@ -2080,7 +2080,7 @@ fn pick_config(dev: &cpal::Device, input: bool) -> Result<cpal::SupportedStreamC
         .filter(|r| want(r.sample_format()))
         .filter(|r| r.min_sample_rate() <= SAMPLE_RATE && SAMPLE_RATE <= r.max_sample_rate())
         .min_by_key(|r| (r.sample_format() != cpal::SampleFormat::F32, r.channels()))
-        .map(|r| r.clone().with_sample_rate(SAMPLE_RATE));
+        .map(|r| (*r).with_sample_rate(SAMPLE_RATE));
     match pick {
         Some(c) => Ok(c),
         None => if input {

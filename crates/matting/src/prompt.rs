@@ -45,7 +45,7 @@ impl Prompt {
         let n = SIDE * SIDE;
         // Down (or up) to the model's square, then planar in 0..1.
         crate::frame::resize(rgb_square, side, side, SIDE, SIDE, &mut self.square);
-        for (i, px) in self.square.chunks_exact(3).enumerate() {
+        for (i, px) in self.square.as_chunks::<3>().0.iter().enumerate() {
             self.input[i] = f32::from(px[0]) / 255.;
             self.input[n + i] = f32::from(px[1]) / 255.;
             self.input[2 * n + i] = f32::from(px[2]) / 255.;

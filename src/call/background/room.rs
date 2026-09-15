@@ -67,8 +67,8 @@ impl Blur {
                     }
                 }
                 let o = (sy * sw + sx) * 3;
-                for c in 0..3 {
-                    self.small[o + c] = sum[c] / n.max(1.);
+                for (c, s) in sum.iter().enumerate() {
+                    self.small[o + c] = s / n.max(1.);
                 }
             }
         }
@@ -152,7 +152,7 @@ fn composite_rows(rows: &mut [u8], w: usize, h: usize, y0: usize, alpha: Option<
     };
     for (dy, row) in rows.chunks_exact_mut(w * 3).enumerate() {
         let y = y0 + dy;
-        for (x, px) in row.chunks_exact_mut(3).enumerate() {
+        for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             let m = match alpha {
                 Some((plane, side)) => {
                     let fx = (x as f32 + 0.5) * side as f32 / w as f32 - 0.5;

@@ -894,7 +894,7 @@ fn log_frame(frame: &str) {
     let Some(data) = frame.splitn(4, ':').nth(3) else { return };
     let Ok(outer) = serde_json::from_str::<serde_json::Value>(data) else { return };
     let url = outer.get("url").and_then(|u| u.as_str()).unwrap_or("");
-    let tail = url.rsplit('/').filter(|s| !s.is_empty()).next().unwrap_or(url);
+    let tail = url.rsplit('/').find(|s| !s.is_empty()).unwrap_or(url);
     let body = outer
         .get("body")
         .and_then(|b| b.as_str())

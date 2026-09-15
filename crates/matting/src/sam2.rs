@@ -383,7 +383,7 @@ impl Tracker {
     /// Load the export in `files` (for the `side` it was exported at) on the
     /// execution providers, first that works.
     pub fn load(files: &Files, side: usize, providers: &[ExecutionProviderDispatch], cache: Option<&EngineCache>) -> Result<Self> {
-        anyhow::ensure!(side % 16 == 0 && side >= 64, "the side must be a multiple of 16");
+        anyhow::ensure!(side.is_multiple_of(16) && side >= 64, "the side must be a multiple of 16");
         let started = std::time::Instant::now();
         let encoder = session(&files.encoder, providers, cache)?;
         let init = session(&files.init, providers, cache)?;
@@ -496,7 +496,7 @@ impl Tracker {
             (output(&out, "masks")?, output(&out, "ious")?, output(&out, "tokens")?, output(&out, "object_score")?, output(&out, "boxes")?)
         };
         let score = score.first().copied().unwrap_or(0.);
-        let boxes: Vec<kalman::Rect> = boxes.chunks_exact(4).map(|b| [b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64]).collect();
+        let boxes: Vec<kalman::Rect> = boxes.as_chunks::<4>().0.iter().map(|b| b.map(f64::from)).collect();
         anyhow::ensure!(ious.len() == CANDIDATES && boxes.len() == CANDIDATES, "the decoder gave {} candidates", ious.len());
         let best = self.chooser.choose(&ious, &boxes);
         let low = g.low();
@@ -513,7 +513,7 @@ impl Tracker {
         let out = self.commit.run(inputs).context("committing a frame")?;
         let (maskmem, obj_ptr, alpha) = (output(&out, "maskmem")?, output(&out, "obj_ptr")?, output(&out, "alpha")?);
         drop(out);
-        if frame % 60 == 0 {
+        if frame.is_multiple_of(60) {
             log::debug!(
                 "matting: frame {frame}: encoder {:.1} ms, bank {:.1} ms, decode+commit {:.1} ms; chose {best} of {:?}",
                 encoded.as_secs_f32() * 1000.,
