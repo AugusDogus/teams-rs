@@ -88,8 +88,19 @@ async fn main() -> Result<()> {
     let mut toggle = tokio::time::interval(Duration::from_secs(toggle_secs.unwrap_or(3600)));
     toggle.tick().await;
     let mut camera_on = false;
+    // Every two seconds: the video arriving on our receive slots (a viewer's
+    // check that a sender's stream is forwarded and decodes).
+    let mut watch = tokio::time::interval(Duration::from_secs(2));
+    watch.tick().await;
+    let mut seen: std::collections::HashMap<usize, u64> = Default::default();
     loop {
         tokio::select! {
+            _ = watch.tick() => {
+                for (slot, frame) in call.video_frames() {
+                    let before = seen.insert(slot, frame.seq).unwrap_or(0);
+                    println!("[video] slot {slot}: {}x{} frame {} (+{} in 2s)", frame.width, frame.height, frame.seq, frame.seq.saturating_sub(before));
+                }
+            }
             _ = state.changed() => {
                 let s = state.borrow().clone();
                 println!("[state] {s:?}");

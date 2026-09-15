@@ -1719,6 +1719,7 @@ fn camera_loop(
     let mut seq: u64 = 0;
     let mut bgra: Vec<u8> = Vec::new();
     let (mut sent_frames, mut sent_bytes, mut stats_at) = (0u32, 0usize, Instant::now());
+    let mut dump = std::env::var_os("TEAMS_DEBUG_H264_DUMP").and_then(|p| std::fs::File::create(p).ok());
     while !stop.load(Ordering::Relaxed) && current() {
         let (w, h, mut rgb_owned) = match src.next() {
             Ok(f) => f,
@@ -1758,6 +1759,11 @@ fn camera_loop(
                 let data = bs.to_vec();
                 sent_frames += 1;
                 sent_bytes += data.len();
+                // TEAMS_DEBUG_H264_DUMP=<file>: the stream as sent, Annex B, for ffprobe.
+                if let Some(f) = dump.as_mut() {
+                    use std::io::Write as _;
+                    let _ = f.write_all(&data);
+                }
                 if !data.is_empty() && video_tx.send(VideoOut { slot: CAMERA_SLOT, rtp_ts: ts, data }).is_err() {
                     break;
                 }
