@@ -1,0 +1,19 @@
+[package]
+name = "teams-matting-nv"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "The Teams client's camera matting on NVIDIA cards: SAM2Matting on TensorRT for RTX, as a helper process"
+
+# Built on its own (`cargo build -p teams-matting-nv`): ONNX Runtime's
+# prebuilt bundles carry either WebGPU (the app's) or TensorRT for RTX
+# (this one), never both, and cargo would unify the two feature sets if
+# the app and the helper were built in one invocation.
+[dependencies]
+teams-matting = { path = "../matting" }
+ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-native", "nvrtx"] }
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+libloading = "0.8"
+libc = "0.2"

@@ -1,0 +1,303 @@
+//! What has to be fetched before the camera can matte: the model's weights,
+//! and on NVIDIA cards the TensorRT for RTX runtime. Neither ships with the
+//! app (their licences aren't ours: the weights are for non-commercial use,
+//! the runtime under NVIDIA's terms), so each is a pack the user accepts and
+//! downloads once, verified by hash, into the app's data directory.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result};
+use sha2::{Digest, Sha256};
+
+/// One thing to fetch.
+#[derive(Clone, Copy, Debug)]
+pub enum Source {
+    /// A file kept as it comes, under `name`.
+    File { name: &'static str, url: &'static str, sha256: &'static str, bytes: u64 },
+    /// A Python wheel (a zip) of which only `members` are kept: each an
+    /// entry path inside and the name it is kept under.
+    Wheel { url: &'static str, sha256: &'static str, bytes: u64, members: &'static [(&'static str, &'static str)] },
+}
+
+impl Source {
+    fn bytes(&self) -> u64 {
+        match self {
+            Source::File { bytes, .. } | Source::Wheel { bytes, .. } => *bytes,
+        }
+    }
+
+    fn kept(&self) -> Vec<&'static str> {
+        match self {
+            Source::File { name, .. } => vec![name],
+            Source::Wheel { members, .. } => members.iter().map(|(_, name)| *name).collect(),
+        }
+    }
+}
+
+/// A set of files under one licence, kept in one directory.
+#[derive(Clone, Copy, Debug)]
+pub struct Pack {
+    /// The directory's name under the packs' root.
+    pub id: &'static str,
+    pub title: &'static str,
+    pub licence: &'static str,
+    pub licence_url: &'static str,
+    pub sources: &'static [Source],
+}
+
+/// The weights' precision: the graphs come in two, for the two runtimes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    /// Half precision: what WebGPU runs at speed.
+    Fp16,
+    /// Full precision: what TensorRT for RTX runs at speed and exactly.
+    Fp32,
+}
+
+/// SAM2Matting SAM2.1-Tiny at 512, exported by `scripts/matting`.
+pub const MODEL_FP16: Pack = Pack {
+    id: "sam2matting-tiny-512-fp16",
+    title: "SAM2Matting weights, half precision",
+    licence: "CC BY-NC-SA 4.0, for non-commercial use",
+    licence_url: "https://github.com/FudanCVL/SAM2Matting#%EF%B8%8F-license",
+    sources: &[
+        Source::File { name: "encoder.onnx", url: concat_url!("sam2matting-tiny-512-fp16-encoder.onnx"), sha256: "21a7d103191f9d8a566ba0941db27857db15edda2f96a90eb345372f2f0d171e", bytes: 58_157_762 },
+        Source::File { name: "init.onnx", url: concat_url!("sam2matting-tiny-512-fp16-init.onnx"), sha256: "dda02cab91a37848a95dcb5b6b84603542968a2fd1fdfecffdc83add3056bac3", bytes: 20_183_791 },
+        Source::File { name: "step.onnx", url: concat_url!("sam2matting-tiny-512-fp16-step.onnx"), sha256: "0ba02122e46468306f520cabd0ba8281acea8bddcbd4ed04a8c48f8880ea6df9", bytes: 34_961_193 },
+    ],
+};
+
+pub const MODEL_FP32: Pack = Pack {
+    id: "sam2matting-tiny-512-fp32",
+    title: "SAM2Matting weights, full precision",
+    licence: "CC BY-NC-SA 4.0, for non-commercial use",
+    licence_url: "https://github.com/FudanCVL/SAM2Matting#%EF%B8%8F-license",
+    sources: &[
+        Source::File { name: "encoder.onnx", url: concat_url!("sam2matting-tiny-512-fp32-encoder.onnx"), sha256: "76cc64b38fe24566e19a68264d70b7651da202c8196459d0b0be020715437340", bytes: 115_613_728 },
+        Source::File { name: "init.onnx", url: concat_url!("sam2matting-tiny-512-fp32-init.onnx"), sha256: "f464b58f62a1ef44dd64c89912327314af48f3e7a762d035fa36eb85d734a94b", bytes: 40_042_663 },
+        Source::File { name: "step.onnx", url: concat_url!("sam2matting-tiny-512-fp32-step.onnx"), sha256: "88cd222634eeab1a470a6b6fd95d64b7abb2064679643c5e62070b4220128be0", bytes: 69_342_085 },
+    ],
+};
+
+/// TensorRT for RTX 1.4 and the CUDA 13 runtime it needs, from NVIDIA's own
+/// wheels on PyPI (the version ONNX Runtime's provider was built against).
+pub const NVIDIA_RUNTIME: Pack = Pack {
+    id: "tensorrt-rtx-1.4",
+    title: "NVIDIA TensorRT for RTX runtime",
+    licence: "NVIDIA Software License Agreement",
+    licence_url: "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/getting-started/eula.html",
+    sources: &[
+        Source::Wheel {
+            url: "https://files.pythonhosted.org/packages/13/ab/ca84f36b8e270937f9669c034c391a68392999c2225bc99bfd31379af80b/tensorrt_rtx_cu13_libs-1.4.0.76-py3-none-manylinux_2_28_x86_64.whl",
+            sha256: "736d89b60514f997fc23c729534f2721c01b4791d8b88ae75a4c1f8e9fa4eda6",
+            bytes: 86_507_520,
+            members: &[
+                ("tensorrt_rtx_libs/libtensorrt_rtx.so.1", "libtensorrt_rtx.so.1"),
+                ("tensorrt_rtx_libs/libtensorrt_onnxparser_rtx.so.1", "libtensorrt_onnxparser_rtx.so.1"),
+            ],
+        },
+        Source::Wheel {
+            url: "https://files.pythonhosted.org/packages/e6/cb/b5959bff298d114338aaf4bface538ca9f2a721c439618fb252162f6192e/nvidia_cuda_runtime-13.4.49-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+            sha256: "0b228cc646acda27e9b512b8b94417c3ff8b3d24a0ad9b1d6603dc6c2a908046",
+            bytes: 2_097_152,
+            members: &[("nvidia/cu13/lib/libcudart.so.13", "libcudart.so.13")],
+        },
+    ],
+};
+
+/// Where the model files are published: a release of the app's repository.
+macro_rules! concat_url {
+    ($file:literal) => {
+        concat!("https://github.com/AugusDogus/teams-rs/releases/download/matting-2026-09-15/", $file)
+    };
+}
+use concat_url;
+
+impl Pack {
+    pub fn model(variant: Variant) -> Pack {
+        match variant {
+            Variant::Fp16 => MODEL_FP16,
+            Variant::Fp32 => MODEL_FP32,
+        }
+    }
+
+    /// The pack's directory under `root` (the packs' root, say the app's
+    /// data directory plus `matting`).
+    pub fn dir(&self, root: &Path) -> PathBuf {
+        root.join(self.id)
+    }
+
+    /// The download's size, for the offer.
+    pub fn bytes(&self) -> u64 {
+        self.sources.iter().map(Source::bytes).sum()
+    }
+
+    /// Whether every file is in place (each was verified when it landed).
+    pub fn ready(&self, root: &Path) -> bool {
+        let dir = self.dir(root);
+        self.sources.iter().flat_map(|s| s.kept()).all(|name| dir.join(name).is_file())
+    }
+
+    /// Fetch what is missing. `progress` hears the bytes done and the
+    /// total now and then, and returns whether to go on.
+    pub fn fetch(&self, root: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<()> {
+        let dir = self.dir(root);
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let total = self.bytes();
+        let mut done = 0u64;
+        let client = reqwest::blocking::Client::builder()
+            .user_agent("teams-client")
+            .timeout(None)
+            .build()
+            .context("the download client")?;
+        for source in self.sources {
+            if source.kept().iter().all(|name| dir.join(name).is_file()) {
+                done += source.bytes();
+                if !progress(done, total) {
+                    anyhow::bail!("cancelled");
+                }
+                continue;
+            }
+            match source {
+                Source::File { name, url, sha256, .. } => {
+                    let part = dir.join(format!("{name}.part"));
+                    download(&client, url, sha256, &part, &mut |got| progress(done + got, total))?;
+                    std::fs::rename(&part, dir.join(name)).with_context(|| format!("keeping {name}"))?;
+                }
+                Source::Wheel { url, sha256, members, .. } => {
+                    let part = dir.join("wheel.part");
+                    download(&client, url, sha256, &part, &mut |got| progress(done + got, total))?;
+                    extract(&part, members, &dir)?;
+                    let _ = std::fs::remove_file(&part);
+                }
+            }
+            done += source.bytes();
+        }
+        log::info!("matting: pack {} ready in {}", self.id, dir.display());
+        Ok(())
+    }
+
+    /// Remove the pack.
+    pub fn remove(&self, root: &Path) -> Result<()> {
+        let dir = self.dir(root);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// `url` to `path`, its SHA-256 checked against `sha256` (the file is
+/// removed when it doesn't match). `progress` hears the bytes so far and
+/// returns whether to go on.
+fn download(client: &reqwest::blocking::Client, url: &str, sha256: &str, path: &Path, progress: &mut dyn FnMut(u64) -> bool) -> Result<()> {
+    let mut response = client.get(url).send().with_context(|| format!("fetching {url}"))?;
+    anyhow::ensure!(response.status().is_success(), "fetching {url}: HTTP {}", response.status());
+    let mut file = std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let (mut got, mut since_report) = (0u64, 0u64);
+    loop {
+        let n = response.read(&mut buf).with_context(|| format!("reading {url}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n]).with_context(|| format!("writing {}", path.display()))?;
+        hasher.update(&buf[..n]);
+        got += n as u64;
+        since_report += n as u64;
+        if since_report >= 1 << 20 {
+            since_report = 0;
+            if !progress(got) {
+                drop(file);
+                let _ = std::fs::remove_file(path);
+                anyhow::bail!("cancelled");
+            }
+        }
+    }
+    file.flush().ok();
+    drop(file);
+    let digest = hex(&hasher.finalize());
+    if digest != sha256 {
+        let _ = std::fs::remove_file(path);
+        anyhow::bail!("{url} doesn't match its published hash (got {digest}); the download was discarded");
+    }
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The named members of the zip at `path` into `dir`.
+fn extract(path: &Path, members: &[(&str, &str)], dir: &Path) -> Result<()> {
+    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut zip = zip::ZipArchive::new(file).with_context(|| format!("reading {} as a zip", path.display()))?;
+    for (inner, name) in members {
+        let mut entry = zip.by_name(inner).with_context(|| format!("{inner} isn't in the wheel"))?;
+        let out = dir.join(format!("{name}.part"));
+        let mut file = std::fs::File::create(&out).with_context(|| format!("creating {}", out.display()))?;
+        std::io::copy(&mut entry, &mut file).with_context(|| format!("extracting {inner}"))?;
+        drop(file);
+        std::fs::rename(&out, dir.join(name)).with_context(|| format!("keeping {name}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pack_is_ready_when_its_kept_files_exist() {
+        let root = std::env::temp_dir().join(format!("teams-matting-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!NVIDIA_RUNTIME.ready(&root));
+        let dir = NVIDIA_RUNTIME.dir(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["libtensorrt_rtx.so.1", "libtensorrt_onnxparser_rtx.so.1"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert!(!NVIDIA_RUNTIME.ready(&root));
+        std::fs::write(dir.join("libcudart.so.13"), b"x").unwrap();
+        assert!(NVIDIA_RUNTIME.ready(&root));
+        assert_eq!(NVIDIA_RUNTIME.bytes(), 86_507_520 + 2_097_152);
+        NVIDIA_RUNTIME.remove(&root).unwrap();
+        assert!(!NVIDIA_RUNTIME.ready(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_wheels_members_are_extracted() {
+        let root = std::env::temp_dir().join(format!("teams-matting-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let wheel = root.join("w.whl");
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&wheel).unwrap());
+            z.start_file("a/lib.so", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"lib").unwrap();
+            z.start_file("a/other", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"no").unwrap();
+            z.finish().unwrap();
+        }
+        extract(&wheel, &[("a/lib.so", "lib.so")], &root).unwrap();
+        assert_eq!(std::fs::read(root.join("lib.so")).unwrap(), b"lib");
+        assert!(!root.join("other").exists());
+        assert!(extract(&wheel, &[("missing", "m")], &root).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_release_urls_name_the_files() {
+        for pack in [MODEL_FP16, MODEL_FP32] {
+            for s in pack.sources {
+                if let Source::File { name, url, .. } = s {
+                    assert!(url.starts_with("https://github.com/AugusDogus/teams-rs/releases/download/"), "{url}");
+                    assert!(url.ends_with(&format!("{}-{name}", pack.id)), "{url}");
+                }
+            }
+        }
+    }
+}

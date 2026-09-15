@@ -1,0 +1,10 @@
+MediaPipe Selfie Segmentation model (assets/models/selfie_segmentation.onnx).
+Copyright 2021 The MediaPipe Authors.
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Google's MediaPipe selfie segmentation model (the general, 256×256 variant),
+in the ONNX export published at
+https://huggingface.co/onnx-community/mediapipe_selfie_segmentation
+(onnx/model.onnx), unchanged; the client pins its batch dimension to one
+when it loads it. It separates the person in a camera frame from the room
+behind them, for the camera's background effects.

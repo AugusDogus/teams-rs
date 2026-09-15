@@ -1,0 +1,18 @@
+[package]
+name = "teams-matting"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "The camera's person matting for the Teams client: SAM2Matting on ONNX Runtime"
+
+[dependencies]
+# ONNX Runtime without an execution provider of its own: the binary that
+# links this crate picks the provider (the app WebGPU, the NVIDIA helper
+# TensorRT for RTX), and cargo's feature unification gives the runtime here
+# that binary's build.
+ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-native"] }
+anyhow = "1"
+log = "0.4"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }

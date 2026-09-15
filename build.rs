@@ -1,9 +1,16 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "build/ort_dylibs.rs"]
+mod ort_dylibs;
+
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_macos_helper();
     }
+    // The camera matting's WebGPU provider loads Dawn as a shared object.
+    println!("cargo:rerun-if-env-changed=TEAMS_ORT_LIBS");
+    let dawn = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") { "libwebgpu_dawn.dylib" } else { "libwebgpu_dawn.so" };
+    ort_dylibs::stage(&[dawn], &[]);
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
