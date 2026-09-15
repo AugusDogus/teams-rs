@@ -1275,8 +1275,7 @@ impl AppRoot {
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.lightbox = Some(oid1.clone());
-                                this.lightbox_zoom = 1.0;
-                                this.lightbox_pan = (0., 0.);
+                                this.lightbox_view.reset();
                                 this.fetch_message_image_fullsize(oid1.clone(), cx);
                                 cx.notify();
                             }))
@@ -1312,21 +1311,6 @@ impl AppRoot {
 
     /// Cursor-anchored zoom, ported from Zed's image viewer: keep the point
     /// under `center` stationary while the scale changes.
-    pub(super) fn lightbox_set_zoom(&mut self, new_zoom: f32, center: Option<(f32, f32)>, viewport: (f32, f32)) {
-        let old_zoom = self.lightbox_zoom;
-        self.lightbox_zoom = new_zoom.clamp(1.0, 20.0);
-        if let Some((cx_, cy)) = center {
-            let rel = (cx_ - viewport.0 / 2., cy - viewport.1 / 2.);
-            let off = (rel.0 - self.lightbox_pan.0, rel.1 - self.lightbox_pan.1);
-            let ratio = self.lightbox_zoom / old_zoom;
-            self.lightbox_pan.0 += off.0 * (1.0 - ratio);
-            self.lightbox_pan.1 += off.1 * (1.0 - ratio);
-        }
-        if self.lightbox_zoom <= 1.0 + f32::EPSILON {
-            self.lightbox_pan = (0., 0.);
-        }
-    }
-
     /// 20x), dragging pans, clicking the image toggles fit/2x, clicking the
     /// backdrop dismisses.
     pub(super) fn render_lightbox(&mut self, oid: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1340,9 +1324,9 @@ impl AppRoot {
         // Fit the intrinsic size into 92% of the window, then apply zoom.
         let (iw, ih) = dims.unwrap_or((1280., 960.));
         let fit = (vw * 0.92 / iw).min(vh * 0.92 / ih).min(1.0);
-        let scale = fit * self.lightbox_zoom;
+        let scale = fit * self.lightbox_view.zoom;
         let (w, h) = (iw * scale, ih * scale);
-        let (pan_x, pan_y) = self.lightbox_pan;
+        let (pan_x, pan_y) = self.lightbox_view.pan;
         let menu_oid = oid.to_string();
         crate::ui::motion::modal_in("lightbox-in", div()
             .id("lightbox")
@@ -1354,57 +1338,33 @@ impl AppRoot {
             .overflow_hidden()
             .bg(gpui::hsla(0., 0., 0., 0.75))
             .occlude()
-            .when(self.lightbox_drag.is_some(), |d| d.cursor_grabbing())
+            .when(self.lightbox_view.dragging(), |d| d.cursor_grabbing())
             .children(self.render_toast(cx))
             .on_click(cx.listener(|this, _, _, cx| {
                 // A pan that happens to end over the backdrop is not a dismiss.
-                if !this.lightbox_dragged {
+                if !this.lightbox_view.dragged {
                     this.close_layer(overlay::Layer::Lightbox, cx);
                 }
-                this.lightbox_dragged = false;
+                this.lightbox_view.dragged = false;
                 cx.notify();
             }))
             .on_scroll_wheel(cx.listener(move |this, e: &gpui::ScrollWheelEvent, _, cx| {
-                // Zed's delta -> factor mapping (SCROLL_LINE_MULTIPLIER = 20).
-                let dy = match e.delta {
-                    gpui::ScrollDelta::Pixels(p) => f32::from(p.y),
-                    gpui::ScrollDelta::Lines(l) => l.y * 20.0,
-                };
-                let factor = if dy > 0.0 {
-                    1.0 + dy.abs() * 0.01
-                } else {
-                    1.0 / (1.0 + dy.abs() * 0.01)
-                };
-                this.lightbox_set_zoom(
-                    this.lightbox_zoom * factor,
-                    Some((f32::from(e.position.x), f32::from(e.position.y))),
-                    (vw, vh),
-                );
+                this.lightbox_view.wheel(&e.delta, (f32::from(e.position.x), f32::from(e.position.y)), (0., 0.), (vw, vh));
                 cx.notify();
             }))
             .on_pinch(cx.listener(move |this, e: &gpui::PinchEvent, _, cx| {
-                this.lightbox_set_zoom(
-                    this.lightbox_zoom * (1.0 + e.delta),
-                    Some((f32::from(e.position.x), f32::from(e.position.y))),
-                    (vw, vh),
-                );
+                let zoom = this.lightbox_view.zoom * (1.0 + e.delta);
+                this.lightbox_view.set_zoom(zoom, Some((f32::from(e.position.x), f32::from(e.position.y))), (0., 0.), (vw, vh));
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                if let Some((lx, ly)) = this.lightbox_drag {
-                    let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
-                    if (x - lx).abs() + (y - ly).abs() > 1.0 {
-                        this.lightbox_dragged = true;
-                    }
-                    this.lightbox_pan.0 += x - lx;
-                    this.lightbox_pan.1 += y - ly;
-                    this.lightbox_drag = Some((x, y));
+                if this.lightbox_view.drag_to((f32::from(e.position.x), f32::from(e.position.y))) {
                     cx.notify();
                 }
             }))
             .on_mouse_up(
                 gpui::MouseButton::Left,
-                cx.listener(|this, _, _, _| this.lightbox_drag = None),
+                cx.listener(|this, _, _, _| this.lightbox_view.end_drag()),
             )
             .children(image.map(|image| {
                 div()
@@ -1423,9 +1383,9 @@ impl AppRoot {
                     .h(px(h))
                     .flex_none()
                     .map(|d| {
-                        if self.lightbox_drag.is_some() {
+                        if self.lightbox_view.dragging() {
                             d.cursor_grabbing()
-                        } else if self.lightbox_zoom > 1.0 {
+                        } else if self.lightbox_view.zoomed() {
                             d.cursor_grab()
                         } else {
                             d.cursor_pointer()
@@ -1434,9 +1394,7 @@ impl AppRoot {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                            this.lightbox_drag =
-                                Some((f32::from(e.position.x), f32::from(e.position.y)));
-                            this.lightbox_dragged = false;
+                            this.lightbox_view.begin_drag((f32::from(e.position.x), f32::from(e.position.y)));
                             cx.notify();
                         }),
                     )
@@ -1445,21 +1403,13 @@ impl AppRoot {
                     // stop_propagation would leave the pan stuck to the cursor.
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.lightbox_drag = None;
+                        this.lightbox_view.end_drag();
                         // A drag that ends here is a pan, not a toggle request.
-                        if !this.lightbox_dragged {
-                            if this.lightbox_zoom > 1.0 {
-                                this.lightbox_set_zoom(1.0, None, (vw, vh));
-                            } else {
-                                let p = e.position();
-                                this.lightbox_set_zoom(
-                                    2.0,
-                                    Some((f32::from(p.x), f32::from(p.y))),
-                                    (vw, vh),
-                                );
-                            }
+                        if !this.lightbox_view.dragged {
+                            let p = e.position();
+                            this.lightbox_view.toggle((f32::from(p.x), f32::from(p.y)), (0., 0.), (vw, vh));
                         }
-                        this.lightbox_dragged = false;
+                        this.lightbox_view.dragged = false;
                         cx.notify();
                     }))
                     .child(gpui::img(image).size_full().rounded(px(6.)))

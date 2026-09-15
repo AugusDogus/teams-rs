@@ -273,6 +273,7 @@ impl AppRoot {
         self.call_people_open = false;
         self.call_chat_direct = None;
         self.call_chat_unseen = 0;
+        self.share_view.reset();
         self.video_images.clear();
         self.close_call_window(cx);
         cx.notify();
@@ -1303,6 +1304,10 @@ impl AppRoot {
         } else {
             None
         };
+        if stage_slot.is_none() {
+            // The next share starts fitted.
+            self.share_view.reset();
+        }
         let has_stage = stage_slot.is_some();
         let cols = if has_stage {
             count.max(1)
@@ -1550,8 +1555,18 @@ impl AppRoot {
                             .map(|(_, f)| (f.width.max(1) as f32, f.height.max(1) as f32))
                             .unwrap_or((16., 9.));
                         let scale = (f32::from(stage_w) / fw).min(f32::from(stage_h) / fh);
+                        // The viewer's look at it: the wheel zooms about the
+                        // pointer, a drag pans, a double-click toggles fit and 2x.
+                        let view = self.share_view;
+                        let zone = self.share_zone.clone();
+                        let stage_box = move || {
+                            let b = zone.get().unwrap_or_default();
+                            ((f32::from(b.origin.x), f32::from(b.origin.y)), (f32::from(b.size.width), f32::from(b.size.height)))
+                        };
+                        let at = |p: gpui::Point<Pixels>| (f32::from(p.x), f32::from(p.y));
                         d.child(
                             div()
+                                .id("share-stage")
                                 .h(stage_h)
                                 .w_full()
                                 .flex_none()
@@ -1562,7 +1577,68 @@ impl AppRoot {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(gpui::img(img).w(px(fw * scale)).h(px(fh * scale)).rounded(px(12.)).object_fit(gpui::ObjectFit::Fill))
+                                .map(|d| {
+                                    if view.dragging() {
+                                        d.cursor_grabbing()
+                                    } else if view.zoomed() {
+                                        d.cursor_grab()
+                                    } else {
+                                        d
+                                    }
+                                })
+                                .child(zone_recorder(&self.share_zone))
+                                .child(
+                                    gpui::img(img)
+                                        .relative()
+                                        .left(px(view.pan.0))
+                                        .top(px(view.pan.1))
+                                        .w(px(fw * scale * view.zoom))
+                                        .h(px(fh * scale * view.zoom))
+                                        .flex_none()
+                                        .rounded(px(12.))
+                                        .object_fit(gpui::ObjectFit::Fill),
+                                )
+                                .on_scroll_wheel(cx.listener({
+                                    let stage_box = stage_box.clone();
+                                    move |this, e: &gpui::ScrollWheelEvent, _, cx| {
+                                        let (origin, size) = stage_box();
+                                        this.share_view.wheel(&e.delta, at(e.position), origin, size);
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_pinch(cx.listener({
+                                    let stage_box = stage_box.clone();
+                                    move |this, e: &gpui::PinchEvent, _, cx| {
+                                        let (origin, size) = stage_box();
+                                        let zoom = this.share_view.zoom * (1. + e.delta);
+                                        this.share_view.set_zoom(zoom, Some(at(e.position)), origin, size);
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                        if this.share_view.zoomed() {
+                                            this.share_view.begin_drag(at(e.position));
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                                    if this.share_view.drag_to(at(e.position)) {
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.share_view.end_drag()))
+                                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                                    this.share_view.end_drag();
+                                    if e.click_count() == 2 && !this.share_view.dragged {
+                                        let (origin, size) = stage_box();
+                                        this.share_view.toggle(at(e.position()), origin, size);
+                                    }
+                                    this.share_view.dragged = false;
+                                    cx.notify();
+                                }))
                                 .child(
                                     div()
                                         .absolute()

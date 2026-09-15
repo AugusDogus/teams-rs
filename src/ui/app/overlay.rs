@@ -301,8 +301,7 @@ impl AppRoot {
             Layer::ImageMenu => self.image_menu = None,
             Layer::Lightbox => {
                 self.lightbox = None;
-                self.lightbox_drag = None;
-                self.lightbox_dragged = false;
+                self.lightbox_view.end_drag();
             }
             Layer::MembersMenu => {
                 self.members_menu = None;

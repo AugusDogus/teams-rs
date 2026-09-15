@@ -1334,13 +1334,11 @@ pub struct AppRoot {
     /// AMS object id of the message image expanded in the lightbox overlay.
     lightbox: Option<String>,
     /// Lightbox zoom factor: 1.0 = fit-to-window, up to 8x.
-    lightbox_zoom: f32,
-    /// Lightbox pan offset in px, applied relative to the centered position.
-    lightbox_pan: (f32, f32),
-    /// Last mouse position while dragging to pan the lightbox image.
-    lightbox_drag: Option<(f32, f32)>,
-    /// True once a lightbox drag actually moved (suppresses the click toggle).
-    lightbox_dragged: bool,
+    lightbox_view: super::zoom::ZoomPan,
+    /// The shared screen on the stage, zoomed and panned by the viewer.
+    share_view: super::zoom::ZoomPan,
+    /// The stage's painted bounds, which the zoom is about.
+    share_zone: Zone,
     /// Display-time of the last cached message per conversation, plus which
     /// conversations we've already checked on disk (for cache prefetching).
     cache_last_time: HashMap<String, String>,
@@ -2307,10 +2305,9 @@ impl AppRoot {
             reminders_fired: HashSet::new(),
             window_handle: window.window_handle(),
             lightbox: None,
-            lightbox_zoom: 1.0,
-            lightbox_pan: (0., 0.),
-            lightbox_drag: None,
-            lightbox_dragged: false,
+            lightbox_view: super::zoom::ZoomPan::new(20.),
+            share_view: super::zoom::ZoomPan::new(8.),
+            share_zone: Zone::default(),
             cache_last_time: HashMap::new(),
             cache_checked: std::collections::HashSet::new(),
             preview_backfilled: HashMap::new(),

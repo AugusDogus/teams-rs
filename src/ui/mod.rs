@@ -15,6 +15,7 @@ mod scroll_list_tests;
 mod scroll_target;
 mod scrollbar;
 mod settings;
+mod zoom;
 pub mod streamer;
 pub mod icons;
 
