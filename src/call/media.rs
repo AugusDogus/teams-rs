@@ -206,9 +206,10 @@ impl VideoCaps {
     }
 
     /// The largest 16:9 size of the usual ladder that fits `max_fs` (and
-    /// the source), with the bitrate that suits it, capped by `max_br`.
+    /// the source), with the bitrate that suits it (what the web client
+    /// spends at each size when the SFU allows it), capped by `max_br`.
     pub fn target(&self, src_w: usize, src_h: usize) -> (usize, usize, u32) {
-        const LADDER: [(usize, usize, u32); 7] = [(1280, 720, 1_200), (960, 540, 800), (854, 480, 600), (640, 360, 400), (480, 270, 250), (320, 180, 150), (160, 90, 60)];
+        const LADDER: [(usize, usize, u32); 7] = [(1280, 720, 2_500), (960, 540, 1_500), (854, 480, 1_000), (640, 360, 700), (480, 270, 400), (320, 180, 250), (160, 90, 100)];
         let fits = |w: usize, h: usize| (w.div_ceil(16) * h.div_ceil(16)) as u32 <= self.max_fs;
         let (w, h, br) = LADDER.iter().copied().find(|&(w, h, _)| fits(w, h) && w <= src_w.max(160) && h <= src_h.max(90)).unwrap_or(LADDER[6]);
         (w, h, br.min(self.max_br_kbps.max(50)))
@@ -1801,7 +1802,7 @@ fn camera_loop(
             .profile(Profile::Baseline);
         Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).context("h264 encoder")
     };
-    let mut enc = make_encoder(1_200, fps as f32)?;
+    let mut enc = make_encoder(2_500, fps as f32)?;
     // The size, rate and bitrate the SFU last asked for; none until it has
     // (it forwards nothing it hasn't asked for).
     let mut applied: Option<VideoCaps> = None;
@@ -2177,14 +2178,14 @@ mod caps_tests {
     fn the_sfus_fmt_params_pick_a_size_from_the_ladder() {
         let caps = VideoCaps::parse("KeyFrame=1;max-br=208;max-fps=1500.000000;max-fs=240;max-mbps=3600;sequence-number=0;ssrc=2744723179;profile-level-id=42C02A;packetization-mode=1");
         assert_eq!(caps, VideoCaps { max_fs: 240, max_fps: 1500, max_br_kbps: 208 });
-        assert_eq!(caps.target(1280, 720), (320, 180, 150));
+        assert_eq!(caps.target(1280, 720), (320, 180, 208), "the SFU's cap holds when it's the lower");
         assert_eq!(caps.fps(), 15.);
         let caps = VideoCaps::parse("max-fs=920;max-fps=3000;max-br=2000");
-        assert_eq!(caps.target(1280, 720), (640, 360, 400));
+        assert_eq!(caps.target(1280, 720), (640, 360, 700));
         let caps = VideoCaps::parse("max-fs=3600;max-fps=3000;max-br=1000");
         assert_eq!(caps.target(1280, 720), (1280, 720, 1000));
-        assert_eq!(caps.target(640, 360), (640, 360, 400), "never above the source");
-        assert_eq!(VideoCaps::parse("nothing").target(1280, 720), (1280, 720, 1200));
+        assert_eq!(caps.target(640, 360), (640, 360, 700), "never above the source");
+        assert_eq!(VideoCaps::parse("nothing").target(1280, 720), (1280, 720, 2500));
     }
 
     #[test]
