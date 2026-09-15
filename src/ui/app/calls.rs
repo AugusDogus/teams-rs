@@ -379,6 +379,34 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// A word over the camera tile while the background's model loads (the
+    /// picture goes out as it is until then), or when it has failed.
+    pub(super) fn background_status_pill(&self, background: &crate::call::background::Background, t: Theme) -> Option<AnyElement> {
+        use crate::call::background::{matting_status, Background, MattingStatus};
+        if *background == Background::Off {
+            return None;
+        }
+        let (text, colour) = match matting_status() {
+            MattingStatus::Loading => ("Setting up the background…", t.text),
+            MattingStatus::Failed => ("Background unavailable", t.danger),
+            MattingStatus::Off | MattingStatus::Ready => return None,
+        };
+        Some(
+            div()
+                .absolute()
+                .bottom(px(8.))
+                .left(px(8.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .bg(t.overlay_strong)
+                .text_size(px(11.))
+                .text_color(colour)
+                .child(text)
+                .into_any_element(),
+        )
+    }
+
     /// Switch a device mid-call and close the popover.
     pub(super) fn pick_call_device(&mut self, which: DevicePicker, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         match which {
@@ -1074,9 +1102,11 @@ impl AppRoot {
                                     .h(px(130.))
                                     .rounded(px(10.))
                                     .overflow_hidden()
+                                    .relative()
                                     .border_2()
                                     .border_color(if speaking && mic_on { t.accent } else { gpui::transparent_black() })
                                     .child(gpui::img(img).size_full().rounded(px(8.)).object_fit(gpui::ObjectFit::Cover))
+                                    .children(self.background_status_pill(&pre.background, t))
                                     .into_any_element(),
                                 None => div()
                                     .rounded_full()
@@ -1357,6 +1387,10 @@ impl AppRoot {
         };
         if !in_roster {
             let el = tile(self.my_name.clone(), self.my_id.clone(), Some(self.my_id.clone()), true, muted, speaking, video.get(&LOCAL_PREVIEW).cloned(), cx);
+            let el = match self.background_status_pill(&self.prefs.camera_background, t) {
+                Some(pill) if self.call_camera => div().relative().child(el).child(pill),
+                _ => el,
+            };
             push(el, &mut grid, &mut row, &mut in_row);
         }
         // Incoming audio is one mix; the SFU names the dominant speaker on

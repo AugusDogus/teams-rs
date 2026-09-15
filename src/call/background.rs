@@ -144,6 +144,29 @@ static SHARED: Mutex<Option<Arc<Matting>>> = Mutex::new(None);
 /// How long an unused engine is kept before it is let go.
 const LINGER: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Where the process's matting engine stands, for the camera tile to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MattingStatus {
+    /// No engine: the background is off.
+    Off,
+    /// Loading the model (seconds; the NVIDIA helper's first run longer).
+    Loading,
+    /// Alphas are coming.
+    Ready,
+    /// The engine stopped (the log says why); frames go out as they are.
+    Failed,
+}
+
+pub fn matting_status() -> MattingStatus {
+    let slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    match slot.as_ref() {
+        None => MattingStatus::Off,
+        Some(m) if !m.alive() => MattingStatus::Failed,
+        Some(m) if m.latest().is_some() => MattingStatus::Ready,
+        Some(_) => MattingStatus::Loading,
+    }
+}
+
 /// The matting on its own thread.
 pub struct Matting {
     inbox: Arc<(Mutex<Mailbox>, Condvar)>,
