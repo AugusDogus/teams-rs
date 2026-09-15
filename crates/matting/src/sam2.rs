@@ -333,6 +333,19 @@ impl Tracker {
         Ok(alpha)
     }
 
+    /// Run each graph once on an empty frame, so a provider's first-run
+    /// work (kernels compiled on first use) is paid before the camera's
+    /// first frame rather than on it. Leaves the tracker reset.
+    pub fn warm_up(&mut self) -> Result<()> {
+        let g = self.geometry;
+        let image = vec![0f32; 3 * g.side * g.side];
+        let centre = (g.side / 2) as f32;
+        self.start(&image, &[Point { x: centre, y: centre, mark: Mark::Person }])?;
+        self.next(&image)?;
+        self.reset();
+        Ok(())
+    }
+
     /// The next frame of the person being tracked.
     pub fn next(&mut self, image: &[f32]) -> Result<Step> {
         let cond = self.cond.clone().context("no prompted frame: start the tracker first")?;

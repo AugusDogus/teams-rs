@@ -81,6 +81,7 @@ fn run(a: Args) -> Result<()> {
     let tracker = sam2::Tracker::load(&sam2::Files::in_dir(&models), a.side, &providers(a.cache.as_deref()), engines.as_ref())?;
     let prompt = teams_matting::prompt::Prompt::load(&providers(a.cache.as_deref()), engines.as_ref())?;
     let mut engine = Engine::new(tracker, prompt);
+    engine.warm_up()?;
     log::info!("matting-nv: ready in {:.1} s", started.elapsed().as_secs_f32());
 
     let stdin = std::io::stdin();

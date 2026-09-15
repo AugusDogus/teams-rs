@@ -367,7 +367,9 @@ impl Local {
         let providers = vec![ort::ep::WebGPU::default().build().error_on_failure()];
         let tracker = teams_matting::sam2::Tracker::load(&teams_matting::sam2::Files::in_dir(&dir), teams_matting::SIDE, &providers, None)?;
         let prompt = teams_matting::prompt::Prompt::load(&providers, None)?;
-        Ok(Self { engine: teams_matting::Engine::new(tracker, prompt) })
+        let mut engine = teams_matting::Engine::new(tracker, prompt);
+        engine.warm_up()?;
+        Ok(Self { engine })
     }
 }
 

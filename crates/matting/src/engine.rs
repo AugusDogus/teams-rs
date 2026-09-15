@@ -82,6 +82,17 @@ impl Engine {
         self.tracker.geometry().side()
     }
 
+    /// Pay the provider's first-run costs now (see [`Tracker::warm_up`]).
+    pub fn warm_up(&mut self) -> Result<()> {
+        let started = std::time::Instant::now();
+        let g = self.tracker.geometry();
+        let blank = vec![0u8; g.side * g.side * 3];
+        self.prompt.probability(&blank, g.side)?;
+        self.tracker.warm_up()?;
+        log::info!("matting: warmed up in {:.1} s", started.elapsed().as_secs_f32());
+        Ok(())
+    }
+
     /// Forget the person: the next frame is prompted afresh (a new camera,
     /// a new call).
     pub fn reset(&mut self) {
