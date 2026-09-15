@@ -47,7 +47,9 @@ impl AppRoot {
         if self.call.is_some() {
             return; // already in a call
         }
-        self.prejoin = Some(PreJoin::new(url, target, cx));
+        let mut pre = PreJoin::new(url, target, cx);
+        pre.background = self.prefs.camera_background.clone();
+        self.prejoin = Some(pre);
         self.open_call_window(cx);
         self.start_call_tick(cx);
         cx.notify();
@@ -123,7 +125,7 @@ impl AppRoot {
         self.call_speaker_device = pre.speaker_device.clone();
         self.call_devices = None;
         if pre.camera_on {
-            handle.set_camera(Some(self.call_camera_source.clone()));
+            handle.set_camera(Some((self.call_camera_source.clone(), self.prefs.camera_background.clone())));
         }
         self.call = Some(handle);
         self.call_muted = !pre.mic_on;
@@ -275,7 +277,7 @@ impl AppRoot {
     pub(super) fn toggle_camera(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = &self.call {
             self.call_camera = !self.call_camera;
-            call.set_camera(self.call_camera.then(|| self.call_camera_source.clone()));
+            call.set_camera(self.call_camera.then(|| (self.call_camera_source.clone(), self.prefs.camera_background.clone())));
             if !self.call_camera {
                 self.video_images.remove(&LOCAL_PREVIEW);
             }
@@ -295,12 +297,93 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// The background picker's entries, as device entries: blur, the
+    /// picture in use, and a way to choose another.
+    pub(super) fn background_entries(&self) -> Vec<AudioDevice> {
+        use crate::call::background::Background;
+        let mut entries = vec![AudioDevice { id: "blur".into(), name: "Blur".into() }];
+        if let Background::Image(path) = &self.prefs.camera_background {
+            entries.push(AudioDevice { id: format!("image:{}", path.display()), name: self.prefs.camera_background.label() });
+        }
+        entries.push(AudioDevice { id: "pick".into(), name: "Choose a picture…".into() });
+        entries
+    }
+
+    /// The entry id a background is shown selected by (`None` for off).
+    pub(super) fn background_entry_id(background: &crate::call::background::Background) -> Option<String> {
+        use crate::call::background::Background;
+        match background {
+            Background::Off => None,
+            Background::Blur => Some("blur".into()),
+            Background::Image(path) => Some(format!("image:{}", path.display())),
+        }
+    }
+
+    /// A background entry picked (on the pre-join screen or in a call).
+    pub(super) fn choose_background_entry(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::call::background::Background;
+        match id.as_deref() {
+            None => self.set_camera_background(Background::Off, cx),
+            Some("blur") => self.set_camera_background(Background::Blur, cx),
+            Some("pick") => self.pick_background_image(window, cx),
+            Some(image) => {
+                if let Some(path) = image.strip_prefix("image:") {
+                    self.set_camera_background(Background::Image(path.into()), cx);
+                }
+            }
+        }
+    }
+
+    /// Keep the background choice, and put it on the camera wherever it is
+    /// running: the pre-join preview, or the call.
+    pub(super) fn set_camera_background(&mut self, background: crate::call::background::Background, cx: &mut Context<Self>) {
+        if background != crate::call::background::Background::Off {
+            // The weights (and an NVIDIA runtime) come first, under their terms.
+            let plan = crate::call::background::Plan::for_this_machine();
+            if !plan.ready() {
+                self.offer_matting_setup(plan, background, cx);
+                return;
+            }
+        }
+        self.prefs.camera_background = background.clone();
+        self.prefs.save();
+        if let Some(p) = &mut self.prejoin {
+            p.background = background.clone();
+            p.restart_camera_preview();
+        }
+        if let (Some(call), true) = (&self.call, self.call_camera) {
+            call.set_camera(Some((self.call_camera_source.clone(), background)));
+        }
+        cx.notify();
+    }
+
+    /// The desktop's file picker for a background picture.
+    fn pick_background_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match picked.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            if let Some(path) = path {
+                let _ = this.update(cx, |this, cx| this.set_camera_background(crate::call::background::Background::Image(path), cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Switch a device mid-call and close the popover.
-    pub(super) fn pick_call_device(&mut self, which: DevicePicker, id: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn pick_call_device(&mut self, which: DevicePicker, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         match which {
             DevicePicker::Mic => self.call_mic_device = id,
             DevicePicker::Speaker => self.call_speaker_device = id,
             DevicePicker::Camera => {}
+            DevicePicker::Background => {
+                self.call_devices = None;
+                self.choose_background_entry(id, window, cx);
+                return;
+            }
         }
         if let Some(call) = &self.call {
             call.set_devices(self.call_mic_device.clone(), self.call_speaker_device.clone());
@@ -311,11 +394,11 @@ impl AppRoot {
 
     /// The in-call device popover: mic and speaker lists, current one checked.
     pub(super) fn render_call_devices(&self, devices: &CallDevices, t: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let section = |which: DevicePicker, title: &'static str, list: &[AudioDevice], selected: Option<&str>, cx: &mut Context<Self>| {
+        let section = |which: DevicePicker, title: &'static str, none: &'static str, list: &[AudioDevice], selected: Option<&str>, cx: &mut Context<Self>| {
             let mut col = v_flex().gap(px(1.)).child(
                 div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child(title),
             );
-            let mut entries: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
+            let mut entries: Vec<(Option<String>, String)> = vec![(None, none.into())];
             entries.extend(list.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
             for (id, name) in entries {
                 let is_sel = id.as_deref() == selected;
@@ -342,9 +425,9 @@ impl AppRoot {
                                 .overflow_hidden()
                                 .child(name),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.pick_call_device(which, id_for_click.clone(), cx);
+                            this.pick_call_device(which, id_for_click.clone(), window, cx);
                         })),
                 );
             }
@@ -364,8 +447,9 @@ impl AppRoot {
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(section(DevicePicker::Mic, "Microphone", &devices.inputs, self.call_mic_device.as_deref(), cx))
-            .child(section(DevicePicker::Speaker, "Speaker", &devices.outputs, self.call_speaker_device.as_deref(), cx))
+            .child(section(DevicePicker::Mic, "Microphone", "System default", &devices.inputs, self.call_mic_device.as_deref(), cx))
+            .child(section(DevicePicker::Speaker, "Speaker", "System default", &devices.outputs, self.call_speaker_device.as_deref(), cx))
+            .child(section(DevicePicker::Background, "Background", "None", &self.background_entries(), Self::background_entry_id(&self.prefs.camera_background).as_deref(), cx))
             .into_any_element()
     }
 
@@ -672,6 +756,8 @@ impl AppRoot {
         let mic_name = PreJoin::device_name(&pre.inputs, pre.mic_device.as_deref());
         let spk_name = PreJoin::device_name(&pre.outputs, pre.speaker_device.as_deref());
         let cam_default = pre.camera_default_label();
+        let bg_entries = self.background_entries();
+        let bg_selected = Self::background_entry_id(&pre.background);
         let cam_id = pre.camera_device.map(|i| i.to_string());
         let cam_name = PreJoin::device_name_or(&pre.cameras, cam_id.as_deref(), &cam_default);
 
@@ -701,6 +787,7 @@ impl AppRoot {
                             DevicePicker::Mic => "mic",
                             DevicePicker::Speaker => "volume-2",
                             DevicePicker::Camera => "video",
+                            DevicePicker::Background => "image",
                         },
                         15.,
                         t.text_secondary,
@@ -770,8 +857,15 @@ impl AppRoot {
                                     .overflow_hidden()
                                     .child(name),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
+                                if which == DevicePicker::Background {
+                                    if let Some(p) = &mut this.prejoin {
+                                        p.picker = None;
+                                    }
+                                    this.choose_background_entry(id_for_click.clone(), window, cx);
+                                    return;
+                                }
                                 if let Some(p) = &mut this.prejoin {
                                     match which {
                                         DevicePicker::Mic => {
@@ -783,6 +877,7 @@ impl AppRoot {
                                             p.camera_device = id_for_click.as_deref().and_then(|s| s.parse().ok());
                                             p.restart_camera_preview();
                                         }
+                                        DevicePicker::Background => {}
                                     }
                                     p.picker = None;
                                     cx.notify();
@@ -834,6 +929,16 @@ impl AppRoot {
             cam_id.as_deref(),
             cam_default.clone(),
             pre.picker == Some(DevicePicker::Camera),
+            cx,
+        );
+        let bg_row = device_row(
+            DevicePicker::Background,
+            "Background",
+            pre.background.label(),
+            &bg_entries,
+            bg_selected.as_deref(),
+            "None".into(),
+            pre.picker == Some(DevicePicker::Background),
             cx,
         );
 
@@ -1034,7 +1139,8 @@ impl AppRoot {
                             )
                             .child(mic_row)
                             .child(spk_row)
-                            .child(cam_row),
+                            .child(cam_row)
+                            .child(bg_row),
                     )
                     // Footer
                     .child(

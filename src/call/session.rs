@@ -182,8 +182,8 @@ mod target_tests {
 
 enum CallControl {
     SetMuted(bool),
-    /// Turn the camera on (from a source) or off.
-    SetCamera(Option<CameraSource>),
+    /// Turn the camera on (from a source, under a background effect) or off.
+    SetCamera(Option<(CameraSource, crate::call::background::Background)>),
     /// Start or stop sharing the screen.
     SetScreenShare(bool),
     /// Switch mic/speaker (`None` = system default).
@@ -295,8 +295,8 @@ impl CallHandle {
     }
 
     /// Start sending the camera from `source` or stop it (`None`).
-    pub fn set_camera(&self, source: Option<CameraSource>) {
-        let _ = self.control.send(CallControl::SetCamera(source));
+    pub fn set_camera(&self, camera: Option<(CameraSource, crate::call::background::Background)>) {
+        let _ = self.control.send(CallControl::SetCamera(camera));
     }
 
     /// Start (opens the desktop's source picker) or stop sharing the screen.
@@ -731,7 +731,8 @@ async fn run_call(
                         // the channel), then the same signaling the web client
                         // does: declare our camera slot sendrecv and cap the
                         // send capabilities.
-                        call.set_camera(device.is_some(), device.clone().unwrap_or(CameraSource::Device(0)));
+                        let (source, background) = device.clone().unwrap_or((CameraSource::Device(0), Default::default()));
+                        call.set_camera(device.is_some(), source, background);
                         // TEAMS_DEBUG_SIGNAL_VIDEO_ONCE: after the first camera-on,
                         // toggle the capture without telling Teams (mimics the web
                         // client, whose stream stays sendrecv with the camera off).

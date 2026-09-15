@@ -1,0 +1,680 @@
+//! The camera's background effects, as the official client has them: the
+//! caller is matted out of each frame and the room behind them blurred or
+//! replaced by a picture, before the frame is previewed and encoded, so
+//! what the others see is what the pre-join preview shows.
+//!
+//! The matting is SAM2Matting on the GPU (see the `teams-matting` crate):
+//! in this process on ONNX Runtime's WebGPU provider, or, on an NVIDIA
+//! card with the TensorRT for RTX runtime fetched, in the `teams-matting-nv`
+//! helper process. Either way it runs on its own thread with a one-frame
+//! mailbox: the camera thread hands it the latest frame and composites with
+//! the latest alpha it has, so the camera's rate never waits on the model.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+use anyhow::{Context as _, Result};
+use serde::{Deserialize, Serialize};
+use teams_matting::pack::{Pack, MODEL_FP16, MODEL_FP32, NVIDIA_RUNTIME};
+use teams_matting::{frame, protocol};
+
+/// What is done with the room behind the caller.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "path", rename_all = "snake_case")]
+pub enum Background {
+    /// The camera as it is.
+    #[default]
+    Off,
+    /// The room blurred, the caller sharp.
+    Blur,
+    /// A picture of the user's choosing in place of the room.
+    Image(PathBuf),
+}
+
+impl Background {
+    /// What the picker calls the choice.
+    pub fn label(&self) -> String {
+        match self {
+            Background::Off => "None".into(),
+            Background::Blur => "Blur".into(),
+            Background::Image(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Picture".into()),
+        }
+    }
+}
+
+/// The blur runs on the frame shrunk by this; a box blur of `BLUR_RADIUS`
+/// there, three times over (near a Gaussian), spreads to the scale of the
+/// official client's blur when brought back up.
+const BLUR_SHRINK: usize = 4;
+const BLUR_RADIUS: usize = 6;
+
+/// Where the packs live: the app's data directory, under `matting`.
+pub fn packs_root() -> PathBuf {
+    crate::store::data_dir().join("matting")
+}
+
+/// Where the matting runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// The `teams-matting-nv` helper on TensorRT for RTX.
+    Nvidia,
+    /// This process, on WebGPU.
+    WebGpu,
+}
+
+/// What this machine needs to matte: the backend and the packs it takes.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub backend: Backend,
+    pub model: Pack,
+    pub runtime: Option<Pack>,
+    pub helper: Option<PathBuf>,
+}
+
+impl Plan {
+    /// The plan for this machine: the NVIDIA helper when there's an NVIDIA
+    /// driver and the helper was built alongside the app, else WebGPU.
+    pub fn for_this_machine() -> Self {
+        let nvidia = Path::new("/proc/driver/nvidia/version").exists();
+        match (nvidia, helper_binary()) {
+            (true, Some(helper)) => Self { backend: Backend::Nvidia, model: MODEL_FP32, runtime: Some(NVIDIA_RUNTIME), helper: Some(helper) },
+            (true, None) => {
+                log::info!("background: an NVIDIA driver but no teams-matting-nv beside the app; matting on WebGPU");
+                Self::webgpu()
+            }
+            _ => Self::webgpu(),
+        }
+    }
+
+    fn webgpu() -> Self {
+        Self { backend: Backend::WebGpu, model: MODEL_FP16, runtime: None, helper: None }
+    }
+
+    /// The packs, whether fetched or not.
+    pub fn packs(&self) -> Vec<Pack> {
+        self.runtime.iter().chain(std::iter::once(&self.model)).copied().collect()
+    }
+
+    /// The packs still to fetch.
+    pub fn missing(&self) -> Vec<Pack> {
+        let root = packs_root();
+        self.packs().into_iter().filter(|p| !p.ready(&root)).collect()
+    }
+
+    pub fn ready(&self) -> bool {
+        self.missing().is_empty()
+    }
+}
+
+/// The helper next to the app's own executable, or where `TEAMS_MATTING_NV`
+/// points.
+fn helper_binary() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("TEAMS_MATTING_NV") {
+        let p = PathBuf::from(p);
+        return p.is_file().then_some(p);
+    }
+    let exe = std::env::current_exe().ok()?;
+    let beside = exe.parent()?.join("teams-matting-nv");
+    beside.is_file().then_some(beside)
+}
+
+/// One frame's alpha, at the model's square.
+pub struct AlphaFrame {
+    pub side: usize,
+    pub data: Vec<f32>,
+    pub present: bool,
+}
+
+#[derive(Default)]
+struct Mailbox {
+    /// The latest frame handed in, not yet taken.
+    frame: Option<Vec<u8>>,
+    stop: bool,
+}
+
+/// The matting on its own thread.
+pub struct Matting {
+    inbox: Arc<(Mutex<Mailbox>, Condvar)>,
+    latest: Arc<Mutex<Option<Arc<AlphaFrame>>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    side: usize,
+}
+
+impl Matting {
+    /// Start matting under `plan` (whose packs must be fetched). Frames
+    /// handed in before the model is loaded are dropped.
+    pub fn start(plan: Plan) -> Self {
+        let inbox: Arc<(Mutex<Mailbox>, Condvar)> = Default::default();
+        let latest: Arc<Mutex<Option<Arc<AlphaFrame>>>> = Default::default();
+        let (inbox2, latest2) = (inbox.clone(), latest.clone());
+        let thread = std::thread::Builder::new()
+            .name("teams-matting".into())
+            .spawn(move || {
+                if let Err(e) = matting_thread(plan, &inbox2, &latest2) {
+                    log::warn!("background: matting stopped, the camera goes out as it is: {e:#}");
+                }
+            })
+            .ok();
+        Self { inbox, latest, thread, side: teams_matting::SIDE }
+    }
+
+    /// The square frames are taken at.
+    pub fn side(&self) -> usize {
+        self.side
+    }
+
+    /// Hand in the latest frame (`side` by `side` RGB); an earlier one not
+    /// yet taken is dropped.
+    pub fn submit(&self, rgb_square: Vec<u8>) {
+        let (lock, cv) = &*self.inbox;
+        if let Ok(mut m) = lock.lock() {
+            m.frame = Some(rgb_square);
+            cv.notify_one();
+        }
+    }
+
+    /// The latest alpha, if any yet.
+    pub fn latest(&self) -> Option<Arc<AlphaFrame>> {
+        self.latest.lock().ok().and_then(|l| l.clone())
+    }
+}
+
+impl Drop for Matting {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.inbox;
+        if let Ok(mut m) = lock.lock() {
+            m.stop = true;
+            cv.notify_all();
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// The next frame handed in, or `None` to stop.
+fn next_frame(inbox: &(Mutex<Mailbox>, Condvar)) -> Option<Vec<u8>> {
+    let (lock, cv) = inbox;
+    let mut m = lock.lock().ok()?;
+    loop {
+        if m.stop {
+            return None;
+        }
+        if let Some(f) = m.frame.take() {
+            return Some(f);
+        }
+        m = cv.wait(m).ok()?;
+    }
+}
+
+trait Matter {
+    fn alpha(&mut self, rgb_square: &[u8]) -> Result<AlphaFrame>;
+}
+
+fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<Option<Arc<AlphaFrame>>>) -> Result<()> {
+    let mut matter: Box<dyn Matter> = match plan.backend {
+        Backend::Nvidia => match Helper::start(&plan) {
+            Ok(h) => Box::new(h),
+            Err(e) => {
+                log::warn!("background: the NVIDIA helper didn't start ({e:#}); matting on WebGPU instead");
+                let fallback = Plan::webgpu();
+                anyhow::ensure!(fallback.ready(), "the WebGPU weights aren't fetched either");
+                Box::new(Local::start(&fallback)?)
+            }
+        },
+        Backend::WebGpu => Box::new(Local::start(&plan)?),
+    };
+    let (mut frames, mut spent, mut reported) = (0u32, 0f32, Instant::now());
+    while let Some(frame) = next_frame(inbox) {
+        let started = Instant::now();
+        let alpha = matter.alpha(&frame)?;
+        if let Ok(mut l) = latest.lock() {
+            *l = Some(Arc::new(alpha));
+        }
+        frames += 1;
+        spent += started.elapsed().as_secs_f32() * 1000.;
+        if reported.elapsed().as_secs() >= 10 {
+            log::info!("background: matting {:.1} ms a frame over {frames} frames ({:?})", spent / frames.max(1) as f32, plan.backend);
+            frames = 0;
+            spent = 0.;
+            reported = Instant::now();
+        }
+    }
+    Ok(())
+}
+
+/// The engine in this process, on WebGPU.
+struct Local {
+    engine: teams_matting::Engine,
+}
+
+impl Local {
+    fn start(plan: &Plan) -> Result<Self> {
+        teams_matting::init_runtime();
+        let dir = plan.model.dir(&packs_root());
+        let providers = vec![ort::ep::WebGPU::default().build().error_on_failure()];
+        let tracker = teams_matting::sam2::Tracker::load(&teams_matting::sam2::Files::in_dir(&dir), teams_matting::SIDE, &providers)?;
+        let prompt = teams_matting::prompt::Prompt::load(&providers)?;
+        Ok(Self { engine: teams_matting::Engine::new(tracker, prompt) })
+    }
+}
+
+impl Matter for Local {
+    fn alpha(&mut self, rgb_square: &[u8]) -> Result<AlphaFrame> {
+        let a = self.engine.alpha(rgb_square)?;
+        Ok(AlphaFrame { side: a.side, data: a.data.to_vec(), present: a.present })
+    }
+}
+
+/// The `teams-matting-nv` helper process.
+struct Helper {
+    child: std::process::Child,
+    /// Its input; taken back and closed to end it.
+    stdin: Option<std::io::BufWriter<std::process::ChildStdin>>,
+    stdout: std::io::BufReader<std::process::ChildStdout>,
+    side: u32,
+    alpha: Vec<f32>,
+    scratch: Vec<u8>,
+}
+
+impl Helper {
+    fn start(plan: &Plan) -> Result<Self> {
+        let helper = plan.helper.clone().context("no helper binary")?;
+        let runtime = plan.runtime.context("no runtime pack")?;
+        let root = packs_root();
+        let cache = crate::store::cache_dir().join("matting-nv");
+        let mut child = std::process::Command::new(&helper)
+            .arg("--models")
+            .arg(plan.model.dir(&root))
+            .arg("--runtime")
+            .arg(runtime.dir(&root))
+            .arg("--cache")
+            .arg(&cache)
+            .arg("--side")
+            .arg(teams_matting::SIDE.to_string())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .with_context(|| format!("starting {}", helper.display()))?;
+        // Its log lines become ours.
+        if let Some(stderr) = child.stderr.take() {
+            std::thread::Builder::new()
+                .name("teams-matting-nv-log".into())
+                .spawn(move || {
+                    use std::io::BufRead as _;
+                    for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                        log::info!("matting-nv: {line}");
+                    }
+                })
+                .ok();
+        }
+        let stdin = std::io::BufWriter::with_capacity(1 << 20, child.stdin.take().context("the helper's input")?);
+        let mut stdout = std::io::BufReader::with_capacity(1 << 20, child.stdout.take().context("the helper's output")?);
+        let started = Instant::now();
+        let (side, alpha_side) = protocol::read_hello(&mut stdout).context("waiting for the helper to load")?;
+        anyhow::ensure!(side as usize == teams_matting::SIDE, "the helper runs at {side}, not {}", teams_matting::SIDE);
+        log::info!("background: the NVIDIA helper is ready in {:.1} s (alpha at {alpha_side})", started.elapsed().as_secs_f32());
+        Ok(Self { child, stdin: Some(stdin), stdout, side, alpha: Vec::new(), scratch: Vec::new() })
+    }
+}
+
+impl Matter for Helper {
+    fn alpha(&mut self, rgb_square: &[u8]) -> Result<AlphaFrame> {
+        let stdin = self.stdin.as_mut().context("the helper's input is closed")?;
+        protocol::write_frame(stdin, self.side, rgb_square).context("sending a frame to the helper")?;
+        let (side, present) = protocol::read_alpha(&mut self.stdout, &mut self.alpha, &mut self.scratch).context("reading the helper's alpha")?;
+        Ok(AlphaFrame { side: side as usize, data: self.alpha.clone(), present })
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        // Closing its input ends its loop; give it a moment, then make sure.
+        drop(self.stdin.take());
+        let deadline = Instant::now() + std::time::Duration::from_millis(500);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A picture for the background, fitted to the frame once per frame size
+/// (covering it, cropped at the middle).
+struct Picture {
+    source: image::RgbImage,
+    fitted: Option<(usize, usize, Vec<u8>)>,
+}
+
+impl Picture {
+    fn load(path: &Path) -> Result<Self> {
+        let source = image::open(path).with_context(|| format!("opening {}", path.display()))?.to_rgb8();
+        Ok(Self { source, fitted: None })
+    }
+
+    fn fitted(&mut self, w: usize, h: usize) -> &[u8] {
+        if self.fitted.as_ref().is_none_or(|(fw, fh, _)| (*fw, *fh) != (w, h)) {
+            let (sw, sh) = (self.source.width() as f32, self.source.height() as f32);
+            let scale = (w as f32 / sw).max(h as f32 / sh);
+            let (rw, rh) = ((sw * scale).ceil() as u32, (sh * scale).ceil() as u32);
+            let resized = image::imageops::resize(&self.source, rw.max(w as u32), rh.max(h as u32), image::imageops::FilterType::Triangle);
+            let (x0, y0) = ((resized.width() as usize - w) / 2, (resized.height() as usize - h) / 2);
+            let cropped = image::imageops::crop_imm(&resized, x0 as u32, y0 as u32, w as u32, h as u32).to_image();
+            self.fitted = Some((w, h, cropped.into_raw()));
+        }
+        &self.fitted.as_ref().expect("fitted just now").2
+    }
+}
+
+/// The room blurred: the frame shrunk and box-blurred three times over,
+/// kept small (the compositor brings it up as it lays it in).
+#[derive(Default)]
+struct Blur {
+    small: Vec<f32>,
+    scratch: Vec<f32>,
+}
+
+impl Blur {
+    /// The blurred frame at a [`BLUR_SHRINK`]th of `w` by `h`: the plane
+    /// and its size.
+    fn small(&mut self, rgb: &[u8], w: usize, h: usize) -> (&[f32], usize, usize) {
+        let (sw, sh) = ((w / BLUR_SHRINK).max(1), (h / BLUR_SHRINK).max(1));
+        self.small.clear();
+        self.small.resize(sw * sh * 3, 0.);
+        for sy in 0..sh {
+            for sx in 0..sw {
+                let (mut sum, mut n) = ([0f32; 3], 0f32);
+                for y in sy * BLUR_SHRINK..((sy + 1) * BLUR_SHRINK).min(h) {
+                    for x in sx * BLUR_SHRINK..((sx + 1) * BLUR_SHRINK).min(w) {
+                        let i = (y * w + x) * 3;
+                        sum[0] += f32::from(rgb[i]);
+                        sum[1] += f32::from(rgb[i + 1]);
+                        sum[2] += f32::from(rgb[i + 2]);
+                        n += 1.;
+                    }
+                }
+                let o = (sy * sw + sx) * 3;
+                for c in 0..3 {
+                    self.small[o + c] = sum[c] / n.max(1.);
+                }
+            }
+        }
+        self.scratch.clear();
+        self.scratch.resize(sw * sh * 3, 0.);
+        for _ in 0..3 {
+            box_blur_rows(&self.small, &mut self.scratch, sw, sh, BLUR_RADIUS);
+            box_blur_cols(&self.scratch, &mut self.small, sw, sh, BLUR_RADIUS);
+        }
+        (&self.small, sw, sh)
+    }
+}
+
+/// A running-sum box blur along each row of an RGB float image.
+fn box_blur_rows(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    for y in 0..h {
+        for c in 0..3 {
+            let at = |x: usize| src[(y * w + x.min(w - 1)) * 3 + c];
+            let mut sum: f32 = (0..=r).map(at).sum::<f32>() + at(0) * r as f32;
+            let span = (2 * r + 1) as f32;
+            for x in 0..w {
+                dst[(y * w + x) * 3 + c] = sum / span;
+                let leaving = if x >= r { at(x - r) } else { at(0) };
+                sum += at(x + r + 1) - leaving;
+            }
+        }
+    }
+}
+
+/// The same down each column.
+fn box_blur_cols(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    for x in 0..w {
+        for c in 0..3 {
+            let at = |y: usize| src[(y.min(h - 1) * w + x) * 3 + c];
+            let mut sum: f32 = (0..=r).map(at).sum::<f32>() + at(0) * r as f32;
+            let span = (2 * r + 1) as f32;
+            for y in 0..h {
+                dst[(y * w + x) * 3 + c] = sum / span;
+                let leaving = if y >= r { at(y - r) } else { at(0) };
+                sum += at(y + r + 1) - leaving;
+            }
+        }
+    }
+}
+
+/// The effect a camera loop applies to each frame it captures.
+pub struct BackgroundEffect {
+    background: Background,
+    matting: Option<Matting>,
+    picture: Option<Picture>,
+    blur: Blur,
+    square: Vec<u8>,
+    /// For the log: frames and time spent compositing, since the last report.
+    frames: u32,
+    spent: f32,
+    reported: Instant,
+}
+
+impl BackgroundEffect {
+    /// Ready to apply `background`; when its weights aren't fetched or its
+    /// picture can't be read, the effect is off and the reason logged (the
+    /// call goes on).
+    pub fn new(background: Background) -> Self {
+        let mut effect = Self {
+            background: Background::Off,
+            matting: None,
+            picture: None,
+            blur: Blur::default(),
+            square: Vec::new(),
+            frames: 0,
+            spent: 0.,
+            reported: Instant::now(),
+        };
+        if background == Background::Off {
+            return effect;
+        }
+        let plan = Plan::for_this_machine();
+        if !plan.ready() {
+            log::warn!("background: the matting weights aren't fetched; the camera goes out as it is");
+            return effect;
+        }
+        if let Background::Image(path) = &background {
+            match Picture::load(path) {
+                Ok(p) => effect.picture = Some(p),
+                Err(e) => {
+                    log::warn!("background: the picture can't be used, blurring instead: {e:#}");
+                    effect.background = Background::Blur;
+                    effect.matting = Some(Matting::start(plan));
+                    return effect;
+                }
+            }
+        }
+        effect.background = background;
+        effect.matting = Some(Matting::start(plan));
+        effect
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.background != Background::Off
+    }
+
+    /// Whether the model has produced an alpha yet (frames before that go
+    /// out as they are).
+    pub fn ready(&self) -> bool {
+        self.matting.as_ref().is_some_and(|m| m.latest().is_some())
+    }
+
+    /// Apply the effect to the frame in place.
+    pub fn apply(&mut self, rgb: &mut [u8], w: usize, h: usize) {
+        let Some(matting) = self.matting.as_ref() else { return };
+        if w == 0 || h == 0 || rgb.len() < w * h * 3 {
+            return;
+        }
+        let started = Instant::now();
+        frame::squash(rgb, w, h, matting.side(), &mut self.square);
+        matting.submit(std::mem::take(&mut self.square));
+        // Until the model has spoken, the frame goes out as it is.
+        let Some(alpha) = matting.latest() else { return };
+        let room = match (&self.background, self.picture.as_mut()) {
+            (Background::Image(_), Some(picture)) => Room::Picture(picture.fitted(w, h)),
+            _ => {
+                let (small, sw, sh) = self.blur.small(rgb, w, h);
+                Room::Blurred(small, sw, sh)
+            }
+        };
+        let alpha_plane = if alpha.present { Some((alpha.data.as_slice(), alpha.side)) } else { None };
+        composite(rgb, w, h, alpha_plane, room);
+        self.frames += 1;
+        self.spent += started.elapsed().as_secs_f32() * 1000.;
+        if self.reported.elapsed().as_secs() >= 10 {
+            log::info!("background: {:?} at {}x{}, compositing {:.1} ms a frame over {} frames", self.background, w, h, self.spent / self.frames.max(1) as f32, self.frames);
+            self.frames = 0;
+            self.spent = 0.;
+            self.reported = Instant::now();
+        }
+    }
+}
+
+/// What replaces the room: a picture at the frame's size, or the frame's
+/// own blur at a fraction of it (brought up as it is laid in).
+#[derive(Clone, Copy)]
+enum Room<'a> {
+    Picture(&'a [u8]),
+    /// The blurred frame at `w` by `h` (see [`Blur::small`]).
+    Blurred(&'a [f32], usize, usize),
+}
+
+/// Lay the room in where the alpha isn't the person (a person absent is
+/// all room), the rows shared out over the cores: one pass reads the alpha
+/// (bilinear from its square) and the room (bilinear from the blur's small
+/// frame) and writes the pixel.
+fn composite(rgb: &mut [u8], w: usize, h: usize, alpha: Option<(&[f32], usize)>, room: Room<'_>) {
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 8);
+    let rows_per = h.div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        for (chunk, rows) in rgb[..w * h * 3].chunks_mut(rows_per * w * 3).enumerate() {
+            let y0 = chunk * rows_per;
+            scope.spawn(move || composite_rows(rows, w, h, y0, alpha, room));
+        }
+    });
+}
+
+fn composite_rows(rows: &mut [u8], w: usize, h: usize, y0: usize, alpha: Option<(&[f32], usize)>, room: Room<'_>) {
+    let bilinear = |plane: &[f32], pw: usize, ph: usize, channels: usize, fx: f32, fy: f32, c: usize| -> f32 {
+        let fx = fx.clamp(0., (pw - 1) as f32);
+        let fy = fy.clamp(0., (ph - 1) as f32);
+        let (x0, tx) = (fx.floor() as usize, fx.fract());
+        let (y0, ty) = (fy.floor() as usize, fy.fract());
+        let (x1, y1) = ((x0 + 1).min(pw - 1), (y0 + 1).min(ph - 1));
+        let at = |x: usize, y: usize| plane[(y * pw + x) * channels + c];
+        let top = at(x0, y0) * (1. - tx) + at(x1, y0) * tx;
+        let bottom = at(x0, y1) * (1. - tx) + at(x1, y1) * tx;
+        top * (1. - ty) + bottom * ty
+    };
+    for (dy, row) in rows.chunks_exact_mut(w * 3).enumerate() {
+        let y = y0 + dy;
+        for (x, px) in row.chunks_exact_mut(3).enumerate() {
+            let m = match alpha {
+                Some((plane, side)) => {
+                    let fx = (x as f32 + 0.5) * side as f32 / w as f32 - 0.5;
+                    let fy = (y as f32 + 0.5) * side as f32 / h as f32 - 0.5;
+                    bilinear(plane, side, side, 1, fx, fy, 0).clamp(0., 1.)
+                }
+                None => 0.,
+            };
+            if m >= 0.995 {
+                continue;
+            }
+            for c in 0..3 {
+                let r = match room {
+                    Room::Picture(p) => f32::from(p[(y * w + x) * 3 + c]),
+                    Room::Blurred(small, sw, sh) => {
+                        let fx = (x as f32 + 0.5) / BLUR_SHRINK as f32 - 0.5;
+                        let fy = (y as f32 + 0.5) / BLUR_SHRINK as f32 - 0.5;
+                        bilinear(small, sw, sh, 3, fx, fy, c)
+                    }
+                };
+                px[c] = (f32::from(px[c]) * m + r * (1. - m)).round().clamp(0., 255.) as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_blur_keeps_a_flat_frame_flat_and_softens_an_edge() {
+        let (w, h) = (64usize, 48usize);
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in w / 2..w {
+                let o = (y * w + x) * 3;
+                rgb[o..o + 3].copy_from_slice(&[200, 200, 200]);
+            }
+        }
+        let mut blur = Blur::default();
+        let (small, sw, sh) = blur.small(&rgb, w, h);
+        let mid = small[(sh / 2 * sw + sw / 2) * 3];
+        assert!(mid > 40. && mid < 160., "the edge is blended, got {mid}");
+        let flat = vec![90u8; w * h * 3];
+        let (small, _, _) = blur.small(&flat, w, h);
+        assert!(small.iter().all(|&v| (88.0..=92.0).contains(&v)));
+    }
+
+    #[test]
+    fn compositing_keeps_the_person_and_lays_the_room_in_elsewhere() {
+        let (w, h) = (8usize, 4usize);
+        let mut rgb = vec![10u8; w * h * 3];
+        let picture = vec![200u8; w * h * 3];
+        // Alpha square 2x2: left half person.
+        let alpha = [1., 0., 1., 0.];
+        composite(&mut rgb, w, h, Some((&alpha, 2)), Room::Picture(&picture));
+        assert_eq!(rgb[0], 10, "the person's pixel is kept");
+        assert_eq!(rgb[(w - 1) * 3], 200, "the room's pixel is the picture");
+        // No person at all: all picture.
+        let mut rgb = vec![10u8; w * h * 3];
+        composite(&mut rgb, w, h, None, Room::Picture(&picture));
+        assert!(rgb.iter().all(|&v| v == 200));
+        // A blurred room from a 2x1 small plane over an 8x4 frame.
+        let small = vec![100., 100., 100., 100., 100., 100.];
+        let mut rgb = vec![10u8; w * h * 3];
+        composite(&mut rgb, w, h, None, Room::Blurred(&small, 2, 1));
+        assert!(rgb.iter().all(|&v| v == 100));
+    }
+
+    #[test]
+    fn backgrounds_have_labels_and_round_trip() {
+        assert_eq!(Background::Blur.label(), "Blur");
+        assert_eq!(Background::Image("/tmp/beach.jpg".into()).label(), "beach.jpg");
+        let json = serde_json::to_string(&Background::Image("/tmp/beach.jpg".into())).unwrap();
+        assert_eq!(serde_json::from_str::<Background>(&json).unwrap(), Background::Image("/tmp/beach.jpg".into()));
+        assert_eq!(serde_json::from_str::<Background>(r#"{"kind":"off"}"#).unwrap(), Background::Off);
+    }
+
+    #[test]
+    fn a_plan_lists_its_packs_with_the_model_last() {
+        let plan = Plan::webgpu();
+        assert_eq!(plan.backend, Backend::WebGpu);
+        assert_eq!(plan.packs().len(), 1);
+        let plan = Plan { backend: Backend::Nvidia, model: MODEL_FP32, runtime: Some(NVIDIA_RUNTIME), helper: None };
+        let ids: Vec<&str> = plan.packs().iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec![NVIDIA_RUNTIME.id, MODEL_FP32.id]);
+    }
+
+    #[test]
+    fn the_mailbox_keeps_only_the_latest_frame_and_stops() {
+        let inbox: (Mutex<Mailbox>, Condvar) = Default::default();
+        inbox.0.lock().unwrap().frame = Some(vec![1]);
+        inbox.0.lock().unwrap().frame = Some(vec![2]);
+        assert_eq!(next_frame(&inbox), Some(vec![2]));
+        inbox.0.lock().unwrap().stop = true;
+        assert_eq!(next_frame(&inbox), None);
+    }
+}

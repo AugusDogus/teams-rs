@@ -8,6 +8,7 @@
 
 #[cfg(target_os = "macos")]
 mod camera_permission;
+pub mod background;
 pub mod join;
 pub mod mcp;
 pub mod media;

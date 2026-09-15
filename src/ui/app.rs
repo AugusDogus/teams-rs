@@ -20,6 +20,7 @@ mod calendar;
 mod new_event;
 mod reminders;
 mod calls;
+mod backgrounds;
 mod call_chat;
 mod typing;
 mod activity;
@@ -1294,6 +1295,8 @@ pub struct AppRoot {
     profile_card: Option<ProfileCardState>,
     /// The organization view opened from a card.
     org_modal: Option<org::OrgModalState>,
+    /// The camera-background setup dialog (weights to fetch), when open.
+    matting_setup: Option<backgrounds::MattingSetup>,
     /// The view holds keyboard focus while open, so Escape reaches the
     /// root instead of a text field beneath it.
     org_focus: FocusHandle,
@@ -1440,6 +1443,8 @@ enum DevicePicker {
     Mic,
     Speaker,
     Camera,
+    /// The camera's background effect (not a device, but picked the same way).
+    Background,
 }
 
 /// User preferences, persisted as `prefs.json`.
@@ -1501,6 +1506,9 @@ pub struct Prefs {
     pub ui_font: Option<String>,
     #[serde(default)]
     pub mono_font: Option<String>,
+    /// What the camera does with the room behind you (none, blur, a picture).
+    #[serde(default)]
+    pub camera_background: crate::call::background::Background,
 }
 
 /// The font pickers' first entry: the system's own.
@@ -1552,6 +1560,7 @@ impl Default for Prefs {
             panel_animation_ms: default_panel_animation_ms(),
             ui_font: None,
             mono_font: None,
+            camera_background: Default::default(),
         }
     }
 }
@@ -1591,12 +1600,19 @@ impl Render for CallWindow {
         let app = self.app.clone();
         let content = app.update(cx, |app, cx| {
             if app.prejoin.is_some() {
-                app.render_prejoin(window, cx)
+                let prejoin = app.render_prejoin(window, cx);
+                div().size_full().relative().child(prejoin).when_some(app.matting_setup.clone(), |d, s| d.child(app.render_matting_setup(&s, cx))).into_any_element()
             } else if app.call.is_some() {
                 let surface = app.render_call_overlay(window, cx);
                 // The chat's menus and pickers belong in the window the chat is in.
                 let overlays = if app.call_chat_elsewhere() { app.render_chat_overlays(window, cx) } else { Vec::new() };
-                div().size_full().relative().child(surface).children(overlays).into_any_element()
+                div()
+                    .size_full()
+                    .relative()
+                    .child(surface)
+                    .children(overlays)
+                    .when_some(app.matting_setup.clone(), |d, s| d.child(app.render_matting_setup(&s, cx)))
+                    .into_any_element()
             } else {
                 div().into_any_element()
             }
@@ -1622,6 +1638,8 @@ struct PreJoin {
     speaker_device: Option<String>,
     /// Chosen camera (V4L2 index); `None` = the first one.
     camera_device: Option<u32>,
+    /// The camera's background effect, from the preference.
+    background: crate::call::background::Background,
     inputs: Vec<AudioDevice>,
     outputs: Vec<AudioDevice>,
     /// Cameras, as picker entries (id = V4L2 index).
@@ -1649,6 +1667,7 @@ impl PreJoin {
             mic_device: None,
             speaker_device: None,
             camera_device: None,
+            background: Default::default(),
             inputs,
             outputs,
             cameras,
@@ -1667,7 +1686,7 @@ impl PreJoin {
     fn restart_camera_preview(&mut self) {
         self.camera_preview = None; // release the device before reopening it
         if self.camera_on {
-            self.camera_preview = Some(crate::call::media::CameraPreview::start(self.camera_source()));
+            self.camera_preview = Some(crate::call::media::CameraPreview::start(self.camera_source(), self.background.clone()));
         }
     }
 
@@ -2263,6 +2282,7 @@ impl AppRoot {
             badge_shown: None,
             profile_card: None,
             org_modal: None,
+            matting_setup: None,
             org_focus: cx.focus_handle(),
             org_focus_pending: false,
             copied_email: None,
@@ -2372,12 +2392,13 @@ impl AppRoot {
         // at startup so the call UI can be iterated on without clicking around.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {
             this.start_call(&url, cx);
-            // TEAMS_DEBUG_PREJOIN_PICKER=mic|speaker: open a device list too.
+            // TEAMS_DEBUG_PREJOIN_PICKER=mic|speaker|camera|background: open a list too.
             if let (Some(p), Ok(which)) = (&mut this.prejoin, std::env::var("TEAMS_DEBUG_PREJOIN_PICKER")) {
                 p.picker = match which.as_str() {
                     "mic" => Some(DevicePicker::Mic),
                     "speaker" => Some(DevicePicker::Speaker),
                     "camera" => Some(DevicePicker::Camera),
+                    "background" => Some(DevicePicker::Background),
                     _ => None,
                 };
             }
@@ -2440,7 +2461,7 @@ impl AppRoot {
                                     return false;
                                 }
                                 this.call_camera = true;
-                                call.set_camera(Some(crate::call::media::CameraSource::TestPattern));
+                                call.set_camera(Some((crate::call::media::CameraSource::TestPattern, this.prefs.camera_background.clone())));
                                 cx.notify();
                                 true
                             })
@@ -3489,6 +3510,7 @@ impl Render for AppRoot {
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
+            .when(!self.call_in_own_window(), |d| d.when_some(self.matting_setup.clone(), |d, s| d.child(self.render_matting_setup(&s, cx))))
             .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)))
             .when_some(self.new_event.clone(), |d, draft| d.child(self.render_new_event(draft, window, cx)))
             .when_some(self.recap.clone(), |d, view| d.child(self.render_recap(&view, cx)))

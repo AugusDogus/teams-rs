@@ -52,6 +52,10 @@ Working client, verified against the live service:
   header.
 - **Calls and meetings**: join from the calendar or a chat's live banner,
   audio, camera, screen share, roster and dominant speaker.
+- **Camera backgrounds** (blur or a picture): the caller matted out by
+  SAM2Matting on the GPU, on WebGPU anywhere or TensorRT for RTX on NVIDIA
+  cards; the weights and runtime are fetched on first use under their own
+  licences (see `scripts/matting/README.md`).
 - **Desktop notifications** with the Teams sound, muting, pinning, hiding,
   mark unread, custom sidebar sections.
 - **Server-side message search** and people search.
@@ -151,6 +155,22 @@ scripts/vendor-gpui-component.sh
 cargo build
 cargo run
 ```
+
+The camera's background effects run their model on ONNX Runtime, whose
+prebuilt bundle `ort-sys` downloads at build time; its WebGPU support
+(`libwebgpu_dawn.so`) is copied beside the binary by `build.rs`. On an NVIDIA
+card the effect runs faster through TensorRT for RTX in a helper process,
+built separately (its ONNX Runtime bundle is a different one) and found
+beside the app's binary:
+
+```sh
+cargo build -p teams-matting-nv --release   # target/release/teams-matting-nv
+cp target/release/teams-matting-nv target/release/libonnxruntime_providers_*.so target/debug/   # for a debug app
+```
+
+Without it the app mattes on WebGPU. Either way the weights (and, for the
+helper, NVIDIA's runtime) are downloaded the first time a background is
+picked, after a dialog naming their licences.
 
 `gpui` is built from `vendor/zed` (the same revision `Cargo.lock` pins) with
 the small patches in `patches/` applied; `Cargo.toml`'s `[patch]` section

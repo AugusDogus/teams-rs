@@ -103,7 +103,7 @@ async fn main() -> Result<()> {
                         camera_started = true;
                         camera_on = true;
                         println!("turning camera on: {src:?}");
-                        call.set_camera(Some(src));
+                        call.set_camera(Some((src, Default::default())));
                     }
                 }
                 if matches!(s, CallState::Ended | CallState::Failed(_)) {
@@ -122,7 +122,7 @@ async fn main() -> Result<()> {
             _ = toggle.tick(), if toggle_secs.is_some() && camera_started => {
                 camera_on = !camera_on;
                 println!("camera toggle -> {}", if camera_on { "on" } else { "off" });
-                call.set_camera(camera_on.then(|| camera.clone().unwrap_or(teams_client::call::media::CameraSource::TestPattern)));
+                call.set_camera(camera_on.then(|| (camera.clone().unwrap_or(teams_client::call::media::CameraSource::TestPattern), Default::default())));
             }
             _ = tokio::time::sleep_until(deadline) => {
                 println!("hold elapsed — leaving");

@@ -220,11 +220,13 @@ pub(in crate::ui) enum Layer {
     EventMenu,
     AddThemeDialog,
     OrgModal,
+    MattingSetup,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 23] = [
+    const STACK: [Layer; 24] = [
+        Layer::MattingSetup,
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
@@ -277,6 +279,7 @@ impl AppRoot {
             Layer::EventPicker => self.new_event.as_ref().is_some_and(|d| d.picker.is_some()) || !self.attendee_results.is_empty(),
             Layer::NewEventForm => self.new_event.is_some(),
             Layer::OrgModal => self.org_modal.is_some(),
+            Layer::MattingSetup => self.matting_setup.is_some(),
         }
     }
 
@@ -345,6 +348,7 @@ impl AppRoot {
             Layer::EventMenu => self.event_menu = None,
             Layer::AddThemeDialog => self.add_theme_open = false,
             Layer::EventModal => self.event_modal = None,
+            Layer::MattingSetup => self.close_matting_setup(),
         }
         cx.notify();
     }

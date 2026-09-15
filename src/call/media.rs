@@ -426,8 +426,9 @@ impl RustMedia {
         self.video.clone()
     }
 
-    /// Start (or stop) sending the camera on [`CAMERA_SLOT`].
-    pub fn set_camera(&self, on: bool, source: CameraSource) {
+    /// Start (or stop) sending the camera on [`CAMERA_SLOT`], its frames
+    /// under `background`.
+    pub fn set_camera(&self, on: bool, source: CameraSource, background: crate::call::background::Background) {
         let Ok(mut slot) = self.camera_stop.lock() else { return };
         // Stop the running capture (it may still be inside a blocking frame
         // read; the generation bump keeps its late frames off the preview).
@@ -450,7 +451,7 @@ impl RustMedia {
         let _ = std::thread::Builder::new()
             .name("teams-camera".into())
             .spawn(move || {
-                if let Err(e) = camera_loop(source, video_tx, video, keyframe_wanted, stop, gen, my_gen) {
+                if let Err(e) = camera_loop(source, background, video_tx, video, keyframe_wanted, stop, gen, my_gen) {
                     log::warn!("camera loop ended: {e:#}");
                 }
             });
@@ -1588,8 +1589,9 @@ pub struct CameraPreview {
 }
 
 impl CameraPreview {
-    /// Open `source` and keep publishing its latest frame until dropped.
-    pub fn start(source: CameraSource) -> Self {
+    /// Open `source` and keep publishing its latest frame, under
+    /// `background`, until dropped.
+    pub fn start(source: CameraSource, background: crate::call::background::Background) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let frame: Arc<Mutex<Option<VideoFrame>>> = Default::default();
         let (stop2, frame2) = (stop.clone(), frame.clone());
@@ -1604,11 +1606,13 @@ impl CameraPreview {
                         return;
                     }
                 };
+                let mut effect = crate::call::background::BackgroundEffect::new(background);
                 let mut bgra = Vec::new();
                 let mut seq = 0u64;
                 while !stop2.load(Ordering::Relaxed) {
                     match src.next() {
-                        Ok((w, h, rgb)) => {
+                        Ok((w, h, mut rgb)) => {
+                            effect.apply(&mut rgb, w, h);
                             rgb_to_bgra(&rgb, w, h, &mut bgra);
                             seq += 1;
                             if let Ok(mut f) = frame2.lock() {
@@ -1647,6 +1651,7 @@ impl Drop for CameraPreview {
 #[allow(clippy::too_many_arguments)]
 fn camera_loop(
     source: CameraSource,
+    background: crate::call::background::Background,
     video_tx: mpsc::Sender<VideoOut>,
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
@@ -1661,6 +1666,7 @@ fn camera_loop(
     let Some((mut src, fps)) = FrameSource::open(source, || stop.load(Ordering::Relaxed) || !current())? else {
         return Ok(());
     };
+    let mut effect = crate::call::background::BackgroundEffect::new(background);
 
     let cfg = EncoderConfig::new()
         .usage_type(UsageType::CameraVideoRealTime)
@@ -1679,7 +1685,7 @@ fn camera_loop(
     let mut bgra: Vec<u8> = Vec::new();
     let (mut sent_frames, mut sent_bytes, mut stats_at) = (0u32, 0usize, Instant::now());
     while !stop.load(Ordering::Relaxed) && current() {
-        let (w, h, rgb_owned) = match src.next() {
+        let (w, h, mut rgb_owned) = match src.next() {
             Ok(f) => f,
             Err(e) => {
                 log::debug!("camera: {e}");
@@ -1690,6 +1696,8 @@ fn camera_loop(
         if stop.load(Ordering::Relaxed) || !current() {
             break; // a frame that arrived after we were told to stop
         }
+        // The background effect, before the preview and the encoder alike.
+        effect.apply(&mut rgb_owned, w, h);
         let rgb: &[u8] = &rgb_owned;
 
         // Local preview (BGRA).
