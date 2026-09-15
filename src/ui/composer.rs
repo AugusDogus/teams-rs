@@ -130,6 +130,8 @@ impl Render for ComposerView {
         let has_text = !value.trim().is_empty();
         let glass = Glass::for_theme(&t);
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_attachments()));
+        // In the call's chat panel there is no room for the hint beside the buttons.
+        let narrow = self.app.upgrade().is_some_and(|a| a.read(cx).call_chat_showing());
         let hover_bg = t.overlay;
         // The @mention picker, over the box while an `@query` is typed:
         // the matching people, the chosen one lit; a click or Enter puts
@@ -248,6 +250,10 @@ impl Render for ComposerView {
                                         h_flex()
                                             .gap(px(2.))
                                             .ml(px(-6.))
+                                            // In a narrow panel (the meeting chat) the
+                                            // hint gives way, not the buttons.
+                                            .flex_1()
+                                            .min_w_0()
                                             .child(
                                                 div()
                                                     .id("composer-gif")
@@ -280,14 +286,20 @@ impl Render for ComposerView {
                                             )))
                                             // The hint, once there is text (the row is
                                             // there either way, so nothing shifts).
-                                            .child(
-                                                div()
-                                                    .ml(px(10.))
-                                                    .text_size(px(11.))
-                                                    .text_color(t.text_ghost)
-                                                    .when(!has_text, |d| d.invisible())
-                                                    .child("Enter to send · Shift+Enter for a new line"),
-                                            ),
+                                            .when(!narrow, |row| {
+                                                row.child(
+                                                    div()
+                                                        .ml(px(10.))
+                                                        .min_w_0()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .text_size(px(11.))
+                                                        .text_color(t.text_ghost)
+                                                        .when(!has_text, |d| d.invisible())
+                                                        .child("Enter to send · Shift+Enter for a new line"),
+                                                )
+                                            }),
                                     )
                                     // T3 Code's send: a filled round button
                                     // at the right, dimmed with nothing to send.
@@ -295,6 +307,7 @@ impl Render for ComposerView {
                                         div()
                                             .id("composer-send")
                                             .size(px(32.))
+                                            .flex_shrink_0()
                                             .rounded_full()
                                             .flex()
                                             .items_center()

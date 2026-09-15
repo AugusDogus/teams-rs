@@ -51,6 +51,12 @@ impl AppRoot {
         }
     }
 
+    /// Whether the open chat is being drawn in the call's chat panel (a
+    /// narrow one, so the composer keeps its buttons and drops its hint).
+    pub(in crate::ui) fn call_chat_showing(&self) -> bool {
+        self.call_chat_open && self.selected.is_some() && self.selected == self.call_chat_conv()
+    }
+
     pub(super) fn render_call_chat_panel(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let hover_bg = t.overlay;
         let showing = self.selected.is_some() && self.selected == self.call_chat_conv();
