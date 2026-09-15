@@ -479,7 +479,7 @@ impl SidebarView {
             .items_center()
             .gap(px(4.))
             .border_t_1()
-            .border_color(t.border)
+            .border_color(t.sidebar_border)
             .child(
                 glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary), false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
