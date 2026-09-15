@@ -105,8 +105,9 @@ impl AppRoot {
     }
 
     pub(super) fn open_image_menu(&mut self, oid: String, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        self.reaction_picker = None;
-        self.msg_menu = None;
+        chat!(self).reaction_picker = None;
+        chat!(self).msg_menu = None;
+        self.overlays_pane = self.pane;
         self.image_menu = Some((oid, pos));
         cx.notify();
     }
@@ -1072,7 +1073,7 @@ impl AppRoot {
                 let lightbox_key = matches!(preview, Some(FilePreview::Image(_))).then(|| format!("file:{}", file.url));
                 // Sending: how far the upload is, as a bar under the name.
                 let upload = pending
-                    .then(|| self.upload_progress.get(&format!("{}/{}", msg.id, file.name)))
+                    .then(|| chat!(self).upload_progress.get(&format!("{}/{}", msg.id, file.name)))
                     .flatten()
                     .map(|(done, total)| {
                         let done = done.load(std::sync::atomic::Ordering::Relaxed);
@@ -1153,6 +1154,7 @@ impl AppRoot {
                             this.open_video(card.clone(), poster.clone(), true, cx);
                             return;
                         } else if let Some(key) = &lightbox_key {
+                            this.overlays_pane = this.pane;
                             this.lightbox = Some(key.clone());
                         } else if !open_url.is_empty() {
                             cx.open_url(&open_url);
@@ -1274,6 +1276,7 @@ impl AppRoot {
                             .id(SharedString::from(format!("img-{}", im.id)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                this.overlays_pane = this.pane;
                                 this.lightbox = Some(oid1.clone());
                                 this.lightbox_view.reset();
                                 this.fetch_message_image_fullsize(oid1.clone(), cx);

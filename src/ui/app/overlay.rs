@@ -261,14 +261,14 @@ impl AppRoot {
             Layer::Recap => self.recap.is_some(),
             Layer::ImageMenu => self.image_menu.is_some(),
             Layer::Lightbox => self.lightbox.is_some(),
-            Layer::MembersMenu => self.members_menu.is_some(),
+            Layer::MembersMenu => chat!(self).members_menu.is_some(),
             Layer::CalendarsMenu => self.calendars_menu.is_some(),
             Layer::NewSectionDialog => self.new_section_dialog.is_some(),
             Layer::DurationDialog => self.duration_dialog.is_some(),
             Layer::PresenceMenu => self.presence_menu.is_some(),
             Layer::SidebarMenu => self.sidebar_menu.is_some(),
-            Layer::MsgMenu => self.msg_menu.is_some(),
-            Layer::ReactionPicker => self.reaction_picker.is_some(),
+            Layer::MsgMenu => chat!(self).msg_menu.is_some(),
+            Layer::ReactionPicker => chat!(self).reaction_picker.is_some(),
             Layer::EventFlyout => self.event_flyout.is_some(),
             Layer::EventMenu => self.event_menu.is_some(),
             Layer::AddThemeDialog => self.add_theme_open,
@@ -295,7 +295,7 @@ impl AppRoot {
             Layer::VideoPlayer => self.video_player = None,
             Layer::TextViewer => {
                 self.text_viewer = None;
-                self.autoscroll = None;
+                chat!(self).autoscroll = None;
             }
             Layer::Recap => self.recap = None,
             Layer::ImageMenu => self.image_menu = None,
@@ -304,9 +304,9 @@ impl AppRoot {
                 self.lightbox_view.end_drag();
             }
             Layer::MembersMenu => {
-                self.members_menu = None;
-                self.leave_armed = false;
-                self.member_hovered = None;
+                chat!(self).members_menu = None;
+                chat!(self).leave_armed = false;
+                chat!(self).member_hovered = None;
             }
             Layer::CalendarsMenu => self.calendars_menu = None,
             Layer::NewSectionDialog => self.new_section_dialog = None,
@@ -317,7 +317,7 @@ impl AppRoot {
                 self.status_editing = false;
             }
             Layer::SidebarMenu => self.sidebar_menu = None,
-            Layer::MsgMenu => self.msg_menu = None,
+            Layer::MsgMenu => chat!(self).msg_menu = None,
             Layer::GifPicker => self.gif_picker = None,
             Layer::RenameDialog => self.rename_dialog = None,
             Layer::EventPicker => {
@@ -332,7 +332,7 @@ impl AppRoot {
             }
             Layer::OrgModal => {
                 self.org_modal = None;
-                self.composer_focus_pending = true;
+                chat!(self).composer_focus_pending = true;
             }
             Layer::ProfileCard => {
                 self.profile_card = None;
@@ -340,8 +340,8 @@ impl AppRoot {
                 self.profile_hover.reset();
             }
             Layer::ReactionPicker => {
-                self.reaction_picker = None;
-                self.autoscroll = None;
+                chat!(self).reaction_picker = None;
+                chat!(self).autoscroll = None;
             }
             Layer::EventFlyout => self.event_flyout = None,
             Layer::EventMenu => self.event_menu = None,

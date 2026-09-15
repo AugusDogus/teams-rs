@@ -9,7 +9,7 @@ impl AppRoot {
         for c in self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter().take(80)) {
             ids.extend(c.user_id.iter().cloned());
         }
-        if let Some(chat) = self.selected.as_deref().and_then(|id| self.find_chat(id)) {
+        if let Some(chat) = chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
             ids.extend(chat.member_ids.iter().take(40).cloned());
         }
         ids.retain(|id| *id != self.my_id);

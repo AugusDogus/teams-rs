@@ -10,12 +10,14 @@ use gpui::{div, px, Context, Entity, Hsla, InteractiveElement, IntoElement, Pare
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
-use super::app::AppRoot;
+use super::app::{AppRoot, Pane};
 use super::icons::icon;
 use crate::theme::Theme;
 
 pub struct ComposerView {
     app: WeakEntity<AppRoot>,
+    /// The pane this box composes into.
+    pane: Pane,
     input: Entity<TextareaState>,
     /// A conversation is open (otherwise there is nothing to compose into).
     visible: bool,
@@ -25,8 +27,8 @@ pub struct ComposerView {
 }
 
 impl ComposerView {
-    pub fn new(app: WeakEntity<AppRoot>, input: Entity<TextareaState>) -> Self {
-        Self { app, input, visible: false, sending: false, last_render: Instant::now() }
+    pub fn new(app: WeakEntity<AppRoot>, input: Entity<TextareaState>, pane: Pane) -> Self {
+        Self { app, pane, input, visible: false, sending: false, last_render: Instant::now() }
     }
 
     pub fn set_state(&mut self, visible: bool, sending: bool, cx: &mut Context<Self>) {
@@ -42,7 +44,11 @@ impl ComposerView {
     }
 
     fn with_app(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut AppRoot, &mut Context<AppRoot>)) {
-        let _ = self.app.update(cx, f);
+        let pane = self.pane;
+        let _ = self.app.update(cx, |app, cx| {
+            app.enter(pane);
+            f(app, cx)
+        });
     }
 }
 
@@ -129,9 +135,10 @@ impl Render for ComposerView {
         let value = self.input.read(cx).value();
         let has_text = !value.trim().is_empty();
         let glass = Glass::for_theme(&t);
-        let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).has_pending_attachments()));
+        let pane = self.pane;
+        let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).chat_at(pane).has_pending_attachments()));
         // In the call's chat panel there is no room for the hint beside the buttons.
-        let narrow = self.app.upgrade().is_some_and(|a| a.read(cx).call_chat_showing());
+        let narrow = pane == Pane::Meeting;
         let hover_bg = t.overlay;
         // The @mention picker, over the box while an `@query` is typed:
         // the matching people, the chosen one lit; a click or Enter puts
@@ -139,7 +146,7 @@ impl Render for ComposerView {
         let mut picker = None;
         if let Some(app) = self.app.upgrade() {
             let app = app.read(cx);
-            if let Some(state) = &app.mention_picker {
+            if let Some(state) = &app.chat_at(pane).mention_picker {
                 let look = app.look();
                 let mut list = v_flex().p(px(4.)).gap(px(1.));
                 for (ix, (id, name)) in state.items.iter().enumerate() {

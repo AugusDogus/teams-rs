@@ -99,7 +99,11 @@ impl SidebarView {
     }
 
     fn with_app(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut AppRoot, &mut Context<AppRoot>)) {
-        let _ = self.app.update(cx, f);
+        // The sidebar is the main window's: what it opens, opens there.
+        let _ = self.app.update(cx, |app, cx| {
+            app.enter(super::app::Pane::Main);
+            f(app, cx)
+        });
     }
 
     /// The month under the Calendar row: the grid's days marked, today

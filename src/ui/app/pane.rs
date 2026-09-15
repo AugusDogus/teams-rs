@@ -1,0 +1,470 @@
+//! A chat pane: the state of one open conversation (its transcript,
+//! composer, thread panel and menus). There are two, the main window's and
+//! the meeting's, so a DM can stay open beside a call's chat.
+//!
+//! The chat code was written for one open conversation and reads it as
+//! "the" one; rather than thread a pane through every function, the app
+//! keeps a *current* pane ([`AppRoot::pane`], read through [`chat!`]) and
+//! sets it at every way in: each window's and pane's render, an invisible
+//! layer over a pane's elements that claims any mouse or key event before
+//! the elements' own handlers ([`AppRoot::pane_scope`]), the composer
+//! views and the input subscriptions (each bound to a pane), and the
+//! callbacks of requests a pane started (they carry it along).
+
+use super::*;
+
+/// Which pane: the index into [`AppRoot::panes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    /// The main window's chat, what the sidebar selects.
+    Main = 0,
+    /// The call's chat, in the meeting window or beside the stage.
+    Meeting = 1,
+}
+
+/// The current pane's state, as a place expression (so its fields borrow
+/// apart from the app's other fields, as they did when they were the
+/// app's own).
+macro_rules! chat {
+    ($app:expr) => {
+        $app.panes[$app.pane as usize]
+    };
+}
+
+/// One open conversation and everything drawn for it.
+pub struct ChatPane {
+    pub(super) selected: Option<String>,
+    pub(super) selected_title: String,
+    pub(super) messages: Vec<MessageVm>,
+    pub(super) last_message_id: Option<String>,
+    /// The `syncState` URL of the page last fetched for the conversation, for a delta refresh.
+    pub(super) messages_sync: Option<(String, String)>,
+    /// The `backwardLink` of the oldest page loaded, for endless history.
+    pub(super) messages_back: Option<(String, String)>,
+    pub(super) messages_back_loading: bool,
+    pub(super) read_receipts_at: Option<std::time::Instant>,
+    pub(super) transcript_list: ListState,
+    pub(super) body_states: HashMap<String, (String, Entity<TextViewState>)>,
+    pub(super) copy_handles: HashMap<String, gpui_base::TextSelectionHandle>,
+    pub(super) transcript_order_base: u64,
+    pub(super) transcript_items: Vec<(String, u64)>,
+    pub(super) transcript_last_own: Option<usize>,
+    pub(super) transcript_reset: bool,
+    pub(super) transcript_following_on_leave: bool,
+    pub(super) read_sent: Option<(String, String)>,
+    pub(super) read_until: Option<i64>,
+    pub(super) read_by_member: HashMap<String, i64>,
+    pub(super) seen_hover: HoverIntent,
+    pub(super) reaction_hover: HoverIntent,
+    pub(super) reaction_hover_key: Option<(String, String)>,
+    pub(super) pending_jump: Option<PendingJump>,
+    pub(super) flash_msg: Option<(String, std::time::Instant)>,
+    pub(super) members_btn_zone: Zone,
+    pub(super) composer: Entity<ComposerView>,
+    pub(super) transcript_bar: std::rc::Rc<ScrollbarState>,
+    pub(super) autoscroll: Option<AutoScroll>,
+    pub(super) transcript_smooth: SmoothScroll,
+    pub(super) thread_scroll: ScrollHandle,
+    pub(super) thread_smooth: SmoothScroll,
+    pub(super) input: Entity<TextareaState>,
+    pub(super) hovered_msg: Option<MsgLoc>,
+    pub(super) reaction_picker: Option<(String, gpui::Point<Pixels>)>,
+    pub(super) msg_menu: Option<(MsgLoc, gpui::Point<Pixels>)>,
+    pub(super) menu_link: Option<String>,
+    pub(super) thread_editing: Option<String>,
+    pub(super) thread_prefill_pending: Option<String>,
+    pub(super) thread_resize: Option<(f32, f32)>,
+    pub(super) loading_messages_since: Option<std::time::Instant>,
+    /// Message being replied to, shown as a chip over the composer.
+    pub(super) composing_reply: Option<ReplyTo>,
+    /// Images pasted into the composer, staged until Enter sends them.
+    pub(super) pending_images: Vec<PendingImage>,
+    /// Other files staged to send, shown beside the images.
+    pub(super) pending_files: Vec<PendingFile>,
+    /// Files from outside are being dragged over the window: the transcript
+    /// shows a drop zone.
+    pub(super) file_drag_over: bool,
+    /// Uploads under way, by `<pending message id>/<file name>`: bytes
+    /// landed so far, and the file's size.
+    pub(super) upload_progress: HashMap<String, (Arc<std::sync::atomic::AtomicU64>, u64)>,
+    /// Text (an emoji) to insert into the composer on the next frame, which
+    /// has the window the input needs.
+    pub(super) composer_insert_pending: Option<String>,
+    /// A replacement queued for the composer (a picked mention going in
+    /// over its `@query`), applied at the next render, where the window
+    /// is at hand.
+    pub(super) composer_replace_pending: Option<(std::ops::Range<usize>, String)>,
+    /// The @mention picker, while an `@query` is being typed.
+    pub(in crate::ui) mention_picker: Option<MentionPicker>,
+    /// People picked into the composer so far: their `@name` becomes a
+    /// mention when the message goes out.
+    pub(super) composer_mentions: Vec<crate::util::Mention>,
+    /// The "new messages" line: drawn before the first message from someone
+    /// else newer than this (the read position when the chat was opened
+    /// unread), until the next chat is opened.
+    pub(super) unread_divider_after: Option<i64>,
+    /// The open group's member list popover, while open.
+    pub(super) members_menu: Option<gpui::Point<Pixels>>,
+    /// The last send that failed, kept so the toast can retry it.
+    pub(super) failed_send: Option<Outgoing>,
+    /// Channels: replies per thread root, shown in the thread panel.
+    pub(super) channel_threads: HashMap<String, Vec<MessageVm>>,
+    /// The Files panel of the open channel, when it is showing.
+    pub(super) channel_files: Option<FilesPanel>,
+    /// The thread panel's root message id, while open.
+    pub(super) open_thread: Option<String>,
+    /// The panel sliding open (width eased from zero).
+    pub(super) thread_slide: Option<WidthTween>,
+    pub(super) thread_input: Entity<TextareaState>,
+    pub(super) thread_focus_pending: bool,
+    /// Focus the composer at the next render: a chat was just opened, so
+    /// typing should go straight into it.
+    pub(super) composer_focus_pending: bool,
+    /// The roster peek attached to the open chat's live call, by call id.
+    pub(super) meeting_peek: Option<(String, crate::call::RosterPeek)>,
+    /// Who that call's roster says is in it.
+    pub(super) meeting_roster: Vec<crate::call::CallParticipant>,
+    pub(super) thread_clear_pending: bool,
+    pub(super) thread_sending: bool,
+    /// Id of our message being edited in the composer.
+    pub(super) editing_msg: Option<String>,
+    /// Text to put in the composer on the next frame (needs the window).
+    pub(super) pending_prefill: Option<String>,
+    /// The reactor bar over the hovered message (`hovered_msg`): anchor is
+    /// the bubble, panel the bar.
+    pub(super) msg_hover: HoverIntent,
+    /// Painted bounds of the transcript column, so the hover zones stop at
+    /// its edges (a bubble scrolled partly under the header still records
+    /// its full bounds).
+    pub(super) transcript_zone: Zone,
+    /// The composer overlay's painted bounds: it floats over the bottom of
+    /// the transcript, which keeps that much clear.
+    pub(super) composer_zone: Zone,
+    /// The conversation we last said we were typing in, and when.
+    pub(super) typing_sent: Option<(String, std::time::Instant)>,
+    pub(super) sending: bool,
+    pub(super) pending_clear: bool,
+    /// The members menu's Leave is armed (a second click leaves).
+    pub(super) leave_armed: bool,
+    /// The member row under the pointer, whose remove button shows.
+    pub(super) member_hovered: Option<String>,
+    /// How much of the chat's history the people being added get.
+    pub(super) add_history: HistoryShare,
+}
+
+impl ChatPane {
+    /// A pane with nothing open, its composer and thread input made and
+    /// wired to the app (their events act on this pane).
+    pub(super) fn new(pane: Pane, window: &mut Window, cx: &mut Context<AppRoot>) -> Self {
+        let input = cx.new(|cx| {
+            // A textarea that wraps and grows with the message (up to eight
+            // lines); Enter sends, Shift+Enter breaks a line.
+            TextareaState::new(window, cx).placeholder("Type a message, press Enter").auto_grow(1, 8).submit_on_enter(true)
+        });
+        let composer = {
+            let app = cx.entity().downgrade();
+            cx.new(|_| ComposerView::new(app, input.clone(), pane))
+        };
+        cx.subscribe(&input, move |this, _input, event: &InputEvent, cx| {
+            this.enter(pane);
+            match event {
+                // Shift+Enter is a line break; plain Enter sends, or takes the
+                // mention picker's choice while it's up.
+                InputEvent::PressEnter { shift: false, .. } => {
+                    if chat!(this).mention_picker.is_some() {
+                        this.pick_selected_mention(cx);
+                    } else {
+                        this.send_current_message(cx);
+                    }
+                }
+                InputEvent::Change => {
+                    this.update_mention_picker(cx);
+                    this.maybe_send_typing(cx);
+                    this.note_draft(cx);
+                }
+                _ => {}
+            }
+        })
+        .detach();
+        let thread_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply in thread").auto_grow(1, 6).submit_on_enter(true));
+        cx.subscribe(&thread_input, move |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { shift: false, .. } = event {
+                this.enter(pane);
+                this.send_thread_reply(cx);
+            }
+        })
+        .detach();
+        Self {
+            selected: None,
+            selected_title: "Select a chat".into(),
+            messages: Vec::new(),
+            last_message_id: None,
+            messages_sync: None,
+            messages_back: None,
+            messages_back_loading: false,
+            read_receipts_at: None,
+            transcript_list: ListState::new(0, ListAlignment::Bottom, px(600.)),
+            body_states: HashMap::new(),
+            copy_handles: HashMap::new(),
+            transcript_order_base: 0,
+            transcript_items: Vec::new(),
+            transcript_last_own: None,
+            transcript_reset: false,
+            transcript_following_on_leave: false,
+            read_sent: None,
+            read_until: None,
+            read_by_member: HashMap::new(),
+            seen_hover: HoverIntent::default().with_grace(Duration::from_millis(80)).with_open_delay(Duration::from_millis(350)),
+            reaction_hover: HoverIntent::default().with_grace(Duration::from_millis(80)).with_open_delay(Duration::from_millis(350)),
+            reaction_hover_key: None,
+            pending_jump: None,
+            flash_msg: None,
+            members_btn_zone: Zone::default(),
+            composer,
+            transcript_bar: ScrollbarState::new(),
+            autoscroll: None,
+            transcript_smooth: SmoothScroll::default(),
+            thread_scroll: ScrollHandle::new(),
+            thread_smooth: SmoothScroll::default(),
+            input,
+            hovered_msg: None,
+            reaction_picker: None,
+            msg_menu: None,
+            menu_link: None,
+            thread_editing: None,
+            thread_prefill_pending: None,
+            thread_resize: None,
+            loading_messages_since: None,
+            composing_reply: None,
+            pending_images: Vec::new(),
+            pending_files: Vec::new(),
+            file_drag_over: pane == Pane::Main && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_some(),
+            upload_progress: HashMap::new(),
+            composer_insert_pending: None,
+            composer_replace_pending: None,
+            mention_picker: None,
+            composer_mentions: Vec::new(),
+            unread_divider_after: None,
+            members_menu: None,
+            failed_send: None,
+            channel_threads: HashMap::new(),
+            channel_files: None,
+            open_thread: None,
+            thread_slide: None,
+            thread_input,
+            thread_focus_pending: false,
+            composer_focus_pending: false,
+            meeting_peek: None,
+            meeting_roster: Vec::new(),
+            thread_clear_pending: false,
+            thread_sending: false,
+            editing_msg: None,
+            pending_prefill: None,
+            msg_hover: HoverIntent::default(),
+            transcript_zone: Default::default(),
+            composer_zone: Default::default(),
+            typing_sent: None,
+            sending: false,
+            pending_clear: false,
+            leave_armed: false,
+            member_hovered: None,
+            add_history: HistoryShare::None,
+        }
+    }
+
+    /// Something is staged to go with the next message.
+    pub(in crate::ui) fn has_pending_attachments(&self) -> bool {
+        !self.pending_images.is_empty() || !self.pending_files.is_empty()
+    }
+
+    /// No conversation open: everything bound to the one that was goes.
+    pub(super) fn close(&mut self) {
+        self.selected = None;
+        self.selected_title = "Select a chat".into();
+        self.messages.clear();
+        self.last_message_id = None;
+        self.messages_sync = None;
+        self.messages_back = None;
+        self.messages_back_loading = false;
+        self.body_states.clear();
+        self.copy_handles.clear();
+        self.transcript_items.clear();
+        self.transcript_order_base = 0;
+        self.transcript_reset = true;
+        self.read_sent = None;
+        self.read_until = None;
+        self.read_by_member.clear();
+        self.hovered_msg = None;
+        self.reaction_picker = None;
+        self.msg_menu = None;
+        self.members_menu = None;
+        self.composing_reply = None;
+        self.editing_msg = None;
+        self.mention_picker = None;
+        self.composer_mentions.clear();
+        self.pending_images.clear();
+        self.pending_files.clear();
+        self.channel_threads.clear();
+        self.channel_files = None;
+        self.open_thread = None;
+        self.meeting_peek = None;
+        self.meeting_roster.clear();
+        self.typing_sent = None;
+        self.pending_jump = None;
+        self.flash_msg = None;
+        self.unread_divider_after = None;
+        self.loading_messages_since = None;
+    }
+}
+
+impl AppRoot {
+    /// Make `pane` the one the chat code acts on.
+    pub(in crate::ui) fn enter(&mut self, pane: Pane) {
+        self.pane = pane;
+    }
+
+    pub(in crate::ui) fn chat_at(&self, pane: Pane) -> &ChatPane {
+        &self.panes[pane as usize]
+    }
+
+    /// `value` back, with `pane` made current: for a request's callback,
+    /// `match this.entered(pane, result) { .. }`.
+    pub(super) fn entered<T>(&mut self, pane: Pane, value: T) -> T {
+        self.enter(pane);
+        value
+    }
+
+    /// The current pane's work that waits for a frame with the window at
+    /// hand: the composer cleared, prefilled, focused or written into, the
+    /// thread input likewise. Each window settles the pane it draws.
+    pub(super) fn settle_pane_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let main = self.pane == Pane::Main;
+        if chat!(self).pending_clear {
+            chat!(self).pending_clear = false;
+            chat!(self).input.update(cx, |state, cx| state.set_value("", window, cx));
+            // Set by hand, the box raises no change: the draft goes here.
+            self.forget_draft();
+        }
+        if let Some(text) = chat!(self).pending_prefill.take() {
+            // Editing continues from the end of the text, not its start.
+            let end = text.len();
+            chat!(self).input.update(cx, |state, cx| {
+                state.set_value(&text, window, cx);
+                state.set_selected_range(end..end, cx);
+            });
+        }
+        if chat!(self).open_thread.is_some() && std::mem::take(&mut chat!(self).thread_focus_pending) {
+            let handle = chat!(self).thread_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if !(main && self.search_open) && std::mem::take(&mut chat!(self).composer_focus_pending) {
+            let handle = if main && self.view != AppView::Chat { self.focus_handle.clone() } else { chat!(self).input.read(cx).focus_handle(cx) };
+            window.focus(&handle, cx);
+        }
+        if std::mem::take(&mut chat!(self).thread_clear_pending) {
+            chat!(self).thread_input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        if let Some(text) = chat!(self).thread_prefill_pending.take() {
+            let end = text.len();
+            chat!(self).thread_input.update(cx, |state, cx| {
+                state.set_value(text, window, cx);
+                state.set_selected_range(end..end, cx);
+            });
+        }
+        if let Some(text) = chat!(self).composer_insert_pending.take() {
+            chat!(self).input.update(cx, |state, cx| state.insert(text, window, cx));
+            let handle = chat!(self).input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if let Some((range, text)) = chat!(self).composer_replace_pending.take() {
+            chat!(self).input.update(cx, |state, cx| {
+                state.set_selected_range(range, cx);
+                state.replace(text, window, cx);
+            });
+            let handle = chat!(self).input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+    }
+
+    /// The current pane's composer text, remembered for its conversation
+    /// (and forgotten once it is empty).
+    pub(super) fn note_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(conv) = chat!(self).selected.clone() else { return };
+        let text = chat!(self).input.read(cx).value().to_string();
+        let changed = if text.trim().is_empty() {
+            self.drafts.remove(&conv).is_some()
+        } else {
+            self.drafts.insert(conv, text.clone()).as_deref() != Some(text.as_str())
+        };
+        if changed {
+            self.drafts_dirty = true;
+        }
+    }
+
+    /// The current pane's conversation has nothing unsent (its message went).
+    pub(super) fn forget_draft(&mut self) {
+        if let Some(conv) = chat!(self).selected.as_deref() {
+            if self.drafts.remove(conv).is_some() {
+                self.drafts_dirty = true;
+            }
+        }
+    }
+
+    /// The drafts to disk, when any changed: as a chat is left, and on the
+    /// poll tick.
+    pub(super) fn persist_drafts(&mut self) {
+        if std::mem::take(&mut self.drafts_dirty) {
+            store::save("drafts.json", &self.drafts);
+        }
+    }
+
+    /// The panes with `conv` open (both can have the same chat).
+    pub(super) fn panes_showing(&self, conv: &str) -> Vec<Pane> {
+        [Pane::Main, Pane::Meeting].into_iter().filter(|p| self.panes[*p as usize].selected.as_deref() == Some(conv)).collect()
+    }
+
+    /// An invisible layer over `pane`'s elements: a mouse event inside it
+    /// makes `pane` current in the capture phase, ahead of the element's
+    /// own handler, so that handler acts on the pane it was drawn for. A
+    /// window's root carries one for its home pane; a pane drawn inside
+    /// another's window (the meeting chat beside the stage) carries its
+    /// own over that, which claims the events inside it.
+    pub(super) fn pane_scope(&self, pane: Pane, cx: &mut Context<Self>) -> AnyElement {
+        let app = cx.entity();
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let claim = move |app: &Entity<Self>, cx: &mut App| {
+                    app.update(cx, |this, _| this.enter(pane));
+                };
+                let a = app.clone();
+                window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture && bounds.contains(&e.position) {
+                        claim(&a, cx);
+                    }
+                });
+                let a = app.clone();
+                window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture && bounds.contains(&e.position) {
+                        claim(&a, cx);
+                    }
+                });
+                let a = app.clone();
+                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture && bounds.contains(&e.position) {
+                        claim(&a, cx);
+                    }
+                });
+                let a = app.clone();
+                window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture && bounds.contains(&e.position) {
+                        claim(&a, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+}

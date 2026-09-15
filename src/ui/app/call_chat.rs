@@ -1,10 +1,8 @@
 //! The meeting chat beside a call, as the official client's Chat button
 //! opens it: the conversation itself, with everything the main chat has
-//! (the hover bar, reactions, replies, pictures, GIFs, mentions, the
-//! thread panel), because it is the main chat's transcript and composer
-//! drawn in the panel. Opening the panel selects the conversation; while
-//! the meeting has its own window, the main window's chat pane stands
-//! aside so the transcript is drawn in one place.
+//! (the hover bar, reactions, replies, pictures, GIFs, mentions), drawn
+//! from the meeting pane (see `pane.rs`), a chat of its own, so the main
+//! window's chat stays as it was.
 
 use super::*;
 
@@ -17,10 +15,16 @@ impl AppRoot {
         self.call_chat_direct.clone().or_else(|| self.call.as_ref().and_then(|c| c.thread_id()))
     }
 
-    /// The main window's chat pane is showing this conversation in the
-    /// meeting window instead.
-    pub(super) fn call_chat_elsewhere(&self) -> bool {
-        self.call_in_own_window() && self.call_chat_open && self.selected.is_some() && self.selected == self.call_chat_conv()
+    /// The meeting pane on the call's chat, when the call knows it.
+    fn open_call_chat(&mut self, cx: &mut Context<Self>) {
+        let Some(conv) = self.call_chat_conv() else { return };
+        let prev = self.pane;
+        self.enter(Pane::Meeting);
+        if chat!(self).selected.as_deref() != Some(conv.as_str()) {
+            let title = self.find_chat(&conv).map(|c| c.title.clone()).unwrap_or_else(|| self.call_title.clone());
+            self.select_conversation(conv, title, cx);
+        }
+        self.enter(prev);
     }
 
     pub(super) fn toggle_call_chat(&mut self, cx: &mut Context<Self>) {
@@ -28,13 +32,8 @@ impl AppRoot {
         if self.call_chat_open {
             self.call_people_open = false;
             self.call_chat_unseen = 0;
-            if let Some(conv) = self.call_chat_conv() {
-                if self.selected.as_deref() != Some(conv.as_str()) {
-                    let title = self.find_chat(&conv).map(|c| c.title.clone()).unwrap_or_else(|| self.call_title.clone());
-                    self.select_conversation(conv, title, cx);
-                }
-            }
-            self.call_chat_focus_pending = true;
+            self.open_call_chat(cx);
+            self.panes[Pane::Meeting as usize].composer_focus_pending = true;
         }
         cx.notify();
     }
@@ -51,32 +50,28 @@ impl AppRoot {
         }
     }
 
-    /// Whether the open chat is being drawn in the call's chat panel (a
-    /// narrow one, so the composer keeps its buttons and drops its hint).
-    pub(in crate::ui) fn call_chat_showing(&self) -> bool {
-        self.call_chat_open && self.selected.is_some() && self.selected == self.call_chat_conv()
-    }
-
     pub(super) fn render_call_chat_panel(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let hover_bg = t.overlay;
-        let showing = self.selected.is_some() && self.selected == self.call_chat_conv();
-        let body: AnyElement = if showing {
+        // A meeting's thread may only be known once the call is: open it as it comes.
+        self.open_call_chat(cx);
+        let prev = self.pane;
+        self.enter(Pane::Meeting);
+        let body: AnyElement = if chat!(self).selected.is_some() {
             self.render_transcript(cx).into_any_element()
         } else {
-            div()
-                .p(px(14.))
-                .text_size(px(12.5))
-                .text_color(t.text_tertiary)
-                .child(if self.call_chat_conv().is_some() { "Opening the chat…" } else { "This call has no chat yet." })
-                .into_any_element()
+            div().p(px(14.)).text_size(px(12.5)).text_color(t.text_tertiary).child("This call has no chat yet.").into_any_element()
         };
-        v_flex()
+        let panel = v_flex()
             .w(px(CALL_CHAT_W))
             .flex_none()
             .h_full()
             .min_h_0()
+            .relative()
             .border_l_1()
             .border_color(t.border)
+            // What happens in the panel happens to the meeting pane.
+            .child(self.pane_scope(Pane::Meeting, cx))
+            .capture_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| this.enter(Pane::Meeting)))
             .child(
                 h_flex()
                     .items_center()
@@ -99,6 +94,8 @@ impl AppRoot {
                     ),
             )
             .child(div().flex_1().min_h_0().min_w_0().child(body))
-            .into_any_element()
+            .into_any_element();
+        self.enter(prev);
+        panel
     }
 }

@@ -13,7 +13,7 @@ impl AppRoot {
                 (rgba.b * 255.) as u8,
             ]
         };
-        let keys: Vec<String> = self
+        let keys: Vec<String> = chat!(self)
             .messages
             .iter()
             .filter_map(|m| m.standalone_emoji.clone())
@@ -32,6 +32,7 @@ impl AppRoot {
             }
             let client = self.client.clone();
             let fetch_key = key.clone();
+            let pane = self.pane;
             self.spawn_api(
                 cx,
                 async move {
@@ -42,6 +43,7 @@ impl AppRoot {
                     emoji_strip_to_gif(&strip, matte)
                 },
                 move |this, result, cx| {
+                    this.enter(pane);
                     if let Ok(gif) = result {
                         store::save_image(&cache_key, &gif);
                         reflow_log(&format!("emoji anim loaded (network) {key}"));
@@ -65,9 +67,9 @@ impl AppRoot {
             self.note_recent_reaction(key, cx);
         }
         let msg = match &loc {
-            MsgLoc::Feed(ix) => self.messages.get_mut(*ix),
-            MsgLoc::ThreadRoot { root } => self.messages.iter_mut().find(|m| m.id == *root),
-            MsgLoc::Thread { root, ix } => self.channel_threads.get_mut(root).and_then(|r| r.get_mut(*ix)),
+            MsgLoc::Feed(ix) => chat!(self).messages.get_mut(*ix),
+            MsgLoc::ThreadRoot { root } => chat!(self).messages.iter_mut().find(|m| m.id == *root),
+            MsgLoc::Thread { root, ix } => chat!(self).channel_threads.get_mut(root).and_then(|r| r.get_mut(*ix)),
         };
         if let Some(msg) = msg {
             match msg.reactions.iter_mut().find(|(k, ..)| k == key) {
@@ -88,10 +90,12 @@ impl AppRoot {
         }
         let client = self.client.clone();
         let (msg_id, key) = (msg_id.to_string(), key.to_string());
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.set_reaction(&conv_id, &msg_id, &key, on).await },
-            |this, result, cx| {
+            move |this, result, cx| {
+                this.enter(pane);
                 if let Err(e) = result {
                     log::warn!("reaction not saved: {e:#}");
                 }
@@ -186,6 +190,7 @@ impl AppRoot {
             .border_1()
             .border_color(t.border_strong)
             .occlude()
+            .child(self.pane_scope(self.pane, cx))
             .child(
                 h_flex()
                     .px(px(10.))
@@ -211,8 +216,8 @@ impl AppRoot {
     pub(super) fn render_reactions(&self, msg: &MessageVm, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let mut row = h_flex().gap(px(4.));
         for (key, count, mine) in &msg.reactions {
-            let open = self.reaction_hover.is_open()
-                && self.reaction_hover_key.as_ref().is_some_and(|(m, k)| *m == msg.id && k == key);
+            let open = chat!(self).reaction_hover.is_open()
+                && chat!(self).reaction_hover_key.as_ref().is_some_and(|(m, k)| *m == msg.id && k == key);
             // Nothing to learn from a list of just me.
             let people: Vec<(String, String)> = msg
                 .reaction_users
@@ -259,7 +264,7 @@ impl AppRoot {
                         .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_reaction_hover(&move_msg, &move_key, true, cx)))
                 })
                 .when(open, |d| {
-                    d.child(zone_recorder(&self.reaction_hover.anchor_zone))
+                    d.child(zone_recorder(&chat!(self).reaction_hover.anchor_zone))
                         .child(self.render_reaction_people(key, &people, &t, cx))
                 });
             row = row.child(badge);
@@ -268,19 +273,19 @@ impl AppRoot {
     }
 
     pub(super) fn note_reaction_hover(&mut self, msg_id: &str, key: &str, hovered: bool, cx: &mut Context<Self>) {
-        let same = self.reaction_hover_key.as_ref().is_some_and(|(m, k)| m == msg_id && k == key);
+        let same = chat!(self).reaction_hover_key.as_ref().is_some_and(|(m, k)| m == msg_id && k == key);
         if hovered {
             let mut changed = false;
             if !same {
-                self.reaction_hover_key = Some((msg_id.to_string(), key.to_string()));
-                self.reaction_hover.reset();
+                chat!(self).reaction_hover_key = Some((msg_id.to_string(), key.to_string()));
+                chat!(self).reaction_hover.reset();
                 changed = true;
             }
-            changed |= self.reaction_hover.note_anchor(true, false);
+            changed |= chat!(self).reaction_hover.note_anchor(true, false);
             if changed {
                 cx.notify();
             }
-        } else if same && self.reaction_hover.note_anchor(false, false) {
+        } else if same && chat!(self).reaction_hover.note_anchor(false, false) {
             cx.notify();
         }
     }
@@ -324,15 +329,15 @@ impl AppRoot {
             .bottom(px(0.))
             .left(px(0.))
             .pb(px(24.))
-            .child(zone_recorder(&self.reaction_hover.panel_zone))
+            .child(zone_recorder(&chat!(self).reaction_hover.panel_zone))
             .on_hover(cx.listener(|this, h: &bool, _, cx| {
-                if this.reaction_hover.note_panel(*h, false) {
+                if chat!(this).reaction_hover.note_panel(*h, false) {
                     cx.notify();
                 }
             }))
             .occlude()
             .cursor_pointer()
-            .child(if self.reaction_hover.instant() {
+            .child(if chat!(self).reaction_hover.instant() {
                 list.into_any_element()
             } else {
                 crate::ui::motion::pop_in("reaction-people-in", list, 0., 4.)
@@ -342,7 +347,9 @@ impl AppRoot {
 
     pub(super) fn load_recent_reactions(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        self.spawn_api(cx, async move { client.get_user_properties().await }, |this, result, cx| {
+        let pane = self.pane;
+        self.spawn_api(cx, async move { client.get_user_properties().await }, move |this, result, cx| {
+            this.enter(pane);
             if let Ok(props) = result {
                 if let Some(list) = props.get("recentReactions").and_then(|r| r.as_str()) {
                     if let Ok(keys) = serde_json::from_str::<Vec<String>>(list) {
@@ -373,7 +380,7 @@ impl AppRoot {
     /// from the CDN (a static 40 px frame, drawn at badge size), custom
     /// emoji from their AMS document; both cached on disk.
     pub(super) fn fetch_reaction_art(&mut self, cx: &mut Context<Self>) {
-        let keys: Vec<String> = self
+        let keys: Vec<String> = chat!(self)
             .messages
             .iter()
             .flat_map(|m| m.reactions.iter().map(|(k, ..)| k.clone()))
@@ -393,6 +400,7 @@ impl AppRoot {
             }
             let client = self.client.clone();
             let fetch_key = key.clone();
+            let pane = self.pane;
             self.spawn_api(
                 cx,
                 async move {
@@ -404,7 +412,7 @@ impl AppRoot {
                         None => client.fetch_public(&emoticon_art_url(&fetch_key)).await,
                     }
                 },
-                move |this, result, cx| match result {
+                move |this, result, cx| match this.entered(pane, result) {
                     Ok(bytes) => {
                         store::save_image(&cache_key, &bytes);
                         this.reaction_images.insert(key.clone(), image_from_bytes(bytes));
@@ -429,7 +437,8 @@ impl AppRoot {
         let fresh = store::age("emoji-catalog.json").is_some_and(|a| a < Duration::from_secs(7 * 86_400));
         if !fresh || self.emoji_catalog.is_empty() {
             let client = self.client.clone();
-            self.spawn_api(cx, async move { client.emoji_catalog().await }, |this, result, cx| match result {
+            let pane = self.pane;
+            self.spawn_api(cx, async move { client.emoji_catalog().await }, move |this, result, cx| match this.entered(pane, result) {
                 Ok(c) => {
                     store::save("emoji-catalog.json", &c);
                     this.set_emoji_catalog(c);
@@ -439,7 +448,8 @@ impl AppRoot {
             });
         }
         let client = self.client.clone();
-        self.spawn_api(cx, async move { client.custom_emoji().await }, |this, result, cx| match result {
+        let pane = self.pane;
+        self.spawn_api(cx, async move { client.custom_emoji().await }, move |this, result, cx| match this.entered(pane, result) {
             Ok(c) => {
                 store::save("custom-emoji.json", &c);
                 this.set_custom_emoji(c, cx);
@@ -483,24 +493,24 @@ impl AppRoot {
     }
 
     pub(super) fn open_reaction_picker(&mut self, msg_id: String, pos: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        self.msg_menu = None;
+        chat!(self).msg_menu = None;
         self.emoji_search.update(cx, |state, cx| state.set_value("", window, cx));
         self.emoji_query.clear();
         self.emoji_focus_pending = true;
-        self.reaction_picker = Some((msg_id, pos));
+        chat!(self).reaction_picker = Some((msg_id, pos));
         cx.notify();
     }
 
     /// Enter in the picker's search: react with the first match.
     pub(super) fn pick_first_emoji(&mut self, cx: &mut Context<Self>) {
-        let Some((msg_id, _)) = self.reaction_picker.clone() else { return };
+        let Some((msg_id, _)) = chat!(self).reaction_picker.clone() else { return };
         let mine = self.my_reactions(&msg_id);
         let first = self.emoji_picker_rows(&mine, msg_id == COMPOSER_PICKER).into_iter().find_map(|row| match row {
             PickerRow::Cells(cells) => cells.into_iter().next(),
             PickerRow::Header(_) => None,
         });
         if let Some(cell) = first {
-            self.reaction_picker = None;
+            chat!(self).reaction_picker = None;
             if msg_id == COMPOSER_PICKER {
                 self.insert_emoji_into_composer(&cell.key, cx);
             } else {
@@ -511,7 +521,7 @@ impl AppRoot {
 
     /// The keys of the reactions I have on a message.
     pub(super) fn my_reactions(&self, msg_id: &str) -> Vec<String> {
-        self.messages
+        chat!(self).messages
             .iter()
             .find(|m| m.id == msg_id)
             .map(|m| m.reactions.iter().filter(|(_, _, mine)| *mine).map(|(k, ..)| k.clone()).collect())
@@ -622,7 +632,7 @@ impl AppRoot {
     /// Insert an emoji (by catalog key) into the composer at the cursor.
     pub(super) fn insert_emoji_into_composer(&mut self, key: &str, cx: &mut Context<Self>) {
         let glyph = self.emoji_unicode.get(key).cloned().unwrap_or_else(|| reaction_fallback(key).to_string());
-        self.composer_insert_pending = Some(glyph);
+        chat!(self).composer_insert_pending = Some(glyph);
         cx.notify();
     }
 }

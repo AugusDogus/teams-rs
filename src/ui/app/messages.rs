@@ -17,23 +17,25 @@ impl AppRoot {
     /// of history before them and splice it in above (the scroll helpers
     /// re-anchor across the splice, so a running fling coasts on).
     pub(super) fn load_older_messages(&mut self, cx: &mut Context<Self>) {
-        if self.messages_back_loading {
+        if chat!(self).messages_back_loading {
             return;
         }
-        let Some((conv_id, url)) = self.messages_back.clone() else { return };
-        if self.selected.as_deref() != Some(conv_id.as_str()) {
+        let Some((conv_id, url)) = chat!(self).messages_back.clone() else { return };
+        if chat!(self).selected.as_deref() != Some(conv_id.as_str()) {
             return;
         }
-        self.messages_back_loading = true;
+        chat!(self).messages_back_loading = true;
         let my_id = self.my_id.clone();
         let client = self.client.clone();
         let conv_for_check = conv_id.clone();
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.get_messages_delta(&url).await },
             move |this, result, cx| {
-                this.messages_back_loading = false;
-                if this.selected.as_deref() != Some(conv_for_check.as_str()) {
+                this.enter(pane);
+                chat!(this).messages_back_loading = false;
+                if chat!(this).selected.as_deref() != Some(conv_for_check.as_str()) {
                     return;
                 }
                 match result {
@@ -47,7 +49,7 @@ impl AppRoot {
                             page.backward_link.is_some(),
                         ));
                         // The next-older page, or the end of the history.
-                        this.messages_back = match (&page.backward_link, older.is_empty()) {
+                        chat!(this).messages_back = match (&page.backward_link, older.is_empty()) {
                             (Some(u), false) => Some((conv_for_check.clone(), u.clone())),
                             _ => None,
                         };
@@ -57,7 +59,7 @@ impl AppRoot {
                         // Prepend what we don't already have.
                         let mut merged: Vec<MessageVm> = older
                             .into_iter()
-                            .filter(|m| !this.messages.iter().any(|e| e.id == m.id))
+                            .filter(|m| !chat!(this).messages.iter().any(|e| e.id == m.id))
                             .collect();
                         if merged.is_empty() {
                             return;
@@ -65,10 +67,10 @@ impl AppRoot {
                         let image_ids: Vec<String> =
                             merged.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect();
                         let sender_ids: Vec<String> = merged.iter().filter_map(|m| m.sender_id.clone()).collect();
-                        this.transcript_order_base += merged.len() as u64;
-                        merged.append(&mut this.messages);
+                        chat!(this).transcript_order_base += merged.len() as u64;
+                        merged.append(&mut chat!(this).messages);
                         merged.sort_by_key(|m| m.id.parse::<i64>().unwrap_or(i64::MAX));
-                        this.messages = merged;
+                        chat!(this).messages = merged;
                         this.fetch_message_images(image_ids, cx);
                         this.fetch_recording_thumbs(cx);
                         this.fetch_avatars_for(sender_ids, cx);
@@ -85,16 +87,16 @@ impl AppRoot {
     /// The message at `loc`, if it's still there.
     pub(super) fn msg_at(&self, loc: &MsgLoc) -> Option<&MessageVm> {
         match loc {
-            MsgLoc::Feed(ix) => self.messages.get(*ix),
-            MsgLoc::ThreadRoot { root } => self.messages.iter().find(|m| m.id == *root),
-            MsgLoc::Thread { root, ix } => self.channel_threads.get(root)?.get(*ix),
+            MsgLoc::Feed(ix) => chat!(self).messages.get(*ix),
+            MsgLoc::ThreadRoot { root } => chat!(self).messages.iter().find(|m| m.id == *root),
+            MsgLoc::Thread { root, ix } => chat!(self).channel_threads.get(root)?.get(*ix),
         }
     }
 
     /// The conversation the service addresses a message at `loc` by: the
     /// open one, or for a reply in a thread, the thread's own id.
     pub(super) fn loc_conv(&self, loc: &MsgLoc) -> Option<String> {
-        let conv = self.selected.clone()?;
+        let conv = chat!(self).selected.clone()?;
         Some(match loc {
             MsgLoc::Feed(_) | MsgLoc::ThreadRoot { .. } => conv,
             MsgLoc::Thread { root, .. } => format!("{conv};messageid={root}"),
@@ -103,10 +105,10 @@ impl AppRoot {
 
     /// Where a message with this id is, transcript first.
     pub(super) fn locate_by_id(&self, msg_id: &str) -> Option<MsgLoc> {
-        if let Some(ix) = self.messages.iter().position(|m| m.id == msg_id) {
+        if let Some(ix) = chat!(self).messages.iter().position(|m| m.id == msg_id) {
             return Some(MsgLoc::Feed(ix));
         }
-        self.channel_threads.iter().find_map(|(root, replies)| {
+        chat!(self).channel_threads.iter().find_map(|(root, replies)| {
             replies.iter().position(|m| m.id == msg_id).map(|ix| MsgLoc::Thread { root: root.clone(), ix })
         })
     }
@@ -192,7 +194,7 @@ impl AppRoot {
         let in_thread = matches!(loc, MsgLoc::Thread { .. });
         let from_me = msg.map(|m| m.from_me).unwrap_or(false);
         let msg_text = msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default();
-        let link = self
+        let link = chat!(self)
             .menu_link
             .clone()
             .or_else(|| msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next()));
@@ -258,7 +260,7 @@ impl AppRoot {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
-                            let Some((loc, _)) = this.msg_menu.take() else { return };
+                            let Some((loc, _)) = chat!(this).msg_menu.take() else { return };
                             if let Some(id) = this.msg_at(&loc).map(|m| m.id.clone()) {
                                 this.open_reaction_picker(id, ppos, window, cx);
                             }
@@ -338,6 +340,7 @@ impl AppRoot {
                 .border_1()
                 .border_color(t.border_strong)
                 .occlude()
+                .child(self.pane_scope(self.pane, cx))
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .into_any_element(),
             overlay::Layer::MsgMenu,
@@ -356,8 +359,8 @@ impl AppRoot {
     pub(super) fn collect_known_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         names.push(self.my_name.clone());
-        names.extend(self.messages.iter().map(|m| m.sender.clone()));
-        names.extend(self.messages.iter().filter_map(|m| m.reply.as_ref()).map(|r| r.author.clone()));
+        names.extend(chat!(self).messages.iter().map(|m| m.sender.clone()));
+        names.extend(chat!(self).messages.iter().filter_map(|m| m.reply.as_ref()).map(|r| r.author.clone()));
         names.extend(self.names.values().cloned());
         for chat in self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter()) {
             if chat.user_id.is_some() {
@@ -490,9 +493,9 @@ impl AppRoot {
             .bottom(px(0.))
             .right(px(0.))
             .pb(px(16.))
-            .child(zone_recorder(&self.seen_hover.panel_zone))
+            .child(zone_recorder(&chat!(self).seen_hover.panel_zone))
             .on_hover(cx.listener(|this, h: &bool, _, cx| {
-                if this.seen_hover.note_panel(*h, false) {
+                if chat!(this).seen_hover.note_panel(*h, false) {
                     cx.notify();
                 }
             }))
@@ -501,7 +504,7 @@ impl AppRoot {
             // bridge), so it carries the label's pointer cursor.
             .occlude()
             .cursor_pointer()
-            .child(if self.seen_hover.instant() {
+            .child(if chat!(self).seen_hover.instant() {
                 list.into_any_element()
             } else {
                 crate::ui::motion::pop_in("seen-by-in", list, 0., 4.)
@@ -523,7 +526,7 @@ impl AppRoot {
     /// Open `conv` and land on `msg_id` (a forwarded message's original).
     pub(super) fn jump_to_message(&mut self, conv: String, msg_id: Option<String>, title: String, cx: &mut Context<Self>) {
         self.select_conversation(conv.clone(), title, cx);
-        self.pending_jump = msg_id.map(|id| PendingJump { conv, id, pages_left: 8 });
+        chat!(self).pending_jump = msg_id.map(|id| PendingJump { conv, id, pages_left: 8 });
         cx.notify();
     }
 
@@ -531,28 +534,28 @@ impl AppRoot {
     /// it's loaded (one message of context above it, and a flash), else
     /// fetch the next older page, up to a limit.
     pub(super) fn advance_pending_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(jump) = self.pending_jump.clone() else { return };
-        if self.selected.as_deref() != Some(jump.conv.as_str()) {
-            self.pending_jump = None;
+        let Some(jump) = chat!(self).pending_jump.clone() else { return };
+        if chat!(self).selected.as_deref() != Some(jump.conv.as_str()) {
+            chat!(self).pending_jump = None;
             return;
         }
         // Not before the fresh page has landed and the list has settled on
         // its end; the reset would undo the scroll.
-        if self.transcript_reset || self.loading_messages_since.is_some() || self.messages_back_loading {
+        if chat!(self).transcript_reset || chat!(self).loading_messages_since.is_some() || chat!(self).messages_back_loading {
             window.request_animation_frame();
             return;
         }
-        if let Some(ix) = self.messages.iter().position(|m| m.id == jump.id) {
-            self.transcript_list
+        if let Some(ix) = chat!(self).messages.iter().position(|m| m.id == jump.id) {
+            chat!(self).transcript_list
                 .scroll_to(gpui::ListOffset { item_ix: ix.saturating_sub(1), offset_in_item: px(0.) });
-            self.flash_msg = Some((jump.id, std::time::Instant::now()));
-            self.pending_jump = None;
+            chat!(self).flash_msg = Some((jump.id, std::time::Instant::now()));
+            chat!(self).pending_jump = None;
             window.request_animation_frame();
-        } else if jump.pages_left > 0 && self.messages_back.is_some() {
-            self.pending_jump = Some(PendingJump { pages_left: jump.pages_left - 1, ..jump });
+        } else if jump.pages_left > 0 && chat!(self).messages_back.is_some() {
+            chat!(self).pending_jump = Some(PendingJump { pages_left: jump.pages_left - 1, ..jump });
             self.load_older_messages(cx);
         } else {
-            self.pending_jump = None;
+            chat!(self).pending_jump = None;
             self.status = Some("The original message is further back than the loaded history".into());
         }
     }
@@ -596,7 +599,7 @@ impl AppRoot {
 
     /// A translucent accent wash over a just-jumped-to bubble, fading out.
     pub(super) fn flash_overlay(&self, msg_id: &str, t: &Theme) -> Option<AnyElement> {
-        let (id, at) = self.flash_msg.as_ref()?;
+        let (id, at) = chat!(self).flash_msg.as_ref()?;
         if id != msg_id {
             return None;
         }
@@ -606,7 +609,7 @@ impl AppRoot {
     }
 
     pub(super) fn is_seen(&self, msg: &MessageVm) -> Option<bool> {
-        let read_until = self.read_until?;
+        let read_until = chat!(self).read_until?;
         let id = msg.id.parse::<i64>().ok()?;
         Some(read_until >= id)
     }
@@ -633,11 +636,11 @@ impl AppRoot {
     /// re-measure messages whose content changed in place (an image that
     /// got its size, an edit).
     pub(super) fn reconcile_transcript_list(&mut self) {
-        let new: Vec<(String, u64)> = self.messages.iter().map(|m| (m.id.clone(), self.message_height_key(m))).collect();
-        if new == self.transcript_items {
+        let new: Vec<(String, u64)> = chat!(self).messages.iter().map(|m| (m.id.clone(), self.message_height_key(m))).collect();
+        if new == chat!(self).transcript_items {
             return;
         }
-        let old = std::mem::take(&mut self.transcript_items);
+        let old = std::mem::take(&mut chat!(self).transcript_items);
         let prefix = old.iter().zip(&new).take_while(|(a, b)| a.0 == b.0).count();
         let suffix = old[prefix..]
             .iter()
@@ -651,39 +654,39 @@ impl AppRoot {
             // A different conversation: start over, with every item carrying
             // a typical height until measured, so the scroll range and the
             // scrollbar are sensible before the history is laid out.
-            self.transcript_list.reset_with_uniform_height(new.len(), px(Self::TYPICAL_MESSAGE_H));
-            self.transcript_smooth = SmoothScroll::default();
+            chat!(self).transcript_list.reset_with_uniform_height(new.len(), px(Self::TYPICAL_MESSAGE_H));
+            chat!(self).transcript_smooth = SmoothScroll::default();
             if std::env::var_os("TEAMS_DEBUG_LIST").is_some() {
-                eprintln!("list reset: {} items, max_offset_for_scrollbar={:?}", new.len(), self.transcript_list.max_offset_for_scrollbar().y);
+                eprintln!("list reset: {} items, max_offset_for_scrollbar={:?}", new.len(), chat!(self).transcript_list.max_offset_for_scrollbar().y);
             }
         } else if !old_mid.is_empty() || new_mid > 0 {
             if std::env::var_os("TEAMS_DEBUG_LIST").is_some() {
                 eprintln!("list splice: {old_mid:?} -> {new_mid} (prefix {prefix}, suffix {suffix}, old {} new {})", old.len(), new.len());
             }
-            self.transcript_list.splice(old_mid, new_mid);
+            chat!(self).transcript_list.splice(old_mid, new_mid);
             // Items spliced in above the view shift the list's item indices
             // and pixel offsets under a running wheel curve or fling (older
             // messages loading in while a swipe coasts up); keep it going.
-            self.transcript_smooth.rebase(&ScrollTarget::from(&self.transcript_list));
+            chat!(self).transcript_smooth.rebase(&ScrollTarget::from(&chat!(self).transcript_list));
         }
         for i in 0..prefix {
             if old[i].1 != new[i].1 {
-                self.transcript_list.remeasure_items(i..i + 1);
+                chat!(self).transcript_list.remeasure_items(i..i + 1);
             }
         }
         for k in 0..suffix {
             let (oi, ni) = (old.len() - suffix + k, new.len() - suffix + k);
             if old[oi].1 != new[ni].1 {
-                self.transcript_list.remeasure_items(ni..ni + 1);
+                chat!(self).transcript_list.remeasure_items(ni..ni + 1);
             }
         }
-        self.transcript_items = new;
-        self.transcript_last_own = self.messages.iter().rposition(|m| m.from_me);
+        chat!(self).transcript_items = new;
+        chat!(self).transcript_last_own = chat!(self).messages.iter().rposition(|m| m.from_me);
     }
 
     /// One list item: the message in the capped, centred column.
     pub(super) fn render_message_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(msg) = self.messages.get(ix) {
+        if let Some(msg) = chat!(self).messages.get(ix) {
             let (id, html, files, links) = (msg.id.clone(), self.body_html(msg), msg.files.clone(), msg.links.clone());
             let handle_keys = Self::copy_handle_keys(msg);
             self.ensure_body_states(&id, &html, cx);
@@ -693,7 +696,7 @@ impl AppRoot {
         }
         // Items order their text for window selection by index (plus what
         // was put in front since), stable across frames and scrolling.
-        let base = self.transcript_order_base + ix as u64;
+        let base = chat!(self).transcript_order_base + ix as u64;
         gpui_component::text::with_document_order_base(base, || self.render_message_item_inner(ix, cx))
     }
 
@@ -711,7 +714,7 @@ impl AppRoot {
         for (n, segment) in crate::util::split_code_blocks(html).into_iter().enumerate() {
             let BodySegment::Html(h) = segment else { continue };
             let key = format!("m-{id}-{n}");
-            match self.body_states.get_mut(&key) {
+            match chat!(self).body_states.get_mut(&key) {
                 Some((last, state)) if *last != h => {
                     state.update(cx, |state, cx| state.set_text(&h, cx));
                     *last = h;
@@ -719,7 +722,7 @@ impl AppRoot {
                 Some(_) => {}
                 None => {
                     let state = cx.new(|cx| TextViewState::html(&h, cx));
-                    self.body_states.insert(key, (h, state));
+                    chat!(self).body_states.insert(key, (h, state));
                 }
             }
         }
@@ -728,22 +731,22 @@ impl AppRoot {
     pub(super) fn render_message_item_inner(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         const MAX_W: f32 = 900.;
         const GAP: f32 = 12.;
-        let Some(msg) = self.messages.get(ix) else {
+        let Some(msg) = chat!(self).messages.get(ix) else {
             return div().into_any_element();
         };
-        let is_last_own = self.transcript_last_own == Some(ix);
+        let is_last_own = chat!(self).transcript_last_own == Some(ix);
         // The inter-message gap lives inside the message's bubble column
         // (see `render_message`), where the hover bar floats.
         let _ = GAP;
         let t = Theme::current(cx);
-        let prev = ix.checked_sub(1).and_then(|p| self.messages.get(p));
+        let prev = ix.checked_sub(1).and_then(|p| chat!(self).messages.get(p));
         // A day label above the first message of each day.
         let day = day_label(&msg.iso);
         let new_day = day.is_some() && prev.map(|p| day_label(&p.iso)) != Some(day.clone());
         // The "new messages" line before the first message from someone else
         // past where the chat had been read.
         let msg_at = msg.id.parse::<i64>().unwrap_or(0);
-        let unread_line = self.unread_divider_after.is_some_and(|after| {
+        let unread_line = chat!(self).unread_divider_after.is_some_and(|after| {
             !msg.from_me
                 && msg_at > after
                 && prev.is_none_or(|p| p.id.parse::<i64>().unwrap_or(0) <= after || p.from_me)
@@ -776,17 +779,17 @@ impl AppRoot {
         let pinned = self.hover_pinned_now();
         if hovered {
             let mut changed = false;
-            if self.hovered_msg.as_ref() != Some(&loc) {
-                self.hovered_msg = Some(loc);
-                self.msg_hover.reset();
+            if chat!(self).hovered_msg.as_ref() != Some(&loc) {
+                chat!(self).hovered_msg = Some(loc);
+                chat!(self).msg_hover.reset();
                 changed = true;
             }
             // Also driven by every mouse move over the bubble.
-            changed |= self.msg_hover.note_anchor(true, pinned);
+            changed |= chat!(self).msg_hover.note_anchor(true, pinned);
             if changed {
                 cx.notify();
             }
-        } else if self.hovered_msg.as_ref() == Some(&loc) && self.msg_hover.note_anchor(false, pinned) {
+        } else if chat!(self).hovered_msg.as_ref() == Some(&loc) && chat!(self).msg_hover.note_anchor(false, pinned) {
             cx.notify();
         }
     }
@@ -795,11 +798,11 @@ impl AppRoot {
     /// reaction picker) is open: its scrim takes the pointer, but the bar
     /// should stay put under it, like Discord's.
     pub(super) fn hover_pinned_now(&self) -> bool {
-        let Some(loc) = &self.hovered_msg else { return false };
-        if matches!(&self.msg_menu, Some((menu_loc, _)) if menu_loc == loc) {
+        let Some(loc) = &chat!(self).hovered_msg else { return false };
+        if matches!(&chat!(self).msg_menu, Some((menu_loc, _)) if menu_loc == loc) {
             return true;
         }
-        match (&self.reaction_picker, self.msg_at(loc)) {
+        match (&chat!(self).reaction_picker, self.msg_at(loc)) {
             (Some((id, _)), Some(m)) => *id == m.id,
             _ => false,
         }
@@ -808,22 +811,22 @@ impl AppRoot {
     /// The pointer entered or left the reactor bar itself: while on it, the
     /// bar stays regardless of the bubble's hover state.
     pub(super) fn note_bar_hover(&mut self, loc: &MsgLoc, hovered: bool, cx: &mut Context<Self>) {
-        if self.hovered_msg.as_ref() != Some(loc) {
+        if chat!(self).hovered_msg.as_ref() != Some(loc) {
             return;
         }
         let pinned = self.hover_pinned_now();
-        self.msg_hover.note_panel(hovered, pinned);
+        chat!(self).msg_hover.note_panel(hovered, pinned);
         cx.notify();
     }
 
     pub(super) fn open_msg_menu(&mut self, loc: MsgLoc, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        self.reaction_picker = None;
+        chat!(self).reaction_picker = None;
         // The link under the pointer, if the click was on one (the renderer
         // reports it with its text's bounds; a mention is not a link).
-        self.menu_link = gpui_component::text::link_under_pointer()
+        chat!(self).menu_link = gpui_component::text::link_under_pointer()
             .filter(|(bounds, url)| bounds.contains(&pos) && !url.starts_with("mention:"))
             .map(|(_, url)| url.to_string());
-        self.msg_menu = Some((loc, pos));
+        chat!(self).msg_menu = Some((loc, pos));
         cx.notify();
     }
 
@@ -843,7 +846,7 @@ impl AppRoot {
         // hangs off the left edge instead. Width from the button count.
         let buttons = self.top_reactions().len() + 3 + usize::from(from_me);
         let bar_w = buttons as f32 * 26. + (buttons.saturating_sub(1)) as f32 * 1. + 8.;
-        let bubble_w = self.msg_hover.anchor_zone.get().map(|b| f32::from(b.size.width)).unwrap_or(f32::MAX);
+        let bubble_w = chat!(self).msg_hover.anchor_zone.get().map(|b| f32::from(b.size.width)).unwrap_or(f32::MAX);
         let from_right = from_me || bubble_w >= bar_w;
         // Feedback on press, not release: a pressed button dims at once.
         let btn_key = key.clone();
@@ -868,7 +871,7 @@ impl AppRoot {
             .on_mouse_move({
                 let loc_move = loc.clone();
                 cx.listener(move |this, _, _, cx| {
-                if !this.msg_hover.on_panel() || this.msg_hover.leaving() {
+                if !chat!(this).msg_hover.on_panel() || chat!(this).msg_hover.leaving() {
                     this.note_bar_hover(&loc_move, true, cx);
                 }
                 // Redraw so the button under the pointer lights up.
@@ -888,7 +891,7 @@ impl AppRoot {
             .bg(t.raised)
             .border_1()
             .border_color(t.border_strong)
-            .child(zone_recorder(&self.msg_hover.panel_zone));
+            .child(zone_recorder(&chat!(self).msg_hover.panel_zone));
         for key in self.top_reactions() {
             let mine = msg.reactions.iter().any(|(k, _, m)| *k == key && *m);
             let face = self.reaction_face(&key, 16.);
@@ -951,7 +954,7 @@ impl AppRoot {
                 this.close_layer(overlay::Layer::ReactionPicker, cx);
                 // Just below the bar, so the menu doesn't cover the bar it
                 // came from (the bar stays pinned while the menu is open).
-                this.msg_menu = Some((loc_more.clone(), e.position + gpui::point(px(0.), px(18.))));
+                chat!(this).msg_menu = Some((loc_more.clone(), e.position + gpui::point(px(0.), px(18.))));
                 cx.notify();
             })
             },
@@ -1006,7 +1009,7 @@ impl AppRoot {
     /// Create the stand-in participants for `keys` that don't exist yet.
     pub(super) fn ensure_copy_handles(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
         for key in keys {
-            self.copy_handles.entry(key).or_insert_with(|| gpui_base::TextSelectionHandle::new("", cx));
+            chat!(self).copy_handles.entry(key).or_insert_with(|| gpui_base::TextSelectionHandle::new("", cx));
         }
     }
 
@@ -1014,7 +1017,7 @@ impl AppRoot {
     /// `spanning` within a wider selection, when its handle exists (it is
     /// made before the item renders); the bare child otherwise.
     pub(super) fn stand_in(&self, key: &str, text: impl Into<SharedString>, spanning: impl Into<SharedString>, child: AnyElement) -> AnyElement {
-        match self.copy_handles.get(key) {
+        match chat!(self).copy_handles.get(key) {
             Some(handle) => crate::ui::copy_stand_in::copy_stand_in(handle, text, spanning, child).into_any_element(),
             None => child,
         }
@@ -1025,7 +1028,7 @@ impl AppRoot {
     /// from the record at render time, a frame behind, and the frame that
     /// would catch up is not otherwise requested.
     fn composer_zone_recorder(&self, cx: &mut Context<Self>) -> AnyElement {
-        let zone = self.composer_zone.clone();
+        let zone = chat!(self).composer_zone.clone();
         let me = cx.entity_id();
         gpui::canvas(
             |_, _, _| (),
@@ -1043,46 +1046,47 @@ impl AppRoot {
     }
 
     pub(super) fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(root) = self.open_thread.clone() {
-            let keys: Vec<String> = self
+        let pane = self.pane;
+        if let Some(root) = chat!(self).open_thread.clone() {
+            let keys: Vec<String> = chat!(self)
                 .messages
                 .iter()
                 .filter(|m| m.id == root)
-                .chain(self.channel_threads.get(&root).into_iter().flatten())
+                .chain(chat!(self).channel_threads.get(&root).into_iter().flatten())
                 .flat_map(Self::copy_handle_keys)
                 .collect();
             self.ensure_copy_handles(keys, cx);
         }
-        let has_selection = self.selected.is_some();
-        let sending = self.sending;
+        let has_selection = chat!(self).selected.is_some();
+        let sending = chat!(self).sending;
         let t = Theme::current(cx);
         // The thread panel slides open like the sidebar; frames keep coming
         // through `frame_expected` while the tween is live.
         let panel_w = self.prefs.thread_panel_w;
-        let thread_w = match self.thread_slide.as_ref().and_then(|s| s.width_toward(panel_w)) {
+        let thread_w = match chat!(self).thread_slide.as_ref().and_then(|s| s.width_toward(panel_w)) {
             Some(w) => w,
             None => {
-                self.thread_slide = None;
+                chat!(self).thread_slide = None;
                 panel_w
             }
         };
 
         self.reconcile_transcript_list();
         self.fetch_reaction_art(cx);
-        if std::mem::take(&mut self.transcript_reset) {
-            self.transcript_list.set_follow_mode(FollowMode::Tail);
+        if std::mem::take(&mut chat!(self).transcript_reset) {
+            chat!(self).transcript_list.set_follow_mode(FollowMode::Tail);
         }
         // Endless history: nearing the top of what is loaded pulls the page
         // before it (15 items is about two viewports of headroom). Only once
         // the user has left the tail: a short chat sits with its first item
         // in view and would otherwise page its whole history in.
-        if !self.messages.is_empty()
-            && !self.transcript_list.is_following_tail()
-            && self.transcript_list.logical_scroll_top().item_ix < 15
+        if !chat!(self).messages.is_empty()
+            && !chat!(self).transcript_list.is_following_tail()
+            && chat!(self).transcript_list.logical_scroll_top().item_ix < 15
         {
             self.load_older_messages(cx);
         }
-        let target = ScrollTarget::from(&self.transcript_list);
+        let target = ScrollTarget::from(&chat!(self).transcript_list);
 
         // The list scrolls itself on wheel events; ours are eased along
         // Chromium's curve instead, so take the event ahead of it (capture
@@ -1108,7 +1112,8 @@ impl AppRoot {
                         let e = e.clone();
                         let size = window.viewport_size();
                         app.update(cx, |this, cx| {
-                            this.transcript_smooth.on_wheel(&target, &e, size, false);
+                            this.enter(pane);
+                            chat!(this).transcript_smooth.on_wheel(&target, &e, size, false);
                             cx.notify();
                         });
                         cx.stop_propagation();
@@ -1123,11 +1128,15 @@ impl AppRoot {
         // Code's does), the messages scrolling under its glass and its
         // sides open, so the list keeps the overlay's height clear below
         // its last message and the jump button sits above it.
-        let composer_h: f32 = self.composer_zone.get().map(|b| f32::from(b.size.height)).unwrap_or(0.);
+        let composer_h: f32 = chat!(self).composer_zone.get().map(|b| f32::from(b.size.height)).unwrap_or(0.);
         let column = v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
+            .relative()
+            // What happens in the column happens to this pane.
+            .child(self.pane_scope(pane, cx))
+            .capture_key_down(cx.listener(move |this, _: &gpui::KeyDownEvent, _, _| this.enter(pane)))
             .child(
                 div()
                     .relative()
@@ -1145,8 +1154,12 @@ impl AppRoot {
                             .map(|d| self.autoscroll_on_middle_click(d, &target, cx))
                             .child(
                                 list(
-                                    self.transcript_list.clone(),
-                                    cx.processor(|this, ix: usize, _window, cx| this.render_message_item(ix, cx)),
+                                    chat!(self).transcript_list.clone(),
+                                    cx.processor(move |this, ix: usize, _window, cx| {
+                                        // Laid out after the render: the pane is set again here.
+                                        this.enter(pane);
+                                        this.render_message_item(ix, cx)
+                                    }),
                                 )
                                 .size_full()
                                 .pt(px(14.))
@@ -1158,16 +1171,16 @@ impl AppRoot {
                             ),
                     )
                     .child(wheel_capture)
-                    .child(zone_recorder(&self.transcript_zone))
-                    .child(crate::ui::scrollbar::vertical(&target, &self.transcript_bar))
+                    .child(zone_recorder(&chat!(self).transcript_zone))
+                    .child(crate::ui::scrollbar::vertical(&target, &chat!(self).transcript_bar))
                     // Under the lightbox the toast is drawn by the lightbox
                     // itself, above its backdrop.
                     .children(if self.lightbox.is_none() { self.render_toast(cx) } else { None })
-                    .when(self.file_drag_over && has_selection, |d| d.child(self.render_drop_zone(&t)))
+                    .when(chat!(self).file_drag_over && has_selection, |d| d.child(self.render_drop_zone(&t)))
                     // Scrolled up into history: a way back to the newest.
                     // Scrolled up into history: the round button back to the
                     // newest, centred just above the composer.
-                    .when(!self.messages.is_empty() && !self.transcript_list.is_following_tail(), |d| {
+                    .when(!chat!(self).messages.is_empty() && !chat!(self).transcript_list.is_following_tail(), |d| {
                         // The hover wash flattened onto the raised colour: as a
                         // 5 % tint on its own it left the button see-through
                         // over the messages it floats on.
@@ -1202,7 +1215,7 @@ impl AppRoot {
                                         .active(move |d| d.bg(active_bg))
                                         .child(icon("chevron-down", 16., t.text_secondary))
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.transcript_smooth.glide_to_end(&ScrollTarget::from(&this.transcript_list));
+                                            chat!(this).transcript_smooth.glide_to_end(&ScrollTarget::from(&chat!(this).transcript_list));
                                             cx.notify();
                                         })),
                                 ),
@@ -1223,7 +1236,7 @@ impl AppRoot {
                             .bottom_0()
                             .child(self.composer_zone_recorder(cx))
                             .children(self.render_typing(&t))
-                            .children(self.has_pending_attachments().then(|| self.render_pending_images(cx)))
+                            .children(chat!(self).has_pending_attachments().then(|| self.render_pending_images(cx)))
                             .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
                             .child(self.render_composer_view(has_selection, sending, cx)),
                     ),
@@ -1235,7 +1248,7 @@ impl AppRoot {
             .min_w_0()
             .h_full()
             .child(column)
-            .children(self.open_thread.clone().map(|root| self.render_thread_panel(&root, thread_w, cx)))
+            .children(chat!(self).open_thread.clone().map(|root| self.render_thread_panel(&root, thread_w, cx)))
     }
 
     pub(super) fn render_message(
@@ -1252,7 +1265,7 @@ impl AppRoot {
         // anchored to the bubble column so hovering beside the bubble does
         // nothing.
         // Deferred, so it would draw over the lightbox: not while that's open.
-        let toolbar = (self.hovered_msg == Some(MsgLoc::Feed(ix)) && self.lightbox.is_none()).then(|| self.render_msg_toolbar(MsgLoc::Feed(ix), cx));
+        let toolbar = (chat!(self).hovered_msg == Some(MsgLoc::Feed(ix)) && self.lightbox.is_none()).then(|| self.render_msg_toolbar(MsgLoc::Feed(ix), cx));
         let t = Theme::current(cx);
         let entity = cx.entity();
         let html = self.body_html(msg);
@@ -1299,7 +1312,7 @@ impl AppRoot {
                         let spanning = format!("{lead}{}", crate::util::html_to_markdown(&h));
                         // The state held in `body_states` when it has this
                         // text; a throwaway keyed one otherwise.
-                        let view = match self.body_states.get(&key) {
+                        let view = match chat!(self).body_states.get(&key) {
                             Some((last, state)) if *last == h => TextView::new(state),
                             _ => TextView::html(SharedString::from(key), h),
                         };
@@ -1316,18 +1329,18 @@ impl AppRoot {
         };
         // Sending, Not sent, Sent or Seen under our newest message.
         let receipt: Option<Receipt> = if msg.pending {
-            Some(if self.failed_send.is_some() && !self.sending { Receipt::Failed } else { Receipt::Sending })
+            Some(if chat!(self).failed_send.is_some() && !chat!(self).sending { Receipt::Failed } else { Receipt::Sending })
         } else {
             is_last_own.then(|| self.is_seen(msg)).flatten().map(|seen| if seen { Receipt::Seen } else { Receipt::Sent })
         };
         // In a group, who has read this far (a 1:1 needs no list).
-        let seen_by: Vec<(String, String)> = match (receipt, self.selected.as_deref().and_then(|id| self.find_chat(id))) {
+        let seen_by: Vec<(String, String)> = match (receipt, chat!(self).selected.as_deref().and_then(|id| self.find_chat(id))) {
             (Some(Receipt::Seen), Some(chat)) if chat.user_id.is_none() && chat.member_ids.len() >= 2 => {
                 let id_ms = msg.id.parse::<i64>().unwrap_or(i64::MAX);
                 let mut people: Vec<(String, String)> = chat
                     .member_ids
                     .iter()
-                    .filter(|id| self.read_by_member.get(*id).is_some_and(|ms| *ms >= id_ms))
+                    .filter(|id| chat!(self).read_by_member.get(*id).is_some_and(|ms| *ms >= id_ms))
                     .map(|id| (id.clone(), self.names.get(id).cloned().unwrap_or_else(|| "Unknown".into())))
                     .collect();
                 people.sort_by_key(|(_, name)| name.to_lowercase());
@@ -1389,7 +1402,7 @@ impl AppRoot {
                                 .relative()
                                 .min_w_0()
                                 .max_w_full()
-                                .when(self.hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
+                                .when(chat!(self).hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&chat!(self).msg_hover.anchor_zone)))
                                 .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(MsgLoc::Feed(ix), *h, cx)))
                                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(MsgLoc::Feed(ix), true, cx)))
                                 .on_mouse_down(
@@ -1481,19 +1494,19 @@ impl AppRoot {
                                             .child(label)
                                             .when(listed, |d| {
                                                 d.cursor_pointer()
-                                                    .child(zone_recorder(&self.seen_hover.anchor_zone))
+                                                    .child(zone_recorder(&chat!(self).seen_hover.anchor_zone))
                                                     .on_hover(cx.listener(|this, h: &bool, _, cx| {
-                                                        if this.seen_hover.note_anchor(*h, false) {
+                                                        if chat!(this).seen_hover.note_anchor(*h, false) {
                                                             cx.notify();
                                                         }
                                                     }))
                                                     .on_mouse_move(cx.listener(|this, _, _, cx| {
-                                                        if this.seen_hover.note_anchor(true, false) {
+                                                        if chat!(this).seen_hover.note_anchor(true, false) {
                                                             cx.notify();
                                                         }
                                                     }))
                                             })
-                                            .when(listed && self.seen_hover.is_open(), |d| {
+                                            .when(listed && chat!(self).seen_hover.is_open(), |d| {
                                                 d.child(self.render_seen_by(&seen_by, &t, cx))
                                             }),
                                     )
@@ -1549,7 +1562,7 @@ impl AppRoot {
                         div()
                             .id(("hz-in", ix))
                             .relative()
-                            .when(self.hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
+                            .when(chat!(self).hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&chat!(self).msg_hover.anchor_zone)))
                             .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(MsgLoc::Feed(ix), *h, cx)))
                             .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(MsgLoc::Feed(ix), true, cx)))
                             .on_mouse_down(

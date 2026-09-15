@@ -19,14 +19,15 @@ pub(super) struct FilesPanel {
 
 impl AppRoot {
     pub(super) fn toggle_channel_files(&mut self, group_id: String, channel_id: String, channel_name: String, cx: &mut Context<Self>) {
-        if self.channel_files.is_some() {
-            self.channel_files = None;
+        if chat!(self).channel_files.is_some() {
+            chat!(self).channel_files = None;
             cx.notify();
             return;
         }
-        self.channel_files = Some(FilesPanel { channel_id: channel_id.clone(), drive_id: None, path: vec![(channel_name, String::new())], entries: Vec::new(), loading: true, error: None });
+        chat!(self).channel_files = Some(FilesPanel { channel_id: channel_id.clone(), drive_id: None, path: vec![(channel_name, String::new())], entries: Vec::new(), loading: true, error: None });
         let client = self.client.clone();
         let conv = channel_id.clone();
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move {
@@ -35,7 +36,8 @@ impl AppRoot {
                 Ok((drive, root, entries))
             },
             move |this, result, cx| {
-                let Some(panel) = this.channel_files.as_mut().filter(|p| p.channel_id == conv) else { return };
+                this.enter(pane);
+                let Some(panel) = chat!(this).channel_files.as_mut().filter(|p| p.channel_id == conv) else { return };
                 panel.loading = false;
                 match result {
                     Ok((drive, root, entries)) => {
@@ -55,7 +57,7 @@ impl AppRoot {
 
     /// Open a folder in the panel, or go back up to one on the path.
     fn open_files_folder(&mut self, depth: usize, folder: Option<(String, String)>, cx: &mut Context<Self>) {
-        let Some(panel) = self.channel_files.as_mut() else { return };
+        let Some(panel) = chat!(self).channel_files.as_mut() else { return };
         let Some(drive) = panel.drive_id.clone() else { return };
         panel.path.truncate(depth);
         if let Some(f) = folder {
@@ -66,8 +68,10 @@ impl AppRoot {
         panel.error = None;
         let conv = panel.channel_id.clone();
         let client = self.client.clone();
+        let pane = self.pane;
         self.spawn_api(cx, async move { client.drive_children(&drive, &item).await }, move |this, result, cx| {
-            let Some(panel) = this.channel_files.as_mut().filter(|p| p.channel_id == conv) else { return };
+            this.enter(pane);
+            let Some(panel) = chat!(this).channel_files.as_mut().filter(|p| p.channel_id == conv) else { return };
             panel.loading = false;
             match result {
                 Ok(entries) => panel.entries = entries,
@@ -80,7 +84,7 @@ impl AppRoot {
 
     pub(super) fn render_files_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let Some(panel) = self.channel_files.as_ref() else { return div().into_any_element() };
+        let Some(panel) = chat!(self).channel_files.as_ref() else { return div().into_any_element() };
         let hover_bg = t.overlay;
         // Breadcrumb: the channel, then each folder opened.
         let mut crumbs = h_flex().px(px(16.)).h(px(40.)).gap(px(4.)).items_center().border_b_1().border_color(t.border);

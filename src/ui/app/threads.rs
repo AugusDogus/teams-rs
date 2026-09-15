@@ -3,7 +3,7 @@ use super::*;
 impl AppRoot {
     /// A thread just opened: make sure its replies' pictures are on their way.
     pub(super) fn fetch_thread_images(&mut self, root_id: &str, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self
+        let ids: Vec<String> = chat!(self)
             .channel_threads
             .get(root_id)
             .map(|replies| replies.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect())
@@ -24,26 +24,28 @@ impl AppRoot {
     /// generic transcript sync turns that into a splice.
     pub(super) fn load_channel_posts(&mut self, conv_id: String, team_id: String, silent: bool, cx: &mut Context<Self>) {
         if !silent {
-            Self::begin_loading(&mut self.loading_messages_since, cx);
+            Self::begin_loading(&mut chat!(self).loading_messages_since, cx);
             cx.notify();
         }
         let my_id = self.my_id.clone();
         let client = self.client.clone();
         let conv_for_check = conv_id.clone();
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.get_channel_posts(&conv_id, &team_id).await },
             move |this, result, cx| {
-                if this.selected.as_deref() != Some(conv_for_check.as_str()) {
+                this.enter(pane);
+                if chat!(this).selected.as_deref() != Some(conv_for_check.as_str()) {
                     return;
                 }
                 match result {
                     Ok(page) => {
                         let (roots, threads, follows) = build_thread_view(&my_id, page.posts);
                         this.thread_follow.extend(follows);
-                        let changed = roots != this.messages || threads != this.channel_threads;
+                        let changed = roots != chat!(this).messages || threads != chat!(this).channel_threads;
                         if !silent {
-                            this.loading_messages_since = None;
+                            chat!(this).loading_messages_since = None;
                         }
                         if changed || !silent {
                             let image_ids = roots
@@ -51,29 +53,29 @@ impl AppRoot {
                                 .chain(threads.values().flatten())
                                 .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
                                 .collect();
-                            this.messages = roots;
-                            this.channel_threads = threads;
-                            if this.open_thread.as_ref().is_some_and(|root| !this.messages.iter().any(|m| &m.id == root)) {
-                                this.open_thread = None;
+                            chat!(this).messages = roots;
+                            chat!(this).channel_threads = threads;
+                            if chat!(this).open_thread.as_ref().is_some_and(|root| !chat!(this).messages.iter().any(|m| &m.id == root)) {
+                                chat!(this).open_thread = None;
                             }
-                            store::save(&format!("msg-{}.json", store::conv_key(&conv_for_check)), &this.messages);
-                            store::save(&format!("threads-{}.json", store::conv_key(&conv_for_check)), &this.channel_threads);
+                            store::save(&format!("msg-{}.json", store::conv_key(&conv_for_check)), &chat!(this).messages);
+                            store::save(&format!("threads-{}.json", store::conv_key(&conv_for_check)), &chat!(this).channel_threads);
                             this.fetch_message_images(image_ids, cx);
                             this.fetch_recording_thumbs(cx);
                             this.fetch_emoji_anims(cx);
                             this.fetch_reaction_art(cx);
                             this.learn_names_from_messages();
                             if !silent {
-                                this.transcript_reset = true;
+                                chat!(this).transcript_reset = true;
                             }
-                            this.last_message_id = this.messages.last().map(|m| m.time.clone());
+                            chat!(this).last_message_id = chat!(this).messages.last().map(|m| m.time.clone());
                             this.mark_open_conversation_read(cx);
                         }
                         cx.notify();
                     }
                     Err(e) => {
                         if !silent {
-                            this.loading_messages_since = None;
+                            chat!(this).loading_messages_since = None;
                         }
                         this.status = Some(format!("Couldn't load posts: {e}"));
                         cx.notify();
@@ -89,7 +91,7 @@ impl AppRoot {
         if root != msg.id {
             return None;
         }
-        let replies = self.channel_threads.get(root);
+        let replies = chat!(self).channel_threads.get(root);
         let count = replies.map(|r| r.len()).unwrap_or(0);
         let label = match count {
             0 => "Reply".to_string(),
@@ -97,7 +99,7 @@ impl AppRoot {
             n => format!("{n} replies"),
         };
         let last_time = replies.and_then(|r| r.last()).map(|m| m.time.clone());
-        let open = self.open_thread.as_deref() == Some(root);
+        let open = chat!(self).open_thread.as_deref() == Some(root);
         let id = msg.id.clone();
         let hover_bg = t.overlay;
         let pill = h_flex()
@@ -116,13 +118,13 @@ impl AppRoot {
             .child(div().text_size(px(12.5)).text_color(t.accent).child(label))
             .children(last_time.map(|time| div().text_size(px(11.)).text_color(t.text_tertiary).child(time)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this.open_thread.is_none() && !crate::ui::motion::reduced() {
-                    this.thread_slide = Some(WidthTween::new(0.));
+                if chat!(this).open_thread.is_none() && !crate::ui::motion::reduced() {
+                    chat!(this).thread_slide = Some(WidthTween::new(0.));
                 }
-                this.open_thread = Some(id.clone());
+                chat!(this).open_thread = Some(id.clone());
                 this.mark_thread_read_if_followed(&id, cx);
-            this.fetch_thread_images(&this.open_thread.clone().unwrap_or_default(), cx);
-                this.thread_focus_pending = true;
+            this.fetch_thread_images(&chat!(this).open_thread.clone().unwrap_or_default(), cx);
+                chat!(this).thread_focus_pending = true;
                 cx.notify();
             }));
         Some(pill.into_any_element())
@@ -132,7 +134,7 @@ impl AppRoot {
     pub(super) fn render_thread_message(&self, m: &MessageVm, loc: MsgLoc, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let color_key = m.sender_id.clone().unwrap_or_else(|| m.sender.clone());
         let name = if m.from_me { self.my_name.clone() } else { m.sender.clone() };
-        let hovered = self.hovered_msg.as_ref() == Some(&loc);
+        let hovered = chat!(self).hovered_msg.as_ref() == Some(&loc);
         // The same hover bar and menu as the transcript's, on the whole row.
         let toolbar = (hovered && self.lightbox.is_none()).then(|| self.render_msg_toolbar(loc.clone(), cx));
         let (l_hover, l_move, l_menu) = (loc.clone(), loc.clone(), loc.clone());
@@ -141,7 +143,7 @@ impl AppRoot {
             .relative()
             .pt(px(8.))
             .mt(px(-8.))
-            .when(hovered, |d| d.child(zone_recorder(&self.msg_hover.anchor_zone)))
+            .when(hovered, |d| d.child(zone_recorder(&chat!(self).msg_hover.anchor_zone)))
             .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(l_hover.clone(), *h, cx)))
             .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(l_move.clone(), true, cx)))
             .on_mouse_down(
@@ -187,8 +189,8 @@ impl AppRoot {
     /// beside the feed like the official client's.
     pub(super) fn render_thread_panel(&self, root_id: &str, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
-        let root = self.messages.iter().find(|m| m.id == root_id);
-        let replies = self.channel_threads.get(root_id);
+        let root = chat!(self).messages.iter().find(|m| m.id == root_id);
+        let replies = chat!(self).channel_threads.get(root_id);
         // Room above the first row for its hover bar, which sits above the
         // message it belongs to.
         let mut items = v_flex().gap(px(14.)).px(px(14.)).pt(px(34.)).pb(px(14.));
@@ -217,7 +219,7 @@ impl AppRoot {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                    this.thread_resize = Some((f32::from(e.position.x), this.prefs.thread_panel_w));
+                    chat!(this).thread_resize = Some((f32::from(e.position.x), this.prefs.thread_panel_w));
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -266,7 +268,7 @@ impl AppRoot {
                             .hover(move |d| d.bg(hover_bg))
                             .child(icon("x", 14., t.text_secondary))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.open_thread = None;
+                                chat!(this).open_thread = None;
                                 cx.notify();
                             })),
                     ),
@@ -277,12 +279,12 @@ impl AppRoot {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.thread_scroll)
+                    .track_scroll(&chat!(self).thread_scroll)
                     .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
-                        this.thread_smooth.on_wheel(&ScrollTarget::from(&this.thread_scroll), e, window.viewport_size(), true);
+                        chat!(this).thread_smooth.on_wheel(&ScrollTarget::from(&chat!(this).thread_scroll), e, window.viewport_size(), true);
                         cx.notify();
                     }))
-                    .map(|d| self.autoscroll_on_middle_click(d, &ScrollTarget::from(&self.thread_scroll), cx))
+                    .map(|d| self.autoscroll_on_middle_click(d, &ScrollTarget::from(&chat!(self).thread_scroll), cx))
                     .child(items),
             )
             .child(
@@ -294,7 +296,7 @@ impl AppRoot {
                         .border_1()
                         .border_color(t.border)
                         .bg(t.raised)
-                        .child(Textarea::new(&self.thread_input).appearance(false)),
+                        .child(Textarea::new(&chat!(self).thread_input).appearance(false)),
                 ),
             );
         div().w(px(width)).flex_none().h_full().overflow_hidden().child(panel.child(resize_handle)).into_any_element()
@@ -303,27 +305,29 @@ impl AppRoot {
     /// Send the thread panel's reply: to the chain's own conversation
     /// (`…;messageid=<root>`), as classic clients post channel replies.
     pub(super) fn send_thread_reply(&mut self, cx: &mut Context<Self>) {
-        if self.thread_sending {
+        if chat!(self).thread_sending {
             return;
         }
-        let (Some(conv_id), Some(root)) = (self.selected.clone(), self.open_thread.clone()) else { return };
-        let text = self.thread_input.read(cx).value().trim().to_string();
+        let (Some(conv_id), Some(root)) = (chat!(self).selected.clone(), chat!(self).open_thread.clone()) else { return };
+        let text = chat!(self).thread_input.read(cx).value().trim().to_string();
         if text.is_empty() {
             return;
         }
         let html = crate::util::compose_html(&text);
-        self.thread_sending = true;
-        self.thread_clear_pending = true;
+        chat!(self).thread_sending = true;
+        chat!(self).thread_clear_pending = true;
         cx.notify();
         let client = self.client.clone();
         let target = format!("{conv_id};messageid={root}");
         // Editing a reply: the thread's box sends the edit instead.
-        if let Some(edit_id) = self.thread_editing.take() {
+        if let Some(edit_id) = chat!(self).thread_editing.take() {
+            let pane = self.pane;
             self.spawn_api(
                 cx,
                 async move { client.edit_message(&target, &edit_id, &html, None).await },
-                |this, result, cx| {
-                    this.thread_sending = false;
+                move |this, result, cx| {
+                    this.enter(pane);
+                    chat!(this).thread_sending = false;
                     if let Err(e) = result {
                         this.status = Some(format!("Edit failed: {e}"));
                     }
@@ -332,11 +336,13 @@ impl AppRoot {
             );
             return;
         }
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.send_message(&target, &html).await },
-            |this, result, cx| {
-                this.thread_sending = false;
+            move |this, result, cx| {
+                this.enter(pane);
+                chat!(this).thread_sending = false;
                 match result {
                     Ok(()) => this.load_messages(true, cx),
                     Err(e) => this.status = Some(format!("Reply failed: {e}")),

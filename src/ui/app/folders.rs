@@ -241,9 +241,9 @@ impl AppRoot {
 
     pub(super) fn mark_chat_unread(&mut self, conv_id: &str, cx: &mut Context<Self>) {
         self.set_chat_unread(conv_id, true);
-        if self.selected.as_deref() == Some(conv_id) {
+        if chat!(self).selected.as_deref() == Some(conv_id) {
             // Reading it here would flip it straight back.
-            self.read_sent = None;
+            chat!(self).read_sent = None;
         }
         cx.notify();
         let client = self.client.clone();

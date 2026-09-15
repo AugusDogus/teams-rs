@@ -9,18 +9,18 @@ impl AppRoot {
         // Lossy for rich formatting: the composer edits plain markdown-lite.
         let text = html_to_text(&msg.html).trim().to_string();
         let id = msg.id.clone();
-        self.msg_menu = None;
+        chat!(self).msg_menu = None;
         match loc {
             MsgLoc::Feed(_) | MsgLoc::ThreadRoot { .. } => {
-                self.composing_reply = None;
-                self.editing_msg = Some(id);
-                self.pending_prefill = Some(text);
+                chat!(self).composing_reply = None;
+                chat!(self).editing_msg = Some(id);
+                chat!(self).pending_prefill = Some(text);
             }
             // A reply is edited in the thread panel's own box.
             MsgLoc::Thread { .. } => {
-                self.thread_editing = Some(id);
-                self.thread_prefill_pending = Some(text);
-                self.thread_focus_pending = true;
+                chat!(self).thread_editing = Some(id);
+                chat!(self).thread_prefill_pending = Some(text);
+                chat!(self).thread_focus_pending = true;
             }
         }
         cx.notify();
@@ -30,20 +30,20 @@ impl AppRoot {
         let Some(msg) = self.msg_at(&loc) else { return };
         // Replying to a reply in a thread is answering that thread.
         if let MsgLoc::Thread { .. } = loc {
-            self.thread_focus_pending = true;
-            self.msg_menu = None;
+            chat!(self).thread_focus_pending = true;
+            chat!(self).msg_menu = None;
             cx.notify();
             return;
         }
         // In a channel, replying means answering the thread, not quoting.
         if let Some(root_id) = msg.thread_root.clone() {
-            if self.open_thread.is_none() && !crate::ui::motion::reduced() {
-                self.thread_slide = Some(WidthTween::new(0.));
+            if chat!(self).open_thread.is_none() && !crate::ui::motion::reduced() {
+                chat!(self).thread_slide = Some(WidthTween::new(0.));
             }
-            self.open_thread = Some(root_id);
-            self.fetch_thread_images(&self.open_thread.clone().unwrap_or_default(), cx);
-            self.thread_focus_pending = true;
-            self.msg_menu = None;
+            chat!(self).open_thread = Some(root_id);
+            self.fetch_thread_images(&chat!(self).open_thread.clone().unwrap_or_default(), cx);
+            chat!(self).thread_focus_pending = true;
+            chat!(self).msg_menu = None;
             cx.notify();
             return;
         }
@@ -51,11 +51,11 @@ impl AppRoot {
         let mri = format!("8:orgid:{}", msg.sender_id.clone().unwrap_or_else(|| self.my_id.clone()));
         let preview: String = html_to_text(&msg.html).trim().chars().take(150).collect();
         let id = msg.id.clone();
-        self.editing_msg = None;
-        self.composing_reply = Some(ReplyTo { id, author, mri, preview });
-        self.msg_menu = None;
+        chat!(self).editing_msg = None;
+        chat!(self).composing_reply = Some(ReplyTo { id, author, mri, preview });
+        chat!(self).msg_menu = None;
         // The reply is typed at once: the composer takes focus.
-        self.composer_focus_pending = true;
+        chat!(self).composer_focus_pending = true;
         cx.notify();
     }
 
@@ -68,19 +68,21 @@ impl AppRoot {
         }
         let Some(conv_id) = self.loc_conv(&loc) else { return };
         let id = msg.id.clone();
-        self.msg_menu = None;
+        chat!(self).msg_menu = None;
         if let MsgLoc::Thread { root, .. } = &loc {
             // A reply: out of its thread, the thread cache updated, and the
             // service told through the thread's own conversation.
-            if let Some(replies) = self.channel_threads.get_mut(root) {
+            if let Some(replies) = chat!(self).channel_threads.get_mut(root) {
                 replies.retain(|m| m.id != id);
             }
-            if let Some(sel) = &self.selected {
-                store::save(&format!("threads-{}.json", store::conv_key(sel)), &self.channel_threads);
+            if let Some(sel) = &chat!(self).selected {
+                store::save(&format!("threads-{}.json", store::conv_key(sel)), &chat!(self).channel_threads);
             }
             cx.notify();
             let client = self.client.clone();
-            self.spawn_api(cx, async move { client.delete_message(&conv_id, &id).await }, |this, result, cx| {
+            let pane = self.pane;
+            self.spawn_api(cx, async move { client.delete_message(&conv_id, &id).await }, move |this, result, cx| {
+                this.enter(pane);
                 if let Err(e) = result {
                     this.status = Some(format!("Delete failed: {e}"));
                 }
@@ -88,11 +90,11 @@ impl AppRoot {
             });
             return;
         }
-        self.messages.retain(|m| m.id != id);
+        chat!(self).messages.retain(|m| m.id != id);
         self.persist_messages();
         // The sidebar row follows at once: the transcript's newest remaining
         // message is what the service will report as the last one.
-        let newest = self.messages.last().map(|m| (Self::preview_of_message(m), m.id.clone(), m.iso.clone()));
+        let newest = chat!(self).messages.last().map(|m| (Self::preview_of_message(m), m.id.clone(), m.iso.clone()));
         for c in self
             .folders
             .iter_mut()
@@ -122,7 +124,8 @@ impl AppRoot {
         self.persist_sidebar();
         cx.notify();
         let client = self.client.clone();
-        self.spawn_api(cx, async move { client.delete_message(&conv_id, &id).await }, |this, result, cx| match result {
+        let pane = self.pane;
+        self.spawn_api(cx, async move { client.delete_message(&conv_id, &id).await }, move |this, result, cx| match this.entered(pane, result) {
             Ok(()) => {
                 this.load_messages(true, cx);
                 this.load_updates(true, cx);
@@ -143,20 +146,21 @@ impl AppRoot {
         self.search_open = true;
         self.search_mode = SearchMode::Forward(id);
         self.search_focus_pending = true;
-        self.msg_menu = None;
+        chat!(self).msg_menu = None;
         cx.notify();
     }
 
     pub(super) fn forward_to(&mut self, conv_id: String, msg_id: &str, cx: &mut Context<Self>) {
         self.close_search(cx);
-        let Some(source) = self.forward_source.take().or_else(|| self.selected.clone()) else { return };
-        let same = self.selected.as_deref() == Some(conv_id.as_str());
+        let Some(source) = self.forward_source.take().or_else(|| chat!(self).selected.clone()) else { return };
+        let same = chat!(self).selected.as_deref() == Some(conv_id.as_str());
         let client = self.client.clone();
         let msg_id = msg_id.to_string();
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.forward_messages(&source, &[msg_id], &[conv_id]).await },
-            move |this, result, cx| match result {
+            move |this, result, cx| match this.entered(pane, result) {
                 Ok(()) => {
                     this.status = None;
                     if same {
@@ -173,9 +177,9 @@ impl AppRoot {
     /// Chip over the composer while editing or replying.
     pub(super) fn render_compose_context(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = Theme::current(cx);
-        let (label, detail): (&str, AnyElement) = if self.editing_msg.is_some() {
+        let (label, detail): (&str, AnyElement) = if chat!(self).editing_msg.is_some() {
             ("Editing message", div().into_any_element())
-        } else if let Some(r) = &self.composing_reply {
+        } else if let Some(r) = &chat!(self).composing_reply {
             ("Replying to", {
                 let preview: String = r.preview.chars().take(80).collect();
                 h_flex()
@@ -227,28 +231,28 @@ impl AppRoot {
     }
 
     pub(in crate::ui) fn cancel_compose_context(&mut self, cx: &mut Context<Self>) {
-        if self.editing_msg.take().is_some() {
-            self.pending_clear = true;
+        if chat!(self).editing_msg.take().is_some() {
+            chat!(self).pending_clear = true;
         }
-        self.composing_reply = None;
-        self.pending_images.clear();
-        self.pending_files.clear();
+        chat!(self).composing_reply = None;
+        chat!(self).pending_images.clear();
+        chat!(self).pending_files.clear();
         cx.notify();
     }
 
     pub(in crate::ui) fn send_current_message(&mut self, cx: &mut Context<Self>) {
-        if self.sending {
+        if chat!(self).sending {
             return;
         }
-        let Some(conv_id) = self.selected.clone() else {
+        let Some(conv_id) = chat!(self).selected.clone() else {
             return;
         };
-        let text = self.input.read(cx).value().trim().to_string();
-        if text.is_empty() && !self.has_pending_attachments() {
+        let text = chat!(self).input.read(cx).value().trim().to_string();
+        if text.is_empty() && !chat!(self).has_pending_attachments() {
             // An edit emptied out and sent is a delete.
-            if let Some(edit_id) = self.editing_msg.take() {
+            if let Some(edit_id) = chat!(self).editing_msg.take() {
                 if let Some(loc) = self.locate_by_id(&edit_id) {
-                    self.pending_clear = true;
+                    chat!(self).pending_clear = true;
                     self.delete_own_message(loc, cx);
                 }
                 cx.notify();
@@ -256,26 +260,28 @@ impl AppRoot {
             return;
         }
         // Sending ends this typing spell; the next keystroke tells again.
-        self.typing_sent = None;
+        chat!(self).typing_sent = None;
         let (body, mentions) = if text.is_empty() {
             (String::new(), None)
         } else {
-            crate::util::compose_html_mentions(&text, &self.composer_mentions)
+            crate::util::compose_html_mentions(&text, &chat!(self).composer_mentions)
         };
         // Emoji go out as the official clients' pictures.
         let body = emoji_to_teams_markup(&body);
-        self.composer_mentions.clear();
-        self.mention_picker = None;
-        self.pending_clear = true;
-        self.sending = true;
+        chat!(self).composer_mentions.clear();
+        chat!(self).mention_picker = None;
+        chat!(self).pending_clear = true;
+        chat!(self).sending = true;
         cx.notify();
         let client = self.client.clone();
-        if let Some(edit_id) = self.editing_msg.take() {
+        if let Some(edit_id) = chat!(self).editing_msg.take() {
+            let pane = self.pane;
             self.spawn_api(
                 cx,
                 async move { client.edit_message(&conv_id, &edit_id, &body, mentions.as_deref()).await },
-                |this, result, cx| {
-                    this.sending = false;
+                move |this, result, cx| {
+                    this.enter(pane);
+                    chat!(this).sending = false;
                     match result {
                         Ok(()) => this.load_messages(true, cx),
                         Err(e) => this.status = Some(format!("Edit failed: {e}")),
@@ -285,7 +291,7 @@ impl AppRoot {
             );
             return;
         }
-        let html = match self.composing_reply.take() {
+        let html = match chat!(self).composing_reply.take() {
             // The quote block official clients render as a reply card (the
             // exact shape they send; see `split_reply`'s test fixture).
             Some(r) => format!(
@@ -297,14 +303,14 @@ impl AppRoot {
             ),
             None => body,
         };
-        let images: Vec<OutgoingImage> = std::mem::take(&mut self.pending_images)
+        let images: Vec<OutgoingImage> = std::mem::take(&mut chat!(self).pending_images)
             .into_iter()
             .map(|p| {
                 let name = p.upload_name().to_string();
                 (p.bytes, name, p.dims)
             })
             .collect();
-        let files: Vec<(Vec<u8>, String)> = std::mem::take(&mut self.pending_files)
+        let files: Vec<(Vec<u8>, String)> = std::mem::take(&mut chat!(self).pending_files)
             .into_iter()
             .map(|f| {
                 let name = f.upload_name().to_string();
@@ -337,7 +343,7 @@ impl AppRoot {
             vm_images.push(MsgImage { id: img_id, w: dims.map(|d| d.0), h: dims.map(|d| d.1), url: None });
         }
         let iso = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        self.messages.push(MessageVm {
+        chat!(self).messages.push(MessageVm {
             id,
             sender: self.my_name.clone(),
             sender_id: Some(self.my_id.clone()),
@@ -366,7 +372,7 @@ impl AppRoot {
             subject: None,
             pending: true,
         });
-        self.transcript_list.set_follow_mode(FollowMode::Tail);
+        chat!(self).transcript_list.set_follow_mode(FollowMode::Tail);
         cx.notify();
         pending_id
     }
@@ -374,14 +380,14 @@ impl AppRoot {
     /// Drop pending placeholders the service has since answered for: any
     /// from before its newest message of ours (a minute of clock slack).
     pub(super) fn settle_pending_messages(&mut self) {
-        let newest_mine = self
+        let newest_mine = chat!(self)
             .messages
             .iter()
             .filter(|m| m.from_me && !m.pending)
             .filter_map(|m| m.id.parse::<i64>().ok())
             .max();
         let Some(newest) = newest_mine else { return };
-        self.messages.retain(|m| !m.pending || pending_created_ms(&m.id).is_none_or(|created| created > newest + 60_000));
+        chat!(self).messages.retain(|m| !m.pending || pending_created_ms(&m.id).is_none_or(|created| created > newest + 60_000));
     }
 
     /// Send a composed message (text with any quote, plus staged images) to
@@ -395,11 +401,12 @@ impl AppRoot {
             .into_iter()
             .map(|(bytes, name)| {
                 let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
-                self.upload_progress.insert(format!("{pending_id}/{name}"), (done.clone(), bytes.len() as u64));
+                chat!(self).upload_progress.insert(format!("{pending_id}/{name}"), (done.clone(), bytes.len() as u64));
                 (bytes, name, done)
             })
             .collect();
         let progress_prefix = format!("{pending_id}/");
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move {
@@ -454,16 +461,17 @@ impl AppRoot {
                 client.send_message_with(&conv_id, &html, properties, &ids).await
             },
             move |this, result, cx| {
-                this.sending = false;
-                this.upload_progress.retain(|key, _| !key.starts_with(&progress_prefix));
+                this.enter(pane);
+                chat!(this).sending = false;
+                chat!(this).upload_progress.retain(|key, _| !key.starts_with(&progress_prefix));
                 match result {
                     Ok(()) => {
-                        this.failed_send = None;
+                        chat!(this).failed_send = None;
                         this.load_messages(false, cx);
                     }
                     Err(e) => {
                         this.status = Some(format!("Send failed: {e}"));
-                        this.failed_send = Some(retry);
+                        chat!(this).failed_send = Some(retry);
                     }
                 }
                 cx.notify();
@@ -472,10 +480,10 @@ impl AppRoot {
     }
 
     pub(super) fn retry_failed_send(&mut self, cx: &mut Context<Self>) {
-        let Some(failed) = self.failed_send.take() else { return };
+        let Some(failed) = chat!(self).failed_send.take() else { return };
         self.status = None;
         self.status_shown = None;
-        self.sending = true;
+        chat!(self).sending = true;
         cx.notify();
         self.send_payload(failed, cx);
     }
@@ -504,9 +512,9 @@ impl AppRoot {
             if is_image {
                 let format = guess_image_format(&bytes);
                 let dims = image_dimensions(&bytes);
-                self.pending_images.push(PendingImage::new(bytes, format, dims, name, anonymise));
+                chat!(self).pending_images.push(PendingImage::new(bytes, format, dims, name, anonymise));
             } else {
-                self.pending_files.push(PendingFile::new(bytes, name, anonymise));
+                chat!(self).pending_files.push(PendingFile::new(bytes, name, anonymise));
             }
         }
         if !skipped.is_empty() {
@@ -518,13 +526,10 @@ impl AppRoot {
         cx.notify();
     }
 
-    pub(in crate::ui) fn has_pending_attachments(&self) -> bool {
-        !self.pending_images.is_empty() || !self.pending_files.is_empty()
-    }
 
     /// The composer's attach button: a file picker, staged like a drop.
     pub(in crate::ui) fn pick_files_to_send(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_none() {
+        if chat!(self).selected.is_none() {
             return;
         }
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -533,9 +538,13 @@ impl AppRoot {
             multiple: true,
             prompt: Some("Attach".into()),
         });
+        let pane = self.pane;
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
-                let _ = this.update(cx, |this, cx| this.stage_files(&paths, cx));
+                let _ = this.update(cx, |this, cx| {
+                    this.enter(pane);
+                    this.stage_files(&paths, cx)
+                });
             }
         })
         .detach();
@@ -545,7 +554,7 @@ impl AppRoot {
     /// (whose roster isn't loaded), everyone we know by name. `(object id,
     /// name)`, by name.
     pub(super) fn mention_candidates(&self) -> Vec<(String, String)> {
-        let chat = self.selected.as_deref().and_then(|id| self.find_chat(id));
+        let chat = chat!(self).selected.as_deref().and_then(|id| self.find_chat(id));
         let ids: Vec<String> = match chat {
             Some(c) if c.user_id.is_some() => c.user_id.clone().into_iter().collect(),
             Some(c) if !c.member_ids.is_empty() => c.member_ids.clone(),
@@ -579,13 +588,13 @@ impl AppRoot {
     /// Recompute the mention picker from the composer's text and cursor.
     pub(super) fn update_mention_picker(&mut self, cx: &mut Context<Self>) {
         let (text, cursor) = {
-            let state = self.input.read(cx);
+            let state = chat!(self).input.read(cx);
             (state.value().to_string(), state.cursor())
         };
         let picker = Self::mention_query(&text, cursor).and_then(|(at, query)| {
             let query = query.trim_end();
             // A pick just made: the name sits complete after its `@`.
-            if self.composer_mentions.iter().any(|m| m.name == query) {
+            if chat!(self).composer_mentions.iter().any(|m| m.name == query) {
                 return None;
             }
             let query = query.to_lowercase();
@@ -604,22 +613,22 @@ impl AppRoot {
     }
 
     pub(super) fn set_mention_picker(&mut self, picker: Option<MentionPicker>, cx: &mut Context<Self>) {
-        self.mention_picker = picker;
-        self.composer.update(cx, |v, cx| v.refresh(cx));
+        chat!(self).mention_picker = picker;
+        chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
         cx.notify();
     }
 
     pub(super) fn move_mention_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if let Some(picker) = &mut self.mention_picker {
+        if let Some(picker) = &mut chat!(self).mention_picker {
             let n = picker.items.len() as isize;
             picker.selected = (picker.selected as isize + delta).rem_euclid(n) as usize;
-            self.composer.update(cx, |v, cx| v.refresh(cx));
+            chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
             cx.notify();
         }
     }
 
     pub(super) fn pick_selected_mention(&mut self, cx: &mut Context<Self>) {
-        if let Some(ix) = self.mention_picker.as_ref().map(|p| p.selected) {
+        if let Some(ix) = chat!(self).mention_picker.as_ref().map(|p| p.selected) {
             self.pick_mention(ix, cx);
         }
     }
@@ -627,14 +636,14 @@ impl AppRoot {
     /// Put the picker's `ix`th person into the composer over the `@query`
     /// as `@Name `, and remember them for the send.
     pub(in crate::ui) fn pick_mention(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(picker) = self.mention_picker.take() else { return };
+        let Some(picker) = chat!(self).mention_picker.take() else { return };
         let Some((id, name)) = picker.items.get(ix).cloned() else { return };
-        let cursor = self.input.read(cx).cursor().max(picker.at);
-        self.composer_replace_pending = Some((picker.at..cursor, format!("@{name} ")));
-        if !self.composer_mentions.iter().any(|m| m.name == name) {
-            self.composer_mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
+        let cursor = chat!(self).input.read(cx).cursor().max(picker.at);
+        chat!(self).composer_replace_pending = Some((picker.at..cursor, format!("@{name} ")));
+        if !chat!(self).composer_mentions.iter().any(|m| m.name == name) {
+            chat!(self).composer_mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
         }
-        self.composer.update(cx, |v, cx| v.refresh(cx));
+        chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
         cx.notify();
     }
 
@@ -642,7 +651,7 @@ impl AppRoot {
     pub(super) fn render_pending_images(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let mut strip = h_flex().mx(px(4.)).mt(px(4.)).mb(px(2.)).gap(px(8.)).flex_wrap();
-        for (ix, pending) in self.pending_images.iter().enumerate() {
+        for (ix, pending) in chat!(self).pending_images.iter().enumerate() {
             // A small round button over the thumbnail's top-right corner.
             let corner_button = |id: String, glyph: &'static str, on: bool| {
                 div()
@@ -686,15 +695,15 @@ impl AppRoot {
                                                 gpui_component::tooltip::Tooltip::new(if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }).build(window, cx)
                                             })
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(p) = this.pending_images.get_mut(ix) {
+                                                if let Some(p) = chat!(this).pending_images.get_mut(ix) {
                                                     p.anonymise = !p.anonymise;
                                                 }
                                                 cx.notify();
                                             })),
                                     )
                                     .child(corner_button(format!("rm-img-{ix}"), "x", false).on_click(cx.listener(move |this, _, _, cx| {
-                                        if ix < this.pending_images.len() {
-                                            this.pending_images.remove(ix);
+                                        if ix < chat!(this).pending_images.len() {
+                                            chat!(this).pending_images.remove(ix);
                                         }
                                         cx.notify();
                                     }))),
@@ -711,7 +720,7 @@ impl AppRoot {
                     ),
             );
         }
-        for (ix, pending) in self.pending_files.iter().enumerate() {
+        for (ix, pending) in chat!(self).pending_files.iter().enumerate() {
             let corner_button = |id: String, glyph: &'static str, on: bool| {
                 div()
                     .id(SharedString::from(id))
@@ -758,15 +767,15 @@ impl AppRoot {
                                                 gpui_component::tooltip::Tooltip::new(if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }).build(window, cx)
                                             })
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(p) = this.pending_files.get_mut(ix) {
+                                                if let Some(p) = chat!(this).pending_files.get_mut(ix) {
                                                     p.anonymise = !p.anonymise;
                                                 }
                                                 cx.notify();
                                             })),
                                     )
                                     .child(corner_button(format!("rm-file-{ix}"), "x", false).on_click(cx.listener(move |this, _, _, cx| {
-                                        if ix < this.pending_files.len() {
-                                            this.pending_files.remove(ix);
+                                        if ix < chat!(this).pending_files.len() {
+                                            chat!(this).pending_files.remove(ix);
                                         }
                                         cx.notify();
                                     }))),
@@ -812,7 +821,7 @@ impl AppRoot {
                     .border_color(t.border_strong)
                     .child(icon("paperclip", 28., t.accent))
                     .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Drop to attach"))
-                    .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("Staged on the message to {}", self.selected_title))),
+                    .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("Staged on the message to {}", chat!(self).selected_title))),
             )
             .into_any_element()
     }
@@ -820,17 +829,17 @@ impl AppRoot {
     /// The composer as a cached child view (see `render_sidebar_view` for
     /// the pattern and the debug outline).
     pub(super) fn render_composer_view(&self, visible: bool, sending: bool, cx: &mut Context<Self>) -> AnyElement {
-        self.composer.update(cx, |v, cx| v.set_state(visible, sending, cx));
+        chat!(self).composer.update(cx, |v, cx| v.set_state(visible, sending, cx));
         if !visible {
             return div().into_any_element();
         }
         let debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
-        let rendered_recently = debug && self.composer.read(cx).last_render.elapsed() < Duration::from_millis(300);
+        let rendered_recently = debug && chat!(self).composer.read(cx).last_render.elapsed() < Duration::from_millis(300);
         // Not cached: the composer grows with its text, so it sizes itself.
         div()
             .relative()
             .w_full()
-            .child(self.composer.clone())
+            .child(chat!(self).composer.clone())
             .when(rendered_recently, |d| {
                 d.child(div().absolute().inset_0().border_2().border_color(gpui::rgba(0xff5500cc)))
             })

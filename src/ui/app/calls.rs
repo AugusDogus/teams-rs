@@ -26,7 +26,7 @@ impl AppRoot {
         let Some(live) = self.live_meeting() else {
             return self.start_call(url, cx);
         };
-        let attached = self
+        let attached = chat!(self)
             .meeting_peek
             .as_ref()
             .filter(|(id, _)| *id == live.call_id)
@@ -273,6 +273,12 @@ impl AppRoot {
         self.call_people_open = false;
         self.call_chat_direct = None;
         self.call_chat_unseen = 0;
+        // The meeting chat's unsent text stays with that chat.
+        let prev = self.pane;
+        self.enter(Pane::Meeting);
+        self.note_draft(cx);
+        self.enter(prev);
+        self.panes[Pane::Meeting as usize].close();
         self.share_view.reset();
         self.video_images.clear();
         self.close_call_window(cx);
@@ -644,7 +650,7 @@ impl AppRoot {
     /// The open meeting chat's call that has started and not ended, with
     /// its start (the event's id is its time in ms).
     pub(super) fn live_meeting(&self) -> Option<LiveMeeting> {
-        live_call(self.messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))))
+        live_call(chat!(self).messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))))
     }
 
     /// Keep a roster peek attached to the open chat's live call, and none
@@ -654,16 +660,16 @@ impl AppRoot {
         let live = self.live_meeting();
         let wanted = live.as_ref().and_then(|l| l.conversation_url.clone().map(|url| (l.call_id.clone(), url)));
         let Some((call_id, url)) = wanted else {
-            if self.meeting_peek.take().is_some() {
-                self.meeting_roster.clear();
+            if chat!(self).meeting_peek.take().is_some() {
+                chat!(self).meeting_roster.clear();
                 cx.notify();
             }
             return;
         };
-        if self.meeting_peek.as_ref().is_some_and(|(id, _)| *id == call_id) {
+        if chat!(self).meeting_peek.as_ref().is_some_and(|(id, _)| *id == call_id) {
             return;
         }
-        let Some(conv_id) = self.selected.clone() else { return };
+        let Some(conv_id) = chat!(self).selected.clone() else { return };
         let organizer_id = self.find_chat(&conv_id).and_then(|c| c.meeting_organizer_id.clone());
         let peek = crate::call::start_roster_peek(
             &self.rt,
@@ -676,8 +682,8 @@ impl AppRoot {
         let mut roster = peek.roster_watch();
         let mut ended = peek.ended_watch();
         let for_call = call_id.clone();
-        self.meeting_roster.clear();
-        self.meeting_peek = Some((call_id, peek));
+        chat!(self).meeting_roster.clear();
+        chat!(self).meeting_peek = Some((call_id, peek));
         self.start_meeting_tick(cx);
         cx.spawn(async move |this, cx| {
             loop {
@@ -688,9 +694,9 @@ impl AppRoot {
                         }
                         let people = roster.borrow().clone();
                         let alive = this.update(cx, |this, cx| {
-                            let same = this.meeting_peek.as_ref().is_some_and(|(id, _)| *id == for_call);
+                            let same = chat!(this).meeting_peek.as_ref().is_some_and(|(id, _)| *id == for_call);
                             if same {
-                                this.meeting_roster = people;
+                                chat!(this).meeting_roster = people;
                                 cx.notify();
                             }
                             same
@@ -702,9 +708,9 @@ impl AppRoot {
                     changed = ended.changed() => {
                         if changed.is_err() || *ended.borrow() {
                             let _ = this.update(cx, |this, cx| {
-                                if this.meeting_peek.as_ref().is_some_and(|(id, _)| *id == for_call) {
-                                    this.meeting_peek = None;
-                                    this.meeting_roster.clear();
+                                if chat!(this).meeting_peek.as_ref().is_some_and(|(id, _)| *id == for_call) {
+                                    chat!(this).meeting_peek = None;
+                                    chat!(this).meeting_roster.clear();
                                     cx.notify();
                                 }
                             });
@@ -1232,9 +1238,11 @@ impl AppRoot {
         let t = Theme::current(cx);
         // The chat box lives in whichever window hosts the call, so its
         // focus and clearing happen here rather than in the main render.
-        if self.call_chat_open && std::mem::take(&mut self.call_chat_focus_pending) {
-            let handle = self.input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
+        if self.call_chat_open {
+            let prev = self.pane;
+            self.enter(Pane::Meeting);
+            self.settle_pane_pending(window, cx);
+            self.enter(prev);
         }
         // The side panel is the chat (the main transcript, drawn here) or
         // the participants; built ahead of the tree, as the transcript

@@ -1,3 +1,6 @@
+#[macro_use]
+mod pane;
+pub(in crate::ui) use pane::{ChatPane, Pane};
 pub(in crate::ui) mod overlay;
 mod vm;
 pub(super) use vm::*;
@@ -804,6 +807,17 @@ struct SidebarSnapshot {
 }
 
 pub struct AppRoot {
+    /// Unsent composer text by conversation: a draft stays with its chat
+    /// across switches and restarts (`drafts.json`).
+    drafts: HashMap<String, String>,
+    drafts_dirty: bool,
+    /// The two chat panes (see `pane.rs`): the main window's and the meeting's.
+    panes: [ChatPane; 2],
+    /// The pane the chat code acts on (`chat!`), set at every way in.
+    pane: Pane,
+    /// The pane that opened the layers not bound to one (the profile card,
+    /// the GIF picker, the lightbox, the image menu): they draw in its window.
+    overlays_pane: Pane,
     client: Arc<TeamsClient>,
     rt: tokio::runtime::Handle,
     my_id: String,
@@ -859,19 +873,6 @@ pub struct AppRoot {
     emoji_anim_requested: std::collections::HashSet<String>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
 
-    selected: Option<String>,
-    selected_title: String,
-    messages: Vec<MessageVm>,
-    last_message_id: Option<String>,
-    /// `_metadata.syncState` of the open conversation's last page: silent
-    /// polls fetch only what changed since (the web client's pattern).
-    messages_sync: Option<(String, String)>,
-    /// URL of the page of older history before what's loaded, for the open
-    /// conversation; `None` when the top of the history is loaded (or not
-    /// known yet). From `_metadata.backwardLink`.
-    messages_back: Option<(String, String)>,
-    /// An older page is in flight; don't ask for another.
-    messages_back_loading: bool,
     /// Sidebar sync token from the last `/updates`; polls send it back for a
     /// delta instead of cold-booting the whole list every time.
     updates_sync_token: Option<String>,
@@ -881,36 +882,6 @@ pub struct AppRoot {
     /// Object ids we've already asked the profile service about, resolved or
     /// not, so ids it never returns aren't re-requested on every poll.
     names_attempted: std::collections::HashSet<String>,
-    /// Last read-receipt fetch for the open conversation.
-    read_receipts_at: Option<std::time::Instant>,
-    /// Transcript offset at the previous render, to log unexplained jumps.
-    /// The transcript's virtualized list (gpui's `list`): items are the
-    /// messages, measured lazily, scroll position kept per item so content
-    /// changing size above the view never moves it, bottom-aligned with
-    /// tail following for "stay at the newest message".
-    transcript_list: ListState,
-    /// The transcript messages' body text states, keyed by body segment
-    /// element id, with the HTML each was last given. Held here so a message
-    /// the list has scrolled out keeps its state: gpui drops element state
-    /// that goes a frame unpainted, and a window selection that began in a
-    /// message needs that message's text to outlive its unmounting.
-    body_states: HashMap<String, (String, Entity<TextViewState>)>,
-    /// The selection participants standing in for the transcript's
-    /// pictures, recordings and standalone emoji (see `copy_stand_in`),
-    /// by key, kept so they outlive their items' unmounting like the body
-    /// states do.
-    copy_handles: HashMap<String, gpui_base::TextSelectionHandle>,
-    /// Added to a message's index for its selection document order, so the
-    /// loaded messages keep their order when older ones are put in front.
-    transcript_order_base: u64,
-    /// `(id, content key)` per item the list currently holds, to splice and
-    /// remeasure when `messages` changes.
-    transcript_items: Vec<(String, u64)>,
-    /// Index of the newest own message (for the "Seen" receipt).
-    transcript_last_own: Option<usize>,
-    /// Jump to the end and follow the tail at the next render (a chat was
-    /// just opened).
-    transcript_reset: bool,
     /// `TEAMS_DEBUG_FRAMES`: when the last render started and the running
     /// average gap between renders, to spot frames that arrived late.
     frame_gap: Option<(std::time::Instant, (f32, u32))>,
@@ -925,15 +896,6 @@ pub struct AppRoot {
     frame_profile_prev: Option<gpui::FrameDurationSnapshot>,
     #[cfg(not(feature = "frame-profiler"))]
     frame_profile_prev: (),
-    /// The user scrolled the transcript since this conversation opened, so
-    /// the fresh page must not re-pin them to the bottom.
-    /// Whether the transcript was at its bottom when the chat view was last
-    /// left (for the calendar): coming back re-mounts the transcript, whose
-    /// text settles over a few frames, and an unpinned offset would be
-    /// clamped by the shorter first layout and end up above the bottom.
-    /// Whether the transcript was following its tail when it stopped being
-    /// rendered (calendar, settings), so it can resume on return.
-    transcript_following_on_leave: bool,
     /// `TEAMS_DEBUG_FRAMES`: (window start, renders in it, ms spent in
     /// `render()` building the element tree).
     frame_counter: Option<(std::time::Instant, u32, f32)>,
@@ -943,38 +905,10 @@ pub struct AppRoot {
     /// Streamer mode: every person's name we know of, longest first, for
     /// finding names in plain text (quoted replies flatten mentions to text).
     known_names: Vec<String>,
-    /// Until when every frame lands at the bottom: right after a chat opens
-    /// its rich-text views settle their heights over a few frames, and a
-    /// one-shot scroll-to-bottom would leave the view short of the end (or
-    /// snap it there later). Anchoring the bottom for a moment lets the
-    /// content grow upward instead.
-    /// (conversation, message id) of the last consumption horizon we sent.
-    read_sent: Option<(String, String)>,
-    /// Newest message timestamp any other member of the open chat has read.
-    /// Own messages with a numeric id `<=` this are shown as "Seen".
-    read_until: Option<i64>,
     /// Last known "read up to" per conversation, persisted, so "Seen" shows
     /// on the first frame of an opened chat instead of popping in after the
     /// fetch (the web client keeps these in its local store too).
     read_until_by_conv: HashMap<String, i64>,
-    /// Each other member's read position in the open conversation (object
-    /// id to message id), behind the "Seen by" list on a group's receipt.
-    read_by_member: HashMap<String, i64>,
-    /// The "Seen by" list over a group's receipt: anchor is the "Seen"
-    /// label, panel the list.
-    seen_hover: HoverIntent,
-    /// The "who reacted" list over a reaction badge, and which badge
-    /// (message id, reaction key) it belongs to.
-    reaction_hover: HoverIntent,
-    reaction_hover_key: Option<(String, String)>,
-    /// A message to scroll to once its conversation has loaded (a forward
-    /// header's link), paging back through history to find it.
-    pending_jump: Option<PendingJump>,
-    /// A message just jumped to, highlighted briefly so it stands out.
-    flash_msg: Option<(String, std::time::Instant)>,
-    /// Painted bounds of the header's members button: its menu opens from
-    /// the button, wherever on it the click landed.
-    members_btn_zone: Zone,
 
     sidebar_scroll: VirtualListScrollHandle,
     /// The Ctrl+K palette's results column, for keeping the highlighted
@@ -990,27 +924,14 @@ pub struct AppRoot {
     emoji_bar: std::rc::Rc<ScrollbarState>,
     /// The sidebar, a cached child view fed by [`AppRoot::sidebar_data`].
     sidebar: Entity<SidebarView>,
-    /// The message composer, a cached child view around `input`.
-    composer: Entity<ComposerView>,
     /// The sidebar list offset as of the last render, to refresh the view
     /// when a wheel animation or autoscroll moves it.
     sidebar_offset_seen: Pixels,
     cal_scroll: ScrollHandle,
-    /// Overlay scrollbar state per surface.
-    transcript_bar: std::rc::Rc<ScrollbarState>,
     pub(super) settings_bar: std::rc::Rc<ScrollbarState>,
-    /// Eased wheel scrolling per container.
-    /// A middle-click autoscroll session, if one is running.
-    autoscroll: Option<AutoScroll>,
     sidebar_smooth: SmoothScroll,
-    transcript_smooth: SmoothScroll,
     cal_smooth: SmoothScroll,
     pub(super) settings_smooth: SmoothScroll,
-    /// The thread panel's reply list: eased wheel and middle-click
-    /// autoscroll, like every other scroller.
-    thread_scroll: ScrollHandle,
-    thread_smooth: SmoothScroll,
-    input: Entity<TextareaState>,
     search: Entity<InputState>,
     /// The sidebar's own search field: it filters the chat list in place.
     sidebar_search: Entity<InputState>,
@@ -1050,15 +971,6 @@ pub struct AppRoot {
     /// Focus the overlay's input on the next frame (opening code has no
     /// window in hand).
     search_focus_pending: bool,
-    /// Message index under the pointer, for the hover action bar.
-    hovered_msg: Option<MsgLoc>,
-    /// Open reaction emoji picker: `(message id, anchor position)`.
-    reaction_picker: Option<(String, gpui::Point<Pixels>)>,
-    /// Open per-message overflow ("…") menu: `(message index, position)`.
-    msg_menu: Option<(MsgLoc, gpui::Point<Pixels>)>,
-    /// The link the message menu was opened on, if the right-click landed
-    /// on one; else the menu offers the message's first link.
-    menu_link: Option<String>,
     /// A recording's recap open over the chat: the video and its
     /// transcript side by side, as the official client's Recap tab.
     recap: Option<RecapView>,
@@ -1071,18 +983,10 @@ pub struct AppRoot {
     /// The conversation a forward was started from (a thread's own id for a
     /// reply in a thread), until the target is picked.
     forward_source: Option<String>,
-    /// A thread reply being edited in the thread panel's box, and the text
-    /// to put there at the next render.
-    thread_editing: Option<String>,
-    thread_prefill_pending: Option<String>,
-    /// A drag of the thread panel's edge: where it started (pointer x) and
-    /// the width then.
-    thread_resize: Option<(f32, f32)>,
     /// When a visible (non-silent) load of the chat list or of the open
     /// conversation began; the header and sidebar show a quiet glyph once
     /// it has run for a moment.
     loading_chats_since: Option<std::time::Instant>,
-    loading_messages_since: Option<std::time::Instant>,
     /// The image menu (right-click on a picture, inline or in the lightbox):
     /// AMS object id and where to anchor it.
     image_menu: Option<(String, gpui::Point<Pixels>)>,
@@ -1145,27 +1049,12 @@ pub struct AppRoot {
     event_preview_smooth: SmoothScroll,
     event_sched_scroll: ScrollHandle,
     rename_focus_pending: bool,
-    /// The members menu's Leave is armed (a second click leaves).
-    leave_armed: bool,
-    /// The member row under the pointer, whose remove button shows.
-    member_hovered: Option<String>,
-    /// How much of the chat's history the people being added get.
-    add_history: HistoryShare,
     new_section_dialog: Option<String>,
     new_section_focus_pending: bool,
     section_name_input: Entity<InputState>,
     /// The official client's most-recently-used reaction keys, newest
     /// first, synced through the `recentReactions` user property.
     recent_reactions: Vec<String>,
-    /// Message being replied to, shown as a chip over the composer.
-    composing_reply: Option<ReplyTo>,
-    /// Images pasted into the composer, staged until Enter sends them.
-    pending_images: Vec<PendingImage>,
-    /// Other files staged to send, shown beside the images.
-    pending_files: Vec<PendingFile>,
-    /// Files from outside are being dragged over the window: the transcript
-    /// shows a drop zone.
-    file_drag_over: bool,
     /// What shared files' cards show of them, by file url.
     file_previews: HashMap<String, FilePreview>,
     /// Link preview pictures by picture URL; `None` while loading or when
@@ -1177,69 +1066,23 @@ pub struct AppRoot {
     video_player: Option<VideoPlayerView>,
     /// The player's picture as resolved for the frame being drawn.
     player_frame: Option<Arc<gpui::RenderImage>>,
-    /// Uploads under way, by `<pending message id>/<file name>`: bytes
-    /// landed so far, and the file's size.
-    upload_progress: HashMap<String, (Arc<std::sync::atomic::AtomicU64>, u64)>,
-    /// Text (an emoji) to insert into the composer on the next frame, which
-    /// has the window the input needs.
-    composer_insert_pending: Option<String>,
-    /// A replacement queued for the composer (a picked mention going in
-    /// over its `@query`), applied at the next render, where the window
-    /// is at hand.
-    composer_replace_pending: Option<(std::ops::Range<usize>, String)>,
-    /// The @mention picker, while an `@query` is being typed.
-    pub(super) mention_picker: Option<MentionPicker>,
-    /// People picked into the composer so far: their `@name` becomes a
-    /// mention when the message goes out.
-    composer_mentions: Vec<crate::util::Mention>,
-    /// The "new messages" line: drawn before the first message from someone
-    /// else newer than this (the read position when the chat was opened
-    /// unread), until the next chat is opened.
-    unread_divider_after: Option<i64>,
     /// Others' availability by object id (the people in the sidebar and the
     /// open chat), refreshed with ours.
     presence_by_id: HashMap<String, String>,
-    /// The open group's member list popover, while open.
-    members_menu: Option<gpui::Point<Pixels>>,
     /// The status toast being shown and since when (it dismisses itself).
     status_shown: Option<(String, std::time::Instant)>,
-    /// The last send that failed, kept so the toast can retry it.
-    failed_send: Option<Outgoing>,
-    /// Channels: replies per thread root, shown in the thread panel.
-    channel_threads: HashMap<String, Vec<MessageVm>>,
-    /// The Files panel of the open channel, when it is showing.
-    channel_files: Option<FilesPanel>,
     /// Our follow state per thread root, from the channels we have loaded.
     thread_follow: HashMap<String, ThreadFollow>,
     /// Threads we follow with replies we haven't read, across channels.
     followed_threads: Vec<FollowedThread>,
     followed_fetched_at: Option<std::time::Instant>,
-    /// The thread panel's root message id, while open.
-    open_thread: Option<String>,
-    /// The panel sliding open (width eased from zero).
-    thread_slide: Option<WidthTween>,
     /// The settings toggle flipped most recently and when, for its knob's
     /// slide.
     pub(super) toggle_flipped: Option<(&'static str, std::time::Instant)>,
     /// Our trouter endpoint id, which presence is registered under.
     endpoint_id: String,
-    thread_input: Entity<TextareaState>,
-    thread_focus_pending: bool,
-    /// Focus the composer at the next render: a chat was just opened, so
-    /// typing should go straight into it.
-    composer_focus_pending: bool,
     /// The once-a-second repaint for a live meeting's timer is running.
     meeting_tick_running: bool,
-    /// The roster peek attached to the open chat's live call, by call id.
-    meeting_peek: Option<(String, crate::call::RosterPeek)>,
-    /// Who that call's roster says is in it.
-    meeting_roster: Vec<crate::call::CallParticipant>,
-    thread_clear_pending: bool,
-    thread_sending: bool,
-    /// Id of our message being edited in the composer.
-    editing_msg: Option<String>,
-    /// Text to put in the composer on the next frame (needs the window).
-    pending_prefill: Option<String>,
     /// Same for the status-message input in the avatar menu.
     pending_prefill_status: Option<String>,
     /// How often each reaction key has been used here; the hover bar shows
@@ -1247,17 +1090,6 @@ pub struct AppRoot {
     reaction_usage: HashMap<String, u32>,
     /// Reaction keys whose Fluent artwork has been asked of the CDN.
     reaction_art_requested: HashSet<String>,
-    /// The reactor bar over the hovered message (`hovered_msg`): anchor is
-    /// the bubble, panel the bar.
-    msg_hover: HoverIntent,
-    /// Painted bounds of the transcript column, so the hover zones stop at
-    /// its edges (a bubble scrolled partly under the header still records
-    /// its full bounds).
-    transcript_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
-    /// The composer overlay's painted bounds: it floats over the bottom of
-    /// the transcript, whose list keeps that much clear below its last
-    /// message (from the previous frame; the overlay grows with its text).
-    composer_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Where the sidebar menu's "Move to section" row was painted, for the
     /// submenu to hang off.
     section_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
@@ -1312,8 +1144,6 @@ pub struct AppRoot {
     people_loading: HashSet<String>,
     /// Who is composing, per conversation, from typing pushes.
     typing_by_conv: HashMap<String, Vec<typing::Typist>>,
-    /// The conversation we last told we were typing, and when.
-    typing_sent: Option<(String, std::time::Instant)>,
     /// The decoded notification sound, once fetched.
     notify_sound: Option<Arc<crate::notify::Sound>>,
     /// Teams' call sounds by name (see `notify::CALL_SOUNDS`), once fetched.
@@ -1357,8 +1187,6 @@ pub struct AppRoot {
     /// mouse-move, so an in-place double-click still delivers click events.
     pub(super) titlebar_move_armed: bool,
 
-    sending: bool,
-    pending_clear: bool,
     status: Option<String>,
     poll_tick: u64,
 
@@ -1422,7 +1250,6 @@ pub struct AppRoot {
     /// the call itself (see `call_chat_conv`).
     call_chat_direct: Option<String>,
     call_chat_unseen: usize,
-    call_chat_focus_pending: bool,
     /// Meeting title shown in the call surface (from the link).
     call_title: String,
     /// Pre-join screen (devices, mute) shown before actually joining.
@@ -1601,12 +1428,16 @@ impl Render for CallWindow {
                 let prejoin = app.render_prejoin(window, cx);
                 div().size_full().relative().child(prejoin).when_some(app.matting_setup.clone(), |d, s| d.child(app.render_matting_setup(&s, cx))).into_any_element()
             } else if app.call.is_some() {
+                // This window is the meeting pane's.
+                app.enter(Pane::Meeting);
                 let surface = app.render_call_overlay(window, cx);
-                // The chat's menus and pickers belong in the window the chat is in.
-                let overlays = if app.call_chat_elsewhere() { app.render_chat_overlays(window, cx) } else { Vec::new() };
+                let mut overlays = app.render_chat_overlays(Pane::Meeting, window, cx);
+                overlays.extend(app.render_global_overlays(Pane::Meeting, window, cx));
                 div()
                     .size_full()
                     .relative()
+                    .child(app.pane_scope(Pane::Meeting, cx))
+                    .capture_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| this.enter(Pane::Meeting)))
                     .child(surface)
                     .children(overlays)
                     .when_some(app.matting_setup.clone(), |d, s| d.child(app.render_matting_setup(&s, cx)))
@@ -1776,7 +1607,7 @@ impl AppRoot {
             // Coming back to the window with a chat open answers that
             // chat's notification, as clicking it would have.
             if active && !was_active {
-                if let Some(open) = app.selected.clone() {
+                if let Some(open) = chat!(app).selected.clone() {
                     cx.dismiss_system_notification(&open);
                 }
             }
@@ -1871,19 +1702,7 @@ impl AppRoot {
         })
         .detach();
 
-        let input =
-            cx.new(|cx| {
-                // A textarea that wraps and grows with the message (up to eight
-                // lines); Enter sends, Shift+Enter breaks a line.
-                TextareaState::new(window, cx)
-                    .placeholder("Type a message, press Enter")
-                    .auto_grow(1, 8)
-                    .submit_on_enter(true)
-            });
-        let composer = {
-            let app = cx.entity().downgrade();
-            cx.new(|_| ComposerView::new(app, input.clone()))
-        };
+        let panes = [ChatPane::new(Pane::Main, window, cx), ChatPane::new(Pane::Meeting, window, cx)];
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
@@ -1912,13 +1731,6 @@ impl AppRoot {
         .detach();
         let event_location_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a room or location"));
         let event_body_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Type details for this new meeting").auto_grow(5, 20));
-        let thread_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply in thread").auto_grow(1, 6).submit_on_enter(true));
-        cx.subscribe(&thread_input, |this, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                this.send_thread_reply(cx);
-            }
-        })
-        .detach();
         cx.subscribe(&section_name_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.create_section(cx);
@@ -1953,23 +1765,6 @@ impl AppRoot {
         })
         .detach();
 
-        cx.subscribe(&input, |this, _input, event: &InputEvent, cx| match event {
-            // Shift+Enter is a line break; plain Enter sends, or takes the
-            // mention picker's choice while it's up.
-            InputEvent::PressEnter { shift: false, .. } => {
-                if this.mention_picker.is_some() {
-                    this.pick_selected_mention(cx);
-                } else {
-                    this.send_current_message(cx);
-                }
-            }
-            InputEvent::Change => {
-                this.update_mention_picker(cx);
-                this.maybe_send_typing(cx);
-            }
-            _ => {}
-        })
-        .detach();
         cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.search_query = input.read(cx).value().to_string();
@@ -2003,7 +1798,7 @@ impl AppRoot {
                     .await;
                 let alive = this.update(cx, |this, cx| {
                     // Trouter push handles immediacy; poll as a periodic backstop.
-                    if this.selected.is_some() && n.is_multiple_of(5) {
+                    if chat!(this).selected.is_some() && n.is_multiple_of(5) {
                         this.load_messages(true, cx);
                     }
                     if n.is_multiple_of(10) {
@@ -2028,6 +1823,7 @@ impl AppRoot {
                         this.register_presence_endpoint(activity, cx);
                     }
                     this.poll_tick = n;
+                    this.persist_drafts();
                 });
                 if alive.is_err() {
                     break;
@@ -2038,6 +1834,11 @@ impl AppRoot {
         .detach();
 
         let mut this = Self {
+            drafts: store::load("drafts.json").unwrap_or_default(),
+            drafts_dirty: false,
+            panes,
+            pane: Pane::Main,
+            overlays_pane: Pane::Main,
             client,
             rt,
             my_id,
@@ -2067,26 +1868,13 @@ impl AppRoot {
             names: HashMap::new(),
             avatars: Arc::new(HashMap::new()),
             avatars_requested: std::collections::HashSet::new(),
-            messages_sync: None,
-            messages_back: None,
-            messages_back_loading: false,
             updates_sync_token: None,
             updates_cold_at: None,
             names_attempted: std::collections::HashSet::new(),
-            read_receipts_at: None,
-            read_sent: None,
-            transcript_list: ListState::new(0, ListAlignment::Bottom, px(600.)),
-            body_states: HashMap::new(),
-            copy_handles: HashMap::new(),
-            transcript_order_base: 0,
-            transcript_items: Vec::new(),
-            transcript_last_own: None,
-            transcript_reset: false,
             frame_gap: None,
             frame_flash: None,
             frame_expected: false,
             frame_profile_prev: Default::default(),
-            transcript_following_on_leave: false,
             frame_counter: None,
             body_smudge: None,
             known_names: Vec::new(),
@@ -2098,25 +1886,9 @@ impl AppRoot {
             reaction_images: load_reaction_images(),
             emoji_anim: HashMap::new(),
             emoji_anim_requested: std::collections::HashSet::new(),
-            selected: None,
-            selected_title: "Select a chat".into(),
-            messages: Vec::new(),
-            last_message_id: None,
-            read_until: None,
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
-            read_by_member: HashMap::new(),
             // The lists touch their anchors, so they need hardly any grace;
             // like tooltips, they open only once the pointer has rested.
-            seen_hover: HoverIntent::default()
-                .with_grace(Duration::from_millis(80))
-                .with_open_delay(Duration::from_millis(350)),
-            reaction_hover: HoverIntent::default()
-                .with_grace(Duration::from_millis(80))
-                .with_open_delay(Duration::from_millis(350)),
-            reaction_hover_key: None,
-            pending_jump: None,
-            flash_msg: None,
-            members_btn_zone: Zone::default(),
             sidebar_scroll: sidebar_scroll.clone(),
             search_scroll: ScrollHandle::new(),
             viewer_scroll: gpui::UniformListScrollHandle::new(),
@@ -2126,19 +1898,12 @@ impl AppRoot {
             emoji_smooth: SmoothScroll::default(),
             emoji_bar: ScrollbarState::new(),
             sidebar,
-            composer,
             sidebar_offset_seen: px(0.),
             cal_scroll: ScrollHandle::new(),
-            transcript_bar: ScrollbarState::new(),
             settings_bar: ScrollbarState::new(),
-            autoscroll: None,
             sidebar_smooth: SmoothScroll::default(),
-            transcript_smooth: SmoothScroll::default(),
             cal_smooth: SmoothScroll::default(),
             settings_smooth: SmoothScroll::default(),
-            thread_scroll: ScrollHandle::new(),
-            thread_smooth: SmoothScroll::default(),
-            input,
             search,
             search_query: String::new(),
             search_ix: 0,
@@ -2164,18 +1929,11 @@ impl AppRoot {
             search_open: false,
             search_mode: SearchMode::All,
             search_focus_pending: false,
-            hovered_msg: None,
-            reaction_picker: None,
-            msg_menu: None,
-            menu_link: None,
             recap: None,
             recap_search,
             transcripts: HashMap::new(),
             downloads_active: 0,
             forward_source: None,
-            thread_editing: None,
-            thread_prefill_pending: None,
-            thread_resize: None,
             image_menu: None,
             copy_image_pending: None,
             msg_images_no_full: std::collections::HashSet::new(),
@@ -2213,57 +1971,26 @@ impl AppRoot {
             event_preview_smooth: SmoothScroll::default(),
             event_sched_scroll: ScrollHandle::new(),
             rename_focus_pending: false,
-            leave_armed: false,
-            member_hovered: None,
-            add_history: HistoryShare::None,
             new_section_dialog: None,
             new_section_focus_pending: false,
             section_name_input,
             recent_reactions: Vec::new(),
-            composing_reply: None,
-            pending_images: Vec::new(),
-            pending_files: Vec::new(),
-            file_drag_over: std::env::var_os("TEAMS_DEBUG_DROPZONE").is_some(),
             file_previews: HashMap::new(),
             link_thumbs: HashMap::new(),
             text_viewer: None,
             video_player: None,
             player_frame: None,
-            upload_progress: HashMap::new(),
-            composer_insert_pending: None,
-            composer_replace_pending: None,
-            mention_picker: None,
-            composer_mentions: Vec::new(),
-            unread_divider_after: None,
             presence_by_id: HashMap::new(),
-            members_menu: None,
             status_shown: None,
-            failed_send: None,
-            channel_threads: HashMap::new(),
-            channel_files: None,
             thread_follow: HashMap::new(),
             followed_threads: Vec::new(),
             followed_fetched_at: None,
-            open_thread: None,
-            thread_slide: None,
             toggle_flipped: None,
             endpoint_id: String::new(),
-            thread_input,
-            thread_focus_pending: false,
-            composer_focus_pending: false,
             meeting_tick_running: false,
-            meeting_peek: None,
-            meeting_roster: Vec::new(),
-            thread_clear_pending: false,
-            thread_sending: false,
-            editing_msg: None,
-            pending_prefill: None,
             pending_prefill_status: None,
             reaction_usage: store::load("reaction-usage.json").unwrap_or_default(),
             reaction_art_requested: HashSet::new(),
-            msg_hover: HoverIntent::default(),
-            transcript_zone: Default::default(),
-            composer_zone: Default::default(),
             section_row_zone: Default::default(),
             event_modal: None,
             event_flyout: None,
@@ -2292,7 +2019,6 @@ impl AppRoot {
             org_charts: HashMap::new(),
             people_loading: HashSet::new(),
             typing_by_conv: HashMap::new(),
-            typing_sent: None,
             notify_sound: None,
             call_sounds: HashMap::new(),
             call_is_meeting: false,
@@ -2315,11 +2041,8 @@ impl AppRoot {
             sidebar_slide: None,
             sidebar_rendered_width: SIDEBAR_W,
             titlebar_move_armed: false,
-            sending: false,
-            pending_clear: false,
             status: None,
             loading_chats_since: None,
-            loading_messages_since: None,
             poll_tick: 0,
             call: None,
             call_muted: false,
@@ -2354,7 +2077,6 @@ impl AppRoot {
             call_people_open: false,
             call_chat_direct: None,
             call_chat_unseen: 0,
-            call_chat_focus_pending: false,
             call_title: String::new(),
             prejoin: None,
             call_tick_running: false,
@@ -2368,14 +2090,14 @@ impl AppRoot {
         // photos come off disk before the live refresh returns, so the first
         // frames show real avatars instead of initials.
         this.fetch_avatars(cx);
-        if !this.messages.is_empty() {
-            let sender_ids: Vec<String> = this
+        if !chat!(this).messages.is_empty() {
+            let sender_ids: Vec<String> = chat!(this)
                 .messages
                 .iter()
                 .filter_map(|m| m.sender_id.clone())
                 .collect();
             this.fetch_avatars_for(sender_ids, cx);
-            let image_ids: Vec<String> = this
+            let image_ids: Vec<String> = chat!(this)
                 .messages
                 .iter()
                 .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
@@ -2424,6 +2146,8 @@ impl AppRoot {
             this.call = Some(crate::call::stub_call(Some(conv), roster));
             this.call_title = "Call".into();
             this.call_connected_at = Some(std::time::Instant::now());
+            // In its own window when the preference says so, as a joined call is.
+            this.open_call_window(cx);
             this.start_call_tick(cx);
             cx.notify();
         }
@@ -2435,7 +2159,7 @@ impl AppRoot {
                 let name = name.clone();
                 if this
                     .update(cx, |this, cx| {
-                        if let Some(conv) = this.selected.clone() {
+                        if let Some(conv) = chat!(this).selected.clone() {
                             this.note_typing(conv, "8:orgid:debug-typist".into(), name, true, cx);
                         }
                     })
@@ -2519,9 +2243,9 @@ impl AppRoot {
             });
         });
         // If we restored an open conversation, refresh it and jump to the end.
-        if this.selected.is_some() {
+        if chat!(this).selected.is_some() {
             this.load_messages(true, cx);
-            this.transcript_reset = true;
+            chat!(this).transcript_reset = true;
         }
         this.load_calendar(cx);
         this.scroll_cal_to_morning(cx);
@@ -2568,7 +2292,7 @@ impl AppRoot {
         if self.view != AppView::Chat || self.settings_page.is_some() {
             return;
         }
-        self.transcript_following_on_leave = self.transcript_list.is_following_tail();
+        chat!(self).transcript_following_on_leave = chat!(self).transcript_list.is_following_tail();
     }
 
     /// The transcript is being rendered again after a spell away.
@@ -2576,8 +2300,8 @@ impl AppRoot {
         if self.view != AppView::Chat {
             return;
         }
-        if self.transcript_following_on_leave {
-            self.transcript_list.set_follow_mode(FollowMode::Tail);
+        if chat!(self).transcript_following_on_leave {
+            chat!(self).transcript_list.set_follow_mode(FollowMode::Tail);
             cx.notify();
         }
     }
@@ -2588,8 +2312,8 @@ impl AppRoot {
         // the composer ready to type into.
         let was_away = self.view != AppView::Chat;
         self.view = AppView::Chat;
-        self.composer_focus_pending = true;
-        if self.selected.as_deref() == Some(id.as_str()) {
+        chat!(self).composer_focus_pending = true;
+        if chat!(self).selected.as_deref() == Some(id.as_str()) {
             if was_away {
                 self.transcript_returned(cx);
             }
@@ -2597,48 +2321,53 @@ impl AppRoot {
             return;
         }
         let opened_at = std::time::Instant::now();
+        // The composer's text stays with the chat it was written in.
+        self.note_draft(cx);
+        self.persist_drafts();
+        let draft = self.drafts.get(&id).cloned().unwrap_or_default();
         // Opening the chat answers its notification.
         cx.dismiss_system_notification(&id);
-        self.open_thread = None;
-        self.channel_files = None;
-        self.channel_threads.clear();
+        chat!(self).open_thread = None;
+        chat!(self).channel_files = None;
+        chat!(self).channel_threads.clear();
         // Opening a chat reads it: clear the badge now instead of waiting a
         // sidebar refresh round-trip (the receipt itself goes out once the
         // fresh page lands, in `mark_open_conversation_read`).
         // Where to draw the "new messages" line: the read position of a chat
         // opened while unread.
-        self.unread_divider_after = self.find_chat(&id).filter(|c| c.unread).and_then(|c| c.read_until);
+        chat!(self).unread_divider_after = self.find_chat(&id).filter(|c| c.unread).and_then(|c| c.read_until);
         self.set_chat_unread(&id, false);
-        self.selected = Some(id);
-        self.selected_title = title;
-        self.messages.clear();
-        self.body_states.clear();
-        self.copy_handles.clear();
-        self.transcript_order_base = 0;
-        self.mention_picker = None;
-        self.composer_mentions.clear();
-        self.last_message_id = None;
-        self.read_until = self.selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
-        self.read_by_member.clear();
-        self.seen_hover.reset();
-        self.reaction_hover.reset();
-        self.reaction_hover_key = None;
-        self.flash_msg = None;
+        chat!(self).selected = Some(id);
+        chat!(self).selected_title = title;
+        chat!(self).pending_prefill = Some(draft);
+        chat!(self).messages.clear();
+        chat!(self).body_states.clear();
+        chat!(self).copy_handles.clear();
+        chat!(self).transcript_order_base = 0;
+        chat!(self).mention_picker = None;
+        chat!(self).composer_mentions.clear();
+        chat!(self).last_message_id = None;
+        chat!(self).read_until = chat!(self).selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
+        chat!(self).read_by_member.clear();
+        chat!(self).seen_hover.reset();
+        chat!(self).reaction_hover.reset();
+        chat!(self).reaction_hover_key = None;
+        chat!(self).flash_msg = None;
         // Show cached messages immediately, then refresh live. A channel's
         // threads (its replies) are cached alongside, so an open thread
         // panel is full at once too.
-        if let Some(sel) = &self.selected {
+        if let Some(sel) = &chat!(self).selected {
             if let Some(msgs) =
                 store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(sel)))
             {
-                self.messages = msgs;
+                chat!(self).messages = msgs;
             }
             if let Some(threads) = store::load(&format!("threads-{}.json", store::conv_key(sel))) {
-                self.channel_threads = threads;
+                chat!(self).channel_threads = threads;
             }
         }
         // Replies' pictures too, not just the roots'.
-        let reply_image_ids: Vec<String> = self
+        let reply_image_ids: Vec<String> = chat!(self)
             .channel_threads
             .values()
             .flatten()
@@ -2648,15 +2377,15 @@ impl AppRoot {
         // Size the cached transcript's images from disk now, so the cached
         // frame already has the real layout and the fresh page doesn't grow
         // it (that growth, plus the re-pin, read as a scroll snap on open).
-        let image_ids: Vec<String> = self.messages.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect();
+        let image_ids: Vec<String> = chat!(self).messages.iter().flat_map(|m| m.images.iter().map(|i| i.id.clone())).collect();
         self.fetch_message_images(image_ids, cx);
         self.fetch_recording_thumbs(cx);
         // The next render replaces the list's items and lands at the end.
-        self.transcript_reset = true;
+        chat!(self).transcript_reset = true;
         self.fetch_emoji_anims(cx);
         self.load_messages(false, cx);
         self.persist_sidebar();
-        reflow_log(&format!("select_conversation took {:.1} ms ({} cached msgs)", opened_at.elapsed().as_secs_f32() * 1000., self.messages.len()));
+        reflow_log(&format!("select_conversation took {:.1} ms ({} cached msgs)", opened_at.elapsed().as_secs_f32() * 1000., chat!(self).messages.len()));
         cx.notify();
     }
 
@@ -2739,7 +2468,7 @@ impl AppRoot {
     /// Begin a middle-click autoscroll session on `handle`, anchored at `at`
     /// (window coordinates).
     pub(super) fn start_autoscroll(&mut self, handle: ScrollTarget, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
-        self.autoscroll = Some(AutoScroll::start(handle, at));
+        chat!(self).autoscroll = Some(AutoScroll::start(handle, at));
         cx.notify();
     }
 
@@ -2757,7 +2486,7 @@ impl AppRoot {
         // move handler, since an occluding overlay above the root (a modal
         // viewer, the emoji picker) keeps the bubbled move from reaching it.
         .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-            if let Some(auto) = &mut this.autoscroll {
+            if let Some(auto) = &mut chat!(this).autoscroll {
                 auto.moved(e.position);
                 cx.notify();
             }
@@ -2766,17 +2495,17 @@ impl AppRoot {
         // into sticky or ends a drag; from here as well, since the root's
         // handlers are behind any overlay this element sits in.
         .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-            if this.autoscroll.as_ref().is_some_and(|a| !a.held()) {
-                this.autoscroll = None;
+            if chat!(this).autoscroll.as_ref().is_some_and(|a| !a.held()) {
+                chat!(this).autoscroll = None;
                 cx.stop_propagation();
                 cx.notify();
             }
         }))
         .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
             if e.button == gpui::MouseButton::Middle {
-                if let Some(auto) = &mut this.autoscroll {
+                if let Some(auto) = &mut chat!(this).autoscroll {
                     if auto.held() && auto.released() {
-                        this.autoscroll = None;
+                        chat!(this).autoscroll = None;
                     }
                     cx.notify();
                 }
@@ -2853,32 +2582,32 @@ impl AppRoot {
             // no button down ends it.
             if e.pressed_button != Some(gpui::MouseButton::Left) {
                 gpui_base::TextSelection::end(window, cx);
-                this.thread_resize = None;
+                chat!(this).thread_resize = None;
                 this.cal_drag = None;
             }
             this.cal_drag_moved(e.position, cx);
-            if let Some((x0, w0)) = this.thread_resize {
+            if let Some((x0, w0)) = chat!(this).thread_resize {
                 let w = (w0 + (x0 - f32::from(e.position.x))).clamp(280., 720.);
                 if (w - this.prefs.thread_panel_w).abs() > 0.5 {
                     this.prefs.thread_panel_w = w;
                     cx.notify();
                 }
             }
-            if let Some(auto) = &mut this.autoscroll {
+            if let Some(auto) = &mut chat!(this).autoscroll {
                 auto.moved(e.position);
                 cx.notify();
             }
         }))
         .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
             // Any click while a sticky session runs only ends the session.
-            if this.autoscroll.as_ref().is_some_and(|a| !a.held()) {
-                this.autoscroll = None;
+            if chat!(this).autoscroll.as_ref().is_some_and(|a| !a.held()) {
+                chat!(this).autoscroll = None;
                 cx.stop_propagation();
                 cx.notify();
             }
         }))
         .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, window, cx| {
-            if e.button == gpui::MouseButton::Left && this.thread_resize.take().is_some() {
+            if e.button == gpui::MouseButton::Left && chat!(this).thread_resize.take().is_some() {
                 this.prefs.save();
                 cx.notify();
             }
@@ -2888,14 +2617,14 @@ impl AppRoot {
             if e.button != gpui::MouseButton::Middle {
                 return;
             }
-            if let Some(auto) = &mut this.autoscroll {
+            if let Some(auto) = &mut chat!(this).autoscroll {
                 if auto.held() && auto.released() {
-                    this.autoscroll = None;
+                    chat!(this).autoscroll = None;
                 }
                 cx.notify();
             }
         }))
-        .when_some(self.autoscroll.as_ref(), |d, auto| {
+        .when_some(chat!(self).autoscroll.as_ref(), |d, auto| {
             // A full-window layer on top so the panning cursor wins over
             // whatever is under the pointer, as Chromium's cursor override
             // does. Deferred above the menus and overlays (which defer at
@@ -2914,22 +2643,22 @@ impl AppRoot {
                         // ends a sticky session, a middle release settles a
                         // no-drag click or ends a drag.
                         .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                            if let Some(auto) = &mut this.autoscroll {
+                            if let Some(auto) = &mut chat!(this).autoscroll {
                                 auto.moved(e.position);
                                 cx.notify();
                             }
                         }))
                         .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-                            if this.autoscroll.as_ref().is_some_and(|a| !a.held()) {
-                                this.autoscroll = None;
+                            if chat!(this).autoscroll.as_ref().is_some_and(|a| !a.held()) {
+                                chat!(this).autoscroll = None;
                                 cx.notify();
                             }
                         }))
                         .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
                             if e.button == gpui::MouseButton::Middle {
-                                if let Some(auto) = &mut this.autoscroll {
+                                if let Some(auto) = &mut chat!(this).autoscroll {
                                     if auto.held() && auto.released() {
-                                        this.autoscroll = None;
+                                        chat!(this).autoscroll = None;
                                     }
                                     cx.notify();
                                 }
@@ -2969,16 +2698,17 @@ impl Focusable for AppRoot {
 
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.enter(Pane::Main);
         self.player_frame = self.player_frame_image(window);
         self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
-        if !self.upload_progress.is_empty() {
+        if !chat!(self).upload_progress.is_empty() {
             window.request_animation_frame();
         }
         let player_image = self.player_frame.clone();
         // TEAMS_DEBUG_DROPZONE keeps the drop zone up for a look at it.
-        if self.file_drag_over && !cx.has_active_drag() && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_none() {
-            self.file_drag_over = false;
+        if chat!(self).file_drag_over && !cx.has_active_drag() && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_none() {
+            chat!(self).file_drag_over = false;
         }
         let frames_debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
         let render_started = std::time::Instant::now();
@@ -2998,7 +2728,7 @@ impl Render for AppRoot {
                 let (ema, count) = (ema.0, ema.1);
                 if expected && count >= 10 && gap > ema * 1.6 {
                     let label = format!("frame gap {gap:.0} ms (typical {ema:.1})");
-                    reflow_log(&format!("{label}; autoscroll {}", self.autoscroll.is_some()));
+                    reflow_log(&format!("{label}; autoscroll {}", chat!(self).autoscroll.is_some()));
                     self.frame_flash = Some((render_started + Duration::from_millis(250), label));
                 }
                 let ema = if expected { ema * 0.9 + gap.min(ema * 2.) * 0.1 } else { ema };
@@ -3040,19 +2770,7 @@ impl Render for AppRoot {
             super::streamer::SmudgeStyle::new(window, &family, 400., gpui::FontStyle::Normal, 14., 14. * 1.5, t.text)
         });
         self.known_names = if self.prefs.streamer_mode { self.collect_known_names() } else { Vec::new() };
-        if self.pending_clear {
-            self.pending_clear = false;
-            self.input
-                .update(cx, |state, cx| state.set_value("", window, cx));
-        }
-        if let Some(text) = self.pending_prefill.take() {
-            // Editing continues from the end of the text, not its start.
-            let end = text.len();
-            self.input.update(cx, |state, cx| {
-                state.set_value(&text, window, cx);
-                state.set_selected_range(end..end, cx);
-            });
-        }
+        self.settle_pane_pending(window, cx);
         if let Some(text) = self.pending_prefill_status.take() {
             let handle = self.status_input.read(cx).focus_handle(cx);
             self.status_input
@@ -3069,39 +2787,39 @@ impl Render for AppRoot {
         let pointer = window.mouse_position();
         // A bubble half-scrolled under the header still reports its full
         // bounds; only the part inside the column counts.
-        let clip = self.transcript_zone.get();
-        match self.msg_hover.tick(pinned, pointer, clip) {
-            Tick::Closed => self.hovered_msg = None,
+        let clip = chat!(self).transcript_zone.get();
+        match chat!(self).msg_hover.tick(pinned, pointer, clip) {
+            Tick::Closed => chat!(self).hovered_msg = None,
             Tick::Waiting => window.request_animation_frame(),
             Tick::Idle => {}
         }
         self.tick_profile_hover(window, cx);
-        if self.seen_hover.tick(false, pointer, clip) == Tick::Waiting {
+        if chat!(self).seen_hover.tick(false, pointer, clip) == Tick::Waiting {
             window.request_animation_frame();
         }
-        if self.reaction_hover.tick(false, pointer, clip) == Tick::Waiting {
+        if chat!(self).reaction_hover.tick(false, pointer, clip) == Tick::Waiting {
             window.request_animation_frame();
         }
         self.advance_pending_jump(window, cx);
         self.sync_meeting_peek(cx);
-        if let Some((_, at)) = self.flash_msg {
+        if let Some((_, at)) = chat!(self).flash_msg {
             if at.elapsed() > FLASH {
-                self.flash_msg = None;
+                chat!(self).flash_msg = None;
             } else {
                 window.request_animation_frame();
             }
         }
         // Middle-click autoscroll: step it every frame while a session runs.
-        if let Some(auto) = &mut self.autoscroll {
+        if let Some(auto) = &mut chat!(self).autoscroll {
             auto.tick(std::time::Instant::now(), window.scale_factor());
             window.request_animation_frame();
         }
         // Step any eased wheel scroll; keep frames coming while one is live.
         let animating = self.sidebar_smooth.tick(&ScrollTarget::from(self.sidebar_scroll.base_handle()))
-            | self.transcript_smooth.tick(&ScrollTarget::from(&self.transcript_list))
+            | chat!(self).transcript_smooth.tick(&ScrollTarget::from(&chat!(self).transcript_list))
             | self.cal_smooth.tick(&ScrollTarget::from(&self.cal_scroll))
             | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
-            | self.thread_smooth.tick(&ScrollTarget::from(&self.thread_scroll))
+            | chat!(self).thread_smooth.tick(&ScrollTarget::from(&chat!(self).thread_scroll))
             | self.event_preview_smooth.tick(&ScrollTarget::from(&self.event_preview_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
             | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))
@@ -3110,13 +2828,13 @@ impl Render for AppRoot {
         if animating {
             window.request_animation_frame();
         }
-        if self.thread_slide.is_some() {
+        if chat!(self).thread_slide.is_some() {
             window.request_animation_frame();
         }
         self.frame_expected = animating
-            || self.autoscroll.is_some()
+            || chat!(self).autoscroll.is_some()
             || self.sidebar_slide.is_some()
-            || self.thread_slide.is_some()
+            || chat!(self).thread_slide.is_some()
             || self.frame_flash.is_some();
         // Themes an Open VSX install produced arrive without the window; take them here.
         if let Some(themes) = self.theme_install_pending.take() {
@@ -3133,8 +2851,7 @@ impl Render for AppRoot {
         let body = match self.view {
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
             AppView::Activity => self.render_activity(cx).into_any_element(),
-            AppView::Chat if self.channel_files.is_some() => self.render_files_panel(cx).into_any_element(),
-            AppView::Chat if self.call_chat_elsewhere() => self.render_chat_elsewhere(cx),
+            AppView::Chat if chat!(self).channel_files.is_some() => self.render_files_panel(cx).into_any_element(),
             AppView::Chat => self.render_transcript(cx).into_any_element(),
         };
         let main = v_flex()
@@ -3173,7 +2890,7 @@ impl Render for AppRoot {
             let handle = self.gif_search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
-        if self.reaction_picker.is_some() && std::mem::take(&mut self.emoji_focus_pending) {
+        if chat!(self).reaction_picker.is_some() && std::mem::take(&mut self.emoji_focus_pending) {
             let handle = self.emoji_search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
@@ -3198,47 +2915,21 @@ impl Render for AppRoot {
             let handle = self.section_name_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
-        if self.open_thread.is_some() && std::mem::take(&mut self.thread_focus_pending) {
-            let handle = self.thread_input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
-        if !self.search_open && std::mem::take(&mut self.composer_focus_pending) {
-            let handle = if self.view == AppView::Chat { self.input.read(cx).focus_handle(cx) } else { self.focus_handle.clone() };
-            window.focus(&handle, cx);
-        }
-        if std::mem::take(&mut self.thread_clear_pending) {
-            self.thread_input.update(cx, |state, cx| state.set_value("", window, cx));
-        }
-        if let Some(text) = self.thread_prefill_pending.take() {
-            let end = text.len();
-            self.thread_input.update(cx, |state, cx| {
-                state.set_value(text, window, cx);
-                state.set_selected_range(end..end, cx);
-            });
-        }
         if std::mem::take(&mut self.video_focus_pending) && self.video_player.is_some() {
             window.focus(&self.video_focus, cx);
         }
         if std::mem::take(&mut self.org_focus_pending) && self.org_modal.is_some() {
             window.focus(&self.org_focus, cx);
         }
-        if let Some(text) = self.composer_insert_pending.take() {
-            self.input.update(cx, |state, cx| state.insert(text, window, cx));
-            let handle = self.input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
-        if let Some((range, text)) = self.composer_replace_pending.take() {
-            self.input.update(cx, |state, cx| {
-                state.set_selected_range(range, cx);
-                state.replace(text, window, cx);
-            });
-            let handle = self.input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
         let content = div()
             .size_full()
             .relative()
             .bg(t.canvas)
+            // Whatever happens in this window happens to the main pane,
+            // unless the meeting's chat panel claims it (drawn in here when
+            // the call has no window of its own).
+            .child(self.pane_scope(Pane::Main, cx))
+            .capture_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| this.enter(Pane::Main)))
             .child(crate::ui::grain::grain())
             .text_color(t.text)
             .track_focus(&self.focus_handle)
@@ -3250,31 +2941,31 @@ impl Render for AppRoot {
             // the action is taken here, ahead of the composer, and let
             // through whenever there is text to move around in.
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
-                if this.mention_picker.is_some() {
+                if chat!(this).mention_picker.is_some() {
                     this.move_mention_selection(-1, cx);
                     cx.stop_propagation();
                     return;
                 }
                 let composer_empty_and_focused = {
-                    let input = this.input.read(cx);
+                    let input = chat!(this).input.read(cx);
                     input.value().trim().is_empty() && input.focus_handle(cx).is_focused(window)
                 };
-                if this.view != AppView::Chat || this.editing_msg.is_some() || !composer_empty_and_focused {
+                if this.view != AppView::Chat || chat!(this).editing_msg.is_some() || !composer_empty_and_focused {
                     return;
                 }
-                if let Some(ix) = this.messages.iter().rposition(|m| m.from_me && m.recording.is_none() && !m.pending) {
+                if let Some(ix) = chat!(this).messages.iter().rposition(|m| m.from_me && m.recording.is_none() && !m.pending) {
                     this.start_edit(MsgLoc::Feed(ix), cx);
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveDown, _, cx| {
-                if this.mention_picker.is_some() {
+                if chat!(this).mention_picker.is_some() {
                     this.move_mention_selection(1, cx);
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
-                if this.mention_picker.is_some() {
+                if chat!(this).mention_picker.is_some() {
                     this.set_mention_picker(None, cx);
                     cx.stop_propagation();
                 } else if this.sidebar_filter_focused(window, cx) {
@@ -3333,8 +3024,8 @@ impl Render for AppRoot {
             // Files dropped onto the window: images are staged on the
             // composer like pasted ones.
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                this.file_drag_over = false;
-                if this.selected.is_some() {
+                chat!(this).file_drag_over = false;
+                if chat!(this).selected.is_some() {
                     this.stage_files(paths.paths(), cx);
                 }
                 cx.notify();
@@ -3342,15 +3033,15 @@ impl Render for AppRoot {
             // Files carried over the window light the drop zone; the drag
             // leaving the window (or ending) puts it out, see `render`.
             .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
-                if !this.file_drag_over {
-                    this.file_drag_over = true;
+                if !chat!(this).file_drag_over {
+                    chat!(this).file_drag_over = true;
                     cx.notify();
                 }
             }))
             // Pasted images are staged on the composer; text falls through
             // to the input as usual.
             .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, _, cx| {
-                if this.selected.is_none() {
+                if chat!(this).selected.is_none() {
                     return;
                 }
                 let Some(item) = cx.read_from_clipboard() else { return };
@@ -3368,7 +3059,7 @@ impl Render for AppRoot {
                     let dims = image_dimensions(&image.bytes);
                     let name = format!("image.{}", image.format.extension());
                     let anonymise = this.prefs.anonymise_file_names;
-                    this.pending_images.push(PendingImage::new(image.bytes, image.format, dims, name, anonymise));
+                    chat!(this).pending_images.push(PendingImage::new(image.bytes, image.format, dims, name, anonymise));
                 }
                 cx.notify();
                 cx.stop_propagation();
@@ -3402,7 +3093,7 @@ impl Render for AppRoot {
                             true
                         }
                         "2" => {
-                            if let Some((id, title)) = this.selected.clone().zip(Some(this.selected_title.clone())) {
+                            if let Some((id, title)) = chat!(this).selected.clone().zip(Some(chat!(this).selected_title.clone())) {
                                 this.select_conversation(id, title, cx);
                             } else {
                                 this.view = AppView::Chat;
@@ -3465,15 +3156,15 @@ impl Render for AppRoot {
                         this.close_layer(layer, cx);
                     } else if this.search_open {
                         this.close_search(cx);
-                    } else if this.channel_files.is_some() {
-                        this.channel_files = None;
+                    } else if chat!(this).channel_files.is_some() {
+                        chat!(this).channel_files = None;
                         cx.notify();
                     } else if this.video_player.is_some() {
                         this.close_layer(overlay::Layer::VideoPlayer, cx);
-                    } else if this.editing_msg.is_some() || this.composing_reply.is_some() || !this.pending_images.is_empty() {
+                    } else if chat!(this).editing_msg.is_some() || chat!(this).composing_reply.is_some() || !chat!(this).pending_images.is_empty() {
                         this.cancel_compose_context(cx);
-                    } else if this.open_thread.is_some() {
-                        this.open_thread = None;
+                    } else if chat!(this).open_thread.is_some() {
+                        chat!(this).open_thread = None;
                         cx.notify();
                     } else {
                         return;
@@ -3499,7 +3190,9 @@ impl Render for AppRoot {
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
             .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
-            .children(if self.call_chat_elsewhere() { Vec::new() } else { self.render_chat_overlays(window, cx) })
+            .children(self.render_chat_overlays(Pane::Main, window, cx))
+            .children(if self.call.is_some() && !self.call_in_own_window() { self.render_chat_overlays(Pane::Meeting, window, cx) } else { Vec::new() })
+            .children(self.render_global_overlays(Pane::Main, window, cx))
             .when_some(self.event_menu.clone(), |d, (ev, pos)| d.child(self.render_event_menu(ev, pos, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
@@ -3507,7 +3200,6 @@ impl Render for AppRoot {
             .when_some(self.new_section_dialog.clone(), |d, conv| d.child(self.render_new_section_dialog(conv, cx)))
             .when_some(self.rename_dialog.clone(), |d, conv| d.child(self.render_rename_dialog(conv, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
-            .when_some(self.members_menu, |d, pos| d.child(self.render_members_menu(pos, cx)))
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
             .when(!self.call_in_own_window(), |d| d.when_some(self.matting_setup.clone(), |d, s| d.child(self.render_matting_setup(&s, cx))))
             .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)))
@@ -3524,16 +3216,35 @@ impl Render for AppRoot {
 }
 
 impl AppRoot {
-    /// The floating layers a chat can open (its menus, pickers, cards and
-    /// the lightbox), drawn in whichever window the chat is in.
-    pub(super) fn render_chat_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The layers `pane` can open over its chat (its menus and pickers),
+    /// drawn in whichever window the pane is in.
+    pub(super) fn render_chat_overlays(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let prev = self.pane;
+        self.enter(pane);
         let mut out: Vec<AnyElement> = Vec::new();
-        if let Some((id, pos)) = self.reaction_picker.clone() {
+        if let Some((id, pos)) = chat!(self).reaction_picker.clone() {
             out.push(self.render_reaction_picker(id, pos, cx).into_any_element());
         }
-        if let Some((loc, pos)) = self.msg_menu.clone() {
+        if let Some((loc, pos)) = chat!(self).msg_menu.clone() {
             out.push(self.render_msg_menu(loc, pos, window, cx).into_any_element());
         }
+        if let Some(pos) = chat!(self).members_menu {
+            out.push(self.render_members_menu(pos, cx).into_any_element());
+        }
+        self.enter(prev);
+        out
+    }
+
+    /// The layers not bound to a pane (the profile card, the GIF picker,
+    /// the lightbox and its image menu), drawn in the window of the pane
+    /// that opened them: `home` is the window's own pane.
+    pub(super) fn render_global_overlays(&mut self, home: Pane, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        if self.overlays_pane != home {
+            return out;
+        }
+        let prev = self.pane;
+        self.enter(home);
         if let Some(state) = self.profile_card.clone() {
             out.push(self.render_profile_card(state, cx).into_any_element());
         }
@@ -3547,20 +3258,8 @@ impl AppRoot {
         if let Some((oid, pos)) = self.image_menu.clone() {
             out.push(self.render_image_menu(oid, pos, cx).into_any_element());
         }
+        self.enter(prev);
         out
-    }
-
-    /// The chat pane while its conversation is drawn in the meeting window.
-    fn render_chat_elsewhere(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = Theme::current(cx);
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .child(icon("message-square", 22., t.text_ghost))
-            .child(div().text_size(px(13.)).text_color(t.text_tertiary).child("This chat is open in the meeting window."))
-            .into_any_element()
     }
 
 }

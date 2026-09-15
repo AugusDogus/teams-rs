@@ -33,13 +33,15 @@ pub(super) struct FollowedThread {
 
 impl AppRoot {
     pub(super) fn toggle_thread_follow(&mut self, root_id: &str, cx: &mut Context<Self>) {
-        let Some(channel) = self.selected.clone() else { return };
+        let Some(channel) = chat!(self).selected.clone() else { return };
         let following = self.thread_follow.get(root_id).is_some_and(|f| f.following());
         let entry = self.thread_follow.entry(root_id.to_string()).or_default();
         entry.state = if following { "none".into() } else { "explicitFollow".into() };
         let client = self.client.clone();
         let root = root_id.to_string();
-        self.spawn_api(cx, async move { client.set_thread_follow(&channel, &root, !following).await }, |this, result, cx| {
+        let pane = self.pane;
+        self.spawn_api(cx, async move { client.set_thread_follow(&channel, &root, !following).await }, move |this, result, cx| {
+            this.enter(pane);
             if let Err(e) = result {
                 this.status = Some(format!("Couldn't change following: {e:#}"));
                 cx.notify();
@@ -51,8 +53,8 @@ impl AppRoot {
     /// Opening a thread we follow marks its replies read, as the official
     /// client does.
     pub(super) fn mark_thread_read_if_followed(&mut self, root_id: &str, cx: &mut Context<Self>) {
-        let Some(channel) = self.selected.clone() else { return };
-        let latest = self
+        let Some(channel) = chat!(self).selected.clone() else { return };
+        let latest = chat!(self)
             .channel_threads
             .get(root_id)
             .and_then(|replies| replies.iter().filter_map(|m| m.id.parse::<i64>().ok()).max())
@@ -82,7 +84,8 @@ impl AppRoot {
         }
         self.followed_fetched_at = Some(Instant::now());
         let client = self.client.clone();
-        self.spawn_api(cx, async move { client.get_messages(THREADS_CONV, 200).await }, |this, result, cx| match result {
+        let pane = self.pane;
+        self.spawn_api(cx, async move { client.get_messages(THREADS_CONV, 200).await }, move |this, result, cx| match this.entered(pane, result) {
             Ok(msgs) => {
                 let rows = build_activity_list(msgs);
                 this.followed_threads = rows
@@ -168,7 +171,7 @@ impl AppRoot {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.mark_followed_read(&feed_id, cx);
                         this.jump_to_message(channel.clone(), Some(root.clone()), title.clone(), cx);
-                        this.open_thread = Some(root.clone());
+                        chat!(this).open_thread = Some(root.clone());
                     })),
             );
         }

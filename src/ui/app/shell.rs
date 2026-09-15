@@ -94,7 +94,7 @@ impl AppRoot {
     pub(super) fn sidebar_data(&self) -> SidebarData {
         SidebarData {
             rows: self.sidebar_rows(),
-            selected: self.selected.clone(),
+            selected: chat!(self).selected.clone(),
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,
             mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
@@ -131,7 +131,7 @@ impl AppRoot {
     /// a palette change has to tell them.
     pub(in crate::ui) fn refresh_child_views(&self, cx: &mut Context<Self>) {
         self.sidebar.update(cx, |v, cx| v.refresh(cx));
-        self.composer.update(cx, |v, cx| v.refresh(cx));
+        chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
     }
 
     /// Chats and channels whose title has the sidebar field's text, chats
@@ -248,7 +248,7 @@ impl AppRoot {
             return None;
         }
         let t = Theme::current(cx);
-        let chat = self.selected.as_deref().and_then(|id| self.find_chat(id))?;
+        let chat = chat!(self).selected.as_deref().and_then(|id| self.find_chat(id))?;
         // The notes chat is "with" myself: no presence to show there, as the
         // official client has none.
         if chat.user_id.as_deref() == Some(self.my_id.as_str()) {
@@ -274,7 +274,7 @@ impl AppRoot {
         }
         // A channel: its Files tab.
         if let Some(group) = chat.group_id.clone().filter(|_| self.channel_team(&chat.id).is_some()) {
-            let open = self.channel_files.is_some();
+            let open = chat!(self).channel_files.is_some();
             let (channel, name) = (chat.id.clone(), chat.title.clone());
             let hover_bg = t.overlay;
             return Some(
@@ -314,7 +314,7 @@ impl AppRoot {
                 let clock = if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") };
                 // Who's in it, from the roster peek: the first two faces and
                 // the count, as the official header shows.
-                let in_call: Vec<&crate::call::CallParticipant> = self.meeting_roster.iter().filter(|p| p.active).collect();
+                let in_call: Vec<&crate::call::CallParticipant> = chat!(self).meeting_roster.iter().filter(|p| p.active).collect();
                 let faces: Vec<AnyElement> = in_call
                     .iter()
                     .take(2)
@@ -384,7 +384,7 @@ impl AppRoot {
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.65))
                 .relative()
-                .child(zone_recorder(&self.members_btn_zone))
+                .child(zone_recorder(&chat!(self).members_btn_zone))
                 .child(icon("users", 14., t.text_tertiary))
                 .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(format!("{count}")))
                 // The click is the button's: not a titlebar press (which
@@ -395,8 +395,8 @@ impl AppRoot {
                     cx.stop_propagation();
                     // From the button's bottom-left corner, wherever on it
                     // the click landed.
-                    this.members_menu = Some(
-                        this.members_btn_zone
+                    chat!(this).members_menu = Some(
+                        chat!(this).members_btn_zone
                             .get()
                             .map(|b| gpui::point(b.origin.x, b.origin.y + b.size.height + px(4.)))
                             .unwrap_or_else(|| e.position()),
@@ -412,7 +412,7 @@ impl AppRoot {
     /// The open group's members with their presence.
     pub(super) fn render_members_menu(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let chat = self.selected.as_deref().and_then(|id| self.find_chat(id));
+        let chat = chat!(self).selected.as_deref().and_then(|id| self.find_chat(id));
         let mut people: Vec<(String, String)> = vec![(self.my_id.clone(), format!("{} (you)", self.my_name))];
         if let Some(chat) = chat {
             for id in &chat.member_ids {
@@ -442,7 +442,7 @@ impl AppRoot {
                 self.presence_by_id.get(&id).cloned()
             };
             let removable = group.is_some() && id != self.my_id;
-            let hovered = self.member_hovered.as_deref() == Some(id.as_str());
+            let hovered = chat!(self).member_hovered.as_deref() == Some(id.as_str());
             let (hover_id, remove_id, conv) = (id.clone(), id.clone(), group.clone().unwrap_or_default());
             rows = rows.child(
                 h_flex()
@@ -455,8 +455,8 @@ impl AppRoot {
                     .when(removable, |d| {
                         d.on_hover(cx.listener(move |this, h: &bool, _, cx| {
                             let now = if *h { Some(hover_id.clone()) } else { None };
-                            if this.member_hovered != now && (*h || this.member_hovered.as_deref() == Some(hover_id.as_str())) {
-                                this.member_hovered = now;
+                            if chat!(this).member_hovered != now && (*h || chat!(this).member_hovered.as_deref() == Some(hover_id.as_str())) {
+                                chat!(this).member_hovered = now;
                                 cx.notify();
                             }
                         }))
@@ -501,7 +501,7 @@ impl AppRoot {
                     .child(div().w(px(22.)).flex().justify_center().child(icon(glyph, 14., t.text_secondary)))
                     .child(label)
             };
-            let leave_label = if self.leave_armed { "Leave the chat? Click again".to_string() } else { "Leave".to_string() };
+            let leave_label = if chat!(self).leave_armed { "Leave the chat? Click again".to_string() } else { "Leave".to_string() };
             list = list
                 .child(div().h(px(1.)).my(px(3.)).bg(t.border))
                 .child(action("members-add", "users", "Add people".into()).on_click(cx.listener({
@@ -515,11 +515,11 @@ impl AppRoot {
                 .child(action("members-leave", "x", leave_label).on_click(cx.listener({
                     let conv = conv.clone();
                     move |this, _, _, cx| {
-                        if this.leave_armed {
+                        if chat!(this).leave_armed {
                             let me = this.my_id.clone();
                             this.remove_member(conv.clone(), me, cx);
                         } else {
-                            this.leave_armed = true;
+                            chat!(this).leave_armed = true;
                             cx.notify();
                         }
                     }
@@ -531,6 +531,7 @@ impl AppRoot {
                 .border_1()
                 .border_color(t.border_strong)
                 .occlude()
+                .child(self.pane_scope(self.pane, cx))
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .into_any_element(),
@@ -546,7 +547,7 @@ impl AppRoot {
         let status = self.status.clone()?;
         match &self.status_shown {
             Some((shown, at)) if *shown == status => {
-                if at.elapsed() > SHOWN_FOR && self.failed_send.is_none() && self.downloads_active == 0 {
+                if at.elapsed() > SHOWN_FOR && chat!(self).failed_send.is_none() && self.downloads_active == 0 {
                     self.status = None;
                     self.status_shown = None;
                     return None;
@@ -563,7 +564,7 @@ impl AppRoot {
         }
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let retry = self.failed_send.is_some();
+        let retry = chat!(self).failed_send.is_some();
         let toast = h_flex()
             .id("toast")
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -604,9 +605,9 @@ impl AppRoot {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.status = None;
                         this.status_shown = None;
-                        if this.failed_send.take().is_some() {
+                        if chat!(this).failed_send.take().is_some() {
                             // Giving up on it: the placeholder goes too.
-                            this.messages.retain(|m| !m.pending);
+                            chat!(this).messages.retain(|m| !m.pending);
                         }
                         cx.notify();
                     })),
@@ -637,7 +638,7 @@ impl AppRoot {
         if convs.is_empty() {
             return;
         }
-        let current = self.selected.as_deref().and_then(|id| convs.iter().position(|(cid, _)| cid == id));
+        let current = chat!(self).selected.as_deref().and_then(|id| convs.iter().position(|(cid, _)| cid == id));
         let target = match (current, next) {
             (Some(i), true) => (i + 1).min(convs.len() - 1),
             (Some(i), false) => i.saturating_sub(1),
@@ -653,9 +654,9 @@ impl AppRoot {
         let title: AnyElement = match self.view {
             AppView::Calendar => self.cal_title().into_any_element(),
             AppView::Activity => "Activity".into_any_element(),
-            AppView::Chat => match self.selected.as_deref().and_then(|id| self.find_chat(id)) {
-                Some(chat) if chat.title == self.selected_title => self.chat_title_el(chat),
-                _ => self.selected_title.clone().into_any_element(),
+            AppView::Chat => match chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
+                Some(chat) if chat.title == chat!(self).selected_title => self.chat_title_el(chat),
+                _ => chat!(self).selected_title.clone().into_any_element(),
             },
         };
         h_flex()
@@ -725,7 +726,7 @@ impl AppRoot {
                     }))
                     .child(title)
                     .children(self.render_header_extra(cx))
-                    .when(self.view == AppView::Chat && crate::ui::motion::past_delay(self.loading_messages_since), |d| {
+                    .when(self.view == AppView::Chat && crate::ui::motion::past_delay(chat!(self).loading_messages_since), |d| {
                         d.child(div().ml(px(10.)).child(crate::ui::motion::spinner("header-loading", 14., t.text_tertiary)))
                     }),
             )

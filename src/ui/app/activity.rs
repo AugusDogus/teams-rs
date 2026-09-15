@@ -147,7 +147,7 @@ impl AppRoot {
     pub(in crate::ui) fn show_activity(&mut self, cx: &mut Context<Self>) {
         self.transcript_leaving();
         self.view = AppView::Activity;
-        self.composer_focus_pending = true;
+        chat!(self).composer_focus_pending = true;
         self.load_activity(cx);
         self.refresh_followed_threads(cx);
         cx.notify();
@@ -338,7 +338,7 @@ impl AppRoot {
         self.jump_to_message(a.thread_id.clone(), target, title, cx);
         // A reply inside a channel post's thread: open that thread too.
         if a.in_channel() && a.message_id.is_some() && a.message_id != root {
-            self.open_thread = root;
+            chat!(self).open_thread = root;
         }
     }
 

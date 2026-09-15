@@ -14,17 +14,19 @@ impl AppRoot {
     }
 
     pub(super) fn open_add_people(&mut self, conv: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.members_menu = None;
+        chat!(self).members_menu = None;
         self.search_open = true;
         self.enter_search_mode(SearchMode::AddMember(conv), window, cx);
     }
 
     pub(super) fn add_member(&mut self, conv: String, person: Person, cx: &mut Context<Self>) {
-        let share = self.add_history.share_history_time();
+        let share = chat!(self).add_history.share_history_time();
         let client = self.client.clone();
         let name = person.display_name.clone();
         let ids = vec![person.object_id.clone()];
+        let pane = self.pane;
         self.spawn_api(cx, async move { client.add_members(&conv, &ids, share).await }, move |this, result, cx| {
+            this.enter(pane);
             match result {
                 Ok(()) => this.status = Some(format!("Added {name}")),
                 Err(e) => this.status = Some(format!("Couldn't add {name}: {e:#}")),
@@ -38,9 +40,11 @@ impl AppRoot {
         let client = self.client.clone();
         let name = self.names.get(&object_id).cloned().unwrap_or_else(|| "them".into());
         let leaving = object_id == self.my_id;
-        self.members_menu = None;
-        self.leave_armed = false;
+        chat!(self).members_menu = None;
+        chat!(self).leave_armed = false;
+        let pane = self.pane;
         self.spawn_api(cx, async move { client.remove_member(&conv, &object_id).await }, move |this, result, cx| {
+            this.enter(pane);
             match result {
                 Ok(()) if leaving => this.status = Some("You left the chat".into()),
                 Ok(()) => this.status = Some(format!("Removed {name}")),
@@ -53,7 +57,7 @@ impl AppRoot {
 
     pub(super) fn open_rename_dialog(&mut self, conv: String, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.find_chat(&conv).filter(|c| c.titled).map(|c| c.title.clone()).unwrap_or_default();
-        self.members_menu = None;
+        chat!(self).members_menu = None;
         self.rename_input.update(cx, |state, cx| state.set_value(current, window, cx));
         self.rename_dialog = Some(conv);
         self.rename_focus_pending = true;
@@ -65,7 +69,9 @@ impl AppRoot {
         let Some(conv) = self.rename_dialog.take() else { return };
         let topic = self.rename_input.read(cx).value().trim().to_string();
         let client = self.client.clone();
-        self.spawn_api(cx, async move { client.set_topic(&conv, &topic).await }, |this, result, cx| {
+        let pane = self.pane;
+        self.spawn_api(cx, async move { client.set_topic(&conv, &topic).await }, move |this, result, cx| {
+            this.enter(pane);
             if let Err(e) = result {
                 this.status = Some(format!("Couldn't rename the group: {e:#}"));
             }

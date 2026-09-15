@@ -11,10 +11,11 @@ impl AppRoot {
         let client = self.client.clone();
         let epid = self.endpoint_id.clone();
         let availability = if activity == "InACall" { "Busy" } else { "Available" };
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.register_presence_endpoint(&epid, availability, activity).await },
-            |this, result, cx| match result {
+            move |this, result, cx| match this.entered(pane, result) {
                 Ok(()) => this.refresh_presence(cx),
                 Err(e) => log::warn!("presence endpoint not registered: {e:#}"),
             },
@@ -53,11 +54,13 @@ impl AppRoot {
             return;
         }
         // Refresh the open conversation immediately when it gets a new message.
-        let open = self.selected.as_deref() == Some(ev.conversation_id.as_str());
+        let showing = self.panes_showing(&ev.conversation_id);
+        let open = !showing.is_empty();
         match ev.kind {
             PushKind::Message(msg) => {
                 log::info!("push for {}: open={open} window_active={}", ev.conversation_id, self.window_active);
-                if open {
+                for pane in showing.iter().copied() {
+                    self.enter(pane);
                     self.load_messages(true, cx);
                 }
                 self.note_call_chat_push(&ev.conversation_id, Some(&msg.sender_mri), cx);
@@ -69,7 +72,8 @@ impl AppRoot {
                 self.note_typing(ev.conversation_id, sender_mri, sender_name, active, cx)
             }
             PushKind::Update => {
-                if open {
+                for pane in showing.iter().copied() {
+                    self.enter(pane);
                     self.load_messages(true, cx);
                 }
                 self.note_call_chat_push(&ev.conversation_id, None, cx);
@@ -213,10 +217,11 @@ impl AppRoot {
             return;
         }
         let client = self.client.clone();
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.fetch_public(crate::notify::SOUND_URL).await },
-            |this, result, _| match result {
+            move |this, result, _| match this.entered(pane, result) {
                 Ok(bytes) => {
                     store::save_image("notification-sound.mp3", &bytes);
                     match crate::notify::Sound::from_mp3(bytes) {
@@ -243,7 +248,8 @@ impl AppRoot {
                 continue;
             }
             let client = self.client.clone();
-            self.spawn_api(cx, async move { client.fetch_public(url).await }, move |this, result, _| match result {
+            let pane = self.pane;
+            self.spawn_api(cx, async move { client.fetch_public(url).await }, move |this, result, _| match this.entered(pane, result) {
                 Ok(bytes) => {
                     store::save_image(&file, &bytes);
                     match crate::notify::Sound::from_mp3(bytes) {
@@ -291,16 +297,18 @@ impl AppRoot {
         if !snap.expanded.is_empty() {
             self.expanded = snap.expanded;
         }
-        self.selected = snap.selected;
-        self.selected_title = snap.selected_title;
-        if let Some(id) = &self.selected {
+        chat!(self).selected = snap.selected;
+        chat!(self).selected_title = snap.selected_title;
+        // Its draft back into the composer, as opening it would put it.
+        chat!(self).pending_prefill = chat!(self).selected.as_ref().and_then(|id| self.drafts.get(id).cloned());
+        if let Some(id) = &chat!(self).selected {
             if let Some(msgs) =
                 store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(id)))
             {
-                self.messages = msgs;
-                self.last_message_id = self.messages.last().map(|m| m.time.clone());
+                chat!(self).messages = msgs;
+                chat!(self).last_message_id = chat!(self).messages.last().map(|m| m.time.clone());
                 if let Some(threads) = store::load(&format!("threads-{}.json", store::conv_key(id))) {
-                    self.channel_threads = threads;
+                    chat!(self).channel_threads = threads;
                 }
             }
         }
@@ -314,18 +322,18 @@ impl AppRoot {
             teams: self.teams.clone(),
             names: self.names.clone(),
             expanded: self.expanded.clone(),
-            selected: self.selected.clone(),
-            selected_title: self.selected_title.clone(),
+            selected: chat!(self).selected.clone(),
+            selected_title: chat!(self).selected_title.clone(),
         };
         store::save("sidebar.json", &snap);
     }
 
     /// Persist the currently open conversation's messages to the local cache.
     pub(super) fn persist_messages(&mut self) {
-        if let Some(id) = self.selected.clone() {
-            let settled: Vec<&MessageVm> = self.messages.iter().filter(|m| !m.pending).collect();
+        if let Some(id) = chat!(self).selected.clone() {
+            let settled: Vec<&MessageVm> = chat!(self).messages.iter().filter(|m| !m.pending).collect();
             store::save(&format!("msg-{}.json", store::conv_key(&id)), &settled);
-            if let Some(last) = self.messages.last() {
+            if let Some(last) = chat!(self).messages.last() {
                 self.cache_last_time.insert(id, last.time.clone());
             }
         }
@@ -341,7 +349,7 @@ impl AppRoot {
             .iter()
             .flat_map(|f| f.chats.iter())
             .chain(self.recent.iter().take(15))
-            .filter(|c| Some(c.id.as_str()) != self.selected.as_deref())
+            .filter(|c| Some(c.id.as_str()) != chat!(self).selected.as_deref())
             .filter_map(|c| {
                 c.last_time
                     .as_deref()
@@ -371,10 +379,12 @@ impl AppRoot {
             let client = self.client.clone();
             let my_id = self.my_id.clone();
             let fetch_id = conv_id.clone();
+            let pane = self.pane;
             self.spawn_api(
                 cx,
                 async move { client.get_messages(&fetch_id, 50).await },
                 move |this, result, _| {
+                    this.enter(pane);
                     let Ok(msgs) = result else { return };
                     // Record the sidebar state this fetch covered — not the
                     // transcript's own last time, which never matches when the
@@ -384,7 +394,7 @@ impl AppRoot {
                     this.cache_last_time.insert(conv_id.clone(), expected);
                     // The user may have opened this chat while we fetched; the
                     // open path owns its cache then.
-                    if this.selected.as_deref() == Some(conv_id.as_str()) {
+                    if !this.panes_showing(&conv_id).is_empty() {
                         return;
                     }
                     let vms = build_message_list(&my_id, msgs);
@@ -420,10 +430,12 @@ impl AppRoot {
             || self.updates_cold_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1800));
         let sync_token = if cold { None } else { self.updates_sync_token.clone() };
         log::debug!(target: "teams_client::api", "updates poll: {}", if cold { "cold boot" } else { "delta" });
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.list_updates(sync_token.as_deref()).await },
             move |this, result, cx| {
+                this.enter(pane);
                 match result {
                     Ok(updates) => {
                         if let Some(t) = updates.metadata.sync_token.clone() {
@@ -500,9 +512,10 @@ impl AppRoot {
                         // Optional: open a conversation on the first load (dev
                         // aid), over the restored selection: a headless run
                         // must land where it was told to.
-                        if this.selected.is_none() || !silent {
+                        this.enter(Pane::Main);
+                        if chat!(this).selected.is_none() || !silent {
                             if let Ok(open) = std::env::var("TEAMS_OPEN") {
-                                if let Some(c) = this.find_chat(&open).filter(|_| this.selected.as_deref() != Some(open.as_str())) {
+                                if let Some(c) = this.find_chat(&open).filter(|_| chat!(this).selected.as_deref() != Some(open.as_str())) {
                                     let title = c.title.clone();
                                     this.select_conversation(open, title, cx);
                                 }
@@ -554,10 +567,12 @@ impl AppRoot {
         }
         let mris: Vec<String> = ids.iter().map(|id| format!("8:orgid:{id}")).collect();
         let client = self.client.clone();
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.fetch_profiles(&mris).await },
-            |this, result, cx| {
+            move |this, result, cx| {
+                this.enter(pane);
                 if let Ok(map) = result {
                     // fetch_profiles keys by MRI; store by bare object id.
                     for (mri, name) in map {
@@ -593,7 +608,7 @@ impl AppRoot {
 
     /// See [`Self::learn_names`]: from the loaded transcript.
     pub(super) fn learn_names_from_messages(&mut self) {
-        let pairs: Vec<(String, String)> = self
+        let pairs: Vec<(String, String)> = chat!(self)
             .messages
             .iter()
             .filter_map(|m| m.sender_id.clone().map(|id| (id, m.sender.clone())))
@@ -637,9 +652,9 @@ impl AppRoot {
             f.chats.iter_mut().for_each(apply);
         }
         self.recent.iter_mut().for_each(apply);
-        if let Some(sel) = self.selected.clone() {
+        if let Some(sel) = chat!(self).selected.clone() {
             if let Some(c) = self.find_chat(&sel) {
-                self.selected_title = c.title.clone();
+                chat!(self).selected_title = c.title.clone();
             }
         }
     }
@@ -678,10 +693,12 @@ impl AppRoot {
             }
             let client = self.client.clone();
             let fetch_id = uid.clone();
+            let pane = self.pane;
             self.spawn_api(
                 cx,
                 async move { client.fetch_avatar(&fetch_id).await },
                 move |this, result, cx| {
+                    this.enter(pane);
                     if let Ok(Some(bytes)) = result {
                         store::save_image(&format!("avatar-{uid}"), &bytes);
                         let fmt = guess_image_format(&bytes);
@@ -745,7 +762,7 @@ impl AppRoot {
     }
 
     pub(super) fn load_messages(&mut self, silent: bool, cx: &mut Context<Self>) {
-        let Some(conv_id) = self.selected.clone() else {
+        let Some(conv_id) = chat!(self).selected.clone() else {
             return;
         };
         // Channels get the threads view, loaded whole from the posts
@@ -758,13 +775,13 @@ impl AppRoot {
         let my_id = self.my_id.clone();
         let client = self.client.clone();
         if !silent {
-            Self::begin_loading(&mut self.loading_messages_since, cx);
+            Self::begin_loading(&mut chat!(self).loading_messages_since, cx);
             cx.notify();
         }
         // Silent refreshes of a conversation we've already paged ask only for
         // what changed since (the page's `syncState` URL), like the web client.
         let delta_url = if silent {
-            self.messages_sync
+            chat!(self).messages_sync
                 .as_ref()
                 .filter(|(c, _)| *c == conv_id)
                 .map(|(_, url)| url.clone())
@@ -772,6 +789,7 @@ impl AppRoot {
             None
         };
         let is_delta = delta_url.is_some();
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move {
@@ -781,33 +799,35 @@ impl AppRoot {
                 }
             },
             move |this, result, cx| {
+                this.enter(pane);
+                this.enter(pane);
                 // Ignore results for a conversation the user already navigated away from.
-                if this.selected.as_deref() != Some(conv_for_check.as_str()) {
+                if chat!(this).selected.as_deref() != Some(conv_for_check.as_str()) {
                     return;
                 }
                 let handled_at = std::time::Instant::now();
                 match result {
                     Ok(page) => {
                         if let Some(s) = page.sync_state.clone() {
-                            this.messages_sync = Some((conv_for_check.clone(), s));
+                            chat!(this).messages_sync = Some((conv_for_check.clone(), s));
                         }
                         // A full page names the page before it; a delta knows
                         // nothing about history, so it leaves ours alone.
                         if !is_delta {
-                            this.messages_back = page.backward_link.clone().map(|u| (conv_for_check.clone(), u));
+                            chat!(this).messages_back = page.backward_link.clone().map(|u| (conv_for_check.clone(), u));
                         }
                         let mut fresh = build_message_list(&my_id, page.messages);
                         reflow_log(&format!(
                             "page arrived silent={silent} delta={is_delta}: had {} msgs [{}..{}], fresh {} [{}..{}]",
-                            this.messages.len(),
-                            this.messages.first().map(|m| m.id.as_str()).unwrap_or("-"),
-                            this.messages.last().map(|m| m.id.as_str()).unwrap_or("-"),
+                            chat!(this).messages.len(),
+                            chat!(this).messages.first().map(|m| m.id.as_str()).unwrap_or("-"),
+                            chat!(this).messages.last().map(|m| m.id.as_str()).unwrap_or("-"),
                             fresh.len(),
                             fresh.first().map(|m| m.id.as_str()).unwrap_or("-"),
                             fresh.last().map(|m| m.id.as_str()).unwrap_or("-"),
                         ));
                         if is_delta {
-                            fresh = merge_message_delta(std::mem::take(&mut this.messages), std::mem::take(&mut fresh));
+                            fresh = merge_message_delta(std::mem::take(&mut chat!(this).messages), std::mem::take(&mut fresh));
                         }
                         // The API returns a sliding newest-50 window. Replacing
                         // wholesale on a silent refresh drops the oldest loaded
@@ -815,12 +835,12 @@ impl AppRoot {
                         // above the viewport and visibly shifting the scroll
                         // position. Merge instead: keep already-loaded older
                         // history, take the fresh window for the overlap.
-                        if !this.messages.is_empty() {
+                        if !chat!(this).messages.is_empty() {
                             if let Some(first_id) =
                                 fresh.first().and_then(|m| m.id.parse::<i64>().ok())
                             {
                                 let (pending, older): (Vec<MessageVm>, Vec<MessageVm>) =
-                                    std::mem::take(&mut this.messages).into_iter().partition(|m| m.pending);
+                                    std::mem::take(&mut chat!(this).messages).into_iter().partition(|m| m.pending);
                                 let mut merged: Vec<MessageVm> = older
                                     .into_iter()
                                     .filter(|m| {
@@ -830,12 +850,12 @@ impl AppRoot {
                                 merged.extend(fresh);
                                 // Ours still on their way stay at the end.
                                 merged.extend(pending);
-                                this.messages = merged;
+                                chat!(this).messages = merged;
                             } else if !fresh.is_empty() {
-                                this.messages = fresh;
+                                chat!(this).messages = fresh;
                             }
                         } else {
-                            this.messages = fresh;
+                            chat!(this).messages = fresh;
                         }
                         this.settle_pending_messages();
                         this.sync_sidebar_row_from_transcript();
@@ -843,12 +863,12 @@ impl AppRoot {
                         this.persist_messages();
                         this.fetch_emoji_anims(cx);
                         // Fetch avatars for message senders we don't have yet.
-                        let sender_ids: Vec<String> = this
+                        let sender_ids: Vec<String> = chat!(this)
                             .messages
                             .iter()
                             .filter_map(|m| m.sender_id.clone())
                             .chain(
-                                this.messages
+                                chat!(this).messages
                                     .iter()
                                     .filter_map(|m| m.forwarded.as_ref().map(|f| f.sender_id.clone())),
                             )
@@ -864,10 +884,12 @@ impl AppRoot {
                             let client = this.client.clone();
                             let mris: Vec<String> =
                                 missing.iter().map(|id| format!("8:orgid:{id}")).collect();
+                            let pane = this.pane;
                             this.spawn_api(
                                 cx,
                                 async move { client.fetch_profiles(&mris).await },
-                                |this, result, cx| {
+                                move |this, result, cx| {
+                                    this.enter(pane);
                                     if let Ok(map) = result {
                                         for (mri, name) in map {
                                             if let Some(id) = mri.strip_prefix("8:orgid:") {
@@ -880,44 +902,44 @@ impl AppRoot {
                             );
                         }
                         let image_ids: Vec<String> =
-                            this.messages
+                            chat!(this).messages
                                 .iter()
                                 .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
                                 .collect();
                         this.fetch_message_images(image_ids, cx);
                         this.fetch_recording_thumbs(cx);
-                        let new_last = this.messages.last().map(|m| m.time.clone());
-                        let changed = new_last != this.last_message_id;
-                        this.last_message_id = new_last;
+                        let new_last = chat!(this).messages.last().map(|m| m.time.clone());
+                        let changed = new_last != chat!(this).last_message_id;
+                        chat!(this).last_message_id = new_last;
                         // Read receipts: on open, when something arrived, else
                         // once a minute (the web client fetches them on open
                         // and gets the rest pushed).
-                        let receipts_due = this.read_receipts_at.is_none_or(|t| t.elapsed() > Duration::from_secs(60));
+                        let receipts_due = chat!(this).read_receipts_at.is_none_or(|t| t.elapsed() > Duration::from_secs(60));
                         if !silent || changed || receipts_due {
-                            this.read_receipts_at = Some(std::time::Instant::now());
+                            chat!(this).read_receipts_at = Some(std::time::Instant::now());
                             this.load_read_receipts(cx);
                         }
                         // A restored chat's first load counts as an open,
                         // read_sent being empty until the first send.
-                        if !silent || changed || this.read_sent.is_none() {
+                        if !silent || changed || chat!(this).read_sent.is_none() {
                             this.mark_open_conversation_read(cx);
                         }
                         // New messages: the list follows its tail on its own
                         // while the user is at the bottom, and never yanks a
                         // user out of history who scrolled up.
-                        let near_bottom = this.transcript_list.is_following_tail();
+                        let near_bottom = chat!(this).transcript_list.is_following_tail();
                         reflow_log(&format!(
                             "messages refreshed silent={silent} changed={changed} near_bottom={near_bottom} count={}",
-                            this.messages.len()
+                            chat!(this).messages.len()
                         ));
                         if !silent {
-                            this.loading_messages_since = None;
+                            chat!(this).loading_messages_since = None;
                         }
                         reflow_log(&format!("page handled in {:.1} ms", handled_at.elapsed().as_secs_f32() * 1000.));
                     }
                     Err(e) => {
                         if !silent {
-                            this.loading_messages_since = None;
+                            chat!(this).loading_messages_since = None;
                             this.status = Some(format!("Failed to load messages: {e}"));
                         }
                     }
@@ -943,9 +965,9 @@ impl AppRoot {
                 cx.dismiss_system_notification(&c.id);
             }
         }
-        if let Some(sel) = self.selected.clone() {
+        if let Some(sel) = chat!(self).selected.clone() {
             if let Some(c) = self.find_chat(&sel) {
-                self.selected_title = c.title.clone();
+                chat!(self).selected_title = c.title.clone();
             }
         }
     }
@@ -970,16 +992,18 @@ impl AppRoot {
             let client = self.client.clone();
             let my_id = self.my_id.clone();
             let fetch_id = chat_id.clone();
+            let pane = self.pane;
             self.spawn_api(
                 cx,
                 async move { client.get_messages(&fetch_id, 50).await },
                 move |this, result, cx| {
+                    this.enter(pane);
                     let Ok(msgs) = result else { return };
                     let vms = build_message_list(&my_id, msgs);
                     // These chats never get a hydrated lastMessage from the
                     // sidebar API, so the prefetcher can't see them go stale —
                     // warm their message cache here instead (we fetched anyway).
-                    if this.selected.as_deref() != Some(chat_id.as_str()) {
+                    if chat!(this).selected.as_deref() != Some(chat_id.as_str()) {
                         store::save(&format!("msg-{}.json", store::conv_key(&chat_id)), &vms);
                         if let Some(last) = vms.last() {
                             this.cache_last_time.insert(chat_id.clone(), last.time.clone());
@@ -1011,17 +1035,19 @@ impl AppRoot {
     /// Fetch the other members' read positions for the open conversation and
     /// record the newest message any of them has read (for "Seen" indicators).
     pub(super) fn load_read_receipts(&mut self, cx: &mut Context<Self>) {
-        let Some(conv_id) = self.selected.clone() else {
+        let Some(conv_id) = chat!(self).selected.clone() else {
             return;
         };
         let conv_for_check = conv_id.clone();
         let my_mri = format!("8:orgid:{}", self.my_id);
         let client = self.client.clone();
+        let pane = self.pane;
         self.spawn_api(
             cx,
             async move { client.get_consumption_horizons(&conv_id).await },
             move |this, result, cx| {
-                if this.selected.as_deref() != Some(conv_for_check.as_str()) {
+                this.enter(pane);
+                if chat!(this).selected.as_deref() != Some(conv_for_check.as_str()) {
                     return;
                 }
                 if let Ok(horizons) = result {
@@ -1031,7 +1057,7 @@ impl AppRoot {
                             continue;
                         }
                         let id = mri.strip_prefix("8:orgid:").unwrap_or(mri).to_string();
-                        let entry = this.read_by_member.entry(id).or_insert(0);
+                        let entry = chat!(this).read_by_member.entry(id).or_insert(0);
                         if *ms > *entry {
                             *entry = *ms;
                             members_changed = true;
@@ -1047,12 +1073,12 @@ impl AppRoot {
                         .max();
                     // Read positions only move forward; never regress a
                     // cached "Seen" to nothing on a thin response.
-                    let merged = match (this.read_until, fresh) {
+                    let merged = match (chat!(this).read_until, fresh) {
                         (Some(a), Some(b)) => Some(a.max(b)),
                         (a, b) => a.or(b),
                     };
-                    if merged != this.read_until {
-                        this.read_until = merged;
+                    if merged != chat!(this).read_until {
+                        chat!(this).read_until = merged;
                         if let Some(v) = merged {
                             this.read_until_by_conv.insert(conv_for_check.clone(), v);
                             store::save("read-horizons.json", &this.read_until_by_conv);
@@ -1071,19 +1097,19 @@ impl AppRoot {
         if !self.prefs.read_receipts {
             return;
         }
-        let Some(conv_id) = self.selected.clone() else { return };
+        let Some(conv_id) = chat!(self).selected.clone() else { return };
         // The chat's true last message can be newer than the newest rendered
         // one (recording cards and other system messages aren't rendered):
         // read up to whichever is newest, or the chat comes back unread on
         // the next cold boot.
-        let rendered = self.messages.last().and_then(|m| m.id.parse::<i64>().ok());
+        let rendered = chat!(self).messages.last().and_then(|m| m.id.parse::<i64>().ok());
         let listed = self.find_chat(&conv_id).and_then(|c| c.last_id.as_deref()?.parse::<i64>().ok());
         let Some(id) = rendered.max(listed) else { return };
         let key = (conv_id.clone(), id.to_string());
-        if self.read_sent.as_ref() == Some(&key) {
+        if chat!(self).read_sent.as_ref() == Some(&key) {
             return;
         }
-        self.read_sent = Some(key);
+        chat!(self).read_sent = Some(key);
         let client = self.client.clone();
         self.spawn_api(
             cx,
@@ -1119,8 +1145,8 @@ impl AppRoot {
     /// notes chat never gets a hydrated last message from the service, and
     /// a delta can lag a send; the transcript is the truth once loaded.
     pub(super) fn sync_sidebar_row_from_transcript(&mut self) {
-        let Some(conv_id) = self.selected.clone() else { return };
-        let Some(newest) = self.messages.iter().rev().find(|m| !m.pending && m.call_event.is_none()) else { return };
+        let Some(conv_id) = chat!(self).selected.clone() else { return };
+        let Some(newest) = chat!(self).messages.iter().rev().find(|m| !m.pending && m.call_event.is_none()) else { return };
         let newest_ms = newest.id.parse::<i64>().unwrap_or(0);
         let preview = Self::preview_of_message(newest);
         let (id, iso) = (newest.id.clone(), newest.iso.clone());

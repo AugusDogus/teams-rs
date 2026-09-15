@@ -21,7 +21,7 @@ impl AppRoot {
         self.search_open = false;
         // Focus was on the palette's field; hand it back so the next
         // shortcut lands (the composer in a chat, else the window itself).
-        self.composer_focus_pending = true;
+        chat!(self).composer_focus_pending = true;
         self.search_mode = SearchMode::All;
         self.search_query.clear();
         self.people_results.clear();
@@ -304,7 +304,7 @@ impl AppRoot {
         } else {
             parts.push(format!("Group · {} members", c.member_ids.len() + 1));
         }
-        if self.selected.as_deref() == Some(c.id.as_str()) {
+        if chat!(self).selected.as_deref() == Some(c.id.as_str()) {
             parts.push("Current chat".into());
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
@@ -525,7 +525,7 @@ impl AppRoot {
                             .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
                     )
                     .when(matches!(self.search_mode, SearchMode::AddMember(_)), |d| {
-                        let mode = self.add_history;
+                        let mode = chat!(self).add_history;
                         let days = match mode {
                             HistoryShare::Days(n) => n,
                             _ => 1,
@@ -569,29 +569,29 @@ impl AppRoot {
                                 .border_color(t.border)
                                 .child(div().text_size(px(11.)).text_color(t.text_tertiary).mr(px(4.)).child("History:"))
                                 .child(chip("hist-none", "None".into(), mode == HistoryShare::None).on_click(cx.listener(|this, _, _, cx| {
-                                    this.add_history = HistoryShare::None;
+                                    chat!(this).add_history = HistoryShare::None;
                                     cx.notify();
                                 })))
                                 .child(
                                     chip("hist-days", format!("Last {days} day{}", if days == 1 { "" } else { "s" }), matches!(mode, HistoryShare::Days(_))).on_click(
                                         cx.listener(move |this, _, _, cx| {
-                                            this.add_history = HistoryShare::Days(days);
+                                            chat!(this).add_history = HistoryShare::Days(days);
                                             cx.notify();
                                         }),
                                     ),
                                 )
                                 .when(matches!(mode, HistoryShare::Days(_)), |d| {
                                     d.child(stepper("hist-less", "−").on_click(cx.listener(move |this, _, _, cx| {
-                                        this.add_history = HistoryShare::Days(days.saturating_sub(1).max(1));
+                                        chat!(this).add_history = HistoryShare::Days(days.saturating_sub(1).max(1));
                                         cx.notify();
                                     })))
                                     .child(stepper("hist-more", "+").on_click(cx.listener(move |this, _, _, cx| {
-                                        this.add_history = HistoryShare::Days((days + 1).min(365));
+                                        chat!(this).add_history = HistoryShare::Days((days + 1).min(365));
                                         cx.notify();
                                     })))
                                 })
                                 .child(chip("hist-all", "All".into(), mode == HistoryShare::All).on_click(cx.listener(|this, _, _, cx| {
-                                    this.add_history = HistoryShare::All;
+                                    chat!(this).add_history = HistoryShare::All;
                                     cx.notify();
                                 }))),
                         )

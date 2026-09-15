@@ -13,12 +13,13 @@ const TILE: f32 = 104.;
 
 impl AppRoot {
     pub(in crate::ui) fn open_gif_picker(&mut self, pos: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_none() {
+        if chat!(self).selected.is_none() {
             return;
         }
         self.gif_search.update(cx, |state, cx| state.set_value("", window, cx));
         self.gif_query.clear();
         self.gif_focus_pending = true;
+        self.overlays_pane = self.pane;
         self.gif_picker = Some(pos);
         self.search_gifs_now(cx);
         cx.notify();
@@ -26,6 +27,8 @@ impl AppRoot {
 
     /// Search once typing has paused.
     pub(super) fn search_gifs_soon(&mut self, cx: &mut Context<Self>) {
+        // The picker is the pane's that opened it, whichever window it is in.
+        self.enter(self.overlays_pane);
         self.gif_search_seq += 1;
         let seq = self.gif_search_seq;
         cx.spawn(async move |this, cx| {
@@ -45,7 +48,9 @@ impl AppRoot {
         let seq = self.gif_search_seq;
         let client = self.client.clone();
         let query = self.gif_query.trim().to_string();
+        let pane = self.pane;
         self.spawn_api(cx, async move { client.search_gifs(&query).await }, move |this, result, cx| {
+            this.enter(pane);
             if this.gif_search_seq != seq {
                 return;
             }
@@ -60,10 +65,12 @@ impl AppRoot {
     }
 
     fn send_gif(&mut self, gif: Gif, cx: &mut Context<Self>) {
-        let Some(conv) = self.selected.clone() else { return };
+        let Some(conv) = chat!(self).selected.clone() else { return };
         self.gif_picker = None;
         let client = self.client.clone();
-        self.spawn_api(cx, async move { client.send_gif(&conv, &gif).await }, |this, result, cx| {
+        let pane = self.pane;
+        self.spawn_api(cx, async move { client.send_gif(&conv, &gif).await }, move |this, result, cx| {
+            this.enter(pane);
             if let Err(e) = result {
                 this.status = Some(format!("GIF not sent: {e:#}"));
             }

@@ -50,7 +50,7 @@ impl AppRoot {
         if list.is_empty() {
             self.typing_by_conv.remove(&conv);
         }
-        if self.selected.as_deref() == Some(conv.as_str()) {
+        if !self.panes_showing(&conv).is_empty() {
             cx.notify();
         }
     }
@@ -79,7 +79,7 @@ impl AppRoot {
 
     /// Who is typing in the open chat, as the official client words it.
     pub(super) fn typing_line(&self) -> Option<String> {
-        let list = self.typing_by_conv.get(self.selected.as_deref()?)?;
+        let list = self.typing_by_conv.get(chat!(self).selected.as_deref()?)?;
         let live: Vec<&str> = list
             .iter()
             .filter(|t| t.since.elapsed() < TYPIST_TIMEOUT)
@@ -123,18 +123,18 @@ impl AppRoot {
     /// The composer changed: tell the chat we're typing, no more than once
     /// every 20 s, as the official client does.
     pub(super) fn maybe_send_typing(&mut self, cx: &mut Context<Self>) {
-        let Some(conv) = self.selected.clone() else {
+        let Some(conv) = chat!(self).selected.clone() else {
             return;
         };
-        if self.input.read(cx).value().trim().is_empty() {
+        if chat!(self).input.read(cx).value().trim().is_empty() {
             return;
         }
-        if let Some((sent_to, at)) = &self.typing_sent {
+        if let Some((sent_to, at)) = &chat!(self).typing_sent {
             if *sent_to == conv && at.elapsed() < NOTIFY_EVERY {
                 return;
             }
         }
-        self.typing_sent = Some((conv.clone(), Instant::now()));
+        chat!(self).typing_sent = Some((conv.clone(), Instant::now()));
         let client = self.client.clone();
         self.rt.spawn(async move {
             if let Err(e) = client.send_typing(&conv).await {

@@ -79,6 +79,7 @@ impl AppRoot {
         }
         if self.profile_card.is_none() && self.profile_hover.is_open() {
             if let Some((id, name, pos)) = self.profile_pending.clone() {
+                self.overlays_pane = self.pane;
                 self.profile_card = Some(ProfileCardState { user_id: id.clone(), name: name.clone(), pos });
                 self.ensure_people_card(&id, &name, cx);
                 cx.notify();

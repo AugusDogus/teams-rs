@@ -199,7 +199,7 @@ impl AppRoot {
         self.view = AppView::Calendar;
         // The composer leaves with the chat view: keep the keyboard alive
         // by moving focus to the window itself.
-        self.composer_focus_pending = true;
+        chat!(self).composer_focus_pending = true;
         self.scroll_cal_to_morning(cx);
         cx.notify();
     }

@@ -454,7 +454,7 @@ impl AppRoot {
     /// Fetch the thumbnails of the loaded transcript's recording cards: AMS
     /// objects like message images, through their thumbnail rendition.
     pub(super) fn fetch_recording_thumbs(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self
+        let ids: Vec<String> = chat!(self)
             .messages
             .iter()
             .filter_map(|m| m.recording.as_ref()?.thumbnail_id.clone())
