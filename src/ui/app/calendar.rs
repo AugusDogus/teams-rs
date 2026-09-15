@@ -1444,18 +1444,8 @@ impl AppRoot {
             for (lane, lanes, (sf, ef, e)) in lay_out_lanes(&timed) {
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
-                col = col.child(event_block(
-                    e,
-                    &t,
-                    sf * HOUR_H,
-                    ((ef - sf) * HOUR_H).max(18.0),
-                    lane,
-                    lanes,
-                    &app,
-                    self.prefs.streamer_mode,
-                    ours.then_some(col_ix),
-                    active,
-                ));
+                let at = Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes };
+                col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active));
             }
             // The window being blocked out.
             if let Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }) = &self.cal_drag {
@@ -1706,21 +1696,19 @@ fn lay_out_lanes<T: Copy>(items: &[(f32, f32, T)]) -> Vec<(usize, usize, (f32, f
     out
 }
 
-/// `ours` names the day column when the event is ours to stretch by its
-/// edges; `active` draws it as the one being stretched.
-#[allow(clippy::too_many_arguments)]
-fn event_block(
-    e: &EventVm,
-    t: &Theme,
+/// Where an event's block sits in its day column: its top and height in
+/// pixels, and its lane among the `lanes` of events overlapping it.
+struct Placement {
     top: f32,
     height: f32,
     lane: usize,
     lanes: usize,
-    app: &Entity<AppRoot>,
-    streamer: bool,
-    ours: Option<usize>,
-    active: bool,
-) -> AnyElement {
+}
+
+/// `ours` names the day column when the event is ours to stretch by its
+/// edges; `active` draws it as the one being stretched.
+fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool) -> AnyElement {
+    let Placement { top, height, lane, lanes } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     let mut bg = hue;

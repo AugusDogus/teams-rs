@@ -75,7 +75,7 @@ pub fn start_roster_peek(
     let (stop_tx, stop_rx) = mpsc::unbounded_channel();
     rt.spawn(async move {
         if let Err(e) =
-            run_peek(tokens, warm, my_id, my_name, target, roster_tx, ended_tx.clone(), meeting_tx, stop_rx).await
+            run_peek(tokens, warm, my_id, my_name, target, PeekFeeds { roster: roster_tx, ended: ended_tx.clone(), meeting: meeting_tx }, stop_rx).await
         {
             log::warn!("meeting roster peek: {e:#}");
             let _ = ended_tx.send(true);
@@ -84,18 +84,23 @@ pub fn start_roster_peek(
     RosterPeek { roster: roster_rx, ended: ended_rx, meeting: meeting_rx, _stop: stop_tx }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The peek's far ends: what the attach reports to its holder.
+struct PeekFeeds {
+    roster: watch::Sender<Vec<CallParticipant>>,
+    ended: watch::Sender<bool>,
+    meeting: watch::Sender<Option<MeetingContext>>,
+}
+
 async fn run_peek(
     tokens: Arc<TokenManager>,
     warm: Arc<CallingSession>,
     my_id: String,
     my_name: String,
     target: PeekTarget,
-    roster_tx: watch::Sender<Vec<CallParticipant>>,
-    ended_tx: watch::Sender<bool>,
-    meeting_tx: watch::Sender<Option<MeetingContext>>,
+    feeds: PeekFeeds,
     mut stop_rx: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
+    let PeekFeeds { roster: roster_tx, ended: ended_tx, meeting: meeting_tx } = feeds;
     let http = reqwest::Client::new();
     let warm = warm.get(&tokens).await.context("calling session")?;
     let auth = warm.auth.clone();

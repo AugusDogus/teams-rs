@@ -369,11 +369,8 @@ pub fn join_call(
     let state_for_err = state_tx.clone();
     let local2 = local.clone();
     rt.spawn(async move {
-        if let Err(e) = run_call(
-            tokens, my_id, my_name, target, media, state_tx, roster_tx, thread_tx, ctl_rx, local2, warm,
-        )
-        .await
-        {
+        let feeds = CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, control: ctl_rx, local: local2 };
+        if let Err(e) = run_call(tokens, my_id, my_name, target, media, feeds, warm).await {
             log::warn!("call failed: {e:#}");
             let _ = state_for_err.send(CallState::Failed(e.to_string()));
         }
@@ -401,21 +398,26 @@ pub fn stub_call(thread: Option<String>, roster: Vec<CallParticipant>) -> CallHa
     CallHandle { state, roster, thread, control, local: Arc::new(std::sync::Mutex::new(None)) }
 }
 
+/// The handle's far ends: what the call flow reports and takes orders from.
+struct CallFeeds {
+    state: watch::Sender<CallState>,
+    roster: watch::Sender<Vec<CallParticipant>>,
+    thread: watch::Sender<Option<String>>,
+    control: mpsc::UnboundedReceiver<CallControl>,
+    local: Arc<std::sync::Mutex<Option<LocalMic>>>,
+}
+
 /// The full call flow. Returns when the call ends (leave, meeting end, or error).
-#[allow(clippy::too_many_arguments)]
 async fn run_call(
     tokens: Arc<TokenManager>,
     my_id: String,
     my_name: String,
     target: Target,
     media: MediaOptions,
-    state_tx: watch::Sender<CallState>,
-    roster_tx: watch::Sender<Vec<CallParticipant>>,
-    thread_tx: watch::Sender<Option<String>>,
-    mut control: mpsc::UnboundedReceiver<CallControl>,
-    local: Arc<std::sync::Mutex<Option<LocalMic>>>,
+    feeds: CallFeeds,
     warm: Option<Arc<CallingSession>>,
 ) -> Result<()> {
+    let CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, mut control, local } = feeds;
     let started = std::time::Instant::now();
     let http = reqwest::Client::new();
 
@@ -475,13 +477,11 @@ async fn run_call(
         language_id: "en-us".into(),
     };
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
+    let sig = Signalling { http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
     let (controller, meeting, meeting_preferences) = match &target {
         Target::Live { conversation_url, meeting } => (conversation_url.clone(), Some(meeting.clone()), None),
         _ => {
-            let (controller, meeting) =
-                epconv(&http, &auth.skype_token, &flightproxy, &from, &trouter_base, &target, &chain_id)
-                    .await
-                    .context("epconv")?;
+            let (controller, meeting) = epconv(&sig, &flightproxy, &trouter_base, &target).await.context("epconv")?;
             log::debug!("epconv {:.1}s", started.elapsed().as_secs_f32());
             if let Some(m) = &meeting {
                 let _ = thread_tx.send(Some(m.group_chat.thread_id.clone()));
@@ -563,7 +563,7 @@ async fn run_call(
         Some((base, q)) => format!("{base}/{action}?{q}"),
         None => format!("{controller}/{action}"),
     };
-    update_endpoint_state(&http, &ep_url("updateEndpointState"), &auth.skype_token, &chain_id, &from, 1, Some(start_muted))
+    update_endpoint_state(&sig, &ep_url("updateEndpointState"), 1, Some(start_muted))
         .await;
     let _ = calling_headers(
         http.put(ep_url("updateEndpointMetadata"))
@@ -732,7 +732,7 @@ async fn run_call(
                         // the roster (mute icon) via endpoint state.
                         call.set_muted(muted);
                         state_seq += 1;
-                        update_endpoint_state(&http, &ep_url("updateEndpointState"), &auth.skype_token, &chain_id, &from, state_seq, Some(muted)).await;
+                        update_endpoint_state(&sig, &ep_url("updateEndpointState"), state_seq, Some(muted)).await;
                         None
                     }
                     Some(CallControl::SetDevices { mic, speaker }) => {
@@ -761,7 +761,7 @@ async fn run_call(
                             // no signaling
                         } else if connected && media_links.is_some() {
                             md_request_id += 1;
-                            signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
+                            signal_video_state(&sig, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
                         } else {
                             video_signal_pending = true;
                         }
@@ -772,7 +772,7 @@ async fn run_call(
                         share_signaled = on;
                         if connected && media_links.is_some() {
                             md_request_id += 1;
-                            signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, on, md_request_id).await;
+                            signal_video_state(&sig, media_links.as_ref(), camera_on, on, md_request_id).await;
                         } else {
                             video_signal_pending = true;
                         }
@@ -791,7 +791,7 @@ async fn run_call(
                 if connected && video_signal_pending && media_links.is_some() {
                     video_signal_pending = false;
                     md_request_id += 1;
-                    signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
+                    signal_video_state(&sig, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
                 }
                 if connected && subs.mcp {
                     let wanted: Vec<(usize, i64)> = subs
@@ -822,7 +822,7 @@ async fn run_call(
                     // closed): tell Teams the share slot is idle again.
                     share_signaled = false;
                     md_request_id += 1;
-                    signal_video_state(&http, &auth.skype_token, &chain_id, &from, media_links.as_ref(), camera_on, false, md_request_id).await;
+                    signal_video_state(&sig, media_links.as_ref(), camera_on, false, md_request_id).await;
                 }
                 None
             }
@@ -851,15 +851,18 @@ async fn run_call(
 }
 
 /// POST `updateEndpointState`, optionally carrying a mute state.
-async fn update_endpoint_state(
-    http: &reqwest::Client,
-    url: &str,
-    skype_token: &str,
-    chain_id: &str,
-    from: &ParticipantFrom,
-    seq: i64,
-    muted: Option<bool>,
-) {
+/// What every request to the calling services carries: the client, the
+/// token, the call's chain id and who we are in it.
+#[derive(Clone, Copy)]
+struct Signalling<'a> {
+    http: &'a reqwest::Client,
+    skype_token: &'a str,
+    chain_id: &'a str,
+    from: &'a ParticipantFrom,
+}
+
+async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted: Option<bool>) {
+    let Signalling { http, skype_token, chain_id, from } = *sig;
     let mut endpoint_state = json!({
         "endpointStateSequenceNumber": seq,
         "endpointProperties": {"preheatProperties": 0}
@@ -1169,17 +1172,8 @@ fn drop_frame(call: &RustMedia, slot: usize) {
 /// Tell the media controller which of our video channels are sending
 /// (updateMediaDescriptions) and cap what we send (applyChannelParameters),
 /// mirroring the web client.
-#[allow(clippy::too_many_arguments)]
-async fn signal_video_state(
-    http: &reqwest::Client,
-    skype_token: &str,
-    chain_id: &str,
-    from: &ParticipantFrom,
-    links: Option<&MediaLinks>,
-    camera_on: bool,
-    sharing: bool,
-    request_id: u32,
-) {
+async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, camera_on: bool, sharing: bool, request_id: u32) {
+    let Signalling { http, skype_token, chain_id, from } = *sig;
     let Some(links) = links else {
         log::warn!("video toggled before the call was accepted; no media links yet");
         return;
@@ -1531,16 +1525,8 @@ pub(crate) async fn register(
 }
 
 /// `POST /api/v2/epconv` → `(conversationController URL, resolved meeting)`.
-#[allow(clippy::too_many_arguments)]
-async fn epconv(
-    http: &reqwest::Client,
-    skype_token: &str,
-    flightproxy: &str,
-    from: &ParticipantFrom,
-    trouter_base: &str,
-    target: &Target,
-    chain_id: &str,
-) -> Result<(String, Option<MeetingContext>)> {
+async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, target: &Target) -> Result<(String, Option<MeetingContext>)> {
+    let Signalling { http, skype_token, chain_id, from } = *sig;
     let base = trouter_base.trim_end_matches('/');
     let clink = |name: &str| format!("{base}/conversation/{name}/");
     let mut body = json!({

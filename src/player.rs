@@ -353,11 +353,10 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
     let audio_id = audio.as_ref().map(|(id, _)| *id);
     let video_id = video.as_ref().map(|(id, _)| *id);
 
-    let mut audio_decoder = match &audio {
+    let audio_decoder = match &audio {
         Some((_, params)) => symphonia::default::get_codecs().make(params, &DecoderOptions::default()).ok(),
         None => None,
     };
-    // The device, when there is sound to play.
     let mut out: Option<(Arc<AudioOut>, cpal::Stream, Resampler)> = None;
     if let (Some((_, params)), true) = (&audio, audio_decoder.is_some()) {
         if let Some(device) = cpal::default_host().default_output_device() {
@@ -411,15 +410,14 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
     }
     let has_audio = out.is_some();
 
-    let mut decoder = avc.as_ref().map(|_| rusty_h264_decoder::Decoder::new());
-    let mut need_parameter_sets = true;
+    let decoder = avc.as_ref().map(|_| rusty_h264_decoder::Decoder::new());
+    let need_parameter_sets = true;
     let mut annexb = Vec::new();
     let mut seq = 0u64;
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
     let mut resampled = Vec::new();
-    let mut reorder = Reorder { held: Vec::new(), times: VecDeque::new(), depth: 3 };
-    // Pictures in display order, not yet due.
-    let mut ready: VecDeque<(u64, VideoFrame)> = VecDeque::new();
+    let reorder = Reorder { held: Vec::new(), times: VecDeque::new(), depth: 3 };
+    let ready: VecDeque<(u64, VideoFrame)> = VecDeque::new();
 
     // The clock: `base` (the last seek) plus what has played since, in
     // audio frames or wall time.
@@ -434,12 +432,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
     };
     let mut ended = false;
     let mut at_eof = false;
-    // A seek lands on whatever sample is nearest; the decoder needs an IDR
-    // to start from. So a seek backs up to one and decodes forward without
-    // showing anything until `preroll_until`; the packet it peeked at to
-    // find the IDR waits in `peeked`.
-    let mut preroll_until: Option<u64> = None;
-    let mut peeked: Option<symphonia::core::formats::Packet> = None;
+    let mut decoding = Decoding { decoder, audio_decoder, out, reorder, ready, need_parameter_sets, peeked: None, preroll_until: None };
 
     loop {
         let playing = shared.playing.load(Ordering::Relaxed);
@@ -448,7 +441,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
             Some(Ctrl::Stop) => return Ok(()),
             Some(Ctrl::Play) => {
                 if ended {
-                    seek_to(&mut *format, 0, video_id, audio_id, avc.as_ref(), &mut decoder, &mut audio_decoder, &mut out, &mut reorder, &mut ready, &mut need_parameter_sets, &mut peeked, &mut preroll_until)?;
+                    decoding.seek_to(&mut *format, 0, video_id, audio_id, avc.as_ref())?;
                     base_ms = 0;
                     wall_elapsed_ms = 0;
                     ended = false;
@@ -467,7 +460,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
                 }
             }
             Some(Ctrl::Seek(ms)) => {
-                seek_to(&mut *format, ms, video_id, audio_id, avc.as_ref(), &mut decoder, &mut audio_decoder, &mut out, &mut reorder, &mut ready, &mut need_parameter_sets, &mut peeked, &mut preroll_until)?;
+                decoding.seek_to(&mut *format, ms, video_id, audio_id, avc.as_ref())?;
                 base_ms = ms;
                 wall_elapsed_ms = 0;
                 if !has_audio && shared.playing.load(Ordering::Relaxed) {
@@ -485,20 +478,20 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
         }
 
         // Pictures go out as their time comes.
-        if let Some((pts, _)) = ready.front() {
-            let now = clock_ms(base_ms, &out, &wall_start, wall_elapsed_ms);
+        if let Some((pts, _)) = decoding.ready.front() {
+            let now = clock_ms(base_ms, &decoding.out, &wall_start, wall_elapsed_ms);
             if *pts > now + 2 {
                 std::thread::sleep(Duration::from_millis((*pts - now).min(15)));
                 continue;
             }
-            let (pts, frame) = ready.pop_front().unwrap();
+            let (pts, frame) = decoding.ready.pop_front().unwrap();
             *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame);
             shared.position_ms.store(pts, Ordering::Relaxed);
             continue;
         }
 
         // Sound buffered well ahead: let it drain before decoding on.
-        if let Some((audio_out, _, _)) = &out {
+        if let Some((audio_out, _, _)) = &decoding.out {
             let buffered = audio_out.ring.lock().map(|r| r.len()).unwrap_or(0) / audio_out.channels.max(1);
             if buffered > audio_out.rate as usize / 2 {
                 std::thread::sleep(Duration::from_millis(8));
@@ -507,7 +500,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
         }
 
         if at_eof {
-            let drained = out.as_ref().is_none_or(|(a, _, _)| a.ring.lock().map(|r| r.is_empty()).unwrap_or(true));
+            let drained = decoding.out.as_ref().is_none_or(|(a, _, _)| a.ring.lock().map(|r| r.is_empty()).unwrap_or(true));
             if !drained {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
@@ -520,15 +513,15 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
             continue;
         }
 
-        let packet = match peeked.take().map(Ok).unwrap_or_else(|| format.next_packet()) {
+        let packet = match decoding.peeked.take().map(Ok).unwrap_or_else(|| format.next_packet()) {
             Ok(p) => p,
             Err(symphonia::core::errors::Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                reorder.flush(&mut ready);
+                decoding.reorder.flush(&mut decoding.ready);
                 at_eof = true;
                 continue;
             }
             Err(symphonia::core::errors::Error::ResetRequired) => {
-                reorder.flush(&mut ready);
+                decoding.reorder.flush(&mut decoding.ready);
                 at_eof = true;
                 continue;
             }
@@ -536,8 +529,8 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
         };
 
         if Some(packet.track_id()) == audio_id {
-            let (Some(dec), Some((audio_out, _, resampler))) = (audio_decoder.as_mut(), out.as_mut()) else { continue };
-            if let Some(target) = preroll_until {
+            let (Some(dec), Some((audio_out, _, resampler))) = (decoding.audio_decoder.as_mut(), decoding.out.as_mut()) else { continue };
+            if let Some(target) = decoding.preroll_until {
                 let ts = audio.as_ref().and_then(|(_, p)| p.time_base).map(|tb| {
                     let t = tb.calc_time(packet.ts());
                     (t.seconds as f64 * 1000.0 + t.frac * 1000.0) as u64
@@ -560,11 +553,11 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
                 Err(e) => return Err(e).context("decoding the sound"),
             }
         } else if Some(packet.track_id()) == video_id {
-            let (Some(dec), Some(avc)) = (decoder.as_mut(), avc.as_ref()) else { continue };
+            let (Some(dec), Some(avc)) = (decoding.decoder.as_mut(), avc.as_ref()) else { continue };
             annexb.clear();
-            if need_parameter_sets {
+            if decoding.need_parameter_sets {
                 annexb.extend_from_slice(&avc.parameter_sets);
-                need_parameter_sets = false;
+                decoding.need_parameter_sets = false;
             }
             let idr = annex_b(packet.buf(), avc.length_size, &mut annexb);
             let pts_ms = video_time_base
@@ -575,17 +568,17 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
                 .unwrap_or(0);
             if idr {
                 // A new group of pictures: what's held is complete.
-                reorder.flush(&mut ready);
+                decoding.reorder.flush(&mut decoding.ready);
             }
             match dec.decode(&annexb) {
-                Ok(Some(_)) if preroll_until.is_some_and(|target| pts_ms < target) => {}
+                Ok(Some(_)) if decoding.preroll_until.is_some_and(|target| pts_ms < target) => {}
                 Ok(Some(yuv)) => {
-                    preroll_until = None;
-                    reorder.times.push_back(pts_ms);
+                    decoding.preroll_until = None;
+                    decoding.reorder.times.push_back(pts_ms);
                     seq += 1;
                     let bgra = yuv_to_bgra(yuv.width, yuv.height, &yuv.y, &yuv.u, &yuv.v);
                     let frame = VideoFrame { width: yuv.width as u32, height: yuv.height as u32, bgra: Arc::new(bgra), seq };
-                    reorder.push(dec.last_poc(), frame, &mut ready);
+                    decoding.reorder.push(dec.last_poc(), frame, &mut decoding.ready);
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -593,84 +586,90 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
                     // picture: the decoder wants its parameter sets again
                     // and picks up at the next IDR.
                     log::debug!("h264: {e}");
-                    need_parameter_sets = true;
+                    decoding.need_parameter_sets = true;
                 }
             }
         }
     }
 }
 
-/// Jump to `ms`: the demuxer to the sample, the decoders fresh, held
-/// pictures and buffered sound dropped.
-#[allow(clippy::too_many_arguments)]
-fn seek_to(
-    format: &mut dyn FormatReader,
-    ms: u64,
-    video_id: Option<u32>,
-    audio_id: Option<u32>,
-    avc: Option<&AvcConfig>,
-    decoder: &mut Option<rusty_h264_decoder::Decoder>,
-    audio_decoder: &mut Option<Box<dyn symphonia::core::codecs::Decoder>>,
-    out: &mut Option<(Arc<AudioOut>, cpal::Stream, Resampler)>,
-    reorder: &mut Reorder,
-    ready: &mut VecDeque<(u64, VideoFrame)>,
-    need_parameter_sets: &mut bool,
-    peeked: &mut Option<symphonia::core::formats::Packet>,
-    preroll_until: &mut Option<u64>,
-) -> Result<()> {
-    let track = video_id.or(audio_id);
-    let seek = |format: &mut dyn FormatReader, at: u64| {
-        let time = Time::new(at / 1000, (at % 1000) as f64 / 1000.0);
-        format.seek(SeekMode::Coarse, SeekTo::Time { time, track_id: track }).context("seeking")
-    };
-    *peeked = None;
-    *preroll_until = None;
-    match (video_id, avc) {
-        (Some(vid), Some(avc)) => {
-            // Back up until the first video sample found is an IDR, then
-            // decode forward to `ms` without showing.
-            let mut scratch = Vec::new();
-            for back in [0u64, 1000, 2500, 5000, 10000, 20000, u64::MAX] {
-                let at = ms.saturating_sub(back);
-                seek(format, at)?;
-                let first_video = loop {
-                    match format.next_packet() {
-                        Ok(p) if p.track_id() == vid => break Some(p),
-                        Ok(_) => continue,
-                        Err(_) => break None,
+/// The decoders and what they hold between packets, reset together by a
+/// seek.
+struct Decoding {
+    decoder: Option<rusty_h264_decoder::Decoder>,
+    audio_decoder: Option<Box<dyn symphonia::core::codecs::Decoder>>,
+    /// The device, when there is sound to play.
+    out: Option<(Arc<AudioOut>, cpal::Stream, Resampler)>,
+    reorder: Reorder,
+    /// Pictures in display order, not yet due.
+    ready: VecDeque<(u64, VideoFrame)>,
+    need_parameter_sets: bool,
+    /// A seek lands on whatever sample is nearest; the decoder needs an IDR
+    /// to start from. So a seek backs up to one and decodes forward without
+    /// showing anything until `preroll_until`; the packet it peeked at to
+    /// find the IDR waits in `peeked`.
+    peeked: Option<symphonia::core::formats::Packet>,
+    preroll_until: Option<u64>,
+}
+
+impl Decoding {
+    /// Jump to `ms`: the demuxer to the sample, the decoders fresh, held
+    /// pictures and buffered sound dropped.
+    fn seek_to(&mut self, format: &mut dyn FormatReader, ms: u64, video_id: Option<u32>, audio_id: Option<u32>, avc: Option<&AvcConfig>) -> Result<()> {
+        let track = video_id.or(audio_id);
+        let seek = |format: &mut dyn FormatReader, at: u64| {
+            let time = Time::new(at / 1000, (at % 1000) as f64 / 1000.0);
+            format.seek(SeekMode::Coarse, SeekTo::Time { time, track_id: track }).context("seeking")
+        };
+        self.peeked = None;
+        self.preroll_until = None;
+        match (video_id, avc) {
+            (Some(vid), Some(avc)) => {
+                // Back up until the first video sample found is an IDR, then
+                // decode forward to `ms` without showing.
+                let mut scratch = Vec::new();
+                for back in [0u64, 1000, 2500, 5000, 10000, 20000, u64::MAX] {
+                    let at = ms.saturating_sub(back);
+                    seek(format, at)?;
+                    let first_video = loop {
+                        match format.next_packet() {
+                            Ok(p) if p.track_id() == vid => break Some(p),
+                            Ok(_) => continue,
+                            Err(_) => break None,
+                        }
+                    };
+                    let Some(packet) = first_video else { break };
+                    scratch.clear();
+                    let idr = annex_b(packet.buf(), avc.length_size, &mut scratch);
+                    if idr || at == 0 {
+                        self.peeked = Some(packet);
+                        self.preroll_until = (at < ms).then_some(ms);
+                        break;
                     }
-                };
-                let Some(packet) = first_video else { break };
-                scratch.clear();
-                let idr = annex_b(packet.buf(), avc.length_size, &mut scratch);
-                if idr || at == 0 {
-                    *peeked = Some(packet);
-                    *preroll_until = (at < ms).then_some(ms);
-                    break;
                 }
             }
+            _ => {
+                seek(format, ms)?;
+            }
         }
-        _ => {
-            seek(format, ms)?;
+        if self.decoder.is_some() {
+            self.decoder = Some(rusty_h264_decoder::Decoder::new());
+            self.need_parameter_sets = true;
         }
-    }
-    if decoder.is_some() {
-        *decoder = Some(rusty_h264_decoder::Decoder::new());
-        *need_parameter_sets = true;
-    }
-    if let Some(d) = audio_decoder.as_mut() {
-        d.reset();
-    }
-    if let Some((audio_out, _, resampler)) = out.as_mut() {
-        if let Ok(mut ring) = audio_out.ring.lock() {
-            ring.clear();
+        if let Some(d) = self.audio_decoder.as_mut() {
+            d.reset();
         }
-        audio_out.played_frames.store(0, Ordering::Relaxed);
-        resampler.clear();
+        if let Some((audio_out, _, resampler)) = self.out.as_mut() {
+            if let Ok(mut ring) = audio_out.ring.lock() {
+                ring.clear();
+            }
+            audio_out.played_frames.store(0, Ordering::Relaxed);
+            resampler.clear();
+        }
+        self.reorder.clear();
+        self.ready.clear();
+        Ok(())
     }
-    reorder.clear();
-    ready.clear();
-    Ok(())
 }
 
 #[cfg(test)]

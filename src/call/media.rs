@@ -313,15 +313,19 @@ impl RustMedia {
         }
         // Audio I/O + encode thread (owns the cpal streams; they aren't Send).
         {
-            let muted = muted.clone();
-            let stop = stop.clone();
-            let playback = playback.clone();
-            let speaking = speaking.clone();
-            let level = level.clone();
+            let shared = AudioShared {
+                frame_tx,
+                playback: playback.clone(),
+                muted: muted.clone(),
+                speaking: speaking.clone(),
+                level: level.clone(),
+                stop: stop.clone(),
+                rtp_ts: Arc::new(AtomicU32::new(rand::random())),
+            };
             std::thread::Builder::new()
                 .name("teams-media-audio".into())
                 .spawn(move || {
-                    if let Err(e) = audio_loop(opts, frame_tx, playback, muted, speaking, level, stop, devices_rx) {
+                    if let Err(e) = audio_loop(opts, shared, devices_rx) {
                         log::warn!("audio loop ended: {e:#}");
                     }
                 })
@@ -474,17 +478,19 @@ impl RustMedia {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
-        let video_tx = self.video_tx.clone();
-        let video = self.video.clone();
+        let shared = CameraShared {
+            background: self.background.clone(),
+            caps: self.camera_caps.clone(),
+            video_tx: self.video_tx.clone(),
+            video: self.video.clone(),
+            keyframe_wanted: self.keyframe_wanted.clone(),
+        };
         let gen = self.camera_gen.clone();
-        let keyframe_wanted = self.keyframe_wanted.clone();
-        let background = self.background.clone();
-        let caps = self.camera_caps.clone();
         let stop2 = stop.clone();
         let thread = std::thread::Builder::new()
             .name("teams-camera".into())
             .spawn(move || {
-                if let Err(e) = camera_loop(source, background, caps, video_tx, video, keyframe_wanted, stop2, gen, my_gen) {
+                if let Err(e) = camera_loop(source, shared, stop2, gen, my_gen) {
                     log::warn!("camera loop ended: {e:#}");
                 }
             });
@@ -1178,27 +1184,28 @@ struct AudioStreams {
     _in: Option<cpal::Stream>,
 }
 
+/// What the audio threads share with the session: frames out, sound to
+/// play, the mic's state for the UI, and the RTP clock (one across the
+/// encode threads, so a device switch doesn't jump the send timeline).
+#[derive(Clone)]
+struct AudioShared {
+    frame_tx: mpsc::Sender<Frame>,
+    playback: Arc<Mutex<VecDeque<f32>>>,
+    muted: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
+    rtp_ts: Arc<AtomicU32>,
+}
+
 /// Open playback on `speaker` and, unless the mic source is silence, capture
 /// on `mic` feeding a fresh encode thread. Dropping the result closes the
 /// capture stream, which ends that encode thread (its channel disconnects).
-#[allow(clippy::too_many_arguments)]
-fn open_audio_streams(
-    host: &cpal::Host,
-    mic: MicSource,
-    mic_device: Option<&str>,
-    speaker_device: Option<&str>,
-    frame_tx: &mpsc::Sender<Frame>,
-    playback: &Arc<Mutex<VecDeque<f32>>>,
-    muted: &Arc<AtomicBool>,
-    speaking: &Arc<AtomicBool>,
-    level: &Arc<AtomicU32>,
-    stop: &Arc<AtomicBool>,
-    rtp_ts: &Arc<AtomicU32>,
-) -> Result<AudioStreams> {
+fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str>, speaker_device: Option<&str>, shared: &AudioShared) -> Result<AudioStreams> {
     // Far-end reference shared by playback (producer) and the mic chain.
     let far: Arc<Mutex<VecDeque<f32>>> = Default::default();
     let out = match find_device(host, false, speaker_device) {
-        Some(dev) => Some(open_playback(&dev, playback.clone(), far.clone())?),
+        Some(dev) => Some(open_playback(&dev, shared.playback.clone(), far.clone())?),
         None => {
             log::warn!("no output device; no playback");
             None
@@ -1208,14 +1215,12 @@ fn open_audio_streams(
         let dev = find_device(host, true, mic_device).context("no input device")?;
         let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
         let (stream, rate, channels) = open_capture(&dev, raw_tx)?;
-        let frame_tx = frame_tx.clone();
-        let (muted, speaking, level, stop, rtp_ts) =
-            (muted.clone(), speaking.clone(), level.clone(), stop.clone(), rtp_ts.clone());
+        let shared = shared.clone();
         let far = out.is_some().then(|| far.clone());
         std::thread::Builder::new()
             .name("teams-media-encode".into())
             .spawn(move || {
-                if let Err(e) = encode_loop(raw_rx, rate, channels, frame_tx, muted, speaking, level, stop, rtp_ts, far) {
+                if let Err(e) = encode_loop(raw_rx, rate, channels, shared, far) {
                     log::warn!("encode loop ended: {e:#}");
                 }
             })
@@ -1227,37 +1232,18 @@ fn open_audio_streams(
     Ok(AudioStreams { _out: out, _in: input })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn audio_loop(
-    opts: MediaOptions,
-    frame_tx: mpsc::Sender<Frame>,
-    playback: Arc<Mutex<VecDeque<f32>>>,
-    muted: Arc<AtomicBool>,
-    speaking: Arc<AtomicBool>,
-    level: Arc<AtomicU32>,
-    stop: Arc<AtomicBool>,
-    devices_rx: mpsc::Receiver<(Option<String>, Option<String>)>,
-) -> Result<()> {
+fn audio_loop(opts: MediaOptions, shared: AudioShared, devices_rx: mpsc::Receiver<(Option<String>, Option<String>)>) -> Result<()> {
     let host = cpal::default_host();
-    // RTP timestamp shared across encode threads so a device switch doesn't
-    // jump the send timeline.
-    let rtp_ts = Arc::new(AtomicU32::new(rand::random()));
-    let mut streams = open_audio_streams(
-        &host, opts.mic, opts.mic_device.as_deref(), opts.speaker_device.as_deref(),
-        &frame_tx, &playback, &muted, &speaking, &level, &stop, &rtp_ts,
-    )?;
+    let mut streams = open_audio_streams(&host, opts.mic, opts.mic_device.as_deref(), opts.speaker_device.as_deref(), &shared)?;
 
-    while !stop.load(Ordering::Relaxed) {
+    while !shared.stop.load(Ordering::Relaxed) {
         match devices_rx.recv_timeout(Duration::from_millis(50)) {
             Ok((mic_device, speaker_device)) => {
                 // Close first: the same device can't be opened twice, and the
                 // old encode thread must be gone before the new one starts.
                 drop(streams);
                 streams = AudioStreams { _out: None, _in: None };
-                match open_audio_streams(
-                    &host, opts.mic, mic_device.as_deref(), speaker_device.as_deref(),
-                    &frame_tx, &playback, &muted, &speaking, &level, &stop, &rtp_ts,
-                ) {
+                match open_audio_streams(&host, opts.mic, mic_device.as_deref(), speaker_device.as_deref(), &shared) {
                     Ok(s) => {
                         log::info!("audio devices switched: mic={mic_device:?} speaker={speaker_device:?}");
                         streams = s;
@@ -1408,19 +1394,8 @@ impl MicAnalyzer {
 }
 
 /// Raw device samples → analyzer → Opus → frames to `net`.
-#[allow(clippy::too_many_arguments)]
-fn encode_loop(
-    raw_rx: mpsc::Receiver<Vec<f32>>,
-    rate: u32,
-    channels: usize,
-    frame_tx: mpsc::Sender<Frame>,
-    muted: Arc<AtomicBool>,
-    speaking: Arc<AtomicBool>,
-    level: Arc<AtomicU32>,
-    stop: Arc<AtomicBool>,
-    rtp_ts_shared: Arc<AtomicU32>,
-    far: Option<Arc<Mutex<VecDeque<f32>>>>,
-) -> Result<()> {
+fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, shared: AudioShared, far: Option<Arc<Mutex<VecDeque<f32>>>>) -> Result<()> {
+    let AudioShared { frame_tx, muted, speaking, level, stop, rtp_ts: rtp_ts_shared, playback: _ } = shared;
     let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level)?;
     if let Some(far) = far {
         match Aec::new(far) {
@@ -1694,18 +1669,20 @@ impl Drop for CameraPreview {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn camera_loop(
-    source: CameraSource,
+/// The session's side of the camera: what the UI and the SFU ask of it,
+/// and where its frames go.
+struct CameraShared {
     background: Arc<Mutex<crate::call::background::Background>>,
     caps: Arc<Mutex<Option<VideoCaps>>>,
     video_tx: mpsc::Sender<VideoOut>,
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    gen: Arc<std::sync::atomic::AtomicU64>,
-    my_gen: u64,
-) -> Result<()> {
+}
+
+/// Capture `source` until `stop`, or until the camera's generation moves
+/// past `my_gen` (a newer capture has taken over).
+fn camera_loop(source: CameraSource, shared: CameraShared, stop: Arc<AtomicBool>, gen: Arc<std::sync::atomic::AtomicU64>, my_gen: u64) -> Result<()> {
+    let CameraShared { background, caps, video_tx, video, keyframe_wanted } = shared;
     let current = || gen.load(Ordering::Relaxed) == my_gen;
     use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, Profile, RateControlMode, UsageType};
     use openh264::formats::{RgbSliceU8, YUVBuffer};
