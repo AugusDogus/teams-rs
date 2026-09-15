@@ -1040,9 +1040,6 @@ pub struct AppRoot {
     custom_emoji: Vec<Emoticon>,
     /// A catalog key's Unicode, drawn until its artwork arrives.
     emoji_unicode: HashMap<String, String>,
-    /// The same, keyed the other way and longest first, to find Fluent
-    /// pictures for emoji in plain text (a reply card's quoted preview).
-    emoji_by_unicode: Vec<(String, String)>,
     search_query: String,
     search_open: bool,
     /// The palette row the keyboard is on.
@@ -2164,7 +2161,6 @@ impl AppRoot {
             emoji_catalog: Vec::new(),
             custom_emoji: Vec::new(),
             emoji_unicode: HashMap::new(),
-            emoji_by_unicode: Vec::new(),
             search_open: false,
             search_mode: SearchMode::All,
             search_focus_pending: false,

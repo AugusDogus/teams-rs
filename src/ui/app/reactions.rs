@@ -456,8 +456,14 @@ impl AppRoot {
             .flat_map(|c| c.emoticons.iter())
             .filter_map(|e| e.unicode.clone().map(|u| (e.id.clone(), u)))
             .collect();
-        self.emoji_by_unicode = self.emoji_unicode.iter().map(|(k, u)| (u.clone(), k.clone())).collect();
-        self.emoji_by_unicode.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+        set_emoji_table(
+            catalog
+                .categories
+                .iter()
+                .flat_map(|c| c.emoticons.iter())
+                .filter_map(|e| e.unicode.clone().map(|u| (u, e.id.clone(), e.description.clone())))
+                .collect(),
+        );
         self.emoji_catalog = catalog.categories;
     }
 

@@ -2,10 +2,118 @@ use super::*;
 
 /// Render reaction badges (Fluent emoji image + count) as a small row.
 /// Clicking a badge toggles your own reaction of that kind; yours is tinted.
+/// The emoji Teams knows, as `(unicode, key, title)`, longest Unicode first
+/// so a sequence (a flag, a skin tone) matches before its first character.
+/// Filled from the catalogue once it is loaded; process-wide, as message
+/// HTML is made in many places.
+static EMOJI: std::sync::RwLock<Vec<(String, String, String)>> = std::sync::RwLock::new(Vec::new());
+
+pub(super) fn set_emoji_table(mut table: Vec<(String, String, String)>) {
+    table.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    *EMOJI.write().unwrap_or_else(|e| e.into_inner()) = table;
+}
+
+/// `html` with `f` applied to each run of text between tags, other than
+/// inside `<code>` and `<pre>`; the tags themselves pass through untouched.
+fn map_text_nodes(html: &str, f: impl Fn(&str, &mut String)) -> String {
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut rest = html;
+    let mut verbatim: Option<&str> = None;
+    while !rest.is_empty() {
+        let (text, tag, after) = match rest.find('<') {
+            Some(i) => match rest[i..].find('>') {
+                Some(j) => (&rest[..i], &rest[i..i + j + 1], &rest[i + j + 1..]),
+                None => (rest, "", ""),
+            },
+            None => (rest, "", ""),
+        };
+        if verbatim.is_some() {
+            out.push_str(text);
+        } else {
+            f(text, &mut out);
+        }
+        out.push_str(tag);
+        let name = tag.trim_start_matches('<').trim_start_matches('/');
+        let name = name.split(|c: char| c == '>' || c.is_whitespace()).next().unwrap_or("");
+        match verbatim {
+            None if tag.starts_with("<code") || tag.starts_with("<pre") => verbatim = Some(name),
+            Some(open) if tag.starts_with("</") && name == open => verbatim = None,
+            _ => {}
+        }
+        rest = after;
+    }
+    out
+}
+
+/// The emoji of the table at the start of `text`, if any.
+fn known_emoji<'a>(table: &'a [(String, String, String)], text: &str) -> Option<&'a (String, String, String)> {
+    let first = text.chars().next()?;
+    // Only what could start an emoji: nothing before the symbol blocks.
+    if (first as u32) < 0x2000 {
+        return None;
+    }
+    table.iter().find(|(u, _, _)| text.starts_with(u.as_str()))
+}
+
+/// Bare Unicode emoji in the text (ours, and other clients' plain text)
+/// drawn as the Fluent pictures the markup ones get.
+pub(super) fn emoji_to_fluent(html: &str) -> String {
+    let table = EMOJI.read().unwrap_or_else(|e| e.into_inner());
+    if table.is_empty() {
+        return html.to_string();
+    }
+    map_text_nodes(html, |text, out| {
+        let mut rest = text;
+        while !rest.is_empty() {
+            match known_emoji(&table, rest) {
+                Some((unicode, key, _)) => {
+                    out.push_str(&fluent_emoji_img(key, unicode));
+                    rest = &rest[unicode.len()..];
+                }
+                None => {
+                    let c = rest.chars().next().unwrap_or(' ');
+                    out.push(c);
+                    rest = &rest[c.len_utf8()..];
+                }
+            }
+        }
+    })
+}
+
+/// Outgoing: each emoji in the text as the markup the official clients send
+/// (a Fluent picture carrying its key, title and Unicode), so they draw
+/// their artwork for ours as they do for their own.
+pub(super) fn emoji_to_teams_markup(html: &str) -> String {
+    let table = EMOJI.read().unwrap_or_else(|e| e.into_inner());
+    if table.is_empty() {
+        return html.to_string();
+    }
+    map_text_nodes(html, |text, out| {
+        let mut rest = text;
+        while !rest.is_empty() {
+            match known_emoji(&table, rest) {
+                Some((unicode, key, title)) => {
+                    out.push_str(&format!(
+                        r#"<img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="{key}" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png" title="{}" alt="{unicode}" style="width:20px; height:20px">"#,
+                        escape_text(title)
+                    ));
+                    rest = &rest[unicode.len()..];
+                }
+                None => {
+                    let c = rest.chars().next().unwrap_or(' ');
+                    out.push(c);
+                    rest = &rest[c.len_utf8()..];
+                }
+            }
+        }
+    })
+}
+
 /// Prepare Teams message HTML for the native renderer and collect inline image
-/// object ids. Emoji images become their Unicode `alt`; AMS/asyncgw images are
-/// removed from the text (their object id is returned so they can be fetched and
-/// rendered as real images).
+/// object ids. Emoji images become inline Fluent pictures (their Unicode
+/// `alt` when the key is unusable); AMS/asyncgw images are removed from the
+/// text (their object id is returned so they can be fetched and rendered as
+/// real images).
 pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
     // Mentions become links the renderer colours (their href is inert), and
     // the composer's spacing spans are unwrapped: a lone space inside its
@@ -24,7 +132,11 @@ pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
         };
         let tag = &rest[start..start + end + 1];
         if tag.contains("schema.skype.com/Emoji") {
-            out.push_str(&attr(tag, "alt").unwrap_or_else(|| "🙂".into()));
+            let unicode = attr(tag, "alt").unwrap_or_else(|| "🙂".into());
+            match attr(tag, "itemid").filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+                Some(key) => out.push_str(&fluent_emoji_img(&key, &unicode)),
+                None => out.push_str(&unicode),
+            }
         } else if let Some(id) = attr(tag, "src").as_deref().and_then(ams_object_id) {
             let dim = |name| attr(tag, name).and_then(|v| v.parse::<f32>().ok());
             images.push(MsgImage {
@@ -75,9 +187,9 @@ pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
             }
         }
     }
-    let mut html = rewrite_emoticon_spans(&out);
+    let mut html = emoji_to_fluent(&rewrite_emoticon_spans(&out));
     // Emoji-only messages render large, like Teams does.
-    if html_to_text(&html).trim().is_empty() && html.contains("/emoticons/") {
+    if html.contains("/emoticons/") && html_to_text(&without_emoji_pictures(&html)).trim().is_empty() {
         html = html.replace(r#"width="20" height="20""#, r#"width="40" height="40""#);
     }
     (html, images)
@@ -215,6 +327,23 @@ pub(super) fn strip_picture_padding(html: &str) -> String {
     out
 }
 
+/// `html` with its inline Fluent pictures taken out: what text is left.
+fn without_emoji_pictures(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find(FLUENT_PICTURE_START) {
+        out.push_str(&rest[..i]);
+        match rest[i..].find("</span>") {
+            Some(j) => rest = &rest[i + j + "</span>".len()..],
+            None => rest = "",
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+const FLUENT_PICTURE_START: &str = "<span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/";
+
 /// An inline Fluent emoji picture for the HTML renderer, wrapped so it flows
 /// with the text around it; `alt` is the Unicode fallback.
 pub(super) fn fluent_emoji_img(key: &str, unicode: &str) -> String {
@@ -277,5 +406,35 @@ mod message_html_tests {
         );
         assert_eq!(images.len(), 1);
         assert_eq!(html, "<p>look:</p>\n<p>after</p>");
+    }
+
+    #[test]
+    fn emoji_come_out_as_fluent_pictures_from_markup_and_from_bare_text() {
+        set_emoji_table(vec![
+            ("😁".into(), "grinningface".into(), "Grinning face".into()),
+            ("🇺🇸".into(), "1f1fa_1f1f8_flagunitedstates".into(), "Flag".into()),
+        ]);
+        let pic = |key: &str, u: &str| fluent_emoji_img(key, u);
+        // Another client's markup: the key names the picture.
+        let (html, _) = process_message_html(
+            r#"<p>hi <img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="smile" src="https://x/smile.png" title="Smile" alt="🙂" style="width:20px; height:20px"> there</p>"#,
+        );
+        assert_eq!(html, format!("<p>hi {} there</p>", pic("smile", "🙂")));
+        // Bare text: the table names it, longest sequence first; a tag's
+        // attributes and code are left alone.
+        let (html, _) = process_message_html("<p>ok 😁 🇺🇸 <code>😁</code> <a href=\"x\" title=\"😁\">😁</a></p>");
+        assert_eq!(
+            html,
+            format!("<p>ok {} {} <code>😁</code> <a href=\"x\" title=\"😁\">{}</a></p>", pic("grinningface", "😁"), pic("1f1fa_1f1f8_flagunitedstates", "🇺🇸"), pic("grinningface", "😁"))
+        );
+        // Outgoing: the official clients' form, title and all.
+        let out = emoji_to_teams_markup("<p>yes 😁</p>");
+        assert_eq!(
+            out,
+            r#"<p>yes <img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="grinningface" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/grinningface/default/20_f.png" title="Grinning face" alt="😁" style="width:20px; height:20px"></p>"#
+        );
+        // An emoji-only message is drawn large.
+        let (html, _) = process_message_html("<p>😁</p>");
+        assert!(html.contains("width=\"40\""), "{html}");
     }
 }

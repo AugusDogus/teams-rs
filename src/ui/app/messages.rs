@@ -441,26 +441,10 @@ impl AppRoot {
     /// as the Fluent pictures the message itself shows. In streamer mode the
     /// name-smudging text path is kept instead.
     pub(super) fn quoted_text_el(&self, key: &Option<String>, text: &str) -> AnyElement {
-        if self.prefs.streamer_mode || self.emoji_by_unicode.is_empty() {
+        if self.prefs.streamer_mode {
             return self.text_with_names(text);
         }
-        let mut html = String::with_capacity(text.len() + 64);
-        let mut rest = text;
-        while !rest.is_empty() {
-            if let Some((unicode, k)) = self.emoji_by_unicode.iter().find(|(u, _)| rest.starts_with(u.as_str())) {
-                html.push_str(&fluent_emoji_img(k, unicode));
-                rest = &rest[unicode.len()..];
-            } else {
-                let ch = rest.chars().next().unwrap_or(' ');
-                match ch {
-                    '&' => html.push_str("&amp;"),
-                    '<' => html.push_str("&lt;"),
-                    '>' => html.push_str("&gt;"),
-                    c => html.push(c),
-                }
-                rest = &rest[ch.len_utf8()..];
-            }
-        }
+        let html = emoji_to_fluent(&escape_text(text));
         TextView::html(SharedString::from(format!("quote-{}", key.as_deref().unwrap_or("x"))), html).into_any_element()
     }
 

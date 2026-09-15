@@ -262,6 +262,8 @@ impl AppRoot {
         } else {
             crate::util::compose_html_mentions(&text, &self.composer_mentions)
         };
+        // Emoji go out as the official clients' pictures.
+        let body = emoji_to_teams_markup(&body);
         self.composer_mentions.clear();
         self.mention_picker = None;
         self.pending_clear = true;

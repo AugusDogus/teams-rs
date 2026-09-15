@@ -764,8 +764,9 @@ mod href_tests {
 }
 
 /// Convert a Teams HTML message body into readable plain text. This is a
-/// deliberately small pass: strip tags, decode the handful of entities Teams
-/// emits, and collapse whitespace. Rich rendering can come later.
+/// deliberately small pass: strip tags (an emoji picture becomes its
+/// character, as the official previews have it), decode the handful of
+/// entities Teams emits, and collapse whitespace.
 pub fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut chars = html.chars().peekable();
@@ -786,6 +787,11 @@ pub fn html_to_text(html: &str) -> String {
                 let closing = tag.starts_with('/');
                 let name = tag.trim_start_matches('/').trim();
                 let name = name.split_whitespace().next().unwrap_or("").to_lowercase();
+                if name == "img" && (tag.contains("schema.skype.com/Emoji") || tag.contains("/emoticons/")) {
+                    if let Some(alt) = attr_values(&format!("<{tag}>"), "alt").into_iter().find(|a| !a.is_empty()) {
+                        out.push_str(&alt);
+                    }
+                }
                 if matches!(name.as_str(), "br" | "p" | "div" | "li")
                     && !out.ends_with('\n')
                     && !out.is_empty()
@@ -1455,5 +1461,12 @@ mod vtt_tests {
                 VttCue { start: "0:01:07".into(), speaker: Some("Augie Luebbers".into()), text: "Oh, sure.".into() },
             ]
         );
+    }
+
+    #[test]
+    fn emoji_pictures_read_as_their_characters() {
+        let html = r#"<p>emoji test <img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="praying" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/praying/default/20_f.png" title="Praying" alt="🙏" style="width:20px; height:20px"> and <img src="https://x/objects/0-abc/views/imgo" alt="a picture"></p>"#;
+        assert_eq!(super::html_to_text(html), "emoji test 🙏 and");
+        assert_eq!(super::Preview::line(html, true).text, "You: emoji test 🙏 and");
     }
 }
