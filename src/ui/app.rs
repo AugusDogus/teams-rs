@@ -587,9 +587,10 @@ fn availability_label(availability: Option<&str>) -> &'static str {
 /// An image as it goes out: `(bytes, file name, dimensions)`.
 type OutgoingImage = (Vec<u8>, String, Option<(f32, f32)>);
 
-/// A send that failed, kept whole so the toast's Retry can resend it.
+/// A message going out, whole: what [`AppRoot::send_payload`] sends, and
+/// what the toast's Retry resends when it failed.
 #[derive(Clone)]
-struct FailedSend {
+struct Outgoing {
     conv_id: String,
     html: String,
     images: Vec<OutgoingImage>,
@@ -1206,7 +1207,7 @@ pub struct AppRoot {
     /// The status toast being shown and since when (it dismisses itself).
     status_shown: Option<(String, std::time::Instant)>,
     /// The last send that failed, kept so the toast can retry it.
-    failed_send: Option<FailedSend>,
+    failed_send: Option<Outgoing>,
     /// Channels: replies per thread root, shown in the thread panel.
     channel_threads: HashMap<String, Vec<MessageVm>>,
     /// The Files panel of the open channel, when it is showing.

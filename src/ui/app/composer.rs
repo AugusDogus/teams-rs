@@ -311,7 +311,7 @@ impl AppRoot {
             .collect();
         let _ = client;
         let pending_id = self.show_pending_message(&html, &images, &files, cx);
-        self.send_payload(conv_id, html, images, files, mentions, pending_id, cx);
+        self.send_payload(Outgoing { conv_id, html, images, files, mentions, pending_id }, cx);
     }
 
     /// Put the message just sent into the transcript at once, marked
@@ -384,19 +384,10 @@ impl AppRoot {
 
     /// Send a composed message (text with any quote, plus staged images) to
     /// a conversation; on failure the toast offers Retry.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn send_payload(
-        &mut self,
-        conv_id: String,
-        html: String,
-        images: Vec<OutgoingImage>,
-        files: Vec<(Vec<u8>, String)>,
-        mentions: Option<String>,
-        pending_id: String,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn send_payload(&mut self, outgoing: Outgoing, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        let retry = FailedSend { conv_id: conv_id.clone(), html: html.clone(), images: images.clone(), files: files.clone(), mentions: mentions.clone(), pending_id: pending_id.clone() };
+        let retry = outgoing.clone();
+        let Outgoing { conv_id, html, images, files, mentions, pending_id } = outgoing;
         // Each file's upload reports how far it is to the pending card.
         let files: Vec<(Vec<u8>, String, Arc<std::sync::atomic::AtomicU64>)> = files
             .into_iter()
@@ -484,7 +475,7 @@ impl AppRoot {
         self.status_shown = None;
         self.sending = true;
         cx.notify();
-        self.send_payload(failed.conv_id, failed.html, failed.images, failed.files, failed.mentions, failed.pending_id, cx);
+        self.send_payload(failed, cx);
     }
 
     /// Stage image files on the composer (dropped or picked); other kinds

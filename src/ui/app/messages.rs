@@ -1,5 +1,17 @@
 use super::*;
 
+/// A code block to render (see [`AppRoot::render_code_block`]).
+pub(super) struct CodeBlock<'a> {
+    pub(super) msg_id: &'a str,
+    /// Its place among the message's segments, for the elements' ids.
+    pub(super) n: usize,
+    pub(super) language: Option<&'a str>,
+    pub(super) code: String,
+    /// The message's text before the block, so a selection that starts
+    /// there copies through it.
+    pub(super) lead: &'a str,
+}
+
 impl AppRoot {
     /// The transcript is showing its oldest loaded messages: fetch the page
     /// of history before them and splice it in above (the scroll helpers
@@ -102,8 +114,8 @@ impl AppRoot {
     /// A message's code block, like the official client's: a header with
     /// the language and Copy, then the code in a monospaced, selectable
     /// block that keeps its whitespace.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_code_block(&self, msg_id: &str, n: usize, language: Option<&str>, code: String, lead: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_code_block(&self, block: CodeBlock, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let CodeBlock { msg_id, n, language, code, lead } = block;
         let hover_bg = t.overlay;
         let (label, fence_lang) = match language.map(|l| l.to_ascii_lowercase()) {
             None => ("Plain Text".to_string(), String::new()),
@@ -1313,7 +1325,7 @@ impl AppRoot {
                             .on_link_click(on_link.clone())
                             .into_any_element()
                     }
-                    BodySegment::Code { language, code } => self.render_code_block(&msg.id, n, language.as_deref(), code, lead, &t, cx),
+                    BodySegment::Code { language, code } => self.render_code_block(CodeBlock { msg_id: &msg.id, n, language: language.as_deref(), code, lead }, &t, cx),
                 });
             }
             body_col.into_any_element()

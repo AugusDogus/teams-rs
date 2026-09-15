@@ -1,3 +1,4 @@
+use super::messages::CodeBlock;
 use super::*;
 
 impl AppRoot {
@@ -1020,7 +1021,7 @@ impl AppRoot {
                                     .w_full()
                                     .h(px(TEXT_H))
                                     .overflow_hidden()
-                                    .child(self.render_code_block(&msg.id, 1000 + n, Self::preview_language(&file.ext), shown, "", t, cx))
+                                    .child(self.render_code_block(CodeBlock { msg_id: &msg.id, n: 1000 + n, language: Self::preview_language(&file.ext), code: shown, lead: "" }, t, cx))
                                     .into_any_element(),
                             ),
                             true,

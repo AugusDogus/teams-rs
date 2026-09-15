@@ -128,6 +128,17 @@ fn card(theme: Theme, rows: Vec<gpui::Div>) -> gpui::Div {
     c
 }
 
+/// A slider's way back to its default: the arrow shows while the value is
+/// off it, and puts the slider and the setting back when clicked.
+struct SliderReset {
+    default: f32,
+    at_default: bool,
+    set: Box<Setter>,
+}
+
+/// What a reset arrow calls to put a setting back.
+type Setter = dyn Fn(&mut AppRoot, &mut Window, &mut Context<AppRoot>);
+
 impl AppRoot {
     // ---- Settings > Appearance > Interface, Motion, Typography ----
 
@@ -183,18 +194,16 @@ impl AppRoot {
 
     /// A slider with its value beside it and, once it has left its
     /// default, a reset arrow before it, as T3 Code lays them out.
-    #[allow(clippy::too_many_arguments)]
     fn slider_control(
         &self,
         id: &'static str,
         state: &Entity<SliderState>,
         value_label: String,
-        at_default: bool,
-        reset_to: f32,
-        on_reset: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        reset: SliderReset,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let SliderReset { default: reset_to, at_default, set: on_reset } = reset;
         let state_for_reset = state.clone();
         div()
             .flex()
@@ -243,9 +252,7 @@ impl AppRoot {
             "contrast",
             &self.contrast_slider,
             format!("{}%", self.prefs.contrast),
-            self.prefs.contrast == 100,
-            100.,
-            |this, window, cx| this.set_contrast(100, window, cx),
+            SliderReset { default: 100., at_default: self.prefs.contrast == 100, set: Box::new(|this, window, cx| this.set_contrast(100, window, cx)) },
             theme,
             cx,
         );
@@ -253,9 +260,7 @@ impl AppRoot {
             "glass-opacity",
             &self.glass_slider,
             format!("{}%", self.prefs.glass_opacity),
-            self.prefs.glass_opacity == 80,
-            80.,
-            |this, window, cx| this.set_glass_opacity(80, window, cx),
+            SliderReset { default: 80., at_default: self.prefs.glass_opacity == 80, set: Box::new(|this, window, cx| this.set_glass_opacity(80, window, cx)) },
             theme,
             cx,
         );
@@ -263,9 +268,7 @@ impl AppRoot {
             "panel-animations",
             &self.motion_slider,
             format!("{} ms", self.prefs.panel_animation_ms),
-            self.prefs.panel_animation_ms == 200,
-            200.,
-            |this, _, cx| this.set_panel_animation_ms(200, cx),
+            SliderReset { default: 200., at_default: self.prefs.panel_animation_ms == 200, set: Box::new(|this, _, cx| this.set_panel_animation_ms(200, cx)) },
             theme,
             cx,
         );

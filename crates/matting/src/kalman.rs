@@ -4,9 +4,6 @@
 //! they follow the motion so far. A port of SAMURAI's
 //! `sam2/utils/kalman_filter.py`, with its weights.
 
-// The matrices are indexed as in the numpy source they are ported from.
-#![allow(clippy::needless_range_loop)]
-
 /// A box as `[x1, y1, x2, y2]`, inclusive pixel indices; all zeros when empty.
 pub type Rect = [f64; 4];
 
@@ -48,8 +45,8 @@ pub fn iou(a: Rect, b: Rect) -> f64 {
 
 fn diag8(v: [f64; 8]) -> [[f64; 8]; 8] {
     let mut m = [[0.; 8]; 8];
-    for i in 0..8 {
-        m[i][i] = v[i] * v[i];
+    for (i, row) in m.iter_mut().enumerate() {
+        row[i] = v[i] * v[i];
     }
     m
 }
@@ -69,8 +66,8 @@ impl Track {
         let q = diag8(std);
         // F = I with dt=1 coupling position to velocity.
         let mut mean = self.mean;
-        for i in 0..4 {
-            mean[i] += self.mean[4 + i];
+        for (position, velocity) in mean[..4].iter_mut().zip(&self.mean[4..]) {
+            *position += velocity;
         }
         // cov' = F cov F^T + Q
         let f = |i: usize, j: usize| -> f64 {
@@ -81,15 +78,15 @@ impl Track {
             }
         };
         let mut fc = [[0.; 8]; 8];
-        for i in 0..8 {
-            for j in 0..8 {
-                fc[i][j] = (0..8).map(|k| f(i, k) * self.cov[k][j]).sum();
+        for (i, row) in fc.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = (0..8).map(|k| f(i, k) * self.cov[k][j]).sum();
             }
         }
         let mut cov = [[0.; 8]; 8];
-        for i in 0..8 {
-            for j in 0..8 {
-                cov[i][j] = (0..8).map(|k| fc[i][k] * f(j, k)).sum::<f64>() + q[i][j];
+        for (i, row) in cov.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = (0..8).map(|k| fc[i][k] * f(j, k)).sum::<f64>() + q[i][j];
             }
         }
         self.mean = mean;
@@ -107,34 +104,32 @@ impl Track {
         let r = [STD_POSITION * h, STD_POSITION * h, 1e-1, STD_POSITION * h];
         // Projected: mean_p = H mean (the first four), S = cov[:4,:4] + R
         let mut s = [[0.; 4]; 4];
-        for i in 0..4 {
-            for j in 0..4 {
-                s[i][j] = self.cov[i][j];
-            }
-            s[i][i] += r[i] * r[i];
+        for (i, row) in s.iter_mut().enumerate() {
+            row.copy_from_slice(&self.cov[i][..4]);
+            row[i] += r[i] * r[i];
         }
         // K = cov H^T S^-1: solve S K^T = (cov H^T)^T = cov[:4, :] (rows 0..4)
         let s_inv = invert4(s);
         let mut k = [[0.; 4]; 8]; // 8x4
-        for i in 0..8 {
-            for j in 0..4 {
-                k[i][j] = (0..4).map(|m| self.cov[i][m] * s_inv[m][j]).sum();
+        for (i, row) in k.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = (0..4).map(|m| self.cov[i][m] * s_inv[m][j]).sum();
             }
         }
         let innovation = [z[0] - self.mean[0], z[1] - self.mean[1], z[2] - self.mean[2], z[3] - self.mean[3]];
-        for i in 0..8 {
-            self.mean[i] += (0..4).map(|j| k[i][j] * innovation[j]).sum::<f64>();
+        for (mean, gains) in self.mean.iter_mut().zip(&k) {
+            *mean += gains.iter().zip(&innovation).map(|(k, d)| k * d).sum::<f64>();
         }
         // cov' = cov - K S K^T
         let mut ks = [[0.; 4]; 8];
-        for i in 0..8 {
-            for j in 0..4 {
-                ks[i][j] = (0..4).map(|m| k[i][m] * s[m][j]).sum();
+        for (i, row) in ks.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = (0..4).map(|m| k[i][m] * s[m][j]).sum();
             }
         }
-        for i in 0..8 {
-            for j in 0..8 {
-                self.cov[i][j] -= (0..4).map(|m| ks[i][m] * k[j][m]).sum::<f64>();
+        for (i, row) in self.cov.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell -= ks[i].iter().zip(&k[j]).map(|(a, b)| a * b).sum::<f64>();
             }
         }
     }
@@ -144,11 +139,9 @@ impl Track {
 /// matrices here are small and well conditioned).
 fn invert4(a: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     let mut m = [[0.; 8]; 4];
-    for i in 0..4 {
-        for j in 0..4 {
-            m[i][j] = a[i][j];
-        }
-        m[i][4 + i] = 1.;
+    for (i, row) in m.iter_mut().enumerate() {
+        row[..4].copy_from_slice(&a[i]);
+        row[4 + i] = 1.;
     }
     for col in 0..4 {
         let pivot = (col..4).max_by(|&x, &y| m[x][col].abs().partial_cmp(&m[y][col].abs()).unwrap()).unwrap_or(col);
@@ -157,23 +150,22 @@ fn invert4(a: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
         if p == 0. {
             continue;
         }
-        for j in 0..8 {
-            m[col][j] /= p;
+        for x in m[col].iter_mut() {
+            *x /= p;
         }
-        for i in 0..4 {
+        let pivot_row = m[col];
+        for (i, row) in m.iter_mut().enumerate() {
             if i != col {
-                let f = m[i][col];
-                for j in 0..8 {
-                    m[i][j] -= f * m[col][j];
+                let f = row[col];
+                for (x, p) in row.iter_mut().zip(&pivot_row) {
+                    *x -= f * p;
                 }
             }
         }
     }
     let mut inv = [[0.; 4]; 4];
-    for i in 0..4 {
-        for j in 0..4 {
-            inv[i][j] = m[i][4 + j];
-        }
+    for (row, augmented) in inv.iter_mut().zip(&m) {
+        row.copy_from_slice(&augmented[4..]);
     }
     inv
 }
