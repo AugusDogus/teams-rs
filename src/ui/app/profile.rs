@@ -58,10 +58,8 @@ impl AppRoot {
             if self.profile_hover.note_anchor(true, false) {
                 cx.notify();
             }
-        } else if self.profile_pending.as_ref().is_some_and(|(pid, _, _)| pid == id) {
-            if self.profile_hover.note_anchor(false, false) {
-                cx.notify();
-            }
+        } else if self.profile_pending.as_ref().is_some_and(|(pid, _, _)| pid == id) && self.profile_hover.note_anchor(false, false) {
+            cx.notify();
         }
     }
 
@@ -273,14 +271,14 @@ impl AppRoot {
         let seen = chrono::DateTime::parse_from_rfc3339(&c.last_active)
             .ok()
             .map(|at| at.with_timezone(&chrono::Utc))
-            .and_then(|at| {
+            .map(|at| {
                 let ago = chrono::Utc::now().signed_duration_since(at);
-                Some(match ago.num_minutes() {
+                match ago.num_minutes() {
                     m if m < 1 => "Active now".to_string(),
                     m if m < 60 => format!("Last seen {m} m ago"),
                     m if m < 60 * 24 => format!("Last seen {} h ago", m / 60),
                     m => format!("Last seen {} d ago", m / (60 * 24)),
-                })
+                }
             });
         let status = match c.status_now.as_str() {
             "" => None,

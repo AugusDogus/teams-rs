@@ -601,7 +601,7 @@ impl AppRoot {
                 cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     if let Some(b) = scrub_bounds.get() {
-                        let f = f32::from((e.position.x - b.origin.x) / b.size.width);
+                        let f = (e.position.x - b.origin.x) / b.size.width;
                         this.seek_video_to(f, cx);
                     }
                 }),
@@ -611,7 +611,7 @@ impl AppRoot {
         let record_volume = view.volume_bounds.clone();
         let set_from = move |this: &mut Self, x: Pixels, cx: &mut Context<Self>| {
             if let Some(b) = volume_bounds.get() {
-                let f = f32::from((x - b.origin.x) / b.size.width);
+                let f = (x - b.origin.x) / b.size.width;
                 this.set_video_volume(f, cx);
             }
         };
@@ -1486,7 +1486,7 @@ pub(super) fn image_dimensions(bytes: &[u8]) -> Option<(f32, f32)> {
 pub(super) fn guess_image_format(bytes: &[u8]) -> gpui::ImageFormat {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         gpui::ImageFormat::Png
-    } else if bytes.starts_with(&[b'G', b'I', b'F']) {
+    } else if bytes.starts_with(b"GIF") {
         gpui::ImageFormat::Gif
     } else if bytes.starts_with(&[0x52, 0x49, 0x46, 0x46]) {
         gpui::ImageFormat::Webp

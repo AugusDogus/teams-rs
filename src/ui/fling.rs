@@ -441,7 +441,7 @@ mod tests {
             frames += 1;
             ms += 16;
         }
-        assert!(frames >= 26 && frames <= 28, "{frames} frames for a 435 ms fling");
+        assert!((26..=28).contains(&frames), "{frames} frames for a 435 ms fling");
         assert!(total > 180.0 && total <= c.distance(), "{total}");
     }
 

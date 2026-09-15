@@ -79,7 +79,7 @@ impl ActivityVm {
 /// activity are left out.
 pub(super) fn build_activity_list(msgs: Vec<Message>) -> Vec<ActivityVm> {
     let mut rows: Vec<ActivityVm> = msgs.iter().filter_map(activity_row).collect();
-    rows.sort_by(|a, b| b.when_ms.cmp(&a.when_ms));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.when_ms));
     rows
 }
 
@@ -332,7 +332,7 @@ impl AppRoot {
         if a.thread_id.is_empty() {
             return;
         }
-        let title = self.activity_place(&a);
+        let title = self.activity_place(a);
         let root = a.reply_chain_id.clone().or_else(|| a.message_id.clone());
         let target = if a.in_channel() { root.clone() } else { a.message_id.clone() };
         self.jump_to_message(a.thread_id.clone(), target, title, cx);

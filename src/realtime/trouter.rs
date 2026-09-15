@@ -322,6 +322,19 @@ fn parse_read_push(body: &serde_json::Value) -> Option<TrouterEvent> {
     Some(TrouterEvent { conversation_id, kind: PushKind::Read { last_read_id } })
 }
 
+fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod push_tests {
     use super::{parse_push, PushKind};
@@ -444,17 +457,4 @@ mod push_tests {
         .unwrap();
         assert_eq!(ev.conversation_id, "19:chan@thread.tacv2");
     }
-}
-
-fn urlencode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }

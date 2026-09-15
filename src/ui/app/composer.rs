@@ -295,7 +295,7 @@ impl AppRoot {
             ),
             None => body,
         };
-        let images: Vec<(Vec<u8>, String, Option<(f32, f32)>)> = std::mem::take(&mut self.pending_images)
+        let images: Vec<OutgoingImage> = std::mem::take(&mut self.pending_images)
             .into_iter()
             .map(|p| {
                 let name = p.upload_name().to_string();
@@ -317,7 +317,7 @@ impl AppRoot {
     /// Put the message just sent into the transcript at once, marked
     /// pending, so it reads as sent the moment Enter is pressed; the
     /// service's copy replaces it when the next page lands.
-    pub(super) fn show_pending_message(&mut self, html: &str, images: &[(Vec<u8>, String, Option<(f32, f32)>)], files: &[(Vec<u8>, String)], cx: &mut Context<Self>) -> String {
+    pub(super) fn show_pending_message(&mut self, html: &str, images: &[OutgoingImage], files: &[(Vec<u8>, String)], cx: &mut Context<Self>) -> String {
         let now = chrono::Utc::now();
         let ms = now.timestamp_millis();
         let id = format!("{PENDING_ID}{ms}");
@@ -384,11 +384,12 @@ impl AppRoot {
 
     /// Send a composed message (text with any quote, plus staged images) to
     /// a conversation; on failure the toast offers Retry.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn send_payload(
         &mut self,
         conv_id: String,
         html: String,
-        images: Vec<(Vec<u8>, String, Option<(f32, f32)>)>,
+        images: Vec<OutgoingImage>,
         files: Vec<(Vec<u8>, String)>,
         mentions: Option<String>,
         pending_id: String,
@@ -564,7 +565,7 @@ impl AppRoot {
                 Some((id, name))
             })
             .collect();
-        people.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        people.sort_by_key(|a| a.1.to_lowercase());
         people.dedup_by(|a, b| a.0 == b.0);
         people
     }
@@ -604,7 +605,7 @@ impl AppRoot {
                 })
                 .take(8)
                 .collect();
-            (!items.is_empty()).then(|| MentionPicker { at, items, selected: 0 })
+            (!items.is_empty()).then_some(MentionPicker { at, items, selected: 0 })
         });
         self.set_mention_picker(picker, cx);
     }

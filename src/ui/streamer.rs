@@ -476,7 +476,9 @@ fn mention_img(name: &str, style: &SmudgeStyle) -> String {
 /// A profile picture blurred like CSS `blur(8px)` would at `display_px`
 /// logical pixels wide, cached per picture.
 pub fn blurred_avatar(picture: &Arc<gpui::Image>, display_px: f32) -> Option<Arc<RenderImage>> {
-    static CACHE: Mutex<Option<HashMap<(u64, u32), Arc<RenderImage>>>> = Mutex::new(None);
+    // By `(picture id, width in tenths of a pixel)`.
+    type Blurred = HashMap<(u64, u32), Arc<RenderImage>>;
+    static CACHE: Mutex<Option<Blurred>> = Mutex::new(None);
     let key = (picture.id, (display_px * 10.).round() as u32);
     {
         let guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());

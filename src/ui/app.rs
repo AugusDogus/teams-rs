@@ -584,13 +584,15 @@ fn availability_label(availability: Option<&str>) -> &'static str {
     }
 }
 
+/// An image as it goes out: `(bytes, file name, dimensions)`.
+type OutgoingImage = (Vec<u8>, String, Option<(f32, f32)>);
+
 /// A send that failed, kept whole so the toast's Retry can resend it.
 #[derive(Clone)]
 struct FailedSend {
     conv_id: String,
     html: String,
-    /// `(bytes, file name, dimensions)`.
-    images: Vec<(Vec<u8>, String, Option<(f32, f32)>)>,
+    images: Vec<OutgoingImage>,
     /// `(bytes, file name)` of files for OneDrive.
     files: Vec<(Vec<u8>, String)>,
     /// The message shown as pending for this send, whose file cards show
@@ -2005,27 +2007,27 @@ impl AppRoot {
                     .await;
                 let alive = this.update(cx, |this, cx| {
                     // Trouter push handles immediacy; poll as a periodic backstop.
-                    if this.selected.is_some() && n % 5 == 0 {
+                    if this.selected.is_some() && n.is_multiple_of(5) {
                         this.load_messages(true, cx);
                     }
-                    if n % 10 == 0 {
+                    if n.is_multiple_of(10) {
                         this.load_updates(true, cx);
                     }
-                    if n % 20 == 0 {
+                    if n.is_multiple_of(20) {
                         this.refresh_presence(cx);
                     }
                     // Meeting reminders: what has come due, every half minute.
-                    if n % 10 == 0 {
+                    if n.is_multiple_of(10) {
                         this.tick_reminders(cx);
                     }
                     // The activity feed, every five minutes, in case a push
                     // for it was missed.
-                    if n % 100 == 0 && n > 0 {
+                    if n.is_multiple_of(100) && n > 0 {
                         this.load_activity(cx);
                     }
                     // Keep our presence endpoint fresh (every five minutes);
                     // Busy while a call is up.
-                    if n % 100 == 0 && n > 0 {
+                    if n.is_multiple_of(100) && n > 0 {
                         let activity = if this.call.is_some() { "InACall" } else { "Available" };
                         this.register_presence_endpoint(activity, cx);
                     }

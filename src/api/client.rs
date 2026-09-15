@@ -266,7 +266,7 @@ impl TeamsClient {
 
     /// Fetch a public (unauthenticated) asset, e.g. Teams CDN emoji artwork.
     pub async fn fetch_public(&self, url: &str) -> Result<Vec<u8>> {
-        trace_request("GET", &url);
+        trace_request("GET", url);
         let resp = self
             .http
             .get(url)

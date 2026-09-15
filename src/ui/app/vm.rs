@@ -388,14 +388,14 @@ pub(in crate::ui) fn rel_time(iso: &str) -> Option<String> {
     })
 }
 
+/// A channel's roots, its replies by root, and what each thread is followed as.
+pub(super) type ThreadView = (Vec<MessageVm>, HashMap<String, Vec<MessageVm>>, HashMap<String, ThreadFollow>);
+
 /// A channel's posts as the threads view shows them: the feed holds only
 /// the roots, in the order they were posted (ids are timestamps; replies
 /// bump the pill's time, not the post); replies live in a map for the
 /// thread panel. Every message carries its root.
-pub(super) fn build_thread_view(
-    my_id: &str,
-    mut posts: Vec<crate::api::models::ChannelPost>,
-) -> (Vec<MessageVm>, HashMap<String, Vec<MessageVm>>, HashMap<String, ThreadFollow>) {
+pub(super) fn build_thread_view(my_id: &str, mut posts: Vec<crate::api::models::ChannelPost>) -> ThreadView {
     posts.sort_by_key(|p| p.id.parse::<i64>().unwrap_or(i64::MAX));
     let mut roots = Vec::new();
     let mut threads = HashMap::new();

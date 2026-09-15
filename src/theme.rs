@@ -101,7 +101,7 @@ pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
         // Imported before the sidebar border stopped falling back to the
         // panel border (the two equal is that fallback's signature): the
         // derived one instead, as a fresh import would carry.
-        if t.colors.get("sidebar-border").is_some() && t.colors.get("sidebar-border") == t.colors.get("border") {
+        if t.colors.contains_key("sidebar-border") && t.colors.get("sidebar-border") == t.colors.get("border") {
             theme.sidebar_border = mix(theme.sidebar, theme.text, if dark { 0.17 } else { 0.12 });
         }
         return theme;

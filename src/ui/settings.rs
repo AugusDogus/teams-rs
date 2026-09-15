@@ -183,6 +183,7 @@ impl AppRoot {
 
     /// A slider with its value beside it and, once it has left its
     /// default, a reset arrow before it, as T3 Code lays them out.
+    #[allow(clippy::too_many_arguments)]
     fn slider_control(
         &self,
         id: &'static str,
@@ -1242,7 +1243,9 @@ fn theme_orb(t: &Theme, dark: bool, ui: &Theme) -> AnyElement {
 fn orb_image(t: &Theme, dark: bool) -> std::sync::Arc<gpui::RenderImage> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
-    static ORBS: OnceLock<Mutex<HashMap<(u32, u32, bool), Arc<gpui::RenderImage>>>> = OnceLock::new();
+    // By `(base, accent, dark)`.
+    type Orbs = HashMap<(u32, u32, bool), Arc<gpui::RenderImage>>;
+    static ORBS: OnceLock<Mutex<Orbs>> = OnceLock::new();
     let key_of = |c: gpui::Hsla| {
         let rgb = c.to_rgb();
         ((rgb.r * 255.) as u32) << 16 | ((rgb.g * 255.) as u32) << 8 | (rgb.b * 255.) as u32

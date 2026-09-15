@@ -169,7 +169,7 @@ async fn main() -> Result<()> {
             match what.as_str() {
                 "add" => {
                     let share: i64 = std::env::args().nth(5).and_then(|s| s.parse().ok()).unwrap_or(0);
-                    client.add_members(&conv, &[arg.clone()], share).await?;
+                    client.add_members(&conv, std::slice::from_ref(&arg), share).await?;
                     println!("added {arg} to {conv} (shareHistoryTime {share})");
                 }
                 "remove" => {
@@ -238,7 +238,7 @@ async fn main() -> Result<()> {
             let html = format!(
                 "<p><img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"60\" height=\"40\" itemscope=\"png\" itemid=\"{id}\"></p>"
             );
-            client.send_message_with_ams(&conv, &html, &[id.clone()]).await?;
+            client.send_message_with_ams(&conv, &html, std::slice::from_ref(&id)).await?;
             println!("sent to {conv}");
             let back = client.fetch_object_image(&id).await?;
             println!("fetched back: {:?} bytes", back.map(|b| b.len()));

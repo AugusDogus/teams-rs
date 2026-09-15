@@ -1707,7 +1707,8 @@ impl AppRoot {
     fn render_event_picker(&self, draft: &NewEventDraft, which: EventPicker, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let item = |id: SharedString, label: String, on: bool, cx: &mut Context<Self>, act: Box<dyn Fn(&mut Self, &mut Context<Self>) + 'static>| {
+        type Act = Box<dyn Fn(&mut AppRoot, &mut Context<AppRoot>) + 'static>;
+        let item = |id: SharedString, label: String, on: bool, cx: &mut Context<Self>, act: Act| {
             h_flex()
                 .id(id)
                 .px(px(10.))

@@ -507,7 +507,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
         }
 
         if at_eof {
-            let drained = out.as_ref().map_or(true, |(a, _, _)| a.ring.lock().map(|r| r.is_empty()).unwrap_or(true));
+            let drained = out.as_ref().is_none_or(|(a, _, _)| a.ring.lock().map(|r| r.is_empty()).unwrap_or(true));
             if !drained {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;

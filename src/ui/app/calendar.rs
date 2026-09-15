@@ -111,7 +111,7 @@ impl AppRoot {
     }
 
     pub(super) fn merge_events(&mut self, cx: &mut Context<Self>) {
-        let mut events: Vec<EventVm> = self.own_events.iter().cloned().collect();
+        let mut events: Vec<EventVm> = self.own_events.to_vec();
         // A shared calendar can hold the same meeting we were invited to;
         // don't draw it twice.
         let extra: Vec<EventVm> = self
@@ -1188,7 +1188,9 @@ impl AppRoot {
         // none overlap (the official client's layout): a bar that began
         // before the range or runs past it says so at its edge.
         let range_end = start + Duration::days(days);
-        let mut spans: Vec<(i64, i64, bool, bool, &EventVm)> = Vec::new();
+        // `(first day, last day, began before the range, runs past it, event)`.
+        type Span<'a> = (i64, i64, bool, bool, &'a EventVm);
+        let mut spans: Vec<Span> = Vec::new();
         for e in self.events.iter().filter(|e| e.all_day && e.start.is_some()) {
             let (first, last) = all_day_span(e);
             if last < start || first >= range_end {
@@ -1200,7 +1202,7 @@ impl AppRoot {
         }
         spans.sort_by(|a, b| a.0.cmp(&b.0).then((b.1 - b.0).cmp(&(a.1 - a.0))).then(a.4.subject.cmp(&b.4.subject)));
         let mut lane_last: Vec<i64> = Vec::new();
-        let mut placed: Vec<(usize, (i64, i64, bool, bool, &EventVm))> = Vec::new();
+        let mut placed: Vec<(usize, Span)> = Vec::new();
         for span in spans {
             let lane = match lane_last.iter().position(|last| *last < span.0) {
                 Some(l) => l,
@@ -1859,6 +1861,11 @@ impl TapSort for Vec<&EventVm> {
     }
 }
 
+/// Minutes into `day` at `at` (a time on another day clamps to its edge).
+fn minutes_into(day: chrono::NaiveDate, at: chrono::NaiveDateTime) -> i64 {
+    (at - day.and_hms_opt(0, 0, 0).unwrap()).num_minutes().clamp(0, 24 * 60)
+}
+
 #[cfg(test)]
 mod lane_tests {
     use super::lay_out_lanes;
@@ -1874,9 +1881,4 @@ mod lane_tests {
         assert_eq!(get("C"), (0, 2), "reuses A's lane, still in the 2-lane cluster with B");
         assert_eq!(get("D"), (0, 1), "its own cluster, full width");
     }
-}
-
-/// Minutes into `day` at `at` (a time on another day clamps to its edge).
-fn minutes_into(day: chrono::NaiveDate, at: chrono::NaiveDateTime) -> i64 {
-    (at - day.and_hms_opt(0, 0, 0).unwrap()).num_minutes().clamp(0, 24 * 60)
 }

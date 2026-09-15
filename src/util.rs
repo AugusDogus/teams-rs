@@ -143,10 +143,6 @@ fn attr_values(html: &str, name: &str) -> Vec<String> {
     out
 }
 
-/// Convert a Teams HTML message body into readable plain text. This is a
-/// deliberately small pass: strip tags, decode the handful of entities Teams
-/// emits, and collapse whitespace. Rich rendering can come later.
-
 /// Escape text for embedding in message HTML.
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
@@ -767,6 +763,9 @@ mod href_tests {
     }
 }
 
+/// Convert a Teams HTML message body into readable plain text. This is a
+/// deliberately small pass: strip tags, decode the handful of entities Teams
+/// emits, and collapse whitespace. Rich rendering can come later.
 pub fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut chars = html.chars().peekable();

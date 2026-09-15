@@ -151,7 +151,7 @@ fn time_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>,
         Some(serde_json::Value::String(s)) if !s.is_empty() => Some(s),
         Some(serde_json::Value::Number(n)) => n
             .as_i64()
-            .and_then(|ms| chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms))
+            .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
             .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         _ => None,
     })

@@ -420,7 +420,7 @@ impl AppRoot {
                 people.push((id.clone(), name));
             }
         }
-        people[1..].sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        people[1..].sort_by_key(|a| a.1.to_lowercase());
         let mut list = v_flex().p(px(4.)).gap(px(1.)).min_w(px(240.)).max_h(px(420.));
         list = list.child(
             div()

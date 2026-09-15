@@ -102,6 +102,7 @@ impl AppRoot {
     /// A message's code block, like the official client's: a header with
     /// the language and Copy, then the code in a monospaced, selectable
     /// block that keeps its whitespace.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_code_block(&self, msg_id: &str, n: usize, language: Option<&str>, code: String, lead: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let hover_bg = t.overlay;
         let (label, fence_lang) = match language.map(|l| l.to_ascii_lowercase()) {
@@ -1009,9 +1010,7 @@ impl AppRoot {
     /// Create the stand-in participants for `keys` that don't exist yet.
     pub(super) fn ensure_copy_handles(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
         for key in keys {
-            if !self.copy_handles.contains_key(&key) {
-                self.copy_handles.insert(key, gpui_base::TextSelectionHandle::new("", cx));
-            }
+            self.copy_handles.entry(key).or_insert_with(|| gpui_base::TextSelectionHandle::new("", cx));
         }
     }
 
