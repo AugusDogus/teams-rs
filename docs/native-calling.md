@@ -154,6 +154,20 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   second endpoint (`call-probe` with `PROBE_SHARE=1`); the GUI subscribes
   to the share source and shows it on the stage.
 
+- [x] **Being seen.** The SFU forwards a sender's camera to a viewer only
+  when the stream fits what that viewer asked for (its `sr` fmtParams, a
+  gallery tile's being as small as `max-fs=240`, 320x180), and it cannot
+  scale; it relays the largest of its viewers' requests to the sender in the
+  `controlVideoStreaming` notification's `fmtParams`
+  (`KeyFrame=1;max-br=208;max-fps=1500;max-fs=240;...`, a new one whenever a
+  viewer's tile changes). The web client's "vdclc" handling re-configures its
+  encoder to that; the camera loop does the same, picking the largest 16:9
+  size of the usual ladder that fits `max-fs`, capping the rate and bitrate,
+  and remaking the encoder (a keyframe comes with it). Sending a single 720p
+  layer regardless was why the official client showed our avatar while our
+  own viewer (which asks for 720p) saw us fine. Verified with a viewer probe
+  asking for 180p (`TEAMS_DEBUG_MAX_FS=240`).
+
 - [x] **Receiving video.** The SFU routes a participant's camera onto one
   of our receive slots only on request. The web client's "source request"
   goes over its *media control plane*: a `main-channel` SCTP data channel

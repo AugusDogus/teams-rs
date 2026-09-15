@@ -176,6 +176,50 @@ pub struct MediaOptions {
 }
 
 /// A live media session. Drop to stop everything.
+/// What the SFU's viewers can take of our camera, as its
+/// `controlVideoStreaming` relays it: the frame size in macroblocks, the
+/// rate in hundredths of a frame a second, the bitrate in kbit/s. The SFU
+/// forwards nothing larger, so the encoder follows these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoCaps {
+    pub max_fs: u32,
+    pub max_fps: u32,
+    pub max_br_kbps: u32,
+}
+
+impl VideoCaps {
+    /// `KeyFrame=1;max-br=208;max-fps=1500.000000;max-fs=240;...`; what isn't
+    /// named is left uncapped.
+    pub fn parse(fmt: &str) -> Self {
+        let mut caps = Self { max_fs: u32::MAX, max_fps: u32::MAX, max_br_kbps: u32::MAX };
+        for kv in fmt.split(';') {
+            let Some((k, v)) = kv.split_once('=') else { continue };
+            let v: Option<u32> = v.trim().parse::<f64>().ok().map(|f| f.max(0.) as u32);
+            match (k.trim(), v) {
+                ("max-fs", Some(v)) => caps.max_fs = v,
+                ("max-fps", Some(v)) => caps.max_fps = v,
+                ("max-br", Some(v)) => caps.max_br_kbps = v,
+                _ => {}
+            }
+        }
+        caps
+    }
+
+    /// The largest 16:9 size of the usual ladder that fits `max_fs` (and
+    /// the source), with the bitrate that suits it, capped by `max_br`.
+    pub fn target(&self, src_w: usize, src_h: usize) -> (usize, usize, u32) {
+        const LADDER: [(usize, usize, u32); 7] = [(1280, 720, 1_200), (960, 540, 800), (854, 480, 600), (640, 360, 400), (480, 270, 250), (320, 180, 150), (160, 90, 60)];
+        let fits = |w: usize, h: usize| (w.div_ceil(16) * h.div_ceil(16)) as u32 <= self.max_fs;
+        let (w, h, br) = LADDER.iter().copied().find(|&(w, h, _)| fits(w, h) && w <= src_w.max(160) && h <= src_h.max(90)).unwrap_or(LADDER[6]);
+        (w, h, br.min(self.max_br_kbps.max(50)))
+    }
+
+    /// Frames a second, at most.
+    pub fn fps(&self) -> f32 {
+        (self.max_fps as f32 / 100.).clamp(1., 60.)
+    }
+}
+
 pub struct RustMedia {
     offer: String,
     cmd_tx: mpsc::Sender<Cmd>,
@@ -198,6 +242,8 @@ pub struct RustMedia {
     /// The camera's background effect, read by the capture each frame so
     /// it can change without the camera restarting.
     background: Arc<Mutex<crate::call::background::Background>>,
+    /// What the SFU asks of the camera's encoding (none until it has).
+    camera_caps: Arc<Mutex<Option<VideoCaps>>>,
     /// Set to true to stop the running screen-share threads.
     screen_stop: Arc<AtomicBool>,
     /// True while a screen share is running.
@@ -267,6 +313,7 @@ impl RustMedia {
         let camera_stop = Mutex::new(None);
         let camera_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let background = Arc::new(Mutex::new(Default::default()));
+        let camera_caps = Arc::new(Mutex::new(None));
         let screen_stop = Arc::new(AtomicBool::new(false));
         let sharing = Arc::new(AtomicBool::new(false));
         let keyframe_wanted = Arc::new(AtomicBool::new(false));
@@ -337,6 +384,7 @@ impl RustMedia {
             camera_stop,
             camera_gen,
             background,
+            camera_caps,
             screen_stop,
             sharing,
             keyframe_wanted,
@@ -433,6 +481,14 @@ impl RustMedia {
         self.video.clone()
     }
 
+    /// What the SFU wants of the camera's encoding; the capture follows it
+    /// from its next frame.
+    pub fn set_camera_caps(&self, caps: VideoCaps) {
+        if let Ok(mut c) = self.camera_caps.lock() {
+            *c = Some(caps);
+        }
+    }
+
     /// Change the camera's background effect while it runs.
     pub fn set_background(&self, background: crate::call::background::Background) {
         if let Ok(mut b) = self.background.lock() {
@@ -465,11 +521,12 @@ impl RustMedia {
         let gen = self.camera_gen.clone();
         let keyframe_wanted = self.keyframe_wanted.clone();
         let background = self.background.clone();
+        let caps = self.camera_caps.clone();
         let stop2 = stop.clone();
         let thread = std::thread::Builder::new()
             .name("teams-camera".into())
             .spawn(move || {
-                if let Err(e) = camera_loop(source, background, video_tx, video, keyframe_wanted, stop2, gen, my_gen) {
+                if let Err(e) = camera_loop(source, background, caps, video_tx, video, keyframe_wanted, stop2, gen, my_gen) {
                     log::warn!("camera loop ended: {e:#}");
                 }
             });
@@ -1593,6 +1650,37 @@ impl FrameSource {
 }
 
 /// RGB8 → BGRA8 (opaque) into `out`, resized as needed.
+/// `src` (`w` by `h` RGB) shrunk to `dw` by `dh` into `out`, each output
+/// pixel the average of the source pixels its cell covers.
+fn resize_rgb(src: &[u8], w: usize, h: usize, dw: usize, dh: usize, out: &mut Vec<u8>) {
+    out.clear();
+    out.resize(dw * dh * 3, 0);
+    if w == 0 || h == 0 || dw == 0 || dh == 0 {
+        return;
+    }
+    for oy in 0..dh {
+        let y0 = oy * h / dh;
+        let y1 = ((oy + 1) * h / dh).max(y0 + 1).min(h);
+        for ox in 0..dw {
+            let x0 = ox * w / dw;
+            let x1 = ((ox + 1) * w / dw).max(x0 + 1).min(w);
+            let (mut sum, mut n) = ([0u32; 3], 0u32);
+            for y in y0..y1 {
+                for px in src[(y * w + x0) * 3..(y * w + x1) * 3].chunks_exact(3) {
+                    sum[0] += u32::from(px[0]);
+                    sum[1] += u32::from(px[1]);
+                    sum[2] += u32::from(px[2]);
+                    n += 1;
+                }
+            }
+            let o = (oy * dw + ox) * 3;
+            for c in 0..3 {
+                out[o + c] = ((sum[c] + n / 2) / n.max(1)) as u8;
+            }
+        }
+    }
+}
+
 fn rgb_to_bgra(rgb: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     out.resize(w * h * 4, 255);
     for (i, px) in rgb.chunks_exact(3).enumerate() {
@@ -1687,6 +1775,7 @@ impl Drop for CameraPreview {
 fn camera_loop(
     source: CameraSource,
     background: Arc<Mutex<crate::call::background::Background>>,
+    caps: Arc<Mutex<Option<VideoCaps>>>,
     video_tx: mpsc::Sender<VideoOut>,
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
@@ -1703,13 +1792,22 @@ fn camera_loop(
     };
     let mut effect = crate::call::background::BackgroundEffect::new(background.lock().map(|b| b.clone()).unwrap_or_default());
 
-    let cfg = EncoderConfig::new()
-        .usage_type(UsageType::CameraVideoRealTime)
-        .rate_control_mode(RateControlMode::Bitrate)
-        .bitrate(BitRate::from_bps(1_200_000))
-        .max_frame_rate(FrameRate::from_hz(fps as f32))
-        .profile(Profile::Baseline);
-    let mut enc = Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).context("h264 encoder")?;
+    let make_encoder = |kbps: u32, fps: f32| -> Result<Encoder> {
+        let cfg = EncoderConfig::new()
+            .usage_type(UsageType::CameraVideoRealTime)
+            .rate_control_mode(RateControlMode::Bitrate)
+            .bitrate(BitRate::from_bps(kbps * 1000))
+            .max_frame_rate(FrameRate::from_hz(fps))
+            .profile(Profile::Baseline);
+        Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).context("h264 encoder")
+    };
+    let mut enc = make_encoder(1_200, fps as f32)?;
+    // The size, rate and bitrate the SFU last asked for; none until it has
+    // (it forwards nothing it hasn't asked for).
+    let mut applied: Option<VideoCaps> = None;
+    let mut target: Option<(usize, usize, u32)> = None;
+    let mut scaled: Vec<u8> = Vec::new();
+    let mut last_sent_at: Option<Instant> = None;
 
     // RTP time follows the wall clock at capture, not a frame counter: if
     // capture/encode falls behind the camera rate, counting frames stamps
@@ -1747,6 +1845,34 @@ fn camera_loop(
         if let Ok(mut v) = video.lock() {
             v.frames.insert(LOCAL_PREVIEW, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq });
         }
+
+        // What the SFU wants: the size and rate its viewers can take. A
+        // change remakes the encoder (a keyframe comes with it).
+        let wanted = caps.lock().ok().and_then(|c| *c);
+        if wanted != applied {
+            applied = wanted;
+            target = wanted.map(|c| c.target(w, h));
+            if let Some(c) = wanted {
+                let (tw, th, kbps) = c.target(w, h);
+                log::info!("camera: the SFU asks for at most {} macroblocks, {:.0} fps, {} kbit/s: encoding {tw}x{th} at {kbps} kbit/s", c.max_fs, c.fps(), c.max_br_kbps);
+                enc = make_encoder(kbps, c.fps().min(fps as f32))?;
+            }
+        }
+        if let Some(c) = wanted {
+            // The rate the viewers asked for: frames beyond it are skipped.
+            let interval = Duration::from_secs_f32(1. / c.fps());
+            if last_sent_at.is_some_and(|t| t.elapsed() + Duration::from_millis(3) < interval) {
+                continue;
+            }
+        }
+        last_sent_at = Some(Instant::now());
+        let (rgb, w, h) = match target {
+            Some((tw, th, _)) if (tw, th) != (w, h) => {
+                resize_rgb(rgb, w, h, tw, th, &mut scaled);
+                (scaled.as_slice(), tw, th)
+            }
+            _ => (rgb, w, h),
+        };
 
         // Encode + send.
         if keyframe_wanted.swap(false, Ordering::Relaxed) {
@@ -2040,5 +2166,35 @@ fn pick_config(dev: &cpal::Device, input: bool) -> Result<cpal::SupportedStreamC
         } else {
             dev.default_output_config().context("output config")
         },
+    }
+}
+
+#[cfg(test)]
+mod caps_tests {
+    use super::*;
+
+    #[test]
+    fn the_sfus_fmt_params_pick_a_size_from_the_ladder() {
+        let caps = VideoCaps::parse("KeyFrame=1;max-br=208;max-fps=1500.000000;max-fs=240;max-mbps=3600;sequence-number=0;ssrc=2744723179;profile-level-id=42C02A;packetization-mode=1");
+        assert_eq!(caps, VideoCaps { max_fs: 240, max_fps: 1500, max_br_kbps: 208 });
+        assert_eq!(caps.target(1280, 720), (320, 180, 150));
+        assert_eq!(caps.fps(), 15.);
+        let caps = VideoCaps::parse("max-fs=920;max-fps=3000;max-br=2000");
+        assert_eq!(caps.target(1280, 720), (640, 360, 400));
+        let caps = VideoCaps::parse("max-fs=3600;max-fps=3000;max-br=1000");
+        assert_eq!(caps.target(1280, 720), (1280, 720, 1000));
+        assert_eq!(caps.target(640, 360), (640, 360, 400), "never above the source");
+        assert_eq!(VideoCaps::parse("nothing").target(1280, 720), (1280, 720, 1200));
+    }
+
+    #[test]
+    fn resize_averages_cells() {
+        let mut rgb = Vec::new();
+        for _ in 0..2 {
+            rgb.extend_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255]);
+        }
+        let mut out = Vec::new();
+        resize_rgb(&rgb, 4, 2, 2, 1, &mut out);
+        assert_eq!(out, vec![255, 0, 0, 0, 0, 255]);
     }
 }

@@ -658,7 +658,7 @@ async fn run_call(
                     if let Some(controls) = video_controls_from_frame(&frame) {
                         // Our own sources are named by the same ids as the
                         // `x-source-streamid`s of our sections.
-                        for (control, source) in controls {
+                        for (control, source, fmt) in controls {
                             let source = source.to_string();
                             let slot = if Some(&source) == subs.camera_msid.as_ref() {
                                 Some(CAMERA_SLOT)
@@ -667,8 +667,14 @@ async fn run_call(
                             } else {
                                 None
                             };
-                            log::info!("SFU video control {control} for source {source} (slot {slot:?})");
+                            let caps = fmt.as_deref().map(crate::call::media::VideoCaps::parse);
+                            log::info!("SFU video control {control} for source {source} (slot {slot:?}): {caps:?}");
                             if let (0, Some(slot)) = (control, slot) {
+                                // The SFU forwards only what fits its viewers'
+                                // requests, which it relays here: encode at that.
+                                if let (Some(caps), CAMERA_SLOT) = (caps, slot) {
+                                    call.set_camera_caps(caps);
+                                }
                                 call.request_keyframe(slot);
                             }
                         }
@@ -972,8 +978,10 @@ fn sending_source(participant: &serde_json::Value, my_endpoint: &str, label: &st
 /// Participants mentioned by a `rosterUpdate` frame. Teams sends the full
 /// roster once (in the join response) and only *deltas* afterwards, so this
 /// `controlVideoStreaming` notifications: the SFU telling us which of our
-/// sources to (re)start, as `(control, sourceId)`; control 0 = start.
-fn video_controls_from_frame(frame: &str) -> Option<Vec<(i64, i64)>> {
+/// sources to (re)start, as `(control, sourceId, fmtParams)`; control 0 =
+/// start, and `fmtParams` (`max-fs=240;max-fps=1500;max-br=208;...`) says
+/// what its viewers can take, the largest of them.
+fn video_controls_from_frame(frame: &str) -> Option<Vec<(i64, i64, Option<String>)>> {
     let data = frame.splitn(4, ':').nth(3)?;
     let outer: serde_json::Value = serde_json::from_str(data).ok()?;
     if !outer.get("url").and_then(|u| u.as_str())?.contains("controlVideoStreaming") {
@@ -984,7 +992,14 @@ fn video_controls_from_frame(frame: &str) -> Option<Vec<(i64, i64)>> {
         body.pointer("/controlVideoStreaming/controlInfo")?
             .as_array()?
             .iter()
-            .filter_map(|c| Some((c.get("control")?.as_i64()?, c.get("sourceId")?.as_i64()?)))
+            .filter_map(|c| {
+                let fmt = c
+                    .get("fmtParams")
+                    .and_then(|f| f.as_str())
+                    .or_else(|| c.get("fmtParamsList").and_then(|l| l.as_array()).and_then(|l| l.first()).and_then(|f| f.as_str()))
+                    .map(str::to_string);
+                Some((c.get("control")?.as_i64()?, c.get("sourceId")?.as_i64()?, fmt))
+            })
             .collect(),
     )
 }
@@ -1068,9 +1083,12 @@ fn send_source_request(call: &RustMedia, mid: usize, stream_msid: &str, source_i
         Err(_) => json!(stream_msid),
     };
     let _ = mid;
+    // TEAMS_DEBUG_MAX_FS=<macroblocks>: a smaller cap, to see what the SFU
+    // forwards to a viewer asking for less than the sender sends.
+    let max_fs: i64 = std::env::var("TEAMS_DEBUG_MAX_FS").ok().and_then(|v| v.parse().ok()).unwrap_or(3600);
     call.send_mcp(&[json!({"type": "sr", "controlVideoStreaming": {"sequenceNumber": seq, "controlInfo": {
         "sourceId": source_id, "streamMsid": msid,
-        "fmtParams": [{"max-fs": 3600, "max-mbps": 108000, "max-fps": 3000}]}}})]);
+        "fmtParams": [{"max-fs": max_fs, "max-mbps": max_fs * 30, "max-fps": 3000}]}}})]);
 }
 
 /// Line up our receive slots with who's sending: subscribe the first remote
