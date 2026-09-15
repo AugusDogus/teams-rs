@@ -36,6 +36,10 @@ pub(super) struct MattingSetup {
     cancel: Arc<AtomicBool>,
 }
 
+/// Whether a fetch thread is running: a second isn't started over it (a
+/// cancelled one may still be finishing its current read).
+static FETCHING: AtomicBool = AtomicBool::new(false);
+
 fn megabytes(bytes: u64) -> String {
     format!("{} MB", (bytes + (1 << 19)) >> 20)
 }
@@ -63,6 +67,11 @@ impl AppRoot {
     /// task that keeps the dialog's progress fresh and finishes it.
     pub(super) fn start_matting_download(&mut self, cx: &mut Context<Self>) {
         let Some(setup) = self.matting_setup.as_mut() else { return };
+        if FETCHING.swap(true, Ordering::AcqRel) {
+            setup.phase = SetupPhase::Failed("The previous download is still stopping. Try again in a moment.".into());
+            cx.notify();
+            return;
+        }
         setup.phase = SetupPhase::Downloading;
         setup.cancel.store(false, Ordering::Relaxed);
         let packs = setup.plan.missing();
@@ -92,6 +101,7 @@ impl AppRoot {
                 if let Ok(mut r) = result2.lock() {
                     *r = Some(outcome);
                 }
+                FETCHING.store(false, Ordering::Release);
             })
             .ok();
         cx.spawn(async move |this, cx| loop {

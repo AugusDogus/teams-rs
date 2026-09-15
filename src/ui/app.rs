@@ -1640,6 +1640,8 @@ struct PreJoin {
     camera_device: Option<u32>,
     /// The camera's background effect, from the preference.
     background: crate::call::background::Background,
+    /// A hold on the matting engine, warmed as the screen opened.
+    matting: Option<crate::call::background::MattingLease>,
     inputs: Vec<AudioDevice>,
     outputs: Vec<AudioDevice>,
     /// Cameras, as picker entries (id = V4L2 index).
@@ -1668,6 +1670,7 @@ impl PreJoin {
             speaker_device: None,
             camera_device: None,
             background: Default::default(),
+            matting: None,
             inputs,
             outputs,
             cameras,

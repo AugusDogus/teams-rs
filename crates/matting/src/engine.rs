@@ -118,7 +118,7 @@ impl Engine {
             if self.gone >= GONE_FRAMES {
                 log::info!("matting: the person left view; looking for them again");
                 if let Some(d) = &mut self.dump {
-                    d.event("the person left view (score below zero for 15 frames)");
+                    d.event("the person left view (score below the presence threshold for 15 frames)");
                 }
                 self.tracker.reset();
                 self.present = false;

@@ -140,9 +140,30 @@ struct Mailbox {
 /// The matting kept for the process: loading the model takes seconds (the
 /// NVIDIA helper about eight), so the one engine serves the pre-join
 /// preview and then the call, and outlives a camera restart by a moment.
+/// It lives while any [`MattingLease`] does; [`LINGER`] after the last is
+/// dropped, a reaper lets it go.
 static SHARED: Mutex<Option<Arc<Matting>>> = Mutex::new(None);
 /// How long an unused engine is kept before it is let go.
 const LINGER: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// A hold on the process's engine (see [`Matting::shared`]). Dropping it
+/// arms the reaper; the engine itself is dropped on the reaper's thread,
+/// never on the dropper's (a join on the model thread, and for the NVIDIA
+/// helper a wait on its process).
+pub struct MattingLease(Arc<Matting>);
+
+impl std::ops::Deref for MattingLease {
+    type Target = Matting;
+    fn deref(&self) -> &Matting {
+        &self.0
+    }
+}
+
+impl Drop for MattingLease {
+    fn drop(&mut self) {
+        Matting::release_later();
+    }
+}
 
 /// Where the process's matting engine stands, for the camera tile to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,43 +197,43 @@ pub struct Matting {
 }
 
 impl Matting {
-    /// The process's engine, started under `plan` if it isn't running.
-    pub fn shared(plan: Plan) -> Arc<Matting> {
+    /// A lease on the process's engine, started under `plan` if it isn't
+    /// running (or has stopped).
+    pub fn shared(plan: Plan) -> MattingLease {
         let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(m) = slot.as_ref().filter(|m| m.alive()) {
-            return m.clone();
+            return MattingLease(m.clone());
         }
         let m = Arc::new(Matting::start(plan));
         *slot = Some(m.clone());
-        m
+        MattingLease(m)
     }
 
     /// Start the process's engine ahead of the camera (the pre-join screen
-    /// opening with a background chosen), so it is ready when the camera is.
-    pub fn warm() {
+    /// opening with a background chosen), so it is ready when the camera
+    /// is; the lease keeps it while the pre-join screen is up.
+    pub fn warm() -> Option<MattingLease> {
         let plan = Plan::for_this_machine();
-        if plan.ready() {
-            let _ = Matting::shared(plan);
-        }
+        plan.ready().then(|| Matting::shared(plan))
     }
 
-    /// Let the process's engine go now (the background was turned off).
-    pub fn release() {
-        let taken = SHARED.lock().unwrap_or_else(|e| e.into_inner()).take();
-        drop(taken);
-    }
-
-    /// Let the process's engine go after [`LINGER`], unless something has
-    /// taken it up again by then.
-    pub fn release_later() {
+    /// Let the process's engine go after [`LINGER`], unless a lease has
+    /// been taken again by then. The drop happens here, on this thread.
+    fn release_later() {
         std::thread::Builder::new()
             .name("teams-matting-linger".into())
             .spawn(|| {
                 std::thread::sleep(LINGER);
-                let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-                if slot.as_ref().is_some_and(|m| Arc::strong_count(m) == 1) {
+                let idle = {
+                    let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+                    match slot.as_ref() {
+                        Some(m) if Arc::strong_count(m) == 1 => slot.take(),
+                        _ => None,
+                    }
+                };
+                if idle.is_some() {
                     log::info!("background: the matting engine has been idle for {}s; letting it go", LINGER.as_secs());
-                    *slot = None;
+                    drop(idle);
                 }
             })
             .ok();
@@ -233,7 +254,12 @@ impl Matting {
             .name("teams-matting".into())
             .spawn(move || {
                 if let Err(e) = matting_thread(plan, &inbox2, &latest2) {
-                    log::warn!("background: matting stopped, the camera goes out as it is: {e:#}");
+                    log::warn!("background: matting stopped ({e:#}); with a background on, the room alone goes out");
+                    // No alpha from a dead engine: the last one must not go
+                    // on compositing over a moving person.
+                    if let Ok(mut l) = latest2.lock() {
+                        *l = None;
+                    }
                 }
             })
             .ok();
@@ -317,17 +343,17 @@ trait Matter {
 }
 
 fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<Option<Arc<AlphaFrame>>>) -> Result<()> {
-    let mut matter: Box<dyn Matter> = match plan.backend {
+    let (mut matter, backend): (Box<dyn Matter>, Backend) = match plan.backend {
         Backend::Nvidia => match Helper::start(&plan) {
-            Ok(h) => Box::new(h),
+            Ok(h) => (Box::new(h), Backend::Nvidia),
             Err(e) => {
                 log::warn!("background: the NVIDIA helper didn't start ({e:#}); matting on WebGPU instead");
                 let fallback = Plan::webgpu();
                 anyhow::ensure!(fallback.ready(), "the WebGPU weights aren't fetched either");
-                Box::new(Local::start(&fallback)?)
+                (Box::new(Local::start(&fallback)?), Backend::WebGpu)
             }
         },
-        Backend::WebGpu => Box::new(Local::start(&plan)?),
+        Backend::WebGpu => (Box::new(Local::start(&plan)?), Backend::WebGpu),
     };
     let (mut frames, mut spent, mut reported) = (0u32, 0f32, Instant::now());
     while let Some(job) = next_job(inbox) {
@@ -335,6 +361,11 @@ fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<
             Job::Frame(f) => f,
             Job::Reset => {
                 matter.reset()?;
+                // Here, after any frame that was in flight: an alpha of the
+                // old camera can't land on the new one.
+                if let Ok(mut l) = latest.lock() {
+                    *l = None;
+                }
                 continue;
             }
         };
@@ -346,7 +377,7 @@ fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<
         frames += 1;
         spent += started.elapsed().as_secs_f32() * 1000.;
         if reported.elapsed().as_secs() >= 10 {
-            log::info!("background: matting {:.1} ms a frame over {frames} frames ({:?})", spent / frames.max(1) as f32, plan.backend);
+            log::info!("background: matting {:.1} ms a frame over {frames} frames ({backend:?})", spent / frames.max(1) as f32);
             frames = 0;
             spent = 0.;
             reported = Instant::now();
@@ -428,12 +459,24 @@ impl Helper {
                 })
                 .ok();
         }
-        let stdin = std::io::BufWriter::with_capacity(1 << 20, child.stdin.take().context("the helper's input")?);
-        let mut stdout = std::io::BufReader::with_capacity(1 << 20, child.stdout.take().context("the helper's output")?);
         let started = Instant::now();
-        let (side, alpha_side) = protocol::read_hello(&mut stdout).context("waiting for the helper to load")?;
-        anyhow::ensure!(side as usize == teams_matting::SIDE, "the helper runs at {side}, not {}", teams_matting::SIDE);
-        log::info!("background: the NVIDIA helper is ready in {:.1} s (alpha at {alpha_side})", started.elapsed().as_secs_f32());
+        let ready = (|| -> Result<(std::io::BufWriter<std::process::ChildStdin>, std::io::BufReader<std::process::ChildStdout>, u32)> {
+            let stdin = std::io::BufWriter::with_capacity(1 << 20, child.stdin.take().context("the helper's input")?);
+            let mut stdout = std::io::BufReader::with_capacity(1 << 20, child.stdout.take().context("the helper's output")?);
+            let (side, alpha_side) = protocol::read_hello(&mut stdout).context("waiting for the helper to load")?;
+            anyhow::ensure!(side as usize == teams_matting::SIDE, "the helper runs at {side}, not {}", teams_matting::SIDE);
+            log::info!("background: the NVIDIA helper is ready in {:.1} s (alpha at {alpha_side})", started.elapsed().as_secs_f32());
+            Ok((stdin, stdout, side))
+        })();
+        let (stdin, stdout, side) = match ready {
+            Ok(r) => r,
+            Err(e) => {
+                // A helper that didn't come up is reaped, not left as a zombie.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        };
         Ok(Self { child, stdin: Some(stdin), stdout, side, alpha: Vec::new(), scratch: Vec::new() })
     }
 }
@@ -572,8 +615,13 @@ fn box_blur_cols(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
 
 /// The effect a camera loop applies to each frame it captures.
 pub struct BackgroundEffect {
+    /// What was asked for (what [`Self::background`] reports, and what a
+    /// caller compares its wish against).
+    requested: Background,
+    /// What is in effect: the request, or what it fell back to (blur for
+    /// an unreadable picture; off without the weights).
     background: Background,
-    matting: Option<Arc<Matting>>,
+    matting: Option<MattingLease>,
     picture: Option<Picture>,
     blur: Blur,
     square: Vec<u8>,
@@ -589,6 +637,7 @@ impl BackgroundEffect {
     /// call goes on).
     pub fn new(background: Background) -> Self {
         let mut effect = Self {
+            requested: Background::Off,
             background: Background::Off,
             matting: None,
             picture: None,
@@ -606,26 +655,30 @@ impl BackgroundEffect {
     /// loaded across a switch between blur and a picture, and is started
     /// (shared with the process) when the effect comes on.
     pub fn set(&mut self, background: Background) {
-        if background == self.background {
+        if background == self.requested {
             return;
         }
+        self.requested = background.clone();
         if background == Background::Off {
             self.background = Background::Off;
             self.picture = None;
             self.matting = None;
-            Matting::release_later();
             return;
         }
         self.picture = None;
-        if let Background::Image(path) = &background {
-            match Picture::load(path) {
-                Ok(p) => self.picture = Some(p),
+        let background = match &background {
+            Background::Image(path) => match Picture::load(path) {
+                Ok(p) => {
+                    self.picture = Some(p);
+                    background
+                }
                 Err(e) => {
                     log::warn!("background: the picture can't be used, blurring instead: {e:#}");
-                    return self.set(Background::Blur);
+                    Background::Blur
                 }
-            }
-        }
+            },
+            _ => background,
+        };
         if self.matting.is_none() {
             let plan = Plan::for_this_machine();
             if !plan.ready() {
@@ -642,8 +695,10 @@ impl BackgroundEffect {
         self.background = background;
     }
 
+    /// What was asked for (a fallback in effect doesn't change it, so a
+    /// caller comparing its wish against this doesn't ask again each frame).
     pub fn background(&self) -> &Background {
-        &self.background
+        &self.requested
     }
 
     pub fn is_on(&self) -> bool {
@@ -750,14 +805,6 @@ fn composite_rows(rows: &mut [u8], w: usize, h: usize, y0: usize, alpha: Option<
                 };
                 px[c] = (f32::from(px[c]) * m + r * (1. - m)).round().clamp(0., 255.) as u8;
             }
-        }
-    }
-}
-
-impl Drop for BackgroundEffect {
-    fn drop(&mut self) {
-        if self.matting.take().is_some() {
-            Matting::release_later();
         }
     }
 }

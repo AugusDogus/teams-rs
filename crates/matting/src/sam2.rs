@@ -222,7 +222,7 @@ fn bank(frame: u64, cond: &Remembered, recent: &VecDeque<Remembered>, g: Geometr
 pub struct Step {
     /// `alpha` by `alpha` (see [`Geometry::alpha`]), 0 room to 1 person.
     pub alpha: Vec<f32>,
-    /// SAM 2's object score: above zero, the person is in view.
+    /// SAM 2's object score: above [`MIN_OBJECT_SCORE`], the person is in view.
     pub score: f32,
 }
 
@@ -510,9 +510,11 @@ impl Tracker {
             );
         }
         self.recent.push_back(Remembered { frame, maskmem, obj_ptr, best_iou: ious[best], score });
-        while self.recent.len() > MAX_PTR - 1 {
-            self.recent.pop_front();
-        }
+        // Kept: the last fifteen frames (the pointers' reach) and whatever
+        // the next frame's memory would admit, however far back a run of
+        // doubtful frames (an occlusion) has pushed the confident ones.
+        let keep: std::collections::HashSet<u64> = admitted(frame + 1, &self.recent).into_iter().collect();
+        self.recent.retain(|r| frame + 1 - r.frame <= (MAX_PTR - 1) as u64 || keep.contains(&r.frame));
         Ok(Step { alpha, score })
     }
 }

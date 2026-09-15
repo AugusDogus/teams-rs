@@ -205,14 +205,17 @@ impl VideoCaps {
         caps
     }
 
-    /// The largest 16:9 size of the usual ladder that fits `max_fs` (and
-    /// the source), with the bitrate that suits it (what the web client
-    /// spends at each size when the SFU allows it), capped by `max_br`.
+    /// The largest height of the usual ladder whose frame, at the source's
+    /// own aspect, fits `max_fs` (and the source), with the bitrate that
+    /// suits it (what the web client spends at each size when the SFU
+    /// allows it), capped by `max_br`. A 4:3 camera stays 4:3.
     pub fn target(&self, src_w: usize, src_h: usize) -> (usize, usize, u32) {
-        const LADDER: [(usize, usize, u32); 7] = [(1280, 720, 2_500), (960, 540, 1_500), (854, 480, 1_000), (640, 360, 700), (480, 270, 400), (320, 180, 250), (160, 90, 100)];
+        const LADDER: [(usize, u32); 7] = [(720, 2_500), (540, 1_500), (480, 1_000), (360, 700), (270, 400), (180, 250), (90, 100)];
+        let aspect = if src_w > 0 && src_h > 0 { src_w as f64 / src_h as f64 } else { 16. / 9. };
+        let width = |h: usize| (((h as f64 * aspect / 2.).round() as usize) * 2).max(2);
         let fits = |w: usize, h: usize| (w.div_ceil(16) * h.div_ceil(16)) as u32 <= self.max_fs;
-        let (w, h, br) = LADDER.iter().copied().find(|&(w, h, _)| fits(w, h) && w <= src_w.max(160) && h <= src_h.max(90)).unwrap_or(LADDER[6]);
-        (w, h, br.min(self.max_br_kbps.max(50)))
+        let (h, br) = LADDER.iter().copied().find(|&(h, _)| fits(width(h), h) && h <= src_h.max(90)).unwrap_or(LADDER[6]);
+        (width(h), h, br.min(self.max_br_kbps.max(50)))
     }
 
     /// Frames a second, at most.
@@ -1650,7 +1653,6 @@ impl FrameSource {
     }
 }
 
-/// RGB8 → BGRA8 (opaque) into `out`, resized as needed.
 /// `src` (`w` by `h` RGB) shrunk to `dw` by `dh` into `out`, each output
 /// pixel the average of the source pixels its cell covers.
 fn resize_rgb(src: &[u8], w: usize, h: usize, dw: usize, dh: usize, out: &mut Vec<u8>) {
@@ -1682,6 +1684,7 @@ fn resize_rgb(src: &[u8], w: usize, h: usize, dw: usize, dh: usize, out: &mut Ve
     }
 }
 
+/// RGB8 → BGRA8 (opaque) into `out`.
 fn rgb_to_bgra(rgb: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     out.resize(w * h * 4, 255);
     for (i, px) in rgb.chunks_exact(3).enumerate() {
@@ -1724,10 +1727,11 @@ impl CameraPreview {
                 while !stop2.load(Ordering::Relaxed) {
                     match src.next() {
                         Ok((w, h, mut rgb)) => {
-                            if let Ok(b) = background2.lock() {
-                                if *b != *effect.background() {
-                                    effect.set(b.clone());
-                                }
+                            // The wish is copied out before the lock is let go: a
+                            // switch loads a picture or starts the engine.
+                            let wanted = background2.lock().map(|b| b.clone()).unwrap_or_default();
+                            if wanted != *effect.background() {
+                                effect.set(wanted);
                             }
                             effect.apply(&mut rgb, w, h);
                             rgb_to_bgra(&rgb, w, h, &mut bgra);
@@ -1831,11 +1835,12 @@ fn camera_loop(
         if stop.load(Ordering::Relaxed) || !current() {
             break; // a frame that arrived after we were told to stop
         }
-        // The background effect, before the preview and the encoder alike.
-        if let Ok(b) = background.lock() {
-            if *b != *effect.background() {
-                effect.set(b.clone());
-            }
+        // The background effect, before the preview and the encoder alike
+        // (the wish copied out before the lock is let go: a switch loads a
+        // picture or starts the engine).
+        let wanted = background.lock().map(|b| b.clone()).unwrap_or_default();
+        if wanted != *effect.background() {
+            effect.set(wanted);
         }
         effect.apply(&mut rgb_owned, w, h);
         let rgb: &[u8] = &rgb_owned;
@@ -1853,10 +1858,13 @@ fn camera_loop(
         if wanted != applied {
             applied = wanted;
             target = wanted.map(|c| c.target(w, h));
-            if let Some(c) = wanted {
-                let (tw, th, kbps) = c.target(w, h);
+            if let (Some(c), Some((tw, th, kbps))) = (wanted, target) {
                 log::info!("camera: the SFU asks for at most {} macroblocks, {:.0} fps, {} kbit/s: encoding {tw}x{th} at {kbps} kbit/s", c.max_fs, c.fps(), c.max_br_kbps);
-                enc = make_encoder(kbps, c.fps().min(fps as f32))?;
+                match make_encoder(kbps, c.fps().min(fps as f32)) {
+                    Ok(e) => enc = e,
+                    // The camera goes on with the encoder it has rather than dropping out of the call.
+                    Err(e) => log::warn!("camera: a new encoder for {tw}x{th} couldn't be made ({e:#}); keeping the old one"),
+                }
             }
         }
         if let Some(c) = wanted {
@@ -2186,6 +2194,9 @@ mod caps_tests {
         assert_eq!(caps.target(1280, 720), (1280, 720, 1000));
         assert_eq!(caps.target(640, 360), (640, 360, 700), "never above the source");
         assert_eq!(VideoCaps::parse("nothing").target(1280, 720), (1280, 720, 2500));
+        // A 4:3 camera keeps its aspect: the tallest rung that fits, at its own width.
+        assert_eq!(VideoCaps::parse("max-fs=3600").target(640, 480), (640, 480, 1000));
+        assert_eq!(VideoCaps::parse("max-fs=240").target(640, 480), (240, 180, 250));
     }
 
     #[test]

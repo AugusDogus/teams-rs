@@ -148,11 +148,18 @@ impl Pack {
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         let total = self.bytes();
         let mut done = 0u64;
+        // A connection that doesn't come up in twenty seconds, or a whole
+        // file that takes over an hour, is given up rather than held open;
+        // a cancel is seen at every megabyte while data flows.
         let client = reqwest::blocking::Client::builder()
             .user_agent("teams-client")
-            .timeout(None)
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .timeout(std::time::Duration::from_secs(3600))
             .build()
             .context("the download client")?;
+        // Part files are named per attempt: an attempt still stopping
+        // mustn't unlink the next one's file.
+        let attempt = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
         for source in self.sources {
             if source.kept().iter().all(|name| dir.join(name).is_file()) {
                 done += source.bytes();
@@ -163,12 +170,12 @@ impl Pack {
             }
             match source {
                 Source::File { name, url, sha256, .. } => {
-                    let part = dir.join(format!("{name}.part"));
+                    let part = dir.join(format!("{name}.{attempt}.part"));
                     download(&client, url, sha256, &part, &mut |got| progress(done + got, total))?;
                     std::fs::rename(&part, dir.join(name)).with_context(|| format!("keeping {name}"))?;
                 }
                 Source::Wheel { url, sha256, members, .. } => {
-                    let part = dir.join("wheel.part");
+                    let part = dir.join(format!("wheel.{attempt}.part"));
                     download(&client, url, sha256, &part, &mut |got| progress(done + got, total))?;
                     extract(&part, members, &dir)?;
                     let _ = std::fs::remove_file(&part);
@@ -238,7 +245,7 @@ fn extract(path: &Path, members: &[(&str, &str)], dir: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(file).with_context(|| format!("reading {} as a zip", path.display()))?;
     for (inner, name) in members {
         let mut entry = zip.by_name(inner).with_context(|| format!("{inner} isn't in the wheel"))?;
-        let out = dir.join(format!("{name}.part"));
+        let out = dir.join(format!("{name}.{}.part", std::process::id()));
         let mut file = std::fs::File::create(&out).with_context(|| format!("creating {}", out.display()))?;
         std::io::copy(&mut entry, &mut file).with_context(|| format!("extracting {inner}"))?;
         drop(file);

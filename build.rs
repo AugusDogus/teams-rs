@@ -8,7 +8,13 @@ fn main() {
         build_macos_helper();
     }
     // The camera matting's WebGPU provider loads Dawn as a shared object.
+    // Any rerun-if directive replaces cargo's default of rerunning on every
+    // package change, so the sources, the macOS helper's, this script and
+    // the git refs (for the stamp below) are named back in.
     println!("cargo:rerun-if-env-changed=TEAMS_ORT_LIBS");
+    for path in ["build.rs", "build/ort_dylibs.rs", "src", "macos", "Cargo.toml", ".git/HEAD", ".git/refs/heads", ".git/packed-refs"] {
+        println!("cargo:rerun-if-changed={path}");
+    }
     let dawn = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") { "libwebgpu_dawn.dylib" } else { "libwebgpu_dawn.so" };
     ort_dylibs::stage(&[dawn], &[]);
     let secs = SystemTime::now()
@@ -22,9 +28,9 @@ fn main() {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_else(|| "unknown".into());
-    // No rerun-if-changed: cargo's default (any package file changed) keeps the
-    // stamp honest on every rebuild. An explicit .git/HEAD dependency was wrong
-    // — commits move refs/heads/<branch>, not HEAD, so the stamp went stale.
+    // The rerun-if-changed lines above name the sources and the git refs
+    // (refs/heads move on a commit, HEAD on a checkout), which keeps the
+    // stamp honest on every rebuild.
     println!("cargo:rustc-env=BUILD_STAMP={rev}@{secs}");
 }
 
