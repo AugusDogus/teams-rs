@@ -3218,11 +3218,16 @@ impl AppRoot {
     /// that opened them: `home` is the window's own pane.
     pub(super) fn render_global_overlays(&mut self, home: Pane, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
-        if self.overlays_pane != home {
+        // The thread pane is drawn inside the main window.
+        let opened_in = match self.overlays_pane {
+            Pane::Thread => Pane::Main,
+            p => p,
+        };
+        if opened_in != home {
             return out;
         }
         let prev = self.pane;
-        self.enter(home);
+        self.enter(self.overlays_pane);
         if let Some(state) = self.profile_card.clone() {
             out.push(self.render_profile_card(state, cx).into_any_element());
         }
