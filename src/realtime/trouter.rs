@@ -218,8 +218,13 @@ async fn connect_once(
                 }
             }
             "3" => {
-                if !id.is_empty() {
-                    ws.send(Message::Text(format!("6:::{id}"))).await.ok();
+                // A pushed request wants a response, as an HTTP one would;
+                // the web client answers every one with a 200, and an
+                // endpoint that never answers is one the service can't
+                // deliver to.
+                if let Some(reply) = push_reply(data) {
+                    log::debug!("trouter: answered push {}", &reply[4..reply.find(",").unwrap_or(reply.len())]);
+                    ws.send(Message::Text(reply)).await?;
                 }
                 match parse_push(data) {
                     Some(ev) => {
@@ -279,6 +284,28 @@ async fn register(tokens: &Arc<TokenManager>, epid: &str, surl: &str) -> Result<
         anyhow::bail!("registrar returned {}", resp.status());
     }
     Ok(())
+}
+
+/// The response to a `3:::` pushed request, as the web client sends it:
+/// its id, status 200, the request's correlation vector extended by a
+/// step, the `trouter-request` header echoed, our delay (none: the
+/// request is answered on arrival) and an empty body.
+fn push_reply(data: &str) -> Option<String> {
+    let request: serde_json::Value = serde_json::from_str(data).ok()?;
+    let id = request.get("id")?.as_u64()?;
+    let header = |name: &str| request.get("headers").and_then(|h| h.get(name)).and_then(|v| v.as_str());
+    let mut headers = serde_json::Map::new();
+    if let Some(cv) = header("MS-CV") {
+        headers.insert("MS-CV".into(), json!(format!("{cv}.0")));
+    }
+    if let Some(req) = header("trouter-request") {
+        headers.insert("trouter-request".into(), json!(req));
+    }
+    headers.insert("trouter-client".into(), json!("{\"cd\":0}"));
+    Some(format!(
+        "3:::{}",
+        json!({"id": id, "status": 200, "headers": headers, "body": ""})
+    ))
 }
 
 /// Parse a `3:::` push envelope into an event, if it is about a message.
@@ -373,7 +400,7 @@ fn urlencode(s: &str) -> String {
 
 #[cfg(test)]
 mod push_tests {
-    use super::{parse_push, PushKind};
+    use super::{parse_push, push_reply, PushKind};
 
     fn envelope(inner: serde_json::Value) -> String {
         serde_json::json!({ "url": "u", "body": inner.to_string() }).to_string()
@@ -492,5 +519,24 @@ mod push_tests {
         })))
         .unwrap();
         assert_eq!(ev.conversation_id, "19:chan@thread.tacv2");
+    }
+
+    #[test]
+    fn a_pushed_request_is_answered_with_a_200_carrying_its_correlation() {
+        let data = r#"{"id":1000000007,"method":"POST","url":"/v4/f/fixture-route/fixture-endpoint","headers":{"MS-CV":"FixtureCorrelation0001.1","trouter-request":"{\"id\":\"00000000-0000-4000-8000-000000000105\",\"src\":\"192.0.2.11\",\"port\":3443}","X-Trouter-Delivery-Control":"async; ttl=600"},"body":"{}"}"#;
+        let reply = push_reply(data).expect("a request with an id is answered");
+        let (prefix, body) = reply.split_at(4);
+        assert_eq!(prefix, "3:::");
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["id"], 1000000007);
+        assert_eq!(body["status"], 200);
+        assert_eq!(body["headers"]["MS-CV"], "FixtureCorrelation0001.1.0");
+        assert_eq!(
+            body["headers"]["trouter-request"],
+            r#"{"id":"00000000-0000-4000-8000-000000000105","src":"192.0.2.11","port":3443}"#
+        );
+        assert_eq!(body["headers"]["trouter-client"], r#"{"cd":0}"#);
+        assert_eq!(body["body"], "");
+        assert!(push_reply(r#"{"url":"/x"}"#).is_none(), "no id, nothing to answer");
     }
 }
