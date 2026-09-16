@@ -72,7 +72,6 @@ pub struct ChatPane {
     pub(super) reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     pub(super) msg_menu: Option<(MsgLoc, gpui::Point<Pixels>)>,
     pub(super) menu_link: Option<String>,
-    pub(super) thread_resize: Option<(f32, f32)>,
     pub(super) loading_messages_since: Option<std::time::Instant>,
     /// Message being replied to, shown as a chip over the composer.
     pub(super) composing_reply: Option<ReplyTo>,
@@ -216,7 +215,6 @@ impl ChatPane {
             reaction_picker: None,
             msg_menu: None,
             menu_link: None,
-            thread_resize: None,
             loading_messages_since: None,
             composing_reply: None,
             pending_images: Vec::new(),

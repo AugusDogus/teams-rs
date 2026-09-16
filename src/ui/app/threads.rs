@@ -138,7 +138,7 @@ impl AppRoot {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                    chat!(this).thread_resize = Some((f32::from(e.position.x), this.prefs.thread_panel_w));
+                    this.thread_resize = Some((f32::from(e.position.x), this.prefs.thread_panel_w));
                     cx.stop_propagation();
                     cx.notify();
                 }),

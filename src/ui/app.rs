@@ -810,6 +810,10 @@ pub struct AppRoot {
     panes: [ChatPane; 3],
     /// The pane the chat code acts on (`chat!`), set at every way in.
     pane: Pane,
+    /// The thread panel's edge being dragged: where the press was and the
+    /// width then. The window's, not a pane's: the handle straddles the
+    /// panel's edge, so the press and the drag can land in either pane.
+    thread_resize: Option<(f32, f32)>,
     /// The pane that opened the layers not bound to one (the profile card,
     /// the GIF picker, the lightbox, the image menu): they draw in its window.
     overlays_pane: Pane,
@@ -1833,6 +1837,7 @@ impl AppRoot {
             drafts_dirty: false,
             panes,
             pane: Pane::Main,
+            thread_resize: None,
             overlays_pane: Pane::Main,
             client,
             rt,
@@ -2583,11 +2588,11 @@ impl AppRoot {
             // no button down ends it.
             if e.pressed_button != Some(gpui::MouseButton::Left) {
                 gpui_base::TextSelection::end(window, cx);
-                chat!(this).thread_resize = None;
+                this.thread_resize = None;
                 this.cal_drag = None;
             }
             this.cal_drag_moved(e.position, cx);
-            if let Some((x0, w0)) = chat!(this).thread_resize {
+            if let Some((x0, w0)) = this.thread_resize {
                 let w = (w0 + (x0 - f32::from(e.position.x))).clamp(280., 720.);
                 if (w - this.prefs.thread_panel_w).abs() > 0.5 {
                     this.prefs.thread_panel_w = w;
@@ -2608,7 +2613,7 @@ impl AppRoot {
             }
         }))
         .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, window, cx| {
-            if e.button == gpui::MouseButton::Left && chat!(this).thread_resize.take().is_some() {
+            if e.button == gpui::MouseButton::Left && this.thread_resize.take().is_some() {
                 this.prefs.save();
                 cx.notify();
             }
