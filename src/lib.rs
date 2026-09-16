@@ -3,6 +3,7 @@ pub mod auth;
 pub mod call;
 pub mod logging;
 pub mod badge;
+pub mod idle;
 pub mod notify;
 pub mod openvsx;
 pub mod player;

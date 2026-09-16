@@ -582,7 +582,7 @@ impl AppRoot {
                 setting_row(
                     theme,
                     "Keep this computer active",
-                    "Tell Teams you're at this computer even while the app isn't focused, so notifications keep coming here instead of to your phone. Off, the phone takes over once the app loses focus.",
+                    "Tell Teams you're at this computer even when it has sat idle, so notifications keep coming here instead of to your phone. Off, the phone takes over after five minutes without input, as with the official client.",
                     always_active_toggle.into_any_element(),
                 ),
                 setting_row(

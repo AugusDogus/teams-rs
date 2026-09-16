@@ -150,12 +150,14 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Install (or refresh) the launcher entry matching the windows' app id,
-/// from the same template as `scripts/install-desktop.sh` (Microsoft Teams
-/// name, `Icon=teams-client`), with `Exec` pointing at the running binary
-/// so `cargo run` builds count too. Without an entry, docks and launchers
+/// Install the launcher entry matching the windows' app id, from the same
+/// template as `scripts/install-desktop.sh` (Microsoft Teams name,
+/// `Icon=teams-client`), with `Exec` pointing at the running binary so a
+/// `cargo run` build counts too. Without an entry, docks and launchers
 /// have no name or icon for us, and clicking a notification leaves GNOME's
-/// "starting" spinner hanging. The scalable icon is (re)installed when
+/// "starting" spinner hanging. An entry whose binary still exists is left
+/// as it is: a test run of another build must not move the launcher off
+/// the build the user installed. The scalable icon is (re)installed when
 /// missing; the script also installs the fixed-size PNGs.
 #[cfg(target_os = "linux")]
 fn ensure_desktop_entry() {
@@ -164,9 +166,15 @@ fn ensure_desktop_entry() {
     let share = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::Path::new(&home).join(".local/share"));
-    let entry = include_str!("../assets/branding/teams-client.desktop").replace("@EXEC@", &exe.display().to_string());
     let path = share.join("applications/teams-client.desktop");
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
+    let installed = std::fs::read_to_string(&path).ok();
+    let installed_binary_exists = installed
+        .as_deref()
+        .and_then(|entry| entry.lines().find_map(|line| line.strip_prefix("Exec=")))
+        .map(|exec| exec.strip_suffix(" %U").unwrap_or(exec))
+        .is_some_and(|binary| std::path::Path::new(binary).exists());
+    let entry = include_str!("../assets/branding/teams-client.desktop").replace("@EXEC@", &exe.display().to_string());
+    if installed.as_deref() != Some(entry.as_str()) && !installed_binary_exists {
         if let Err(e) = std::fs::create_dir_all(share.join("applications")).and_then(|()| std::fs::write(&path, entry)) {
             log::warn!("couldn't install the desktop entry at {}: {e}", path.display());
         }

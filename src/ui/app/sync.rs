@@ -1,16 +1,54 @@
 use super::*;
 
+/// How long without input before the user counts as away: the official
+/// client's `appIdleTimeoutInMs`.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
 impl AppRoot {
-    /// Tell the realtime connection whether the user is at this client (a
-    /// window of ours is active, or the "always active" preference is on):
-    /// it reports that for the presence endpoint, and while a desktop is
-    /// active the service holds the phone's notifications back, as it does
-    /// for the web client.
-    pub(super) fn report_activity(&self, active: bool) {
-        let active = active || self.prefs.always_active;
+    /// Tell the realtime connection whether the user is at this client
+    /// (someone is at the computer, or the "always active" preference is
+    /// on): it reports that for the presence endpoint, and while a desktop
+    /// is active the service holds the phone's notifications back, as it
+    /// does for the web client. A change goes out at once; `force` sends
+    /// the state as it stands, for the heartbeat.
+    pub(super) fn report_activity(&mut self, force: bool) {
+        let active = self.prefs.always_active || self.user_present();
+        if !force && self.activity_reported == Some(active) {
+            return;
+        }
+        self.activity_reported = Some(active);
         if let Some(tx) = &self.trouter_commands {
             let _ = tx.send(crate::realtime::Command::Activity { active });
         }
+    }
+
+    /// Whether someone is at this computer: input within the last five
+    /// minutes, the official client's idle timeout, when the desktop tells
+    /// us the idle time, and else whether one of our windows has focus.
+    fn user_present(&self) -> bool {
+        match self.machine_idle {
+            Some(idle) => idle < IDLE_TIMEOUT,
+            None => self.window_active,
+        }
+    }
+
+    /// Ask the desktop how long the session has been idle, then report the
+    /// activity if the answer changes it.
+    pub(super) fn poll_machine_idle(&mut self, cx: &mut Context<Self>) {
+        let pane = self.pane;
+        self.spawn_api(cx, crate::idle::session_idle(), move |this, result, _cx| {
+            this.enter(pane);
+            this.machine_idle = match result {
+                Ok(idle) => Some(idle),
+                Err(e) => {
+                    if this.machine_idle.is_some() {
+                        log::warn!("idle time unavailable, reporting activity by focus: {e:#}");
+                    }
+                    None
+                }
+            };
+            this.report_activity(false);
+        });
     }
 
     /// Tell the presence service this client is an online endpoint (see

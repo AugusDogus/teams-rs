@@ -1115,6 +1115,13 @@ pub struct AppRoot {
     /// Whether our window is the active one (no notification for the open
     /// chat while it is).
     window_active: bool,
+    /// How long the session has gone without input, when the desktop
+    /// answers (`idle::session_idle`); the activity report follows it.
+    machine_idle: Option<Duration>,
+    /// The last activity state the connection was told, so a change is
+    /// reported the moment it is seen and a steady state only on the
+    /// five-minute heartbeat.
+    activity_reported: Option<bool>,
     /// The activity feed, newest first.
     activity: Vec<ActivityVm>,
     loading_activity: bool,
@@ -1309,8 +1316,8 @@ pub struct Prefs {
     /// Play Teams' notification sound with them.
     #[serde(default = "default_true")]
     pub notification_sound: bool,
-    /// Tell the service this computer is in use even while the app has no
-    /// focus, so notifications keep coming here rather than to the phone.
+    /// Tell the service this computer is in use even when it has sat idle,
+    /// so notifications keep coming here rather than to the phone.
     #[serde(default)]
     pub always_active: bool,
     /// The thread panel's width, dragged at its edge.
@@ -1612,7 +1619,7 @@ impl AppRoot {
             let was_active = std::mem::replace(&mut app.window_active, active);
             log::debug!("window active: {active}");
             if active != was_active {
-                app.report_activity(active);
+                app.report_activity(false);
             }
             // Coming back to the window with a chat open answers that
             // chat's notification, as clicking it would have.
@@ -1818,6 +1825,10 @@ impl AppRoot {
                     if n.is_multiple_of(20) {
                         this.refresh_presence(cx);
                     }
+                    // Whether anyone is at this computer, every half minute.
+                    if n.is_multiple_of(10) {
+                        this.poll_machine_idle(cx);
+                    }
                     // Meeting reminders: what has come due, every half minute.
                     if n.is_multiple_of(10) {
                         this.tick_reminders(cx);
@@ -1833,7 +1844,7 @@ impl AppRoot {
                         let activity = if this.call.is_some() { "InACall" } else { "Available" };
                         this.register_presence_endpoint(activity, cx);
                         // And the connection's word on whether anyone is here.
-                        this.report_activity(this.window_active);
+                        this.report_activity(true);
                     }
                     this.poll_tick = n;
                     this.persist_drafts();
@@ -2016,6 +2027,8 @@ impl AppRoot {
             shared_events: Vec::new(),
             own_events: Vec::new(),
             window_active: true,
+            machine_idle: None,
+            activity_reported: None,
             activity: Vec::new(),
             loading_activity: false,
             activity_scroll: gpui::UniformListScrollHandle::new(),
@@ -2475,8 +2488,8 @@ impl AppRoot {
     pub(super) fn toggle_always_active_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.always_active = !self.prefs.always_active;
         self.prefs.save();
-        // The service hears the new answer now, not at the next focus change.
-        self.report_activity(self.window_active);
+        // The service hears the new answer now, not at the next heartbeat.
+        self.report_activity(true);
         cx.notify();
     }
 
