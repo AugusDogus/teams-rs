@@ -1080,6 +1080,9 @@ pub struct AppRoot {
     pub(super) toggle_flipped: Option<(&'static str, std::time::Instant)>,
     /// Our trouter endpoint id, which presence is registered under.
     endpoint_id: String,
+    /// The realtime connection's commands: the user's activity, which it
+    /// reports for the presence endpoint (see `realtime::Command`).
+    trouter_commands: Option<tokio::sync::mpsc::UnboundedSender<crate::realtime::Command>>,
     /// The once-a-second repaint for a live meeting's timer is running.
     meeting_tick_running: bool,
     /// Same for the status-message input in the avatar menu.
@@ -1603,6 +1606,9 @@ impl AppRoot {
             let active = window.is_window_active();
             let was_active = std::mem::replace(&mut app.window_active, active);
             log::debug!("window active: {active}");
+            if active != was_active {
+                app.report_activity(active);
+            }
             // Coming back to the window with a chat open answers that
             // chat's notification, as clicking it would have.
             if active && !was_active {
@@ -1820,6 +1826,8 @@ impl AppRoot {
                     if n.is_multiple_of(100) && n > 0 {
                         let activity = if this.call.is_some() { "InACall" } else { "Available" };
                         this.register_presence_endpoint(activity, cx);
+                        // And the connection's word on whether anyone is here.
+                        this.report_activity(this.window_active);
                     }
                     this.poll_tick = n;
                     this.persist_drafts();
@@ -1987,6 +1995,7 @@ impl AppRoot {
             followed_fetched_at: None,
             toggle_flipped: None,
             endpoint_id: String::new(),
+            trouter_commands: None,
             meeting_tick_running: false,
             pending_prefill_status: None,
             reaction_usage: store::load("reaction-usage.json").unwrap_or_default(),

@@ -1,3 +1,3 @@
 pub mod trouter;
 
-pub use trouter::{run_trouter, PushKind, PushMessage, TrouterEvent};
+pub use trouter::{run_trouter, Command, PushKind, PushMessage, TrouterEvent};

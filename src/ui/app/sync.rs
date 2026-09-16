@@ -1,6 +1,16 @@
 use super::*;
 
 impl AppRoot {
+    /// Tell the realtime connection whether the user is at this client (a
+    /// window of ours is active): it reports that for the presence
+    /// endpoint, and while a desktop is active the service holds the phone's
+    /// notifications back, as it does for the web client.
+    pub(super) fn report_activity(&self, active: bool) {
+        if let Some(tx) = &self.trouter_commands {
+            let _ = tx.send(crate::realtime::Command::Activity { active });
+        }
+    }
+
     /// Tell the presence service this client is an online endpoint (see
     /// `TeamsClient::register_presence_endpoint`). Re-sent periodically and
     /// when our activity changes; without it the account sits at Away.
@@ -30,7 +40,9 @@ impl AppRoot {
         let tokens = self.client.tokens().clone();
         let epid = uuid::Uuid::new_v4().to_string();
         self.endpoint_id = epid.clone();
-        self.rt.spawn(run_trouter(tokens, epid, tx));
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        self.trouter_commands = Some(cmd_tx);
+        self.rt.spawn(run_trouter(tokens, epid, tx, cmd_rx));
         self.register_presence_endpoint("Available", cx);
         cx.spawn(async move |this, cx| {
             while let Some(ev) = rx.next().await {

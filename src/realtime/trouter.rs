@@ -62,20 +62,43 @@ pub struct PushMessage {
 
 const CLIENT_VERSION: &str = "1415/26080200616";
 
+/// What the app tells the connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Whether the user is at this client. The presence endpoint is
+    /// registered with `activityReporting: Transport`: this connection is
+    /// what reports the activity, as a `user.activity` event the web client
+    /// sends once authenticated and again as the state changes. While a
+    /// desktop is active the service holds the phone's notifications back.
+    Activity { active: bool },
+}
+
 /// Connect and stay connected, reconnecting on failure. Emits a [`TrouterEvent`]
-/// for every new message. `epid` is a stable client endpoint GUID.
+/// for every new message. `epid` is a stable client endpoint GUID. Each
+/// connection reports the user's activity as last commanded.
 pub async fn run_trouter(
     tokens: Arc<TokenManager>,
     epid: String,
     tx: futures::channel::mpsc::UnboundedSender<TrouterEvent>,
+    mut commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
 ) {
+    let mut active = true;
     loop {
-        if let Err(e) = connect_once(&tokens, &epid, &tx).await {
+        if let Err(e) = connect_once(&tokens, &epid, &tx, &mut commands, &mut active).await {
             log::warn!("trouter: {e:#}");
         }
         // Backoff before reconnecting.
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     }
+}
+
+/// The `user.activity` event's text: the state and a correlation vector
+/// (sixteen random bytes in base64, as the web client's).
+fn activity_event(id: u64, active: bool) -> String {
+    use base64::Engine as _;
+    let cv = base64::engine::general_purpose::STANDARD_NO_PAD.encode(uuid::Uuid::new_v4().into_bytes());
+    let state = if active { "active" } else { "inactive" };
+    format!("5:{id}+::{{\"name\":\"user.activity\",\"args\":[{{\"state\":\"{state}\",\"cv\":\"{cv}.0\"}}]}}")
 }
 
 fn now_ms() -> u128 {
@@ -89,6 +112,8 @@ async fn connect_once(
     tokens: &Arc<TokenManager>,
     epid: &str,
     tx: &futures::channel::mpsc::UnboundedSender<TrouterEvent>,
+    commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+    active: &mut bool,
 ) -> Result<()> {
     let tc = json!({"cv":"2026.29.01.1","ua":"TeamsCDL","hr":"","v":CLIENT_VERSION}).to_string();
     let cor_id = uuid::Uuid::new_v4().to_string();
@@ -126,6 +151,14 @@ async fn connect_once(
             _ = ping.tick() => {
                 ping_id += 1;
                 ws.send(Message::Text(format!("5:{ping_id}+::{{\"name\":\"ping\"}}"))).await?;
+                continue;
+            }
+            cmd = commands.recv() => {
+                let Some(Command::Activity { active: now }) = cmd else { break };
+                *active = now;
+                ping_id += 1;
+                ws.send(Message::Text(activity_event(ping_id, now))).await?;
+                log::info!("trouter: reported the user {}", if now { "active" } else { "inactive" });
                 continue;
             }
         };
@@ -176,6 +209,9 @@ async fn connect_once(
                             if let Some(surl) = info.get("surl").and_then(|s| s.as_str()) {
                                 register(tokens, epid, surl).await?;
                                 log::info!("trouter: registered, receiving push notifications");
+                                ping_id += 1;
+                                ws.send(Message::Text(activity_event(ping_id, *active))).await?;
+                                log::info!("trouter: reported the user {}", if *active { "active" } else { "inactive" });
                             }
                         }
                     }
