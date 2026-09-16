@@ -99,6 +99,11 @@ pub struct ChatPane {
     /// People picked into the composer so far: their `@name` becomes a
     /// mention when the message goes out.
     pub(super) composer_mentions: Vec<crate::util::Mention>,
+    /// The same for the thread panel's reply box.
+    pub(super) thread_mentions: Vec<crate::util::Mention>,
+    /// A replacement queued for the thread box (a picked mention over its
+    /// `@query`), applied at the next render.
+    pub(super) thread_replace_pending: Option<(std::ops::Range<usize>, String)>,
     /// The "new messages" line: drawn before the first message from someone
     /// else newer than this (the read position when the chat was opened
     /// unread), until the next chat is opened.
@@ -188,9 +193,17 @@ impl ChatPane {
         .detach();
         let thread_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply in thread").auto_grow(1, 6).submit_on_enter(true));
         cx.subscribe(&thread_input, move |this, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                this.enter(pane);
-                this.send_thread_reply(cx);
+            this.enter(pane);
+            match event {
+                InputEvent::PressEnter { shift: false, .. } => {
+                    if chat!(this).mention_picker.as_ref().is_some_and(|p| p.target == MentionBox::Thread) {
+                        this.pick_selected_mention(cx);
+                    } else {
+                        this.send_thread_reply(cx);
+                    }
+                }
+                InputEvent::Change => this.update_mention_picker_in(MentionBox::Thread, cx),
+                _ => {}
             }
         })
         .detach();
@@ -244,6 +257,8 @@ impl ChatPane {
             composer_replace_pending: None,
             mention_picker: None,
             composer_mentions: Vec::new(),
+            thread_mentions: Vec::new(),
+            thread_replace_pending: None,
             unread_divider_after: None,
             members_menu: None,
             failed_send: None,
@@ -302,6 +317,8 @@ impl ChatPane {
         self.editing_msg = None;
         self.mention_picker = None;
         self.composer_mentions.clear();
+        self.thread_mentions.clear();
+        self.thread_replace_pending = None;
         self.pending_images.clear();
         self.pending_files.clear();
         self.channel_threads.clear();
@@ -382,6 +399,14 @@ impl AppRoot {
                 state.replace(text, window, cx);
             });
             let handle = chat!(self).input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if let Some((range, text)) = chat!(self).thread_replace_pending.take() {
+            chat!(self).thread_input.update(cx, |state, cx| {
+                state.set_selected_range(range, cx);
+                state.replace(text, window, cx);
+            });
+            let handle = chat!(self).thread_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
     }

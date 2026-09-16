@@ -587,14 +587,27 @@ impl AppRoot {
 
     /// Recompute the mention picker from the composer's text and cursor.
     pub(super) fn update_mention_picker(&mut self, cx: &mut Context<Self>) {
+        self.update_mention_picker_in(MentionBox::Composer, cx);
+    }
+
+    /// Recompute the mention picker from `target`'s text and cursor.
+    pub(super) fn update_mention_picker_in(&mut self, target: MentionBox, cx: &mut Context<Self>) {
+        let input = match target {
+            MentionBox::Composer => &chat!(self).input,
+            MentionBox::Thread => &chat!(self).thread_input,
+        };
         let (text, cursor) = {
-            let state = chat!(self).input.read(cx);
+            let state = input.read(cx);
             (state.value().to_string(), state.cursor())
+        };
+        let picked = match target {
+            MentionBox::Composer => &chat!(self).composer_mentions,
+            MentionBox::Thread => &chat!(self).thread_mentions,
         };
         let picker = Self::mention_query(&text, cursor).and_then(|(at, query)| {
             let query = query.trim_end();
             // A pick just made: the name sits complete after its `@`.
-            if chat!(self).composer_mentions.iter().any(|m| m.name == query) {
+            if picked.iter().any(|m| m.name == query) {
                 return None;
             }
             let query = query.to_lowercase();
@@ -607,7 +620,7 @@ impl AppRoot {
                 })
                 .take(8)
                 .collect();
-            (!items.is_empty()).then_some(MentionPicker { at, items, selected: 0 })
+            (!items.is_empty()).then_some(MentionPicker { at, items, selected: 0, target })
         });
         self.set_mention_picker(picker, cx);
     }
@@ -633,15 +646,21 @@ impl AppRoot {
         }
     }
 
-    /// Put the picker's `ix`th person into the composer over the `@query`
-    /// as `@Name `, and remember them for the send.
+    /// Put the picker's `ix`th person into its box over the `@query` as
+    /// `@Name `, and remember them for the send.
     pub(in crate::ui) fn pick_mention(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(picker) = chat!(self).mention_picker.take() else { return };
         let Some((id, name)) = picker.items.get(ix).cloned() else { return };
-        let cursor = chat!(self).input.read(cx).cursor().max(picker.at);
-        chat!(self).composer_replace_pending = Some((picker.at..cursor, format!("@{name} ")));
-        if !chat!(self).composer_mentions.iter().any(|m| m.name == name) {
-            chat!(self).composer_mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
+        let mention = crate::util::Mention { name: name.clone(), mri: format!("8:orgid:{id}") };
+        let pane = &mut chat!(self);
+        let (input, picked, pending) = match picker.target {
+            MentionBox::Composer => (&pane.input, &mut pane.composer_mentions, &mut pane.composer_replace_pending),
+            MentionBox::Thread => (&pane.thread_input, &mut pane.thread_mentions, &mut pane.thread_replace_pending),
+        };
+        let cursor = input.read(cx).cursor().max(picker.at);
+        *pending = Some((picker.at..cursor, format!("@{name} ")));
+        if !picked.iter().any(|m| m.name == name) {
+            picked.push(mention);
         }
         chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
         cx.notify();

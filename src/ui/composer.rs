@@ -10,7 +10,8 @@ use gpui::{div, px, Context, Entity, Hsla, InteractiveElement, IntoElement, Pare
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
-use super::app::{AppRoot, Pane};
+use super::app::{AppRoot, MentionBox, MentionPicker, Pane};
+use super::look::Look;
 use super::icons::icon;
 use crate::theme::Theme;
 
@@ -50,6 +51,35 @@ impl ComposerView {
             f(app, cx)
         });
     }
+}
+
+/// A press handler on a picker row.
+pub(super) type Press = dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App);
+
+/// The @mention picker's list: the matching people, the chosen one lit;
+/// `pick` makes the press handler that puts the `ix`th in. Drawn over the
+/// composer and over the thread panel's reply box alike.
+pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker, pick: &dyn Fn(usize) -> Box<Press>) -> gpui::Div {
+    let hover_bg = t.overlay;
+    let mut list = v_flex().p(px(4.)).gap(px(1.));
+    for (ix, (id, name)) in state.items.iter().enumerate() {
+        list = list.child(
+            h_flex()
+                .id(SharedString::from(format!("mention-{ix}")))
+                .gap(px(8.))
+                .items_center()
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .when(ix == state.selected, |d| d.bg(hover_bg))
+                .hover(move |d| d.bg(hover_bg))
+                .cursor_pointer()
+                .child(look.avatar_el(&look.shown_name(name), id, Some(id), 22.))
+                .child(div().text_size(px(13.)).child(look.name_el(name)))
+                .on_mouse_down(gpui::MouseButton::Left, pick(ix)),
+        );
+    }
+    list.bg(t.raised).rounded(px(8.)).border_1().border_color(t.border_strong).shadow_md()
 }
 
 /// Matches the transcript column's cap.
@@ -146,48 +176,15 @@ impl Render for ComposerView {
         let mut picker = None;
         if let Some(app) = self.app.upgrade() {
             let app = app.read(cx);
-            if let Some(state) = &app.chat_at(pane).mention_picker {
-                let look = app.look();
-                let mut list = v_flex().p(px(4.)).gap(px(1.));
-                for (ix, (id, name)) in state.items.iter().enumerate() {
-                    list = list.child(
-                        h_flex()
-                            .id(SharedString::from(format!("mention-{ix}")))
-                            .gap(px(8.))
-                            .items_center()
-                            .px(px(8.))
-                            .py(px(4.))
-                            .rounded(px(6.))
-                            .when(ix == state.selected, |d| d.bg(hover_bg))
-                            .hover(move |d| d.bg(hover_bg))
-                            .cursor_pointer()
-                            .child(look.avatar_el(&look.shown_name(name), id, Some(id), 22.))
-                            .child(div().text_size(px(13.)).child(look.name_el(name)))
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.with_app(cx, |app, cx| app.pick_mention(ix, cx));
-                                }),
-                            ),
-                    );
-                }
-                picker = Some(
-                    div()
-                        .absolute()
-                        .left(px(16.))
-                        .bottom(gpui::relative(1.))
-                        .pb(px(6.))
-                        .w(px(280.))
-                        .occlude()
-                        .child(
-                            list.bg(t.raised)
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .shadow_md(),
-                        ),
-                );
+            if let Some(state) = app.chat_at(pane).mention_picker.as_ref().filter(|p| p.target == MentionBox::Composer) {
+                let cx_ref: &Context<Self> = cx;
+                let list = mention_picker_list(&t, &app.look(), state, &|ix| {
+                    Box::new(cx_ref.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.with_app(cx, |app, cx| app.pick_mention(ix, cx));
+                    }))
+                });
+                picker = Some(div().absolute().left(px(16.)).bottom(gpui::relative(1.)).pb(px(6.)).w(px(280.)).occlude().child(list));
             }
         }
         let button = |id: &'static str, name: &'static str, color: gpui::Hsla| {

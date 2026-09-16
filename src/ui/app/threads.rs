@@ -288,16 +288,33 @@ impl AppRoot {
                     .child(items),
             )
             .child(
-                div().p(px(10.)).border_t_1().border_color(t.border).child(
-                    div()
-                        .px(px(10.))
-                        .py(px(4.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.raised)
-                        .child(Textarea::new(&chat!(self).thread_input).appearance(false)),
-                ),
+                div()
+                    .relative()
+                    .p(px(10.))
+                    .border_t_1()
+                    .border_color(t.border)
+                    // The @mention picker over the box while an `@query` is typed.
+                    .when_some(chat!(self).mention_picker.as_ref().filter(|p| p.target == MentionBox::Thread), |d, state| {
+                        let look = self.look();
+                        let cx_ref: &Context<Self> = cx;
+                        let list = super::super::composer::mention_picker_list(&t, &look, state, &|ix| {
+                            Box::new(cx_ref.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.pick_mention(ix, cx);
+                            }))
+                        });
+                        d.child(div().absolute().left(px(10.)).bottom(gpui::relative(1.)).pb(px(2.)).w(px(280.)).occlude().child(list))
+                    })
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(t.border)
+                            .bg(t.raised)
+                            .child(Textarea::new(&chat!(self).thread_input).appearance(false)),
+                    ),
             );
         div().w(px(width)).flex_none().h_full().overflow_hidden().child(panel.child(resize_handle)).into_any_element()
     }
@@ -313,9 +330,11 @@ impl AppRoot {
         if text.is_empty() {
             return;
         }
-        let html = crate::util::compose_html(&text);
+        let picked = std::mem::take(&mut chat!(self).thread_mentions);
+        let (html, mentions) = crate::util::compose_html_mentions(&text, &picked);
         chat!(self).thread_sending = true;
         chat!(self).thread_clear_pending = true;
+        chat!(self).mention_picker = None;
         cx.notify();
         let client = self.client.clone();
         let target = format!("{conv_id};messageid={root}");
@@ -324,7 +343,7 @@ impl AppRoot {
             let pane = self.pane;
             self.spawn_api(
                 cx,
-                async move { client.edit_message(&target, &edit_id, &html, None).await },
+                async move { client.edit_message(&target, &edit_id, &html, mentions.as_deref()).await },
                 move |this, result, cx| {
                     this.enter(pane);
                     chat!(this).thread_sending = false;
@@ -339,7 +358,13 @@ impl AppRoot {
         let pane = self.pane;
         self.spawn_api(
             cx,
-            async move { client.send_message(&target, &html).await },
+            async move {
+                let mut properties = serde_json::Map::new();
+                if let Some(m) = mentions {
+                    properties.insert("mentions".into(), serde_json::Value::String(m));
+                }
+                client.send_message_with(&target, &html, serde_json::Value::Object(properties), &[]).await
+            },
             move |this, result, cx| {
                 this.enter(pane);
                 chat!(this).thread_sending = false;

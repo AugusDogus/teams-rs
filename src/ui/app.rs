@@ -614,6 +614,15 @@ pub(super) struct MentionPicker {
     /// `(object id, name)`.
     pub(super) items: Vec<(String, String)>,
     pub(super) selected: usize,
+    /// The box the `@query` is in.
+    pub(super) target: MentionBox,
+}
+
+/// A box people can be @mentioned in: the composer, or the thread panel's reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum MentionBox {
+    Composer,
+    Thread,
 }
 
 /// The reaction picker's target id when it is picking for the composer
