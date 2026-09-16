@@ -190,6 +190,8 @@ impl Render for ComposerView {
             div()
                 .id(id)
                 .size(px(28.))
+                // The hint gives way in a narrow box; the buttons keep their size.
+                .flex_shrink_0()
                 .rounded(px(7.))
                 .flex()
                 .items_center()
@@ -260,6 +262,7 @@ impl Render for ComposerView {
                                             .child(
                                                 div()
                                                     .id("composer-gif")
+                                                    .flex_shrink_0()
                                                     .h(px(28.))
                                                     .px(px(6.))
                                                     .rounded(px(7.))
