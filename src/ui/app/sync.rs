@@ -2,10 +2,12 @@ use super::*;
 
 impl AppRoot {
     /// Tell the realtime connection whether the user is at this client (a
-    /// window of ours is active): it reports that for the presence
-    /// endpoint, and while a desktop is active the service holds the phone's
-    /// notifications back, as it does for the web client.
+    /// window of ours is active, or the "always active" preference is on):
+    /// it reports that for the presence endpoint, and while a desktop is
+    /// active the service holds the phone's notifications back, as it does
+    /// for the web client.
     pub(super) fn report_activity(&self, active: bool) {
+        let active = active || self.prefs.always_active;
         if let Some(tx) = &self.trouter_commands {
             let _ = tx.send(crate::realtime::Command::Activity { active });
         }

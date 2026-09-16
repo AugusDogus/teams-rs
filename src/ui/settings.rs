@@ -536,6 +536,11 @@ impl AppRoot {
             this.note_toggle("meeting-reminders-toggle");
             this.toggle_meeting_reminders_pref(cx)
         });
+        let always_active = self.prefs.always_active;
+        let always_active_toggle = toggle_switch("always-active-toggle", always_active, self.toggle_just_flipped("always-active-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("always-active-toggle");
+            this.toggle_always_active_pref(cx)
+        });
         let anonymise = self.prefs.anonymise_file_names;
         let anonymise_toggle = toggle_switch("anonymise-files-toggle", anonymise, self.toggle_just_flipped("anonymise-files-toggle"), theme, cx, |this, _, cx| {
             this.note_toggle("anonymise-files-toggle");
@@ -573,6 +578,12 @@ impl AppRoot {
                     "Notification sound",
                     "Play Teams' notification sound along with the notification.",
                     sound_toggle.into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Keep this computer active",
+                    "Tell Teams you're at this computer even while the app isn't focused, so notifications keep coming here instead of to your phone. Off, the phone takes over once the app loses focus.",
+                    always_active_toggle.into_any_element(),
                 ),
                 setting_row(
                     theme,

@@ -1309,6 +1309,10 @@ pub struct Prefs {
     /// Play Teams' notification sound with them.
     #[serde(default = "default_true")]
     pub notification_sound: bool,
+    /// Tell the service this computer is in use even while the app has no
+    /// focus, so notifications keep coming here rather than to the phone.
+    #[serde(default)]
+    pub always_active: bool,
     /// The thread panel's width, dragged at its edge.
     #[serde(default = "default_thread_w")]
     pub thread_panel_w: f32,
@@ -1374,6 +1378,7 @@ impl Default for Prefs {
             imported_themes: Vec::new(),
             meeting_window: true,
             read_receipts: true,
+            always_active: false,
             streamer_mode: false,
             anonymise_file_names: true,
             video_volume: 1.0,
@@ -2463,6 +2468,14 @@ impl AppRoot {
     pub(super) fn toggle_notification_sound_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.notification_sound = !self.prefs.notification_sound;
         self.prefs.save();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_always_active_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.always_active = !self.prefs.always_active;
+        self.prefs.save();
+        // The service hears the new answer now, not at the next focus change.
+        self.report_activity(self.window_active);
         cx.notify();
     }
 
