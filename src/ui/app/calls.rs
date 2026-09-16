@@ -1242,6 +1242,7 @@ impl AppRoot {
             let prev = self.pane;
             self.enter(Pane::Meeting);
             self.settle_pane_pending(window, cx);
+            self.tick_pane(window, cx);
             self.enter(prev);
         }
         // The side panel is the chat (the main transcript, drawn here) or

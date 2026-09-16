@@ -2783,43 +2783,12 @@ impl Render for AppRoot {
         // off both the bubble and the bar for a beat. While the message's
         // menu or picker is open the bar is pinned; when that closes, the
         // grace starts (a move over the bubble or bar re-arms it).
-        let pinned = self.hover_pinned_now();
-        let pointer = window.mouse_position();
-        // A bubble half-scrolled under the header still reports its full
-        // bounds; only the part inside the column counts.
-        let clip = chat!(self).transcript_zone.get();
-        match chat!(self).msg_hover.tick(pinned, pointer, clip) {
-            Tick::Closed => chat!(self).hovered_msg = None,
-            Tick::Waiting => window.request_animation_frame(),
-            Tick::Idle => {}
-        }
+        let pane_animating = self.tick_pane(window, cx);
         self.tick_profile_hover(window, cx);
-        if chat!(self).seen_hover.tick(false, pointer, clip) == Tick::Waiting {
-            window.request_animation_frame();
-        }
-        if chat!(self).reaction_hover.tick(false, pointer, clip) == Tick::Waiting {
-            window.request_animation_frame();
-        }
-        self.advance_pending_jump(window, cx);
-        self.sync_meeting_peek(cx);
-        if let Some((_, at)) = chat!(self).flash_msg {
-            if at.elapsed() > FLASH {
-                chat!(self).flash_msg = None;
-            } else {
-                window.request_animation_frame();
-            }
-        }
-        // Middle-click autoscroll: step it every frame while a session runs.
-        if let Some(auto) = &mut chat!(self).autoscroll {
-            auto.tick(std::time::Instant::now(), window.scale_factor());
-            window.request_animation_frame();
-        }
         // Step any eased wheel scroll; keep frames coming while one is live.
         let animating = self.sidebar_smooth.tick(&ScrollTarget::from(self.sidebar_scroll.base_handle()))
-            | chat!(self).transcript_smooth.tick(&ScrollTarget::from(&chat!(self).transcript_list))
             | self.cal_smooth.tick(&ScrollTarget::from(&self.cal_scroll))
             | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
-            | chat!(self).thread_smooth.tick(&ScrollTarget::from(&chat!(self).thread_scroll))
             | self.event_preview_smooth.tick(&ScrollTarget::from(&self.event_preview_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
             | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))
@@ -2828,14 +2797,7 @@ impl Render for AppRoot {
         if animating {
             window.request_animation_frame();
         }
-        if chat!(self).thread_slide.is_some() {
-            window.request_animation_frame();
-        }
-        self.frame_expected = animating
-            || chat!(self).autoscroll.is_some()
-            || self.sidebar_slide.is_some()
-            || chat!(self).thread_slide.is_some()
-            || self.frame_flash.is_some();
+        self.frame_expected = animating || pane_animating || self.sidebar_slide.is_some() || self.frame_flash.is_some();
         // Themes an Open VSX install produced arrive without the window; take them here.
         if let Some(themes) = self.theme_install_pending.take() {
             self.install_themes(themes, window, cx);

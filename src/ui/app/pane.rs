@@ -418,6 +418,55 @@ impl AppRoot {
         }
     }
 
+    /// The current pane's per-frame work: the hover graces, the flash of a
+    /// jumped-to message, middle-click autoscroll, the eased transcript and
+    /// thread scrolls, the thread panel's slide. Frames are asked of
+    /// `window` (the one drawing the pane) while any is live; the return
+    /// says whether one is.
+    pub(super) fn tick_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Reactor-bar hover grace: unmount only after the pointer has been
+        // off both the bubble and the bar for a beat. While the message's
+        // menu or picker is open the bar is pinned; when that closes, the
+        // grace starts (a move over the bubble or bar re-arms it).
+        let pinned = self.hover_pinned_now();
+        let pointer = window.mouse_position();
+        // A bubble half-scrolled under the header still reports its full
+        // bounds; only the part inside the column counts.
+        let clip = chat!(self).transcript_zone.get();
+        match chat!(self).msg_hover.tick(pinned, pointer, clip) {
+            Tick::Closed => chat!(self).hovered_msg = None,
+            Tick::Waiting => window.request_animation_frame(),
+            Tick::Idle => {}
+        }
+        if chat!(self).seen_hover.tick(false, pointer, clip) == Tick::Waiting {
+            window.request_animation_frame();
+        }
+        if chat!(self).reaction_hover.tick(false, pointer, clip) == Tick::Waiting {
+            window.request_animation_frame();
+        }
+        self.advance_pending_jump(window, cx);
+        self.sync_meeting_peek(cx);
+        if let Some((_, at)) = chat!(self).flash_msg {
+            if at.elapsed() > FLASH {
+                chat!(self).flash_msg = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
+        // Middle-click autoscroll: step it every frame while a session runs.
+        if let Some(auto) = &mut chat!(self).autoscroll {
+            auto.tick(std::time::Instant::now(), window.scale_factor());
+            window.request_animation_frame();
+        }
+        // Step any eased wheel scroll; keep frames coming while one is live.
+        let animating = chat!(self).transcript_smooth.tick(&ScrollTarget::from(&chat!(self).transcript_list))
+            | chat!(self).thread_smooth.tick(&ScrollTarget::from(&chat!(self).thread_scroll));
+        if animating || chat!(self).thread_slide.is_some() {
+            window.request_animation_frame();
+        }
+        animating || chat!(self).autoscroll.is_some() || chat!(self).thread_slide.is_some()
+    }
+
     /// The panes with `conv` open (both can have the same chat).
     pub(super) fn panes_showing(&self, conv: &str) -> Vec<Pane> {
         [Pane::Main, Pane::Meeting].into_iter().filter(|p| self.panes[*p as usize].selected.as_deref() == Some(conv)).collect()
