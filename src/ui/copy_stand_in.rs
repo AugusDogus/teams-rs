@@ -7,7 +7,7 @@ use gpui::{
     fill, AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
     LayoutId, Pixels, SharedString, Window,
 };
-use gpui_base::{TextSelectionHandle, TextSelectionRegistration};
+use gpui_base::{TextSelectionCoverage, TextSelectionEndpoint, TextSelectionHandle, TextSelectionRegistration, TextSelectionSnapshot};
 use gpui_component::ActiveTheme as _;
 
 pub struct CopyStandIn {
@@ -81,15 +81,53 @@ impl Element for CopyStandIn {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.handle.set_fallback_copy_text(self.text.to_string(), cx);
+        // A selection takes the piece along only when it reaches it. A press
+        // on a spot with no text (a name line, a gap) is anchored to the last
+        // participant starting above it, which may be this piece with the
+        // point below it: the selection then begins after the piece, and
+        // the piece is neither copied nor highlighted, as in a browser.
+        let reached = self.handle.snapshot(cx).is_some_and(|snapshot| reaches(&snapshot, self.handle.entity_id(), bounds.size.height));
+        self.handle.set_fallback_copy_text(if reached { self.text.to_string() } else { String::new() }, cx);
         self.handle.set_spanning_copy_text(Some(self.spanning.clone()), cx);
         // No text bounds: a drag can't begin on the piece (it has its own
         // click), but a selection passing over it takes it along.
         let order = gpui_component::text::selection_document_order(self.base, cx);
         self.handle.register(TextSelectionRegistration::new(hitbox.clone(), bounds).with_document_order(order), window, cx);
         self.child.paint(window, cx);
-        if self.handle.snapshot(cx).is_some() {
+        if reached {
             window.paint_quad(fill(bounds, cx.theme().selection));
+        }
+    }
+}
+
+/// Whether a selection with `snapshot` reaches a piece `height` tall owned
+/// by `id`. Its endpoints in the piece are in the piece's coordinates: one
+/// above the top or below the bottom lies in the gap next to it.
+fn reaches(snapshot: &TextSelectionSnapshot, id: gpui::EntityId, height: Pixels) -> bool {
+    let inside = |endpoint: TextSelectionEndpoint| {
+        let y = endpoint.content_point().y;
+        y >= Pixels::ZERO && y < height
+    };
+    let own = |endpoint: TextSelectionEndpoint| endpoint.entity_id() == Some(id);
+    let (anchor, cursor) = (snapshot.anchor(), snapshot.cursor());
+    match snapshot.coverage() {
+        TextSelectionCoverage::Full => true,
+        // The selection runs from the endpoint here to later pieces: it
+        // reaches this one unless that endpoint is below it.
+        TextSelectionCoverage::ToEnd => {
+            let here = if own(anchor) { anchor } else { cursor };
+            here.content_point().y < height
+        }
+        // From earlier pieces to the endpoint here: unless that is above.
+        TextSelectionCoverage::FromStart => {
+            let here = if own(anchor) { anchor } else { cursor };
+            here.content_point().y >= Pixels::ZERO
+        }
+        // Both endpoints here (or one alone): reached when either is in the
+        // piece or they lie on opposite sides of it.
+        TextSelectionCoverage::Bounded => {
+            let (a, c) = (anchor.content_point().y, cursor.content_point().y);
+            inside(anchor) || inside(cursor) || (a < Pixels::ZERO) != (c < Pixels::ZERO)
         }
     }
 }

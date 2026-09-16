@@ -402,7 +402,11 @@ impl AppRoot {
     }
 
     /// The quoted message a reply answers: author and a preview, in a card.
-    pub(super) fn render_reply_card(&self, reply: &ReplyContext, t: Theme) -> AnyElement {
+    /// `msg_id` is the replying message's, keying the quote's text view: a
+    /// key shared between messages (the quoted author's, once) had every
+    /// quote of one author in the frame read as one participant, so a
+    /// selection on one copied another's text and highlighted neither.
+    pub(super) fn render_reply_card(&self, msg_id: &str, reply: &ReplyContext, t: Theme) -> AnyElement {
         let mut preview: String = reply.preview.chars().take(200).collect();
         if preview.len() < reply.preview.len() {
             preview.push('…');
@@ -425,19 +429,23 @@ impl AppRoot {
                     .text_color(t.text_secondary)
                     .child(self.name_el(&reply.author)),
             )
-            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.quoted_text_el(&reply.author_id, &preview)))
+            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.quoted_text_el(msg_id, &preview)))
             .into_any_element()
     }
 
     /// A quoted preview: plain text from the service, with its emoji drawn
-    /// as the Fluent pictures the message itself shows. In streamer mode the
-    /// name-smudging text path is kept instead.
-    pub(super) fn quoted_text_el(&self, key: &Option<String>, text: &str) -> AnyElement {
+    /// as the Fluent pictures the message itself shows, selectable like the
+    /// body and quoted (`> `) in a selection spanning messages. In streamer
+    /// mode the name-smudging text path is kept instead.
+    pub(super) fn quoted_text_el(&self, msg_id: &str, text: &str) -> AnyElement {
         if self.prefs.streamer_mode {
             return self.text_with_names(text);
         }
         let html = emoji_to_fluent(&escape_text(text));
-        TextView::html(SharedString::from(format!("quote-{}", key.as_deref().unwrap_or("x"))), html).into_any_element()
+        TextView::html(SharedString::from(format!("quote-{msg_id}")), html)
+            .selectable(true)
+            .spanning_copy_text(format!("> {text}"))
+            .into_any_element()
     }
 
     /// `Some(true)` if the other member has read `msg`, `Some(false)` if merely
@@ -1418,7 +1426,7 @@ impl AppRoot {
                                                     .when(msg.recording.is_none(), |d| d.bg(t.message).px(px(12.)).py(px(8.)))
                                                     .text_size(px(14.))
                                                     .text_color(t.message_text)
-                                                    .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
+                                                    .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(&msg.id, r, t)))
                                                     .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
@@ -1572,7 +1580,7 @@ impl AppRoot {
                                                 .when(msg.recording.is_none(), |d| d.bg(t.raised).px(px(12.)).py(px(8.)))
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
-                                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(r, t)))
+                                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(&msg.id, r, t)))
                                                 .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
