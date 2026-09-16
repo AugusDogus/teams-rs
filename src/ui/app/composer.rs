@@ -19,18 +19,14 @@ impl AppRoot {
 
     pub(in crate::ui) fn start_reply(&mut self, loc: MsgLoc, cx: &mut Context<Self>) {
         let Some(msg) = self.msg_at(&loc) else { return };
-        // In a thread, replying is answering the thread: its box takes focus.
-        if self.pane == Pane::Thread {
-            chat!(self).composer_focus_pending = true;
-            chat!(self).msg_menu = None;
-            cx.notify();
-            return;
-        }
-        // In a channel, replying means answering the thread, not quoting.
-        if let Some(root_id) = msg.thread_root.clone() {
-            chat!(self).msg_menu = None;
-            self.set_open_thread(Some(root_id), cx);
-            return;
+        // In a channel, replying means answering the thread, not quoting;
+        // inside the thread, it quotes the reply as a chat's would.
+        if self.pane != Pane::Thread {
+            if let Some(root_id) = msg.thread_root.clone() {
+                chat!(self).msg_menu = None;
+                self.set_open_thread(Some(root_id), cx);
+                return;
+            }
         }
         let author = if msg.from_me { self.my_name.clone() } else { msg.sender.clone() };
         let mri = format!("8:orgid:{}", msg.sender_id.clone().unwrap_or_else(|| self.my_id.clone()));
