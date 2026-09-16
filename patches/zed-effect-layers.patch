@@ -925,10 +925,14 @@ index 9150fdd..3413e7b 100644
  /// The possible values of the box-shadow property
  #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
  pub struct BoxShadow {
-@@ -708,6 +771,25 @@ impl Style {
+@@ -708,6 +771,29 @@ impl Style {
              .to_pixels(rem_size)
              .clamp_radii_for_quad_size(bounds.size);
  
++        // The drop shadows fall outside the box, under it: painted ahead
++        // of any effect layer, which covers the box alone and would cut
++        // them at its edge.
++        window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
 +        window.paint_effect_layer(
 +            bounds,
 +            corner_radii,
@@ -938,7 +942,8 @@ index 9150fdd..3413e7b 100644
 +        );
 +    }
 +
-+    /// Paints the shadows, fills, content and border of the box.
++    /// Paints the fills, content and border of the box (its drop shadows
++    /// go ahead of it, outside any effect layer).
 +    fn paint_box(
 +        &self,
 +        bounds: Bounds<Pixels>,
@@ -948,10 +953,10 @@ index 9150fdd..3413e7b 100644
 +        continuation: impl FnOnce(&mut Window, &mut App),
 +    ) {
 +        let rem_size = window.rem_size();
-         window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
+-        window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
  
          let background_color = self.background.as_ref().and_then(Fill::color);
-@@ -727,14 +809,52 @@ impl Style {
+@@ -727,14 +813,52 @@ impl Style {
                  None => Hsla::default(),
              };
              border_color.a = 0.;
@@ -1010,7 +1015,7 @@ index 9150fdd..3413e7b 100644
          }
  
          window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
-@@ -745,14 +865,17 @@ impl Style {
+@@ -745,14 +869,17 @@ impl Style {
              let border_widths = self.border_widths.to_pixels(rem_size);
              let mut background = self.border_color.unwrap_or_default();
              background.a = 0.;
@@ -1036,7 +1041,7 @@ index 9150fdd..3413e7b 100644
          }
  
          #[cfg(debug_assertions)]
-@@ -805,7 +928,11 @@ impl Default for Style {
+@@ -805,7 +932,11 @@ impl Default for Style {
              border_color: None,
              border_style: BorderStyle::default(),
              corner_radii: Corners::default(),
@@ -1048,7 +1053,7 @@ index 9150fdd..3413e7b 100644
              text: TextStyleRefinement::default(),
              mouse_cursor: None,
              opacity: None,
-@@ -1526,4 +1653,20 @@ mod tests {
+@@ -1526,4 +1657,20 @@ mod tests {
              style.text_style().unwrap().font_weight
          );
      }
