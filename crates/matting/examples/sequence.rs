@@ -35,7 +35,7 @@ fn main() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     for t in 0..frames {
         let image = read_f32(&seq.join(format!("seq_image{t}.f32")));
-        let alpha = if t == 0 { tracker.start(&image, &points)? } else { tracker.next(&image)?.alpha };
+        let alpha = if t == 0 { tracker.start(&image, &points)? } else { tracker.next(&image, None)?.alpha };
         std::fs::write(seq.join(format!("rust_alpha{t}.f32")), alpha.iter().flat_map(|a| a.to_le_bytes()).collect::<Vec<u8>>())?;
         println!("frame {t} in {:.0} ms", started.elapsed().as_millis());
     }

@@ -45,6 +45,33 @@ pub fn resize(rgb: &[u8], w: usize, h: usize, dw: usize, dh: usize, out: &mut Ve
     }
 }
 
+/// A plane of `side` by `side` brought to `to` by `to` into `out`, each
+/// output the average of the cells it covers (a probability map at another
+/// square).
+pub fn resize_plane(plane: &[f32], side: usize, to: usize, out: &mut Vec<f32>) {
+    out.clear();
+    out.resize(to * to, 0.);
+    if side == 0 || to == 0 || plane.len() < side * side {
+        return;
+    }
+    for oy in 0..to {
+        let y0 = oy * side / to;
+        let y1 = ((oy + 1) * side / to).max(y0 + 1).min(side);
+        for ox in 0..to {
+            let x0 = ox * side / to;
+            let x1 = ((ox + 1) * side / to).max(x0 + 1).min(side);
+            let (mut sum, mut n) = (0f32, 0f32);
+            for y in y0..y1 {
+                for v in &plane[y * side + x0..y * side + x1] {
+                    sum += v;
+                    n += 1.;
+                }
+            }
+            out[oy * to + ox] = sum / n.max(1.);
+        }
+    }
+}
+
 /// A square RGB frame as the encoder's tensor: `[3, side, side]`, each
 /// channel normalised by [`MEAN`] and [`STD`].
 pub fn normalise(rgb_square: &[u8], side: usize, out: &mut Vec<f32>) {

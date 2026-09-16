@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
+use teams_matting::refine::{grey, Coefficients};
 
 /// The blur runs on the frame shrunk by this; a box blur of `BLUR_RADIUS`
 /// there, three times over (near a Gaussian), spreads to the scale of the
@@ -127,18 +128,22 @@ pub(super) enum Room<'a> {
 /// all room), the rows shared out over the cores: one pass reads the alpha
 /// (bilinear from its square) and the room (bilinear from the blur's small
 /// frame) and writes the pixel.
-pub(super) fn composite(rgb: &mut [u8], w: usize, h: usize, alpha: Option<(&[f32], usize)>, room: Room<'_>) {
+/// The frame with the room laid in where the alpha says so. `alpha` is the
+/// guided filter's fit of the matte to this frame (see `refine`): a pixel's
+/// alpha is `a * grey + b`, so the matte's edge follows the image's.
+pub(super) fn composite(rgb: &mut [u8], w: usize, h: usize, alpha: Option<Coefficients<'_>>, room: Room<'_>) {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 8);
     let rows_per = h.div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         for (chunk, rows) in rgb[..w * h * 3].chunks_mut(rows_per * w * 3).enumerate() {
             let y0 = chunk * rows_per;
+            let alpha = alpha.as_ref().map(|c| Coefficients { a: c.a, b: c.b, side: c.side });
             scope.spawn(move || composite_rows(rows, w, h, y0, alpha, room));
         }
     });
 }
 
-fn composite_rows(rows: &mut [u8], w: usize, h: usize, y0: usize, alpha: Option<(&[f32], usize)>, room: Room<'_>) {
+fn composite_rows(rows: &mut [u8], w: usize, h: usize, y0: usize, alpha: Option<Coefficients<'_>>, room: Room<'_>) {
     let bilinear = |plane: &[f32], pw: usize, ph: usize, channels: usize, fx: f32, fy: f32, c: usize| -> f32 {
         let fx = fx.clamp(0., (pw - 1) as f32);
         let fy = fy.clamp(0., (ph - 1) as f32);
@@ -153,11 +158,13 @@ fn composite_rows(rows: &mut [u8], w: usize, h: usize, y0: usize, alpha: Option<
     for (dy, row) in rows.chunks_exact_mut(w * 3).enumerate() {
         let y = y0 + dy;
         for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-            let m = match alpha {
-                Some((plane, side)) => {
-                    let fx = (x as f32 + 0.5) * side as f32 / w as f32 - 0.5;
-                    let fy = (y as f32 + 0.5) * side as f32 / h as f32 - 0.5;
-                    bilinear(plane, side, side, 1, fx, fy, 0).clamp(0., 1.)
+            let m = match &alpha {
+                Some(c) => {
+                    let fx = (x as f32 + 0.5) * c.side as f32 / w as f32 - 0.5;
+                    let fy = (y as f32 + 0.5) * c.side as f32 / h as f32 - 0.5;
+                    let a = bilinear(c.a, c.side, c.side, 1, fx, fy, 0);
+                    let b = bilinear(c.b, c.side, c.side, 1, fx, fy, 0);
+                    (a * grey(px[0], px[1], px[2]) + b).clamp(0., 1.)
                 }
                 None => 0.,
             };
@@ -207,9 +214,10 @@ mod tests {
         let (w, h) = (8usize, 4usize);
         let mut rgb = vec![10u8; w * h * 3];
         let picture = vec![200u8; w * h * 3];
-        // Alpha square 2x2: left half person.
-        let alpha = [1., 0., 1., 0.];
-        composite(&mut rgb, w, h, Some((&alpha, 2)), Room::Picture(&picture));
+        // Coefficients on a 2x2 grid: the left half person (b = 1, a = 0),
+        // the right half room.
+        let (a, b) = ([0., 0., 0., 0.], [1., 0., 1., 0.]);
+        composite(&mut rgb, w, h, Some(Coefficients { a: &a, b: &b, side: 2 }), Room::Picture(&picture));
         assert_eq!(rgb[0], 10, "the person's pixel is kept");
         assert_eq!(rgb[(w - 1) * 3], 200, "the room's pixel is the picture");
         // No person at all: all picture.

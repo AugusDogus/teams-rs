@@ -20,6 +20,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use teams_matting::frame;
+use teams_matting::refine::Refiner;
 
 pub use matting::{matting_status, Matting, MattingLease, MattingStatus, Plan};
 use room::{composite, Blur, Picture, Room};
@@ -64,6 +65,8 @@ pub struct BackgroundEffect {
     matting: Option<MattingLease>,
     picture: Option<Picture>,
     blur: Blur,
+    /// The matte fitted to each frame along its edges.
+    refiner: Refiner,
     square: Vec<u8>,
     /// For the log: frames and time spent compositing, since the last report.
     frames: u32,
@@ -82,6 +85,7 @@ impl BackgroundEffect {
             matting: None,
             picture: None,
             blur: Blur::default(),
+            refiner: Refiner::default(),
             square: Vec::new(),
             frames: 0,
             spent: 0.,
@@ -175,8 +179,11 @@ impl BackgroundEffect {
                 Room::Blurred(small, sw, sh)
             }
         };
-        let alpha_plane = alpha.as_ref().filter(|a| a.present).map(|a| (a.data.as_slice(), a.side));
-        composite(rgb, w, h, alpha_plane, room);
+        let fitted = alpha.as_ref().filter(|a| a.present).map(|a| {
+            self.refiner.fit(&a.data, a.side, rgb, w, h);
+            self.refiner.coefficients()
+        });
+        composite(rgb, w, h, fitted, room);
         self.frames += 1;
         self.spent += started.elapsed().as_secs_f32() * 1000.;
         if self.reported.elapsed().as_secs() >= 10 {

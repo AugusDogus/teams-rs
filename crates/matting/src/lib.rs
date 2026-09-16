@@ -40,6 +40,7 @@ pub mod kalman;
 pub mod pack;
 pub mod prompt;
 pub mod protocol;
+pub mod refine;
 pub mod sam2;
 
 pub use engine::{Alpha, AlphaFrame, Engine};

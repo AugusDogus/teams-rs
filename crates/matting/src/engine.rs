@@ -18,17 +18,10 @@ use crate::ExecutionProviderDispatch;
 /// second at 30 fps: a brief occlusion, a hand over the lens, shouldn't
 /// restart tracking).
 const GONE_FRAMES: u32 = 15;
-/// How often the tracked mask is checked against a fresh segmentation.
-const CHECK_EVERY: u32 = 60;
-/// The share of the tracked mask a fresh segmentation doesn't count as
-/// person above which the tracker is prompted again: it has taken a chair,
-/// a basket or a second person along. The segmentation is coarse and has
-/// its own bad frames, so it takes three checks in a row to say so.
-const MAX_EXTRA: f32 = 0.5;
 const STRIKES: u32 = 3;
-/// Below this overlap between the two the tracker is prompted again: it
-/// has drifted off the caller altogether.
-const MIN_OVERLAP: f32 = 0.5;
+/// The least a candidate mask may overlap the person segmentation (IoU)
+/// before the frame counts as a strike.
+const MIN_FIT: f32 = 0.5;
 /// The share of the segmentation's square marked person before it counts
 /// as one (a few stray pixels aren't a caller).
 const MIN_PERSON: f32 = 0.005;
@@ -69,9 +62,12 @@ pub struct Engine {
     alpha: Vec<f32>,
     present: bool,
     gone: u32,
-    since_check: u32,
-    /// Checks in a row the segmentation disagreed with the tracker.
+    /// Frames in a row no candidate mask covered the segmentation.
     strikes: u32,
+    /// `alpha` holds a picture, which the next frame's is steadied against.
+    settled: bool,
+    /// The person segmentation at the candidates' resolution.
+    guide: Vec<f32>,
     frames: u32,
     spent_ms: f32,
     reported: std::time::Instant,
@@ -98,8 +94,9 @@ impl Engine {
             alpha: vec![0.; a * a],
             present: false,
             gone: 0,
-            since_check: 0,
             strikes: 0,
+            settled: false,
+            guide: Vec::new(),
             frames: 0,
             spent_ms: 0.,
             reported: std::time::Instant::now(),
@@ -129,21 +126,29 @@ impl Engine {
         self.tracker.reset();
         self.present = false;
         self.gone = 0;
-        self.since_check = 0;
         self.strikes = 0;
+        self.settled = false;
     }
 
     /// The alpha of `rgb_square` (`side` by `side`, see [`Self::side`]).
+    ///
+    /// Each frame the person segmentation runs beside the tracker: it says
+    /// which of SAM's candidate masks is the person ([`fit_guide`]), and
+    /// when for [`STRIKES`] frames none covers it (the tracker has drifted
+    /// to a part of them, or lost them) the tracker is prompted afresh from
+    /// it. The tracked alpha is then steadied against the last one where it
+    /// is unsure ([`steady`]).
     pub fn alpha(&mut self, rgb_square: &[u8]) -> Result<Alpha<'_>> {
         let started = std::time::Instant::now();
         let g = self.tracker.geometry();
         frame::normalise(rgb_square, g.side, &mut self.image);
-        let mut checked: Option<Vec<f32>> = None;
+        let prob = self.prompt.probability(rgb_square, g.side)?.to_vec();
         if self.tracker.started() {
-            let step = self.tracker.next(&self.image)?;
-            self.alpha = step.alpha;
+            let low = g.low();
+            frame::resize_plane(&prob, prompt::SIDE, low, &mut self.guide);
+            let step = self.tracker.next(&self.image, Some(&self.guide))?;
             self.gone = if step.score > crate::sam2::MIN_OBJECT_SCORE { 0 } else { self.gone + 1 };
-            self.since_check += 1;
+            self.strikes = if step.fit < MIN_FIT { self.strikes + 1 } else { 0 };
             if self.gone >= GONE_FRAMES {
                 log::info!("matting: the person left view; looking for them again");
                 if let Some(d) = &mut self.dump {
@@ -152,39 +157,39 @@ impl Engine {
                 self.tracker.reset();
                 self.present = false;
                 self.alpha.iter_mut().for_each(|a| *a = 0.);
-            } else if self.since_check >= CHECK_EVERY {
-                self.since_check = 0;
-                let prob = self.prompt.probability(rgb_square, g.side)?;
-                let (overlap, extra) = agreement(prob, prompt::SIDE, &self.alpha, g.alpha());
-                self.strikes = if overlap < MIN_OVERLAP || extra > MAX_EXTRA { self.strikes + 1 } else { 0 };
+                self.settled = false;
+            } else if self.strikes >= STRIKES {
+                log::info!("matting: no candidate mask covers the segmentation ({:.2}) for {STRIKES} frames; prompting again", step.fit);
                 if let Some(d) = &mut self.dump {
-                    d.event(&format!("check: overlap {overlap:.2}, {:.0}% beyond the segmentation, strikes {}", extra * 100., self.strikes));
+                    d.event(&format!("no candidate fits the segmentation ({:.2}) for {STRIKES} frames; prompting again", step.fit));
                 }
-                if self.strikes >= STRIKES {
-                    log::info!("matting: the tracked mask overlaps a fresh segmentation {overlap:.2} with {:.0}% beyond it, {STRIKES} checks running; prompting again", extra * 100.);
-                    self.tracker.reset();
-                    self.strikes = 0;
-                } else {
-                    self.present = true;
-                }
-                checked = Some(prob.to_vec());
+                self.tracker.reset();
+                self.strikes = 0;
             } else {
+                if self.settled {
+                    steady(&mut self.alpha, &step.alpha);
+                } else {
+                    self.alpha = step.alpha;
+                    self.settled = true;
+                }
                 self.present = true;
             }
         }
         if !self.tracker.started() {
-            let prob = match checked {
-                Some(p) => p,
-                None => self.prompt.probability(rgb_square, g.side)?.to_vec(),
-            };
             let mut mask = person_mask(&prob, prompt::SIDE);
             let person = mask.iter().filter(|p| **p > 0.5).count() as f32 / mask.len() as f32;
             let points = person_points(&mask, prompt::SIDE, g.side);
             if person >= MIN_PERSON && !points.is_empty() {
-                self.alpha = self.tracker.start(&self.image, &points)?;
+                let fresh = self.tracker.start(&self.image, &points)?;
+                // A re-prompt continues the picture; a first one starts it.
+                if self.settled {
+                    steady(&mut self.alpha, &fresh);
+                } else {
+                    self.alpha = fresh;
+                    self.settled = true;
+                }
                 self.present = true;
                 self.gone = 0;
-                self.since_check = 0;
                 self.strikes = 0;
                 if let Some(d) = &mut self.dump {
                     d.event(&format!("prompted with {points:?}"));
@@ -193,6 +198,7 @@ impl Engine {
             } else {
                 self.present = false;
                 self.alpha.iter_mut().for_each(|a| *a = 0.);
+                self.settled = false;
                 mask.clear();
             }
         }
@@ -208,6 +214,28 @@ impl Engine {
             self.reported = std::time::Instant::now();
         }
         Ok(Alpha { data: &self.alpha, side: g.alpha(), present: self.present })
+    }
+}
+
+/// How much of the previous alpha stays, where the new one is unsure:
+/// MediaPipe's segmentation smoothing (Apache-2.0), its
+/// `combine_with_previous_ratio` as the selfie segmentation graph sets it.
+const STEADY_RATIO: f32 = 0.7;
+
+/// `alpha` steadied against the frame before it, MediaPipe's way: a pixel's
+/// uncertainty is the entropy of its new value (nothing at 0 or 1, all at
+/// a half), and that much of the previous value is kept, so confident
+/// pixels follow the new frame at once while the edge band, where the model
+/// wavers, eases between frames instead of flickering.
+pub fn steady(previous: &mut [f32], new: &[f32]) {
+    const EPS: f32 = 0.001;
+    for (p, n) in previous.iter_mut().zip(new) {
+        let n = n.clamp(0., 1.);
+        let entropy = 1. + (n * (n + EPS).ln() + (1. - n) * (1. - n + EPS).ln()) / std::f32::consts::LN_2;
+        let uncertain = entropy.clamp(0., 1.);
+        let uncertain = uncertain * (2. - uncertain);
+        let keep = STEADY_RATIO * uncertain;
+        *p = n * (1. - keep) + *p * keep;
     }
 }
 
@@ -315,42 +343,11 @@ pub fn person_points(mask: &[f32], mask_side: usize, side: usize) -> Vec<Point> 
 /// How the tracked alpha `b` agrees with a fresh segmentation `a` (each at
 /// its own square, thresholded at a half, sampled at the coarser grid):
 /// their intersection over union, and the share of the tracked mask the
-/// segmentation doesn't count as person.
-fn agreement(a: &[f32], a_side: usize, b: &[f32], b_side: usize) -> (f32, f32) {
-    let side = a_side.min(b_side);
-    let (mut inter, mut union, mut tracked) = (0u32, 0u32, 0u32);
-    for y in 0..side {
-        for x in 0..side {
-            let pa = a[(y * a_side / side) * a_side + x * a_side / side] > 0.5;
-            let pb = b[(y * b_side / side) * b_side + x * b_side / side] > 0.5;
-            inter += u32::from(pa && pb);
-            union += u32::from(pa || pb);
-            tracked += u32::from(pb);
-        }
-    }
-    let overlap = if union == 0 { 1. } else { inter as f32 / union as f32 };
-    let extra = if tracked == 0 { 0. } else { (tracked - inter) as f32 / tracked as f32 };
-    (overlap, extra)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn agreement_is_overlap_and_the_tracked_excess() {
-        // 4x4 segmentation with the top half person; 2x2 tracked with the top-left only.
-        let mut a = vec![0.; 16];
-        a[..8].iter_mut().for_each(|v| *v = 1.);
-        let b = vec![1., 0., 0., 0.];
-        let (overlap, extra) = agreement(&a, 4, &b, 2);
-        assert!((overlap - 0.5).abs() < 1e-6);
-        assert_eq!(extra, 0.);
-        // Tracked covers the whole square: half of it is beyond the person.
-        let (overlap, extra) = agreement(&a, 4, &[1.; 4], 2);
-        assert!((overlap - 0.5).abs() < 1e-6 && (extra - 0.5).abs() < 1e-6);
-        assert_eq!(agreement(&[0.; 4], 2, &[0.; 4], 2), (1., 0.));
-    }
 
     #[test]
     fn the_prompt_keeps_the_largest_piece_and_cuts_thin_bridges() {

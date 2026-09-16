@@ -228,6 +228,43 @@ pub struct Step {
     pub alpha: Vec<f32>,
     /// SAM 2's object score: above [`MIN_OBJECT_SCORE`], the person is in view.
     pub score: f32,
+    /// How well the chosen mask covers the guide (its IoU with it), when
+    /// one was given; 1 otherwise.
+    pub fit: f32,
+}
+
+/// How much better another candidate must fit the guide than the one
+/// chosen last frame to take over: the three are the object at three
+/// granularities, and two of them fitting alike must not alternate.
+const FIT_MARGIN: f32 = 0.05;
+
+/// The candidate whose mask overlaps `guide` most, and that overlap:
+/// `masks` are [`CANDIDATES`] logit planes of `low` by `low`, `guide` a
+/// probability plane of the same size. SAM's three candidates are the
+/// object at three granularities (a face, the head and shoulders, the
+/// whole person); its own confidence tells them apart no better than
+/// chance, so the person segmentation says which is the person. `last`,
+/// the choice a frame ago, is kept unless another fits better by
+/// [`FIT_MARGIN`].
+pub fn fit_guide(masks: &[f32], low: usize, guide: &[f32], last: Option<usize>) -> (usize, f32) {
+    let per = low * low;
+    let fits: Vec<f32> = (0..CANDIDATES)
+        .map(|c| {
+            let mask = &masks[c * per..(c + 1) * per];
+            let (mut inter, mut union) = (0usize, 0usize);
+            for (m, g) in mask.iter().zip(guide) {
+                let (a, b) = (*m > 0., *g > 0.5);
+                inter += usize::from(a && b);
+                union += usize::from(a || b);
+            }
+            if union == 0 { 0. } else { inter as f32 / union as f32 }
+        })
+        .collect();
+    let best = (0..CANDIDATES).fold(0, |b, c| if fits[c] > fits[b] { c } else { b });
+    match last {
+        Some(l) if l < CANDIDATES && fits[best] - fits[l] < FIT_MARGIN => (l, fits[l]),
+        _ => (best, fits[best]),
+    }
 }
 
 /// SAMURAI's choice among SAM's candidate masks: SAM's own confidence
@@ -297,6 +334,8 @@ pub struct Tracker {
     cond: Option<Remembered>,
     recent: VecDeque<Remembered>,
     chooser: Chooser,
+    /// The candidate chosen a frame ago, for the guide's hysteresis.
+    last_choice: Option<usize>,
 }
 
 fn tensor(dims: &[i64], data: Vec<f32>) -> Result<Value> {
@@ -390,7 +429,7 @@ impl Tracker {
         let decode = session(&files.decode, providers, cache)?;
         let commit = session(&files.commit, providers, cache)?;
         log::info!("matting: SAM2Matting graphs ready at {side} in {:.1} s", started.elapsed().as_secs_f32());
-        Ok(Self { geometry: Geometry { side }, encoder, init, decode, commit, frame: 0, cond: None, recent: VecDeque::new(), chooser: Chooser::default() })
+        Ok(Self { geometry: Geometry { side }, encoder, init, decode, commit, frame: 0, cond: None, recent: VecDeque::new(), chooser: Chooser::default(), last_choice: None })
     }
 
     pub fn geometry(&self) -> Geometry {
@@ -408,6 +447,7 @@ impl Tracker {
         self.cond = None;
         self.recent.clear();
         self.chooser.reset();
+        self.last_choice = None;
     }
 
     fn encode(&mut self, image: &[f32]) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>)> {
@@ -463,13 +503,16 @@ impl Tracker {
         let image = vec![0f32; 3 * g.side * g.side];
         let centre = (g.side / 2) as f32;
         self.start(&image, &[Point { x: centre, y: centre, mark: Mark::Person }])?;
-        self.next(&image)?;
+        self.next(&image, None)?;
         self.reset();
         Ok(())
     }
 
     /// The next frame of the person being tracked.
-    pub fn next(&mut self, image: &[f32]) -> Result<Step> {
+    /// The next frame: `guide`, when given, is a person probability plane
+    /// of `low` by `low` (see [`Geometry::low`]) that picks among SAM's
+    /// candidates ([`fit_guide`]); without one, the choice is SAMURAI's.
+    pub fn next(&mut self, image: &[f32], guide: Option<&[f32]>) -> Result<Step> {
         let cond = self.cond.clone().context("no prompted frame: start the tracker first")?;
         let g = self.geometry;
         let started = std::time::Instant::now();
@@ -498,8 +541,12 @@ impl Tracker {
         let score = score.first().copied().unwrap_or(0.);
         let boxes: Vec<kalman::Rect> = boxes.as_chunks::<4>().0.iter().map(|b| b.map(f64::from)).collect();
         anyhow::ensure!(ious.len() == CANDIDATES && boxes.len() == CANDIDATES, "the decoder gave {} candidates", ious.len());
-        let best = self.chooser.choose(&ious, &boxes);
         let low = g.low();
+        let (best, fit) = match guide {
+            Some(guide) => fit_guide(&masks, low, guide, self.last_choice),
+            None => (self.chooser.choose(&ious, &boxes), 1.),
+        };
+        self.last_choice = Some(best);
         let per_mask = low * low;
         let mask = masks[best * per_mask..(best + 1) * per_mask].to_vec();
         let token = tokens[best * HID..(best + 1) * HID].to_vec();
@@ -528,7 +575,7 @@ impl Tracker {
         // doubtful frames (an occlusion) has pushed the confident ones.
         let keep: std::collections::HashSet<u64> = admitted(frame + 1, &self.recent).into_iter().collect();
         self.recent.retain(|r| frame + 1 - r.frame <= (MAX_PTR - 1) as u64 || keep.contains(&r.frame));
-        Ok(Step { alpha, score })
+        Ok(Step { alpha, score, fit })
     }
 }
 
@@ -596,6 +643,30 @@ mod tests {
         assert_eq!(b.mem_valid, vec![1., 1., 0., 0., 0., 0., 0.]);
         assert_eq!(b.mem_tpos_idx[1], 0);
         assert_eq!(b.ptr_valid[..3], [1., 1., 0.]);
+    }
+
+    #[test]
+    fn the_guide_picks_the_candidate_that_is_the_person() {
+        // 4x4 planes: candidate 0 the top row, 1 the top half, 2 the whole square.
+        let low = 4;
+        let mut masks = vec![-1.; 3 * 16];
+        masks[0..4].fill(1.);
+        masks[16..24].fill(1.);
+        masks[32..48].fill(1.);
+        let mut guide = vec![0.; 16];
+        guide[..12].fill(0.9); // the person is the top three rows
+        let (best, fit) = fit_guide(&masks, low, &guide, None);
+        assert_eq!(best, 2);
+        assert!((fit - 0.75).abs() < 1e-6);
+        // Last frame's choice stays while another fits no better than the margin.
+        let mut close = guide.clone();
+        close[8..12].fill(0.); // now the top half: candidates 1 and 2 fit 1.0 and 0.5
+        assert_eq!(fit_guide(&masks, low, &close, Some(2)).0, 1, "a clear winner takes over");
+        guide[12..16].fill(0.9); // the whole square: candidate 2 fits 1.0, 1 fits 0.5
+        assert_eq!(fit_guide(&masks, low, &guide, Some(1)).0, 2);
+        let mut even = vec![0.; 16];
+        even[..10].fill(0.9); // 1 fits 0.8, 2 fits 0.625: 2 keeps its place? no: 0.8 - 0.625 > margin
+        assert_eq!(fit_guide(&masks, low, &even, Some(2)).0, 1);
     }
 
     #[test]

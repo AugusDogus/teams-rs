@@ -4,11 +4,12 @@
 use crate::prompt;
 
 /// Frames, alphas and prompts written out for a look, when
-/// `TEAMS_MATTING_DUMP` names a directory: every thirtieth frame as a PPM
-/// with its alpha as a PGM, and each prompt (the segmentation and the mask
-/// made of it) as PGMs.
+/// `TEAMS_MATTING_DUMP` names a directory: every thirtieth frame (or every
+/// `TEAMS_MATTING_DUMP_EVERY`th) as a PPM with its alpha as a PGM, and each
+/// prompt (the segmentation and the mask made of it) as PGMs.
 pub(crate) struct Dump {
     dir: std::path::PathBuf,
+    every: u64,
     frames: u64,
     prompts: u64,
 }
@@ -18,7 +19,8 @@ impl Dump {
         let dir = std::path::PathBuf::from(std::env::var_os("TEAMS_MATTING_DUMP")?);
         std::fs::create_dir_all(&dir).ok()?;
         log::info!("matting: dumping frames, alphas and prompts to {}", dir.display());
-        Some(Self { dir, frames: 0, prompts: 0 })
+        let every = std::env::var("TEAMS_MATTING_DUMP_EVERY").ok().and_then(|e| e.parse().ok()).filter(|e| *e > 0).unwrap_or(30);
+        Some(Self { dir, every, frames: 0, prompts: 0 })
     }
 
     fn pgm(&self, name: &str, plane: &[f32], side: usize) {
@@ -29,7 +31,7 @@ impl Dump {
 
     pub(crate) fn frame(&mut self, rgb: &[u8], side: usize, alpha: &[f32], alpha_side: usize) {
         self.frames += 1;
-        if self.frames % 30 != 1 {
+        if self.frames % self.every != 1 % self.every {
             return;
         }
         let mut out = format!("P6\n{side} {side}\n255\n").into_bytes();
