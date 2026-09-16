@@ -10,41 +10,26 @@ impl AppRoot {
         let text = html_to_text(&msg.html).trim().to_string();
         let id = msg.id.clone();
         chat!(self).msg_menu = None;
-        match loc {
-            MsgLoc::Feed(_) | MsgLoc::ThreadRoot { .. } => {
-                chat!(self).composing_reply = None;
-                chat!(self).editing_msg = Some(id);
-                chat!(self).pending_prefill = Some(text);
-            }
-            // A reply is edited in the thread panel's own box.
-            MsgLoc::Thread { .. } => {
-                chat!(self).thread_editing = Some(id);
-                chat!(self).thread_prefill_pending = Some(text);
-                chat!(self).thread_focus_pending = true;
-            }
-        }
+        let MsgLoc::Feed(_) = loc;
+        chat!(self).composing_reply = None;
+        chat!(self).editing_msg = Some(id);
+        chat!(self).pending_prefill = Some(text);
         cx.notify();
     }
 
     pub(in crate::ui) fn start_reply(&mut self, loc: MsgLoc, cx: &mut Context<Self>) {
         let Some(msg) = self.msg_at(&loc) else { return };
-        // Replying to a reply in a thread is answering that thread.
-        if let MsgLoc::Thread { .. } = loc {
-            chat!(self).thread_focus_pending = true;
+        // In a thread, replying is answering the thread: its box takes focus.
+        if self.pane == Pane::Thread {
+            chat!(self).composer_focus_pending = true;
             chat!(self).msg_menu = None;
             cx.notify();
             return;
         }
         // In a channel, replying means answering the thread, not quoting.
         if let Some(root_id) = msg.thread_root.clone() {
-            if chat!(self).open_thread.is_none() && !crate::ui::motion::reduced() {
-                chat!(self).thread_slide = Some(WidthTween::new(0.));
-            }
-            chat!(self).open_thread = Some(root_id);
-            self.fetch_thread_images(&chat!(self).open_thread.clone().unwrap_or_default(), cx);
-            chat!(self).thread_focus_pending = true;
             chat!(self).msg_menu = None;
-            cx.notify();
+            self.set_open_thread(Some(root_id), cx);
             return;
         }
         let author = if msg.from_me { self.my_name.clone() } else { msg.sender.clone() };
@@ -69,27 +54,6 @@ impl AppRoot {
         let Some(conv_id) = self.loc_conv(&loc) else { return };
         let id = msg.id.clone();
         chat!(self).msg_menu = None;
-        if let MsgLoc::Thread { root, .. } = &loc {
-            // A reply: out of its thread, the thread cache updated, and the
-            // service told through the thread's own conversation.
-            if let Some(replies) = chat!(self).channel_threads.get_mut(root) {
-                replies.retain(|m| m.id != id);
-            }
-            if let Some(sel) = &chat!(self).selected {
-                store::save(&format!("threads-{}.json", store::conv_key(sel)), &chat!(self).channel_threads);
-            }
-            cx.notify();
-            let client = self.client.clone();
-            let pane = self.pane;
-            self.spawn_api(cx, async move { client.delete_message(&conv_id, &id).await }, move |this, result, cx| {
-                this.enter(pane);
-                if let Err(e) = result {
-                    this.status = Some(format!("Delete failed: {e}"));
-                }
-                this.load_messages(true, cx);
-            });
-            return;
-        }
         chat!(self).messages.retain(|m| m.id != id);
         self.persist_messages();
         // The sidebar row follows at once: the transcript's newest remaining
@@ -587,27 +551,14 @@ impl AppRoot {
 
     /// Recompute the mention picker from the composer's text and cursor.
     pub(super) fn update_mention_picker(&mut self, cx: &mut Context<Self>) {
-        self.update_mention_picker_in(MentionBox::Composer, cx);
-    }
-
-    /// Recompute the mention picker from `target`'s text and cursor.
-    pub(super) fn update_mention_picker_in(&mut self, target: MentionBox, cx: &mut Context<Self>) {
-        let input = match target {
-            MentionBox::Composer => &chat!(self).input,
-            MentionBox::Thread => &chat!(self).thread_input,
-        };
         let (text, cursor) = {
-            let state = input.read(cx);
+            let state = chat!(self).input.read(cx);
             (state.value().to_string(), state.cursor())
-        };
-        let picked = match target {
-            MentionBox::Composer => &chat!(self).composer_mentions,
-            MentionBox::Thread => &chat!(self).thread_mentions,
         };
         let picker = Self::mention_query(&text, cursor).and_then(|(at, query)| {
             let query = query.trim_end();
             // A pick just made: the name sits complete after its `@`.
-            if picked.iter().any(|m| m.name == query) {
+            if chat!(self).composer_mentions.iter().any(|m| m.name == query) {
                 return None;
             }
             let query = query.to_lowercase();
@@ -620,7 +571,7 @@ impl AppRoot {
                 })
                 .take(8)
                 .collect();
-            (!items.is_empty()).then_some(MentionPicker { at, items, selected: 0, target })
+            (!items.is_empty()).then_some(MentionPicker { at, items, selected: 0 })
         });
         self.set_mention_picker(picker, cx);
     }
@@ -646,21 +597,15 @@ impl AppRoot {
         }
     }
 
-    /// Put the picker's `ix`th person into its box over the `@query` as
-    /// `@Name `, and remember them for the send.
+    /// Put the picker's `ix`th person into the composer over the `@query`
+    /// as `@Name `, and remember them for the send.
     pub(in crate::ui) fn pick_mention(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(picker) = chat!(self).mention_picker.take() else { return };
         let Some((id, name)) = picker.items.get(ix).cloned() else { return };
-        let mention = crate::util::Mention { name: name.clone(), mri: format!("8:orgid:{id}") };
-        let pane = &mut chat!(self);
-        let (input, picked, pending) = match picker.target {
-            MentionBox::Composer => (&pane.input, &mut pane.composer_mentions, &mut pane.composer_replace_pending),
-            MentionBox::Thread => (&pane.thread_input, &mut pane.thread_mentions, &mut pane.thread_replace_pending),
-        };
-        let cursor = input.read(cx).cursor().max(picker.at);
-        *pending = Some((picker.at..cursor, format!("@{name} ")));
-        if !picked.iter().any(|m| m.name == name) {
-            picked.push(mention);
+        let cursor = chat!(self).input.read(cx).cursor().max(picker.at);
+        chat!(self).composer_replace_pending = Some((picker.at..cursor, format!("@{name} ")));
+        if !chat!(self).composer_mentions.iter().any(|m| m.name == name) {
+            chat!(self).composer_mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
         }
         chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
         cx.notify();

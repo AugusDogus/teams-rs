@@ -88,29 +88,18 @@ impl AppRoot {
     pub(super) fn msg_at(&self, loc: &MsgLoc) -> Option<&MessageVm> {
         match loc {
             MsgLoc::Feed(ix) => chat!(self).messages.get(*ix),
-            MsgLoc::ThreadRoot { root } => chat!(self).messages.iter().find(|m| m.id == *root),
-            MsgLoc::Thread { root, ix } => chat!(self).channel_threads.get(root)?.get(*ix),
         }
     }
 
     /// The conversation the service addresses a message at `loc` by: the
-    /// open one, or for a reply in a thread, the thread's own id.
-    pub(super) fn loc_conv(&self, loc: &MsgLoc) -> Option<String> {
-        let conv = chat!(self).selected.clone()?;
-        Some(match loc {
-            MsgLoc::Feed(_) | MsgLoc::ThreadRoot { .. } => conv,
-            MsgLoc::Thread { root, .. } => format!("{conv};messageid={root}"),
-        })
+    /// pane's own (a thread pane's is the chain's).
+    pub(super) fn loc_conv(&self, _loc: &MsgLoc) -> Option<String> {
+        chat!(self).selected.clone()
     }
 
-    /// Where a message with this id is, transcript first.
+    /// Where a message with this id is in the pane's transcript.
     pub(super) fn locate_by_id(&self, msg_id: &str) -> Option<MsgLoc> {
-        if let Some(ix) = chat!(self).messages.iter().position(|m| m.id == msg_id) {
-            return Some(MsgLoc::Feed(ix));
-        }
-        chat!(self).channel_threads.iter().find_map(|(root, replies)| {
-            replies.iter().position(|m| m.id == msg_id).map(|ix| MsgLoc::Thread { root: root.clone(), ix })
-        })
+        chat!(self).messages.iter().position(|m| m.id == msg_id).map(MsgLoc::Feed)
     }
 
     /// A message's code block, like the official client's: a header with
@@ -191,7 +180,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let msg = self.msg_at(&loc);
-        let in_thread = matches!(loc, MsgLoc::Thread { .. });
+        let in_thread = self.pane == Pane::Thread;
         let from_me = msg.map(|m| m.from_me).unwrap_or(false);
         let msg_text = msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default();
         let link = chat!(self)
@@ -838,7 +827,7 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let msg_id = msg.id.clone();
         let from_me = msg.from_me;
-        let in_thread = matches!(loc, MsgLoc::Thread { .. });
+        let in_thread = self.pane == Pane::Thread;
         let key = loc.key();
         // The bar hangs off the bubble's right edge, like the official
         // client's, unless the bubble is narrower than the bar: an incoming
@@ -1047,16 +1036,6 @@ impl AppRoot {
 
     pub(super) fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.pane;
-        if let Some(root) = chat!(self).open_thread.clone() {
-            let keys: Vec<String> = chat!(self)
-                .messages
-                .iter()
-                .filter(|m| m.id == root)
-                .chain(chat!(self).channel_threads.get(&root).into_iter().flatten())
-                .flat_map(Self::copy_handle_keys)
-                .collect();
-            self.ensure_copy_handles(keys, cx);
-        }
         let has_selection = chat!(self).selected.is_some();
         let sending = chat!(self).sending;
         let t = Theme::current(cx);
@@ -1070,6 +1049,7 @@ impl AppRoot {
                 panel_w
             }
         };
+        let thread_panel = chat!(self).open_thread.clone().map(|root| self.render_thread_panel(&root, thread_w, cx));
 
         self.reconcile_transcript_list();
         self.fetch_reaction_art(cx);
@@ -1248,7 +1228,7 @@ impl AppRoot {
             .min_w_0()
             .h_full()
             .child(column)
-            .children(chat!(self).open_thread.clone().map(|root| self.render_thread_panel(&root, thread_w, cx)))
+            .children(thread_panel)
     }
 
     pub(super) fn render_message(

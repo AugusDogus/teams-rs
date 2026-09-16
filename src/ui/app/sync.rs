@@ -297,18 +297,18 @@ impl AppRoot {
         if !snap.expanded.is_empty() {
             self.expanded = snap.expanded;
         }
-        chat!(self).selected = snap.selected;
-        chat!(self).selected_title = snap.selected_title;
+        self.panes[Pane::Main as usize].selected = snap.selected;
+        self.panes[Pane::Main as usize].selected_title = snap.selected_title;
         // Its draft back into the composer, as opening it would put it.
-        chat!(self).pending_prefill = chat!(self).selected.as_ref().and_then(|id| self.drafts.get(id).cloned());
-        if let Some(id) = &chat!(self).selected {
+        self.panes[Pane::Main as usize].pending_prefill = self.panes[Pane::Main as usize].selected.as_ref().and_then(|id| self.drafts.get(id).cloned());
+        if let Some(id) = &self.panes[Pane::Main as usize].selected {
             if let Some(msgs) =
                 store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(id)))
             {
-                chat!(self).messages = msgs;
-                chat!(self).last_message_id = chat!(self).messages.last().map(|m| m.time.clone());
+                self.panes[Pane::Main as usize].messages = msgs;
+                self.panes[Pane::Main as usize].last_message_id = self.panes[Pane::Main as usize].messages.last().map(|m| m.time.clone());
                 if let Some(threads) = store::load(&format!("threads-{}.json", store::conv_key(id))) {
-                    chat!(self).channel_threads = threads;
+                    self.panes[Pane::Main as usize].channel_threads = threads;
                 }
             }
         }
@@ -322,8 +322,8 @@ impl AppRoot {
             teams: self.teams.clone(),
             names: self.names.clone(),
             expanded: self.expanded.clone(),
-            selected: chat!(self).selected.clone(),
-            selected_title: chat!(self).selected_title.clone(),
+            selected: self.panes[Pane::Main as usize].selected.clone(),
+            selected_title: self.panes[Pane::Main as usize].selected_title.clone(),
         };
         store::save("sidebar.json", &snap);
     }

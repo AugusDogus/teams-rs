@@ -338,7 +338,7 @@ impl AppRoot {
         self.jump_to_message(a.thread_id.clone(), target, title, cx);
         // A reply inside a channel post's thread: open that thread too.
         if a.in_channel() && a.message_id.is_some() && a.message_id != root {
-            chat!(self).open_thread = root;
+            self.set_open_thread(root, cx);
         }
     }
 

@@ -10,7 +10,7 @@ use gpui::{div, px, Context, Entity, Hsla, InteractiveElement, IntoElement, Pare
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
-use super::app::{AppRoot, MentionBox, MentionPicker, Pane};
+use super::app::{AppRoot, MentionPicker, Pane};
 use super::look::Look;
 use super::icons::icon;
 use crate::theme::Theme;
@@ -57,8 +57,7 @@ impl ComposerView {
 pub(super) type Press = dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App);
 
 /// The @mention picker's list: the matching people, the chosen one lit;
-/// `pick` makes the press handler that puts the `ix`th in. Drawn over the
-/// composer and over the thread panel's reply box alike.
+/// `pick` makes the press handler that puts the `ix`th in.
 pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker, pick: &dyn Fn(usize) -> Box<Press>) -> gpui::Div {
     let hover_bg = t.overlay;
     let mut list = v_flex().p(px(4.)).gap(px(1.));
@@ -176,7 +175,7 @@ impl Render for ComposerView {
         let mut picker = None;
         if let Some(app) = self.app.upgrade() {
             let app = app.read(cx);
-            if let Some(state) = app.chat_at(pane).mention_picker.as_ref().filter(|p| p.target == MentionBox::Composer) {
+            if let Some(state) = app.chat_at(pane).mention_picker.as_ref() {
                 let cx_ref: &Context<Self> = cx;
                 let list = mention_picker_list(&t, &app.look(), state, &|ix| {
                     Box::new(cx_ref.listener(move |this, _, _, cx| {

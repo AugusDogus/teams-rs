@@ -171,7 +171,7 @@ impl AppRoot {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.mark_followed_read(&feed_id, cx);
                         this.jump_to_message(channel.clone(), Some(root.clone()), title.clone(), cx);
-                        chat!(this).open_thread = Some(root.clone());
+                        this.set_open_thread(Some(root.clone()), cx);
                     })),
             );
         }

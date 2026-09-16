@@ -286,12 +286,9 @@ struct MsgImage {
 /// either.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum MsgLoc {
+    /// The message at this index of the current pane's transcript (a
+    /// thread's replies are the thread pane's transcript).
     Feed(usize),
-    /// A thread's root post as shown at the top of the thread panel (its
-    /// own location, so hovering it there doesn't light up the transcript's
-    /// copy too).
-    ThreadRoot { root: String },
-    Thread { root: String, ix: usize },
 }
 
 impl MsgLoc {
@@ -299,8 +296,6 @@ impl MsgLoc {
     fn key(&self) -> String {
         match self {
             MsgLoc::Feed(ix) => format!("f{ix}"),
-            MsgLoc::ThreadRoot { root } => format!("r-{root}"),
-            MsgLoc::Thread { root, ix } => format!("t{ix}-{root}"),
         }
     }
 }
@@ -614,15 +609,6 @@ pub(super) struct MentionPicker {
     /// `(object id, name)`.
     pub(super) items: Vec<(String, String)>,
     pub(super) selected: usize,
-    /// The box the `@query` is in.
-    pub(super) target: MentionBox,
-}
-
-/// A box people can be @mentioned in: the composer, or the thread panel's reply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) enum MentionBox {
-    Composer,
-    Thread,
 }
 
 /// The reaction picker's target id when it is picking for the composer
@@ -820,8 +806,8 @@ pub struct AppRoot {
     /// across switches and restarts (`drafts.json`).
     drafts: HashMap<String, String>,
     drafts_dirty: bool,
-    /// The two chat panes (see `pane.rs`): the main window's and the meeting's.
-    panes: [ChatPane; 2],
+    /// The chat panes (see `pane.rs`): the main window's, the meeting's and the thread's.
+    panes: [ChatPane; 3],
     /// The pane the chat code acts on (`chat!`), set at every way in.
     pane: Pane,
     /// The pane that opened the layers not bound to one (the profile card,
@@ -1711,7 +1697,7 @@ impl AppRoot {
         })
         .detach();
 
-        let panes = [ChatPane::new(Pane::Main, window, cx), ChatPane::new(Pane::Meeting, window, cx)];
+        let panes = [ChatPane::new(Pane::Main, window, cx), ChatPane::new(Pane::Meeting, window, cx), ChatPane::new(Pane::Thread, window, cx)];
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
@@ -2336,7 +2322,13 @@ impl AppRoot {
         let draft = self.drafts.get(&id).cloned().unwrap_or_default();
         // Opening the chat answers its notification.
         cx.dismiss_system_notification(&id);
-        chat!(self).open_thread = None;
+        // A channel's thread panel closes with the channel (the thread pane
+        // itself keeps no panel).
+        if self.pane == Pane::Thread {
+            chat!(self).open_thread = None;
+        } else {
+            self.set_open_thread(None, cx);
+        }
         chat!(self).channel_files = None;
         chat!(self).channel_threads.clear();
         // Opening a chat reads it: clear the badge now instead of waiting a
@@ -2793,6 +2785,15 @@ impl Render for AppRoot {
         // menu or picker is open the bar is pinned; when that closes, the
         // grace starts (a move over the bubble or bar re-arms it).
         let pane_animating = self.tick_pane(window, cx);
+        // The thread pane, drawn inside this one's transcript, settles and
+        // ticks here too.
+        if chat!(self).open_thread.is_some() {
+            let prev = self.pane;
+            self.enter(Pane::Thread);
+            self.settle_pane_pending(window, cx);
+            self.tick_pane(window, cx);
+            self.enter(prev);
+        }
         self.tick_profile_hover(window, cx);
         // Step any eased wheel scroll; keep frames coming while one is live.
         let animating = self.sidebar_smooth.tick(&ScrollTarget::from(self.sidebar_scroll.base_handle()))
@@ -3135,7 +3136,7 @@ impl Render for AppRoot {
                     } else if chat!(this).editing_msg.is_some() || chat!(this).composing_reply.is_some() || !chat!(this).pending_images.is_empty() {
                         this.cancel_compose_context(cx);
                     } else if chat!(this).open_thread.is_some() {
-                        chat!(this).open_thread = None;
+                        this.set_open_thread(None, cx);
                         cx.notify();
                     } else {
                         return;
@@ -3162,6 +3163,7 @@ impl Render for AppRoot {
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
             .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
             .children(self.render_chat_overlays(Pane::Main, window, cx))
+            .children(self.render_chat_overlays(Pane::Thread, window, cx))
             .children(if self.call.is_some() && !self.call_in_own_window() { self.render_chat_overlays(Pane::Meeting, window, cx) } else { Vec::new() })
             .children(self.render_global_overlays(Pane::Main, window, cx))
             .when_some(self.event_menu.clone(), |d, (ev, pos)| d.child(self.render_event_menu(ev, pos, cx)))

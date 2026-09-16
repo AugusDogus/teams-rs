@@ -68,8 +68,6 @@ impl AppRoot {
         }
         let msg = match &loc {
             MsgLoc::Feed(ix) => chat!(self).messages.get_mut(*ix),
-            MsgLoc::ThreadRoot { root } => chat!(self).messages.iter_mut().find(|m| m.id == *root),
-            MsgLoc::Thread { root, ix } => chat!(self).channel_threads.get_mut(root).and_then(|r| r.get_mut(*ix)),
         };
         if let Some(msg) = msg {
             match msg.reactions.iter_mut().find(|(k, ..)| k == key) {

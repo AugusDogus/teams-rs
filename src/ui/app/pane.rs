@@ -20,6 +20,9 @@ pub enum Pane {
     Main = 0,
     /// The call's chat, in the meeting window or beside the stage.
     Meeting = 1,
+    /// A channel post's thread, in the panel beside the main pane: the
+    /// chain's own conversation (`<channel>;messageid=<root>`).
+    Thread = 2,
 }
 
 /// The current pane's state, as a place expression (so its fields borrow
@@ -64,15 +67,11 @@ pub struct ChatPane {
     pub(super) transcript_bar: std::rc::Rc<ScrollbarState>,
     pub(super) autoscroll: Option<AutoScroll>,
     pub(super) transcript_smooth: SmoothScroll,
-    pub(super) thread_scroll: ScrollHandle,
-    pub(super) thread_smooth: SmoothScroll,
     pub(super) input: Entity<TextareaState>,
     pub(super) hovered_msg: Option<MsgLoc>,
     pub(super) reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     pub(super) msg_menu: Option<(MsgLoc, gpui::Point<Pixels>)>,
     pub(super) menu_link: Option<String>,
-    pub(super) thread_editing: Option<String>,
-    pub(super) thread_prefill_pending: Option<String>,
     pub(super) thread_resize: Option<(f32, f32)>,
     pub(super) loading_messages_since: Option<std::time::Instant>,
     /// Message being replied to, shown as a chip over the composer.
@@ -99,11 +98,6 @@ pub struct ChatPane {
     /// People picked into the composer so far: their `@name` becomes a
     /// mention when the message goes out.
     pub(super) composer_mentions: Vec<crate::util::Mention>,
-    /// The same for the thread panel's reply box.
-    pub(super) thread_mentions: Vec<crate::util::Mention>,
-    /// A replacement queued for the thread box (a picked mention over its
-    /// `@query`), applied at the next render.
-    pub(super) thread_replace_pending: Option<(std::ops::Range<usize>, String)>,
     /// The "new messages" line: drawn before the first message from someone
     /// else newer than this (the read position when the chat was opened
     /// unread), until the next chat is opened.
@@ -120,8 +114,6 @@ pub struct ChatPane {
     pub(super) open_thread: Option<String>,
     /// The panel sliding open (width eased from zero).
     pub(super) thread_slide: Option<WidthTween>,
-    pub(super) thread_input: Entity<TextareaState>,
-    pub(super) thread_focus_pending: bool,
     /// Focus the composer at the next render: a chat was just opened, so
     /// typing should go straight into it.
     pub(super) composer_focus_pending: bool,
@@ -129,8 +121,6 @@ pub struct ChatPane {
     pub(super) meeting_peek: Option<(String, crate::call::RosterPeek)>,
     /// Who that call's roster says is in it.
     pub(super) meeting_roster: Vec<crate::call::CallParticipant>,
-    pub(super) thread_clear_pending: bool,
-    pub(super) thread_sending: bool,
     /// Id of our message being edited in the composer.
     pub(super) editing_msg: Option<String>,
     /// Text to put in the composer on the next frame (needs the window).
@@ -191,22 +181,6 @@ impl ChatPane {
             }
         })
         .detach();
-        let thread_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply in thread").auto_grow(1, 6).submit_on_enter(true));
-        cx.subscribe(&thread_input, move |this, _, event: &InputEvent, cx| {
-            this.enter(pane);
-            match event {
-                InputEvent::PressEnter { shift: false, .. } => {
-                    if chat!(this).mention_picker.as_ref().is_some_and(|p| p.target == MentionBox::Thread) {
-                        this.pick_selected_mention(cx);
-                    } else {
-                        this.send_thread_reply(cx);
-                    }
-                }
-                InputEvent::Change => this.update_mention_picker_in(MentionBox::Thread, cx),
-                _ => {}
-            }
-        })
-        .detach();
         Self {
             selected: None,
             selected_title: "Select a chat".into(),
@@ -237,15 +211,11 @@ impl ChatPane {
             transcript_bar: ScrollbarState::new(),
             autoscroll: None,
             transcript_smooth: SmoothScroll::default(),
-            thread_scroll: ScrollHandle::new(),
-            thread_smooth: SmoothScroll::default(),
             input,
             hovered_msg: None,
             reaction_picker: None,
             msg_menu: None,
             menu_link: None,
-            thread_editing: None,
-            thread_prefill_pending: None,
             thread_resize: None,
             loading_messages_since: None,
             composing_reply: None,
@@ -257,8 +227,6 @@ impl ChatPane {
             composer_replace_pending: None,
             mention_picker: None,
             composer_mentions: Vec::new(),
-            thread_mentions: Vec::new(),
-            thread_replace_pending: None,
             unread_divider_after: None,
             members_menu: None,
             failed_send: None,
@@ -266,13 +234,9 @@ impl ChatPane {
             channel_files: None,
             open_thread: None,
             thread_slide: None,
-            thread_input,
-            thread_focus_pending: false,
             composer_focus_pending: false,
             meeting_peek: None,
             meeting_roster: Vec::new(),
-            thread_clear_pending: false,
-            thread_sending: false,
             editing_msg: None,
             pending_prefill: None,
             msg_hover: HoverIntent::default(),
@@ -317,8 +281,6 @@ impl ChatPane {
         self.editing_msg = None;
         self.mention_picker = None;
         self.composer_mentions.clear();
-        self.thread_mentions.clear();
-        self.thread_replace_pending = None;
         self.pending_images.clear();
         self.pending_files.clear();
         self.channel_threads.clear();
@@ -352,8 +314,8 @@ impl AppRoot {
     }
 
     /// The current pane's work that waits for a frame with the window at
-    /// hand: the composer cleared, prefilled, focused or written into, the
-    /// thread input likewise. Each window settles the pane it draws.
+    /// hand: the composer cleared, prefilled, focused or written into. Each
+    /// window settles the panes it draws.
     pub(super) fn settle_pane_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let main = self.pane == Pane::Main;
         if chat!(self).pending_clear {
@@ -370,23 +332,9 @@ impl AppRoot {
                 state.set_selected_range(end..end, cx);
             });
         }
-        if chat!(self).open_thread.is_some() && std::mem::take(&mut chat!(self).thread_focus_pending) {
-            let handle = chat!(self).thread_input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
         if !(main && self.search_open) && std::mem::take(&mut chat!(self).composer_focus_pending) {
             let handle = if main && self.view != AppView::Chat { self.focus_handle.clone() } else { chat!(self).input.read(cx).focus_handle(cx) };
             window.focus(&handle, cx);
-        }
-        if std::mem::take(&mut chat!(self).thread_clear_pending) {
-            chat!(self).thread_input.update(cx, |state, cx| state.set_value("", window, cx));
-        }
-        if let Some(text) = chat!(self).thread_prefill_pending.take() {
-            let end = text.len();
-            chat!(self).thread_input.update(cx, |state, cx| {
-                state.set_value(text, window, cx);
-                state.set_selected_range(end..end, cx);
-            });
         }
         if let Some(text) = chat!(self).composer_insert_pending.take() {
             chat!(self).input.update(cx, |state, cx| state.insert(text, window, cx));
@@ -399,14 +347,6 @@ impl AppRoot {
                 state.replace(text, window, cx);
             });
             let handle = chat!(self).input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
-        if let Some((range, text)) = chat!(self).thread_replace_pending.take() {
-            chat!(self).thread_input.update(cx, |state, cx| {
-                state.set_selected_range(range, cx);
-                state.replace(text, window, cx);
-            });
-            let handle = chat!(self).thread_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
     }
@@ -444,8 +384,8 @@ impl AppRoot {
     }
 
     /// The current pane's per-frame work: the hover graces, the flash of a
-    /// jumped-to message, middle-click autoscroll, the eased transcript and
-    /// thread scrolls, the thread panel's slide. Frames are asked of
+    /// jumped-to message, middle-click autoscroll, the eased transcript
+    /// scroll, the thread panel's slide. Frames are asked of
     /// `window` (the one drawing the pane) while any is live; the return
     /// says whether one is.
     pub(super) fn tick_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -484,17 +424,53 @@ impl AppRoot {
             window.request_animation_frame();
         }
         // Step any eased wheel scroll; keep frames coming while one is live.
-        let animating = chat!(self).transcript_smooth.tick(&ScrollTarget::from(&chat!(self).transcript_list))
-            | chat!(self).thread_smooth.tick(&ScrollTarget::from(&chat!(self).thread_scroll));
+        let animating = chat!(self).transcript_smooth.tick(&ScrollTarget::from(&chat!(self).transcript_list));
         if animating || chat!(self).thread_slide.is_some() {
             window.request_animation_frame();
         }
         animating || chat!(self).autoscroll.is_some() || chat!(self).thread_slide.is_some()
     }
 
-    /// The panes with `conv` open (both can have the same chat).
+    /// The panes with `conv` open (two can have the same chat), the thread
+    /// pane counting when its chain is one of `conv`'s posts (a reply's
+    /// push names the channel).
     pub(super) fn panes_showing(&self, conv: &str) -> Vec<Pane> {
-        [Pane::Main, Pane::Meeting].into_iter().filter(|p| self.panes[*p as usize].selected.as_deref() == Some(conv)).collect()
+        let chain = format!("{conv};messageid=");
+        [Pane::Main, Pane::Meeting, Pane::Thread]
+            .into_iter()
+            .filter(|p| self.panes[*p as usize].selected.as_deref().is_some_and(|s| s == conv || s.starts_with(&chain)))
+            .collect()
+    }
+
+    /// The thread panel on `root`, a post of the current pane's channel, or
+    /// closed: the thread pane takes the chain's own conversation
+    /// (`<channel>;messageid=<root>`), which the service serves and takes
+    /// replies on like any other, so the panel is the transcript and
+    /// composer of every other chat.
+    pub(super) fn set_open_thread(&mut self, root: Option<String>, cx: &mut Context<Self>) {
+        match root {
+            Some(root) => {
+                let Some(channel) = chat!(self).selected.clone() else { return };
+                if chat!(self).open_thread.is_none() && !crate::ui::motion::reduced() {
+                    chat!(self).thread_slide = Some(WidthTween::new(0.));
+                }
+                chat!(self).open_thread = Some(root.clone());
+                let prev = self.pane;
+                self.enter(Pane::Thread);
+                self.select_conversation(format!("{channel};messageid={root}"), "Thread".into(), cx);
+                chat!(self).composer_focus_pending = true;
+                self.enter(prev);
+            }
+            None => {
+                chat!(self).open_thread = None;
+                let prev = self.pane;
+                self.enter(Pane::Thread);
+                self.note_draft(cx);
+                self.enter(prev);
+                self.panes[Pane::Thread as usize].close();
+            }
+        }
+        cx.notify();
     }
 
     /// An invisible layer over `pane`'s elements: a mouse event inside it
