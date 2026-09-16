@@ -65,10 +65,12 @@ impl AppRoot {
 
     /// Keep the launcher icon's badge at the number of unread chats and
     /// channels plus unseen activity, sent only when it changes.
-    pub(super) fn update_badge(&mut self) {
-        // What the sidebar shows: a new message lifts an old chat into the
-        // shown part of Recent, so nothing that matters is missed, while
-        // years-old meeting chats nobody opened don't add up to a number.
+    /// What the launcher's badge counts, and the sidebar's bell dots: the
+    /// unread chats the sidebar shows (a new message lifts an old chat into
+    /// the shown part of Recent, so nothing that matters is missed, while
+    /// years-old meeting chats nobody opened don't add up to a number),
+    /// the unread activity, and the followed threads with unread replies.
+    pub(super) fn unread_badge_count(&self) -> u64 {
         let mut seen: HashSet<&str> = HashSet::new();
         let unread_chats = self
             .folders
@@ -78,7 +80,11 @@ impl AppRoot {
             .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
             .filter(|c| c.unread && !c.muted && seen.insert(c.id.as_str()))
             .count();
-        let count = (unread_chats + self.activity_unread() + self.followed_threads.iter().filter(|f| f.unread).count()) as u64;
+        (unread_chats + self.activity_unread() + self.followed_threads.iter().filter(|f| f.unread).count()) as u64
+    }
+
+    pub(super) fn update_badge(&mut self) {
+        let count = self.unread_badge_count();
         if self.badge_shown == Some(count) {
             return;
         }
@@ -99,6 +105,7 @@ impl AppRoot {
             calendar_active: self.view == AppView::Calendar,
             mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
             activity_active: self.view == AppView::Activity,
+            activity_badge: self.unread_badge_count() > 0,
             activity_cards: self.activity_cards(),
             search: self.sidebar_search.clone(),
             highlight: self.sidebar_filter_active().then(|| self.sidebar_matches().get(self.sidebar_filter_ix).map(|c| c.id.clone())).flatten(),

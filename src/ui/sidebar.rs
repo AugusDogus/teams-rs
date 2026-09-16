@@ -40,6 +40,9 @@ pub struct SidebarData {
     /// The month grid under the Calendar row while the calendar shows.
     pub mini_month: Option<MiniMonth>,
     pub activity_active: bool,
+    /// Something is unread (what the launcher's badge counts): the bell
+    /// carries a dot.
+    pub activity_badge: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
     /// The search field's state (the app owns it; typing filters the rows).
@@ -846,6 +849,10 @@ impl Render for SidebarView {
                 )
                 .child(
                     glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_secondary), self.data.activity_active, &t)
+                        // The dot the launcher's icon carries, on the bell.
+                        .when(self.data.activity_badge, |b| {
+                            b.child(div().absolute().top(px(3.)).right(px(3.)).size(px(8.)).rounded_full().bg(t.accent).border_1().border_color(t.sidebar))
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
                 ),
             )

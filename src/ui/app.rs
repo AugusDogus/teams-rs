@@ -1635,6 +1635,7 @@ impl AppRoot {
                 calendar_active: false,
                 mini_month: None,
                 activity_active: false,
+                activity_badge: false,
                 activity_cards: Vec::new(),
                 search: sidebar_search.clone(),
                 highlight: None,
