@@ -2,30 +2,34 @@ diff --git a/crates/base/src/text_selection.rs b/crates/base/src/text_selection.
 index 038eda4..241ca47 100644
 --- a/crates/base/src/text_selection.rs
 +++ b/crates/base/src/text_selection.rs
-@@ -498,13 +498,22 @@ struct CopyItem {
+@@ -498,13 +498,26 @@ struct CopyItem {
      document_order: u64,
      callback: Option<CopyCallback>,
      fallback: String,
 +    spanning: Option<SharedString>,
++    /// The whole participant lies within the selection.
++    whole: bool,
  }
  
-+/// Joins the participants' texts in document order. A selection spanning
-+/// more than one participant takes each participant's spanning text where
-+/// it set one (a structured form of itself, like alt text), else what it
-+/// would copy on its own.
++/// Joins the participants' texts in document order. In a selection spanning
++/// more than one participant, a participant that lies wholly within it
++/// contributes its spanning text where it set one (a structured form of
++/// itself, like alt text); the participants at the selection's ends, and
++/// any without a spanning text, contribute what they would copy on their
++/// own, which is the part of them selected.
  fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
      items.sort_by_key(|item| item.document_order);
 +    let spanning = items.len() > 1;
      items
          .into_iter()
          .map(|item| {
-+            if spanning && let Some(text) = item.spanning {
++            if spanning && item.whole && let Some(text) = item.spanning {
 +                return text.to_string();
 +            }
              item.callback
                  .map(|callback| callback(cx))
                  .unwrap_or(item.fallback)
-@@ -523,6 +532,7 @@ fn dispatch_clear_handlers(handlers: Vec<ClearHandler>, cx: &mut App) {
+@@ -523,6 +536,7 @@ fn dispatch_clear_handlers(handlers: Vec<ClearHandler>, cx: &mut App) {
  struct SelectableTextState {
      fallback_copy_text: String,
      projected_copy_text: Option<String>,
@@ -33,7 +37,7 @@ index 038eda4..241ca47 100644
      runs: Vec<TextSelectionRun>,
      local_selection: bool,
      snapshot: Option<TextSelectionSnapshot>,
-@@ -539,6 +549,7 @@ impl SelectableTextState {
+@@ -539,6 +553,7 @@ impl SelectableTextState {
          Self {
              fallback_copy_text: fallback_copy_text.into(),
              projected_copy_text: None,
@@ -41,7 +45,7 @@ index 038eda4..241ca47 100644
              runs: Vec::new(),
              local_selection: false,
              snapshot: None,
-@@ -555,6 +566,10 @@ impl SelectableTextState {
+@@ -555,6 +570,10 @@ impl SelectableTextState {
      }
  
      /// Sets the text copied by this participant when it participates in selection.
@@ -52,15 +56,16 @@ index 038eda4..241ca47 100644
      fn set_fallback_copy_text(&mut self, text: impl Into<String>) {
          self.fallback_copy_text = text.into();
          self.projected_copy_text = None;
-@@ -654,6 +669,7 @@ impl SelectableTextState {
+@@ -654,6 +673,8 @@ impl SelectableTextState {
                  .projected_copy_text
                  .clone()
                  .unwrap_or_else(|| self.fallback_copy_text.clone()),
 +            spanning: self.spanning_copy_text.clone(),
++            whole: self.snapshot.as_ref().is_some_and(|snapshot| snapshot.coverage == TextSelectionCoverage::Full),
          })
      }
  }
-@@ -684,6 +700,18 @@ impl TextSelectionHandle {
+@@ -684,6 +705,18 @@ impl TextSelectionHandle {
              .update(cx, |state, _| state.set_fallback_copy_text(text));
      }
  
