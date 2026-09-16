@@ -1412,7 +1412,7 @@ impl AppRoot {
                                                     // Lists report min-content width inside an
                                                     // auto-sized bubble (every word wraps); pin
                                                     // list-bearing bubbles to the cap instead.
-                                                    .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
+                                                    .map(|d| if msg.html.contains("<li") { d.w(px(560.)).max_w_full() } else { d.max_w(px(560.)) })
                                                     .rounded(px(12.))
                                                     // A recording card frames itself; no bubble around it.
                                                     .when(msg.recording.is_none(), |d| d.bg(t.message).px(px(12.)).py(px(8.)))
@@ -1514,7 +1514,10 @@ impl AppRoot {
                 v_flex()
                     .relative()
                     .pt(px(12.))
+                    // Narrow transcripts (the thread panel): shrink and wrap
+                    // rather than run off the right edge, as own messages do.
                     .min_w_0()
+                    .max_w_full()
                     .items_start()
                     .gap(px(3.))
                     .child(
@@ -1542,6 +1545,8 @@ impl AppRoot {
                         div()
                             .id(("hz-in", ix))
                             .relative()
+                            .min_w_0()
+                            .max_w_full()
                             .when(chat!(self).hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&chat!(self).msg_hover.anchor_zone)))
                             .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(MsgLoc::Feed(ix), *h, cx)))
                             .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(MsgLoc::Feed(ix), true, cx)))
@@ -1561,7 +1566,7 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                .map(|d| if msg.html.contains("<li") { d.w(px(560.)) } else { d.max_w(px(560.)) })
+                                                .map(|d| if msg.html.contains("<li") { d.w(px(560.)).max_w_full() } else { d.max_w(px(560.)) })
                                                 .rounded(px(12.))
                                                 // A recording card frames itself; no bubble around it.
                                                 .when(msg.recording.is_none(), |d| d.bg(t.raised).px(px(12.)).py(px(8.)))
