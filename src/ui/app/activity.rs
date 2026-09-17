@@ -167,6 +167,20 @@ impl AppRoot {
                     if this.view == AppView::Activity {
                         this.touch_activity_horizon();
                     }
+                    // An activity in a chat that is open (a reaction to a
+                    // message on screen, a reply there) is seen where it
+                    // happened: it is marked read rather than stacked in the
+                    // sidebar, as a message in an open chat raises no
+                    // notification.
+                    let seen: Vec<String> = this
+                        .activity
+                        .iter()
+                        .filter(|a| !a.read && !this.panes_showing(&a.thread_id).is_empty())
+                        .map(|a| a.id.clone())
+                        .collect();
+                    for id in seen {
+                        this.dismiss_activity(&id, cx);
+                    }
                     let ids: Vec<String> = this.activity.iter().filter_map(|a| a.actor_id.clone()).collect();
                     this.fetch_avatars_for(ids, cx);
                     cx.notify();
