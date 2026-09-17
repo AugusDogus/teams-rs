@@ -37,6 +37,9 @@ const SKYPE_CLIENT: &str = crate::call::join::PLATFORM_NAME;
 pub enum CallState {
     /// Signaling in progress (joining, negotiating media).
     Connecting,
+    /// A direct call has reached the other person's clients and is ringing
+    /// there (their `callProgress` came back).
+    Ringing,
     /// Media is up (ICE connected); audio is flowing.
     Connected,
     /// The call ended normally (we left, or the meeting ended).
@@ -478,22 +481,42 @@ async fn run_call(
     };
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
     let sig = Signalling { http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
+    // A direct call carries its media offer in the conversation request
+    // itself (the invitation the other person's clients ring with), so
+    // that one waits for the offer; a meeting's offer goes in the join.
+    let direct = matches!(target, Target::Mri(_));
+    let mut offer_task = Some(offer_task);
+    let mut early_offer = None;
+    if direct {
+        if let Some(task) = offer_task.take() {
+            let (call, raw) = task.await.context("media offer task")??;
+            let shaped = sdp::to_teams_offer(&raw);
+            early_offer = Some((call, raw, shaped));
+        }
+    }
+    let mut subscribe: Option<String> = None;
     let (controller, meeting, meeting_preferences) = match &target {
         Target::Live { conversation_url, meeting } => (conversation_url.clone(), Some(meeting.clone()), None),
         _ => {
-            let (controller, meeting) = epconv(&sig, &flightproxy, &trouter_base, &target).await.context("epconv")?;
+            let invitation_offer = early_offer.as_ref().map(|(_, _, shaped)| shaped.as_str());
+            let created = epconv(&sig, &flightproxy, &trouter_base, &target, invitation_offer).await.context("epconv")?;
             log::debug!("epconv {:.1}s", started.elapsed().as_secs_f32());
-            if let Some(m) = &meeting {
+            if let Some(m) = &created.meeting {
                 let _ = thread_tx.send(Some(m.group_chat.thread_id.clone()));
             }
-            let preferences = meeting.as_ref().map(|_| json!({"shouldResurrect": "resurrect"}));
-            (controller, meeting, preferences)
+            let preferences = created.meeting.as_ref().map(|_| json!({"shouldResurrect": "resurrect"}));
+            subscribe = created.subscribe;
+            (created.controller, created.meeting, preferences)
         }
     };
 
     // 6. Collect the media offer built in parallel above, shaped for Teams.
     log::debug!("signaling ready in {:.1}s", started.elapsed().as_secs_f32());
-    let (call, raw_offer) = offer_task.await.context("media offer task")??;
+    let (call, raw_offer) = match (early_offer, offer_task.take()) {
+        (Some((call, raw, _)), _) => (call, raw),
+        (None, Some(task)) => task.await.context("media offer task")??,
+        (None, None) => bail!("the media offer was consumed twice"),
+    };
     let mut mcp_rx = call.mcp_events();
     if let Ok(mut l) = local.lock() {
         *l = Some(LocalMic {
@@ -525,33 +548,40 @@ async fn run_call(
         meeting_preferences,
     });
 
-    // Join POST.
-    let resp = calling_headers(
-        http.post(&controller)
-            .header("x-skypetoken", &auth.skype_token)
-            .header("Origin", consts::ORIGIN),
-        &chain_id,
-    )
-    .json(&join)
-    .send()
-    .await
-    .context("join POST")?;
-    let body = resp.text().await.unwrap_or_default();
-    log::debug!("join response: {body}");
+    // Join POST: a meeting is joined at its conversation; a direct call was
+    // placed by the conversation request itself, and rings until the other
+    // person's acceptance comes back over Trouter.
     let mut roster: std::collections::BTreeMap<String, CallParticipant> = Default::default();
     let mut subs = Subscriptions::default();
-    if let Some(parts) = serde_json::from_str::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|j| j.pointer("/roster/participants")?.as_object().cloned())
-    {
-        merge_roster(&mut roster, participants_from(&parts, &from.endpoint_id), &roster_tx, &subs);
+    if !direct {
+        let resp = calling_headers(
+            http.post(&controller)
+                .header("x-skypetoken", &auth.skype_token)
+                .header("Origin", consts::ORIGIN),
+            &chain_id,
+        )
+        .json(&join)
+        .send()
+        .await
+        .context("join POST")?;
+        let body = resp.text().await.unwrap_or_default();
+        log::debug!("join response: {body}");
+        if let Some(parts) = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|j| j.pointer("/roster/participants")?.as_object().cloned())
+        {
+            merge_roster(&mut roster, participants_from(&parts, &from.endpoint_id), &roster_tx, &subs);
+        }
+        if let Some(sub) = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|j| j.pointer("/links/subscribe").and_then(|v| v.as_str()).map(String::from))
+        {
+            subscribe = Some(sub);
+        }
     }
 
     // Activate event delivery (broker long-poll pushes roster/answer to Trouter).
-    if let Some(sub) = serde_json::from_str::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|j| j.pointer("/links/subscribe").and_then(|v| v.as_str()).map(String::from))
-    {
+    if let Some(sub) = subscribe {
         let http2 = http.clone();
         let token = auth.skype_token.clone();
         let answer_tx2 = answer_tx.clone();
@@ -652,6 +682,20 @@ async fn run_call(
             f = frames_rx.recv() => match f {
                 Some(frame) => {
                     log_frame(&frame);
+                    match call_event(&frame) {
+                        Some(CallEvent::Ringing) if !connected => {
+                            let _ = state_tx.send(CallState::Ringing);
+                        }
+                        Some(CallEvent::Ended { code, phrase }) => {
+                            log::info!("call ended by the service: {code} {phrase}");
+                            let _ = state_tx.send(match code {
+                                0 => CallState::Ended,
+                                _ => CallState::Failed(end_reason(code, &phrase)),
+                            });
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
                     if let Some(parts) = roster_from_frame(&frame, &from.endpoint_id) {
                         merge_roster(&mut roster, parts, &roster_tx, &subs);
                         roster_dirty = true;
@@ -1525,10 +1569,65 @@ pub(crate) async fn register(
 }
 
 /// `POST /api/v2/epconv` → `(conversationController URL, resolved meeting)`.
-async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, target: &Target) -> Result<(String, Option<MeetingContext>)> {
+/// What creating a conversation returned: its controller, the meeting
+/// context (a meeting) and the broker subscription to keep alive.
+struct Created {
+    controller: String,
+    meeting: Option<MeetingContext>,
+    subscribe: Option<String>,
+}
+
+/// A call-level Trouter frame the loop acts on.
+enum CallEvent {
+    /// The other person's clients are ringing (`callProgress`).
+    Ringing,
+    /// The service ended the call (`callEnd`): declined, unanswered,
+    /// hung up, or failed.
+    Ended { code: i64, phrase: String },
+}
+
+/// The call event a frame carries, if any: the callback path names it.
+fn call_event(frame: &str) -> Option<CallEvent> {
+    let data = frame.splitn(4, ':').nth(3)?;
+    let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    let url = outer.get("url").and_then(|u| u.as_str()).unwrap_or("");
+    if url.contains("/call/progress/") {
+        return Some(CallEvent::Ringing);
+    }
+    if !url.contains("/call/end/") {
+        return None;
+    }
+    let inner = decode_event(outer.get("body")?.as_str()?).map(|(_, v)| v)?;
+    let end = inner.get("callEnd").unwrap_or(&inner);
+    Some(CallEvent::Ended {
+        code: end.get("code").and_then(|c| c.as_i64()).unwrap_or(0),
+        phrase: end.get("phrase").and_then(|p| p.as_str()).unwrap_or("").to_string(),
+    })
+}
+
+/// A call end as the surface says it (the service's codes, per the web
+/// client's table).
+fn end_reason(code: i64, phrase: &str) -> String {
+    match code {
+        10 => "Declined".into(),
+        6 => "No answer".into(),
+        28 => "Sent to voicemail".into(),
+        2 => "They have no client that can take calls".into(),
+        _ if phrase.is_empty() => format!("Ended (code {code})"),
+        _ => phrase.trim_start_matches("CallEndReason").to_string(),
+    }
+}
+
+/// A 32-hex-digit media leg id, as the web client mints.
+fn media_leg_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string().to_uppercase()
+}
+
+async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, target: &Target, invitation_offer: Option<&str>) -> Result<Created> {
     let Signalling { http, skype_token, chain_id, from } = *sig;
     let base = trouter_base.trim_end_matches('/');
     let clink = |name: &str| format!("{base}/conversation/{name}/");
+    let call_link = |name: &str| format!("{base}/call/{name}/");
     let mut body = json!({
         "conversationRequest": {
             "subject": null,
@@ -1571,7 +1670,61 @@ async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, tar
             body["groupChat"] = json!({"threadId": t, "messageId":"0"});
         }
         Target::Mri(mri) => {
-            body["participants"]["to"] = json!([{"id": mri}]);
+            // A direct call, as the web client places one (captured
+            // 2026-09-17): the person to ring, and the invitation their
+            // clients ring with, our media offer inside it. The acceptance
+            // and the media answer come back on the call links.
+            let offer = invitation_offer.context("a direct call needs its media offer before the conversation request")?;
+            body["participants"]["to"] = json!([{"id": mri, "participantId": uuid::Uuid::new_v4().to_string()}]);
+            body["clientEndpointCapabilities"] = json!(47150826);
+            body["endpointState"]["endpointStateSequenceNumber"] = json!(1);
+            body["groupContext"] = serde_json::Value::Null;
+            body["groupChat"] = serde_json::Value::Null;
+            body["meetingInfo"] = serde_json::Value::Null;
+            body["meetingData"] = serde_json::Value::Null;
+            body["callInvitation"] = json!({
+                "callModalities": ["Audio"],
+                "replaces": null,
+                "transferor": null,
+                "clientTransferContext": null,
+                "customContext": null,
+                "links": {
+                    "progress": call_link("progress"),
+                    "mediaAnswer": call_link("mediaAnswer"),
+                    "acceptance": call_link("acceptance"),
+                    "redirection": call_link("redirection"),
+                    "end": call_link("end")
+                },
+                "clientContentForMediaController": {
+                    "controlVideoStreaming": call_link("controlVideoStreaming"),
+                    "csrcInfo": call_link("csrcInfo")
+                },
+                "pstnContent": {"emergencyCallCountry": "", "platformName": SKYPE_CLIENT, "publicApiCall": false},
+                "emergencyContent": null,
+                "mediaContent": {
+                    "blob": offer,
+                    "contentType": "application/sdp-ngc-1.0",
+                    "requiredFeatures": "nonByPass",
+                    "clientLocation": "US",
+                    "applyChannelParameters": {
+                        "multiChannelParameter": {
+                            "mids": ["*"],
+                            "mediaParameter": "{\"sendSideBWSeed\":{\"seedValueBitsPerSec\":600000}}"
+                        }
+                    },
+                    "mediaLegId": media_leg_id()
+                },
+                "voicemailSettings": {},
+                "locationContent": null,
+                "networkContent": null,
+                "areaContent": null
+            });
+            body["participantPropertyBag"] = json!({
+                "aiVoiceConsent": {"value": {"aiVoiceConsentValue": "0"}, "sequenceNumber": 0}
+            });
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("meetingPreferences");
+            }
         }
         Target::Live { .. } => bail!("a running call is joined at its conversation URL, not through epconv"),
     }
@@ -1599,7 +1752,8 @@ async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, tar
         .map(|s| s.to_string())
         .context("epconv response had no conversationController")?;
     let meeting = MeetingContext::from_response(&parsed, None);
-    Ok((controller, meeting))
+    let subscribe = parsed.pointer("/links/subscribe").and_then(|v| v.as_str()).map(String::from);
+    Ok(Created { controller, meeting, subscribe })
 }
 
 /// Keep the broker subscription alive so events push to our Trouter.

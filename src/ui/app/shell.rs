@@ -263,6 +263,8 @@ impl AppRoot {
         }
         if let Some(uid) = chat.user_id.as_deref() {
             let availability = self.presence_by_id.get(uid).cloned();
+            let mri = format!("8:orgid:{uid}");
+            let hover_bg = t.overlay;
             return Some(
                 h_flex()
                     .ml(px(10.))
@@ -275,6 +277,27 @@ impl AppRoot {
                             .font_weight(FontWeight::NORMAL)
                             .text_color(t.text_tertiary)
                             .child(availability_label(availability.as_deref())),
+                    )
+                    // Call them: a direct audio call, through the pre-join
+                    // screen like a meeting.
+                    .child(
+                        div()
+                            .id("dm-call-btn")
+                            .ml(px(6.))
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .active(|d| d.opacity(0.65))
+                            .child(icon("phone", 13., t.text_tertiary))
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.start_call(&mri, cx);
+                            })),
                     )
                     .into_any_element(),
             );

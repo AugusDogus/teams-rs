@@ -308,6 +308,74 @@ tuned to Teams' media protocol. Realistic build: **str0m** (sans-IO Rust
 WebRTC: ICE/DTLS-SRTP/RTP) or libwebrtc bindings for the media, driven by our
 reverse-engineered signaling. Not something the HAR shortcuts.
 
+## Direct (1:1) calls, incoming calls, adding people (captured 2026-09-17)
+
+Two HARs, one per account (`augie-call.har`, `ask-call.har` in the repo
+root, git-ignored), each placing a call to the other and adding a third
+person. Neither has Trouter frames (the socket predated the recording), so
+the callback bodies below come from the calling library
+(`calling-pluginless-*.js` in the Aug 27 HAR), which names them.
+
+**Placing a call** is one `POST {flightproxy}/api/v2/epconv`: the usual
+`conversationRequest` (roster and conversation callback links), `participants`
+with `from` (us, our registrar endpoint id, a fresh participant id) and
+`to: [{id, participantId}]`, `clientEndpointCapabilities` 47150826, and a
+`callInvitation`: `callModalities ["Audio"]`, call links (`progress`,
+`mediaAnswer`, `acceptance`, `redirection`, `end`, all under
+`…/callAgent/<guid>/<link id>/call/<name>/`), `pstnContent.platformName`,
+and `mediaContent` with our offer (`application/sdp-ngc-1.0`,
+`requiredFeatures: nonByPass`, `clientLocation`, `applyChannelParameters`
+seeding 600 kbit/s, a 32-hex `mediaLegId`). No join follows. The response is
+the conversation controller with its links (`leave`, `add`, `mute`,
+`subscribe` for the broker long-poll, …). Then, on our callbacks:
+`callProgress {status: "ringing"}` from each of their clients; on answer,
+`callAcceptance` with `acceptedBy`, `mediaContent.blob` (their SDP answer)
+and links (`acknowledgement`, `mediaRenegotiation`, …), which we
+acknowledge as for a meeting; `callEnd {code, phrase}` when declined (10),
+unanswered (6), or hung up (0). Implemented in `session::epconv` for
+`Target::Mri`; the surface shows Calling… then Ringing…. Verified: our
+create was accepted and the other account's web client reported ringing.
+
+**Receiving a call.** The push is a Trouter message with a numeric
+`eventId` (107 `INCOMING_SKYPE_NGC_CALL`, 109 group, 111 PSTN, 126 TFL) whose
+`body.gp` (JSON, possibly encoded) holds `callNotification` (`from`, `to`
+with our `participantId`, `links.attach` and `links.redirection`,
+`callType`, `mediaContent` when the offer rides along), `conversationInvitation`
+(`conversationController`, `isMultiParty`, `isHostless`), `groupChat`,
+`debugContent.callId`. The client then `POST`s `links.attach` with
+`{attach: {requireMediaContent: <no offer yet>, links: {end}}, endpointCapabilities,
+additionalActions: [{name: "join", url: <conversationController>,
+input: {conversationRequest, participants: {from}}, waitForResponse: true}]}`.
+The response carries `participants` (caller as `from`), `callInvitation.links`
+(`progress`, `newOffer` = mediaOfferRequest, `mediaAnswer`, `acceptance`,
+`callLeg` = reject, `subscribe`), the offer when not in the push, and the
+roster as the join's `additionalActionResponses[0].output`. It posts
+`progress {status: "ringing"}`, and on answer `POST …/accept` with
+`callAcceptance {acceptedBy, acceptedCallModalities ["Audio"], links
+(mediaRenegotiation, transfer, replacement, balanceUpdate, retargetCompletion,
+controlVideoStreaming, updateMediaDescriptions), clientContentForMediaController,
+mediaContent {blob: <SDP answer>, …}, pstnContent}`, answered with
+`callAcceptanceAcknowledgement.links` (the active call leg's links) and
+`callKeepAliveInterval`. Not implemented: our media plane makes offers and
+takes answers only; answering the caller's offer needs an answer path in
+`media`/`sdp` (remote offer in, our SDP as the answer with `a=setup:active`),
+and the app must watch the warm calling Trouter for event-id pushes outside a
+call. The push has not been captured yet: record with DevTools open before
+the page loads (Preserve log), then receive a call.
+
+**Adding a person to a 1:1 call:** a people search (`mt/…/users/searchV2`),
+a group chat thread for the three (`POST chatsvc …/threads` with the members
+as Admin, `threadType: chat`; later adds `PUT …/threads/<id>/members`), then
+`POST <controller>/add` with `participants {from, to: [{id, participantId}]}`,
+`groupChat {threadId, messageId: null}`, `participantInvitationData {}` and the
+`addParticipantSuccess`/`addParticipantFailure` links. The service moves the
+call onto the mixer and sends every client a `mediaNegotiation` callback
+(`links.mediaAnswer`, `links.rejection`, `callModalities`, `mediaContent`
+offer); each answers at `links.mediaAnswer` with `mediaAnswer {callModalities,
+sender, links {mediaAcknowledgement}, clientContentForMediaController,
+mediaContent}` (twice in the capture: once with host candidates, again after
+trickle with srflx). Not implemented: the same answer path is needed.
+
 ## What to capture (answering "how do I record this for you?")
 
 A **HAR will not help for media** — it can't see UDP. For the media plane,

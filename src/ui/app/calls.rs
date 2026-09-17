@@ -1283,7 +1283,8 @@ impl AppRoot {
             self.call_sharing = false;
         }
         let status: String = match &state {
-            CallState::Connecting => "Connecting…".into(),
+            CallState::Connecting => if self.call_is_meeting { "Connecting…".into() } else { "Calling…".into() },
+            CallState::Ringing => "Ringing…".into(),
             CallState::Connected => match self.call_connected_at {
                 Some(t0) => {
                     let s = t0.elapsed().as_secs();
