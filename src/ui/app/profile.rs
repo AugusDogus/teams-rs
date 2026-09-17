@@ -229,8 +229,6 @@ impl AppRoot {
             .pb(px(12.))
             .map(|d| t.glass(d))
             .rounded(px(12.))
-            .border_1()
-            .border_color(t.border_strong)
             .occlude()
             .child(zone_recorder(&self.profile_hover.panel_zone))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {

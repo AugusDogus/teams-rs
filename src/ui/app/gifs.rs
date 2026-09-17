@@ -156,8 +156,6 @@ impl AppRoot {
             .w(px(TILE * 3. + 4. * 2. + 12.))
             .map(|d| t.glass(d))
             .rounded(px(10.))
-            .border_1()
-            .border_color(t.border_strong)
             .occlude()
             .child(
                 h_flex()

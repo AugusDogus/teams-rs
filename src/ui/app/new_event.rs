@@ -1670,7 +1670,7 @@ impl AppRoot {
         let optional = self.attendee_results_for_optional;
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let mut list = v_flex().w(px(360.)).p(px(4.)).map(|d| t.glass(d)).rounded(px(10.)).border_1().border_color(t.border_strong).occlude();
+        let mut list = v_flex().w(px(360.)).p(px(4.)).map(|d| t.glass(d)).rounded(px(10.)).occlude();
         for p in &self.attendee_results {
             let pick = p.clone();
             list = list.child(
@@ -2018,8 +2018,6 @@ impl AppRoot {
         let panel = div()
             .map(|d| t.glass(d))
             .rounded(px(10.))
-            .border_1()
-            .border_color(t.border_strong)
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(panel);

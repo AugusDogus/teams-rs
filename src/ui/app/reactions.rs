@@ -185,8 +185,6 @@ impl AppRoot {
             .w(px(332.))
             .map(|d| t.glass(d))
             .rounded(px(10.))
-            .border_1()
-            .border_color(t.border_strong)
             .occlude()
             .child(self.pane_scope(self.pane, cx))
             .child(
@@ -295,8 +293,6 @@ impl AppRoot {
             .gap(px(1.))
             .map(|d| t.glass(d))
             .rounded(px(8.))
-            .border_1()
-            .border_color(t.border_strong)
             .text_color(t.text)
             .child(
                 h_flex()

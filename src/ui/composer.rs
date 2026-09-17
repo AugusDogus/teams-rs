@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{div, px, Context, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window};
+use gpui::{div, px, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window};
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
@@ -84,55 +84,6 @@ pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker,
 /// Matches the transcript column's cap.
 pub(super) const MAX_W: f32 = 900.;
 
-/// The box's frosted glass, T3 Code's composer's: its surface at 80 %, in
-/// the dark a little lighter than the canvas with a hair of light along
-/// its top edge, in the light the card colour under a soft shadow; a faint
-/// outline either way; and what is under it blurred and saturated (gpui's
-/// effect layers, vendored as zed-effect-layers.patch).
-struct Glass {
-    surface: Hsla,
-    outline: Hsla,
-    highlight: Option<Hsla>,
-    shadow: Option<gpui::BoxShadow>,
-    /// The blur's standard deviation (CSS `blur()`'s length).
-    blur: f32,
-    /// `saturate()` on what is behind.
-    saturation: f32,
-}
-
-impl Glass {
-    fn for_theme(t: &Theme) -> Self {
-        if t.is_dark {
-            let mut surface = crate::theme::mix(t.canvas, gpui::white(), 0.04);
-            surface.a = t.glass_opacity;
-            Self {
-                surface,
-                outline: gpui::white().opacity(0.05),
-                highlight: Some(gpui::white().opacity(0.03)),
-                shadow: None,
-                blur: 16.,
-                saturation: 1.08,
-            }
-        } else {
-            let mut surface = t.composer;
-            surface.a = t.glass_opacity;
-            Self {
-                surface,
-                outline: gpui::black().opacity(0.08),
-                highlight: None,
-                blur: 12.,
-                saturation: 1.14,
-                shadow: Some(gpui::BoxShadow {
-                    color: gpui::black().opacity(0.4),
-                    offset: gpui::point(px(0.), px(12.)),
-                    blur_radius: px(28.),
-                    spread_radius: px(-18.),
-                    inset: false,
-                }),
-            }
-        }
-    }
-}
 
 /// Lay `el` out as the composer box is: centred, at most `MAX_W` wide with
 /// the box's side padding, so what sits above the box lines up with it.
@@ -163,7 +114,7 @@ impl Render for ComposerView {
         }
         let value = self.input.read(cx).value();
         let has_text = !value.trim().is_empty();
-        let glass = Glass::for_theme(&t);
+        let glass = t.glass_surface();
         let pane = self.pane;
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).chat_at(pane).has_pending_attachments()));
         // In the call's chat panel there is no room for the hint beside the buttons.

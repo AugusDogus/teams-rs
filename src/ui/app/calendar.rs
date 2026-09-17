@@ -318,8 +318,6 @@ impl AppRoot {
             .p(px(4.))
             .map(|d| t.glass(d))
             .rounded(px(10.))
-            .border_1()
-            .border_color(t.border_strong)
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -522,8 +520,6 @@ impl AppRoot {
         overlay::Overlay::popover("calendars-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
             t.glass(menu)
                 .rounded(px(8.))
-                .border_1()
-                .border_color(t.border_strong)
                 .occlude()
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -600,8 +596,6 @@ impl AppRoot {
             .gap(px(4.))
             .map(|d| t.glass(d))
             .rounded(px(10.))
-            .border_1()
-            .border_color(t.border_strong)
             .occlude()
             .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
             .on_mouse_down(

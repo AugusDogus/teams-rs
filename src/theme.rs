@@ -685,6 +685,20 @@ impl Default for Look {
     }
 }
 
+/// A frosted-glass surface: see [`Theme::glass_surface`].
+#[derive(Clone, Debug)]
+pub struct Glass {
+    pub surface: Hsla,
+    pub outline: Hsla,
+    /// A hair of light along the top edge inside (the dark).
+    pub highlight: Option<Hsla>,
+    pub shadow: Option<gpui::BoxShadow>,
+    /// The blur's standard deviation (CSS `blur()`'s length).
+    pub blur: f32,
+    /// `saturate()` on what is behind.
+    pub saturation: f32,
+}
+
 impl Theme {
     /// The blur and saturation behind every glass: T3 Code's `--glass-blur`
     /// and `--glass-saturation`, stronger blur and gentler saturation in
@@ -694,20 +708,74 @@ impl Theme {
             .backdrop_matrix(saturate(if self.is_dark { 1.08 } else { 1.14 }))
     }
 
-    /// The glass a menu, picker, card or toast floats on (T3 Code's
-    /// dropdown glass): the popover colour, a little more solid than the
-    /// glass opacity (an 18 % layer of itself over it), frosted, under the
-    /// soft shadow its menus carry.
+    /// The frosted glass the composer is made of (T3 Code's composer's):
+    /// its surface at the glass opacity, in the dark a little lighter than
+    /// the canvas with a hair of light along its top edge, in the light the
+    /// card colour under a soft shadow; a faint outline either way; and
+    /// what is under it blurred and saturated (gpui's effect layers,
+    /// vendored as zed-effect-layers.patch). Menus, pickers and cards float
+    /// on the same glass (`glass`).
+    pub fn glass_surface(&self) -> Glass {
+        if self.is_dark {
+            let mut surface = mix(self.canvas, gpui::white(), 0.04);
+            surface.a = self.glass_opacity;
+            Glass {
+                surface,
+                outline: gpui::white().opacity(0.05),
+                highlight: Some(gpui::white().opacity(0.03)),
+                shadow: None,
+                blur: 16.,
+                saturation: 1.08,
+            }
+        } else {
+            let mut surface = self.composer;
+            surface.a = self.glass_opacity;
+            Glass {
+                surface,
+                outline: gpui::black().opacity(0.08),
+                highlight: None,
+                blur: 12.,
+                saturation: 1.14,
+                shadow: Some(gpui::BoxShadow {
+                    color: gpui::black().opacity(0.4),
+                    offset: gpui::point(gpui::px(0.), gpui::px(12.)),
+                    blur_radius: gpui::px(28.),
+                    spread_radius: gpui::px(-18.),
+                    inset: false,
+                }),
+            }
+        }
+    }
+
+    /// The glass a menu, picker, card or toast floats on: the composer's
+    /// (`glass_surface`), with the outline on the element, the dark's top
+    /// highlight as an inset shadow, and a soft drop shadow to float by
+    /// (the composer's in the light; in the dark, where the composer has
+    /// none, a gentle one).
     pub fn glass<E: gpui::Styled>(&self, el: E) -> E {
-        let solid = 1. - (1. - self.glass_opacity) * 0.82;
-        let shadow = gpui::BoxShadow {
-            color: gpui::black().opacity(if self.is_dark { 0.8 } else { 0.55 }),
-            offset: gpui::point(gpui::px(0.), gpui::px(if self.is_dark { 18. } else { 16. })),
-            blur_radius: gpui::px(if self.is_dark { 44. } else { 40. }),
-            spread_radius: gpui::px(-18.),
+        let glass = self.glass_surface();
+        let mut shadows = vec![glass.shadow.unwrap_or(gpui::BoxShadow {
+            color: gpui::black().opacity(0.5),
+            offset: gpui::point(gpui::px(0.), gpui::px(12.)),
+            blur_radius: gpui::px(32.),
+            spread_radius: gpui::px(-14.),
             inset: false,
-        };
-        self.frost(el.bg(Hsla { a: solid, ..self.popover }).shadow(vec![shadow]))
+        })];
+        if let Some(highlight) = glass.highlight {
+            shadows.push(gpui::BoxShadow {
+                color: highlight,
+                offset: gpui::point(gpui::px(0.), gpui::px(1.)),
+                blur_radius: gpui::px(0.),
+                spread_radius: gpui::px(0.),
+                inset: true,
+            });
+        }
+        el.bg(glass.surface)
+            .border_1()
+            .border_color(glass.outline)
+            .backdrop_blur(gpui::px(glass.blur))
+            .backdrop_matrix(saturate(glass.saturation))
+            .shadow(shadows)
     }
 
     /// The glass a dialog (and the command palette) sits on (T3 Code's

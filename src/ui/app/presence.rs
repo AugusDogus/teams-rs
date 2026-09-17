@@ -134,8 +134,6 @@ impl AppRoot {
         let panel = |menu: gpui::Div| {
             t.glass(menu)
                 .rounded(px(10.))
-                .border_1()
-                .border_color(t.border_strong)
                 .occlude()
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

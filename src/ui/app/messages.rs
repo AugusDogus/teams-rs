@@ -330,8 +330,6 @@ impl AppRoot {
         overlay::Overlay::popover(format!("msg-menu-{}", loc.key()), pos, 60).render(
             t.glass(menu)
                 .rounded(px(8.))
-                .border_1()
-                .border_color(t.border_strong)
                 .occlude()
                 .child(self.pane_scope(self.pane, cx))
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
@@ -464,8 +462,6 @@ impl AppRoot {
             .gap(px(1.))
             .map(|d| t.glass(d))
             .rounded(px(8.))
-            .border_1()
-            .border_color(t.border_strong)
             .text_color(t.text)
             .child(
                 div()
