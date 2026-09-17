@@ -943,15 +943,16 @@ impl AppRoot {
             }
         }
 
-        let tracking = v_flex()
-            .w(px(240.))
-            .flex_none()
+        // The column's rows scroll within it: the column is capped at the
+        // dialog's height, and a long attendee list ran past the dialog's
+        // bottom edge.
+        let tracking_rows = v_flex()
+            .id("ev-dlg-tracking")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
             .p(px(16.))
             .gap(px(10.))
-            .rounded(px(8.))
-            .bg(t.canvas)
-            .border_1()
-            .border_color(t.border)
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Tracking"))
             .when(!e.organizer.is_empty(), |d| {
                 d.child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Organizer")).child(
@@ -997,6 +998,17 @@ impl AppRoot {
                     panel
                 }
             });
+        let tracking = v_flex()
+            .w(px(240.))
+            .flex_none()
+            .max_h_full()
+            .min_h_0()
+            .rounded(px(8.))
+            .bg(t.canvas)
+            .border_1()
+            .border_color(t.border)
+            .overflow_hidden()
+            .child(tracking_rows);
 
         let panel =
                 v_flex()
