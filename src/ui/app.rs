@@ -1130,6 +1130,12 @@ pub struct AppRoot {
     activity_scroll: gpui::UniformListScrollHandle,
     activity_smooth: SmoothScroll,
     activity_bar: std::rc::Rc<ScrollbarState>,
+    /// The event dialog's two scrolling regions (the invitation's body and
+    /// the tracking column) and their scrollbars.
+    event_body_scroll: ScrollHandle,
+    event_body_bar: std::rc::Rc<ScrollbarState>,
+    event_tracking_scroll: ScrollHandle,
+    event_tracking_bar: std::rc::Rc<ScrollbarState>,
     /// The unread count last put on the launcher icon.
     badge_shown: Option<u64>,
     /// The profile card over a hovered avatar, and the hover that opens it.
@@ -2034,6 +2040,10 @@ impl AppRoot {
             activity_scroll: gpui::UniformListScrollHandle::new(),
             activity_smooth: SmoothScroll::default(),
             activity_bar: ScrollbarState::new(),
+            event_body_scroll: ScrollHandle::new(),
+            event_body_bar: ScrollbarState::new(),
+            event_tracking_scroll: ScrollHandle::new(),
+            event_tracking_bar: ScrollbarState::new(),
             badge_shown: None,
             profile_card: None,
             org_modal: None,

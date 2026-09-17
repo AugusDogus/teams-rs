@@ -888,13 +888,15 @@ impl AppRoot {
                 div().text_color(if e.online { t.text } else { t.text_tertiary }).child(if e.online { "Yes" } else { "No" }).into_any_element(),
             ));
 
+        // The invitation's body scrolls within its card, under a scrollbar;
+        // the details card above it stays put.
         let mut body = v_flex()
+            .id("ev-dlg-body")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.event_body_scroll)
             .p(px(16.))
             .gap(px(6.))
-            .rounded(px(8.))
-            .bg(t.canvas)
-            .border_1()
-            .border_color(t.border)
             .text_size(px(13.5));
         if e.online {
             body = body.child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Microsoft Teams"));
@@ -1007,12 +1009,31 @@ impl AppRoot {
             .flex_none()
             .max_h_full()
             .min_h_0()
+            .relative()
             .rounded(px(8.))
             .bg(t.canvas)
             .border_1()
             .border_color(t.border)
             .overflow_hidden()
-            .child(tracking_rows);
+            .child(tracking_rows.track_scroll(&self.event_tracking_scroll))
+            .child(crate::ui::scrollbar::vertical(
+                &crate::ui::scroll_target::ScrollTarget::from(&self.event_tracking_scroll),
+                &self.event_tracking_bar,
+            ));
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .rounded(px(8.))
+            .bg(t.canvas)
+            .border_1()
+            .border_color(t.border)
+            .overflow_hidden()
+            .child(body)
+            .child(crate::ui::scrollbar::vertical(
+                &crate::ui::scroll_target::ScrollTarget::from(&self.event_body_scroll),
+                &self.event_body_bar,
+            ));
 
         let panel =
                 v_flex()
@@ -1069,11 +1090,9 @@ impl AppRoot {
                             .p(px(12.))
                             .child(
                                 v_flex()
-                                    .id("ev-dlg-main")
                                     .flex_1()
                                     .min_w_0()
                                     .h_full()
-                                    .overflow_y_scroll()
                                     .gap(px(12.))
                                     .child(details)
                                     .child(body),
