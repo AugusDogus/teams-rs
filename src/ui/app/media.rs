@@ -1022,7 +1022,7 @@ impl AppRoot {
                                     .w_full()
                                     .h(px(TEXT_H))
                                     .overflow_hidden()
-                                    .child(self.render_code_block(CodeBlock { msg_id: &msg.id, n: 1000 + n, language: Self::preview_language(&file.ext), code: shown, lead: "" }, t, cx))
+                                    .child(self.render_code_block(CodeBlock { msg_id: &msg.id, heading: (Self::heading_key(msg), self.message_heading(msg)), n: 1000 + n, language: Self::preview_language(&file.ext), code: shown, lead: "" }, t, cx))
                                     .into_any_element(),
                             ),
                             true,
@@ -1221,7 +1221,7 @@ impl AppRoot {
                     (Some(lead), 0) => format!("{lead}[Image]"),
                     _ => "[Image]".to_string(),
                 };
-                self.stand_in(&format!("img-{}-{id}", msg.id), "[Image]", spanning, el)
+                self.stand_in(msg, &format!("img-{}-{id}", msg.id), "[Image]", spanning, el)
             })
             .collect()
     }

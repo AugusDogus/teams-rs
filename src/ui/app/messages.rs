@@ -11,6 +11,8 @@ pub(super) struct CodeBlock<'a> {
     /// The message's text before the block, so a selection that starts
     /// there copies through it.
     pub(super) lead: &'a str,
+    /// The message's copy heading key and text.
+    pub(super) heading: (u64, String),
 }
 
 impl AppRoot {
@@ -107,7 +109,7 @@ impl AppRoot {
     /// the language and Copy, then the code in a monospaced, selectable
     /// block that keeps its whitespace.
     pub(super) fn render_code_block(&self, block: CodeBlock, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let CodeBlock { msg_id, n, language, code, lead } = block;
+        let CodeBlock { msg_id, heading, n, language, code, lead } = block;
         let hover_bg = t.overlay;
         let (label, fence_lang) = match language.map(|l| l.to_ascii_lowercase()) {
             None => ("Plain Text".to_string(), String::new()),
@@ -169,6 +171,7 @@ impl AppRoot {
                     TextView::markdown(SharedString::from(format!("m-{msg_id}-{n}")), markdown)
                         .selectable(true)
                         .spanning_copy_text(spanning)
+                        .copy_heading(heading.0, heading.1)
                         .style(gpui_component::text::TextViewStyle::default().code_block(code_style)),
                 ),
             )
@@ -407,7 +410,7 @@ impl AppRoot {
     /// key shared between messages (the quoted author's, once) had every
     /// quote of one author in the frame read as one participant, so a
     /// selection on one copied another's text and highlighted neither.
-    pub(super) fn render_reply_card(&self, msg_id: &str, reply: &ReplyContext, t: Theme) -> AnyElement {
+    pub(super) fn render_reply_card(&self, msg: &MessageVm, reply: &ReplyContext, t: Theme) -> AnyElement {
         let mut preview: String = reply.preview.chars().take(200).collect();
         if preview.len() < reply.preview.len() {
             preview.push('…');
@@ -430,7 +433,7 @@ impl AppRoot {
                     .text_color(t.text_secondary)
                     .child(self.name_el(&reply.author)),
             )
-            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.quoted_text_el(msg_id, reply, &preview)))
+            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.quoted_text_el(msg, reply, &preview)))
             .into_any_element()
     }
 
@@ -439,14 +442,15 @@ impl AppRoot {
     /// body and the reply's "Replying to" line in a selection spanning
     /// messages. In streamer mode the name-smudging text path is kept
     /// instead.
-    pub(super) fn quoted_text_el(&self, msg_id: &str, reply: &ReplyContext, text: &str) -> AnyElement {
+    pub(super) fn quoted_text_el(&self, msg: &MessageVm, reply: &ReplyContext, text: &str) -> AnyElement {
         if self.prefs.streamer_mode {
             return self.text_with_names(text);
         }
         let html = emoji_to_fluent(&escape_text(text));
-        TextView::html(SharedString::from(format!("quote-{msg_id}")), html)
+        TextView::html(SharedString::from(format!("quote-{}", msg.id)), html)
             .selectable(true)
             .spanning_copy_text(Self::reply_copy_line(reply))
+            .copy_heading(Self::heading_key(msg), self.message_heading(msg))
             .into_any_element()
     }
 
@@ -971,12 +975,9 @@ impl AppRoot {
     /// or what a reply answers.
     pub(super) fn message_copy_context(&self, m: &MessageVm) -> String {
         let mut out = String::new();
-        // Another's name and time head the message as a participant of
-        // their own (`hdr-<id>`); our own messages show no name, so the
-        // body's text carries it.
-        if m.from_me {
-            out.push_str(&format!("**{}** · {}\n", self.my_name, m.time));
-        }
+        // The name and time are the message's copy heading, which every
+        // piece of it carries (`message_heading`); only the forwarded-from
+        // line leads the text.
         if let Some(fwd) = &m.forwarded {
             out.push_str(&self.forwarded_copy_line(fwd));
             out.push('\n');
@@ -1008,8 +1009,7 @@ impl AppRoot {
     /// time, the forwarded-from line, the quoted reply, the text), so the
     /// two ways of copying a message agree.
     pub(super) fn message_copy_text(&self, m: &MessageVm) -> String {
-        let name = if m.from_me { self.my_name.as_str() } else { m.sender.as_str() };
-        let mut out = Self::header_line(name, &m.time);
+        let mut out = self.message_heading(m);
         out.push('\n');
         if let Some(fwd) = &m.forwarded {
             out.push_str(&self.forwarded_copy_line(fwd));
@@ -1033,14 +1033,12 @@ impl AppRoot {
         format!("[Meeting recording: {}]({}){duration}", card.title, card.href)
     }
 
-    /// The keys of the stand-in participants a message's header (another's
-    /// name and time), pictures, recording and standalone emoji select and
-    /// copy by.
+    /// The keys of the stand-in participants a message's header row (the
+    /// name and time, or the time under our own), pictures, recording and
+    /// standalone emoji select and copy by.
     pub(super) fn copy_handle_keys(m: &MessageVm) -> Vec<String> {
         let mut keys: Vec<String> = m.images.iter().map(|im| format!("img-{}-{}", m.id, im.id)).collect();
-        if !m.from_me {
-            keys.push(format!("hdr-{}", m.id));
-        }
+        keys.push(format!("hdr-{}", m.id));
         if m.recording.is_some() {
             keys.push(format!("rec-{}", m.id));
         }
@@ -1057,12 +1055,44 @@ impl AppRoot {
         }
     }
 
+    /// The key every piece of `msg` shares in a copy, so its heading (name
+    /// and time) goes out once ahead of them.
+    pub(super) fn heading_key(msg: &MessageVm) -> u64 {
+        msg.id.parse().unwrap_or_else(|_| {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            msg.id.hash(&mut h);
+            h.finish()
+        })
+    }
+
+    /// A message's heading in a copy: name and time.
+    pub(super) fn message_heading(&self, msg: &MessageVm) -> String {
+        let name = if msg.from_me { self.my_name.as_str() } else { msg.sender.as_str() };
+        Self::header_line(name, &msg.time)
+    }
+
+    /// `child` (a message's name-and-time row, or the time under our own)
+    /// as the message's header row: it copies nothing itself, but a
+    /// selection reaching it copies the message's heading.
+    pub(super) fn header_stand_in(&self, msg: &MessageVm, child: AnyElement) -> AnyElement {
+        match chat!(self).copy_handles.get(&format!("hdr-{}", msg.id)) {
+            Some(handle) => crate::ui::copy_stand_in::copy_stand_in(handle, "", "", child)
+                .heading(Self::heading_key(msg), self.message_heading(msg))
+                .heading_row()
+                .into_any_element(),
+            None => child,
+        }
+    }
+
     /// `child` as a selection participant copying `text` on its own and
     /// `spanning` within a wider selection, when its handle exists (it is
     /// made before the item renders); the bare child otherwise.
-    pub(super) fn stand_in(&self, key: &str, text: impl Into<SharedString>, spanning: impl Into<SharedString>, child: AnyElement) -> AnyElement {
+    pub(super) fn stand_in(&self, msg: &MessageVm, key: &str, text: impl Into<SharedString>, spanning: impl Into<SharedString>, child: AnyElement) -> AnyElement {
         match chat!(self).copy_handles.get(key) {
-            Some(handle) => crate::ui::copy_stand_in::copy_stand_in(handle, text, spanning, child).into_any_element(),
+            Some(handle) => crate::ui::copy_stand_in::copy_stand_in(handle, text, spanning, child)
+                .heading(Self::heading_key(msg), self.message_heading(msg))
+                .into_any_element(),
             None => child,
         }
     }
@@ -1339,7 +1369,7 @@ impl AppRoot {
         let body = if let Some(card) = &msg.recording {
             let line = Self::recording_copy_line(card);
             let card = self.render_recording_card(msg, card, &t, cx);
-            self.stand_in(&format!("rec-{}", msg.id), line.clone(), format!("{context}{line}"), card)
+            self.stand_in(msg, &format!("rec-{}", msg.id), line.clone(), format!("{context}{line}"), card)
         } else {
             let mut body_col = v_flex().gap(px(6.));
             for (n, segment) in crate::util::split_code_blocks(&html).into_iter().enumerate() {
@@ -1356,11 +1386,14 @@ impl AppRoot {
                         };
                         view.selectable(true)
                             .spanning_copy_text(spanning)
+                            .copy_heading(Self::heading_key(msg), self.message_heading(msg))
                             .style(Self::body_text_style(&t))
                             .on_link_click(on_link.clone())
                             .into_any_element()
                     }
-                    BodySegment::Code { language, code } => self.render_code_block(CodeBlock { msg_id: &msg.id, n, language: language.as_deref(), code, lead }, &t, cx),
+                    BodySegment::Code { language, code } => {
+                        self.render_code_block(CodeBlock { msg_id: &msg.id, heading: (Self::heading_key(msg), self.message_heading(msg)), n, language: language.as_deref(), code, lead }, &t, cx)
+                    }
                 });
             }
             body_col.into_any_element()
@@ -1458,7 +1491,7 @@ impl AppRoot {
                                                 // transcript.
                                                 {
                                                     let text = crate::util::html_to_markdown(&msg.html);
-                                                    self.stand_in(&format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), standalone_emoji_el(&msg.id, key, anim))
+                                                    self.stand_in(msg, &format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), standalone_emoji_el(&msg.id, key, anim))
                                                 }
                                             } else {
                                                 // The pixel max_w must be on the bubble itself: an
@@ -1476,7 +1509,7 @@ impl AppRoot {
                                                     .when(msg.recording.is_none(), |d| d.bg(t.message).px(px(12.)).py(px(8.)))
                                                     .text_size(px(14.))
                                                     .text_color(t.message_text)
-                                                    .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(&msg.id, r, t)))
+                                                    .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
                                                     .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
@@ -1509,12 +1542,14 @@ impl AppRoot {
                             h_flex()
                                 .gap(px(6.))
                                 .items_center()
-                                .child(
+                                .child(self.header_stand_in(
+                                    msg,
                                     div()
                                         .text_size(px(11.))
                                         .text_color(t.text_ghost)
-                                        .child(msg.time.clone()),
-                                )
+                                        .child(msg.time.clone())
+                                        .into_any_element(),
+                                ))
                                 .when_some(receipt, |d, receipt| {
                                     let (label, color) = match receipt {
                                         Receipt::Seen => ("Seen", t.accent),
@@ -1578,10 +1613,8 @@ impl AppRoot {
                     .max_w_full()
                     .items_start()
                     .gap(px(3.))
-                    .child(self.stand_in(
-                        &format!("hdr-{}", msg.id),
-                        Self::header_line(&msg.sender, &msg.time),
-                        format!("**{}** · {}", msg.sender, msg.time),
+                    .child(self.header_stand_in(
+                        msg,
                         h_flex()
                             .gap(px(6.))
                             .items_baseline()
@@ -1624,7 +1657,7 @@ impl AppRoot {
                                         col.child(if let Some(key) = &msg.standalone_emoji {
                                             {
                                                     let text = crate::util::html_to_markdown(&msg.html);
-                                                    self.stand_in(&format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), standalone_emoji_el(&msg.id, key, anim))
+                                                    self.stand_in(msg, &format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), standalone_emoji_el(&msg.id, key, anim))
                                                 }
                                         } else {
                                             div()
@@ -1634,7 +1667,7 @@ impl AppRoot {
                                                 .when(msg.recording.is_none(), |d| d.bg(t.raised).px(px(12.)).py(px(8.)))
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
-                                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(&msg.id, r, t)))
+                                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
                                                 .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()

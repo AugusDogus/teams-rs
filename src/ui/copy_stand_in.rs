@@ -7,7 +7,7 @@ use gpui::{
     fill, AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
     LayoutId, Pixels, SharedString, Window,
 };
-use gpui_base::{TextSelectionCoverage, TextSelectionEndpoint, TextSelectionHandle, TextSelectionRegistration, TextSelectionSnapshot};
+use gpui_base::{TextSelectionCopyHeading, TextSelectionCoverage, TextSelectionEndpoint, TextSelectionHandle, TextSelectionRegistration, TextSelectionSnapshot};
 use gpui_component::ActiveTheme as _;
 
 pub struct CopyStandIn {
@@ -17,6 +17,11 @@ pub struct CopyStandIn {
     text: SharedString,
     /// What it contributes to a selection spanning other pieces too.
     spanning: SharedString,
+    /// The heading of the message (or other piece) this is part of.
+    heading: Option<TextSelectionCopyHeading>,
+    /// This is the piece's header row on screen: a selection reaching it
+    /// copies the heading.
+    heading_row: bool,
     /// The transcript item's order base, captured now: it is gone by the
     /// time the element paints.
     base: Option<u64>,
@@ -30,7 +35,24 @@ pub fn copy_stand_in(handle: &TextSelectionHandle, text: impl Into<SharedString>
         child: child.into_any_element(),
         text: text.into(),
         spanning: spanning.into(),
+        heading: None,
+        heading_row: false,
         base: gpui_component::text::document_order_base(),
+    }
+}
+
+impl CopyStandIn {
+    /// The heading of the piece this belongs to (see
+    /// [`TextSelectionCopyHeading`]).
+    pub fn heading(mut self, key: u64, text: impl Into<SharedString>) -> Self {
+        self.heading = Some(TextSelectionCopyHeading { key, text: text.into() });
+        self
+    }
+
+    /// This is the piece's header row: a drag from it copies the heading.
+    pub fn heading_row(mut self) -> Self {
+        self.heading_row = true;
+        self
     }
 }
 
@@ -89,6 +111,8 @@ impl Element for CopyStandIn {
         let reached = self.handle.snapshot(cx).is_some_and(|snapshot| reaches(&snapshot, self.handle.entity_id(), bounds.size.height));
         self.handle.set_fallback_copy_text(if reached { self.text.to_string() } else { String::new() }, cx);
         self.handle.set_spanning_copy_text(Some(self.spanning.clone()), cx);
+        self.handle.set_copy_heading(self.heading.clone(), cx);
+        self.handle.set_heading_row(self.heading_row, cx);
         // No text bounds: a drag can't begin on the piece (it has its own
         // click), but a selection passing over it takes it along.
         let order = gpui_component::text::selection_document_order(self.base, cx);

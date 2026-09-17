@@ -1,0 +1,327 @@
+diff --git a/crates/base/src/text_selection.rs b/crates/base/src/text_selection.rs
+index 1e14c5c..de405ac 100644
+--- a/crates/base/src/text_selection.rs
++++ b/crates/base/src/text_selection.rs
+@@ -526,13 +526,32 @@ pub enum TextSelectionEvent {
+     Cleared,
+ }
+ 
++/// The heading of the piece of content a participant belongs to (a message's
++/// name and time, say): every participant of one piece carries the same key,
++/// and a copy puts the heading once ahead of that piece's text when the
++/// selection covers the piece whole, reaches its header row, or spans more
++/// than one piece.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct TextSelectionCopyHeading {
++    /// Identifies the piece; participants of one piece share it.
++    pub key: u64,
++    /// The line put ahead of the piece's text.
++    pub text: SharedString,
++}
++
+ struct CopyItem {
+     document_order: u64,
+     callback: Option<CopyCallback>,
+     fallback: String,
+     spanning: Option<SharedString>,
+-    /// The whole participant lies within the selection.
++    /// The whole participant lies within the selection: between endpoints
++    /// in other participants, or an endpoint selected from its first
++    /// character to its last.
+     whole: bool,
++    heading: Option<TextSelectionCopyHeading>,
++    /// The participant is its piece's header row on screen: a selection
++    /// reaching it wants the heading whatever else it covers.
++    heading_row: bool,
+ }
+ 
+ /// Joins the participants' texts in document order. In a selection spanning
+@@ -544,19 +563,59 @@ struct CopyItem {
+ fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
+     items.sort_by_key(|item| item.document_order);
+     let spanning = items.len() > 1;
+-    items
++    // Each item's text, and whether it contributes at all.
++    let resolved: Vec<(CopyItem, String)> = items
+         .into_iter()
+         .map(|item| {
+-            if spanning && item.whole && let Some(text) = item.spanning {
+-                return text.to_string();
+-            }
+-            item.callback
+-                .map(|callback| callback(cx))
+-                .unwrap_or(item.fallback)
++            let text = if spanning && item.whole && let Some(text) = &item.spanning {
++                text.to_string()
++            } else {
++                item.callback
++                    .as_ref()
++                    .map(|callback| callback(cx))
++                    .unwrap_or_else(|| item.fallback.clone())
++            };
++            (item, text)
+         })
+-        .filter(|text| !text.trim().is_empty())
+-        .collect::<Vec<_>>()
+-        .join("\n")
++        .collect();
++    let participating = |item: &CopyItem, text: &str| item.heading_row || !text.trim().is_empty();
++    // The pieces the selection covers, with whether each is covered whole or
++    // reached at its header row.
++    let mut pieces: Vec<(u64, bool, bool)> = Vec::new();
++    for (item, text) in &resolved {
++        let Some(heading) = &item.heading else { continue };
++        if !participating(item, text) {
++            continue;
++        }
++        match pieces.iter_mut().find(|(key, _, _)| *key == heading.key) {
++            Some((_, whole, row)) => {
++                *whole &= item.whole;
++                *row |= item.heading_row;
++            }
++            None => pieces.push((heading.key, item.whole, item.heading_row)),
++        }
++    }
++    let several = pieces.len() > 1;
++    let mut out: Vec<String> = Vec::new();
++    let mut headed: Vec<u64> = Vec::new();
++    for (item, text) in resolved {
++        if !participating(&item, &text) {
++            continue;
++        }
++        if let Some(heading) = &item.heading
++            && !headed.contains(&heading.key)
++            && pieces
++                .iter()
++                .any(|(key, whole, row)| *key == heading.key && (several || *whole || *row))
++        {
++            headed.push(heading.key);
++            out.push(heading.text.to_string());
++        }
++        if !text.trim().is_empty() {
++            out.push(text);
++        }
++    }
++    out.join("\n")
+ }
+ 
+ fn dispatch_clear_handlers(handlers: Vec<ClearHandler>, cx: &mut App) {
+@@ -575,6 +634,10 @@ struct SelectableTextState {
+     on_focus: Option<FocusCallback>,
+     clear: Option<ClearHandler>,
+     copy: Option<CopyCallback>,
++    /// All of the participant's text, to tell a selection covering it whole.
++    entire: Option<CopyCallback>,
++    heading: Option<TextSelectionCopyHeading>,
++    heading_row: bool,
+     content_key_resolver: Option<ContentKeyResolver>,
+ }
+ 
+@@ -592,6 +655,9 @@ impl SelectableTextState {
+             on_focus: None,
+             clear: None,
+             copy: None,
++            entire: None,
++            heading: None,
++            heading_row: false,
+             content_key_resolver: None,
+         }
+     }
+@@ -697,8 +763,23 @@ impl SelectableTextState {
+         }
+     }
+ 
+-    fn copy_item(&self, document_order: u64) -> Option<CopyItem> {
+-        (self.snapshot.is_some() || self.local_selection).then(|| CopyItem {
++    fn copy_item(&self, document_order: u64, cx: &mut App) -> Option<CopyItem> {
++        if !(self.snapshot.is_some() || self.local_selection) {
++            return None;
++        }
++        let whole = match (&self.snapshot, &self.entire, &self.copy) {
++            (Some(snapshot), _, _) if snapshot.coverage == TextSelectionCoverage::Full => true,
++            // An endpoint is whole when what it would copy is all it has.
++            (Some(_), Some(entire), Some(copy)) => {
++                let selected = copy(cx);
++                !selected.trim().is_empty() && selected.trim() == entire(cx).trim()
++            }
++            // A participant without text of its own (a stand-in) is whole
++            // once the selection reaches it.
++            (Some(_), _, None) => true,
++            _ => self.local_selection,
++        };
++        Some(CopyItem {
+             document_order,
+             callback: self.copy.clone(),
+             fallback: self
+@@ -706,7 +787,9 @@ impl SelectableTextState {
+                 .clone()
+                 .unwrap_or_else(|| self.fallback_copy_text.clone()),
+             spanning: self.spanning_copy_text.clone(),
+-            whole: self.snapshot.as_ref().is_some_and(|snapshot| snapshot.coverage == TextSelectionCoverage::Full),
++            whole,
++            heading: self.heading.clone(),
++            heading_row: self.heading_row,
+         })
+     }
+ }
+@@ -825,6 +908,27 @@ impl TextSelectionHandle {
+         self.0.update(cx, |state, _| state.copy_with(callback));
+     }
+ 
++    /// Sets how all of this participant's text is produced, so a selection
++    /// covering it from its first character to its last counts as covering
++    /// it whole (see [`TextSelectionCopyHeading`]).
++    pub fn entire_text_with(&self, callback: impl Fn(&mut App) -> String + 'static, cx: &mut App) {
++        self.0.update(cx, |state, _| state.entire = Some(Rc::new(callback)));
++    }
++
++    /// Sets the heading of the piece of content this participant belongs to.
++    pub fn set_copy_heading(&self, heading: Option<TextSelectionCopyHeading>, cx: &mut App) {
++        self.0.update(cx, |state, _| {
++            if state.heading != heading {
++                state.heading = heading;
++            }
++        });
++    }
++
++    /// Marks this participant as its piece's header row on screen.
++    pub fn set_heading_row(&self, row: bool, cx: &mut App) {
++        self.0.update(cx, |state, _| state.heading_row = row);
++    }
++
+     /// Sets a participant-specific lookup for stable virtualized content keys.
+     pub fn resolve_content_key_with(
+         &self,
+@@ -1162,14 +1266,13 @@ impl WindowSelectionState {
+             .collect()
+     }
+ 
+-    fn copy_items(&self, cx: &App) -> Vec<CopyItem> {
++    fn copy_items(&self, cx: &mut App) -> Vec<CopyItem> {
+         self.participants
+             .values()
+             .filter_map(|registration| {
+                 let participant = registration.participant.upgrade()?;
+-                participant
+-                    .read(cx)
+-                    .copy_item(registration.registration.document_order)
++                let order = registration.registration.document_order;
++                participant.update(cx, |state, cx| state.copy_item(order, cx))
+             })
+             .collect()
+     }
+@@ -1731,7 +1834,7 @@ impl TextSelection {
+         let Some(state) = live_text_selection_state(window, cx) else {
+             return String::new();
+         };
+-        let items = state.read(cx).copy_items(cx);
++        let items = state.update(cx, |state, cx| state.copy_items(cx));
+         resolve_copy_items(items, cx)
+     }
+ 
+diff --git a/crates/base/src/lib.rs b/crates/base/src/lib.rs
+index 2e0d6c0..bbc6304 100644
+--- a/crates/base/src/lib.rs
++++ b/crates/base/src/lib.rs
+@@ -147,7 +147,7 @@ pub use switch::{
+ pub use table::{Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow};
+ pub use tabs::{Tab, TabStyles, Tabs};
+ pub use text_selection::{
+-    TextSelection, TextSelectionContentKey, TextSelectionCoverage, TextSelectionEndpoint,
++    TextSelection, TextSelectionContentKey, TextSelectionCopyHeading, TextSelectionCoverage, TextSelectionEndpoint,
+     TextSelectionEvent, TextSelectionGroupId, TextSelectionHandle, TextSelectionLayer, TextSelectionProjection,
+     TextSelectionRegistration, TextSelectionRun, TextSelectionScopeId, TextSelectionSnapshot,
+     TextSelectionWindowPoints,
+diff --git a/crates/ui/src/text/text_view.rs b/crates/ui/src/text/text_view.rs
+index df5f8dc..70a3868 100644
+--- a/crates/ui/src/text/text_view.rs
++++ b/crates/ui/src/text/text_view.rs
+@@ -78,6 +78,8 @@ pub struct TextView {
+     selection_format: SelectionFormat,
+     /// See [`Self::spanning_copy_text`].
+     spanning_copy_text: Option<SharedString>,
++    /// See [`Self::copy_heading`].
++    copy_heading: Option<gpui_base::TextSelectionCopyHeading>,
+     scrollable: bool,
+     max_lines: Option<usize>,
+     code_block_actions: Option<Arc<CodeBlockActionsFn>>,
+@@ -159,6 +161,7 @@ impl TextView {
+             selectable: false,
+             selection_format: SelectionFormat::default(),
+             spanning_copy_text: None,
++            copy_heading: None,
+             scrollable: false,
+             max_lines: None,
+             code_block_actions: None,
+@@ -181,6 +184,7 @@ impl TextView {
+             selectable: false,
+             selection_format: SelectionFormat::default(),
+             spanning_copy_text: None,
++            copy_heading: None,
+             scrollable: false,
+             max_lines: None,
+             code_block_actions: None,
+@@ -203,6 +207,7 @@ impl TextView {
+             selectable: false,
+             selection_format: SelectionFormat::default(),
+             spanning_copy_text: None,
++            copy_heading: None,
+             scrollable: false,
+             max_lines: None,
+             code_block_actions: None,
+@@ -243,6 +248,14 @@ impl TextView {
+         self
+     }
+ 
++    /// The heading of the piece of content this view belongs to, keyed so
++    /// the piece's views share it; see
++    /// [`gpui_base::TextSelectionCopyHeading`].
++    pub fn copy_heading(mut self, key: u64, text: impl Into<SharedString>) -> Self {
++        self.copy_heading = Some(gpui_base::TextSelectionCopyHeading { key, text: text.into() });
++        self
++    }
++
+     /// Set the text view to be scrollable, default is false.
+     ///
+     /// ## If true for `scrollable`
+@@ -540,6 +553,7 @@ impl Element for TextView {
+             state
+                 .selection_adapter
+                 .set_spanning_copy_text(self.spanning_copy_text.clone(), cx);
++            state.selection_adapter.set_copy_heading(self.copy_heading.clone(), cx);
+             state.scrollable = self.scrollable;
+             state.max_lines = max_lines;
+             if state.text_view_style != self.text_view_style {
+diff --git a/crates/ui/src/text/selection_adapter.rs b/crates/ui/src/text/selection_adapter.rs
+index 84453ec..42602e9 100644
+--- a/crates/ui/src/text/selection_adapter.rs
++++ b/crates/ui/src/text/selection_adapter.rs
+@@ -142,6 +142,17 @@ impl TextViewSelectionAdapter {
+             cx,
+         );
+ 
++        let view_for_entire = view.clone();
++        selection.entire_text_with(
++            move |cx| {
++                view_for_entire
++                    .upgrade()
++                    .map(|view| view.read(cx).parsed_content.document.text())
++                    .unwrap_or_default()
++            },
++            cx,
++        );
++
+         let view_for_content_key = view.clone();
+         selection.resolve_content_key_with(
+             move |point, cx| {
+@@ -213,6 +224,10 @@ impl TextViewSelectionAdapter {
+         self.selection.set_spanning_copy_text(text, cx);
+     }
+ 
++    pub(super) fn set_copy_heading(&self, heading: Option<gpui_base::TextSelectionCopyHeading>, cx: &mut App) {
++        self.selection.set_copy_heading(heading, cx);
++    }
++
+     pub(super) fn selection_points(&self, cx: &App) -> Option<(Point<Pixels>, Point<Pixels>)> {
+         let points = self.selection.snapshot(cx)?.window_points()?;
+         Some((points.anchor(), points.cursor()))
