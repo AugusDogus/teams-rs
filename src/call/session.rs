@@ -253,6 +253,8 @@ enum CallControl {
     Accept,
     /// Decline an incoming call.
     Reject,
+    /// Bring someone into the call, on the group chat that carries it.
+    AddParticipant { mri: String, thread_id: String },
 }
 
 /// A live call. Dropping it leaves the call.
@@ -394,6 +396,12 @@ impl CallHandle {
         let _ = self.control.send(CallControl::Reject);
     }
 
+    /// Bring `mri` into the call; `thread_id` is the group chat carrying
+    /// it from now on (made or extended by the caller of this).
+    pub fn add_participant(&self, mri: String, thread_id: String) {
+        let _ = self.control.send(CallControl::AddParticipant { mri, thread_id });
+    }
+
     pub fn leave(&self) {
         let _ = self.control.send(CallControl::Leave);
     }
@@ -496,6 +504,9 @@ async fn run_call(
     // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
     // overlap the auth/trouter/register/epconv round-trips rather than follow them.
     let start_muted = media.muted;
+    // Kept for a renegotiation: the mixer's offer is answered by a fresh
+    // media session made with the same devices.
+    let media_opts = media.clone();
     // An incoming call's media answers the caller's offer, once accepted.
     let incoming = match &target {
         Target::Incoming(invite) => Some(invite.as_ref().clone()),
@@ -618,7 +629,7 @@ async fn run_call(
 
     // 6. Collect the media offer built in parallel above, shaped for Teams.
     log::debug!("signaling ready in {:.1}s", started.elapsed().as_secs_f32());
-    let (call, raw_offer) = match (early_offer, offer_task.take()) {
+    let (mut call, raw_offer) = match (early_offer, offer_task.take()) {
         (Some((call, raw, _)), _) => (call, raw),
         (None, Some(task)) => task.await.context("media offer task")??,
         (None, None) => bail!("the media offer was consumed twice"),
@@ -720,6 +731,9 @@ async fn run_call(
     let mut media_links: Option<MediaLinks> = None;
     let mut md_request_id: u32 = 1;
     let mut camera_on = false;
+    // The camera and mute as last set, carried onto a renegotiated session.
+    let mut camera_device: Option<(CameraSource, crate::call::background::Background)> = None;
+    let mut muted = start_muted;
     // We told Teams the share slot is live; retracted when capture ends.
     let mut share_signaled = false;
     // Camera/share toggled before media was up: signal once it is. (Doing it
@@ -801,6 +815,33 @@ async fn run_call(
                         }
                         _ => {}
                     }
+                    if let Some(negotiation) = negotiation_from_frame(&frame) {
+                        // A new offer mid-call (the mixer's, after someone was
+                        // added): answered by a fresh media session, which
+                        // takes the running one's place. The transport is a
+                        // new peer, so a new session is the honest way.
+                        match renegotiate(&sig, &negotiation, media_opts.clone(), muted).await {
+                            Ok(fresh) => {
+                                if let Some((source, background)) = camera_device.clone() {
+                                    fresh.set_camera(true, source, background);
+                                }
+                                call = fresh;
+                                mcp_rx = call.mcp_events();
+                                if let Ok(mut l) = local.lock() {
+                                    *l = Some(LocalMic {
+                                        speaking: call.speaking_flag(),
+                                        level: call.level_word(),
+                                        remote_speaking: call.remote_speaking_flag(),
+                                        sharing: call.sharing_flag(),
+                                        video: call.video_state(),
+                                    });
+                                }
+                                subs = Subscriptions::default();
+                                roster_dirty = true;
+                            }
+                            Err(e) => log::warn!("renegotiation failed: {e:#}"),
+                        }
+                    }
                     if let Some(parts) = roster_from_frame(&frame, &from.endpoint_id) {
                         merge_roster(&mut roster, parts, &roster_tx, &subs);
                         roster_dirty = true;
@@ -855,6 +896,40 @@ async fn run_call(
                     // Answered or declined before the call was up; nothing to
                     // do once it is.
                     Some(CallControl::Accept) | Some(CallControl::Reject) => None,
+                    Some(CallControl::AddParticipant { mri, thread_id }) => {
+                        // As the web client adds someone to a 1:1 call
+                        // (captured 2026-09-17): the person and the group chat
+                        // the call moves onto. The service then moves the
+                        // call to its mixer and renegotiates with everyone.
+                        let base = trouter_base.trim_end_matches('/');
+                        let body = json!({
+                            "disableUnmute": false,
+                            "participants": {
+                                "from": from,
+                                "to": [{"id": mri, "participantId": uuid::Uuid::new_v4().to_string()}]
+                            },
+                            "participantInvitationData": {},
+                            "replacementDetails": null,
+                            "groupContext": null,
+                            "groupChat": {"threadId": thread_id, "messageId": null},
+                            "links": {
+                                "addParticipantSuccess": format!("{base}/conversation/addParticipantSuccess/"),
+                                "addParticipantFailure": format!("{base}/conversation/addParticipantFailure/")
+                            }
+                        });
+                        match calling_headers(
+                            http.post(ep_url("add")).header("x-skypetoken", &auth.skype_token).header("Origin", consts::ORIGIN),
+                            &chain_id,
+                        ).json(&body).send().await {
+                            Ok(resp) if resp.status().is_success() => {
+                                log::info!("adding {mri} to the call on {thread_id}");
+                                let _ = thread_tx.send(Some(thread_id));
+                            }
+                            Ok(resp) => log::warn!("add participant returned {}: {}", resp.status(), resp.text().await.unwrap_or_default()),
+                            Err(e) => log::warn!("add participant: {e:#}"),
+                        }
+                        None
+                    }
                     Some(CallControl::Leave) | None => {
                         // The full leave envelope the web client sends; a bare
                         // `from` is rejected and the participant lingers as a
@@ -879,9 +954,10 @@ async fn run_call(
                         let _ = state_tx.send(CallState::Ended);
                         return Ok(());
                     }
-                    Some(CallControl::SetMuted(muted)) => {
+                    Some(CallControl::SetMuted(now_muted)) => {
                         // Both halves: stop the audio at the pipeline, and tell
                         // the roster (mute icon) via endpoint state.
+                        muted = now_muted;
                         call.set_muted(muted);
                         state_seq += 1;
                         update_endpoint_state(&sig, &ep_url("updateEndpointState"), state_seq, Some(muted)).await;
@@ -901,6 +977,7 @@ async fn run_call(
                         // does: declare our camera slot sendrecv and cap the
                         // send capabilities.
                         let (source, background) = device.clone().unwrap_or((CameraSource::Device(0), Default::default()));
+                        camera_device = device.clone();
                         call.set_camera(device.is_some(), source, background);
                         // TEAMS_DEBUG_SIGNAL_VIDEO_ONCE: after the first camera-on,
                         // toggle the capture without telling Teams (mimics the web
@@ -1682,6 +1759,95 @@ pub(crate) async fn register(
 }
 
 /// `POST /api/v2/epconv` → `(conversationController URL, resolved meeting)`.
+/// A new offer from the service mid-call (`mediaNegotiation`, on our
+/// `mediaRenegotiation` link): where the answer goes, the offer, its
+/// modalities and media leg.
+struct Negotiation {
+    answer_url: String,
+    offer: String,
+    modalities: Vec<String>,
+    media_leg_id: Option<String>,
+}
+
+/// The renegotiation a frame carries, if it is one.
+fn negotiation_from_frame(frame: &str) -> Option<Negotiation> {
+    let data = frame.splitn(4, ':').nth(3)?;
+    let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    let url = outer.get("url").and_then(|u| u.as_str()).unwrap_or("");
+    if !url.contains("/call/mediaRenegotiation/") {
+        return None;
+    }
+    let inner = decode_event(outer.get("body")?.as_str()?).map(|(_, v)| v)?;
+    let n = inner.get("mediaNegotiation")?;
+    Some(Negotiation {
+        answer_url: n.pointer("/links/mediaAnswer")?.as_str()?.to_string(),
+        offer: n.pointer("/mediaContent/blob")?.as_str()?.to_string(),
+        modalities: n
+            .get("callModalities")
+            .and_then(|m| m.as_array())
+            .map(|m| m.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .filter(|m: &Vec<String>| !m.is_empty())
+            .unwrap_or_else(|| vec!["Audio".into(), "ScreenViewer".into()]),
+        media_leg_id: n.pointer("/mediaContent/mediaLegId").and_then(|v| v.as_str()).map(String::from),
+    })
+}
+
+/// Answer a mid-call offer with a fresh media session and post the answer
+/// where the offer said.
+async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, media: MediaOptions, muted: bool) -> Result<RustMedia> {
+    let Signalling { http, skype_token, chain_id, from, .. } = *sig;
+    let standard = sdp::from_teams_offer(&negotiation.offer);
+    log::debug!("renegotiation offer, standard:\n{standard}");
+    let options = MediaOptions { remote_offer: Some(standard), muted, ..media };
+    let (call, answer) = tokio::task::spawn_blocking(move || {
+        let call = RustMedia::new(options)?;
+        let answer = call.create_offer()?;
+        anyhow::Ok((call, answer))
+    })
+    .await
+    .context("media answer task")??;
+    let shaped = sdp::to_teams_answer(&answer, &negotiation.offer);
+    log::debug!("renegotiation answer, shaped:\n{shaped}");
+    let base = sig.trouter_base.trim_end_matches('/');
+    let call_link = |name: &str| format!("{base}/call/{name}/");
+    let body = json!({"mediaAnswer": {
+        "callModalities": negotiation.modalities,
+        "sender": from,
+        "links": {"mediaAcknowledgement": call_link("mediaAcknowledgement")},
+        "clientContentForMediaController": {
+            "controlVideoStreaming": call_link("controlVideoStreaming"),
+            "csrcInfo": call_link("csrcInfo")
+        },
+        "mediaContent": {
+            "blob": shaped,
+            "contentType": "application/sdp-ngc-1.0",
+            "clientLocation": "US",
+            "applyChannelParameters": {
+                "multiChannelParameter": {
+                    "mids": ["*"],
+                    "mediaParameter": "{\"sendSideBWSeed\":{\"seedValueBitsPerSec\":1500000}}"
+                }
+            },
+            "mediaLegId": negotiation.media_leg_id.clone().unwrap_or_else(media_leg_id)
+        }
+    }});
+    let resp = calling_headers(
+        http.post(&negotiation.answer_url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+        chain_id,
+    )
+    .json(&body)
+    .send()
+    .await
+    .context("media answer POST")?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        bail!("media answer returned {status}: {}", &text[..text.len().min(300)]);
+    }
+    log::info!("renegotiated: a new media session answers the service's offer");
+    Ok(call)
+}
+
 /// What attaching to an incoming call returned: where to say we are
 /// ringing, accept and reject, the broker subscription, and the roster.
 struct Attached {
@@ -2161,7 +2327,7 @@ mod roster_mute_tests {
 
 #[cfg(test)]
 mod video_control_tests {
-    use super::{video_controls_from_frame, VideoControl, parse_incoming};
+    use super::{video_controls_from_frame, VideoControl, parse_incoming, negotiation_from_frame};
     use crate::call::video_caps::VideoCaps;
 
     #[test]
@@ -2209,5 +2375,22 @@ mod video_control_tests {
         assert_eq!(call.call_id, "a0ec");
         let other = format!("3:::{}", serde_json::json!({"url": "/v4/f/MpHk/callAgent/x/y/call/end/", "body": "{\"callEnd\":{}}"}));
         assert!(parse_incoming(&other).is_none());
+    }
+
+    #[test]
+    fn a_mid_call_offer_is_recognised_on_the_renegotiation_link() {
+        let body = serde_json::json!({"mediaNegotiation": {
+            "links": {"mediaAnswer": "https://x/cc/v1/negotiations/13ec/13/t/2548/answer?i=1", "rejection": "https://x/reject"},
+            "callModalities": ["Audio", "ScreenViewer"],
+            "mediaContent": {"blob": "v=0\r\nm=audio 1 RTP/SAVP 102\r\n", "contentType": "application/sdp-ngc-1.0", "mediaLegId": "AB12"}
+        }}).to_string();
+        let frame = format!("3:::{}", serde_json::json!({"url": "/v4/f/MpHk/callAgent/9513/2aab/call/mediaRenegotiation/", "body": body}));
+        let n = negotiation_from_frame(&frame).expect("a mediaNegotiation on our link");
+        assert_eq!(n.answer_url, "https://x/cc/v1/negotiations/13ec/13/t/2548/answer?i=1");
+        assert!(n.offer.starts_with("v=0"));
+        assert_eq!(n.modalities, vec!["Audio".to_string(), "ScreenViewer".to_string()]);
+        assert_eq!(n.media_leg_id.as_deref(), Some("AB12"));
+        let other = format!("3:::{}", serde_json::json!({"url": "/v4/f/MpHk/callAgent/9513/9e83/conversation/rosterUpdate/", "body": "{}"}));
+        assert!(negotiation_from_frame(&other).is_none());
     }
 }

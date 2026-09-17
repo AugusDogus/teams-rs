@@ -1,5 +1,10 @@
 use super::*;
 
+/// The object ids a 1:1 thread id (`<a>_<b>`, sorted) names.
+fn c_ids(pair: &str) -> Vec<String> {
+    pair.split('_').map(String::from).collect()
+}
+
 /// A call placed to us, ringing: its push, the handle attached to it (rung,
 /// awaiting accept or reject), and when the tone last played.
 pub(super) struct IncomingRing {
@@ -356,6 +361,77 @@ impl AppRoot {
         )
     }
 
+    /// The people palette, narrowed to adding someone to the call: it lives
+    /// in the main window, which comes forward.
+    fn open_add_to_call(&mut self, cx: &mut Context<Self>) {
+        self.search_open = true;
+        self.search_mode = SearchMode::AddToCall;
+        self.search_query.clear();
+        self.people_results.clear();
+        self.search_ix = 0;
+        self.search_focus_pending = true;
+        let _ = self.window_handle.update(cx, |_, window, _| window.activate_window());
+        cx.notify();
+    }
+
+    /// Bring `person` into the call, as the web client does: a group chat
+    /// for everyone in it (made now for a 1:1 call, or the one the call
+    /// already moved onto) and the add on the call itself.
+    pub(super) fn add_to_call(&mut self, person: Person, cx: &mut Context<Self>) {
+        let Some(handle) = self.call.as_ref() else { return };
+        let me = format!("8:orgid:{}", self.my_id);
+        let mut members: Vec<String> = handle
+            .roster()
+            .iter()
+            .filter(|p| p.active && p.id != me)
+            .map(|p| p.id.trim_start_matches("8:orgid:").to_string())
+            .collect();
+        // A 1:1 call's chat is the pair's; a group thread carries the call
+        // once it has more people.
+        let group = self.call_chat_conv().filter(|c| c.ends_with("@thread.v2"));
+        if members.is_empty() {
+            if let Some(other) = self.call_chat_direct.as_deref().and_then(|c| c.strip_prefix("19:")).and_then(|c| c.split('@').next()) {
+                members.extend(c_ids(other).into_iter().filter(|id| *id != self.my_id));
+            }
+        }
+        let client = self.client.clone();
+        let mut all = vec![self.my_id.clone()];
+        all.extend(members.iter().cloned());
+        all.push(person.object_id.clone());
+        let added = person.object_id.clone();
+        let name = person.display_name.clone();
+        let pane = self.pane;
+        self.status = Some(format!("Adding {name} to the call…"));
+        cx.notify();
+        self.spawn_api(
+            cx,
+            async move {
+                match group {
+                    Some(thread) => {
+                        client.add_members(&thread, std::slice::from_ref(&added), 0).await?;
+                        Ok(thread)
+                    }
+                    None => client.create_group_chat(&all).await,
+                }
+            },
+            move |this, result, cx| match this.entered(pane, result) {
+                Ok(thread) => {
+                    if let Some(handle) = this.call.as_ref() {
+                        handle.add_participant(format!("8:orgid:{}", person.object_id), thread.clone());
+                    }
+                    this.call_chat_direct = Some(thread);
+                    this.status = None;
+                    cx.notify();
+                }
+                Err(e) => {
+                    log::warn!("adding {name} to the call: {e:#}");
+                    this.status = Some(format!("Couldn't add {name}: {e}"));
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     /// The participants pane, in the chat's slot beside the stage.
     pub(super) fn toggle_call_people(&mut self, cx: &mut Context<Self>) {
         self.call_people_open = !self.call_people_open;
@@ -395,6 +471,29 @@ impl AppRoot {
                 .child(icon(if muted { "mic-off" } else { "mic" }, 14., if muted { t.danger } else { t.text_tertiary }))
         };
         let mut list = v_flex().py(px(6.));
+        // Bring someone in (a direct call: it moves onto a group chat).
+        if !self.call_is_meeting {
+            list = list.child(
+                h_flex()
+                    .id("call-add-people")
+                    .mx(px(8.))
+                    .px(px(6.))
+                    .py(px(6.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .active(|d| d.opacity(0.65))
+                    .child(div().size(px(32.)).rounded_full().bg(t.inset).flex().items_center().justify_center().child(icon("circle-plus", 16., t.text_secondary)))
+                    .child(div().text_size(px(13.)).text_color(t.text).child("Add people"))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_add_to_call(cx);
+                    })),
+            );
+        }
         list = list.child(div().px(px(14.)).py(px(6.)).text_size(px(12.)).text_color(t.text_tertiary).child(format!("In this meeting ({count})")));
         if !in_roster {
             list = list.child(row(format!("8:orgid:{}", self.my_id), self.my_name.clone(), true, self.call_muted, cx));

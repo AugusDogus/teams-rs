@@ -2095,6 +2095,30 @@ impl TeamsClient {
         Ok(())
     }
 
+    /// Create a group chat of these people (object ids, ourselves included),
+    /// as the web client does to carry a call escalated from a 1:1 (captured
+    /// 2026-09-17): every member an Admin, `threadType: chat`. Returns the
+    /// thread id.
+    pub async fn create_group_chat(&self, object_ids: &[String]) -> Result<String> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!("{}/api/chatsvc/{}/v1/threads", consts::API_BASE, consts::REGION);
+        let members: Vec<serde_json::Value> = object_ids.iter().map(|id| json!({"id": format!("8:orgid:{id}"), "role": "Admin"})).collect();
+        let body = json!({"members": members, "properties": {"threadType": "chat"}});
+        trace_request("POST", &url);
+        let resp = self.http.post(&url).bearer_auth(token).json(&body).send().await.context("create group chat request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            bail!("create group chat returned {status}: {}", truncate(&text));
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing the new group chat")?;
+        parsed
+            .pointer("/threadResource/id")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .context("the new group chat came back without an id")
+    }
+
     /// Remove someone from a group chat (ourselves included: that is
     /// leaving it).
     pub async fn remove_member(&self, conv_id: &str, object_id: &str) -> Result<()> {

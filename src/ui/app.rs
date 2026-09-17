@@ -206,6 +206,8 @@ enum SearchMode {
     Status,
     /// People to add to this group chat.
     AddMember(String),
+    /// People to bring into the call.
+    AddToCall,
 }
 
 /// The official client's choice when adding people: none of the chat's
@@ -1798,7 +1800,7 @@ impl AppRoot {
                 this.search_query = input.read(cx).value().to_string();
                 this.search_ix = 0;
                 this.search_scroll.set_offset(gpui::Point::default());
-                if matches!(this.search_mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_)) {
+                if matches!(this.search_mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall) {
                     this.run_people_search(cx);
                 }
                 cx.notify();

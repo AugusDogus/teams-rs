@@ -1046,13 +1046,20 @@ fn net_loop(n: NetLoop) {
                 if n >= 12 && buf[0] >> 6 == 2 {
                     let pt = buf[1] & 0x7f;
                     let is_rtcp = (200..=207).contains(&buf[1]);
-                    if !is_rtcp && (pt == OPUS_PT || pt == H264_PT) {
+                    // The payload type's codec as negotiated: the SFU
+                    // answers our numbers, a caller's or the mixer's offer
+                    // brings its own (Opus at 102 after an escalation).
+                    let codec = (!is_rtcp)
+                        .then(|| rtc.codec_config().params().iter().find(|p| p.pt() == Pt::from(pt)).map(|p| p.spec().codec))
+                        .flatten();
+                    if matches!(codec, Some(Codec::Opus) | Some(Codec::H264)) {
+                        let is_video = codec == Some(Codec::H264);
                         let ssrc = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);
-                        if pt == H264_PT {
+                        if is_video {
                             video_rx_ssrcs.insert(ssrc);
                         }
                         if !known_ssrcs.contains(&ssrc) && rtc.direct_api().stream_rx(&ssrc.into()).is_none() {
-                            let target = if pt == OPUS_PT {
+                            let target = if !is_video {
                                 Some(mid)
                             } else {
                                 let slot = next_video_slot;
@@ -1060,7 +1067,7 @@ fn net_loop(n: NetLoop) {
                                 video_mids.get(slot).copied()
                             };
                             if let Some(target) = target {
-                                let rtx = if pt == H264_PT { Some((ssrc + 50).into()) } else { None };
+                                let rtx = if is_video { Some((ssrc + 50).into()) } else { None };
                                 rtc.direct_api().expect_stream_rx(ssrc.into(), rtx, target, None);
                                 log::info!("mapped incoming ssrc {ssrc} (pt {pt}) to mid {target:?}");
                             }

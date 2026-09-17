@@ -127,9 +127,13 @@ impl AppRoot {
                     .collect();
                 groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items });
             }
-            SearchMode::People | SearchMode::AddMember(_) => {
-                let adding = matches!(self.search_mode, SearchMode::AddMember(_));
-                let action_for = |p: Person| if adding { PaletteAction::AddMember(p) } else { PaletteAction::OpenPerson(p) };
+            SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall => {
+                let mode = self.search_mode.clone();
+                let action_for = move |p: Person| match mode {
+                    SearchMode::AddMember(_) => PaletteAction::AddMember(p),
+                    SearchMode::AddToCall => PaletteAction::AddToCall(p),
+                    _ => PaletteAction::OpenPerson(p),
+                };
                 if q.is_empty() {
                     // The people from the recent 1:1 chats, newest first.
                     let mut seen: HashSet<String> = HashSet::new();
@@ -371,6 +375,10 @@ impl AppRoot {
                     self.add_member(conv, person, cx);
                 }
             }
+            PaletteAction::AddToCall(person) => {
+                self.close_search(cx);
+                self.add_to_call(person, cx);
+            }
             PaletteAction::NewMeeting => {
                 self.close_search(cx);
                 self.show_calendar(cx);
@@ -415,6 +423,7 @@ impl AppRoot {
             SearchMode::Forward(_) => Some("Forward to"),
             SearchMode::Status => Some("Set status"),
             SearchMode::AddMember(_) => Some("Add people"),
+            SearchMode::AddToCall => Some("Add to call"),
         };
 
         let mut results = v_flex()
@@ -636,6 +645,7 @@ enum PaletteAction {
     OpenChat { id: String, title: String },
     OpenPerson(Person),
     AddMember(Person),
+    AddToCall(Person),
     NewMeeting,
     ForwardTo { conv: String, msg_id: String },
     Submenu(SearchMode),
