@@ -1,5 +1,5 @@
 diff --git a/crates/base/src/text_selection.rs b/crates/base/src/text_selection.rs
-index 1e14c5c..de405ac 100644
+index 1e14c5c..797faf9 100644
 --- a/crates/base/src/text_selection.rs
 +++ b/crates/base/src/text_selection.rs
 @@ -526,13 +526,32 @@ pub enum TextSelectionEvent {
@@ -36,7 +36,7 @@ index 1e14c5c..de405ac 100644
  }
  
  /// Joins the participants' texts in document order. In a selection spanning
-@@ -544,19 +563,59 @@ struct CopyItem {
+@@ -544,19 +563,66 @@ struct CopyItem {
  fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
      items.sort_by_key(|item| item.document_order);
      let spanning = items.len() > 1;
@@ -83,12 +83,19 @@ index 1e14c5c..de405ac 100644
 +        }
 +    }
 +    let several = pieces.len() > 1;
++    // Lines out, a blank one between pieces.
 +    let mut out: Vec<String> = Vec::new();
 +    let mut headed: Vec<u64> = Vec::new();
++    let mut current: Option<Option<u64>> = None;
 +    for (item, text) in resolved {
 +        if !participating(&item, &text) {
 +            continue;
 +        }
++        let key = item.heading.as_ref().map(|heading| heading.key);
++        if current.is_some_and(|current| current != key) && !out.is_empty() {
++            out.push(String::new());
++        }
++        current = Some(key);
 +        if let Some(heading) = &item.heading
 +            && !headed.contains(&heading.key)
 +            && pieces
@@ -99,14 +106,14 @@ index 1e14c5c..de405ac 100644
 +            out.push(heading.text.to_string());
 +        }
 +        if !text.trim().is_empty() {
-+            out.push(text);
++            out.push(text.trim_end().to_string());
 +        }
 +    }
 +    out.join("\n")
  }
  
  fn dispatch_clear_handlers(handlers: Vec<ClearHandler>, cx: &mut App) {
-@@ -575,6 +634,10 @@ struct SelectableTextState {
+@@ -575,6 +641,10 @@ struct SelectableTextState {
      on_focus: Option<FocusCallback>,
      clear: Option<ClearHandler>,
      copy: Option<CopyCallback>,
@@ -117,7 +124,7 @@ index 1e14c5c..de405ac 100644
      content_key_resolver: Option<ContentKeyResolver>,
  }
  
-@@ -592,6 +655,9 @@ impl SelectableTextState {
+@@ -592,6 +662,9 @@ impl SelectableTextState {
              on_focus: None,
              clear: None,
              copy: None,
@@ -127,7 +134,7 @@ index 1e14c5c..de405ac 100644
              content_key_resolver: None,
          }
      }
-@@ -697,8 +763,23 @@ impl SelectableTextState {
+@@ -697,8 +770,23 @@ impl SelectableTextState {
          }
      }
  
@@ -153,7 +160,7 @@ index 1e14c5c..de405ac 100644
              document_order,
              callback: self.copy.clone(),
              fallback: self
-@@ -706,7 +787,9 @@ impl SelectableTextState {
+@@ -706,7 +794,9 @@ impl SelectableTextState {
                  .clone()
                  .unwrap_or_else(|| self.fallback_copy_text.clone()),
              spanning: self.spanning_copy_text.clone(),
@@ -164,7 +171,7 @@ index 1e14c5c..de405ac 100644
          })
      }
  }
-@@ -825,6 +908,27 @@ impl TextSelectionHandle {
+@@ -825,6 +915,27 @@ impl TextSelectionHandle {
          self.0.update(cx, |state, _| state.copy_with(callback));
      }
  
@@ -192,7 +199,7 @@ index 1e14c5c..de405ac 100644
      /// Sets a participant-specific lookup for stable virtualized content keys.
      pub fn resolve_content_key_with(
          &self,
-@@ -1162,14 +1266,13 @@ impl WindowSelectionState {
+@@ -1162,14 +1273,13 @@ impl WindowSelectionState {
              .collect()
      }
  
@@ -210,7 +217,7 @@ index 1e14c5c..de405ac 100644
              })
              .collect()
      }
-@@ -1731,7 +1834,7 @@ impl TextSelection {
+@@ -1731,7 +1841,7 @@ impl TextSelection {
          let Some(state) = live_text_selection_state(window, cx) else {
              return String::new();
          };
