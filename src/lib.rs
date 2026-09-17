@@ -4,6 +4,7 @@ pub mod call;
 pub mod logging;
 pub mod badge;
 pub mod idle;
+pub mod notes;
 pub mod notify;
 pub mod openvsx;
 pub mod player;
@@ -39,6 +40,9 @@ pub mod consts {
     pub const RES_PRESENCE: &str = "https://presence.teams.microsoft.com/.default";
     /// OAuth resource for Microsoft Graph (calendars, event details, RSVPs).
     pub const RES_GRAPH: &str = "https://graph.microsoft.com/.default";
+    /// The meeting collab service (notes, whiteboard, tasks of a meeting): the
+    /// web client's audience for teams.cloud.microsoft/api/mcps.
+    pub const RES_COLLAB: &str = "6bc3b958-689b-49f5-9006-36d165f30e00/.default";
 }
 
 #[cfg(target_os = "macos")]

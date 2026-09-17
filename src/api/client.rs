@@ -114,6 +114,17 @@ fn encode_conv_id(id: &str) -> String {
     out
 }
 
+/// A Loop page as a drive item: where its Fluid container is served from.
+#[derive(Debug, Clone)]
+pub struct LoopFile {
+    pub host: String,
+    pub drive_id: String,
+    pub item_id: String,
+    pub name: String,
+    /// The sharing link the access comes through.
+    pub share_link: String,
+}
+
 impl TeamsClient {
     pub fn new(tokens: Arc<TokenManager>) -> Self {
         Self {
@@ -2093,6 +2104,130 @@ impl TeamsClient {
             bail!("add members returned {status}: {}", truncate(&text));
         }
         Ok(())
+    }
+
+    /// The sharing link of a meeting's notes page, if it has one: the
+    /// meeting collab service lists the meeting's resources by its thread,
+    /// calendar uid and organizer, the organizer as `<oid>@<tenant>` in
+    /// our tenant (captured 2026-09-17).
+    pub async fn meeting_notes_link(&self, thread_id: &str, ical_uid: &str, organizer_id: &str) -> Result<Option<String>> {
+        let token = self.tokens.token(consts::RES_COLLAB).await?;
+        let tenant = self.tokens.tenant_id().await;
+        let url = format!(
+            "{}/api/mcps/us/contents/?threadId={}&iCalUid={}&organizerId={}&messageId=0",
+            consts::API_BASE,
+            urlencode(thread_id),
+            urlencode(ical_uid),
+            urlencode(&format!("{organizer_id}@{tenant}"))
+        );
+        trace_request("GET", &url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("x-ms-caller-name", "CalendarMeetingDetails")
+            .header("x-ms-meeting-type", "Scheduled")
+            .send()
+            .await
+            .context("meeting contents request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            bail!("meeting contents returned {status}: {}", truncate(&text));
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing meeting contents")?;
+        Ok(parsed
+            .get("resources")
+            .and_then(|r| r.as_array())
+            .and_then(|r| r.iter().find(|x| x.get("type").and_then(|t| t.as_str()) == Some("notes")))
+            .and_then(|n| n.get("location").and_then(|l| l.as_str()))
+            .map(String::from))
+    }
+
+    /// Resolve a sharing link to the drive item it points at, through
+    /// Graph's shares (the link, base64url, as the share id).
+    pub async fn resolve_share(&self, link: &str) -> Result<LoopFile> {
+        use base64::Engine as _;
+        let token = self.tokens.token(consts::RES_GRAPH).await?;
+        let id = format!("u!{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(link));
+        let url = format!("https://graph.microsoft.com/v1.0/shares/{id}?expand=driveitem(select=id,name,webDavUrl,parentReference)");
+        trace_request("GET", &url);
+        let resp = self.http.get(&url).bearer_auth(token).send().await.context("share request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            bail!("share lookup returned {status}: {}", truncate(&text));
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing the share")?;
+        let item = parsed.get("driveItem").context("share without a drive item")?;
+        let s = |p: &str| item.pointer(p).and_then(|v| v.as_str()).map(String::from);
+        let web_dav = s("/webDavUrl").context("drive item without a webDavUrl")?;
+        let host = web_dav.split('/').nth(2).context("webDavUrl without a host")?.to_string();
+        Ok(LoopFile {
+            host,
+            drive_id: s("/parentReference/driveId").context("drive item without a drive id")?,
+            item_id: s("/id").context("drive item without an id")?,
+            name: s("/name").unwrap_or_default(),
+            share_link: link.to_string(),
+        })
+    }
+
+    /// A Fluid op-stream request as the web client's driver makes it: a
+    /// POST whose multipart body carries the headers (the token, the method
+    /// override, the sharing link the access comes through).
+    async fn fluid_request(&self, file: &LoopFile, path: &str, accept: &str) -> Result<reqwest::Response> {
+        let token = self.sharepoint_token(&file.host).await?;
+        let boundary = uuid::Uuid::new_v4().to_string();
+        let body = format!(
+            "--{boundary}\r\nX-CLP-Compliant-App: true\r\nAuthorization: Bearer {token}\r\nX-HTTP-Method-Override: GET\r\nprefer: manualredirect\r\nsl: {}\r\n_post: 1\r\n\r\n--{boundary}--",
+            file.share_link.split('?').next().unwrap_or(&file.share_link)
+        );
+        let url = format!("https://{}/_api/v2.1/drives/{}/items/{}/opStream/{path}", file.host, file.drive_id, file.item_id);
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .header("Accept", accept)
+            .header("Content-Type", format!("multipart/form-data;boundary={boundary}"))
+            .body(body)
+            .send()
+            .await
+            .context("op stream request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("op stream {path} returned {status}: {}", truncate(&text));
+        }
+        Ok(resp)
+    }
+
+    /// The latest snapshot of a Loop page's container, in ODSP's compact
+    /// form (`notes::compact`).
+    pub async fn loop_snapshot(&self, file: &LoopFile) -> Result<Vec<u8>> {
+        let resp = self.fluid_request(file, "snapshots/trees/latest?ump=1&mds=6291456", "application/json, application/ms-fluid; v=1.0").await?;
+        Ok(resp.bytes().await.context("reading the snapshot")?.to_vec())
+    }
+
+    /// The container's ops after `since` (sequence numbers greater than
+    /// it), each a sequenced message.
+    pub async fn loop_ops(&self, file: &LoopFile, since: i64) -> Result<Vec<serde_json::Value>> {
+        let path = format!("?ump=1&filter=sequenceNumber%20ge%20{}%20and%20sequenceNumber%20le%20{}", since + 1, since + 5000);
+        let resp = self.fluid_request(file, &path, "application/json").await?;
+        let text = resp.text().await.unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing the ops")?;
+        Ok(parsed
+            .get("value")
+            .and_then(|v| v.as_array())
+            .map(|v| {
+                v.iter()
+                    .map(|x| match x.get("op") {
+                        Some(serde_json::Value::String(s)) => serde_json::from_str(s).unwrap_or(serde_json::Value::Null),
+                        Some(o) => o.clone(),
+                        None => x.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     /// Create a group chat of these people (object ids, ourselves included),

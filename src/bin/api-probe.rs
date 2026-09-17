@@ -25,6 +25,46 @@ async fn main() -> Result<()> {
                 println!("--- {} {:?} from {:?}\n{}", m.id, m.messagetype, m.from, m.content.as_deref().unwrap_or(""));
             }
         }
+        // A meeting's notes page: found, resolved, read and printed as text.
+        "notes" => {
+            let thread = std::env::args().nth(2).context("notes <meeting thread id>")?;
+            let chats = client.list_updates_raw().await?;
+            let v: serde_json::Value = serde_json::from_str(&chats)?;
+            let chat = v
+                .get("chats")
+                .and_then(|c| c.as_array())
+                .and_then(|c| c.iter().find(|c| c.get("id").and_then(|i| i.as_str()) == Some(thread.as_str())))
+                .context("meeting chat not in the list")?;
+            let info = chat.get("meetingInformation").context("chat without meetingInformation")?;
+            let ical = info.get("iCalUid").and_then(|s| s.as_str()).context("no iCalUid")?;
+            let organizer = info.get("organizerId").and_then(|s| s.as_str()).context("no organizerId")?;
+            println!("iCalUid {ical}\norganizer {organizer}");
+            let link = client.meeting_notes_link(&thread, ical, organizer).await?.context("the meeting has no notes")?;
+            println!("notes link {link}");
+            let file = client.resolve_share(&link).await?;
+            println!("file {} on {} drive {} item {}", file.name, file.host, file.drive_id, file.item_id);
+            let bytes = client.loop_snapshot(&file).await?;
+            println!("snapshot {} bytes", bytes.len());
+            let mut text = teams_client::notes::text_from_snapshot(&bytes)?;
+            println!("store {} at sequence {}", text.store, text.sequence);
+            match client.loop_ops(&file, text.sequence).await {
+                Ok(ops) => {
+                    println!("{} ops after the snapshot", ops.len());
+                    for op in &ops {
+                        teams_client::notes::apply_message(&mut text, op);
+                    }
+                }
+                Err(e) => println!("ops not read: {e:#}"),
+            }
+            for p in text.doc.paragraphs() {
+                let indent = p.list_level.map(|l| "  ".repeat(l as usize + 1) + "• ").unwrap_or_default();
+                let style = match p.style {
+                    teams_client::notes::Style::Heading(n) => format!("[H{n}] "),
+                    teams_client::notes::Style::Body => String::new(),
+                };
+                println!("{indent}{style}{}", p.text);
+            }
+        }
         "presence" => {
             for p in client.get_presence(&[me]).await? {
                 let pr = p.presence.unwrap_or_default();

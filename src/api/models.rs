@@ -80,6 +80,10 @@ pub struct MeetingInformation {
     pub end_time: Option<String>,
     #[serde(default)]
     pub organizer_id: Option<String>,
+    /// The calendar item's uid, which the meeting's collab resources
+    /// (its notes) are keyed by.
+    #[serde(default, rename = "iCalUid")]
+    pub ical_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
