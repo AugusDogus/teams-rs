@@ -385,9 +385,20 @@ call onto the mixer and sends every client a `mediaNegotiation` callback
 offer); each answers at `links.mediaAnswer` with `mediaAnswer {callModalities,
 sender, links {mediaAcknowledgement}, clientContentForMediaController,
 mediaContent}` (twice in the capture: once with host candidates, again after
-trickle with srflx). Not implemented yet: the `mediaNegotiation` handler
-(the answer path now exists in the plane for a fresh session; mid-call
-renegotiation on a live `Rtc` is the remaining piece).
+trickle with srflx). Implemented: `CallHandle::add_participant(mri, thread)`
+posts the add (`session::CallControl::AddParticipant`); the UI's "Add people"
+(participants pane, direct calls) opens the palette in `SearchMode::AddToCall`,
+and `add_to_call` makes the group chat (`TeamsClient::create_group_chat`) or
+extends the existing one (`add_members`) before the add. A `mediaNegotiation`
+frame on our `mediaRenegotiation` link (`session::negotiation_from_frame`) is
+answered by `renegotiate`: a fresh `RustMedia` answering the offer (same
+devices, mute and camera), swapped in for the running one, and the answer
+posted to `links.mediaAnswer`. A live `Rtc` cannot change its DTLS peer, so a
+new session is used rather than a patched one. Not yet verified live: it
+needs a call answered on Ask, then a third person added from either side.
+Open question: str0m answers `a=setup:passive`; if the mixer's offer is
+`actpass` and it will not take the client role, the plane must be made to
+answer `active` (a str0m patch).
 
 ## What to capture (answering "how do I record this for you?")
 
