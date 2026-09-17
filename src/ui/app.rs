@@ -37,7 +37,7 @@ use follow::*;
 mod files;
 use files::*;
 use activity::*;
-pub(in crate::ui) use activity::ActivityCard;
+pub(in crate::ui) use activity::{ActivityCard, CardKind};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1175,6 +1175,10 @@ pub struct AppRoot {
     reminders: Vec<crate::api::client::GraphReminder>,
     reminders_loaded_at: Option<std::time::Instant>,
     reminders_fired: HashSet<String>,
+    /// The meetings the sidebar's stack is reminding about, and the ones
+    /// dismissed (not raised again for this run).
+    meeting_alerts: Vec<reminders::MeetingAlert>,
+    meeting_alerts_dismissed: HashSet<String>,
     /// Our main window, to bring it forward from a notification click.
     window_handle: gpui::AnyWindowHandle,
     /// AMS object id of the message image expanded in the lightbox overlay.
@@ -2071,6 +2075,8 @@ impl AppRoot {
             reminders: Vec::new(),
             reminders_loaded_at: None,
             reminders_fired: HashSet::new(),
+            meeting_alerts: Vec::new(),
+            meeting_alerts_dismissed: HashSet::new(),
             window_handle: window.window_handle(),
             lightbox: None,
             lightbox_view: super::zoom::ZoomPan::new(20.),
@@ -2158,6 +2164,7 @@ impl AppRoot {
         // and take the calls placed to us through it.
         this.calling.prewarm(&this.rt, this.client.tokens().clone());
         this.watch_incoming_calls(cx);
+        this.debug_meeting_alert();
         // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
         // at startup so the call UI can be iterated on without clicking around.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {

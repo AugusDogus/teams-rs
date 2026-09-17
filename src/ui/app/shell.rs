@@ -105,8 +105,9 @@ impl AppRoot {
             calendar_active: self.view == AppView::Calendar,
             mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
             activity_active: self.view == AppView::Activity,
-            activity_badge: self.unread_badge_count() > 0,
-            activity_cards: self.activity_cards(),
+            activity_badge: self.unread_badge_count() > 0 || !self.meeting_alerts.is_empty(),
+            // Meetings about to start head the stack, then the activities.
+            activity_cards: self.meeting_cards().into_iter().chain(self.activity_cards()).collect(),
             search: self.sidebar_search.clone(),
             highlight: self.sidebar_filter_active().then(|| self.sidebar_matches().get(self.sidebar_filter_ix).map(|c| c.id.clone())).flatten(),
             look: self.look(),

@@ -66,6 +66,15 @@ pub(in crate::ui) struct ActivityCard {
     pub preview: String,
     /// When it happened, ISO-8601.
     pub when: String,
+    pub kind: CardKind,
+}
+
+/// What a stack card is: an activity (someone did something), or a meeting
+/// about to start, with Join and Snooze beside its Dismiss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum CardKind {
+    Activity,
+    Meeting,
 }
 
 impl ActivityVm {
@@ -227,6 +236,7 @@ impl AppRoot {
                     line,
                     preview: a.preview.clone(),
                     when: a.when.clone(),
+                    kind: CardKind::Activity,
                 }
             })
             .collect()
@@ -235,6 +245,9 @@ impl AppRoot {
     /// Mark one row read, here and on the service (the official client
     /// does this when a row is opened; the stack's dismiss does the same).
     pub(in crate::ui) fn dismiss_activity(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(event_id) = id.strip_prefix("meeting:") {
+            return self.dismiss_meeting_alert(event_id, cx);
+        }
         let Some(a) = self.activity.iter_mut().find(|a| a.id == id) else { return };
         if a.read {
             return;
@@ -279,6 +292,9 @@ impl AppRoot {
 
     /// A card in the stack was clicked: go there, and it's dealt with.
     pub(in crate::ui) fn open_activity_card(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(event_id) = id.strip_prefix("meeting:") {
+            return self.open_meeting_alert(event_id, cx);
+        }
         self.dismiss_activity(id, cx);
         if let Some(a) = self.activity.iter().find(|a| a.id == id).cloned() {
             self.open_activity_row(&a, cx);

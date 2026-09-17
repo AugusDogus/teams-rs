@@ -20,7 +20,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _, VirtualListScrollHandle};
 
-use super::app::{rel_time, ActivityCard, AppRoot, ChatVm, SideRow, RECENT_PAGE};
+use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatVm, SideRow, RECENT_PAGE};
 use super::icons::icon as svg_icon;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
@@ -560,8 +560,24 @@ impl SidebarView {
             let hovered = self.hovered_card.as_deref() == Some(card.id.as_str());
             let (from_b, from_x) = rest(i, !open);
             let (to_b, to_x) = rest(i, open);
-            let avatar = self.data.look.avatar_el(&card.actor, &card.actor_id, Some(&card.actor_id), 20.);
+            let meeting = card.kind == CardKind::Meeting;
+            // A meeting card leads with a calendar mark; an activity with
+            // the actor's face.
+            let avatar = if meeting {
+                div()
+                    .size(px(20.))
+                    .rounded_full()
+                    .bg(t.accent.opacity(0.18))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(svg_icon("calendar", 12., t.accent))
+                    .into_any_element()
+            } else {
+                self.data.look.avatar_el(&card.actor, &card.actor_id, Some(&card.actor_id), 20.)
+            };
             let (open_id, dismiss_id, hover_id) = (id.clone(), id.clone(), id.clone());
+            let (join_id, snooze_id) = (id.clone(), id.clone());
             let body = div()
                 .id(SharedString::from(format!("activity-card-{id}")))
                 .absolute()
@@ -595,13 +611,52 @@ impl SidebarView {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(1.))
+                                // The text ends before a meeting card's buttons.
+                                .when(hovered && open && meeting, |d| d.pr(px(150.)))
                                 .child(div().min_w_0().truncate().text_size(px(12.5)).text_color(t.text).child(card.line.clone()))
                                 .when(!card.preview.is_empty(), |d| {
                                     d.child(div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_tertiary).child(card.preview.clone()))
                                 }),
                         )
-                        .when(!hovered, |d| d.children(rel_time(&card.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age)))),
+                        .when(!hovered && !meeting, |d| d.children(rel_time(&card.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age)))),
                 )
+                // A meeting's Join and Snooze, beside its Dismiss.
+                .when(hovered && open && meeting, |d| {
+                    let pill = |id: String, label: &'static str, icon_name: &'static str, accent: bool| {
+                        h_flex()
+                            .id(SharedString::from(id))
+                            .h(px(26.))
+                            .px(px(8.))
+                            .gap(px(5.))
+                            .items_center()
+                            .rounded(px(6.))
+                            .text_size(px(11.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .bg(if accent { t.accent } else { t.raised })
+                            .text_color(if accent { gpui::white() } else { t.text_secondary })
+                            .hover(move |e| if accent { e.opacity(0.9) } else { e.bg(t.sidebar_item_background) })
+                            .child(svg_icon(icon_name, 12., if accent { gpui::white() } else { t.text_secondary }))
+                            .child(label)
+                    };
+                    d.child(
+                        h_flex()
+                            .absolute()
+                            .top(px(13.))
+                            .right(px(42.))
+                            .gap(px(4.))
+                            .child(pill(format!("meeting-snooze-{id}"), "Snooze", "clock", false).on_click(cx.listener(move |this, _, _, cx| {
+                                let id = snooze_id.trim_start_matches("meeting:").to_string();
+                                this.with_app(cx, move |app, cx| app.snooze_meeting_alert(&id, cx));
+                                cx.stop_propagation();
+                            })))
+                            .child(pill(format!("meeting-join-{id}"), "Join", "video", true).on_click(cx.listener(move |this, _, _, cx| {
+                                let id = join_id.trim_start_matches("meeting:").to_string();
+                                this.with_app(cx, move |app, cx| app.join_meeting_alert(&id, cx));
+                                cx.stop_propagation();
+                            }))),
+                    )
+                })
                 .when(hovered && open, |d| {
                     d.child(
                         div()
