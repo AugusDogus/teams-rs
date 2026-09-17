@@ -27,6 +27,9 @@ pub struct Warm {
     pub auth: CallingAuth,
     pub controller_region: String,
     pub surl: String,
+    /// The registrar registration's id: the endpoint a call placed to us
+    /// rings, which we then answer as.
+    pub registration_id: String,
     /// Every frame pushed over the calling Trouter; calls filter by their
     /// own callAgent guid.
     pub frames: broadcast::Sender<String>,
@@ -60,6 +63,47 @@ impl CallingSession {
                 Err(e) => log::warn!("calling session prewarm failed: {e:#}"),
             }
         });
+    }
+
+    /// Calls placed to us, as their pushes arrive on the calling Trouter
+    /// (kept registered as the web app between calls, so the service rings
+    /// this endpoint). The watcher follows the session through rebuilds.
+    pub fn watch_incoming(self: &Arc<Self>, rt: &tokio::runtime::Handle, tokens: Arc<TokenManager>) -> tokio::sync::mpsc::UnboundedReceiver<super::IncomingCall> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let me = self.clone();
+        rt.spawn(async move {
+            loop {
+                let warm = match me.get(&tokens).await {
+                    Ok(w) => w,
+                    Err(e) => {
+                        log::warn!("calling session for incoming calls: {e:#}");
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        continue;
+                    }
+                };
+                let mut frames = warm.frames.subscribe();
+                loop {
+                    // A quiet minute: look again, in case the session went
+                    // stale and was rebuilt with a new socket.
+                    match tokio::time::timeout(Duration::from_secs(60), frames.recv()).await {
+                        Ok(Ok(frame)) => {
+                            if let Some(invite) = super::session::parse_incoming(&frame) {
+                                log::info!("incoming call from {} ({})", invite.caller_name, invite.caller_mri);
+                                if tx.send(invite).is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                        Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+                        Ok(Err(_)) => break,
+                        Err(_) if warm.is_fresh() => continue,
+                        Err(_) => break,
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+        rx
     }
 
     /// The warm state, (re)built if missing, stale, or its Trouter died.
@@ -101,6 +145,7 @@ async fn build(tokens: &Arc<TokenManager>) -> Result<Warm> {
         auth,
         controller_region,
         surl,
+        registration_id,
         frames,
         obtained_at: Instant::now(),
         trouter_alive: alive,

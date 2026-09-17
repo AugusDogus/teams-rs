@@ -53,8 +53,33 @@ fn line_sep(sdp: &str) -> &'static str {
 /// (`x-signaling-fb`, `x-ssrc-range`, `label`, per-payload `rrtr` feedback) the
 /// media controller expects.
 pub fn to_teams_offer(webrtc_sdp: &str) -> String {
+    shape(webrtc_sdp, None)
+}
+
+/// The `a=label:` of each m-section of a Teams-dialect SDP, in order (an
+/// empty string where a section has none).
+fn section_labels(teams_sdp: &str) -> Vec<String> {
+    let mut labels: Vec<String> = Vec::new();
+    for line in teams_sdp.lines() {
+        if line.starts_with("m=") {
+            labels.push(String::new());
+        } else if let (Some(l), Some(last)) = (line.strip_prefix("a=label:"), labels.last_mut()) {
+            *last = l.trim().to_string();
+        }
+    }
+    labels
+}
+
+/// Shape a WebRTC SDP into Teams' dialect. `answer_to` is the caller's offer
+/// (in the dialect) when the SDP is our answer to it: the mids and section
+/// labels are then the caller's, kept as they are, and a section the stack
+/// rejected stays at port 0 (with a placeholder format, as the web client
+/// answers) instead of being given a live port.
+fn shape(webrtc_sdp: &str, answer_to: Option<&str>) -> String {
     let sep = line_sep(webrtc_sdp);
     let lines: Vec<&str> = webrtc_sdp.split(sep).collect();
+    let labels: Vec<String> = answer_to.map(section_labels).unwrap_or_default();
+    let keep_mids = answer_to.is_some();
 
     let ssrc = lines
         .iter()
@@ -86,7 +111,7 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         .iter()
         .filter_map(|l| l.strip_prefix("a=mid:"))
         .enumerate()
-        .map(|(i, m)| (m.trim().to_string(), i.to_string()))
+        .map(|(i, m)| (m.trim().to_string(), if keep_mids { m.trim().to_string() } else { i.to_string() }))
         .collect();
 
     // Per video section: the ssrcs it declares (first is the primary; the
@@ -127,8 +152,28 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
     let mut in_audio = false;
     let mut in_data = false;
     let mut fmtp_added = has_opus_fmtp;
+    // The m-section's index, and whether the stack rejected it (port 0):
+    // a rejected section is kept as its m-line and label only.
+    let mut section_index: Option<usize> = None;
+    let mut rejected = false;
     for line in lines {
         if let Some(rest) = line.strip_prefix("m=") {
+            section_index = Some(section_index.map_or(0, |i| i + 1));
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            rejected = answer_to.is_some() && parts.get(1) == Some(&"0");
+            if rejected {
+                let kind = parts.first().copied().unwrap_or("video");
+                let kind = if kind == "application" { "x-data" } else { kind };
+                let fmts = if parts.len() > 3 { parts[3..].join(" ") } else { "34".to_string() };
+                out.push(format!("m={kind} 0 {TEAMS_PROTO} {fmts}"));
+                if let Some(label) = section_index.and_then(|i| labels.get(i)).filter(|l| !l.is_empty()) {
+                    out.push(format!("a=label:{label}"));
+                }
+                if rest.starts_with("video") {
+                    video_index += 1;
+                }
+                continue;
+            }
             in_audio = rest.starts_with("audio");
             in_data = rest.starts_with("application");
             // The data channel, in Teams' dialect: an `x-data` section with
@@ -157,6 +202,9 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
                 m.push_str(" 13 126 0 8");
             }
             out.push(m);
+            continue;
+        }
+        if rejected {
             continue;
         }
         if let Some(m) = line.strip_prefix("a=mid:") {
@@ -215,10 +263,11 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
                 out.push(format!("a=x-ssrc-range:{s}-{s}"));
             }
             video_index += 1;
-            out.push(if video_index == video_sections {
-                "a=label:applicationsharing-video".to_string()
-            } else {
-                "a=label:main-video".to_string()
+            let callers = section_index.and_then(|i| labels.get(i)).filter(|l| !l.is_empty()).cloned();
+            out.push(match callers {
+                Some(label) => format!("a=label:{label}"),
+                None if video_index == video_sections => "a=label:applicationsharing-video".to_string(),
+                None => "a=label:main-video".to_string(),
             });
             continue;
         }
@@ -282,6 +331,59 @@ pub fn to_teams_offer(webrtc_sdp: &str) -> String {
         }
     }
     out.join(sep)
+}
+
+/// Rewrite a caller's offer, in Teams' NGC dialect, into the standard shape a
+/// WebRTC stack parses: the profile token back, the `x-data` section as an
+/// SCTP data channel, the `x-` attributes, labels and reduced-size feedback
+/// gone, only UDP candidates (`tcp-act` is Teams' own), and the header
+/// extension URIs' backslashes made slashes again.
+pub fn from_teams_offer(teams_sdp: &str) -> String {
+    let sep = line_sep(teams_sdp);
+    let mut out: Vec<String> = Vec::new();
+    let mut in_data = false;
+    for line in teams_sdp.split(sep) {
+        if let Some(rest) = line.strip_prefix("m=") {
+            in_data = rest.starts_with("x-data");
+            if in_data {
+                let port = rest.split_whitespace().nth(1).unwrap_or("9");
+                out.push(format!("m=application {port} UDP/DTLS/SCTP webrtc-datachannel"));
+            } else {
+                out.push(format!("m={}", rest.replacen(TEAMS_PROTO, WEBRTC_PROTO, 1)));
+            }
+            continue;
+        }
+        if line.starts_with("b=CT:")
+            || line.starts_with("a=x-")
+            || line.starts_with("a=label:")
+            || line.starts_with("a=rtcp:")
+            || line.ends_with(" rrtr")
+        {
+            continue;
+        }
+        if in_data && (line.starts_with("a=rtpmap:") || line.starts_with("a=fmtp:")) {
+            continue;
+        }
+        if let Some(c) = line.strip_prefix("a=candidate:") {
+            let f: Vec<&str> = c.split_whitespace().collect();
+            if f.get(2).is_some_and(|t| !t.eq_ignore_ascii_case("udp")) {
+                continue;
+            }
+        }
+        if line.starts_with("a=extmap:") {
+            out.push(line.replace("http:\\\\", "http://").replace('\\', "/"));
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    out.join(sep)
+}
+
+/// Our answer to a caller's offer, in Teams' NGC dialect: the offer's
+/// shaping, with the caller's mids and section labels kept and rejected
+/// sections left at port 0 (see `shape`).
+pub fn to_teams_answer(webrtc_answer: &str, callers_offer: &str) -> String {
+    shape(webrtc_answer, Some(callers_offer))
 }
 
 /// Build the SDP answer our WebRTC stack will accept for `set-remote-description`.
@@ -608,4 +710,42 @@ mod tests {
         assert!(teams.contains("c=IN IP4 192.168.1.5"));
     }
 
+
+    /// A caller's offer as Teams relays it (trimmed from the 2026-09-17
+    /// capture): the dialect's profile, `x-` attributes, `tcp-act`
+    /// candidates, backslashed extension URIs and an `x-data` section.
+    const CALLER_OFFER: &str = "v=0\r\no=- 6973714250154289410 2 IN IP4 127.0.0.1\r\ns=-\r\nb=CT:4000\r\nt=0 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS *\r\na=group:BUNDLE 0 1 3\r\n\
+m=audio 58642 RTP/SAVP 111 9 0 8 13 110 126\r\nc=IN IP4 52.115.62.117\r\na=x-signaling-fb:* x-message app recv:dsh\r\na=x-ssrc-range:2486741748-2486741748\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtcp:58642\r\na=rtcp-fb:111 rrtr\r\na=rtcp-fb:111 transport-cc\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=setup:actpass\r\na=mid:0\r\na=msid:00000000-0000-4000-8000-000000000070 00000000-0000-4000-8000-000000000071\r\na=sendrecv\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=candidate:1247993177 1 tcp-act 1518285567 fd72:6cda:224a:6a60:516e:41b9:8a5b:604e 9 typ host\r\na=candidate:1898879929 1 udp 1685987071 203.0.113.72 38307 typ srflx raddr 192.0.2.10 rport 38307\r\na=candidate:3610850517 1 udp 58597887 52.115.62.117 58642 typ relay raddr 203.0.113.72 rport 38307\r\na=candidate:3731126919 1 udp 2122194687 192.0.2.10 38307 typ host\r\na=ice-options:trickle\r\na=ssrc:2486741748 cname:caller00\r\na=ssrc:2486741748 msid:00000000-0000-4000-8000-000000000070 00000000-0000-4000-8000-000000000071\r\na=rtcp-mux\r\na=label:main-audio\r\n\
+m=video 58642 RTP/SAVP 108 109\r\nc=IN IP4 52.115.62.117\r\na=x-signaling-fb:* x-message app send:src recv:src,vc\r\na=rtpmap:108 H264/90000\r\na=rtpmap:109 rtx/90000\r\na=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\na=fmtp:109 apt=108\r\na=rtcp:58642\r\na=rtcp-fb:108 rrtr\r\na=rtcp-fb:* goog-remb\r\na=rtcp-fb:* transport-cc\r\na=rtcp-fb:* ccm fir\r\na=rtcp-fb:* nack\r\na=rtcp-fb:* nack pli\r\na=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=setup:actpass\r\na=mid:1\r\na=recvonly\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=ice-options:trickle\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=label:main-video\r\n\
+m=x-data 58642 RTP/SAVP 127 126\r\nc=IN IP4 52.115.62.117\r\na=x-data-protocol:sctp\r\na=x-ssrc-range:2232096070-2232096070\r\na=rtpmap:127 x-data/90000\r\na=rtpmap:126 rtx/90000\r\na=fmtp:126 apt=127\r\na=setup:actpass\r\na=mid:3\r\na=sendrecv\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=ice-options:trickle\r\na=rtcp-mux\r\na=label:data\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n";
+
+    #[test]
+    fn a_callers_offer_parses_and_is_answered_in_the_dialect() {
+        let standard = from_teams_offer(CALLER_OFFER);
+        assert!(standard.contains("m=audio 58642 UDP/TLS/RTP/SAVPF 111"), "{standard}");
+        assert!(standard.contains("m=application 58642 UDP/DTLS/SCTP webrtc-datachannel"));
+        assert!(standard.contains("a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"));
+        assert!(!standard.contains("tcp-act") && !standard.contains("a=x-") && !standard.contains(" rrtr"));
+        let offer = str0m::change::SdpOffer::from_sdp_string(&standard).expect("str0m parses the caller's offer");
+        // The plane's codecs: Opus and the one H.264 entry it encodes.
+        let mut cfg = str0m::Rtc::builder().clear_codecs().enable_opus(true);
+        cfg.codec_config().add_h264(str0m::media::Pt::from(107u8), Some(str0m::media::Pt::from(99u8)), true, 0x42e01f);
+        let mut rtc = cfg.build(std::time::Instant::now());
+        let addr: std::net::SocketAddr = "192.168.1.9:40000".parse().unwrap();
+        rtc.add_local_candidate(str0m::Candidate::host(addr, "udp").unwrap());
+        let answer = rtc.sdp_api().accept_offer(offer).expect("str0m answers").to_sdp_string();
+        let teams = to_teams_answer(&answer, CALLER_OFFER);
+        eprintln!("--- str0m answer ---\n{answer}\n--- teams answer ---\n{teams}");
+        assert!(teams.contains("m=audio 40000 RTP/SAVP 111"), "{teams}");
+        // The stack takes the DTLS server role; the caller offered either.
+        assert!(teams.contains("a=setup:passive"));
+        assert!(teams.contains("a=mid:0") && teams.contains("a=mid:3"), "the caller's mids are kept");
+        assert!(!teams.contains("a=mid:2"), "no renumbering");
+        assert!(teams.contains("a=label:main-audio") && teams.contains("a=x-ssrc-range:"));
+        // The video section: answered on the caller's payload type when the
+        // codec matches, else rejected at port 0 with the caller's label.
+        assert!(teams.contains("m=video 40000 RTP/SAVP 108") || teams.contains("m=video 0 RTP/SAVP"), "{teams}");
+        assert!(teams.contains("a=label:main-video"));
+        assert!(teams.contains("m=x-data 40000 RTP/SAVP 127 126"));
+    }
 }

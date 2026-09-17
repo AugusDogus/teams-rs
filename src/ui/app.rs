@@ -1271,6 +1271,8 @@ pub struct AppRoot {
     call_title: String,
     /// Pre-join screen (devices, mute) shown before actually joining.
     prejoin: Option<PreJoin>,
+    /// A call placed to us, ringing until answered or declined.
+    incoming: Option<calls::IncomingRing>,
     /// True while a repaint tick is running for the call/pre-join surfaces
     /// (level meter, timer).
     call_tick_running: bool,
@@ -2118,6 +2120,7 @@ impl AppRoot {
             call_chat_open: false,
             call_people_open: false,
             call_chat_direct: None,
+            incoming: None,
             call_chat_unseen: 0,
             call_title: String::new(),
             prejoin: None,
@@ -2149,8 +2152,10 @@ impl AppRoot {
             this.fetch_emoji_anims(cx);
         }
         this.start_realtime(cx);
-        // Warm the calling session in the background so the first join is fast.
+        // Warm the calling session in the background so the first join is fast,
+        // and take the calls placed to us through it.
         this.calling.prewarm(&this.rt, this.client.tokens().clone());
+        this.watch_incoming_calls(cx);
         // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
         // at startup so the call UI can be iterated on without clicking around.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {
@@ -3270,6 +3275,10 @@ impl AppRoot {
     /// that opened them: `home` is the window's own pane.
     pub(super) fn render_global_overlays(&mut self, home: Pane, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
+        // A ringing call's card, in the main window, above everything else.
+        if home == Pane::Main {
+            out.extend(self.render_incoming_call(cx));
+        }
         // The thread pane is drawn inside the main window.
         let opened_in = match self.overlays_pane {
             Pane::Thread => Pane::Main,

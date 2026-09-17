@@ -93,6 +93,55 @@ pub enum Target {
     /// a meeting chat: no epconv, which would start a second call in the
     /// thread instead.
     Live { conversation_url: String, meeting: MeetingContext },
+    /// A call someone placed to us, as its push described it: attached and
+    /// rung at once; answered or declined by the handle's `accept`/`reject`.
+    Incoming(Box<IncomingCall>),
+}
+
+/// An incoming direct call, from the `evt: 107` push the calling Trouter
+/// delivers (captured 2026-09-17): who is calling, the participant id the
+/// service gave us, where to attach, the conversation, and the caller's
+/// media offer in Teams' dialect.
+#[derive(Debug, Clone)]
+pub struct IncomingCall {
+    pub call_id: String,
+    pub caller_mri: String,
+    pub caller_name: String,
+    pub my_participant_id: String,
+    pub attach_url: String,
+    pub conversation_url: String,
+    pub offer: String,
+    pub media_leg_id: String,
+    pub is_multi_party: bool,
+}
+
+/// The incoming call a calling-Trouter frame announces, if it is one: a
+/// `3:::` POST to the registration's root whose body is `{"evt": 107|109,
+/// "gp": <base64 JSON>}`.
+pub fn parse_incoming(frame: &str) -> Option<IncomingCall> {
+    let data = frame.strip_prefix("3:::")?;
+    let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    let body: serde_json::Value = serde_json::from_str(outer.get("body")?.as_str()?).ok()?;
+    let evt = body.get("evt").and_then(|e| e.as_i64())?;
+    if evt != 107 && evt != 109 {
+        return None;
+    }
+    use base64::Engine as _;
+    let gp = base64::engine::general_purpose::STANDARD.decode(body.get("gp")?.as_str()?).ok()?;
+    let payload: serde_json::Value = serde_json::from_slice(&gp).ok()?;
+    let notification = payload.get("callNotification")?;
+    let text = |v: &serde_json::Value, path: &str| v.pointer(path).and_then(|x| x.as_str()).map(str::to_string);
+    Some(IncomingCall {
+        call_id: text(&payload, "/debugContent/callId").unwrap_or_default(),
+        caller_mri: text(notification, "/from/id")?,
+        caller_name: text(notification, "/from/displayName").unwrap_or_else(|| "Someone".into()),
+        my_participant_id: text(notification, "/to/participantId")?,
+        attach_url: text(notification, "/links/attach")?,
+        conversation_url: text(&payload, "/conversationInvitation/conversationController")?,
+        offer: text(notification, "/mediaContent/blob")?,
+        media_leg_id: text(notification, "/mediaContent/mediaLegId").unwrap_or_else(media_leg_id),
+        is_multi_party: payload.pointer("/conversationInvitation/isMultiParty").and_then(|m| m.as_bool()).unwrap_or(false),
+    })
 }
 
 impl Target {
@@ -137,6 +186,11 @@ impl Target {
             Target::Live { meeting, .. } => Some(meeting.group_chat.thread_id.clone()),
             _ => None,
         }
+    }
+
+    /// Whether this is a call placed to us.
+    pub fn is_incoming(&self) -> bool {
+        matches!(self, Target::Incoming(_))
     }
 }
 
@@ -195,6 +249,10 @@ enum CallControl {
     /// Switch mic/speaker (`None` = system default).
     SetDevices { mic: Option<String>, speaker: Option<String> },
     Leave,
+    /// Take an incoming call (media is made and the acceptance posted).
+    Accept,
+    /// Decline an incoming call.
+    Reject,
 }
 
 /// A live call. Dropping it leaves the call.
@@ -326,6 +384,16 @@ impl CallHandle {
     }
 
     /// Leave the call (sends a proper `/leave` so we don't linger as a ghost).
+    /// Answer an incoming call.
+    pub fn accept(&self) {
+        let _ = self.control.send(CallControl::Accept);
+    }
+
+    /// Decline an incoming call.
+    pub fn reject(&self) {
+        let _ = self.control.send(CallControl::Reject);
+    }
+
     pub fn leave(&self) {
         let _ = self.control.send(CallControl::Leave);
     }
@@ -428,10 +496,18 @@ async fn run_call(
     // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
     // overlap the auth/trouter/register/epconv round-trips rather than follow them.
     let start_muted = media.muted;
-    let offer_task = tokio::task::spawn_blocking(move || {
-        let call = RustMedia::new(media)?;
-        let offer = call.create_offer()?;
-        anyhow::Ok((call, offer))
+    // An incoming call's media answers the caller's offer, once accepted.
+    let incoming = match &target {
+        Target::Incoming(invite) => Some(invite.as_ref().clone()),
+        _ => None,
+    };
+    let answer_media = incoming.as_ref().map(|_| media.clone());
+    let offer_task = incoming.is_none().then(|| {
+        tokio::task::spawn_blocking(move || {
+            let call = RustMedia::new(media)?;
+            let offer = call.create_offer()?;
+            anyhow::Ok((call, offer))
+        })
     });
 
     // 1+2+3. Skype token, calling Trouter, and registration come from the warm
@@ -475,17 +551,25 @@ async fn run_call(
     let from = ParticipantFrom {
         id: format!("8:orgid:{my_id}"),
         display_name: my_name,
-        endpoint_id: uuid::Uuid::new_v4().to_string(),
-        participant_id: uuid::Uuid::new_v4().to_string(),
+        // A call placed to us rang the registered endpoint, and named the
+        // participant we are in it.
+        endpoint_id: match &incoming {
+            Some(_) => warm.registration_id.clone(),
+            None => uuid::Uuid::new_v4().to_string(),
+        },
+        participant_id: match &incoming {
+            Some(invite) => invite.my_participant_id.clone(),
+            None => uuid::Uuid::new_v4().to_string(),
+        },
         language_id: "en-us".into(),
     };
     let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
-    let sig = Signalling { http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
+    let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
     // A direct call carries its media offer in the conversation request
     // itself (the invitation the other person's clients ring with), so
     // that one waits for the offer; a meeting's offer goes in the join.
     let direct = matches!(target, Target::Mri(_));
-    let mut offer_task = Some(offer_task);
+    let mut offer_task = offer_task;
     let mut early_offer = None;
     if direct {
         if let Some(task) = offer_task.take() {
@@ -495,8 +579,30 @@ async fn run_call(
         }
     }
     let mut subscribe: Option<String> = None;
+    let mut roster: std::collections::BTreeMap<String, CallParticipant> = Default::default();
+    let subs = Subscriptions::default();
     let (controller, meeting, meeting_preferences) = match &target {
         Target::Live { conversation_url, meeting } => (conversation_url.clone(), Some(meeting.clone()), None),
+        Target::Incoming(invite) => {
+            // Attach to the call (joining its conversation in the same
+            // request), tell the caller we are ringing, and wait for the
+            // person to answer or decline; the caller may give up first.
+            let attached = attach_incoming(&sig, invite, &trouter_base).await.context("attaching to the incoming call")?;
+            if let Some(parts) = attached.roster.as_ref().and_then(|r| r.as_object()) {
+                merge_roster(&mut roster, participants_from(parts, &from.endpoint_id), &roster_tx, &subs);
+            }
+            subscribe = attached.subscribe.clone();
+            let _ = state_tx.send(CallState::Ringing);
+            let media = answer_media.clone().context("an incoming call keeps its media options")?;
+            match ring_until_answered(&sig, invite, &attached, &mut control, &mut frames_rx, media).await? {
+                Some((call, answer)) => early_offer = Some((call, answer.clone(), answer)),
+                None => {
+                    let _ = state_tx.send(CallState::Ended);
+                    return Ok(());
+                }
+            }
+            (invite.conversation_url.clone(), None, None)
+        }
         _ => {
             let invitation_offer = early_offer.as_ref().map(|(_, _, shaped)| shaped.as_str());
             let created = epconv(&sig, &flightproxy, &trouter_base, &target, invitation_offer).await.context("epconv")?;
@@ -551,9 +657,8 @@ async fn run_call(
     // Join POST: a meeting is joined at its conversation; a direct call was
     // placed by the conversation request itself, and rings until the other
     // person's acceptance comes back over Trouter.
-    let mut roster: std::collections::BTreeMap<String, CallParticipant> = Default::default();
-    let mut subs = Subscriptions::default();
-    if !direct {
+    let mut subs = subs;
+    if !direct && incoming.is_none() {
         let resp = calling_headers(
             http.post(&controller)
                 .header("x-skypetoken", &auth.skype_token)
@@ -607,8 +712,8 @@ async fn run_call(
 
     // 7. Drive the call: feed the answer, acknowledge, track roster, watch ICE,
     //    and honor mute/leave until the call ends.
-    let mut answered = false;
-    let mut acked = false;
+    let mut answered = incoming.is_some();
+    let mut acked = incoming.is_some();
     let mut connected = false;
     // From the acceptance: where to POST updateMediaDescriptions and
     // applyChannelParameters (the video signaling).
@@ -747,6 +852,9 @@ async fn run_call(
             },
             ctl = control.recv() => {
                 match ctl {
+                    // Answered or declined before the call was up; nothing to
+                    // do once it is.
+                    Some(CallControl::Accept) | Some(CallControl::Reject) => None,
                     Some(CallControl::Leave) | None => {
                         // The full leave envelope the web client sends; a bare
                         // `from` is rejected and the participant lingers as a
@@ -899,6 +1007,8 @@ async fn run_call(
 /// token, the call's chain id and who we are in it.
 #[derive(Clone, Copy)]
 struct Signalling<'a> {
+    /// Our callback base for this call (`…/callAgent/<guid>/x`).
+    trouter_base: &'a str,
     http: &'a reqwest::Client,
     skype_token: &'a str,
     chain_id: &'a str,
@@ -906,7 +1016,7 @@ struct Signalling<'a> {
 }
 
 async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted: Option<bool>) {
-    let Signalling { http, skype_token, chain_id, from } = *sig;
+    let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let mut endpoint_state = json!({
         "endpointStateSequenceNumber": seq,
         "endpointProperties": {"preheatProperties": 0}
@@ -1217,7 +1327,7 @@ fn drop_frame(call: &RustMedia, slot: usize) {
 /// (updateMediaDescriptions) and cap what we send (applyChannelParameters),
 /// mirroring the web client.
 async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, camera_on: bool, sharing: bool, request_id: u32) {
-    let Signalling { http, skype_token, chain_id, from } = *sig;
+    let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let Some(links) = links else {
         log::warn!("video toggled before the call was accepted; no media links yet");
         return;
@@ -1544,10 +1654,13 @@ pub(crate) async fn register(
     surl: &str,
 ) -> Result<()> {
     let token = tokens.token(consts::RES_CHATSVC).await?;
+    // The web app registers its calling Trouter as `SkypeSpacesWeb`; an
+    // incoming call's push (captured 2026-09-17) goes to that registration,
+    // not to the sync worker's.
     let body = json!({
         "clientDescription": {
-            "appId":"TeamsCDLWebWorker","aesKey":"","languageId":"en-US","platform":"edge",
-            "templateKey":"TeamsCDLWebWorker_2.6","platformUIVersion":"1415/26080200616"
+            "appId":"SkypeSpacesWeb","aesKey":"","languageId":"en-US","platform":"edgeChromium",
+            "templateKey":"SkypeSpacesWeb_2.6","platformUIVersion":"1415/26080200620"
         },
         "registrationId": registration_id,
         "nodeId":"",
@@ -1569,6 +1682,202 @@ pub(crate) async fn register(
 }
 
 /// `POST /api/v2/epconv` → `(conversationController URL, resolved meeting)`.
+/// What attaching to an incoming call returned: where to say we are
+/// ringing, accept and reject, the broker subscription, and the roster.
+struct Attached {
+    progress_url: String,
+    accept_url: String,
+    reject_url: String,
+    subscribe: Option<String>,
+    roster: Option<serde_json::Value>,
+}
+
+/// Attach to an incoming call, joining its conversation in the same request
+/// (as the web client does the moment the push arrives), and post that we
+/// are ringing.
+async fn attach_incoming(sig: &Signalling<'_>, invite: &IncomingCall, trouter_base: &str) -> Result<Attached> {
+    let Signalling { http, skype_token, chain_id, from, .. } = *sig;
+    let base = trouter_base.trim_end_matches('/');
+    let clink = |name: &str| format!("{base}/conversation/{name}/");
+    let call_link = |name: &str| format!("{base}/call/{name}/");
+    let body = json!({
+        "attach": {
+            "requireMediaContent": false,
+            "links": {"end": call_link("end")},
+            "locationContent": null,
+            "networkContent": null,
+            "areaContent": null
+        },
+        "capabilities": null,
+        "endpointCapabilities": 73463,
+        "additionalActions": [{
+            "input": {
+                "capabilities": null,
+                "endpointCapabilities": 73463,
+                "conversationRequest": {
+                    "roster": {"type": "Delta", "rosterUpdate": clink("rosterUpdate")},
+                    "links": {
+                        "conversationEnd": clink("conversationEnd"),
+                        "conversationUpdate": clink("conversationUpdate"),
+                        "localParticipantUpdate": clink("localParticipantUpdate"),
+                        "addParticipantSuccess": clink("addParticipantSuccess"),
+                        "addParticipantFailure": clink("addParticipantFailure"),
+                        "receiveMessage": clink("receiveMessage")
+                    }
+                },
+                "endpointMetadata": {},
+                "participants": {"from": from}
+            },
+            "name": "join",
+            "url": invite.conversation_url,
+            "waitForResponse": true
+        }]
+    });
+    let resp = calling_headers(
+        http.post(&invite.attach_url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+        chain_id,
+    )
+    .json(&body)
+    .send()
+    .await
+    .context("attach POST")?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!("attach returned {status}: {}", &text[..text.len().min(500)]);
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing the attach response")?;
+    let link = |name: &str| parsed.pointer(&format!("/callInvitation/links/{name}")).and_then(|v| v.as_str()).map(String::from);
+    let attached = Attached {
+        progress_url: link("progress").context("attach response without a progress link")?,
+        accept_url: link("acceptance").context("attach response without an acceptance link")?,
+        reject_url: link("callLeg").context("attach response without a reject link")?,
+        subscribe: link("subscribe"),
+        roster: parsed.pointer("/additionalActionResponses/0/output/roster/participants").cloned(),
+    };
+    let progress = json!({"callProgress": {"sender": from, "status": "ringing", "phrase": "ringing"}});
+    let _ = calling_headers(
+        http.post(&attached.progress_url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+        chain_id,
+    )
+    .json(&progress)
+    .send()
+    .await;
+    Ok(attached)
+}
+
+/// Ring until the person answers (media made from the caller's offer and
+/// the acceptance posted: `Some((media, our answer))`), declines, or the
+/// caller gives up (`None`, the call over).
+async fn ring_until_answered(
+    sig: &Signalling<'_>,
+    invite: &IncomingCall,
+    attached: &Attached,
+    control: &mut mpsc::UnboundedReceiver<CallControl>,
+    frames_rx: &mut mpsc::UnboundedReceiver<String>,
+    media: MediaOptions,
+) -> Result<Option<(RustMedia, String)>> {
+    let Signalling { http, skype_token, chain_id, from, .. } = *sig;
+    loop {
+        tokio::select! {
+            ctl = control.recv() => match ctl {
+                Some(CallControl::Accept) => break,
+                Some(CallControl::Reject) | Some(CallControl::Leave) | None => {
+                    let end = json!({"callEnd": {
+                        "code": 603, "subCode": 0,
+                        "phrase": "CallEndReasonLocalUserInitiated",
+                        "resultCategories": ["Success"]
+                    }});
+                    let _ = calling_headers(
+                        http.delete(&attached.reject_url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+                        chain_id,
+                    )
+                    .json(&end)
+                    .send()
+                    .await;
+                    return Ok(None);
+                }
+                Some(_) => {}
+            },
+            f = frames_rx.recv() => match f {
+                Some(frame) => {
+                    log_frame(&frame);
+                    if let Some(CallEvent::Ended { code, phrase }) = call_event(&frame) {
+                        log::info!("incoming call ended before it was answered: {code} {phrase}");
+                        return Ok(None);
+                    }
+                }
+                None => return Ok(None),
+            },
+        }
+    }
+    // Answer the caller's offer: the media session mirrors it, and its
+    // answer goes out in the acceptance.
+    let standard = sdp::from_teams_offer(&invite.offer);
+    log::debug!("caller's offer, standard:\n{standard}");
+    let options = MediaOptions { remote_offer: Some(standard), ..media };
+    let (call, answer) = tokio::task::spawn_blocking(move || {
+        let call = RustMedia::new(options)?;
+        let answer = call.create_offer()?;
+        anyhow::Ok((call, answer))
+    })
+    .await
+    .context("media answer task")??;
+    let shaped = sdp::to_teams_answer(&answer, &invite.offer);
+    log::debug!("our answer, shaped:\n{shaped}");
+    let base = sig.trouter_base.trim_end_matches('/');
+    let call_link = |name: &str| format!("{base}/call/{name}/");
+    let acceptance = json!({"callAcceptance": {
+        "acceptedBy": from,
+        "acceptedCallModalities": ["Audio"],
+        "capabilities": null,
+        "endpointCapabilities": 73463,
+        "clientEndpointCapabilities": 47150826,
+        "links": {
+            "mediaRenegotiation": call_link("mediaRenegotiation"),
+            "transfer": call_link("transfer"),
+            "replacement": call_link("replacement"),
+            "balanceUpdate": call_link("balanceUpdate"),
+            "retargetCompletion": call_link("retargetCompletion"),
+            "controlVideoStreaming": call_link("controlVideoStreaming"),
+            "updateMediaDescriptions": call_link("updateMediaDescriptions")
+        },
+        "clientContentForMediaController": {
+            "controlVideoStreaming": call_link("controlVideoStreaming"),
+            "csrcInfo": call_link("csrcInfo")
+        },
+        "mediaContent": {
+            "blob": shaped,
+            "contentType": "application/sdp-ngc-1.0",
+            "clientLocation": "US",
+            "applyChannelParameters": {
+                "multiChannelParameter": {
+                    "mids": ["*"],
+                    "mediaParameter": "{\"sendSideBWSeed\":{\"seedValueBitsPerSec\":1500000}}"
+                }
+            },
+            "mediaLegId": invite.media_leg_id
+        },
+        "pstnContent": {"emergencyCallCountry": "", "platformName": SKYPE_CLIENT, "publicApiCall": false},
+        "callKeepAliveInterval": null
+    }});
+    let resp = calling_headers(
+        http.post(&attached.accept_url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+        chain_id,
+    )
+    .json(&acceptance)
+    .send()
+    .await
+    .context("accept POST")?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!("accept returned {status}: {}", &text[..text.len().min(500)]);
+    }
+    log::debug!("acceptance acknowledged: {}", &text[..text.len().min(300)]);
+    Ok(Some((call, answer)))
+}
+
 /// What creating a conversation returned: its controller, the meeting
 /// context (a meeting) and the broker subscription to keep alive.
 struct Created {
@@ -1624,7 +1933,7 @@ fn media_leg_id() -> String {
 }
 
 async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, target: &Target, invitation_offer: Option<&str>) -> Result<Created> {
-    let Signalling { http, skype_token, chain_id, from } = *sig;
+    let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let base = trouter_base.trim_end_matches('/');
     let clink = |name: &str| format!("{base}/conversation/{name}/");
     let call_link = |name: &str| format!("{base}/call/{name}/");
@@ -1727,6 +2036,7 @@ async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, tar
             }
         }
         Target::Live { .. } => bail!("a running call is joined at its conversation URL, not through epconv"),
+        Target::Incoming(_) => bail!("a call placed to us has its conversation already; it is attached to, not created"),
     }
 
     let resp = calling_headers(
@@ -1851,7 +2161,7 @@ mod roster_mute_tests {
 
 #[cfg(test)]
 mod video_control_tests {
-    use super::{video_controls_from_frame, VideoControl};
+    use super::{video_controls_from_frame, VideoControl, parse_incoming};
     use crate::call::video_caps::VideoCaps;
 
     #[test]
@@ -1870,5 +2180,34 @@ mod video_control_tests {
         assert_eq!(controls[2], VideoControl { control: 0, source_id: 204, caps: None });
         let other = format!("3:::{}", serde_json::json!({"url": "https://x/call/rosterUpdate/", "body": "{}"}));
         assert!(video_controls_from_frame(&other).is_none());
+    }
+
+    #[test]
+    fn an_incoming_call_push_is_parsed() {
+        use base64::Engine as _;
+        let payload = serde_json::json!({
+            "callNotification": {
+                "from": {"id": "8:orgid:e9250b8c", "displayName": "Ask", "endpointId": "6a7f", "participantId": "2c52"},
+                "to": {"id": "8:orgid:2d40", "displayName": "Augie Luebbers", "participantId": "fdcd"},
+                "links": {"attach": "https://x/cc/v1/forked/68a3/27/i1/1351/attach?i=1", "progress": "https://x/progress", "reject": "https://x/reject"},
+                "mediaContent": {"contentType": "application/sdp-ngc-1.0", "blob": "v=0\r\nm=audio 1 RTP/SAVP 111\r\n", "mediaLegId": "38DB"}
+            },
+            "conversationInvitation": {"conversationController": "https://x/conv/4yL1?i=1", "isMultiParty": false},
+            "debugContent": {"callId": "a0ec", "participantId": "fdcd"}
+        });
+        let gp = base64::engine::general_purpose::STANDARD.encode(payload.to_string());
+        let body = serde_json::json!({"evt": 107, "gp": gp}).to_string();
+        let frame = format!("3:::{}", serde_json::json!({"url": "/v4/f/MpHk/", "method": "POST", "body": body}));
+        let call = parse_incoming(&frame).expect("an evt 107 push is an incoming call");
+        assert_eq!(call.caller_mri, "8:orgid:e9250b8c");
+        assert_eq!(call.caller_name, "Ask");
+        assert_eq!(call.my_participant_id, "fdcd");
+        assert_eq!(call.attach_url, "https://x/cc/v1/forked/68a3/27/i1/1351/attach?i=1");
+        assert_eq!(call.conversation_url, "https://x/conv/4yL1?i=1");
+        assert!(call.offer.starts_with("v=0"));
+        assert_eq!(call.media_leg_id, "38DB");
+        assert_eq!(call.call_id, "a0ec");
+        let other = format!("3:::{}", serde_json::json!({"url": "/v4/f/MpHk/callAgent/x/y/call/end/", "body": "{\"callEnd\":{}}"}));
+        assert!(parse_incoming(&other).is_none());
     }
 }

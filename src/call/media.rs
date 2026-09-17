@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use str0m::change::SdpOffer;
 use str0m::change::SdpAnswer;
 use str0m::channel::ChannelId;
 use str0m::format::Codec;
@@ -175,6 +176,29 @@ pub struct MediaOptions {
     pub speaker_device: Option<String>,
     /// Start with the mic muted.
     pub muted: bool,
+    /// Answer this offer (standard WebRTC SDP, see `sdp::from_teams_offer`)
+    /// instead of making one: the session's mids and codecs are the
+    /// offerer's, and `local_sdp` is our answer.
+    pub remote_offer: Option<String>,
+}
+
+/// The audio mid and the video mids an offer names, in its order.
+fn offered_mids(offer: &str) -> (Option<Mid>, Vec<Mid>) {
+    let mut audio = None;
+    let mut videos = Vec::new();
+    let mut kind = "";
+    for line in offer.lines() {
+        if let Some(rest) = line.strip_prefix("m=") {
+            kind = rest.split_whitespace().next().unwrap_or("");
+        } else if let Some(m) = line.strip_prefix("a=mid:") {
+            match kind {
+                "audio" if audio.is_none() => audio = Some(Mid::from(m.trim())),
+                "video" => videos.push(Mid::from(m.trim())),
+                _ => {}
+            }
+        }
+    }
+    (audio, videos)
 }
 
 /// A live media session. Drop to stop everything.
@@ -240,20 +264,38 @@ impl RustMedia {
         let mut rtc = cfg.build(Instant::now());
         let cand = Candidate::host(local_addr, "udp").context("host candidate")?;
         rtc.add_local_candidate(cand);
-        let mut change = rtc.sdp_api();
-        let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
-        // Video channels are offered sendrecv like the real client (its join
-        // still declares them recvonly in `mediaDescriptions`); that also gives
-        // each one an ssrc for the `x-ssrc-range` Teams wants.
-        let video_mids: Vec<Mid> = (0..VIDEO_SLOTS)
-            .map(|_| change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None))
-            .collect();
-        // The media control plane: a data channel the SFU takes video source
-        // requests on (the web client's "main-channel").
-        let data_cid = change.add_channel("main-channel".into());
-        let (offer, pending) = change.apply().context("no SDP changes to offer")?;
-        let offer_text = offer.to_sdp_string();
-        log::info!("str0m offer: {} bytes, audio mid={mid}, {} video mids", offer_text.len(), video_mids.len());
+        let (mid, video_mids, data_cid, offer_text, pending) = match &opts.remote_offer {
+            // Answering: the offer's sections are ours to mirror. Its audio
+            // mid carries the call; its video mids are the slots in order;
+            // its data channel is the caller's to open, not our control
+            // plane (that is the SFU's, and a direct call has none).
+            Some(remote) => {
+                let sdp = SdpOffer::from_sdp_string(remote).context("the caller's offer")?;
+                let answer = rtc.sdp_api().accept_offer(sdp).context("answering the caller's offer")?;
+                let (audio, videos) = offered_mids(remote);
+                let audio = audio.context("the caller's offer has no audio")?;
+                let answer_text = answer.to_sdp_string();
+                log::info!("str0m answer: {} bytes, audio mid={audio}, {} video mids", answer_text.len(), videos.len());
+                (audio, videos, None, answer_text, None)
+            }
+            None => {
+                let mut change = rtc.sdp_api();
+                let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+                // Video channels are offered sendrecv like the real client (its join
+                // still declares them recvonly in `mediaDescriptions`); that also gives
+                // each one an ssrc for the `x-ssrc-range` Teams wants.
+                let video_mids: Vec<Mid> = (0..VIDEO_SLOTS)
+                    .map(|_| change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None))
+                    .collect();
+                // The media control plane: a data channel the SFU takes video source
+                // requests on (the web client's "main-channel").
+                let data_cid = change.add_channel("main-channel".into());
+                let (offer, pending) = change.apply().context("no SDP changes to offer")?;
+                let offer_text = offer.to_sdp_string();
+                log::info!("str0m offer: {} bytes, audio mid={mid}, {} video mids", offer_text.len(), video_mids.len());
+                (mid, video_mids, Some(data_cid), offer_text, Some(pending))
+            }
+        };
         let (mcp_tx, mcp_rx) = tokio::sync::mpsc::unbounded_channel::<McpEvent>();
         let (devices_tx, devices_rx) = mpsc::channel::<(Option<String>, Option<String>)>();
 
@@ -296,7 +338,7 @@ impl RustMedia {
                         video_mids,
                         data_cid,
                         mcp_tx,
-                        pending: Some(pending),
+                        pending,
                         cmd_rx,
                         frame_rx,
                         video_rx,
@@ -530,7 +572,8 @@ impl RustMedia {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
-    /// The raw WebRTC offer (feed through `sdp::to_teams_offer`).
+    /// The raw WebRTC offer (feed through `sdp::to_teams_offer`), or, for a
+    /// session answering an offer, our answer (through `sdp::to_teams_answer`).
     pub fn create_offer(&self) -> Result<String> {
         Ok(self.offer.clone())
     }
@@ -573,7 +616,8 @@ struct NetLoop {
     socket: UdpSocket,
     audio_mid: Mid,
     video_mids: Vec<Mid>,
-    data_cid: ChannelId,
+    /// Our media control plane channel; none when answering an offer.
+    data_cid: Option<ChannelId>,
     mcp_tx: tokio::sync::mpsc::UnboundedSender<McpEvent>,
     pending: Option<str0m::change::SdpPendingOffer>,
     cmd_rx: mpsc::Receiver<Cmd>,
@@ -786,9 +830,9 @@ fn net_loop(n: NetLoop) {
                     Event::MediaAdded(m) => log::info!("media added: {m:?}"),
                     Event::ChannelOpen(id, label) => {
                         log::info!("data channel open: {label} ({id:?})");
-                        if id == data_cid {
+                        if Some(id) == data_cid {
                             mcp_open.set(true);
-                            if let Some(mut ch) = rtc.channel(data_cid) {
+                            if let Some(mut ch) = rtc.channel(id) {
                                 for bytes in mcp_queue.borrow_mut().drain(..) {
                                     if let Err(e) = ch.write(true, &bytes) {
                                         log::warn!("mcp write: {e}");
@@ -800,12 +844,12 @@ fn net_loop(n: NetLoop) {
                     }
                     Event::ChannelClose(id) => {
                         log::info!("data channel closed ({id:?})");
-                        if id == data_cid {
+                        if Some(id) == data_cid {
                             mcp_open.set(false);
                             let _ = mcp_tx.send(McpEvent::Closed);
                         }
                     }
-                    Event::ChannelData(d) if d.id == data_cid => {
+                    Event::ChannelData(d) if Some(d.id) == data_cid => {
                         if let Some((data_id, payload)) = mcp_depack.push(&d.data) {
                             if data_id == crate::call::mcp::MCP_DATA_ID {
                                 match crate::call::mcp::parse_mcp(&payload) {
@@ -847,7 +891,7 @@ fn net_loop(n: NetLoop) {
                 Cmd::Stop => return,
                 Cmd::Mcp(bytes) => {
                     if mcp_open.get() {
-                        match rtc.channel(data_cid) {
+                        match data_cid.and_then(|cid| rtc.channel(cid)) {
                             Some(mut ch) => {
                                 if let Err(e) = ch.write(true, &bytes) {
                                     log::warn!("mcp write: {e}");

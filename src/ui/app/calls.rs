@@ -1,5 +1,13 @@
 use super::*;
 
+/// A call placed to us, ringing: its push, the handle attached to it (rung,
+/// awaiting accept or reject), and when the tone last played.
+pub(super) struct IncomingRing {
+    pub(super) invite: crate::call::IncomingCall,
+    pub(super) handle: CallHandle,
+    rang_at: std::time::Instant,
+}
+
 impl AppRoot {
     /// A meeting link was activated: open the pre-join screen (devices, mute)
     /// rather than joining blind. The actual join is [`Self::join_from_prejoin`].
@@ -70,8 +78,9 @@ impl AppRoot {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(50)).await;
             let keep = this.update(cx, |this, cx| {
-                let alive = this.prejoin.is_some() || this.call.is_some();
+                let alive = this.prejoin.is_some() || this.call.is_some() || this.incoming.is_some();
                 if alive {
+                    this.tick_ring();
                     cx.notify();
                 } else {
                     this.call_tick_running = false;
@@ -110,6 +119,7 @@ impl AppRoot {
             mic_device: pre.mic_device.clone(),
             speaker_device: pre.speaker_device.clone(),
             muted: !pre.mic_on,
+            remote_offer: None,
         };
         let camera_source = pre.camera_source();
         drop(pre.preview);
@@ -123,8 +133,6 @@ impl AppRoot {
             media,
             Some(self.calling.clone()),
         );
-        let mut state = handle.state_watch();
-        let mut roster = handle.roster_watch();
         self.call_camera_source = camera_source;
         self.call_mic_device = pre.mic_device.clone();
         self.call_speaker_device = pre.speaker_device.clone();
@@ -132,12 +140,20 @@ impl AppRoot {
         if pre.camera_on {
             handle.set_camera(Some((self.call_camera_source.clone(), self.prefs.camera_background.clone())));
         }
-        self.call = Some(handle);
-        self.call_muted = !pre.mic_on;
         self.call_camera = pre.camera_on;
+        self.install_call(handle, pre.title.clone(), !pre.mic_on, cx);
+    }
+
+    /// Make `handle` the call the surface shows, and follow it: the time it
+    /// connected, and its end, when the call and its window go.
+    fn install_call(&mut self, handle: CallHandle, title: String, muted: bool, cx: &mut Context<Self>) {
+        let mut state = handle.state_watch();
+        let mut roster = handle.roster_watch();
+        self.call = Some(handle);
+        self.call_muted = muted;
         self.video_images.clear();
         self.call_connected_at = None;
-        self.call_title = pre.title.clone();
+        self.call_title = title;
         self.start_call_tick(cx);
         cx.notify();
         // Track state/roster changes; drop the call when it ends.
@@ -178,6 +194,166 @@ impl AppRoot {
             }
         })
         .detach();
+    }
+
+    /// Start taking calls placed to us: each push becomes a ringing call
+    /// (attached and reported ringing at once) until answered or declined.
+    pub(super) fn watch_incoming_calls(&mut self, cx: &mut Context<Self>) {
+        let mut rx = self.calling.watch_incoming(&self.rt, self.client.tokens().clone());
+        cx.spawn(async move |this, cx| {
+            while let Some(invite) = rx.recv().await {
+                if this.update(cx, |this, cx| this.on_incoming_call(invite, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A call placed to us: ring, unless a call is already up or ringing
+    /// (the service keeps ringing our other clients).
+    fn on_incoming_call(&mut self, invite: crate::call::IncomingCall, cx: &mut Context<Self>) {
+        if self.call.is_some() || self.incoming.is_some() {
+            log::info!("incoming call from {} while busy; not ringing here", invite.caller_name);
+            return;
+        }
+        let media = MediaOptions {
+            mic: MicSource::Default,
+            mic_device: self.call_mic_device.clone(),
+            speaker_device: self.call_speaker_device.clone(),
+            muted: false,
+            remote_offer: None,
+        };
+        let handle = crate::call::join_call(
+            self.rt.clone(),
+            self.client.tokens().clone(),
+            self.my_id.clone(),
+            self.my_name.clone(),
+            crate::call::Target::Incoming(Box::new(invite.clone())),
+            media,
+            Some(self.calling.clone()),
+        );
+        let mut state = handle.state_watch();
+        let call_id = invite.call_id.clone();
+        self.play_call_sound("ring");
+        self.incoming = Some(IncomingRing { invite, handle, rang_at: std::time::Instant::now() });
+        self.start_call_tick(cx);
+        cx.notify();
+        // The caller gave up, or the attach failed: the ring stops.
+        cx.spawn(async move |this, cx| loop {
+            if state.changed().await.is_err() {
+                break;
+            }
+            let over = matches!(*state.borrow(), CallState::Ended | CallState::Failed(_));
+            if over {
+                let _ = this.update(cx, |this, cx| {
+                    if this.incoming.as_ref().is_some_and(|r| r.invite.call_id == call_id) {
+                        this.incoming = None;
+                        cx.notify();
+                    }
+                });
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Answer the ringing call: it becomes the call the surface shows.
+    pub(super) fn accept_incoming(&mut self, cx: &mut Context<Self>) {
+        let Some(ring) = self.incoming.take() else { return };
+        ring.handle.accept();
+        self.call_is_meeting = false;
+        self.call_chat_direct = Some(one_on_one_thread_id(&self.my_id, ring.invite.caller_mri.trim_start_matches("8:orgid:")));
+        self.call_chat_open = false;
+        self.call_people_open = false;
+        self.call_chat_unseen = 0;
+        self.call_camera = false;
+        self.install_call(ring.handle, ring.invite.caller_name.clone(), false, cx);
+        self.open_call_window(cx);
+    }
+
+    /// Decline the ringing call.
+    pub(super) fn decline_incoming(&mut self, cx: &mut Context<Self>) {
+        if let Some(ring) = self.incoming.take() {
+            ring.handle.reject();
+        }
+        cx.notify();
+    }
+
+    /// Ring again once the tone has played out, while the call rings.
+    pub(super) fn tick_ring(&mut self) {
+        let Some(ring) = self.incoming.as_mut() else { return };
+        let tone = self.call_sounds.get("ring").map(|s| s.duration()).unwrap_or(Duration::from_secs(3));
+        if ring.rang_at.elapsed() >= tone + Duration::from_millis(600) {
+            ring.rang_at = std::time::Instant::now();
+            self.play_call_sound("ring");
+        }
+    }
+
+    /// The ringing card at the top of the main window: who is calling, and
+    /// Accept and Decline.
+    pub(super) fn render_incoming_call(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ring = self.incoming.as_ref()?;
+        let t = Theme::current(cx);
+        let caller_id = ring.invite.caller_mri.trim_start_matches("8:orgid:").to_string();
+        let name = ring.invite.caller_name.clone();
+        let button = |id: &'static str, label: &str, bg: gpui::Hsla, icon_name: &'static str| {
+            h_flex()
+                .id(id)
+                .h(px(34.))
+                .px(px(14.))
+                .gap(px(8.))
+                .items_center()
+                .rounded(px(17.))
+                .bg(bg)
+                .text_color(gpui::white())
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .hover(|d| d.opacity(0.9))
+                .active(|d| d.opacity(0.7))
+                .child(icon(icon_name, 14., gpui::white()))
+                .child(label.to_string())
+        };
+        Some(
+            div()
+                .absolute()
+                .top(px(14.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    t.glass(h_flex())
+                        .occlude()
+                        .rounded(px(14.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .gap(px(14.))
+                        .items_center()
+                        .child(self.look().avatar_el(&self.shown_name(&name), &caller_id, Some(&caller_id), 44.))
+                        .child(
+                            v_flex()
+                                .gap(px(2.))
+                                .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Incoming call"))
+                                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&name))),
+                        )
+                        .child(
+                            h_flex()
+                                .ml(px(8.))
+                                .gap(px(8.))
+                                .child(button("incoming-decline", "Decline", gpui::rgb(0xd13438).into(), "phone-off").on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.decline_incoming(cx);
+                                })))
+                                .child(button("incoming-accept", "Accept", gpui::rgb(0x2e9e5b).into(), "phone").on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.accept_incoming(cx);
+                                }))),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The participants pane, in the chat's slot beside the stage.
