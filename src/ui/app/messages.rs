@@ -1,4 +1,5 @@
 use super::*;
+use gpui_base::ElementExt as _;
 
 /// A code block to render (see [`AppRoot::render_code_block`]).
 pub(super) struct CodeBlock<'a> {
@@ -182,7 +183,7 @@ impl AppRoot {
         let msg = self.msg_at(&loc);
         let in_thread = self.pane == Pane::Thread;
         let from_me = msg.map(|m| m.from_me).unwrap_or(false);
-        let msg_text = msg.map(|m| html_to_text(&m.html).trim().to_string()).unwrap_or_default();
+        let msg_text = msg.map(|m| self.message_copy_text(m)).unwrap_or_default();
         let link = chat!(self)
             .menu_link
             .clone()
@@ -429,22 +430,23 @@ impl AppRoot {
                     .text_color(t.text_secondary)
                     .child(self.name_el(&reply.author)),
             )
-            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.quoted_text_el(msg_id, &preview)))
+            .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.quoted_text_el(msg_id, reply, &preview)))
             .into_any_element()
     }
 
     /// A quoted preview: plain text from the service, with its emoji drawn
     /// as the Fluent pictures the message itself shows, selectable like the
-    /// body and quoted (`> `) in a selection spanning messages. In streamer
-    /// mode the name-smudging text path is kept instead.
-    pub(super) fn quoted_text_el(&self, msg_id: &str, text: &str) -> AnyElement {
+    /// body and the reply's "Replying to" line in a selection spanning
+    /// messages. In streamer mode the name-smudging text path is kept
+    /// instead.
+    pub(super) fn quoted_text_el(&self, msg_id: &str, reply: &ReplyContext, text: &str) -> AnyElement {
         if self.prefs.streamer_mode {
             return self.text_with_names(text);
         }
         let html = emoji_to_fluent(&escape_text(text));
         TextView::html(SharedString::from(format!("quote-{msg_id}")), html)
             .selectable(true)
-            .spanning_copy_text(format!("> {text}"))
+            .spanning_copy_text(Self::reply_copy_line(reply))
             .into_any_element()
     }
 
@@ -969,17 +971,58 @@ impl AppRoot {
     /// or what a reply answers.
     pub(super) fn message_copy_context(&self, m: &MessageVm) -> String {
         let mut out = String::new();
-        let name = if m.from_me { self.my_name.clone() } else { m.sender.clone() };
-        out.push_str(&format!("**{name}** · {}\n", m.time));
+        // Another's name and time head the message as a participant of
+        // their own (`hdr-<id>`); our own messages show no name, so the
+        // body's text carries it.
+        if m.from_me {
+            out.push_str(&format!("**{}** · {}\n", self.my_name, m.time));
+        }
         if let Some(fwd) = &m.forwarded {
-            let who = self.names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
-            let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
-            let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
-            out.push_str(&format!("> ↪ Forwarded from **{who}**{when}\n"));
+            out.push_str(&self.forwarded_copy_line(fwd));
+            out.push('\n');
+        }
+        out
+    }
+
+    /// A message's name-and-time line as a drag from the name copies it.
+    pub(super) fn header_line(name: &str, time: &str) -> String {
+        format!("{name} · {time}")
+    }
+
+    fn forwarded_copy_line(&self, fwd: &ForwardContext) -> String {
+        let who = self.names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
+        let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
+        let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
+        format!("> ↪ Forwarded from **{who}**{when}")
+    }
+
+    /// The quoted reply's line in a copy spanning messages, and in a copy
+    /// of the message: the quote's own participant carries it.
+    pub(super) fn reply_copy_line(reply: &ReplyContext) -> String {
+        let preview: String = reply.preview.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
+        format!("> ↩ Replying to **{}**: {preview}", reply.author)
+    }
+
+    /// The whole message as "Copy message" puts it on the clipboard: the
+    /// same pieces a drag from its name to its end would gather (name and
+    /// time, the forwarded-from line, the quoted reply, the text), so the
+    /// two ways of copying a message agree.
+    pub(super) fn message_copy_text(&self, m: &MessageVm) -> String {
+        let name = if m.from_me { self.my_name.as_str() } else { m.sender.as_str() };
+        let mut out = Self::header_line(name, &m.time);
+        out.push('\n');
+        if let Some(fwd) = &m.forwarded {
+            out.push_str(&self.forwarded_copy_line(fwd));
+            out.push('\n');
         }
         if let Some(r) = &m.reply {
-            let preview: String = r.preview.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
-            out.push_str(&format!("> ↩ Replying to **{}**: {preview}\n", r.author));
+            out.push_str(&Self::reply_copy_line(r));
+            out.push('\n');
+        }
+        if let Some(card) = &m.recording {
+            out.push_str(&Self::recording_copy_line(card));
+        } else {
+            out.push_str(html_to_text(&m.html).trim());
         }
         out
     }
@@ -990,10 +1033,14 @@ impl AppRoot {
         format!("[Meeting recording: {}]({}){duration}", card.title, card.href)
     }
 
-    /// The keys of the stand-in participants a message's pictures,
-    /// recording and standalone emoji select and copy by.
+    /// The keys of the stand-in participants a message's header (another's
+    /// name and time), pictures, recording and standalone emoji select and
+    /// copy by.
     pub(super) fn copy_handle_keys(m: &MessageVm) -> Vec<String> {
         let mut keys: Vec<String> = m.images.iter().map(|im| format!("img-{}-{}", m.id, im.id)).collect();
+        if !m.from_me {
+            keys.push(format!("hdr-{}", m.id));
+        }
         if m.recording.is_some() {
             keys.push(format!("rec-{}", m.id));
         }
@@ -1117,6 +1164,7 @@ impl AppRoot {
         // sides open, so the list keeps the overlay's height clear below
         // its last message and the jump button sits above it.
         let composer_h: f32 = chat!(self).composer_zone.get().map(|b| f32::from(b.size.height)).unwrap_or(0.);
+        let group = chat!(self).selection_group;
         let column = v_flex()
             .flex_1()
             .min_w_0()
@@ -1235,7 +1283,9 @@ impl AppRoot {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(column)
+            // A selection begun in this transcript stays in it: the thread
+            // pane and the main transcript share a window.
+            .child(column.text_selection_group(group))
             .children(thread_panel)
     }
 
@@ -1528,7 +1578,10 @@ impl AppRoot {
                     .max_w_full()
                     .items_start()
                     .gap(px(3.))
-                    .child(
+                    .child(self.stand_in(
+                        &format!("hdr-{}", msg.id),
+                        Self::header_line(&msg.sender, &msg.time),
+                        format!("**{}** · {}", msg.sender, msg.time),
                         h_flex()
                             .gap(px(6.))
                             .items_baseline()
@@ -1544,8 +1597,9 @@ impl AppRoot {
                                     .text_size(px(11.))
                                     .text_color(t.text_ghost)
                                     .child(msg.time.clone()),
-                            ),
-                    )
+                            )
+                            .into_any_element(),
+                    ))
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
                     })

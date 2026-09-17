@@ -36,6 +36,9 @@ macro_rules! chat {
 
 /// One open conversation and everything drawn for it.
 pub struct ChatPane {
+    /// The pane's text-selection group: a drag that begins in this pane's
+    /// transcript never reaches another pane's text in the same window.
+    pub(super) selection_group: gpui_base::TextSelectionGroupId,
     pub(super) selected: Option<String>,
     pub(super) selected_title: String,
     pub(super) messages: Vec<MessageVm>,
@@ -181,6 +184,7 @@ impl ChatPane {
         })
         .detach();
         Self {
+            selection_group: gpui_base::TextSelectionGroupId::new(),
             selected: None,
             selected_title: "Select a chat".into(),
             messages: Vec::new(),
