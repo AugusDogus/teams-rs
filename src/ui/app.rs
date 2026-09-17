@@ -25,6 +25,7 @@ mod reminders;
 mod calls;
 mod backgrounds;
 mod call_chat;
+mod call_notes;
 mod typing;
 mod activity;
 mod profile;
@@ -171,6 +172,9 @@ pub(super) struct ChatVm {
     /// The meeting organizer's object id.
     #[serde(default)]
     pub(super) meeting_organizer_id: Option<String>,
+    /// The meeting's calendar uid, which its notes are keyed by.
+    #[serde(default)]
+    pub(super) meeting_ical_uid: Option<String>,
 }
 
 impl ChatVm {
@@ -1269,6 +1273,11 @@ pub struct AppRoot {
     call_chat_open: bool,
     /// The participants pane, in the chat's place beside the stage.
     call_people_open: bool,
+    /// The meeting's notes, in the same place; what was read and whether
+    /// the panel's refresh loop is running.
+    call_notes_open: bool,
+    call_notes: Option<call_notes::CallNotes>,
+    call_notes_refreshing: bool,
     /// The 1:1 conversation of a direct call; a meeting's thread comes from
     /// the call itself (see `call_chat_conv`).
     call_chat_direct: Option<String>,
@@ -2127,6 +2136,9 @@ impl AppRoot {
             call_connected_at: None,
             call_chat_open: false,
             call_people_open: false,
+            call_notes_open: false,
+            call_notes: None,
+            call_notes_refreshing: false,
             call_chat_direct: None,
             incoming: None,
             call_chat_unseen: 0,

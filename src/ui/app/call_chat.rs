@@ -31,6 +31,7 @@ impl AppRoot {
         self.call_chat_open = !self.call_chat_open;
         if self.call_chat_open {
             self.call_people_open = false;
+            self.call_notes_open = false;
             self.call_chat_unseen = 0;
             self.open_call_chat(cx);
             self.panes[Pane::Meeting as usize].composer_focus_pending = true;

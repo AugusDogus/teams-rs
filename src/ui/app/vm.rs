@@ -119,6 +119,7 @@ pub(super) fn build_sidebar(
                     group_id: c.group_id.clone(),
                     meeting_join_url: None,
                     meeting_organizer_id: None,
+            meeting_ical_uid: None,
                 })
                 .collect();
             channels.sort_by(|a, b| {
@@ -234,6 +235,7 @@ pub(super) fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> Chat
         group_id: None,
         meeting_join_url: None,
         meeting_organizer_id: None,
+            meeting_ical_uid: None,
     }
 }
 
@@ -347,6 +349,7 @@ pub(super) fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashM
         group_id: None,
         meeting_join_url: c.meeting_information.as_ref().and_then(|m| m.meeting_join_url.clone()),
         meeting_organizer_id: c.meeting_information.as_ref().and_then(|m| m.organizer_id.clone()),
+        meeting_ical_uid: c.meeting_information.as_ref().and_then(|m| m.ical_uid.clone()),
     }
 }
 
@@ -663,6 +666,7 @@ mod delta_tests {
         group_id: None,
             meeting_join_url: None,
             meeting_organizer_id: None,
+            meeting_ical_uid: None,
         }
     }
 

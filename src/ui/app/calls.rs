@@ -118,6 +118,8 @@ impl AppRoot {
         };
         self.call_chat_open = false;
         self.call_people_open = false;
+        self.call_notes_open = false;
+        self.call_notes = None;
         self.call_chat_unseen = 0;
         let media = MediaOptions {
             mic: MicSource::Default,
@@ -271,6 +273,8 @@ impl AppRoot {
         self.call_chat_direct = Some(one_on_one_thread_id(&self.my_id, ring.invite.caller_mri.trim_start_matches("8:orgid:")));
         self.call_chat_open = false;
         self.call_people_open = false;
+        self.call_notes_open = false;
+        self.call_notes = None;
         self.call_chat_unseen = 0;
         self.call_camera = false;
         self.install_call(ring.handle, ring.invite.caller_name.clone(), false, cx);
@@ -437,6 +441,7 @@ impl AppRoot {
         self.call_people_open = !self.call_people_open;
         if self.call_people_open {
             self.call_chat_open = false;
+            self.call_notes_open = false;
         }
         cx.notify();
     }
@@ -546,6 +551,8 @@ impl AppRoot {
         self.call_devices = None;
         self.call_chat_open = false;
         self.call_people_open = false;
+        self.call_notes_open = false;
+        self.call_notes = None;
         self.call_chat_direct = None;
         self.call_chat_unseen = 0;
         // The meeting chat's unsent text stays with that chat.
@@ -1530,6 +1537,8 @@ impl AppRoot {
             let roster = self.call.as_ref().map(|c| c.roster()).unwrap_or_default();
             let me_id = format!("8:orgid:{}", self.my_id);
             Some(self.render_call_people_panel(&roster, &me_id, panel_theme, cx))
+        } else if self.call_notes_open {
+            Some(self.render_call_notes_panel(panel_theme, cx))
         } else {
             None
         };
@@ -1831,7 +1840,7 @@ impl AppRoot {
                         // scaled to width and got clipped instead of letterboxed.
                         let strip_h = tile_w * 0.62 + 4.;
                         let stage_h = (window.viewport_size().height - px(44. + 92. + 48. + 16. + strip_h)).max(px(120.));
-                        let chat_w = if self.call_chat_open || self.call_people_open { call_chat::CALL_CHAT_W } else { 0. };
+                        let chat_w = if self.call_chat_open || self.call_people_open || self.call_notes_open { call_chat::CALL_CHAT_W } else { 0. };
                         let stage_w = (window.viewport_size().width - px(48. + chat_w)).max(px(160.));
                         // Letterbox by hand (gpui's Contain scaled to width here).
                         let (fw, fh) = frames
@@ -2035,6 +2044,15 @@ impl AppRoot {
                         let open = self.call_people_open;
                         Self::call_button("call-people", "users", "People", if open { t.accent } else { t.overlay_strong }, if open { gpui::white() } else { t.text }, true, t)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx)))
+                    })
+                    .when(self.call_is_meeting, |bar| {
+                        // Notes: the meeting's notes page beside the stage.
+                        let open = self.call_notes_open;
+                        let known = self.call_chat_conv().is_some();
+                        bar.child(
+                            Self::call_button("call-notes", "notebook-pen", "Notes", if open { t.accent } else { t.overlay_strong }, if open { gpui::white() } else { t.text }, known, t)
+                                .when(known, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_notes(cx)))),
+                        )
                     })
                     .child({
                         // Chat: the meeting's chat in a panel beside the stage,
