@@ -356,12 +356,23 @@ roster as the join's `additionalActionResponses[0].output`. It posts
 controlVideoStreaming, updateMediaDescriptions), clientContentForMediaController,
 mediaContent {blob: <SDP answer>, …}, pstnContent}`, answered with
 `callAcceptanceAcknowledgement.links` (the active call leg's links) and
-`callKeepAliveInterval`. Not implemented: our media plane makes offers and
-takes answers only; answering the caller's offer needs an answer path in
-`media`/`sdp` (remote offer in, our SDP as the answer with `a=setup:active`),
-and the app must watch the warm calling Trouter for event-id pushes outside a
-call. The push has not been captured yet: record with DevTools open before
-the page loads (Preserve log), then receive a call.
+`callKeepAliveInterval`. Captured in full on 2026-09-17 (`answer-call.har`,
+with the Trouter frames): the push is a `3:::` POST to the calling
+registration's root path (`/v4/f/<id>/`, `Content-Type: text/xml`), body
+`{"evt":107,"gp":"<base64 JSON>"}`, the JSON as above (`callNotification` with
+`from`, `to.participantId`, `links.attach/progress/reject/udpTransport`,
+`mediaContent.blob` = the caller's browser offer in the dialect, `udpKey`;
+`conversationInvitation.conversationController`; `debugContent.callId`). It
+goes to the registration made as `SkypeSpacesWeb`, not the sync worker's, so
+the calling session registers as that. Implemented: `session::parse_incoming`,
+`Target::Incoming` (attach + progress at once, `CallState::Ringing`, then
+`accept`/`reject` on the handle), the media plane answering the offer
+(`MediaOptions.remote_offer`, str0m `accept_offer`; the answer keeps the
+caller's mids and payload types, `a=setup:passive`), `sdp::from_teams_offer`
+and `sdp::to_teams_answer`, the warm session's `watch_incoming`, and the ringing
+card in the main window (ring tone `ring.mp3`, repeated). Reject is a `DELETE`
+on the attach response's `callLeg` with `{callEnd: {code: 603, subCode: 0,
+phrase: CallEndReasonLocalUserInitiated, resultCategories: [Success]}}`.
 
 **Adding a person to a 1:1 call:** a people search (`mt/…/users/searchV2`),
 a group chat thread for the three (`POST chatsvc …/threads` with the members
@@ -374,7 +385,9 @@ call onto the mixer and sends every client a `mediaNegotiation` callback
 offer); each answers at `links.mediaAnswer` with `mediaAnswer {callModalities,
 sender, links {mediaAcknowledgement}, clientContentForMediaController,
 mediaContent}` (twice in the capture: once with host candidates, again after
-trickle with srflx). Not implemented: the same answer path is needed.
+trickle with srflx). Not implemented yet: the `mediaNegotiation` handler
+(the answer path now exists in the plane for a fresh session; mid-call
+renegotiation on a live `Rtc` is the remaining piece).
 
 ## What to capture (answering "how do I record this for you?")
 
