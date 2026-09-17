@@ -1134,8 +1134,10 @@ pub struct AppRoot {
     /// the tracking column) and their scrollbars.
     event_body_scroll: ScrollHandle,
     event_body_bar: std::rc::Rc<ScrollbarState>,
+    event_body_smooth: SmoothScroll,
     event_tracking_scroll: ScrollHandle,
     event_tracking_bar: std::rc::Rc<ScrollbarState>,
+    event_tracking_smooth: SmoothScroll,
     /// The unread count last put on the launcher icon.
     badge_shown: Option<u64>,
     /// The profile card over a hovered avatar, and the hover that opens it.
@@ -2042,8 +2044,10 @@ impl AppRoot {
             activity_bar: ScrollbarState::new(),
             event_body_scroll: ScrollHandle::new(),
             event_body_bar: ScrollbarState::new(),
+            event_body_smooth: SmoothScroll::default(),
             event_tracking_scroll: ScrollHandle::new(),
             event_tracking_bar: ScrollbarState::new(),
+            event_tracking_smooth: SmoothScroll::default(),
             badge_shown: None,
             profile_card: None,
             org_modal: None,
@@ -2850,6 +2854,8 @@ impl Render for AppRoot {
         let animating = self.sidebar_smooth.tick(&ScrollTarget::from(self.sidebar_scroll.base_handle()))
             | self.cal_smooth.tick(&ScrollTarget::from(&self.cal_scroll))
             | self.settings_smooth.tick(&ScrollTarget::from(&self.settings_scroll))
+            | self.event_body_smooth.tick(&ScrollTarget::from(&self.event_body_scroll))
+            | self.event_tracking_smooth.tick(&ScrollTarget::from(&self.event_tracking_scroll))
             | self.event_preview_smooth.tick(&ScrollTarget::from(&self.event_preview_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
             | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))

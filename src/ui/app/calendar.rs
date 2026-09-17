@@ -895,6 +895,11 @@ impl AppRoot {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.event_body_scroll)
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                this.event_body_smooth.on_wheel(&crate::ui::scroll_target::ScrollTarget::from(&this.event_body_scroll), e, window.viewport_size(), true);
+                cx.notify();
+            }))
+            .map(|d| self.autoscroll_on_middle_click(d, &crate::ui::scroll_target::ScrollTarget::from(&self.event_body_scroll), cx))
             .p(px(16.))
             .gap(px(6.))
             .text_size(px(13.5));
@@ -953,6 +958,12 @@ impl AppRoot {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.event_tracking_scroll)
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+                this.event_tracking_smooth.on_wheel(&crate::ui::scroll_target::ScrollTarget::from(&this.event_tracking_scroll), e, window.viewport_size(), true);
+                cx.notify();
+            }))
+            .map(|d| self.autoscroll_on_middle_click(d, &crate::ui::scroll_target::ScrollTarget::from(&self.event_tracking_scroll), cx))
             .p(px(16.))
             .gap(px(10.))
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Tracking"))
@@ -1015,7 +1026,7 @@ impl AppRoot {
             .border_1()
             .border_color(t.border)
             .overflow_hidden()
-            .child(tracking_rows.track_scroll(&self.event_tracking_scroll))
+            .child(tracking_rows)
             .child(crate::ui::scrollbar::vertical(
                 &crate::ui::scroll_target::ScrollTarget::from(&self.event_tracking_scroll),
                 &self.event_tracking_bar,
