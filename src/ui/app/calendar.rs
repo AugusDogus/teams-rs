@@ -964,7 +964,11 @@ impl AppRoot {
                 )
             })
             .child(div().text_size(px(12.)).text_color(t.text_tertiary).pt(px(4.)).child("Attendees"))
-            .child(div().text_size(px(13.)).child(format!("You responded \"{resp}\"")))
+            .child(div().text_size(px(13.)).child(match e.response.as_deref() {
+                Some("Organizer") => "You're the organizer".to_string(),
+                Some("Accepted") | Some("TentativelyAccepted") | Some("Declined") => format!("You responded \"{resp}\""),
+                _ => "You haven't responded".to_string(),
+            }))
             .map(|panel| match detail {
                 None => panel.child(div().text_size(px(12.)).text_color(t.text_ghost).child("Loading attendees…")),
                 Some(d) => {
