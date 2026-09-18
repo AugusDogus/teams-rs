@@ -855,6 +855,10 @@ pub struct AppRoot {
     event_menu: Option<(EventVm, gpui::Point<Pixels>)>,
     /// A right-clicked link's menu: the link and where it was clicked.
     link_menu: Option<(String, gpui::Point<Pixels>)>,
+    /// The newest message id known per conversation, from pushes and
+    /// polls: a poll that finds a newer one found a message the push
+    /// channel missed (see `notify_missed`).
+    newest_seen: HashMap<String, i64>,
     /// Where each day column was painted, to turn a pointer into a time.
     cal_col_zones: Vec<Zone>,
     /// The month the sidebar's mini calendar shows when it isn't the one
@@ -1917,6 +1921,7 @@ impl AppRoot {
             cal_just_dragged: false,
             event_menu: None,
             link_menu: None,
+            newest_seen: HashMap::new(),
             cal_col_zones: (0..7).map(|_| Zone::default()).collect(),
             cal_mini_month: None,
             expanded: HashMap::new(),

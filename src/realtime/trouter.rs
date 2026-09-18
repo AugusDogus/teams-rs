@@ -46,6 +46,9 @@ pub enum PushKind {
     /// carrying `consumptionhorizon`): read on another device, or our own
     /// receipt echoed back. `last_read_id` is the id of the last message read.
     Read { last_read_id: i64 },
+    /// The push channel is (again) registered: anything sent while it was
+    /// down came without a push, and is only to be had by asking.
+    Connected,
 }
 
 /// What a new-message push carries that a notification needs.
@@ -84,13 +87,28 @@ pub async fn run_trouter(
 ) {
     let mut active = true;
     loop {
-        if let Err(e) = connect_once(&tokens, &epid, &tx, &mut commands, &mut active).await {
-            log::warn!("trouter: {e:#}");
+        match connect_once(&tokens, &epid, &tx, &mut commands, &mut active).await {
+            // The service closes the socket on its own schedule (about an
+            // hour in); the next one goes up at once, so as little as
+            // possible is sent without a push meanwhile.
+            Ok(()) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
+            Err(e) => {
+                log::warn!("trouter: {e:#}");
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
         }
-        // Backoff before reconnecting.
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     }
 }
+
+/// How long without a frame from the service before the socket is taken
+/// for dead: each ping (every 30 s) is answered, so a silent socket is one
+/// the network dropped without a close (a sleep, a network change), which
+/// reads as connected for as long as the kernel's own timeouts take.
+const SILENCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(100);
+
+/// How often the registration is renewed while connected: it is made with
+/// an hour's TTL, and the web client renews it well within that.
+const RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(25 * 60);
 
 /// The `user.activity` event's text: the state and a correlation vector
 /// (sixteen random bytes in base64, as the web client's).
@@ -142,6 +160,10 @@ async fn connect_once(
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(30));
     ping.tick().await;
     let mut ping_id: u64 = 100;
+    let mut last_frame = std::time::Instant::now();
+    let mut surl: Option<String> = None;
+    let mut renew = tokio::time::interval(RENEW_EVERY);
+    renew.tick().await;
     loop {
         let msg = tokio::select! {
             m = ws.next() => match m {
@@ -149,8 +171,18 @@ async fn connect_once(
                 None => break,
             },
             _ = ping.tick() => {
+                if last_frame.elapsed() > SILENCE_LIMIT {
+                    anyhow::bail!("nothing from the service for {} s; reconnecting", last_frame.elapsed().as_secs());
+                }
                 ping_id += 1;
                 ws.send(Message::Text(format!("5:{ping_id}+::{{\"name\":\"ping\"}}"))).await?;
+                continue;
+            }
+            _ = renew.tick() => {
+                if let Some(surl) = &surl {
+                    register(tokens, epid, surl).await.context("renewing the trouter registration")?;
+                    log::info!("trouter: registration renewed");
+                }
                 continue;
             }
             cmd = commands.recv() => {
@@ -162,6 +194,7 @@ async fn connect_once(
                 continue;
             }
         };
+        last_frame = std::time::Instant::now();
         let text = match msg {
             Message::Text(t) => t,
             Message::Ping(p) => {
@@ -206,9 +239,11 @@ async fn connect_once(
                 if let Ok(ev) = serde_json::from_str::<serde_json::Value>(data) {
                     if ev.get("name").and_then(|n| n.as_str()) == Some("trouter.connected") {
                         if let Some(info) = ev.get("args").and_then(|a| a.get(0)) {
-                            if let Some(surl) = info.get("surl").and_then(|s| s.as_str()) {
-                                register(tokens, epid, surl).await?;
+                            if let Some(url) = info.get("surl").and_then(|s| s.as_str()) {
+                                register(tokens, epid, url).await?;
+                                surl = Some(url.to_string());
                                 log::info!("trouter: registered, receiving push notifications");
+                                let _ = tx.unbounded_send(TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected });
                                 ping_id += 1;
                                 ws.send(Message::Text(activity_event(ping_id, *active))).await?;
                                 log::info!("trouter: reported the user {}", if *active { "active" } else { "inactive" });
@@ -230,7 +265,16 @@ async fn connect_once(
                     Some(ev) => {
                         match &ev.kind {
                             PushKind::Message(m) => {
-                                log::info!("trouter: new message in {} from {} ({})", ev.conversation_id, m.sender_name, m.message_type)
+                                // The id is the send time: how long the push took.
+                                let lag_ms = m.id.parse::<u128>().ok().map(|sent| now_ms().saturating_sub(sent));
+                                log::info!(
+                                    "trouter: new message in {} from {} ({}) id={} lag={}",
+                                    ev.conversation_id,
+                                    m.sender_name,
+                                    m.message_type,
+                                    m.id,
+                                    lag_ms.map(|l| format!("{l}ms")).unwrap_or_else(|| "?".into())
+                                )
                             }
                             PushKind::Typing { sender_name, active, .. } => {
                                 log::debug!("trouter: {sender_name} typing={active} in {}", ev.conversation_id)
@@ -239,6 +283,7 @@ async fn connect_once(
                             PushKind::Read { last_read_id } => {
                                 log::debug!("trouter: {} read up to {last_read_id}", ev.conversation_id)
                             }
+                            PushKind::Connected => {}
                         }
                         let _ = tx.unbounded_send(ev);
                     }

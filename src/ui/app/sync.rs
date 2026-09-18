@@ -111,6 +111,10 @@ impl AppRoot {
         match ev.kind {
             PushKind::Message(msg) => {
                 log::info!("push for {}: open={open} window_active={}", ev.conversation_id, self.window_active);
+                if let Ok(id) = msg.id.parse::<i64>() {
+                    let seen = self.newest_seen.entry(ev.conversation_id.clone()).or_default();
+                    *seen = (*seen).max(id);
+                }
                 for pane in showing.iter().copied() {
                     self.enter(pane);
                     self.load_messages(true, cx);
@@ -131,6 +135,33 @@ impl AppRoot {
                 self.note_call_chat_push(&ev.conversation_id, None, cx);
             }
             PushKind::Read { last_read_id } => self.note_read_elsewhere(&ev.conversation_id, last_read_id, cx),
+            // Whatever was sent while the channel was down is only to be
+            // had by asking; the poll's answer notifies for it.
+            PushKind::Connected => self.load_updates(true, cx),
+        }
+    }
+
+    /// Messages a poll turned up that no push announced: each chat's last
+    /// message, when newer than the newest we knew of, from someone else,
+    /// and recent (an old one was seen elsewhere long since; it only marks
+    /// the chat unread, as before). Each gets the notification its push
+    /// would have. The first poll only records what there is.
+    pub(super) fn notify_missed(&mut self, chats: &[crate::api::models::Chat], cx: &mut Context<Self>) {
+        let now = chrono::Utc::now().timestamp_millis();
+        let arrivals = newly_arrived(&self.newest_seen, chats, &format!("8:orgid:{}", self.my_id), now);
+        for (conv, msg) in arrivals {
+            let id = msg.id.parse::<i64>().unwrap_or(0);
+            self.newest_seen.insert(conv.clone(), id);
+            log::info!("poll found a message no push announced in {conv}: {} (sent {} s ago)", msg.id, (now - id) / 1000);
+            let open = !self.panes_showing(&conv).is_empty();
+            self.note_pushed_message(&conv, &msg, open, cx);
+            self.maybe_notify(&conv, msg, open, cx);
+        }
+        for c in chats {
+            if let Some(id) = c.last_message.as_ref().and_then(|m| m.id.as_deref()).and_then(|i| i.parse::<i64>().ok()) {
+                let seen = self.newest_seen.entry(c.id.clone()).or_default();
+                *seen = (*seen).max(id);
+            }
         }
     }
 
@@ -494,6 +525,7 @@ impl AppRoot {
                         if let Some(t) = updates.metadata.sync_token.clone() {
                             this.updates_sync_token = Some(t);
                         }
+                        this.notify_missed(&updates.chats, cx);
                         if cold {
                             this.updates_cold_at = Some(std::time::Instant::now());
                         }
@@ -1227,5 +1259,82 @@ impl AppRoot {
             self.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
             self.persist_sidebar();
         }
+    }
+}
+
+/// How old a message a poll turns up may be and still be announced: past
+/// this it was seen elsewhere long since.
+const MISSED_WINDOW_MS: i64 = 10 * 60 * 1000;
+
+/// The chats whose last message is newer than the newest known for them,
+/// from someone else and within the window, as the push each would have
+/// been. A chat with no record yet is only being learned.
+fn newly_arrived(
+    seen: &HashMap<String, i64>,
+    chats: &[crate::api::models::Chat],
+    my_mri: &str,
+    now_ms: i64,
+) -> Vec<(String, crate::realtime::PushMessage)> {
+    chats
+        .iter()
+        .filter_map(|c| {
+            let last = c.last_message.as_ref()?;
+            let id: i64 = last.id.as_deref()?.parse().ok()?;
+            let known = *seen.get(&c.id)?;
+            if id <= known || now_ms - id > MISSED_WINDOW_MS {
+                return None;
+            }
+            // The sender's MRI, from the contacts URL a chat's last message
+            // names; without one the message can't be told from our own.
+            let from = last.from.as_deref().filter(|f| !f.is_empty())?;
+            let sender_mri = from.rsplit('/').next().unwrap_or(from).to_string();
+            if sender_mri == my_mri {
+                return None;
+            }
+            Some((
+                c.id.clone(),
+                crate::realtime::PushMessage {
+                    id: id.to_string(),
+                    sender_name: last.im_display_name.clone().unwrap_or_default(),
+                    sender_mri,
+                    content: last.content.clone().unwrap_or_default(),
+                    message_type: last.message_type.clone().unwrap_or_else(|| "Text".into()),
+                },
+            ))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod missed_tests {
+    use super::*;
+
+    fn chat(id: &str, msg_id: i64, from: &str) -> crate::api::models::Chat {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "lastMessage": {"id": msg_id.to_string(), "content": "hi", "imDisplayName": "Julian", "from": from, "messageType": "Text"}
+        }))
+        .expect("a chat")
+    }
+
+    #[test]
+    fn a_poll_announces_only_what_is_newer_recent_and_from_someone_else() {
+        let now = 1_000_000_000_000i64;
+        let mut seen = HashMap::new();
+        seen.insert("19:a".to_string(), now - 60_000);
+        seen.insert("19:b".to_string(), now - 60_000);
+        seen.insert("19:c".to_string(), now - 60_000);
+        let chats = vec![
+            chat("19:a", now - 30_000, "https://x/users/ME/contacts/8:orgid:julian"),
+            chat("19:b", now - 90_000, "https://x/users/ME/contacts/8:orgid:julian"),
+            chat("19:c", now - 30_000, "8:orgid:me"),
+            chat("19:new", now - 30_000, "8:orgid:julian"),
+            chat("19:old", now - 30 * 60_000, "8:orgid:julian"),
+        ];
+        seen.insert("19:old".to_string(), now - 60 * 60_000);
+        let got = newly_arrived(&seen, &chats, "8:orgid:me", now);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "19:a");
+        assert_eq!(got[0].1.sender_mri, "8:orgid:julian");
     }
 }
