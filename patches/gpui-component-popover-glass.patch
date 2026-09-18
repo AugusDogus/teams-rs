@@ -1,0 +1,69 @@
+diff --git a/crates/ui/src/styled.rs b/crates/ui/src/styled.rs
+index cd01933..856ad77 100644
+--- a/crates/ui/src/styled.rs
++++ b/crates/ui/src/styled.rs
+@@ -253,6 +253,17 @@ impl<T: Styled + Sized> ThemeStyled for T {
+ 
+     fn popover_style(self, cx: &App) -> Self {
+         let theme = cx.theme();
++        if let Some(glass) = &theme.popover_glass {
++            return self
++                .bg(glass.surface)
++                .text_color(theme.popover_foreground)
++                .border_1()
++                .border_color(glass.outline)
++                .backdrop_blur(glass.blur)
++                .backdrop_matrix(glass.matrix)
++                .shadow(glass.shadow.clone())
++                .rounded(theme.radius);
++        }
+         // No border: the edge is the ring inside `popover_shadow`, which is how
+         // shadcn draws it and the only way the shadow can show through it.
+         self.bg(theme.popover)
+diff --git a/crates/ui/src/theme/mod.rs b/crates/ui/src/theme/mod.rs
+index 245207b..8cb032f 100644
+--- a/crates/ui/src/theme/mod.rs
++++ b/crates/ui/src/theme/mod.rs
+@@ -81,6 +81,19 @@ fn scrollbar_motion(mode: ScrollbarMode) -> gpui_base::ScrollbarMotion {
+ }
+ 
+ /// The global theme configuration.
++/// See [`Theme::popover_glass`].
++#[derive(Debug, Clone)]
++pub struct PopoverGlass {
++    /// The surface, translucent, over the blurred backdrop.
++    pub surface: Hsla,
++    pub outline: Hsla,
++    /// The backdrop blur's standard deviation.
++    pub blur: Pixels,
++    /// A colour matrix over the backdrop (a saturation, typically).
++    pub matrix: gpui::ColorMatrix,
++    pub shadow: Vec<gpui::BoxShadow>,
++}
++
+ #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+ pub struct Theme {
+     pub colors: ThemeColor,
+@@ -123,6 +136,14 @@ pub struct Theme {
+     #[serde(default = "default_true")]
+     pub focus_ring: bool,
+     pub transparent: Hsla,
++    /// A glass for popovers (menus, dropdowns, pickers, tooltips): when set,
++    /// [`crate::ThemeStyled::popover_style`] draws them frosted over what is
++    /// behind, with this surface, outline and shadow, instead of the flat
++    /// popover colour inside a ring. An application whose own floating
++    /// surfaces are glass sets it so the library's match.
++    #[serde(skip)]
++    #[schemars(skip)]
++    pub popover_glass: Option<PopoverGlass>,
+     /// Show the scrollbar mode, default: Scrolling
+     #[serde(alias = "scrollbar_show")]
+     pub scrollbar_mode: ScrollbarMode,
+@@ -556,6 +577,7 @@ impl From<&ThemeColor> for Theme {
+         Theme {
+             mode: ThemeMode::default(),
+             transparent: Hsla::transparent_black(),
++            popover_glass: None,
+             font_family: ".SystemUIFont".into(),
+             font_size: px(16.),
+             mono_font_family: if cfg!(target_os = "macos") {

@@ -699,6 +699,30 @@ pub struct Glass {
     pub saturation: f32,
 }
 
+impl Glass {
+    /// The shadow under the glass (a default deep one when the theme names
+    /// none), and the highlight along its top edge inside when it has one.
+    pub fn shadows(&self) -> Vec<gpui::BoxShadow> {
+        let mut shadows = vec![self.shadow.clone().unwrap_or(gpui::BoxShadow {
+            color: gpui::black().opacity(0.5),
+            offset: gpui::point(gpui::px(0.), gpui::px(12.)),
+            blur_radius: gpui::px(32.),
+            spread_radius: gpui::px(-14.),
+            inset: false,
+        })];
+        if let Some(highlight) = self.highlight {
+            shadows.push(gpui::BoxShadow {
+                color: highlight,
+                offset: gpui::point(gpui::px(0.), gpui::px(1.)),
+                blur_radius: gpui::px(0.),
+                spread_radius: gpui::px(0.),
+                inset: true,
+            });
+        }
+        shadows
+    }
+}
+
 impl Theme {
     /// The blur and saturation behind every glass: T3 Code's `--glass-blur`
     /// and `--glass-saturation`, stronger blur and gentler saturation in
@@ -754,28 +778,12 @@ impl Theme {
     /// none, a gentle one).
     pub fn glass<E: gpui::Styled>(&self, el: E) -> E {
         let glass = self.glass_surface();
-        let mut shadows = vec![glass.shadow.unwrap_or(gpui::BoxShadow {
-            color: gpui::black().opacity(0.5),
-            offset: gpui::point(gpui::px(0.), gpui::px(12.)),
-            blur_radius: gpui::px(32.),
-            spread_radius: gpui::px(-14.),
-            inset: false,
-        })];
-        if let Some(highlight) = glass.highlight {
-            shadows.push(gpui::BoxShadow {
-                color: highlight,
-                offset: gpui::point(gpui::px(0.), gpui::px(1.)),
-                blur_radius: gpui::px(0.),
-                spread_radius: gpui::px(0.),
-                inset: true,
-            });
-        }
         el.bg(glass.surface)
             .border_1()
             .border_color(glass.outline)
             .backdrop_blur(gpui::px(glass.blur))
             .backdrop_matrix(saturate(glass.saturation))
-            .shadow(shadows)
+            .shadow(glass.shadows())
     }
 
     /// The glass a dialog (and the command palette) sits on (T3 Code's
@@ -1053,6 +1061,34 @@ pub fn init(cx: &mut App) {
     let dark = resolves_to_dark(ThemePreference::System, cx.window_appearance());
     cx.set_global(ActiveTheme(if dark { Theme::dark() } else { Theme::light() }));
     cx.set_global(UiFont(resolve_ui_font(cx)));
+    sync_component_theme(cx);
+}
+
+/// gpui-component's theme, for what the library draws on its own (the
+/// composer's right-click menu, its pickers and dropdowns): its popover is
+/// our glass, its text and hover ours, so nothing it floats stands out.
+fn sync_component_theme(cx: &mut App) {
+    if !cx.has_global::<gpui_component::Theme>() {
+        return;
+    }
+    let theme = Theme::current(cx);
+    let glass = theme.glass_surface();
+    let component = gpui_component::Theme::global_mut(cx);
+    component.colors.popover = glass.surface;
+    component.colors.popover_foreground = theme.text;
+    component.colors.foreground = theme.text;
+    component.colors.muted_foreground = theme.text_secondary;
+    component.colors.accent = theme.overlay;
+    component.colors.accent_foreground = theme.text;
+    component.colors.border = theme.border;
+    component.tokens.accent = theme.overlay.into();
+    component.popover_glass = Some(gpui_component::PopoverGlass {
+        surface: glass.surface,
+        outline: glass.outline,
+        blur: gpui::px(glass.blur),
+        matrix: saturate(glass.saturation),
+        shadow: glass.shadows(),
+    });
 }
 
 /// The UI font family every window renders with.
@@ -1108,6 +1144,7 @@ fn resolve_ui_font(cx: &App) -> gpui::SharedString {
 pub fn set_preference(pref: ThemePreference, light: Option<&str>, dark: Option<&str>, look: Look, cx: &mut App) {
     let is_dark = resolves_to_dark(pref, cx.window_appearance());
     cx.set_global(ActiveTheme(theme_for(if is_dark { dark } else { light }, is_dark).with_look(look)));
+    sync_component_theme(cx);
 }
 
 /// The font families gpui can see, sorted, for the typography pickers.
