@@ -575,6 +575,25 @@ impl AppRoot {
 
     /// The single-click flyout: title, Join/Chat, time, place, organizer,
     /// your response, and an expand button for the full dialog.
+    /// An event's location, in the flyout and the dialog: selectable, and
+    /// a link when it is one (a meeting held elsewhere gives its address
+    /// as the location); hidden with the names in streamer mode.
+    fn event_location_el(&self, e: &EventVm, view: &str, t: Theme) -> AnyElement {
+        if e.location.is_empty() {
+            return div().text_color(t.text_tertiary).child("No location added").into_any_element();
+        }
+        if self.prefs.streamer_mode {
+            return div().map(|d| self.name_clip(d)).child(self.name_el(&e.location)).into_any_element();
+        }
+        let loc = e.location.trim();
+        let html = if loc.starts_with("https://") || loc.starts_with("http://") {
+            format!("<a href=\"{0}\">{0}</a>", escape_text(loc))
+        } else {
+            escape_text(loc)
+        };
+        TextView::html(SharedString::from(format!("ev-where-{view}-{}", e.id)), html).selectable(true).into_any_element()
+    }
+
     pub(super) fn render_event_flyout(&self, e: EventVm, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
@@ -695,14 +714,7 @@ impl AppRoot {
                     .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻")))
                     .into_any_element(),
             ))
-            .child(row(
-                "map-pin",
-                if e.location.is_empty() {
-                    div().text_color(t.text_tertiary).child("No location added").into_any_element()
-                } else {
-                    div().map(|d| self.name_clip(d)).child(self.name_el(&e.location)).into_any_element()
-                },
-            ))
+            .child(row("map-pin", self.event_location_el(&e, "fly", t)))
             .when(!e.organizer.is_empty(), |d| {
                 d.child(row(
                     "users",
@@ -749,7 +761,22 @@ impl AppRoot {
                         // not swallow the second press of a double-click.
                         .position(pos + gpui::point(px(18.), px(-12.)))
                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                        .child(crate::ui::motion::pop_in("event-flyout-in", panel, -4., 0.)),
+                        .child(crate::ui::motion::pop_in(
+                            "event-flyout-in",
+                            // A right-click on the location, when it is a
+                            // link, offers to open or copy it.
+                            panel.on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                                    if let Some(url) = Self::link_at(e.position) {
+                                        cx.stop_propagation();
+                                        this.open_link_menu(url, e.position, cx);
+                                    }
+                                }),
+                            ),
+                            -4.,
+                            0.,
+                        )),
                 )
                 .with_priority(60),
             )
@@ -877,21 +904,7 @@ impl AppRoot {
             ))
             .child(detail_row(
                 "Where",
-                if e.location.is_empty() {
-                    div().text_color(t.text_tertiary).child("No location added").into_any_element()
-                } else if self.prefs.streamer_mode {
-                    div().map(|d| self.name_clip(d)).child(self.name_el(&e.location)).into_any_element()
-                } else {
-                    // Selectable, and a link when it is one (a meeting held
-                    // elsewhere gives its address as the location).
-                    let loc = e.location.trim();
-                    let html = if loc.starts_with("https://") || loc.starts_with("http://") {
-                        format!("<a href=\"{0}\">{0}</a>", escape_text(loc))
-                    } else {
-                        escape_text(loc)
-                    };
-                    TextView::html(SharedString::from(format!("ev-where-{}", e.id)), html).selectable(true).into_any_element()
-                },
+                self.event_location_el(e, "dlg", t),
             ))
             .child(detail_row(
                 "Teams meeting",
