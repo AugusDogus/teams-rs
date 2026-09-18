@@ -80,6 +80,13 @@ impl Overlay {
         Self { backdrop: false, dismiss_on_click: false, ..Self::popover(id, at, priority) }
     }
 
+    /// No backdrop: whatever is under the popover handles presses itself
+    /// (a menu over a deferred panel, which would paint above the backdrop).
+    pub(super) fn no_backdrop(mut self) -> Self {
+        self.backdrop = false;
+        self
+    }
+
     /// The backdrop ignores clicks: the overlay closes only by its own
     /// controls (a form with a draft in it).
     pub(super) fn keep_on_backdrop_click(mut self) -> Self {

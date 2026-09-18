@@ -49,6 +49,13 @@ impl AppRoot {
                 this.close_layer(overlay::Layer::LinkMenu, cx);
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
             })));
-        overlay::Overlay::popover("link-menu", pos, 60).render(panel.into_any_element(), overlay::Layer::LinkMenu, cx)
+        // Over the event flyout, whose panel is deferred and would paint
+        // above a backdrop: the flyout takes the presses instead (inside
+        // closes the menu, outside closes both), and the menu sits above it.
+        let mut popover = overlay::Overlay::popover("link-menu", pos, 61);
+        if self.event_flyout.is_some() {
+            popover = popover.no_backdrop();
+        }
+        popover.render(panel.into_any_element(), overlay::Layer::LinkMenu, cx)
     }
 }

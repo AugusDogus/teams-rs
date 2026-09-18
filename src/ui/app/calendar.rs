@@ -747,11 +747,21 @@ impl AppRoot {
                 cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                     // The second click of a double-click on the event lands
                     // here (the flyout opened on the first): open the full
-                    // dialog, as Teams does; any other click just closes.
+                    // dialog, as Teams does; any other click just closes
+                    // (the link menu with it).
+                    this.link_menu = None;
                     match this.event_flyout.take() {
                         Some((ev, _)) if e.click_count >= 2 => this.open_event(ev, cx),
                         _ => cx.notify(),
                     }
+                }),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    this.link_menu = None;
+                    this.event_flyout = None;
+                    cx.notify();
                 }),
             )
             .child(
@@ -764,16 +774,36 @@ impl AppRoot {
                         .child(crate::ui::motion::pop_in(
                             "event-flyout-in",
                             // A right-click on the location, when it is a
-                            // link, offers to open or copy it.
-                            panel.on_mouse_down(
-                                gpui::MouseButton::Right,
-                                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                                    if let Some(url) = Self::link_at(e.position) {
-                                        cx.stop_propagation();
-                                        this.open_link_menu(url, e.position, cx);
-                                    }
-                                }),
-                            ),
+                            // link, offers to open or copy it; a press
+                            // anywhere in the panel while that menu is open
+                            // closes it (and does nothing else).
+                            panel
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        if this.link_menu.take().is_some() {
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .on_mouse_down(
+                                    gpui::MouseButton::Right,
+                                    cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                                        let was_open = this.link_menu.take().is_some();
+                                        match Self::link_at(e.position) {
+                                            Some(url) => {
+                                                cx.stop_propagation();
+                                                this.open_link_menu(url, e.position, cx);
+                                            }
+                                            None if was_open => {
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }
+                                            None => {}
+                                        }
+                                    }),
+                                ),
                             -4.,
                             0.,
                         )),
