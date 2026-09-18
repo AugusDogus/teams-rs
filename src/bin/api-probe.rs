@@ -23,6 +23,9 @@ async fn main() -> Result<()> {
             let page = client.get_messages_page(&conv, count).await?;
             for m in page.messages.iter().rev() {
                 println!("--- {} {:?} from {:?}\n{}", m.id, m.messagetype, m.from, m.content.as_deref().unwrap_or(""));
+                if let Some(e) = m.properties.as_ref().and_then(|p| p.get("emotions")) {
+                    println!("emotions: {e}");
+                }
             }
         }
         // A meeting's notes page: found, resolved, read and printed as text.

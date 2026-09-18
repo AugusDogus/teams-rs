@@ -439,6 +439,33 @@ impl ThreadFollow {
     }
 }
 
+/// A message's reactions as badges (key, count, mine) and who gave each,
+/// keyed alike: Teams' keys normalised to the ones we draw (`yes` is a
+/// like, `love` a heart) on both, and reactions that fold into one key
+/// merged. The badge found its people under the raw key before, so a
+/// like given as `yes` had no one to show on hover.
+type ReactionBadges = Vec<(String, usize, bool)>;
+type ReactionPeople = HashMap<String, Vec<String>>;
+
+fn normalized_reactions(m: &Message, my_id: &str) -> (ReactionBadges, ReactionPeople) {
+    let mut badges: Vec<(String, usize, bool)> = Vec::new();
+    for (key, count, mine) in m.reactions(&format!("8:orgid:{my_id}")) {
+        let key = reaction_key(&key);
+        match badges.iter_mut().find(|(k, ..)| *k == key) {
+            Some(badge) => {
+                badge.1 += count;
+                badge.2 |= mine;
+            }
+            None => badges.push((key, count, mine)),
+        }
+    }
+    let mut users: HashMap<String, Vec<String>> = HashMap::new();
+    for (key, ids) in m.reaction_users() {
+        users.entry(reaction_key(&key)).or_default().extend(ids);
+    }
+    (badges, users)
+}
+
 pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
     let mut vms: Vec<MessageVm> = msgs.into_iter()
         .filter(|m| {
@@ -470,11 +497,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
                 return None;
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
-            let reactions = m
-                .reactions(&format!("8:orgid:{my_id}"))
-                .into_iter()
-                .map(|(key, count, mine)| (reaction_key(&key), count, mine))
-                .collect();
+            let (reactions, reaction_users) = normalized_reactions(&m, my_id);
             let standalone_emoji = if images.is_empty() && html_to_text(&html).trim().is_empty() {
                 let mut hits = html.match_indices("/emoticons/");
                 match (hits.next(), hits.next()) {
@@ -495,7 +518,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
                 iso: m.composetime.clone().unwrap_or_default(),
                 from_me,
                 reactions,
-                reaction_users: m.reaction_users().into_iter().collect(),
+                reaction_users,
                 call_event,
                 subject: m
                     .properties
@@ -769,5 +792,27 @@ mod delta_tests {
         let merged = merge_message_delta(existing, delta);
         assert_eq!(merged.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["100", "200", "300"]);
         assert_eq!(merged[0].html, "a-edited");
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+
+    #[test]
+    fn a_reaction_keyed_yes_is_the_like_badge_with_its_people() {
+        let m: Message = serde_json::from_value(serde_json::json!({
+            "id": "1", "type": "Message", "messagetype": "RichText/Html", "content": "<p>hi</p>",
+            "from": "https://x/v1/users/ME/contacts/8:orgid:aaa", "composetime": "2026-09-18T10:00:00Z",
+            "properties": {"emotions": [
+                {"key": "yes", "users": [{"mri": "8:orgid:bbb", "time": 1, "value": "1"}]},
+                {"key": "like", "users": [{"mri": "8:orgid:ccc", "time": 2, "value": "2"}]}
+            ]}
+        }))
+        .expect("a message");
+        let vms = build_message_list("me", vec![m]);
+        let vm = &vms[0];
+        assert_eq!(vm.reactions, vec![("like".to_string(), 2, false)]);
+        assert_eq!(vm.reaction_users["like"], vec!["bbb".to_string(), "ccc".to_string()]);
     }
 }
