@@ -76,9 +76,18 @@ pub enum Command {
     Activity { active: bool },
 }
 
-/// Connect and stay connected, reconnecting on failure. Emits a [`TrouterEvent`]
-/// for every new message. `epid` is a stable client endpoint GUID. Each
-/// connection reports the user's activity as last commanded.
+/// Connect and stay connected, as the web client's Trouter stack does
+/// (its rules read from the `cmd-trouter` bundle, captured 2026-09-17):
+/// a ping every 40 s answered within 5 s or the socket is taken for dead;
+/// a socket that closes while connected is reconnected at once, a failed
+/// connect after an exponential backoff (1 s doubling to 30 s); the
+/// reconnect goes to the host the service assigned, resuming the session
+/// with the parameters it gave (fresh allocation through `go.trouter`
+/// when those are within an hour of expiring, or after two "dup" closes
+/// inside 10 s); the registration is made after every connect and
+/// renewed 30 s before its TTL ends. Emits a [`TrouterEvent`] for every
+/// new message. `epid` is a stable client endpoint GUID. Each connection
+/// reports the user's activity as last commanded.
 pub async fn run_trouter(
     tokens: Arc<TokenManager>,
     epid: String,
@@ -86,29 +95,104 @@ pub async fn run_trouter(
     mut commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
 ) {
     let mut active = true;
+    let mut resume: Option<Resume> = None;
+    // The correlation id and connection number are the page's, kept over
+    // reconnects.
+    let cor_id = uuid::Uuid::new_v4().to_string();
+    let con_num = format!("{}_0", now_ms());
+    let mut backoff = Backoff::default();
+    let mut last_dup: Option<std::time::Instant> = None;
     loop {
-        match connect_once(&tokens, &epid, &tx, &mut commands, &mut active).await {
-            // The service closes the socket on its own schedule (about an
-            // hour in); the next one goes up at once, so as little as
-            // possible is sent without a push meanwhile.
-            Ok(()) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
+        if resume.as_ref().is_some_and(|r| r.expires_within(std::time::Duration::from_secs(3600))) {
+            log::info!("trouter: dropping expired cached connection parameters");
+            resume = None;
+        }
+        let outcome = connect_once(&tokens, &epid, &cor_id, &con_num, &tx, &mut commands, &mut active, &mut resume).await;
+        match outcome {
+            // Closed while connected: straight back, resuming the session.
+            Ok(Closed::ByServer { reason }) => {
+                backoff.reset();
+                if reason == "dup" {
+                    if last_dup.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10)) {
+                        log::warn!("trouter: closed as a duplicate twice in a row; making a new allocation");
+                        resume = None;
+                    }
+                    last_dup = Some(std::time::Instant::now());
+                }
+            }
+            Ok(Closed::Dead) => backoff.reset(),
             Err(e) => {
                 log::warn!("trouter: {e:#}");
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                tokio::time::sleep(backoff.next()).await;
             }
         }
     }
 }
 
-/// How long without a frame from the service before the socket is taken
-/// for dead: each ping (every 30 s) is answered, so a silent socket is one
-/// the network dropped without a close (a sleep, a network change), which
-/// reads as connected for as long as the kernel's own timeouts take.
-const SILENCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(100);
+/// The web client's reconnect backoff: doubling from a second, capped at
+/// 30 s, with a fifth of jitter.
+#[derive(Default)]
+struct Backoff {
+    count: u32,
+}
 
-/// How often the registration is renewed while connected: it is made with
-/// an hour's TTL, and the web client renews it well within that.
-const RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(25 * 60);
+impl Backoff {
+    fn next(&mut self) -> std::time::Duration {
+        let base = 1000.0 * 2f64.powi(self.count.min(10) as i32);
+        let jitter = 1.0 + 0.4 * (rand_unit() - 0.5);
+        self.count += 1;
+        std::time::Duration::from_millis((base * jitter).round().min(30_000.0) as u64)
+    }
+    fn reset(&mut self) {
+        self.count = 0;
+    }
+}
+
+fn rand_unit() -> f64 {
+    let b = uuid::Uuid::new_v4().as_bytes()[0];
+    f64::from(b) / 255.0
+}
+
+/// What the service gave on connecting, for resuming the session on the
+/// next socket: the host to go back to, the connected-client id, and the
+/// connect parameters (a signed ticket with its expiry), plus the
+/// callback URL registered.
+#[derive(Debug, Clone)]
+struct Resume {
+    reconnect_url: String,
+    ccid: String,
+    connectparams: serde_json::Value,
+    surl: String,
+}
+
+impl Resume {
+    fn from_connected(info: &serde_json::Value) -> Option<Resume> {
+        Some(Resume {
+            reconnect_url: info.get("reconnectUrl")?.as_str()?.to_string(),
+            ccid: info.get("ccid")?.as_str()?.to_string(),
+            connectparams: info.get("connectparams")?.clone(),
+            surl: info.get("surl")?.as_str()?.to_string(),
+        })
+    }
+
+    /// Whether the session ticket (`se`, epoch ms) ends within `within`.
+    fn expires_within(&self, within: std::time::Duration) -> bool {
+        let se = match self.connectparams.get("se") {
+            Some(serde_json::Value::String(s)) => s.parse::<u128>().ok(),
+            Some(serde_json::Value::Number(n)) => n.as_u64().map(u128::from),
+            _ => None,
+        };
+        se.is_some_and(|se| se <= now_ms() + within.as_millis())
+    }
+}
+
+/// How a connection ended without an error.
+enum Closed {
+    /// The service closed it, with its reason (`dup` for a duplicate).
+    ByServer { reason: String },
+    /// A ping went unanswered, or the stream ended.
+    Dead,
+}
 
 /// The `user.activity` event's text: the state and a correlation vector
 /// (sixteen random bytes in base64, as the web client's).
@@ -126,22 +210,33 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
+/// The web client's `pingTimeoutMs` and `pongTimeoutMs`.
+const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(40);
+const PONG_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+/// The registration's TTL, and how long before its end it is renewed.
+const REGISTRATION_TTL_SECS: u64 = 3600;
+const RENEW_BEFORE_END: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[allow(clippy::too_many_arguments)]
 async fn connect_once(
     tokens: &Arc<TokenManager>,
     epid: &str,
+    cor_id: &str,
+    con_num: &str,
     tx: &futures::channel::mpsc::UnboundedSender<TrouterEvent>,
     commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
     active: &mut bool,
-) -> Result<()> {
+    resume: &mut Option<Resume>,
+) -> Result<Closed> {
     let tc = json!({"cv":"2026.29.01.1","ua":"TeamsCDL","hr":"","v":CLIENT_VERSION}).to_string();
-    let cor_id = uuid::Uuid::new_v4().to_string();
-    let con_num = format!("{}_0", now_ms());
+    let (base, ccid) = match resume.as_ref() {
+        Some(r) => (r.reconnect_url.clone(), r.ccid.clone()),
+        None => ("wss://go.trouter.teams.microsoft.com/v4/c".to_string(), String::new()),
+    };
     let url = format!(
-        "wss://go.trouter.teams.microsoft.com/v4/c/?tc={}&timeout=40&epid={}&cor_id={}&con_num={}",
+        "{base}?tc={}&timeout={}&epid={epid}&ccid={ccid}&dom=teams.cloud.microsoft&cor_id={cor_id}&con_num={con_num}",
         urlencode(&tc),
-        epid,
-        cor_id,
-        con_num
+        PING_EVERY.as_secs()
     );
 
     let mut request = url.into_client_request().context("building trouter ws request")?;
@@ -153,40 +248,43 @@ async fn connect_once(
     let (mut ws, _resp) = tokio_tungstenite::connect_async(request)
         .await
         .context("trouter websocket connect failed")?;
-    log::info!("trouter: websocket connected");
+    log::info!("trouter: websocket connected{}", if resume.is_some() { " (resuming the session)" } else { "" });
 
-    // Client-side `ping` events keep the socket open (Trouter drops it after
-    // ~200 s without one; the web client pings every 40 s).
-    let mut ping = tokio::time::interval(std::time::Duration::from_secs(30));
+    let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
     let mut ping_id: u64 = 100;
-    let mut last_frame = std::time::Instant::now();
-    let mut surl: Option<String> = None;
-    let mut renew = tokio::time::interval(RENEW_EVERY);
-    renew.tick().await;
+    let mut pong_due: Option<tokio::time::Instant> = None;
+    let mut awaiting_pong: Option<u64> = None;
+    // Renewal after a registration; armed once one is made.
+    let renew = tokio::time::sleep(std::time::Duration::from_secs(u64::MAX / 4));
+    tokio::pin!(renew);
     loop {
+        let pong_deadline = pong_due.map(tokio::time::sleep_until).unwrap_or_else(|| tokio::time::sleep_until(tokio::time::Instant::now() + std::time::Duration::from_secs(u64::MAX / 4)));
         let msg = tokio::select! {
             m = ws.next() => match m {
                 Some(m) => m.context("trouter websocket read")?,
-                None => break,
+                None => return Ok(Closed::Dead),
             },
             _ = ping.tick() => {
-                if last_frame.elapsed() > SILENCE_LIMIT {
-                    anyhow::bail!("nothing from the service for {} s; reconnecting", last_frame.elapsed().as_secs());
-                }
                 ping_id += 1;
                 ws.send(Message::Text(format!("5:{ping_id}+::{{\"name\":\"ping\"}}"))).await?;
+                awaiting_pong = Some(ping_id);
+                pong_due = Some(tokio::time::Instant::now() + PONG_WITHIN);
                 continue;
             }
-            _ = renew.tick() => {
-                if let Some(surl) = &surl {
-                    register(tokens, epid, surl).await.context("renewing the trouter registration")?;
-                    log::info!("trouter: registration renewed");
-                }
+            _ = pong_deadline => {
+                log::warn!("trouter: ping unanswered for {} s; reconnecting", PONG_WITHIN.as_secs());
+                return Ok(Closed::Dead);
+            }
+            _ = &mut renew => {
+                let Some(r) = resume.as_ref() else { continue };
+                register(tokens, epid, &r.surl).await.context("renewing the trouter registration")?;
+                log::info!("trouter: registration renewed");
+                renew.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(REGISTRATION_TTL_SECS) - RENEW_BEFORE_END);
                 continue;
             }
             cmd = commands.recv() => {
-                let Some(Command::Activity { active: now }) = cmd else { break };
+                let Some(Command::Activity { active: now }) = cmd else { return Ok(Closed::Dead) };
                 *active = now;
                 ping_id += 1;
                 ws.send(Message::Text(activity_event(ping_id, now))).await?;
@@ -194,16 +292,16 @@ async fn connect_once(
                 continue;
             }
         };
-        last_frame = std::time::Instant::now();
         let text = match msg {
             Message::Text(t) => t,
             Message::Ping(p) => {
                 ws.send(Message::Pong(p)).await.ok();
                 continue;
             }
-            Message::Close(_) => {
-                log::info!("trouter: server closed connection");
-                break;
+            Message::Close(frame) => {
+                let reason = frame.map(|f| f.reason.to_string()).unwrap_or_default();
+                log::info!("trouter: server closed connection ({reason})");
+                return Ok(Closed::ByServer { reason });
             }
             _ => continue,
         };
@@ -216,40 +314,82 @@ async fn connect_once(
         let data = parts.next().unwrap_or("");
 
         match ptype {
+            "0" => {
+                // A disconnect packet, its reason after the endpoint.
+                let reason = data.to_string();
+                log::info!("trouter: server disconnected ({reason})");
+                return Ok(Closed::ByServer { reason });
+            }
             "1" => {
-                // Connected: authenticate with the ic3 bearer token.
+                // Connected: authenticate with the ic3 bearer token, resuming
+                // the session with the parameters the service gave last time.
                 let token = tokens.token(consts::RES_CHATSVC).await?;
-                let auth = json!({
-                    "name": "user.authenticate",
-                    "args": [{"headers": {
-                        "Authorization": format!("Bearer {token}"),
-                        "X-Ms-Test-User": "False",
-                    }}]
-                });
+                let mut args = json!({"headers": {
+                    "Authorization": format!("Bearer {token}"),
+                    "X-Ms-Test-User": "False",
+                    "X-MS-Migration": "True",
+                }});
+                if let Some(r) = resume.as_ref() {
+                    args["connectparams"] = r.connectparams.clone();
+                }
+                let auth = json!({"name": "user.authenticate", "args": [args]});
                 ws.send(Message::Text(format!("5:::{auth}"))).await?;
             }
             "2" => {
                 // Heartbeat: echo it back.
                 ws.send(Message::Text("2::".into())).await?;
             }
+            "6" => {
+                // An ack (`6:::<event id>+<data>`): the pong for our ping,
+                // or an event's acknowledgement.
+                let acked = data.split('+').next().and_then(|n| n.parse::<u64>().ok());
+                if acked.is_some() && acked == awaiting_pong {
+                    awaiting_pong = None;
+                    pong_due = None;
+                }
+            }
             "5" => {
                 if !id.is_empty() {
                     ws.send(Message::Text(format!("6:::{id}"))).await.ok();
                 }
-                if let Ok(ev) = serde_json::from_str::<serde_json::Value>(data) {
-                    if ev.get("name").and_then(|n| n.as_str()) == Some("trouter.connected") {
-                        if let Some(info) = ev.get("args").and_then(|a| a.get(0)) {
-                            if let Some(url) = info.get("surl").and_then(|s| s.as_str()) {
-                                register(tokens, epid, url).await?;
-                                surl = Some(url.to_string());
-                                log::info!("trouter: registered, receiving push notifications");
-                                let _ = tx.unbounded_send(TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected });
-                                ping_id += 1;
-                                ws.send(Message::Text(activity_event(ping_id, *active))).await?;
-                                log::info!("trouter: reported the user {}", if *active { "active" } else { "inactive" });
-                            }
-                        }
+                let Ok(ev) = serde_json::from_str::<serde_json::Value>(data) else { continue };
+                match ev.get("name").and_then(|n| n.as_str()) {
+                    Some("trouter.connected") => {
+                        let Some(info) = ev.get("args").and_then(|a| a.get(0)) else { continue };
+                        let Some(r) = Resume::from_connected(info) else {
+                            anyhow::bail!("trouter.connected without the fields to resume by: {}", &data[..data.len().min(300)]);
+                        };
+                        register(tokens, epid, &r.surl).await?;
+                        log::info!("trouter: registered, receiving push notifications");
+                        renew.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(REGISTRATION_TTL_SECS) - RENEW_BEFORE_END);
+                        *resume = Some(r);
+                        let _ = tx.unbounded_send(TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected });
+                        ping_id += 1;
+                        ws.send(Message::Text(activity_event(ping_id, *active))).await?;
+                        log::info!("trouter: reported the user {}", if *active { "active" } else { "inactive" });
                     }
+                    Some("trouter.message_loss") => {
+                        // Flows dropped while we were away: the app resyncs
+                        // (the Connected event's poll), and the service is
+                        // told they were processed, as the web client tells it.
+                        let dropped = ev.pointer("/args/0/droppedIndicators").cloned().unwrap_or(json!([]));
+                        log::info!("trouter: message loss reported for {} flows", dropped.as_array().map_or(0, |a| a.len()));
+                        ping_id += 1;
+                        let processed = json!({"name": "trouter.processed_message_loss", "args": [{"droppedIndicators": dropped}]});
+                        ws.send(Message::Text(format!("5:{ping_id}+::{processed}"))).await?;
+                    }
+                    Some("trouter.reconnect") => {
+                        // The service asks us to move: to itself again, or to
+                        // the host it names.
+                        let target = ev.pointer("/args/0/target").and_then(|t| t.as_str()).unwrap_or("self");
+                        let url = ev.pointer("/args/0/url").and_then(|u| u.as_str());
+                        log::info!("trouter: reconnect requested (target {target})");
+                        if let (Some(r), Some(url)) = (resume.as_mut(), url.filter(|_| target == "host")) {
+                            r.reconnect_url = url.to_string();
+                        }
+                        return Ok(Closed::ByServer { reason: "reconnect".into() });
+                    }
+                    _ => {}
                 }
             }
             "3" => {
@@ -293,8 +433,6 @@ async fn connect_once(
             _ => {}
         }
     }
-
-    Ok(())
 }
 
 /// Register the trouter callback URL so the messaging service posts here.
@@ -312,7 +450,7 @@ async fn register(tokens: &Arc<TokenManager>, epid: &str, surl: &str) -> Result<
         "registrationId": epid,
         "nodeId": "",
         "transports": {
-            "TROUTER": [{ "context": "", "path": surl, "ttl": 3600 }]
+            "TROUTER": [{ "context": "", "path": surl, "ttl": REGISTRATION_TTL_SECS }]
         }
     });
     let resp = reqwest::Client::new()
@@ -583,5 +721,37 @@ mod push_tests {
         assert_eq!(body["headers"]["trouter-client"], r#"{"cd":0}"#);
         assert_eq!(body["body"], "");
         assert!(push_reply(r#"{"url":"/x"}"#).is_none(), "no id, nothing to answer");
+    }
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+
+    #[test]
+    fn a_session_ticket_near_its_end_is_not_resumed() {
+        let soon = now_ms() + 30 * 60 * 1000;
+        let later = now_ms() + 3 * 3600 * 1000;
+        let mk = |se: u128| Resume {
+            reconnect_url: "wss://x/v4/c".into(),
+            ccid: "c".into(),
+            connectparams: json!({"sr": "s", "se": se.to_string()}),
+            surl: "https://x/v4/f/s/".into(),
+        };
+        assert!(mk(soon).expires_within(std::time::Duration::from_secs(3600)));
+        assert!(!mk(later).expires_within(std::time::Duration::from_secs(3600)));
+    }
+
+    #[test]
+    fn the_backoff_doubles_from_a_second_and_caps_at_thirty() {
+        let mut b = Backoff::default();
+        let first = b.next().as_millis();
+        assert!((800..=1200).contains(&first), "{first}");
+        let second = b.next().as_millis();
+        assert!((1600..=2400).contains(&second), "{second}");
+        for _ in 0..10 {
+            b.next();
+        }
+        assert_eq!(b.next().as_millis(), 30_000);
     }
 }
