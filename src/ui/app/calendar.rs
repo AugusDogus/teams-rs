@@ -879,8 +879,18 @@ impl AppRoot {
                 "Where",
                 if e.location.is_empty() {
                     div().text_color(t.text_tertiary).child("No location added").into_any_element()
-                } else {
+                } else if self.prefs.streamer_mode {
                     div().map(|d| self.name_clip(d)).child(self.name_el(&e.location)).into_any_element()
+                } else {
+                    // Selectable, and a link when it is one (a meeting held
+                    // elsewhere gives its address as the location).
+                    let loc = e.location.trim();
+                    let html = if loc.starts_with("https://") || loc.starts_with("http://") {
+                        format!("<a href=\"{0}\">{0}</a>", escape_text(loc))
+                    } else {
+                        escape_text(loc)
+                    };
+                    TextView::html(SharedString::from(format!("ev-where-{}", e.id)), html).selectable(true).into_any_element()
                 },
             ))
             .child(detail_row(
