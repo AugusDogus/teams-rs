@@ -574,7 +574,7 @@ impl AppRoot {
 
     pub(super) fn set_mention_picker(&mut self, picker: Option<MentionPicker>, cx: &mut Context<Self>) {
         chat!(self).mention_picker = picker;
-        chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
+        self.refresh_composer(cx);
         cx.notify();
     }
 
@@ -582,7 +582,7 @@ impl AppRoot {
         if let Some(picker) = &mut chat!(self).mention_picker {
             let n = picker.items.len() as isize;
             picker.selected = (picker.selected as isize + delta).rem_euclid(n) as usize;
-            chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
+            self.refresh_composer(cx);
             cx.notify();
         }
     }
@@ -595,6 +595,15 @@ impl AppRoot {
 
     /// Put the picker's `ix`th person into the composer over the `@query`
     /// as `@Name `, and remember them for the send.
+    /// Redraw the current pane's composer view. Deferred to after the
+    /// current update: the app is often reached from inside that view's own
+    /// handlers (a click on a mention row), and updating a view from within
+    /// its own update is a panic (it took the app down on such a click).
+    pub(in crate::ui) fn refresh_composer(&self, cx: &mut Context<Self>) {
+        let composer = chat!(self).composer.clone();
+        cx.defer(move |cx| composer.update(cx, |v, cx| v.refresh(cx)));
+    }
+
     pub(in crate::ui) fn pick_mention(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(picker) = chat!(self).mention_picker.take() else { return };
         let Some((id, name)) = picker.items.get(ix).cloned() else { return };
@@ -603,7 +612,7 @@ impl AppRoot {
         if !chat!(self).composer_mentions.iter().any(|m| m.name == name) {
             chat!(self).composer_mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
         }
-        chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
+        self.refresh_composer(cx);
         cx.notify();
     }
 

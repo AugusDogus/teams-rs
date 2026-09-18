@@ -139,7 +139,7 @@ impl AppRoot {
     /// a palette change has to tell them.
     pub(in crate::ui) fn refresh_child_views(&self, cx: &mut Context<Self>) {
         self.sidebar.update(cx, |v, cx| v.refresh(cx));
-        chat!(self).composer.update(cx, |v, cx| v.refresh(cx));
+        self.refresh_composer(cx);
     }
 
     /// Chats and channels whose title has the sidebar field's text, chats
