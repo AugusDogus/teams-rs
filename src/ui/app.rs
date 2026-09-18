@@ -26,6 +26,7 @@ mod calls;
 mod backgrounds;
 mod call_chat;
 mod call_notes;
+mod link_menu;
 mod typing;
 mod activity;
 mod profile;
@@ -851,6 +852,8 @@ pub struct AppRoot {
     cal_just_dragged: bool,
     /// The right-click menu on one of our events, and where it opened.
     event_menu: Option<(EventVm, gpui::Point<Pixels>)>,
+    /// A right-clicked link's menu: the link and where it was clicked.
+    link_menu: Option<(String, gpui::Point<Pixels>)>,
     /// Where each day column was painted, to turn a pointer into a time.
     cal_col_zones: Vec<Zone>,
     /// The month the sidebar's mini calendar shows when it isn't the one
@@ -1912,6 +1915,7 @@ impl AppRoot {
             cal_drag: None,
             cal_just_dragged: false,
             event_menu: None,
+            link_menu: None,
             cal_col_zones: (0..7).map(|_| Zone::default()).collect(),
             cal_mini_month: None,
             expanded: HashMap::new(),
@@ -3250,6 +3254,7 @@ impl Render for AppRoot {
             .children(if self.call.is_some() && !self.call_in_own_window() { self.render_chat_overlays(Pane::Meeting, window, cx) } else { Vec::new() })
             .children(self.render_global_overlays(Pane::Main, window, cx))
             .when_some(self.event_menu.clone(), |d, (ev, pos)| d.child(self.render_event_menu(ev, pos, cx)))
+            .when_some(self.link_menu.clone(), |d, (url, pos)| d.child(self.render_link_menu(url, pos, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))

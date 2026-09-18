@@ -1120,6 +1120,17 @@ impl AppRoot {
                             )
                             .child(tracking),
                     );
+        // A right-click on a link (the location, or one in the invitation)
+        // offers to open or copy it.
+        let panel = panel.on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                if let Some(url) = Self::link_at(e.position) {
+                    cx.stop_propagation();
+                    this.open_link_menu(url, e.position, cx);
+                }
+            }),
+        );
         overlay::Overlay::modal("event-modal").render(
             panel.into_any_element(),
             overlay::Layer::EventModal,
