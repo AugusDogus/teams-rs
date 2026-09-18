@@ -12,6 +12,7 @@ use gpui_component::{h_flex, v_flex};
 
 use super::app::{AppRoot, MentionPicker, Pane};
 use super::look::Look;
+use super::menu;
 use super::icons::icon;
 use crate::theme::Theme;
 
@@ -60,25 +61,17 @@ pub(super) type Press = dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::Ap
 /// `pick` makes the press handler that puts the `ix`th in.
 pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker, pick: &dyn Fn(usize) -> Box<Press>) -> gpui::Div {
     let hover_bg = t.overlay;
-    let mut list = v_flex().p(px(4.)).gap(px(1.));
+    let mut list = menu::panel(t);
     for (ix, (id, name)) in state.items.iter().enumerate() {
         list = list.child(
-            h_flex()
-                .id(SharedString::from(format!("mention-{ix}")))
-                .gap(px(8.))
-                .items_center()
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(6.))
+            menu::item(t, SharedString::from(format!("mention-{ix}")))
                 .when(ix == state.selected, |d| d.bg(hover_bg))
-                .hover(move |d| d.bg(hover_bg))
-                .cursor_pointer()
                 .child(look.avatar_el(&look.shown_name(name), id, Some(id), 22.))
-                .child(div().text_size(px(13.)).child(look.name_el(name)))
+                .child(div().child(look.name_el(name)))
                 .on_mouse_down(gpui::MouseButton::Left, pick(ix)),
         );
     }
-    list.bg(t.raised).rounded(px(8.)).border_1().border_color(t.border_strong).shadow_md()
+    list
 }
 
 /// Matches the transcript column's cap.

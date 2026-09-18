@@ -158,38 +158,15 @@ impl AppRoot {
 
     pub(super) fn render_image_menu(&self, oid: String, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let hover_bg = t.overlay;
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.close_layer(overlay::Layer::ImageMenu, cx);
-        };
-        let menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(150.)).child(
-            div()
-                .id("image-menu-copy")
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .active(|d| d.opacity(0.65))
-                .child("Copy image")
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.close_layer(overlay::Layer::ImageMenu, cx);
-                        this.copy_image(oid.clone(), cx);
-                    }),
-                ),
-        );
-        let _ = close;
+        let menu = menu::panel(&t).min_w(px(150.)).child(menu::row(&t, "image-menu-copy", "Copy image").on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.close_layer(overlay::Layer::ImageMenu, cx);
+                this.copy_image(oid.clone(), cx);
+            }),
+        ));
         overlay::Overlay::popover("image-menu", pos, 60).render(
-            menu.bg(t.raised)
-                .rounded(px(8.))
-                .border_1()
-                .border_color(t.border_strong)
-                .occlude()
-                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-                .into_any_element(),
+            menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())).into_any_element(),
             overlay::Layer::ImageMenu,
             cx,
         )

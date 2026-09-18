@@ -117,27 +117,8 @@ impl AppRoot {
         let availability = presence.availability.clone();
         let note = presence.note.as_ref().map(|n| html_to_text(&n.message).trim().to_string()).unwrap_or_default();
         let location = presence.work_location.as_ref().and_then(|w| w.location.clone());
-        let row = move |id: &'static str, label: &str| {
-            h_flex()
-                .id(id)
-                .gap(px(8.))
-                .items_center()
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .active(|d| d.opacity(0.65))
-                .child(label.to_string())
-        };
-        let panel = |menu: gpui::Div| {
-            t.glass(menu)
-                .rounded(px(10.))
-                .occlude()
-                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        };
+        let row = |id: &'static str, label: &str| menu::row(&t, id, label.to_string());
+        let panel = |menu: gpui::Div| menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()));
         // Hovering a plain row puts any submenu away; hovering a submenu's
         // row brings that one out.
         let close_sub = || {
@@ -164,7 +145,7 @@ impl AppRoot {
         };
         let chevron = || icon("chevron-right", 13., t.text_tertiary);
 
-        let mut menu = v_flex().p(px(4.)).gap(px(1.)).w(px(260.));
+        let mut menu = menu::panel(&t).w(px(260.));
         // Header: who and how.
         menu = menu.child(
             h_flex()
@@ -180,7 +161,7 @@ impl AppRoot {
                         .child(div().text_size(px(12.)).text_color(t.text_secondary).child(if note.is_empty() { "No status message".to_string() } else { note.clone() })),
                 ),
         );
-        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        menu = menu.child(menu::separator(&t));
         // Status: the current one, submenu to change it.
         let status_open = self.presence_submenu == Some(PresenceSub::Status);
         menu = menu.child(
@@ -238,7 +219,7 @@ impl AppRoot {
                 .on_hover(open_sub(PresenceSub::Location))
                 .on_mouse_down(gpui::MouseButton::Left, toggle_sub(PresenceSub::Location)),
         );
-        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        menu = menu.child(menu::separator(&t));
         menu = menu.child(row("presence-sign-out", "Sign out").text_color(t.danger).on_hover(close_sub()).on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.sign_out(cx)),
@@ -248,7 +229,7 @@ impl AppRoot {
         // that opened it).
         let submenu = match self.presence_submenu {
             Some(PresenceSub::Status) => self.status_row_zone.get().map(|bounds| {
-                let mut sub = v_flex().p(px(4.)).gap(px(1.)).w(px(220.));
+                let mut sub = menu::panel(&t).w(px(220.));
                 for (key, label) in AVAILABILITIES {
                     let current = availability.as_deref() == Some(key);
                     sub = sub.child(
@@ -269,7 +250,7 @@ impl AppRoot {
                     .map(|(key, _)| *key)
                     .unwrap_or("Busy");
                 sub = sub
-                    .child(div().h(px(1.)).my(px(3.)).bg(t.border))
+                    .child(menu::separator(&t))
                     .child(row("presence-duration", "Duration").on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -288,7 +269,7 @@ impl AppRoot {
             }),
             Some(PresenceSub::Location) => self.location_row_zone.get().map(|bounds| {
                 let loc = location.as_deref();
-                let mut sub = v_flex().p(px(4.)).gap(px(1.)).w(px(160.));
+                let mut sub = menu::panel(&t).w(px(160.));
                 for (code, label, on) in [(1u8, "Office", loc == Some("Office")), (2u8, "Remote", loc == Some("Remote"))] {
                     sub = sub.child(
                         row("presence-location-choice", label)
@@ -301,7 +282,7 @@ impl AppRoot {
                     );
                 }
                 if loc.is_some() {
-                    sub = sub.child(div().h(px(1.)).my(px(3.)).bg(t.border)).child(
+                    sub = sub.child(menu::separator(&t)).child(
                         row("presence-location-clear", "Clear work location").on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(move |this, _, _, cx| this.set_my_work_location(0, cx)),

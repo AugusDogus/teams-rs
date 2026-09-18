@@ -295,18 +295,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let pos = m.pos;
-        let row = move |id: &'static str, label: &str| {
-            div()
-                .id(id)
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .active(|d| d.opacity(0.65))
-                .child(label.to_string())
-        };
+        let row = |id: &'static str, label: &str| menu::row(&t, id, label.to_string());
         // Hovering any plain row puts the submenu away.
         let close_sections = || {
             cx.listener(|this, hovered: &bool, _, cx| {
@@ -318,7 +307,7 @@ impl AppRoot {
                 }
             })
         };
-        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(170.));
+        let mut menu = menu::panel(&t).min_w(px(170.));
         let sections = self.sections();
         if !sections.is_empty() {
             menu = menu.child(
@@ -383,7 +372,7 @@ impl AppRoot {
                     ),
             );
         }
-        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        menu = menu.child(menu::separator(&t));
         {
             let id = m.id.clone();
             menu = menu.child(row("sidebar-menu-hide", "Hide").on_hover(close_sections()).on_mouse_down(
@@ -394,12 +383,7 @@ impl AppRoot {
                 }),
             ));
         }
-        let panel = |menu: gpui::Div| {
-            t.glass(menu)
-                .rounded(px(8.))
-                .occlude()
-                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-        };
+        let panel = |menu: gpui::Div| menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()));
 
         // The submenu, beside the row it hangs off (its bounds come from the
         // frame that opened it).
@@ -407,23 +391,13 @@ impl AppRoot {
             .then(|| self.section_row_zone.get())
             .flatten()
             .map(|row_bounds| {
-                let mut sub = v_flex().p(px(4.)).gap(px(1.)).min_w(px(150.));
+                let mut sub = menu::panel(&t).min_w(px(150.));
                 for (sid, name) in sections {
                     let on = m.section.as_deref() == Some(sid.as_str());
                     let id = m.id.clone();
                     sub = sub.child(
-                        div()
-                            .px(px(10.))
-                            .py(px(5.))
-                            .rounded(px(6.))
-                            .text_size(px(13.))
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover_bg))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(12.))
-                            .child(name)
+                        menu::row(&t, SharedString::from(format!("sidebar-section-{sid}")), name)
+                            .child(div().flex_1())
                             .when(on, |d| d.child(icon("check", 13., t.accent)))
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
@@ -434,15 +408,8 @@ impl AppRoot {
                             ),
                     );
                 }
-                sub = sub.child(div().h(px(1.)).my(px(3.)).bg(t.border)).child(
-                    div()
-                        .px(px(10.))
-                        .py(px(5.))
-                        .rounded(px(6.))
-                        .text_size(px(13.))
-                        .cursor_pointer()
-                        .hover(move |d| d.bg(hover_bg))
-                        .child("New section…")
+                sub = sub.child(menu::separator(&t)).child(
+                    menu::row(&t, "sidebar-section-new", "New section…")
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener({
@@ -454,14 +421,7 @@ impl AppRoot {
                 if m.section.is_some() {
                     let id = m.id.clone();
                     sub = sub.child(
-                        div()
-                            .px(px(10.))
-                            .py(px(5.))
-                            .rounded(px(6.))
-                            .text_size(px(13.))
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover_bg))
-                            .child("Remove from section")
+                        menu::row(&t, "sidebar-section-remove", "Remove from section")
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {

@@ -452,16 +452,8 @@ impl AppRoot {
             }
         }
         people[1..].sort_by_key(|a| a.1.to_lowercase());
-        let mut list = v_flex().p(px(4.)).gap(px(1.)).min_w(px(240.)).max_h(px(420.));
-        list = list.child(
-            div()
-                .px(px(10.))
-                .pt(px(6.))
-                .pb(px(4.))
-                .text_size(px(11.))
-                .text_color(t.text_tertiary)
-                .child(format!("{} members", people.len())),
-        );
+        let mut list = menu::panel(&t).min_w(px(240.)).max_h(px(420.));
+        list = list.child(menu::heading(&t, format!("{} members", people.len())));
         // A group (not a 1:1, not a meeting chat) can be changed here.
         let group = chat.filter(|c| c.user_id.is_none() && !c.is_meeting()).map(|c| c.id.clone());
         let hover_bg = t.overlay;
@@ -517,24 +509,10 @@ impl AppRoot {
         }
         list = list.child(rows);
         if let Some(conv) = group {
-            let action = |id: &'static str, glyph: &'static str, label: String| {
-                h_flex()
-                    .id(id)
-                    .gap(px(8.))
-                    .items_center()
-                    .px(px(10.))
-                    .py(px(5.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .text_color(t.text)
-                    .hover(move |d| d.bg(hover_bg))
-                    .child(div().w(px(22.)).flex().justify_center().child(icon(glyph, 14., t.text_secondary)))
-                    .child(label)
-            };
+            let action = |id: &'static str, glyph: &'static str, label: String| menu::icon_row(&t, id, glyph, label);
             let leave_label = if chat!(self).leave_armed { "Leave the chat? Click again".to_string() } else { "Leave".to_string() };
             list = list
-                .child(div().h(px(1.)).my(px(3.)).bg(t.border))
+                .child(menu::separator(&t))
                 .child(action("members-add", "users", "Add people".into()).on_click(cx.listener({
                     let conv = conv.clone();
                     move |this, _, window, cx| this.open_add_people(conv.clone(), window, cx)
@@ -557,13 +535,7 @@ impl AppRoot {
                 })));
         }
         overlay::Overlay::popover("members-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
-            t.glass(list)
-                .rounded(px(8.))
-                .occlude()
-                .child(self.pane_scope(self.pane, cx))
-                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .into_any_element(),
+            list.child(self.pane_scope(self.pane, cx)).on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())).into_any_element(),
             overlay::Layer::MembersMenu,
             cx,
         )

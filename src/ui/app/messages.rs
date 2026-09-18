@@ -191,20 +191,9 @@ impl AppRoot {
             .menu_link
             .clone()
             .or_else(|| msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next()));
-        let row = move |label: &str| {
-            div()
-                .id(SharedString::from(format!("msg-menu-{label}")))
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .active(|d| d.opacity(0.65))
-                .child(label.to_string())
-        };
+        let row = |label: &str| menu::row(&t, SharedString::from(format!("msg-menu-{label}")), label.to_string());
         let selection = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
-        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(170.));
+        let mut menu = menu::panel(&t).min_w(px(170.));
         // Quick reactions up top, like Discord's context menu.
         {
             let msg_id = msg.map(|m| m.id.clone()).unwrap_or_default();
@@ -261,7 +250,7 @@ impl AppRoot {
                         }),
                     ),
             );
-            menu = menu.child(r).child(div().h(px(1.)).my(px(2.)).bg(t.border));
+            menu = menu.child(r).child(menu::separator(&t));
         }
         if !selection.is_empty() {
             let payload = selection.clone();
@@ -308,7 +297,7 @@ impl AppRoot {
                 }),
             ));
         }
-        menu = menu.child(div().h(px(1.)).my(px(3.)).bg(t.border));
+        menu = menu.child(menu::separator(&t));
         menu = menu.child(row("Copy message").on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
@@ -328,10 +317,7 @@ impl AppRoot {
             ));
         }
         overlay::Overlay::popover(format!("msg-menu-{}", loc.key()), pos, 60).render(
-            t.glass(menu)
-                .rounded(px(8.))
-                .occlude()
-                .child(self.pane_scope(self.pane, cx))
+            menu.child(self.pane_scope(self.pane, cx))
                 .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                 .into_any_element(),
             overlay::Layer::MsgMenu,

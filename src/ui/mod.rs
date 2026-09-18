@@ -7,6 +7,7 @@ mod fling;
 mod grain;
 mod hover_intent;
 mod look;
+mod menu;
 mod motion;
 mod sidebar;
 mod scroll;

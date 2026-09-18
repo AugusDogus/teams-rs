@@ -311,56 +311,20 @@ impl AppRoot {
 
     pub(super) fn render_event_menu(&self, event: EventVm, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let hover_bg = t.overlay;
         let id = event.id.clone();
-        let panel = v_flex()
+        let panel = menu::panel(&t)
             .w(px(180.))
-            .p(px(4.))
-            .map(|d| t.glass(d))
-            .rounded(px(10.))
-            .occlude()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                h_flex()
-                    .id("ev-menu-open")
-                    .px(px(10.))
-                    .py(px(6.))
-                    .gap(px(8.))
-                    .items_center()
-                    .rounded(px(6.))
-                    .text_size(px(13.))
-                    .text_color(t.text)
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg))
-                    .child(icon("calendar", 14., t.text_secondary))
-                    .child("Open")
-                    .on_click(cx.listener({
-                        let event = event.clone();
-                        move |this, _, _, cx| {
-                            this.close_layer(overlay::Layer::EventMenu, cx);
-                            this.open_event(event.clone(), cx);
-                        }
-                    })),
-            )
-            .child(
-                h_flex()
-                    .id("ev-menu-delete")
-                    .px(px(10.))
-                    .py(px(6.))
-                    .gap(px(8.))
-                    .items_center()
-                    .rounded(px(6.))
-                    .text_size(px(13.))
-                    .text_color(t.danger)
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg))
-                    .child(icon("x", 14., t.danger))
-                    .child("Delete event")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_layer(overlay::Layer::EventMenu, cx);
-                        this.delete_event(id.clone(), cx);
-                    })),
-            );
+            .child(menu::icon_row(&t, "ev-menu-open", "calendar", "Open").on_click(cx.listener({
+                let event = event.clone();
+                move |this, _, _, cx| {
+                    this.close_layer(overlay::Layer::EventMenu, cx);
+                    this.open_event(event.clone(), cx);
+                }
+            })))
+            .child(menu::danger_row(&t, "ev-menu-delete", Some("x"), "Delete event").on_click(cx.listener(move |this, _, _, cx| {
+                this.close_layer(overlay::Layer::EventMenu, cx);
+                this.delete_event(id.clone(), cx);
+            })));
         overlay::Overlay::popover("event-menu", pos, 60).render(panel.into_any_element(), overlay::Layer::EventMenu, cx)
     }
 
@@ -474,7 +438,7 @@ impl AppRoot {
     pub(super) fn render_calendars_menu(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let mut menu = v_flex().p(px(4.)).gap(px(1.)).min_w(px(220.));
+        let mut menu = menu::panel(&t).min_w(px(220.));
         for c in &self.graph_calendars {
             let shown = self.calendar_shown(c);
             let id = c.id.clone();
@@ -518,12 +482,7 @@ impl AppRoot {
             );
         }
         overlay::Overlay::popover("calendars-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
-            t.glass(menu)
-                .rounded(px(8.))
-                .occlude()
-                .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .into_any_element(),
+            menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())).into_any_element(),
             overlay::Layer::CalendarsMenu,
             cx,
         )

@@ -59,6 +59,7 @@ use gpui::{list, FollowMode, ListAlignment, ListState};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use super::composer::ComposerView;
 use super::look::Look;
+use super::menu;
 use super::scrollbar::ScrollbarState;
 use super::sidebar::{SidebarData, SidebarView};
 use gpui_component::select::{SelectEvent, SelectState};
