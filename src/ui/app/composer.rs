@@ -765,11 +765,16 @@ impl AppRoot {
     }
 
     /// The drop zone over the transcript while files are dragged over the
-    /// window: a dashed frame with what dropping does.
-    pub(super) fn render_drop_zone(&self, t: &Theme) -> AnyElement {
-        div()
+    /// window: a dashed frame with what dropping does. It takes the drop
+    /// itself, painted over everything else: the composer floats over the
+    /// transcript and keeps presses to itself, so a drop released over
+    /// its box reached no listener at all.
+    pub(super) fn render_drop_zone(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let zone = div()
             .absolute()
             .inset(px(10.))
+            .occlude()
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.drop_files(paths, cx)))
             .rounded(px(12.))
             .border_2()
             .border_dashed()
@@ -791,8 +796,18 @@ impl AppRoot {
                     .child(icon("paperclip", 28., t.accent))
                     .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Drop to attach"))
                     .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("Staged on the message to {}", chat!(self).selected_title))),
-            )
-            .into_any_element()
+            );
+        gpui::deferred(zone).with_priority(1).into_any_element()
+    }
+
+    /// Files dropped on the window: staged on the composer like pasted ones.
+    pub(super) fn drop_files(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
+        log::info!("files dropped: {:?}", paths.paths());
+        chat!(self).file_drag_over = false;
+        if chat!(self).selected.is_some() {
+            self.stage_files(paths.paths(), cx);
+        }
+        cx.notify();
     }
 
     /// The composer as a cached child view (see `render_sidebar_view` for

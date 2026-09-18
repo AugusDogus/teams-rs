@@ -3081,15 +3081,9 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 }
             }))
-            // Files dropped onto the window: images are staged on the
-            // composer like pasted ones.
-            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                chat!(this).file_drag_over = false;
-                if chat!(this).selected.is_some() {
-                    this.stage_files(paths.paths(), cx);
-                }
-                cx.notify();
-            }))
+            // Files dropped onto the window off the drop zone (its margin,
+            // or with no chat open): the same staging.
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.drop_files(paths, cx)))
             // Files carried over the window light the drop zone; the drag
             // leaving the window (or ending) puts it out, see `render`.
             .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {

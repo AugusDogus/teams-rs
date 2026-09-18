@@ -1224,7 +1224,7 @@ impl AppRoot {
                     // Under the lightbox the toast is drawn by the lightbox
                     // itself, above its backdrop.
                     .children(if self.lightbox.is_none() { self.render_toast(cx) } else { None })
-                    .when(chat!(self).file_drag_over && has_selection, |d| d.child(self.render_drop_zone(&t)))
+                    .when(chat!(self).file_drag_over && has_selection, |d| d.child(self.render_drop_zone(&t, cx)))
                     // Scrolled up into history: a way back to the newest.
                     // Scrolled up into history: the round button back to the
                     // newest, centred just above the composer.
