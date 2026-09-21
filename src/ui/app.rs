@@ -1249,6 +1249,15 @@ pub struct AppRoot {
     pub(super) motion_slider: Entity<SliderState>,
     pub(super) ui_font_select: Entity<SelectState<Vec<SharedString>>>,
     pub(super) mono_font_select: Entity<SelectState<Vec<SharedString>>>,
+    /// The preferred microphone and speaker pickers, over the devices
+    /// listed when settings last opened (`device_choices`: the system
+    /// default first, then each device, then a preferred one that is away).
+    pub(super) mic_select: Entity<SelectState<Vec<SharedString>>>,
+    pub(super) speaker_select: Entity<SelectState<Vec<SharedString>>>,
+    pub(super) mic_choices: Vec<AudioDevice>,
+    pub(super) speaker_choices: Vec<AudioDevice>,
+    /// Whether the pickers list the devices of this opening of settings.
+    pub(super) settings_devices_fresh: bool,
     /// The Add theme dialog: open, its Open VSX search, what it is doing.
     pub(super) add_theme_open: bool,
     pub(super) theme_search_input: Entity<InputState>,
@@ -1380,7 +1389,24 @@ pub struct Prefs {
     /// What the camera does with the room behind you (none, blur, a picture).
     #[serde(default)]
     pub camera_background: crate::call::background::Background,
+    /// The microphone and speaker a call starts on, when they are present
+    /// (else the system default); `None` is the system default.
+    #[serde(default)]
+    pub mic_device: Option<PreferredDevice>,
+    #[serde(default)]
+    pub speaker_device: Option<PreferredDevice>,
 }
+
+/// An audio device chosen in settings: its backend id, and its name for
+/// showing the choice while the device is away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreferredDevice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The device pickers' first entry.
+pub(in crate::ui) const DEVICE_DEFAULT: &str = "System default";
 
 /// The font pickers' first entry: the system's own.
 pub(super) const FONT_DEFAULT: &str = "System default";
@@ -1433,6 +1459,8 @@ impl Default for Prefs {
             ui_font: None,
             mono_font: None,
             camera_background: Default::default(),
+            mic_device: None,
+            speaker_device: None,
         }
     }
 }
@@ -1731,6 +1759,22 @@ impl AppRoot {
         cx.subscribe(&mono_font_select, |this, _, ev: &SelectEvent<Vec<SharedString>>, cx| {
             let SelectEvent::Confirm(value) = ev;
             this.set_mono_font(value.as_ref().map(|v| v.to_string()).filter(|v| v != FONT_DEFAULT), cx);
+        })
+        .detach();
+        // The device pickers are filled when settings open (enumerating
+        // devices takes a moment, and what is plugged in changes).
+        let mic_select = cx.new(|cx| SelectState::new(vec![SharedString::from(DEVICE_DEFAULT)], Some(gpui_component::IndexPath::new(0)), window, cx));
+        let speaker_select = cx.new(|cx| SelectState::new(vec![SharedString::from(DEVICE_DEFAULT)], Some(gpui_component::IndexPath::new(0)), window, cx));
+        cx.subscribe(&mic_select, |this, select, ev: &SelectEvent<Vec<SharedString>>, cx| {
+            let SelectEvent::Confirm(_) = ev;
+            let ix = select.read(cx).selected_index(cx).map(|i| i.row);
+            this.set_preferred_device(true, ix, cx);
+        })
+        .detach();
+        cx.subscribe(&speaker_select, |this, select, ev: &SelectEvent<Vec<SharedString>>, cx| {
+            let SelectEvent::Confirm(_) = ev;
+            let ix = select.read(cx).selected_index(cx).map(|i| i.row);
+            this.set_preferred_device(false, ix, cx);
         })
         .detach();
         cx.subscribe(&theme_search_input, |this, _, event: &InputEvent, cx| {
@@ -2132,6 +2176,11 @@ impl AppRoot {
             motion_slider,
             ui_font_select,
             mono_font_select,
+            mic_select,
+            speaker_select,
+            mic_choices: Vec::new(),
+            speaker_choices: Vec::new(),
+            settings_devices_fresh: false,
             theme_search: crate::ui::settings::ThemeSearch::Idle,
             theme_installing: None,
             theme_importing: false,

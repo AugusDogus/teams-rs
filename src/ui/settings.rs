@@ -11,7 +11,8 @@ use gpui_component::select::{Select, SelectState};
 use gpui_component::slider::{Slider, SliderState};
 use gpui_component::InteractiveElementExt as _;
 
-use super::app::{AppRoot, CloseAction};
+use super::app::{AppRoot, CloseAction, PreferredDevice, DEVICE_DEFAULT};
+use crate::call::media::AudioDevice;
 use super::icons::icon;
 use super::app::overlay::{Layer, Overlay};
 use crate::theme::{ImportedTheme, Theme, ThemePreference};
@@ -316,6 +317,62 @@ impl AppRoot {
     pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.transcript_leaving();
         self.settings_page = Some(page);
+        self.settings_devices_fresh = false;
+        cx.notify();
+    }
+
+    /// Fill the microphone and speaker pickers with what is plugged in
+    /// now, the preferred device selected; a preferred device that is
+    /// away is listed as such, so the choice stays visible and kept.
+    fn refresh_device_selects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (inputs, outputs) = crate::call::media::list_devices();
+        let fill = |devices: Vec<AudioDevice>, preferred: Option<&PreferredDevice>| -> (Vec<AudioDevice>, usize) {
+            let mut choices = devices;
+            let ix = match preferred {
+                None => 0,
+                Some(p) => match choices.iter().position(|d| d.id == p.id) {
+                    Some(i) => i + 1,
+                    None => {
+                        choices.push(AudioDevice { id: p.id.clone(), name: format!("{} (not connected)", p.name) });
+                        choices.len()
+                    }
+                },
+            };
+            (choices, ix)
+        };
+        let (mic_choices, mic_ix) = fill(inputs, self.prefs.mic_device.as_ref());
+        let (speaker_choices, speaker_ix) = fill(outputs, self.prefs.speaker_device.as_ref());
+        let names = |choices: &[AudioDevice]| -> Vec<SharedString> {
+            std::iter::once(SharedString::from(DEVICE_DEFAULT)).chain(choices.iter().map(|d| SharedString::from(d.name.clone()))).collect()
+        };
+        let (mic_names, speaker_names) = (names(&mic_choices), names(&speaker_choices));
+        self.mic_choices = mic_choices;
+        self.speaker_choices = speaker_choices;
+        self.mic_select.update(cx, |s, cx| {
+            s.set_items(mic_names, window, cx);
+            s.set_selected_index(Some(gpui_component::IndexPath::new(mic_ix)), window, cx);
+        });
+        self.speaker_select.update(cx, |s, cx| {
+            s.set_items(speaker_names, window, cx);
+            s.set_selected_index(Some(gpui_component::IndexPath::new(speaker_ix)), window, cx);
+        });
+        self.settings_devices_fresh = true;
+    }
+
+    /// The preferred microphone (`mic`) or speaker: the picker's row, 0
+    /// being the system default.
+    pub(super) fn set_preferred_device(&mut self, mic: bool, row: Option<usize>, cx: &mut Context<Self>) {
+        let choices = if mic { &self.mic_choices } else { &self.speaker_choices };
+        let chosen = row.filter(|r| *r > 0).and_then(|r| choices.get(r - 1)).map(|d| PreferredDevice {
+            id: d.id.clone(),
+            name: d.name.trim_end_matches(" (not connected)").to_string(),
+        });
+        let slot = if mic { &mut self.prefs.mic_device } else { &mut self.prefs.speaker_device };
+        if *slot == chosen {
+            return;
+        }
+        *slot = chosen;
+        self.prefs.save();
         cx.notify();
     }
 
@@ -331,6 +388,9 @@ impl AppRoot {
 
     pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
+        if !self.settings_devices_fresh {
+            self.refresh_device_selects(window, cx);
+        }
         div()
             .size_full()
             .flex()
@@ -546,7 +606,7 @@ impl AppRoot {
             this.note_toggle("anonymise-files-toggle");
             this.toggle_anonymise_file_names_pref(cx)
         });
-        card(
+        let general = card(
             theme,
             vec![
                 setting_row(
@@ -598,8 +658,17 @@ impl AppRoot {
                     streamer_toggle.into_any_element(),
                 ),
             ],
-        )
-        .into_any_element()
+        );
+        let device_select = |state: &Entity<SelectState<Vec<SharedString>>>| div().w(px(260.)).child(Select::new(state).menu_max_h(px(320.))).into_any_element();
+        let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        let devices = card(
+            theme,
+            vec![
+                setting_row(theme, "Microphone", "What a meeting or call starts on. The pre-join screen can still change it for that one call.", device_select(&self.mic_select)),
+                setting_row(theme, "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", device_select(&self.speaker_select)),
+            ],
+        );
+        div().flex().flex_col().child(general).child(label("Calls")).child(devices).into_any_element()
     }
 
     /// Appearance, laid out as T3 Code's theme settings (adapted through

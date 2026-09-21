@@ -61,6 +61,14 @@ impl AppRoot {
             return; // already in a call
         }
         let mut pre = PreJoin::new(url, target, cx);
+        // The preferred devices, when they are here; the picker still
+        // offers the others for this one call.
+        pre.mic_device = self.prefs.mic_device.as_ref().filter(|d| pre.inputs.iter().any(|i| i.id == d.id)).map(|d| d.id.clone());
+        pre.speaker_device = self.prefs.speaker_device.as_ref().filter(|d| pre.outputs.iter().any(|o| o.id == d.id)).map(|d| d.id.clone());
+        if pre.mic_device.is_some() {
+            pre.preview = None;
+            pre.preview = Some(MicPreview::start(pre.mic_device.clone()));
+        }
         pre.background = self.prefs.camera_background.clone();
         if pre.background != crate::call::background::Background::Off {
             // The matting engine takes seconds to load: start it now, not
