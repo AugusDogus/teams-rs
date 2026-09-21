@@ -1220,6 +1220,10 @@ pub struct AppRoot {
     people_results: Vec<Person>,
     /// The people picked so far for a new group (`SearchMode::NewGroup`).
     group_draft: Vec<Person>,
+    /// Each channel's roster (by channel id), for an @ in it or its
+    /// threads; fetched when the channel opens.
+    channel_members: HashMap<String, Vec<Person>>,
+    channel_members_loading: HashSet<String>,
     message_hits: Vec<MessageHit>,
     recent_shown: usize,
     sidebar_collapsed: bool,
@@ -2175,6 +2179,8 @@ impl AppRoot {
             msg_image_dims: HashMap::new(),
             people_results: Vec::new(),
             group_draft: Vec::new(),
+            channel_members: HashMap::new(),
+            channel_members_loading: HashSet::new(),
             message_hits: Vec::new(),
             recent_shown: RECENT_PAGE,
             sidebar_collapsed: false,
@@ -2507,6 +2513,7 @@ impl AppRoot {
         chat!(self).selected = Some(id);
         chat!(self).selected_title = title;
         chat!(self).pending_prefill = Some(draft);
+        self.ensure_channel_members(cx);
         chat!(self).messages.clear();
         chat!(self).body_states.clear();
         chat!(self).copy_handles.clear();

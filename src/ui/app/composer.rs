@@ -529,16 +529,47 @@ impl AppRoot {
     /// Who can be @mentioned here: the chat's members, or, in a channel
     /// (whose roster isn't loaded), everyone we know by name. `(object id,
     /// name)`, by name.
+    /// The channel the current pane is on, itself or through one of its
+    /// threads (`<channel>;messageid=<root>`).
+    pub(super) fn current_channel(&self) -> Option<String> {
+        let selected = chat!(self).selected.as_deref()?;
+        let channel = selected.split(";messageid=").next().unwrap_or(selected);
+        self.channel_team(channel).map(|_| channel.to_string())
+    }
+
+    /// Fetch the current channel's roster once, for its @ picker.
+    pub(super) fn ensure_channel_members(&mut self, cx: &mut Context<Self>) {
+        let Some(channel) = self.current_channel() else { return };
+        if self.channel_members.contains_key(&channel) || !self.channel_members_loading.insert(channel.clone()) {
+            return;
+        }
+        let Some(group) = self.find_chat(&channel).and_then(|c| c.group_id.clone()) else { return };
+        let client = self.client.clone();
+        let (g, c) = (group, channel.clone());
+        self.spawn_api(cx, async move { client.channel_members(&g, &c).await }, move |this, result, cx| {
+            this.channel_members_loading.remove(&channel);
+            match result {
+                Ok(people) => {
+                    this.learn_names(people.iter().map(|p| (p.object_id.as_str(), p.display_name.as_str())));
+                    this.channel_members.insert(channel, people);
+                    // A picker open on it fills in.
+                    this.update_mention_picker(cx);
+                }
+                Err(e) => log::warn!("channel members for {channel}: {e:#}"),
+            }
+        });
+    }
+
     pub(super) fn mention_candidates(&self) -> Vec<(String, String)> {
-        // A thread: the people in it, the root's author and everyone who
-        // has replied (a channel's chat is not listed, so this would have
-        // fallen through to everyone known).
-        if chat!(self).selected.as_deref().is_some_and(|id| id.contains(";messageid=")) {
-            let mut people: Vec<(String, String)> = chat!(self)
-                .messages
-                .iter()
-                .filter_map(|m| m.sender_id.clone().filter(|id| *id != self.my_id).map(|id| (id, m.sender.clone())))
-                .collect();
+        // A channel, or one of its threads: the channel's members, always
+        // (a thread's chain is no listed chat, and had fallen through to
+        // everyone known).
+        if let Some(channel) = self.current_channel() {
+            let mut people: Vec<(String, String)> = self
+                .channel_members
+                .get(&channel)
+                .map(|people| people.iter().filter(|p| p.object_id != self.my_id).map(|p| (p.object_id.clone(), p.display_name.clone())).collect())
+                .unwrap_or_default();
             people.sort_by_key(|a| a.1.to_lowercase());
             people.dedup_by(|a, b| a.0 == b.0);
             return people;

@@ -965,6 +965,30 @@ impl TeamsClient {
 
     // ---- Microsoft Graph: calendars beyond the Teams feed ----
 
+    /// A channel's roster from Graph (`teams/{group}/channels/{channel}/members`,
+    /// every page): the people an @ in the channel may name.
+    pub async fn channel_members(&self, group_id: &str, channel_id: &str) -> Result<Vec<crate::api::models::Person>> {
+        let mut path = format!("teams/{group_id}/channels/{}/members?$top=200", urlencode(channel_id));
+        let mut people = Vec::new();
+        for _ in 0..20 {
+            let text = self.graph_get(&path).await?;
+            let v: serde_json::Value = serde_json::from_str(&text).context("parsing the channel's members")?;
+            for m in v.get("value").and_then(|v| v.as_array()).into_iter().flatten() {
+                let Some(id) = m.get("userId").and_then(|u| u.as_str()) else { continue };
+                people.push(crate::api::models::Person {
+                    object_id: id.to_string(),
+                    display_name: m.get("displayName").and_then(|d| d.as_str()).unwrap_or_default().to_string(),
+                    email: m.get("email").and_then(|e| e.as_str()).map(String::from),
+                });
+            }
+            match v.get("@odata.nextLink").and_then(|n| n.as_str()) {
+                Some(next) => path = next.split("/v1.0/").nth(1).unwrap_or(next).to_string(),
+                None => break,
+            }
+        }
+        Ok(people)
+    }
+
     /// A channel's files folder: the drive it lives in and the folder's
     /// item id, from Graph (`teams/{group}/channels/{channel}/filesFolder`).
     pub async fn channel_files_folder(&self, group_id: &str, channel_id: &str) -> Result<(String, String)> {

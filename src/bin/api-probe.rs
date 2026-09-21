@@ -259,6 +259,15 @@ async fn main() -> Result<()> {
                 println!("{} | {} | {:?}", p.object_id, p.display_name, p.email);
             }
         }
+        // A channel's roster from Graph, raw: `channel-members <group id> <channel id>` (read-only).
+        "channel-members" => {
+            let group = std::env::args().nth(2).context("channel-members <group id> <channel id>")?;
+            let channel = std::env::args().nth(3).context("channel-members <group id> <channel id>")?;
+            let text = client.graph_get_raw(&format!("teams/{group}/channels/{}/members?$top=200", urlencoding_probe(&channel))).await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            let members = v.get("value").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            println!("{} members; first: {}", members.len(), members.first().map(|m| m.to_string()).unwrap_or_default().chars().take(400).collect::<String>());
+        }
         "people-card" => {
             // The profile card's data for a person, from the People Cards
             // service (read-only).
