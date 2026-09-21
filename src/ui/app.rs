@@ -26,7 +26,7 @@ mod calls;
 mod backgrounds;
 mod call_chat;
 mod call_notes;
-mod resize;
+pub(in crate::ui) mod resize;
 mod link_menu;
 mod typing;
 mod activity;
@@ -2974,7 +2974,23 @@ impl Render for AppRoot {
         }
         if self.settings_page.is_some() {
             let settings = self.render_settings(window, cx);
-            let page = div().size_full().relative().child(settings).when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)));
+            let page = div()
+                .size_full()
+                .relative()
+                // The sidebar's edge is dragged here as in the chat view.
+                .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                    if e.pressed_button != Some(gpui::MouseButton::Left) {
+                        this.panel_resize_ended(cx);
+                    }
+                    this.panel_resize_moved(f32::from(e.position.x), cx);
+                }))
+                .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+                    if e.button == gpui::MouseButton::Left {
+                        this.panel_resize_ended(cx);
+                    }
+                }))
+                .child(settings)
+                .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)));
             let root = self.with_frame_hud(self.with_autoscroll(page, cx), window);
             self.note_render_time(render_started);
             return super::chrome::window_frame(root.into_any_element(), window, cx);

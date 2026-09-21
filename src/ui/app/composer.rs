@@ -355,6 +355,8 @@ impl AppRoot {
     pub(super) fn send_payload(&mut self, outgoing: Outgoing, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let retry = outgoing.clone();
+        let my_id = self.my_id.clone();
+        let sent_from = outgoing.conv_id.clone();
         let Outgoing { conv_id, html, images, files, mentions, pending_id } = outgoing;
         // Each file's upload reports how far it is to the pending card.
         let files: Vec<(Vec<u8>, String, Arc<std::sync::atomic::AtomicU64>)> = files
@@ -370,6 +372,15 @@ impl AppRoot {
         self.spawn_api(
             cx,
             async move {
+                // A draft group: the thread is made now, for this message.
+                let conv_id = match super::members::draft_members(&conv_id) {
+                    Some(others) => {
+                        let mut all = vec![my_id];
+                        all.extend(others);
+                        client.create_group_chat(&all).await.context("making the group")?
+                    }
+                    None => conv_id,
+                };
                 let mut properties = serde_json::Map::new();
                 if let Some(m) = mentions {
                     properties.insert("mentions".into(), serde_json::Value::String(m));
@@ -403,7 +414,8 @@ impl AppRoot {
                 // A message that is only files still needs a body.
                 let html = if html.is_empty() && images.is_empty() { "<p></p>".to_string() } else { html };
                 if images.is_empty() {
-                    return client.send_message_with(&conv_id, &html, properties, &[]).await;
+                    client.send_message_with(&conv_id, &html, properties, &[]).await?;
+                    return Ok(conv_id);
                 }
                 // Upload each image, then send one message referencing them
                 // all (the official client's AMSImage markup).
@@ -418,15 +430,19 @@ impl AppRoot {
                     ));
                     ids.push(id);
                 }
-                client.send_message_with(&conv_id, &html, properties, &ids).await
+                client.send_message_with(&conv_id, &html, properties, &ids).await?;
+                Ok(conv_id)
             },
             move |this, result, cx| {
                 this.enter(pane);
                 chat!(this).sending = false;
                 chat!(this).upload_progress.retain(|key, _| !key.starts_with(&progress_prefix));
                 match result {
-                    Ok(()) => {
+                    Ok(sent_to) => {
                         chat!(this).failed_send = None;
+                        if sent_to != sent_from {
+                            this.draft_became(&sent_from, sent_to, cx);
+                        }
                         this.load_messages(false, cx);
                     }
                     Err(e) => {

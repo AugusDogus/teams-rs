@@ -123,7 +123,7 @@ impl AppRoot {
     /// The composer changed: tell the chat we're typing, no more than once
     /// every 20 s, as the official client does.
     pub(super) fn maybe_send_typing(&mut self, cx: &mut Context<Self>) {
-        let Some(conv) = chat!(self).selected.clone() else {
+        let Some(conv) = chat!(self).selected.clone().filter(|c| super::members::draft_members(c).is_none()) else {
             return;
         };
         if chat!(self).input.read(cx).value().trim().is_empty() {

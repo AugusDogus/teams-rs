@@ -833,6 +833,9 @@ impl AppRoot {
     /// every other Teams client) unless read receipts are off, in which case
     /// the badge clears here only, like reading it here does.
     pub(in crate::ui) fn mark_chat_read(&mut self, id: &str, cx: &mut Context<Self>) {
+        if super::members::draft_members(id).is_some() {
+            return;
+        }
         self.set_chat_unread(id, false);
         cx.notify();
         if !self.prefs.read_receipts {
@@ -868,6 +871,10 @@ impl AppRoot {
         let Some(conv_id) = chat!(self).selected.clone() else {
             return;
         };
+        // A draft group has no thread yet: nothing to load.
+        if super::members::draft_members(&conv_id).is_some() {
+            return;
+        }
         // Channels get the threads view, loaded whole from the posts
         // endpoint instead of the flat message page.
         if let Some(team_id) = self.channel_team(&conv_id) {
@@ -1138,7 +1145,7 @@ impl AppRoot {
     /// Fetch the other members' read positions for the open conversation and
     /// record the newest message any of them has read (for "Seen" indicators).
     pub(super) fn load_read_receipts(&mut self, cx: &mut Context<Self>) {
-        let Some(conv_id) = chat!(self).selected.clone() else {
+        let Some(conv_id) = chat!(self).selected.clone().filter(|c| super::members::draft_members(c).is_none()) else {
             return;
         };
         let conv_for_check = conv_id.clone();
@@ -1197,6 +1204,9 @@ impl AppRoot {
     /// message), once per new message; the web client does this whenever a
     /// chat is open and new messages show.
     pub(super) fn mark_open_conversation_read(&mut self, cx: &mut Context<Self>) {
+        if chat!(self).selected.as_deref().is_some_and(|c| super::members::draft_members(c).is_some()) {
+            return;
+        }
         if !self.prefs.read_receipts {
             return;
         }

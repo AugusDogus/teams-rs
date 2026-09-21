@@ -3,6 +3,14 @@
 
 use super::*;
 
+/// A group not yet made: the others' object ids after this, sorted.
+pub(super) const DRAFT_PREFIX: &str = "draft:";
+
+/// The others in a draft group's id, or `None` for a real conversation.
+pub(super) fn draft_members(conv_id: &str) -> Option<Vec<String>> {
+    conv_id.strip_prefix(DRAFT_PREFIX).map(|rest| rest.split(',').filter(|s| !s.is_empty()).map(String::from).collect())
+}
+
 impl AppRoot {
     /// Reload the group after a change: the roster, and the system message
     /// the service posts about it.
@@ -47,16 +55,10 @@ impl AppRoot {
         });
     }
 
-    /// A new group chat of `people` and me, opened once made; an unnamed
-    /// group of exactly these people that already exists is opened
-    /// instead, as Teams does rather than making a second.
-    pub(super) fn create_group(&mut self, people: Vec<Person>, cx: &mut Context<Self>) {
-        if people.len() < 2 {
-            return;
-        }
+    /// The unnamed group of exactly `people` and me, if one is listed.
+    pub(super) fn existing_group_of(&self, people: &[Person]) -> Option<(String, String)> {
         let wanted: HashSet<&str> = people.iter().map(|p| p.object_id.as_str()).collect();
-        let existing = self
-            .folders
+        self.folders
             .iter()
             .flat_map(|f| f.chats.iter())
             .chain(self.recent.iter())
@@ -67,45 +69,49 @@ impl AppRoot {
                     && c.member_ids.len() == wanted.len()
                     && c.member_ids.iter().all(|id| wanted.contains(id.as_str()))
             })
-            .map(|c| (c.id.clone(), c.title.clone()));
-        if let Some((id, title)) = existing {
-            self.select_conversation(id, title, cx);
+            .map(|c| (c.id.clone(), c.title.clone()))
+    }
+
+    /// A new group of `people` and me, as the web client starts one: a
+    /// chat to write in now, the thread itself made when the first message
+    /// is sent (`send_payload`), so a pick that is never written to leaves
+    /// nothing behind and no one is added to anything.
+    pub(super) fn start_group_draft(&mut self, people: Vec<Person>, cx: &mut Context<Self>) {
+        if people.len() < 2 {
             return;
         }
-        let client = self.client.clone();
-        let names: Vec<String> = people.iter().map(|p| p.display_name.clone()).collect();
-        let title = names.join(", ");
-        let mut members = vec![self.my_id.clone()];
-        members.extend(people.iter().map(|p| p.object_id.clone()));
-        let pane = self.pane;
-        self.status = Some(format!("Starting a group with {title}…"));
-        cx.notify();
-        let member_ids = members.clone();
-        self.spawn_api(cx, async move { client.create_group_chat(&members).await }, move |this, result, cx| {
-            this.enter(pane);
-            match result {
-                Ok(thread) => {
-                    this.status = None;
-                    // The sidebar learns the group only with the next sync:
-                    // a row for it now, so it opens as a chat of its own
-                    // (its header, composer and members) the moment it exists.
-                    let mut row = super::vm::synthesize_chat(&thread, &this.my_id, &this.my_name);
-                    row.title = title.clone();
-                    row.titled = false;
-                    row.member_ids = member_ids.iter().filter(|id| **id != this.my_id).cloned().collect();
-                    row.last_time = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-                    this.recent.retain(|c| c.id != thread);
-                    this.recent.insert(0, row);
-                    this.select_conversation(thread, title.clone(), cx);
-                }
-                Err(e) => {
-                    log::warn!("creating a group: {e:#}");
-                    this.status = Some(format!("Couldn't start the group: {e:#}"));
-                }
+        let mut ids: Vec<String> = people.iter().map(|p| p.object_id.clone()).collect();
+        ids.sort();
+        let id = format!("{DRAFT_PREFIX}{}", ids.join(","));
+        let title = people.iter().map(|p| p.display_name.as_str()).collect::<Vec<_>>().join(", ");
+        for p in &people {
+            self.names.entry(p.object_id.clone()).or_insert_with(|| p.display_name.clone());
+        }
+        let mut row = super::vm::synthesize_chat(&id, &self.my_id, &self.my_name);
+        row.title = title.clone();
+        row.titled = false;
+        row.member_ids = ids;
+        row.last_time = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        self.recent.retain(|c| c.id != id);
+        self.recent.insert(0, row);
+        self.select_conversation(id, title, cx);
+    }
+
+    /// The thread made for a draft group's first message takes the draft's
+    /// place: its row, the selection, and the message just shown as sent.
+    pub(super) fn draft_became(&mut self, draft: &str, thread: String, cx: &mut Context<Self>) {
+        for c in self.recent.iter_mut().chain(self.folders.iter_mut().flat_map(|f| f.chats.iter_mut())) {
+            if c.id == draft {
+                c.id = thread.clone();
             }
-            this.after_membership_change(cx);
-            cx.notify();
-        });
+        }
+        if chat!(self).selected.as_deref() == Some(draft) {
+            chat!(self).selected = Some(thread.clone());
+        }
+        if let Some(d) = self.drafts.remove(draft) {
+            self.drafts.insert(thread.clone(), d);
+        }
+        self.after_membership_change(cx);
     }
 
     pub(super) fn remove_member(&mut self, conv: String, object_id: String, cx: &mut Context<Self>) {

@@ -27,7 +27,6 @@ pub(in crate::ui) enum ThemeSearch {
 }
 
 const SETTINGS_CONTENT_MAX_WIDTH: f32 = 760.0;
-const SETTINGS_SIDEBAR_WIDTH: f32 = 280.0;
 
 /// A page of the settings sidebar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -430,14 +429,16 @@ impl AppRoot {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_settings(page, cx))),
             );
         }
+        // The one sidebar width, dragged at its edge like the chat sidebar's.
         div()
-            .w(px(SETTINGS_SIDEBAR_WIDTH))
+            .w(px(self.prefs.sidebar_w))
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
             .relative()
             .bg(theme.sidebar)
+            .child(self.resize_handle(super::app::resize::SidePanel::Sidebar, cx))
             .child(super::grain::grain())
             .child(self.settings_drag_region("settings-sidebar-titlebar", cx).h(px(12.)))
             .child(

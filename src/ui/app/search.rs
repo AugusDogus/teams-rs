@@ -149,18 +149,31 @@ impl AppRoot {
                 // of the people below.
                 let picked: HashSet<String> = if self.search_mode == SearchMode::NewGroup {
                     if self.group_draft.len() >= 2 {
-                        let names: Vec<&str> = self.group_draft.iter().map(|p| p.display_name.as_str()).collect();
-                        groups.push(PaletteGroup {
-                            label: "New group",
-                            items: vec![PaletteItem {
-                                id: SharedString::from("new-group-create"),
-                                leading: div().size(px(26.)).rounded_full().bg(t.accent).flex().items_center().justify_center().child(icon("users", 14., gpui::white())).into_any_element(),
-                                title: div().child(format!("Create group with {}", names.join(", "))).into_any_element(),
-                                subtitle: Some(format!("{} people and you", names.len())),
+                        let names = self.group_draft.iter().map(|p| p.display_name.as_str()).collect::<Vec<_>>().join(", ");
+                        let badge = |glyph: &'static str| div().size(px(26.)).rounded_full().bg(t.accent).flex().items_center().justify_center().child(icon(glyph, 14., gpui::white())).into_any_element();
+                        let mut items = Vec::new();
+                        // The group these people already share comes first;
+                        // a new one anyway is the next row down.
+                        let existing = self.existing_group_of(&self.group_draft);
+                        if let Some((id, title)) = existing.clone() {
+                            items.push(PaletteItem {
+                                id: SharedString::from("new-group-open"),
+                                leading: badge("message-square"),
+                                title: div().child(format!("Open the group with {names}")).into_any_element(),
+                                subtitle: Some("You already share a group with them".into()),
                                 trailing: None,
-                                action: PaletteAction::CreateGroup,
-                            }],
+                                action: PaletteAction::OpenChat { id, title },
+                            });
+                        }
+                        items.push(PaletteItem {
+                            id: SharedString::from("new-group-create"),
+                            leading: badge("users"),
+                            title: div().child(if existing.is_some() { format!("Start a new group with {names} anyway") } else { format!("New group with {names}") }).into_any_element(),
+                            subtitle: Some(format!("{} people and you; made when you send the first message", self.group_draft.len())),
+                            trailing: None,
+                            action: PaletteAction::CreateGroup,
                         });
+                        groups.push(PaletteGroup { label: "New group", items });
                     }
                     self.group_draft.iter().map(|p| p.object_id.clone()).chain(std::iter::once(self.my_id.clone())).collect()
                 } else {
@@ -428,7 +441,7 @@ impl AppRoot {
             PaletteAction::CreateGroup => {
                 let picked = std::mem::take(&mut self.group_draft);
                 self.close_search(cx);
-                self.create_group(picked, cx);
+                self.start_group_draft(picked, cx);
             }
             PaletteAction::NewMeeting => {
                 self.close_search(cx);

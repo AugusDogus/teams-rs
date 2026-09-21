@@ -5,7 +5,7 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum SidePanel {
+pub(in crate::ui) enum SidePanel {
     Sidebar,
     Thread,
     CallSide,
@@ -38,14 +38,14 @@ impl SidePanel {
 
 /// A drag in progress: the panel, where it started, and its width then.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PanelResize {
+pub(in crate::ui) struct PanelResize {
     panel: SidePanel,
     x0: f32,
     w0: f32,
 }
 
 impl AppRoot {
-    pub(super) fn panel_width(&self, panel: SidePanel) -> f32 {
+    pub(in crate::ui) fn panel_width(&self, panel: SidePanel) -> f32 {
         match panel {
             SidePanel::Sidebar => self.prefs.sidebar_w,
             SidePanel::Thread => self.prefs.thread_panel_w,
@@ -63,7 +63,7 @@ impl AppRoot {
 
     /// The strip along the panel's edge that starts a drag; the panel it
     /// goes in is positioned.
-    pub(super) fn resize_handle(&self, panel: SidePanel, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::ui) fn resize_handle(&self, panel: SidePanel, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id(panel.id())
             .absolute()
@@ -86,7 +86,7 @@ impl AppRoot {
     }
 
     /// The pointer moved with a drag on: the panel follows it.
-    pub(super) fn panel_resize_moved(&mut self, x: f32, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn panel_resize_moved(&mut self, x: f32, cx: &mut Context<Self>) {
         let Some(r) = self.panel_resize else { return };
         let dx = x - r.x0;
         let (lo, hi) = r.panel.bounds();
@@ -100,7 +100,7 @@ impl AppRoot {
 
     /// The drag ended: a release, or a move with no button held (the
     /// compositor took the release). The width is kept.
-    pub(super) fn panel_resize_ended(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn panel_resize_ended(&mut self, cx: &mut Context<Self>) {
         if let Some(r) = self.panel_resize.take() {
             log::debug!("panel resize: {:?} ended at {}", r.panel, self.panel_width(r.panel));
             self.prefs.save();
