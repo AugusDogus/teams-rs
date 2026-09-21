@@ -1,0 +1,160 @@
+--- a/crates/base/src/text_selection.rs
++++ b/crates/base/src/text_selection.rs
+@@ -1152,12 +1152,37 @@
+         // The ends of a selection outlive their paint: a participant a
+         // virtual list has scrolled out is kept (its text state must still
+         // be alive) so the selection spanning it survives, and comes back
+-        // as itself when it is painted again.
++        // as itself when it is painted again. So does everything between
++        // the ends in document order: a selection dragged across more than
++        // a screen of a virtual list scrolls its middle out, and a copy
++        // must still have it.
+         let ends = [self.anchor.as_ref(), self.cursor.as_ref()]
+             .into_iter()
+             .flatten()
+             .filter_map(SelectionEndpoint::entity_id)
+             .collect::<Vec<_>>();
++        let span = {
++            let orders = ends
++                .iter()
++                .filter_map(|id| self.participants.get(id))
++                .map(|registration| registration.registration.document_order)
++                .collect::<Vec<_>>();
++            match orders.as_slice() {
++                [a, b] => Some((*a.min(b), *a.max(b))),
++                _ => None,
++            }
++        };
++        let between = stale
++            .iter()
++            .filter(|(id, _)| {
++                span.is_some_and(|(lo, hi)| {
++                    self.participants
++                        .get(id)
++                        .is_some_and(|registration| (lo..=hi).contains(&registration.registration.document_order))
++                })
++            })
++            .map(|(id, _)| *id)
++            .collect::<Vec<_>>();
+         let mounted = self
+             .participants
+             .values()
+@@ -1166,11 +1191,12 @@
+             .reduce(|a, b| a.union(&b));
+         let mut handlers = Vec::new();
+         for (id, participant) in stale {
+-            if ends.contains(&id) && participant.upgrade().is_some() {
++            if (ends.contains(&id) || between.contains(&id)) && participant.upgrade().is_some() {
++                let is_end = ends.contains(&id);
+                 if let Some(entry) = self.participants.get_mut(&id) {
+                     if !entry.unmounted {
+                         entry.unmounted = true;
+-                        if let Some(mounted) = mounted {
++                        if let (true, Some(mounted)) = (is_end, mounted) {
+                             let mut registration = (*entry.registration).clone();
+                             let far = gpui::px(1.0e6);
+                             registration.bounds.origin.y =
+@@ -1835,16 +1861,91 @@
+ /// Window-level operations for text selection.
+ pub struct TextSelection;
+ 
++/// What a copy of a selection spanning several pieces may be missing:
++/// pieces between its first and last (by their headings' keys) that were
++/// never painted, a virtual list having scrolled past them too fast to
++/// register them. A host that knows the pieces' order and text fills the
++/// gap (see [`TextSelection::set_copy_gap_filler`]).
++pub struct CopyGap {
++    /// The heading keys of the first and last pieces the selection reached.
++    pub first_key: u64,
++    pub last_key: u64,
++    /// The keys of every piece the copy already has.
++    pub present: Vec<u64>,
++}
++
++/// A piece the host supplies for a gap: its heading key, heading and
++/// whole text, as if it had been covered whole.
++pub struct CopyFill {
++    pub key: u64,
++    pub heading: SharedString,
++    pub text: String,
++}
++
++pub type CopyGapFiller = Rc<dyn Fn(&CopyGap, &mut App) -> Vec<CopyFill>>;
++
++#[derive(Default)]
++struct CopyGapFillerGlobal(Option<CopyGapFiller>);
++
++impl Global for CopyGapFillerGlobal {}
++
+ impl TextSelection {
+     /// Returns the currently selected text in logical document order.
+     pub fn selected_text(window: &mut Window, cx: &mut App) -> String {
+         let Some(state) = live_text_selection_state(window, cx) else {
+             return String::new();
+         };
+-        let items = state.update(cx, |state, cx| state.copy_items(cx));
++        let mut items = state.update(cx, |state, cx| state.copy_items(cx));
++        Self::fill_copy_gaps(&mut items, cx);
+         resolve_copy_items(items, cx)
+     }
+ 
++    /// Sets the host's filler for pieces a spanning copy is missing.
++    pub fn set_copy_gap_filler(filler: CopyGapFiller, cx: &mut App) {
++        cx.set_global(CopyGapFillerGlobal(Some(filler)));
++    }
++
++    /// Asks the filler for the pieces between the selection's first and
++    /// last headed pieces that the copy lacks, and puts each after the
++    /// nearest piece before it (keys order as the pieces do).
++    fn fill_copy_gaps(items: &mut Vec<CopyItem>, cx: &mut App) {
++        let filler = cx.try_global::<CopyGapFillerGlobal>().and_then(|g| g.0.clone());
++        let Some(filler) = filler else { return };
++        let mut headed: Vec<(u64, u64)> = items
++            .iter()
++            .filter_map(|item| item.heading.as_ref().map(|h| (item.document_order, h.key)))
++            .collect();
++        headed.sort();
++        let (Some(&(_, first_key)), Some(&(_, last_key))) = (headed.first(), headed.last()) else { return };
++        if first_key == last_key {
++            return;
++        }
++        let (lo, hi) = (first_key.min(last_key), first_key.max(last_key));
++        let present: Vec<u64> = headed.iter().map(|(_, key)| *key).collect();
++        let mut fills = filler(&CopyGap { first_key: lo, last_key: hi, present: present.clone() }, cx);
++        fills.retain(|f| f.key > lo && f.key < hi && !present.contains(&f.key));
++        fills.sort_by_key(|f| f.key);
++        for fill in fills {
++            // After the last piece whose key precedes it: the same order,
++            // and pushed later, so the stable sort keeps it behind.
++            let order = headed
++                .iter()
++                .filter(|(_, key)| *key < fill.key)
++                .map(|(order, _)| *order)
++                .max()
++                .unwrap_or(0);
++            items.push(CopyItem {
++                document_order: order,
++                callback: None,
++                fallback: fill.text,
++                spanning: None,
++                whole: true,
++                heading: Some(TextSelectionCopyHeading { key: fill.key, text: fill.heading }),
++                heading_row: true,
++            });
++        }
++    }
++
+     /// Returns whether the window has a geometry selection or any participant
+     /// has an active participant-local selection such as select-all.
+     pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {
+--- a/crates/base/src/lib.rs	2026-09-21 16:58:52.731572957 -0500
++++ b/crates/base/src/lib.rs
+@@ -150,7 +150,7 @@
+     TextSelection, TextSelectionContentKey, TextSelectionCopyHeading, TextSelectionCoverage, TextSelectionEndpoint,
+     TextSelectionEvent, TextSelectionGroupId, TextSelectionHandle, TextSelectionLayer, TextSelectionProjection,
+     TextSelectionRegistration, TextSelectionRun, TextSelectionScopeId, TextSelectionSnapshot,
+-    TextSelectionWindowPoints};
++    TextSelectionWindowPoints, CopyFill, CopyGap, CopyGapFiller};
+ pub use theme::{ResizableTheme, ScrollbarTheme, Theme};
+ pub use theme_tokens::{
+     ColorTokens, RadiusTokens, SemanticThemeTokens, ShadowTokens, SpacingTokens, TextStyleToken,

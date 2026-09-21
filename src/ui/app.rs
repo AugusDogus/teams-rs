@@ -2260,6 +2260,15 @@ impl AppRoot {
         // and take the calls placed to us through it.
         this.calling.prewarm(&this.rt, this.client.tokens().clone());
         this.watch_incoming_calls(cx);
+        // A copy spanning more of the transcript than was painted takes the
+        // rest from the messages themselves.
+        {
+            let app = cx.entity().downgrade();
+            gpui_base::TextSelection::set_copy_gap_filler(
+                std::rc::Rc::new(move |gap, cx| app.upgrade().map(|app| app.read(cx).fill_copy_gap(gap)).unwrap_or_default()),
+                cx,
+            );
+        }
         this.debug_meeting_alert();
         // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
         // at startup so the call UI can be iterated on without clicking around.

@@ -1039,6 +1039,31 @@ impl AppRoot {
 
     /// The key every piece of `msg` shares in a copy, so its heading (name
     /// and time) goes out once ahead of them.
+    /// The messages between a copy's first and last that it lacks (a drag
+    /// across more than a screen of the transcript scrolls its middle past
+    /// unpainted): each whole, from the pane that holds both ends.
+    pub(super) fn fill_copy_gap(&self, gap: &gpui_base::CopyGap) -> Vec<gpui_base::CopyFill> {
+        for pane in &self.panes {
+            let keys: Vec<u64> = pane.messages.iter().map(Self::heading_key).collect();
+            if !(keys.contains(&gap.first_key) && keys.contains(&gap.last_key)) {
+                continue;
+            }
+            return pane
+                .messages
+                .iter()
+                .zip(keys)
+                .filter(|(_, key)| *key > gap.first_key && *key < gap.last_key && !gap.present.contains(key))
+                .map(|(m, key)| {
+                    let full = self.message_copy_text(m);
+                    // The heading is its own line at the top; the copy adds it.
+                    let text = full.split_once('\n').map(|(_, rest)| rest.to_string()).unwrap_or_default();
+                    gpui_base::CopyFill { key, heading: SharedString::from(self.message_heading(m)), text }
+                })
+                .collect();
+        }
+        Vec::new()
+    }
+
     pub(super) fn heading_key(msg: &MessageVm) -> u64 {
         msg.id.parse().unwrap_or_else(|_| {
             use std::hash::{Hash as _, Hasher as _};
