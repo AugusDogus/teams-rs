@@ -1,0 +1,106 @@
+//! Dragging a side panel's edge: the sidebar (its right edge), the thread
+//! panel and the panel beside a call (their left edge). One gesture at a
+//! time, its width in prefs the moment it ends.
+
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum SidePanel {
+    Sidebar,
+    Thread,
+    CallSide,
+}
+
+impl SidePanel {
+    /// The narrowest and widest the panel goes.
+    fn bounds(self) -> (f32, f32) {
+        match self {
+            SidePanel::Sidebar => (220., 480.),
+            SidePanel::Thread => (280., 720.),
+            SidePanel::CallSide => (300., 640.),
+        }
+    }
+
+    /// Whether the handle is on the panel's left edge, so that dragging
+    /// left widens it.
+    fn grows_leftward(self) -> bool {
+        !matches!(self, SidePanel::Sidebar)
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            SidePanel::Sidebar => "sidebar-resize",
+            SidePanel::Thread => "thread-resize",
+            SidePanel::CallSide => "call-side-resize",
+        }
+    }
+}
+
+/// A drag in progress: the panel, where it started, and its width then.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PanelResize {
+    panel: SidePanel,
+    x0: f32,
+    w0: f32,
+}
+
+impl AppRoot {
+    pub(super) fn panel_width(&self, panel: SidePanel) -> f32 {
+        match panel {
+            SidePanel::Sidebar => self.prefs.sidebar_w,
+            SidePanel::Thread => self.prefs.thread_panel_w,
+            SidePanel::CallSide => self.prefs.call_panel_w,
+        }
+    }
+
+    fn set_panel_width(&mut self, panel: SidePanel, w: f32) {
+        match panel {
+            SidePanel::Sidebar => self.prefs.sidebar_w = w,
+            SidePanel::Thread => self.prefs.thread_panel_w = w,
+            SidePanel::CallSide => self.prefs.call_panel_w = w,
+        }
+    }
+
+    /// The strip along the panel's edge that starts a drag; the panel it
+    /// goes in is positioned.
+    pub(super) fn resize_handle(&self, panel: SidePanel, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id(panel.id())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(8.))
+            .map(|d| if panel.grows_leftward() { d.left(px(-4.)) } else { d.right(px(-4.)) })
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    this.panel_resize = Some(PanelResize { panel, x0: f32::from(e.position.x), w0: this.panel_width(panel) });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// The pointer moved with a drag on: the panel follows it.
+    pub(super) fn panel_resize_moved(&mut self, x: f32, cx: &mut Context<Self>) {
+        let Some(r) = self.panel_resize else { return };
+        let dx = x - r.x0;
+        let (lo, hi) = r.panel.bounds();
+        let w = (if r.panel.grows_leftward() { r.w0 - dx } else { r.w0 + dx }).clamp(lo, hi);
+        if (w - self.panel_width(r.panel)).abs() > 0.5 {
+            self.set_panel_width(r.panel, w);
+            cx.notify();
+        }
+    }
+
+    /// The drag ended: a release, or a move with no button held (the
+    /// compositor took the release). The width is kept.
+    pub(super) fn panel_resize_ended(&mut self, cx: &mut Context<Self>) {
+        if self.panel_resize.take().is_some() {
+            self.prefs.save();
+            cx.notify();
+        }
+    }
+}

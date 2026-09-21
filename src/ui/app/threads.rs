@@ -126,23 +126,7 @@ impl AppRoot {
         self.enter(prev);
         // Clipped to the sliding width while opening; the content keeps its
         // resting width so nothing reflows mid-slide.
-        // Dragging the panel's edge resizes it; the width is kept in prefs.
-        let resize_handle = div()
-            .id("thread-resize")
-            .absolute()
-            .left(px(-4.))
-            .top_0()
-            .bottom_0()
-            .w(px(8.))
-            .cursor(gpui::CursorStyle::ResizeLeftRight)
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                    this.thread_resize = Some((f32::from(e.position.x), this.prefs.thread_panel_w));
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            );
+        let resize_handle = self.resize_handle(resize::SidePanel::Thread, cx);
         let following = self.thread_follow.get(root_id).is_some_and(|f| f.following());
         let root = root_id.to_string();
         let panel = v_flex()

@@ -516,7 +516,7 @@ impl AppRoot {
             list = list.child(row(p.id.clone(), p.name.clone(), is_me, if is_me { self.call_muted } else { p.muted }, cx));
         }
         v_flex()
-            .w(px(call_chat::CALL_CHAT_W))
+            .w(px(self.prefs.call_panel_w))
             .flex_none()
             .h_full()
             .border_l_1()
@@ -1550,6 +1550,7 @@ impl AppRoot {
         } else {
             None
         };
+        let side_handle = self.resize_handle(resize::SidePanel::CallSide, cx);
         // Video: resolve frames into GPU images up front (needs &mut for the cache).
         let frames: Vec<(usize, VideoFrame)> = self.call.as_ref().map(|c| c.video_frames()).unwrap_or_default();
         let mut video: HashMap<usize, Arc<gpui::RenderImage>> = HashMap::new();
@@ -1744,6 +1745,20 @@ impl AppRoot {
             .flex()
             .flex_col()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // The side panel's edge is dragged over this surface (which
+            // occludes the window root, so its listeners never see the
+            // pointer here).
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                if e.pressed_button != Some(gpui::MouseButton::Left) {
+                    this.panel_resize_ended(cx);
+                }
+                this.panel_resize_moved(f32::from(e.position.x), cx);
+            }))
+            .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+                if e.button == gpui::MouseButton::Left {
+                    this.panel_resize_ended(cx);
+                }
+            }))
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.call_devices.is_some() {
                     this.call_devices = None;
@@ -1848,7 +1863,7 @@ impl AppRoot {
                         // scaled to width and got clipped instead of letterboxed.
                         let strip_h = tile_w * 0.62 + 4.;
                         let stage_h = (window.viewport_size().height - px(44. + 92. + 48. + 16. + strip_h)).max(px(120.));
-                        let chat_w = if self.call_chat_open || self.call_people_open || self.call_notes_open { call_chat::CALL_CHAT_W } else { 0. };
+                        let chat_w = if self.call_chat_open || self.call_people_open || self.call_notes_open { self.prefs.call_panel_w } else { 0. };
                         let stage_w = (window.viewport_size().width - px(48. + chat_w)).max(px(160.));
                         // Letterbox by hand (gpui's Contain scaled to width here).
                         let (fw, fh) = frames
@@ -1961,8 +1976,9 @@ impl AppRoot {
                     })
                     .child(grid),
                 )
-                // The meeting chat or the participants, beside the stage.
-                .children(side_panel),
+                // The meeting chat, the participants or the notes, beside
+                // the stage, its edge draggable.
+                .children(side_panel.map(|panel| div().relative().flex_none().h_full().child(panel).child(side_handle).into_any_element())),
             )
             // Control bar
             .child(

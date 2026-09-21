@@ -92,19 +92,24 @@ pub fn imported_theme(id: &str, dark: bool) -> Option<ImportedTheme> {
 }
 
 /// The theme an appearance resolves to under the saved choices.
+/// T3 Code's edges: one faint tint for every border and a little more for
+/// an input's, over any surface (its `--border` and `--input`: white at
+/// 6 % and 8 % in the dark, black at 8 % and 10 % in the light). No
+/// palette names its own.
+pub fn t3_borders(dark: bool) -> (Hsla, Hsla) {
+    if dark {
+        (gpui::white().opacity(0.06), gpui::white().opacity(0.08))
+    } else {
+        (gpui::black().opacity(0.08), gpui::black().opacity(0.10))
+    }
+}
+
 pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
     if let Some(p) = palette_for(choice, dark) {
         return Theme::from_palette(p.colors(dark), dark);
     }
     if let Some(t) = choice.and_then(|id| imported_theme(id, dark)) {
-        let mut theme = Theme::from_palette(&t.colors, dark);
-        // Imported before the sidebar border stopped falling back to the
-        // panel border (the two equal is that fallback's signature): the
-        // derived one instead, as a fresh import would carry.
-        if t.colors.contains_key("sidebar-border") && t.colors.get("sidebar-border") == t.colors.get("border") {
-            theme.sidebar_border = mix(theme.sidebar, theme.text, if dark { 0.17 } else { 0.12 });
-        }
-        return theme;
+        return Theme::from_palette(&t.colors, dark);
     }
     if dark { Theme::dark() } else { Theme::light() }
 }
@@ -290,7 +295,6 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
     let secondary = pick(background, mix(background, 0.08), &["button.secondaryBackground"]);
     let accent = pick(background, mix(background, 0.1), &["list.activeSelectionBackground", "list.hoverBackground"]);
     let sidebar_accent = pick(sidebar, mix(sidebar, 0.1), &["list.inactiveSelectionBackground", "list.hoverBackground"]);
-    let border = pick(background, mix(background, 0.15), &["panel.border", "editorGroup.border", "contrastBorder"]);
     let ring = pick(background, primary, &["focusBorder"]);
     let readable = |base: Rgb, keys: &[&str]| Rgb::readable(base, pick(base, foreground, keys)).hex();
     // Muted text solved to T3 Code's measured ratios when the theme names
@@ -337,7 +341,7 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
             if stem.is_empty() { "VS Code theme".into() } else { stem.into() }
         });
     let name: String = humanize_theme_name(&name).chars().take(80).collect();
-    let entries: [(&str, String); 48] = [
+    let entries: [(&str, String); 45] = [
         ("background", background.hex()),
         ("foreground", foreground.hex()),
         ("card", card.hex()),
@@ -362,9 +366,6 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
         ("warning", warning.hex()),
         ("warning-foreground", warning.hex()),
         ("warning-surface", Rgb { a: status_wash, ..warning }.flatten(background).hex()),
-        ("border", border.hex()),
-        // A stronger tier than the border when the theme names none.
-        ("input", pick(background, mix(background, 0.22), &["input.border", "dropdown.border"]).hex()),
         ("ring", ring.hex()),
         ("surface-raised", surface_raised.hex()),
         ("message-surface", message_surface.hex()),
@@ -385,10 +386,6 @@ pub fn theme_from_vscode(source: &serde_json::Value, filename: &str) -> Result<I
         ("sidebar-primary-foreground", primary_text.hex()),
         ("sidebar-accent", sidebar_accent.hex()),
         ("sidebar-accent-foreground", readable(sidebar_accent, &["list.inactiveSelectionForeground", "sideBar.foreground"])),
-        // The theme's own sidebar border when it has one; otherwise T3 Code's
-        // derived one, a step of the text over the sidebar, rather than the
-        // panel border, which `contrastBorder` and the like can make loud.
-        ("sidebar-border", pick(sidebar, mix(sidebar, if dark { 0.17 } else { 0.12 }), &["sideBar.border"]).hex()),
         ("sidebar-ring", ring.hex()),
     ];
     Ok(ImportedTheme {
@@ -896,9 +893,9 @@ impl Theme {
             overlay: hsla(220.0 / 360.0, 0.10, 0.90, 0.05),
             overlay_strong: hsla(220.0 / 360.0, 0.10, 0.90, 0.09),
 
-            border: hsla(220.0 / 360.0, 0.10, 0.90, 0.07),
-            border_strong: hsla(220.0 / 360.0, 0.10, 0.90, 0.14),
-            sidebar_border: hsla(126.93 / 360.0, 0.000_000_1, 0.16077, 1.0),
+            border: t3_borders(true).0,
+            border_strong: t3_borders(true).1,
+            sidebar_border: t3_borders(true).0,
 
             text: rgb(0xE2E2E2).into(),
             text_secondary: rgb(0xA3A3A3).into(),
@@ -950,9 +947,9 @@ impl Theme {
             overlay: hsla(220.0 / 360.0, 0.10, 0.12, 0.05),
             overlay_strong: hsla(220.0 / 360.0, 0.10, 0.12, 0.09),
 
-            border: hsla(220.0 / 360.0, 0.10, 0.12, 0.08),
-            border_strong: hsla(220.0 / 360.0, 0.10, 0.12, 0.15),
-            sidebar_border: hsla(0.0, 0.0, 0.078, 0.12),
+            border: t3_borders(false).0,
+            border_strong: t3_borders(false).1,
+            sidebar_border: t3_borders(false).0,
 
             text: rgb(0x242424).into(),
             text_secondary: rgb(0x666666).into(),
@@ -1019,9 +1016,11 @@ impl Theme {
             inset: color("secondary", base.inset),
             overlay: wash(0.06),
             overlay_strong: wash(0.11),
-            border: color("border", base.border),
-            border_strong: color("input", base.border_strong),
-            sidebar_border: color("sidebar-border", base.sidebar_border),
+            // Every edge is T3 Code's one faint tint, whatever the palette
+            // (an imported theme's own panel border can be loud).
+            border: t3_borders(dark).0,
+            border_strong: t3_borders(dark).1,
+            sidebar_border: t3_borders(dark).0,
             text: foreground,
             text_secondary: color("muted-foreground", base.text_secondary),
             text_tertiary,

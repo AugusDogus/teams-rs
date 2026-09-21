@@ -26,6 +26,7 @@ mod calls;
 mod backgrounds;
 mod call_chat;
 mod call_notes;
+mod resize;
 mod link_menu;
 mod typing;
 mod activity;
@@ -821,7 +822,8 @@ pub struct AppRoot {
     /// The thread panel's edge being dragged: where the press was and the
     /// width then. The window's, not a pane's: the handle straddles the
     /// panel's edge, so the press and the drag can land in either pane.
-    thread_resize: Option<(f32, f32)>,
+    /// A panel edge being dragged (see `resize.rs`).
+    panel_resize: Option<resize::PanelResize>,
     /// The pane that opened the layers not bound to one (the profile card,
     /// the GIF picker, the lightbox, the image menu): they draw in its window.
     overlays_pane: Pane,
@@ -1362,9 +1364,14 @@ pub struct Prefs {
     /// so notifications keep coming here rather than to the phone.
     #[serde(default)]
     pub always_active: bool,
-    /// The thread panel's width, dragged at its edge.
+    /// The panels' widths, dragged at their edges: the thread panel, the
+    /// sidebar, the panel beside a call (chat, people, notes).
     #[serde(default = "default_thread_w")]
     pub thread_panel_w: f32,
+    #[serde(default = "default_sidebar_w")]
+    pub sidebar_w: f32,
+    #[serde(default = "default_call_panel_w")]
+    pub call_panel_w: f32,
     /// Attachments go out under a made-up name (extension kept) unless a
     /// staged one is switched back by its mask button.
     #[serde(default = "default_true")]
@@ -1435,6 +1442,14 @@ fn default_thread_w() -> f32 {
     THREAD_PANEL_W
 }
 
+fn default_sidebar_w() -> f32 {
+    super::sidebar::SIDEBAR_W
+}
+
+fn default_call_panel_w() -> f32 {
+    call_chat::CALL_CHAT_W
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         Self {
@@ -1453,6 +1468,8 @@ impl Default for Prefs {
             meeting_reminders: true,
             notification_sound: true,
             thread_panel_w: THREAD_PANEL_W,
+            sidebar_w: super::sidebar::SIDEBAR_W,
+            call_panel_w: call_chat::CALL_CHAT_W,
             contrast: default_contrast(),
             glass_opacity: default_glass_opacity(),
             panel_animation_ms: default_panel_animation_ms(),
@@ -1939,7 +1956,7 @@ impl AppRoot {
             drafts_dirty: false,
             panes,
             pane: Pane::Main,
-            thread_resize: None,
+            panel_resize: None,
             overlays_pane: Pane::Main,
             client,
             rt,
@@ -2723,17 +2740,11 @@ impl AppRoot {
             // no button down ends it.
             if e.pressed_button != Some(gpui::MouseButton::Left) {
                 gpui_base::TextSelection::end(window, cx);
-                this.thread_resize = None;
+                this.panel_resize_ended(cx);
                 this.cal_drag = None;
             }
             this.cal_drag_moved(e.position, cx);
-            if let Some((x0, w0)) = this.thread_resize {
-                let w = (w0 + (x0 - f32::from(e.position.x))).clamp(280., 720.);
-                if (w - this.prefs.thread_panel_w).abs() > 0.5 {
-                    this.prefs.thread_panel_w = w;
-                    cx.notify();
-                }
-            }
+            this.panel_resize_moved(f32::from(e.position.x), cx);
             if let Some(auto) = &mut chat!(this).autoscroll {
                 auto.moved(e.position);
                 cx.notify();
@@ -2748,9 +2759,8 @@ impl AppRoot {
             }
         }))
         .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, window, cx| {
-            if e.button == gpui::MouseButton::Left && this.thread_resize.take().is_some() {
-                this.prefs.save();
-                cx.notify();
+            if e.button == gpui::MouseButton::Left {
+                this.panel_resize_ended(cx);
             }
             if e.button == gpui::MouseButton::Left {
                 this.cal_drag_released(window, cx);

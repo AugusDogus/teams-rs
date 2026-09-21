@@ -195,7 +195,7 @@ impl AppRoot {
             },
         };
         v_flex()
-            .w(px(call_chat::CALL_CHAT_W))
+            .w(px(self.prefs.call_panel_w))
             .flex_none()
             .h_full()
             .border_l_1()

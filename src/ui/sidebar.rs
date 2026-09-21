@@ -81,14 +81,23 @@ pub struct SidebarView {
     stack_open: bool,
     /// The card under the pointer, whose dismiss button shows.
     hovered_card: Option<String>,
+    /// The width the app draws it at (`Prefs::sidebar_w`).
+    width: f32,
 }
 
 impl SidebarView {
     pub fn new(app: WeakEntity<AppRoot>, data: SidebarData, scroll: VirtualListScrollHandle, bar: Rc<ScrollbarState>) -> Self {
-        Self { app, data, scroll, bar, last_render: Instant::now(), stack_open: false, hovered_card: None }
+        Self { app, data, scroll, bar, last_render: Instant::now(), stack_open: false, hovered_card: None, width: SIDEBAR_W }
     }
 
     /// Take a fresh snapshot; re-render only if it differs.
+    pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        if (self.width - width).abs() > 0.5 {
+            self.width = width;
+            cx.notify();
+        }
+    }
+
     pub fn set_data(&mut self, data: SidebarData, cx: &mut Context<Self>) {
         if data != self.data {
             self.data = data;
@@ -114,7 +123,7 @@ impl SidebarView {
     fn render_mini_month(&self, m: MiniMonth, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         use chrono::Datelike as _;
         let hover_bg = t.overlay;
-        let cell_w = (SIDEBAR_W - 24.) / 7.;
+        let cell_w = (self.width - 24.) / 7.;
         let header = h_flex()
             .h(px(26.))
             .items_center()
@@ -756,16 +765,17 @@ impl Render for SidebarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         let t = Theme::current(cx);
+        let w = self.width;
         let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
             self.data
                 .rows
                 .iter()
                 .map(|r| match r {
-                    SideRow::Section { .. } => size(px(SIDEBAR_W), px(30.)),
-                    SideRow::Conv(_) => size(px(SIDEBAR_W), px(52.)),
-                    SideRow::Team { .. } => size(px(SIDEBAR_W), px(38.)),
-                    SideRow::Channel(_) => size(px(SIDEBAR_W), px(32.)),
-                    SideRow::ShowMore { .. } => size(px(SIDEBAR_W), px(34.)),
+                    SideRow::Section { .. } => size(px(w), px(30.)),
+                    SideRow::Conv(_) => size(px(w), px(52.)),
+                    SideRow::Team { .. } => size(px(w), px(38.)),
+                    SideRow::Channel(_) => size(px(w), px(32.)),
+                    SideRow::ShowMore { .. } => size(px(w), px(34.)),
                 })
                 .collect(),
         );
@@ -773,7 +783,7 @@ impl Render for SidebarView {
 
         let scroll_handle = self.scroll.base_handle().clone();
         v_flex()
-            .w(px(SIDEBAR_W))
+            .w(px(w))
             .h_full()
             .flex_none()
             .relative()

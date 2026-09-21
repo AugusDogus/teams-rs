@@ -43,7 +43,9 @@ impl AppRoot {
         let offset = self.sidebar_scroll.base_handle().offset().y;
         let moved = offset != self.sidebar_offset_seen;
         self.sidebar_offset_seen = offset;
+        let w = self.prefs.sidebar_w;
         self.sidebar.update(cx, |v, cx| {
+            v.set_width(w, cx);
             v.set_data(data, cx);
             if moved {
                 v.refresh(cx);
@@ -53,10 +55,11 @@ impl AppRoot {
         let rendered_recently = debug && self.sidebar.read(cx).last_render.elapsed() < Duration::from_millis(300);
         div()
             .relative()
-            .w(px(SIDEBAR_W))
+            .w(px(w))
             .h_full()
             .flex_none()
-            .child(self.sidebar.clone().cached(gpui::StyleRefinement::default().w(px(SIDEBAR_W)).h_full()))
+            .child(self.sidebar.clone().cached(gpui::StyleRefinement::default().w(px(w)).h_full()))
+            .child(self.resize_handle(resize::SidePanel::Sidebar, cx))
             .when(rendered_recently, |d| {
                 d.child(div().absolute().inset_0().border_2().border_color(gpui::rgba(0xff5500cc)))
             })

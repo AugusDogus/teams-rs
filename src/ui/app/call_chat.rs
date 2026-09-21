@@ -63,7 +63,7 @@ impl AppRoot {
             div().p(px(14.)).text_size(px(12.5)).text_color(t.text_tertiary).child("This call has no chat yet.").into_any_element()
         };
         let panel = v_flex()
-            .w(px(CALL_CHAT_W))
+            .w(px(self.prefs.call_panel_w))
             .flex_none()
             .h_full()
             .min_h_0()
