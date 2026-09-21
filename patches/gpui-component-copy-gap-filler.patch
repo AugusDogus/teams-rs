@@ -11,7 +11,39 @@
          let ends = [self.anchor.as_ref(), self.cursor.as_ref()]
              .into_iter()
              .flatten()
-@@ -1835,16 +1837,91 @@
+@@ -1244,7 +1246,7 @@
+             return;
+         }
+         self.is_selecting = false;
+-        if !self.did_hit_text {
++        if self.snapshot().is_none() {
+             self.anchor = None;
+             self.cursor = None;
+         }
+@@ -1300,13 +1302,18 @@
+             })
+     }
+ 
+-    /// Returns the current resolved selection endpoints.
++    /// Returns the current resolved selection endpoints. A gesture whose
++    /// ends lie in different participants is a selection whether or not
++    /// the pointer was ever inside a glyph (a press just off the text, a
++    /// wheel scrolling the content under a still pointer, a release on a
++    /// gap): its ends bound text all the same, as a drag through a margin
++    /// does in a browser.
+     pub fn snapshot(&self) -> Option<TextSelectionSnapshot> {
+-        if !self.did_hit_text {
+-            return None;
+-        }
+         let anchor_endpoint = self.anchor.as_ref()?;
+         let cursor_endpoint = self.cursor.as_ref()?;
++        if !self.did_hit_text && anchor_endpoint.entity_id() == cursor_endpoint.entity_id() {
++            return None;
++        }
+         let anchor = anchor_endpoint.resolve(&self.participants)?;
+         let cursor = cursor_endpoint.resolve(&self.participants)?;
+         (anchor != cursor).then(|| {
+@@ -1835,16 +1842,119 @@
  /// Window-level operations for text selection.
  pub struct TextSelection;
  
@@ -24,7 +56,12 @@
 +    /// The heading keys of the first and last pieces the selection reached.
 +    pub first_key: u64,
 +    pub last_key: u64,
-+    /// The keys of every piece the copy already has.
++    /// The keys of every piece the copy already has text for. An end may
++    /// have none: a press on a message's name (a header row, no text of
++    /// its own), or a text piece scrolled out of the list, whose layout
++    /// went with its paint. Its key is then not here, and the host
++    /// supplies that message whole. A release on a header row reaches the
++    /// heading and not the body, and is not asked for.
 +    pub present: Vec<u64>,
 +}
 +
@@ -44,14 +81,24 @@
 +impl Global for CopyGapFillerGlobal {}
 +
  impl TextSelection {
-     /// Returns the currently selected text in logical document order.
+-    /// Returns the currently selected text in logical document order.
++    /// Returns the currently selected text in logical document order, the
++    /// gaps in it filled by the host's registered filler.
      pub fn selected_text(window: &mut Window, cx: &mut App) -> String {
++        let filler = cx.try_global::<CopyGapFillerGlobal>().and_then(|g| g.0.clone());
++        Self::selected_text_filled(window, cx, |gap, cx| filler.as_ref().map(|f| f(gap, cx)).unwrap_or_default())
++    }
++
++    /// The selected text with the gaps filled by `filler` given here: for a
++    /// host asking from inside its own update, where the registered filler
++    /// could not reach it.
++    pub fn selected_text_filled(window: &mut Window, cx: &mut App, filler: impl Fn(&CopyGap, &mut App) -> Vec<CopyFill>) -> String {
          let Some(state) = live_text_selection_state(window, cx) else {
              return String::new();
          };
 -        let items = state.update(cx, |state, cx| state.copy_items(cx));
 +        let mut items = state.update(cx, |state, cx| state.copy_items(cx));
-+        Self::fill_copy_gaps(&mut items, cx);
++        Self::fill_copy_gaps(&mut items, &filler, cx);
          resolve_copy_items(items, cx)
      }
  
@@ -63,9 +110,7 @@
 +    /// Asks the filler for the pieces between the selection's first and
 +    /// last headed pieces that the copy lacks, and puts each after the
 +    /// nearest piece before it (keys order as the pieces do).
-+    fn fill_copy_gaps(items: &mut Vec<CopyItem>, cx: &mut App) {
-+        let filler = cx.try_global::<CopyGapFillerGlobal>().and_then(|g| g.0.clone());
-+        let Some(filler) = filler else { return };
++    fn fill_copy_gaps(items: &mut Vec<CopyItem>, filler: &dyn Fn(&CopyGap, &mut App) -> Vec<CopyFill>, cx: &mut App) {
 +        let mut headed: Vec<(u64, u64)> = items
 +            .iter()
 +            .filter_map(|item| item.heading.as_ref().map(|h| (item.document_order, h.key)))
@@ -76,16 +121,32 @@
 +            return;
 +        }
 +        let (lo, hi) = (first_key.min(last_key), first_key.max(last_key));
-+        let present: Vec<u64> = headed.iter().map(|(_, key)| *key).collect();
-+        let mut fills = filler(&CopyGap { first_key: lo, last_key: hi, present: present.clone() }, cx);
-+        fills.retain(|f| f.key > lo && f.key < hi && !present.contains(&f.key));
++        // A piece counts as present only with text to give: an end that
++        // was scrolled out may answer with none (its layout gone with its
++        // paint), and is then had whole from the host instead.
++        let with_text: Vec<u64> = items
++            .iter()
++            .filter(|item| {
++                let own = item.callback.as_ref().map(|c| c(cx)).unwrap_or_else(|| item.fallback.clone());
++                !own.trim().is_empty() || (item.whole && item.spanning.as_ref().is_some_and(|s| !s.trim().is_empty()))
++            })
++            .filter_map(|item| item.heading.as_ref().map(|h| h.key))
++            .collect();
++        // The last end is filled only when a text piece of it answered
++        // with nothing (scrolled out); a header row reached there wants
++        // the heading alone.
++        let last_lost = !with_text.contains(&hi)
++            && items.iter().any(|item| item.callback.is_some() && item.heading.as_ref().is_some_and(|h| h.key == hi));
++        let mut fills = filler(&CopyGap { first_key: lo, last_key: hi, present: with_text.clone() }, cx);
++        fills.retain(|f| f.key >= lo && (f.key < hi || last_lost) && !with_text.contains(&f.key));
 +        fills.sort_by_key(|f| f.key);
 +        for fill in fills {
-+            // After the last piece whose key precedes it: the same order,
-+            // and pushed later, so the stable sort keeps it behind.
++            // After the last piece whose key precedes it (or is its own,
++            // a header row): the same order, and pushed later, so the
++            // stable sort keeps it behind.
 +            let order = headed
 +                .iter()
-+                .filter(|(_, key)| *key < fill.key)
++                .filter(|(_, key)| *key <= fill.key)
 +                .map(|(order, _)| *order)
 +                .max()
 +                .unwrap_or(0);

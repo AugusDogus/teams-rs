@@ -192,7 +192,9 @@ impl AppRoot {
             .clone()
             .or_else(|| msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next()));
         let row = |label: &str| menu::row(&t, SharedString::from(format!("msg-menu-{label}")), label.to_string());
-        let selection = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
+        // Asked from inside this view's own update: the gaps are filled
+        // here rather than by the registered filler, which reads the view.
+        let selection = gpui_base::TextSelection::selected_text_filled(window, cx, |gap, _| self.fill_copy_gap(gap)).trim().to_string();
         let mut menu = menu::panel(&t).min_w(px(170.));
         // Quick reactions up top, like Discord's context menu.
         {
@@ -1052,7 +1054,7 @@ impl AppRoot {
                 .messages
                 .iter()
                 .zip(keys)
-                .filter(|(_, key)| *key > gap.first_key && *key < gap.last_key && !gap.present.contains(key))
+                .filter(|(_, key)| *key >= gap.first_key && *key <= gap.last_key && !gap.present.contains(key))
                 .map(|(m, key)| {
                     let full = self.message_copy_text(m);
                     // The heading is its own line at the top; the copy adds it.
