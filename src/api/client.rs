@@ -2328,16 +2328,23 @@ impl TeamsClient {
         trace_request("POST", &url);
         let resp = self.http.post(&url).bearer_auth(token).json(&body).send().await.context("create group chat request failed")?;
         let status = resp.status();
+        // The new thread's id: the service names it in the Location header
+        // (`…/v1/threads/<id>`), with an empty body as often as one that
+        // carries the thread resource.
+        let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).map(String::from);
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
             bail!("create group chat returned {status}: {}", truncate(&text));
         }
-        let parsed: serde_json::Value = serde_json::from_str(&text).context("parsing the new group chat")?;
+        if let Some(id) = location.as_deref().and_then(|l| l.rsplit('/').next()).filter(|id| id.starts_with("19:")) {
+            return Ok(id.to_string());
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         parsed
             .pointer("/threadResource/id")
             .and_then(|v| v.as_str())
             .map(String::from)
-            .context("the new group chat came back without an id")
+            .with_context(|| format!("the new group chat came back without an id (location {location:?}, body {})", truncate(&text)))
     }
 
     /// Remove someone from a group chat (ourselves included: that is

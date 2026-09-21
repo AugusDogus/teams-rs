@@ -105,6 +105,14 @@ impl AppRoot {
             self.load_activity(cx);
             return;
         }
+        // A conversation the sidebar doesn't have (a group just made, here
+        // or elsewhere): the next delta may not name it for a while, so a
+        // full list is asked for now.
+        if !matches!(ev.kind, PushKind::Connected) && self.find_chat(&ev.conversation_id).is_none() && !ev.conversation_id.is_empty() {
+            log::info!("push for a chat the sidebar doesn't have ({}): refreshing the list", ev.conversation_id);
+            self.updates_sync_token = None;
+            self.load_updates(true, cx);
+        }
         // Refresh the open conversation immediately when it gets a new message.
         let showing = self.panes_showing(&ev.conversation_id);
         let open = !showing.is_empty();
@@ -591,9 +599,16 @@ impl AppRoot {
                                 }
                             }
                         }
+                        // The open chat's row survives a list that lacks it
+                        // (a group just made: the service lists it a while
+                        // after making it).
+                        let kept = chat!(this).selected.clone().and_then(|id| this.find_chat(&id).cloned());
                         this.folders = folders;
                         this.recent = recent;
                         this.teams = teams;
+                        if let Some(row) = kept.filter(|row| this.find_chat(&row.id).is_none()) {
+                            this.recent.insert(0, row);
+                        }
                         // Optional: open a conversation on the first load (dev
                         // aid), over the restored selection: a headless run
                         // must land where it was told to.

@@ -78,7 +78,10 @@ impl AppRoot {
                     this.recent.insert(0, row);
                     this.select_conversation(thread, title.clone(), cx);
                 }
-                Err(e) => this.status = Some(format!("Couldn't start the group: {e:#}")),
+                Err(e) => {
+                    log::warn!("creating a group: {e:#}");
+                    this.status = Some(format!("Couldn't start the group: {e:#}"));
+                }
             }
             this.after_membership_change(cx);
             cx.notify();
