@@ -75,7 +75,9 @@ impl AppRoot {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-                    this.panel_resize = Some(PanelResize { panel, x0: f32::from(e.position.x), w0: this.panel_width(panel) });
+                    let (x0, w0) = (f32::from(e.position.x), this.panel_width(panel));
+                    log::debug!("panel resize: {panel:?} grabbed at x={x0} (width {w0})");
+                    this.panel_resize = Some(PanelResize { panel, x0, w0 });
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -90,6 +92,7 @@ impl AppRoot {
         let (lo, hi) = r.panel.bounds();
         let w = (if r.panel.grows_leftward() { r.w0 - dx } else { r.w0 + dx }).clamp(lo, hi);
         if (w - self.panel_width(r.panel)).abs() > 0.5 {
+            log::debug!("panel resize: {:?} at x={x} -> {w}", r.panel);
             self.set_panel_width(r.panel, w);
             cx.notify();
         }
@@ -98,7 +101,8 @@ impl AppRoot {
     /// The drag ended: a release, or a move with no button held (the
     /// compositor took the release). The width is kept.
     pub(super) fn panel_resize_ended(&mut self, cx: &mut Context<Self>) {
-        if self.panel_resize.take().is_some() {
+        if let Some(r) = self.panel_resize.take() {
+            log::debug!("panel resize: {:?} ended at {}", r.panel, self.panel_width(r.panel));
             self.prefs.save();
             cx.notify();
         }

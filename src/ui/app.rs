@@ -92,8 +92,6 @@ use crate::util::{html_to_text, short_time, split_reply, BodySegment, Preview, P
 /// How many Recent chats to reveal per "Show more" click.
 pub(super) const RECENT_PAGE: usize = 20;
 
-/// Sidebar width, and its Waku-style slide (200ms, ease-out-quint).
-const SIDEBAR_W: f32 = 280.0;
 /// The thread panel's resting width.
 const THREAD_PANEL_W: f32 = 400.;
 
@@ -2171,7 +2169,7 @@ impl AppRoot {
             recent_shown: RECENT_PAGE,
             sidebar_collapsed: false,
             sidebar_slide: None,
-            sidebar_rendered_width: SIDEBAR_W,
+            sidebar_rendered_width: super::sidebar::SIDEBAR_W,
             titlebar_move_armed: false,
             status: None,
             loading_chats_since: None,
@@ -2990,7 +2988,7 @@ impl Render for AppRoot {
 
         // Waku-style panel slide: ease the sidebar's rendered width toward its
         // target; while a tween is live, keep frames coming.
-        let target = if self.sidebar_collapsed { 0.0 } else { SIDEBAR_W };
+        let target = if self.sidebar_collapsed { 0.0 } else { self.prefs.sidebar_w };
         let width = match self.sidebar_slide.as_ref().and_then(|s| s.width_toward(target)) {
             Some(w) => {
                 window.request_animation_frame();
