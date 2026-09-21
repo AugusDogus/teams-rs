@@ -868,6 +868,10 @@ pub struct AppRoot {
     /// Resolved display names, keyed by user object id (cached to avoid title
     /// flicker across sidebar rebuilds, and to name group chats by members).
     names: HashMap<String, String>,
+    /// People from other organisations, by object id: their address and
+    /// organisation, from the federated lookup (the card service knows
+    /// nothing of them).
+    externals: HashMap<String, crate::api::models::Profile>,
     /// Fetched profile pictures, keyed by user object id.
     avatars: Arc<HashMap<String, Arc<gpui::Image>>>,
     avatars_requested: std::collections::HashSet<String>,
@@ -1985,6 +1989,7 @@ impl AppRoot {
             cal_mini_month: None,
             expanded: HashMap::new(),
             names: HashMap::new(),
+            externals: HashMap::new(),
             avatars: Arc::new(HashMap::new()),
             avatars_requested: std::collections::HashSet::new(),
             updates_sync_token: None,

@@ -655,14 +655,17 @@ impl AppRoot {
         let pane = self.pane;
         self.spawn_api(
             cx,
-            async move { client.fetch_profiles(&mris).await },
+            async move { client.fetch_profile_details(&mris).await },
             move |this, result, cx| {
                 this.enter(pane);
                 if let Ok(map) = result {
                     // fetch_profiles keys by MRI; store by bare object id.
-                    for (mri, name) in map {
+                    for (mri, profile) in map {
                         if let Some(id) = mri.strip_prefix("8:orgid:") {
-                            this.names.insert(id.to_string(), name);
+                            this.names.insert(id.to_string(), profile.name.clone());
+                            if profile.email.is_some() || profile.organisation.is_some() {
+                                this.externals.insert(id.to_string(), profile);
+                            }
                         }
                     }
                     this.retitle_chats();

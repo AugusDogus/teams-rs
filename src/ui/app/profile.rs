@@ -94,9 +94,32 @@ impl AppRoot {
         let client = self.client.clone();
         let (uid, uname) = (id.to_string(), name.to_string());
         let key = uid.clone();
+        let known = self.externals.get(id).cloned();
         self.spawn_api(
             cx,
-            async move { client.people_card(PersonRef { id: &uid, name: &uname, email: None }).await },
+            async move {
+                let mut card = client.people_card(PersonRef { id: &uid, name: &uname, email: None }).await?;
+                // Someone from another organisation: the card service knows
+                // nothing of them (an empty card), and the federated lookup
+                // has their address and organisation. Asked here when the
+                // sidebar's resolution didn't (a name cached from before).
+                if card.email.is_empty() {
+                    let ext = match known {
+                        Some(k) => Some(k),
+                        None => {
+                            let mri = format!("8:orgid:{uid}");
+                            client.fetch_profile_details(std::slice::from_ref(&mri)).await.ok().and_then(|mut m| m.remove(&mri))
+                        }
+                    };
+                    if let Some(ext) = ext {
+                        card.email = ext.email.unwrap_or_default();
+                        if card.department.is_empty() {
+                            card.department = ext.organisation.unwrap_or_default();
+                        }
+                    }
+                }
+                Ok(card)
+            },
             move |this, result, cx| {
                 this.people_loading.remove(&key);
                 match result {

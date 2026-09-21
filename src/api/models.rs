@@ -424,6 +424,21 @@ pub struct UserProfile {
     pub mri: Option<String>,
     #[serde(default)]
     pub display_name: Option<String>,
+    /// The federated lookup's fields for someone outside the tenant.
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub tenant_name: Option<String>,
+}
+
+/// What is known of a person, by MRI: their name, and for someone outside
+/// the tenant their address and organisation (the directory has neither,
+/// the federated lookup both).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Profile {
+    pub name: String,
+    pub email: Option<String>,
+    pub organisation: Option<String>,
 }
 
 // ---- People search: substrate suggestions ----

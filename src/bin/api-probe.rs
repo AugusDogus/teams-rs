@@ -244,6 +244,8 @@ async fn main() -> Result<()> {
             let email = std::env::args().nth(4);
             let card = client.people_card(teams_client::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await?;
             println!("{card:#?}");
+            let mri = format!("8:orgid:{id}");
+            println!("profile lookup: {:?}", client.fetch_profile_details(std::slice::from_ref(&mri)).await?.remove(&mri));
             match client.org_chart(teams_client::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await {
                 Ok(org) => println!("org: chain={:?} directs={} works_with={}", org.chain.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), org.directs.len(), org.works_with.len()),
                 Err(e) => println!("org chart: {e:#}"),

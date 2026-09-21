@@ -1373,6 +1373,14 @@ impl TeamsClient {
     /// Resolve display names for a batch of user MRIs (e.g. `8:orgid:<guid>`).
     /// Returns a map from MRI to display name; MRIs with no profile are omitted.
     pub async fn fetch_profiles(&self, mris: &[String]) -> Result<HashMap<String, String>> {
+        Ok(self.fetch_profile_details(mris).await?.into_iter().map(|(mri, p)| (mri, p.name)).collect())
+    }
+
+    /// Everyone's profile by MRI: the directory's name, and for people
+    /// from other organisations (asked of the federated lookup, as the
+    /// web client does for external chat members) their address and
+    /// organisation too.
+    pub async fn fetch_profile_details(&self, mris: &[String]) -> Result<HashMap<String, crate::api::models::Profile>> {
         if mris.is_empty() {
             return Ok(HashMap::new());
         }
@@ -1401,26 +1409,26 @@ impl TeamsClient {
         }
         let parsed: FetchUsersResponse =
             serde_json::from_str(&text).context("parsing profile fetch response")?;
-        let mut names: HashMap<String, String> = parsed
+        let mut profiles: HashMap<String, crate::api::models::Profile> = parsed
             .value
             .into_iter()
-            .filter_map(|u| Some((u.mri?, u.display_name?)))
+            .filter_map(|u| Some((u.mri?, crate::api::models::Profile { name: u.display_name?, email: None, organisation: None })))
             .collect();
         // People from other organisations aren't in the tenant's directory:
         // the official client asks the federated lookup for whoever is left.
-        let unresolved: Vec<String> = mris.iter().filter(|m| !names.contains_key(*m)).cloned().collect();
+        let unresolved: Vec<String> = mris.iter().filter(|m| !profiles.contains_key(*m)).cloned().collect();
         if !unresolved.is_empty() {
             match self.fetch_federated_profiles(&unresolved).await {
-                Ok(more) => names.extend(more),
+                Ok(more) => profiles.extend(more),
                 Err(e) => log::warn!("federated profile lookup failed: {e:#}"),
             }
         }
-        Ok(names)
+        Ok(profiles)
     }
 
-    /// Display names of people outside the tenant (`fetchFederated`, as the
-    /// web client calls it for external chat members).
-    async fn fetch_federated_profiles(&self, mris: &[String]) -> Result<HashMap<String, String>> {
+    /// People outside the tenant (`fetchFederated`, as the web client calls
+    /// it for external chat members): name, address and organisation.
+    async fn fetch_federated_profiles(&self, mris: &[String]) -> Result<HashMap<String, crate::api::models::Profile>> {
         let token = self.tokens.token(consts::RES_MT).await?;
         let url = format!(
             "{}/api/mt/{}/beta/users/fetchFederated?edEnabled=false&includeDisabledAccounts=true",
@@ -1447,7 +1455,14 @@ impl TeamsClient {
         Ok(parsed
             .value
             .into_iter()
-            .filter_map(|u| Some((u.mri?, u.display_name?)))
+            .filter_map(|u| {
+                let profile = crate::api::models::Profile {
+                    name: u.display_name?,
+                    email: u.email.filter(|e| !e.is_empty()),
+                    organisation: u.tenant_name.filter(|t| !t.is_empty()),
+                };
+                Some((u.mri?, profile))
+            })
             .collect())
     }
 
