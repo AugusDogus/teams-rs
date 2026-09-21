@@ -347,6 +347,7 @@ impl AppRoot {
                 .child(icon(glyph, 13., t.text_tertiary))
                 .child(div().min_w_0().truncate().text_size(px(12.)).text_color(if muted { t.text_secondary } else { t.text }).child(text))
         };
+        let has_facts = !lines.is_empty() || clock.is_some();
         let mut facts = v_flex().mx(px(14.)).mt(px(10.)).px(px(12.)).py(px(8.)).gap(px(6.)).rounded(px(8.)).bg(t.inset);
         for line in lines {
             facts = facts.child(fact("clock", line, false));
@@ -385,6 +386,8 @@ impl AppRoot {
         if !c.manager_name.is_empty() {
             contact = contact.child(fact("users", format!("Reports to {}", c.manager_name), true));
         }
-        v_flex().child(facts).child(contact).into_any_element()
+        // Nothing known of their presence or hours (someone from another
+        // organisation): no empty box for it.
+        v_flex().when(has_facts, |d| d.child(facts)).child(contact).into_any_element()
     }
 }

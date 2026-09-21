@@ -68,14 +68,18 @@ async fn main() -> Result<()> {
                 println!("{indent}{style}{}", p.text);
             }
         }
+        // Presence of me, or of the given object ids: `presence [id…]`.
         "presence" => {
-            for p in client.get_presence(&[me]).await? {
+            let ids: Vec<String> = std::env::args().skip(2).map(|id| format!("8:orgid:{id}")).collect();
+            let ids = if ids.is_empty() { vec![me] } else { ids };
+            for p in client.get_presence(&ids).await? {
                 let pr = p.presence.unwrap_or_default();
                 println!(
-                    "{}: availability={:?} activity={:?} note={:?} location={:?}",
+                    "{}: availability={:?} activity={:?} lastActive={:?} note={:?} location={:?}",
                     p.mri,
                     pr.availability,
                     pr.activity,
+                    pr.last_active_time,
                     pr.note.map(|n| n.message),
                     pr.work_location.map(|w| w.location)
                 );
@@ -234,6 +238,25 @@ async fn main() -> Result<()> {
                     println!("topic of {conv} is now {arg:?}");
                 }
                 other => anyhow::bail!("unknown members action {other}"),
+            }
+        }
+        // The people picker's search: `people <query>` (read-only).
+        "people" => {
+            let q = std::env::args().nth(2).context("people <query>")?;
+            for p in client.search_people(&q).await? {
+                println!("{} | {} | {:?}", p.object_id, p.display_name, p.email);
+            }
+        }
+        // The account behind an address: `account <email>` (read-only).
+        "account" => {
+            let e = std::env::args().nth(2).context("account <email>")?;
+            println!("{:?}", client.accounts_by_email(std::slice::from_ref(&e)).await?);
+        }
+        // The picker's user search, raw: `users <query>` (read-only).
+        "users" => {
+            let q = std::env::args().nth(2).context("users <query>")?;
+            for p in client.search_users(&q).await? {
+                println!("{} | {} | {:?}", p.object_id, p.display_name, p.email);
             }
         }
         "people-card" => {

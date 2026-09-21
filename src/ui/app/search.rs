@@ -38,7 +38,15 @@ impl AppRoot {
         let q2 = q.clone();
         self.spawn_api(
             cx,
-            async move { client.search_people(&q).await },
+            // The picker's own search, whose results are accounts a chat
+            // can take; an address it doesn't know is looked up as one.
+            async move {
+                let people = client.search_users(&q).await?;
+                if people.is_empty() && q.contains('@') {
+                    return client.accounts_by_email(std::slice::from_ref(&q)).await;
+                }
+                Ok(people)
+            },
             |this, result, cx| {
                 if let Ok(people) = result {
                     this.people_results = people;

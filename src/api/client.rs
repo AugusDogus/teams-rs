@@ -1426,6 +1426,77 @@ impl TeamsClient {
         Ok(profiles)
     }
 
+    /// The people picker's search (`users/searchV2`, as the web client's
+    /// picker asks for people to add to a chat or call): in-tenant users,
+    /// guests (someone from another organisation invited in has one, and
+    /// it is what a chat with them takes), bots. The mail-backed people
+    /// search lists contacts that are no account at all.
+    pub async fn search_users(&self, query: &str) -> Result<Vec<crate::api::models::Person>> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let text = self.search_users_raw(query).await?;
+        let parsed: FetchUsersResponse = serde_json::from_str(&text).context("parsing user search response")?;
+        Ok(parsed
+            .value
+            .into_iter()
+            .filter_map(|u| {
+                let object_id = u.mri.as_deref()?.strip_prefix("8:orgid:")?.to_string();
+                Some(crate::api::models::Person { object_id, display_name: u.display_name.unwrap_or_default(), email: u.email.filter(|e| !e.is_empty()) })
+            })
+            .collect())
+    }
+
+    async fn search_users_raw(&self, query: &str) -> Result<String> {
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!(
+            "{}/api/mt/{}/beta/users/searchV2?includeDLs=false&enableGuest=true&includeBots=true&searchRoom=true&searchExternalContacts=true&includeMTOUsers=true&skypeTeamsInfo=true&source=addToCall",
+            consts::API_BASE,
+            consts::REGION
+        );
+        trace_request("POST", &url);
+        let resp = self.http.post(&url).bearer_auth(token).header("Content-Type", "application/json;charset=UTF-8").body(query.to_string()).send().await.context("user search request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading user search body")?;
+        if !status.is_success() {
+            bail!("user search returned {status}: {}", truncate(&text));
+        }
+        Ok(text)
+    }
+
+    /// The accounts behind email addresses (`fetchShortProfile`, as the
+    /// web client resolves a picked address): object id, name, and for
+    /// someone outside the tenant their organisation. The people search
+    /// names a person by a mailbox contact whose id is not their account;
+    /// this is what an add or a chat must use.
+    pub async fn accounts_by_email(&self, emails: &[String]) -> Result<Vec<crate::api::models::Person>> {
+        if emails.is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!(
+            "{}/api/mt/{}/beta/users/fetchShortProfile?isMailAddress=true&enableGuest=true&skypeTeamsInfo=true&canBeSmtpAddress=false&includeIBBarredUsers=true&includeDisabledAccounts=true",
+            consts::API_BASE,
+            consts::REGION
+        );
+        trace_request("POST", &url);
+        let resp = self.http.post(&url).bearer_auth(token).json(&emails).send().await.context("account lookup request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading account lookup body")?;
+        if !status.is_success() {
+            bail!("account lookup returned {status}: {}", truncate(&text));
+        }
+        let parsed: FetchUsersResponse = serde_json::from_str(&text).context("parsing account lookup response")?;
+        Ok(parsed
+            .value
+            .into_iter()
+            .filter_map(|u| {
+                let object_id = u.mri.as_deref()?.strip_prefix("8:orgid:")?.to_string();
+                Some(crate::api::models::Person { object_id, display_name: u.display_name.unwrap_or_default(), email: u.email.filter(|e| !e.is_empty()) })
+            })
+            .collect())
+    }
+
     /// People outside the tenant (`fetchFederated`, as the web client calls
     /// it for external chat members): name, address and organisation.
     async fn fetch_federated_profiles(&self, mris: &[String]) -> Result<HashMap<String, crate::api::models::Profile>> {
