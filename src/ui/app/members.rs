@@ -13,38 +13,24 @@ impl AppRoot {
         self.refresh_presence(cx);
     }
 
+    /// Add people to `conv`. A 1:1 can't take a third: as the official
+    /// client does, a new group of the pair and whoever is picked is made
+    /// instead (the 1:1's history stays where it is), so the palette opens
+    /// on the new-group pick with the other person already in it.
     pub(super) fn open_add_people(&mut self, conv: String, window: &mut Window, cx: &mut Context<Self>) {
         chat!(self).members_menu = None;
         self.search_open = true;
-        self.enter_search_mode(SearchMode::AddMember(conv), window, cx);
+        let other = self.find_chat(&conv).and_then(|c| c.user_id.clone().map(|uid| (uid, c.title.clone())));
+        match other {
+            Some((uid, name)) => {
+                self.enter_search_mode(SearchMode::NewGroup, window, cx);
+                self.group_draft.push(Person { object_id: uid, display_name: name, email: None });
+            }
+            None => self.enter_search_mode(SearchMode::AddMember(conv), window, cx),
+        }
     }
 
-    /// Add `person` to `conv`. A 1:1 can't take a third: as the official
-    /// client does, a new group chat of the pair and the newcomer is made
-    /// and opened instead (the 1:1's history stays where it is).
     pub(super) fn add_member(&mut self, conv: String, person: Person, cx: &mut Context<Self>) {
-        let other = self.find_chat(&conv).and_then(|c| c.user_id.clone());
-        if let Some(other) = other {
-            let client = self.client.clone();
-            let name = person.display_name.clone();
-            let members = vec![self.my_id.clone(), other, person.object_id.clone()];
-            let pane = self.pane;
-            self.status = Some(format!("Starting a group with {name}…"));
-            cx.notify();
-            self.spawn_api(cx, async move { client.create_group_chat(&members).await }, move |this, result, cx| {
-                this.enter(pane);
-                match result {
-                    Ok(thread) => {
-                        this.status = None;
-                        this.select_conversation(thread, name.clone(), cx);
-                    }
-                    Err(e) => this.status = Some(format!("Couldn't start a group with {name}: {e:#}")),
-                }
-                this.after_membership_change(cx);
-                cx.notify();
-            });
-            return;
-        }
         let share = chat!(self).add_history.share_history_time();
         let client = self.client.clone();
         let name = person.display_name.clone();
@@ -55,6 +41,44 @@ impl AppRoot {
             match result {
                 Ok(()) => this.status = Some(format!("Added {name}")),
                 Err(e) => this.status = Some(format!("Couldn't add {name}: {e:#}")),
+            }
+            this.after_membership_change(cx);
+            cx.notify();
+        });
+    }
+
+    /// A new group chat of `people` and me, opened once made.
+    pub(super) fn create_group(&mut self, people: Vec<Person>, cx: &mut Context<Self>) {
+        if people.len() < 2 {
+            return;
+        }
+        let client = self.client.clone();
+        let names: Vec<String> = people.iter().map(|p| p.display_name.clone()).collect();
+        let title = names.join(", ");
+        let mut members = vec![self.my_id.clone()];
+        members.extend(people.iter().map(|p| p.object_id.clone()));
+        let pane = self.pane;
+        self.status = Some(format!("Starting a group with {title}…"));
+        cx.notify();
+        let member_ids = members.clone();
+        self.spawn_api(cx, async move { client.create_group_chat(&members).await }, move |this, result, cx| {
+            this.enter(pane);
+            match result {
+                Ok(thread) => {
+                    this.status = None;
+                    // The sidebar learns the group only with the next sync:
+                    // a row for it now, so it opens as a chat of its own
+                    // (its header, composer and members) the moment it exists.
+                    let mut row = super::vm::synthesize_chat(&thread, &this.my_id, &this.my_name);
+                    row.title = title.clone();
+                    row.titled = false;
+                    row.member_ids = member_ids.iter().filter(|id| **id != this.my_id).cloned().collect();
+                    row.last_time = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+                    this.recent.retain(|c| c.id != thread);
+                    this.recent.insert(0, row);
+                    this.select_conversation(thread, title.clone(), cx);
+                }
+                Err(e) => this.status = Some(format!("Couldn't start the group: {e:#}")),
             }
             this.after_membership_change(cx);
             cx.notify();

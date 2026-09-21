@@ -213,6 +213,8 @@ enum SearchMode {
     AddMember(String),
     /// People to bring into the call.
     AddToCall,
+    /// People to make a new group chat of, several picked before it is made.
+    NewGroup,
 }
 
 /// The official client's choice when adding people: none of the chat's
@@ -1216,6 +1218,8 @@ pub struct AppRoot {
     /// id (used to size the lightbox precisely for zooming).
     msg_image_dims: HashMap<String, (f32, f32)>,
     people_results: Vec<Person>,
+    /// The people picked so far for a new group (`SearchMode::NewGroup`).
+    group_draft: Vec<Person>,
     message_hits: Vec<MessageHit>,
     recent_shown: usize,
     sidebar_collapsed: bool,
@@ -1884,7 +1888,7 @@ impl AppRoot {
                 this.search_query = input.read(cx).value().to_string();
                 this.search_ix = 0;
                 this.search_scroll.set_offset(gpui::Point::default());
-                if matches!(this.search_mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall) {
+                if matches!(this.search_mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup) {
                     this.run_people_search(cx);
                 }
                 cx.notify();
@@ -2170,6 +2174,7 @@ impl AppRoot {
             preview_backfilled: HashMap::new(),
             msg_image_dims: HashMap::new(),
             people_results: Vec::new(),
+            group_draft: Vec::new(),
             message_hits: Vec::new(),
             recent_shown: RECENT_PAGE,
             sidebar_collapsed: false,
@@ -3112,8 +3117,12 @@ impl Render for AppRoot {
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Backspace, window, cx| {
-                // Backspace on an empty field steps a submenu back to the root.
-                if this.search_open && this.search_query.is_empty() && this.search_mode != SearchMode::All {
+                // Backspace on an empty field takes back the last person
+                // picked for a group, else steps a submenu back to the root.
+                if this.search_open && this.search_query.is_empty() && this.search_mode == SearchMode::NewGroup && this.group_draft.pop().is_some() {
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if this.search_open && this.search_query.is_empty() && this.search_mode != SearchMode::All {
                     this.enter_search_mode(SearchMode::All, window, cx);
                     cx.stop_propagation();
                 }

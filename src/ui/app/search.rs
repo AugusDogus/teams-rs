@@ -99,6 +99,7 @@ impl AppRoot {
     /// start with an empty field.
     pub(super) fn enter_search_mode(&mut self, mode: SearchMode, window: &mut Window, cx: &mut Context<Self>) {
         self.search_mode = mode;
+        self.group_draft.clear();
         self.search.update(cx, |state, cx| state.set_value("", window, cx));
         self.search_query.clear();
         self.people_results.clear();
@@ -135,12 +136,35 @@ impl AppRoot {
                     .collect();
                 groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items });
             }
-            SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall => {
+            SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup => {
                 let mode = self.search_mode.clone();
                 let action_for = move |p: Person| match mode {
                     SearchMode::AddMember(_) => PaletteAction::AddMember(p),
                     SearchMode::AddToCall => PaletteAction::AddToCall(p),
+                    SearchMode::NewGroup => PaletteAction::PickForGroup(p),
                     _ => PaletteAction::OpenPerson(p),
+                };
+                // A new group: the making of it heads the list once two
+                // are picked (one would be a 1:1); the picked are left out
+                // of the people below.
+                let picked: HashSet<String> = if self.search_mode == SearchMode::NewGroup {
+                    if self.group_draft.len() >= 2 {
+                        let names: Vec<&str> = self.group_draft.iter().map(|p| p.display_name.as_str()).collect();
+                        groups.push(PaletteGroup {
+                            label: "New group",
+                            items: vec![PaletteItem {
+                                id: SharedString::from("new-group-create"),
+                                leading: div().size(px(26.)).rounded_full().bg(t.accent).flex().items_center().justify_center().child(icon("users", 14., gpui::white())).into_any_element(),
+                                title: div().child(format!("Create group with {}", names.join(", "))).into_any_element(),
+                                subtitle: Some(format!("{} people and you", names.len())),
+                                trailing: None,
+                                action: PaletteAction::CreateGroup,
+                            }],
+                        });
+                    }
+                    self.group_draft.iter().map(|p| p.object_id.clone()).chain(std::iter::once(self.my_id.clone())).collect()
+                } else {
+                    HashSet::new()
                 };
                 if q.is_empty() {
                     // The people from the recent 1:1 chats, newest first.
@@ -149,7 +173,7 @@ impl AppRoot {
                         .recent
                         .iter()
                         .filter_map(|c| c.user_id.clone().map(|uid| (uid, c)))
-                        .filter(|(uid, _)| seen.insert(uid.clone()))
+                        .filter(|(uid, _)| !picked.contains(uid) && seen.insert(uid.clone()))
                         .take(12)
                         .map(|(uid, c)| {
                             let person = Person { object_id: uid.clone(), display_name: c.title.clone(), email: None };
@@ -168,6 +192,7 @@ impl AppRoot {
                     let items: Vec<PaletteItem> = self
                         .people_results
                         .iter()
+                        .filter(|p| !picked.contains(&p.object_id))
                         .map(|p| PaletteItem {
                             id: SharedString::from(format!("sr-p-{}", p.object_id)),
                             leading: self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 26., cx),
@@ -205,8 +230,9 @@ impl AppRoot {
             SearchMode::All => {
                 let primary = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
                 let theme_title = if self.dark { "Switch to the light theme" } else { "Switch to the dark theme" };
-                let actions: [(&str, &str, AnyElement, Option<String>, PaletteAction); 7] = [
+                let actions: [(&str, &str, AnyElement, Option<String>, PaletteAction); 8] = [
                     ("act-new", "New chat", icon("square-pen", 15., t.text_secondary).into_any_element(), Some(format!("{primary}N")), PaletteAction::Submenu(SearchMode::People)),
+                    ("act-new-group", "New group", icon("users", 15., t.text_secondary).into_any_element(), None, PaletteAction::Submenu(SearchMode::NewGroup)),
                     ("act-calendar", "Calendar", Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary}4")), PaletteAction::Calendar),
                     ("act-activity", "Activity", Icon::new(IconName::Bell).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary}1")), PaletteAction::Activity),
                     ("act-meeting", "New meeting", icon("meeting", 15., t.text_secondary).into_any_element(), None, PaletteAction::NewMeeting),
@@ -387,6 +413,23 @@ impl AppRoot {
                 self.close_search(cx);
                 self.add_to_call(person, cx);
             }
+            PaletteAction::PickForGroup(person) => {
+                if !self.group_draft.iter().any(|p| p.object_id == person.object_id) {
+                    self.group_draft.push(person);
+                }
+                // Back to an empty field for the next name, the mode kept.
+                self.search.update(cx, |state, cx| state.set_value("", window, cx));
+                self.search_query.clear();
+                self.people_results.clear();
+                self.search_ix = 0;
+                self.search_focus_pending = true;
+                cx.notify();
+            }
+            PaletteAction::CreateGroup => {
+                let picked = std::mem::take(&mut self.group_draft);
+                self.close_search(cx);
+                self.create_group(picked, cx);
+            }
             PaletteAction::NewMeeting => {
                 self.close_search(cx);
                 self.show_calendar(cx);
@@ -428,6 +471,7 @@ impl AppRoot {
         let crumb: Option<&str> = match &self.search_mode {
             SearchMode::All => None,
             SearchMode::People => Some("New chat"),
+            SearchMode::NewGroup => Some("New group"),
             SearchMode::Forward(_) => Some("Forward to"),
             SearchMode::Status => Some("Set status"),
             SearchMode::AddMember(_) => Some("Add people"),
@@ -468,8 +512,8 @@ impl AppRoot {
                     .text_size(px(13.))
                     .text_color(t.text_tertiary)
                     .child(match (&self.search_mode, q.is_empty()) {
-                        (SearchMode::People | SearchMode::AddMember(_), true) => "Type a name to find someone",
-                        (SearchMode::People | SearchMode::AddMember(_), false) if q.len() < 2 => "Keep typing…",
+                        (SearchMode::People | SearchMode::AddMember(_) | SearchMode::NewGroup, true) => "Type a name to find someone",
+                        (SearchMode::People | SearchMode::AddMember(_) | SearchMode::NewGroup, false) if q.len() < 2 => "Keep typing…",
                         (_, false) => "No matches",
                         _ => "Nothing here yet",
                     }),
@@ -618,6 +662,37 @@ impl AppRoot {
                         )
                     },
                     )
+                    // The people picked for the new group, each with a way out.
+                    .when(self.search_mode == SearchMode::NewGroup && !self.group_draft.is_empty(), |d| {
+                        let mut row = h_flex().px(px(12.)).py(px(6.)).gap(px(6.)).flex_wrap().items_center().border_b_1().border_color(t.border);
+                        for (ix, p) in self.group_draft.iter().enumerate() {
+                            row = row.child(
+                                h_flex()
+                                    .id(SharedString::from(format!("group-pick-{}", p.object_id)))
+                                    .h(px(24.))
+                                    .pl(px(4.))
+                                    .pr(px(6.))
+                                    .gap(px(5.))
+                                    .items_center()
+                                    .rounded_full()
+                                    .bg(t.sidebar_item_background)
+                                    .text_size(px(12.))
+                                    .text_color(t.text)
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(t.overlay_strong))
+                                    .child(self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 18., cx))
+                                    .child(self.name_el(&p.display_name))
+                                    .child(icon("x", 11., t.text_tertiary))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if ix < this.group_draft.len() {
+                                            this.group_draft.remove(ix);
+                                        }
+                                        cx.notify();
+                                    })),
+                            );
+                        }
+                        d.child(row)
+                    })
                     .child(results)
                     .child(
                         h_flex()
@@ -659,6 +734,10 @@ enum PaletteAction {
     OpenPerson(Person),
     AddMember(Person),
     AddToCall(Person),
+    /// Into the new group's draft (the palette stays open).
+    PickForGroup(Person),
+    /// The group of the draft and me.
+    CreateGroup,
     NewMeeting,
     ForwardTo { conv: String, msg_id: String },
     Submenu(SearchMode),
