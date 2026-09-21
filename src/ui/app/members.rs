@@ -47,9 +47,29 @@ impl AppRoot {
         });
     }
 
-    /// A new group chat of `people` and me, opened once made.
+    /// A new group chat of `people` and me, opened once made; an unnamed
+    /// group of exactly these people that already exists is opened
+    /// instead, as Teams does rather than making a second.
     pub(super) fn create_group(&mut self, people: Vec<Person>, cx: &mut Context<Self>) {
         if people.len() < 2 {
+            return;
+        }
+        let wanted: HashSet<&str> = people.iter().map(|p| p.object_id.as_str()).collect();
+        let existing = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
+            .find(|c| {
+                c.user_id.is_none()
+                    && !c.titled
+                    && !c.is_meeting()
+                    && c.member_ids.len() == wanted.len()
+                    && c.member_ids.iter().all(|id| wanted.contains(id.as_str()))
+            })
+            .map(|c| (c.id.clone(), c.title.clone()));
+        if let Some((id, title)) = existing {
+            self.select_conversation(id, title, cx);
             return;
         }
         let client = self.client.clone();
