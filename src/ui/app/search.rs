@@ -533,7 +533,11 @@ impl AppRoot {
                             })
                             .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
                     )
-                    .when(matches!(self.search_mode, SearchMode::AddMember(_)), |d| {
+                    // Sharing history is a group's choice; a 1:1 makes a
+                    // new group, which starts empty.
+                    .when(
+                        matches!(&self.search_mode, SearchMode::AddMember(conv) if self.find_chat(conv).is_some_and(|c| c.user_id.is_none())),
+                        |d| {
                         let mode = chat!(self).add_history;
                         let days = match mode {
                             HistoryShare::Days(n) => n,
@@ -604,7 +608,8 @@ impl AppRoot {
                                     cx.notify();
                                 }))),
                         )
-                    })
+                    },
+                    )
                     .child(results)
                     .child(
                         h_flex()

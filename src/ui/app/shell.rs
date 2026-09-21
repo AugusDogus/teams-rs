@@ -303,6 +303,30 @@ impl AppRoot {
                                 this.start_call(&mri, cx);
                             })),
                     )
+                    // Add people: a group of the two of us and whoever is
+                    // picked, as the official client's 1:1 header offers.
+                    .child(
+                        div()
+                            .id("dm-add-people-btn")
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .active(|d| d.opacity(0.65))
+                            .child(icon("users", 13., t.text_tertiary))
+                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Add people").build(window, cx))
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener({
+                                let conv = chat.id.clone();
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_add_people(conv.clone(), window, cx);
+                                }
+                            })),
+                    )
                     .into_any_element(),
             );
         }
@@ -457,8 +481,11 @@ impl AppRoot {
         people[1..].sort_by_key(|a| a.1.to_lowercase());
         let mut list = menu::panel(&t).min_w(px(240.)).max_h(px(420.));
         list = list.child(menu::heading(&t, format!("{} members", people.len())));
-        // A group (not a 1:1, not a meeting chat) can be changed here.
+        // A group (not a 1:1, not a meeting chat) can be changed here; a
+        // 1:1 with someone else can have people added, which makes a group
+        // of everyone (see `add_member`).
         let group = chat.filter(|c| c.user_id.is_none() && !c.is_meeting()).map(|c| c.id.clone());
+        let direct = chat.filter(|c| c.user_id.as_deref().is_some_and(|u| u != self.my_id)).map(|c| c.id.clone());
         let hover_bg = t.overlay;
         let mut rows = v_flex().id("members-list").gap(px(1.)).overflow_y_scroll().max_h(px(370.));
         for (id, name) in people {
@@ -511,6 +538,11 @@ impl AppRoot {
             );
         }
         list = list.child(rows);
+        if let Some(conv) = direct {
+            list = list.child(menu::separator(&t)).child(menu::icon_row(&t, "members-add", "users", "Add people").on_click(cx.listener(
+                move |this, _, window, cx| this.open_add_people(conv.clone(), window, cx),
+            )));
+        }
         if let Some(conv) = group {
             let action = |id: &'static str, glyph: &'static str, label: String| menu::icon_row(&t, id, glyph, label);
             let leave_label = if chat!(self).leave_armed { "Leave the chat? Click again".to_string() } else { "Leave".to_string() };

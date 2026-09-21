@@ -19,7 +19,32 @@ impl AppRoot {
         self.enter_search_mode(SearchMode::AddMember(conv), window, cx);
     }
 
+    /// Add `person` to `conv`. A 1:1 can't take a third: as the official
+    /// client does, a new group chat of the pair and the newcomer is made
+    /// and opened instead (the 1:1's history stays where it is).
     pub(super) fn add_member(&mut self, conv: String, person: Person, cx: &mut Context<Self>) {
+        let other = self.find_chat(&conv).and_then(|c| c.user_id.clone());
+        if let Some(other) = other {
+            let client = self.client.clone();
+            let name = person.display_name.clone();
+            let members = vec![self.my_id.clone(), other, person.object_id.clone()];
+            let pane = self.pane;
+            self.status = Some(format!("Starting a group with {name}…"));
+            cx.notify();
+            self.spawn_api(cx, async move { client.create_group_chat(&members).await }, move |this, result, cx| {
+                this.enter(pane);
+                match result {
+                    Ok(thread) => {
+                        this.status = None;
+                        this.select_conversation(thread, name.clone(), cx);
+                    }
+                    Err(e) => this.status = Some(format!("Couldn't start a group with {name}: {e:#}")),
+                }
+                this.after_membership_change(cx);
+                cx.notify();
+            });
+            return;
+        }
         let share = chat!(self).add_history.share_history_time();
         let client = self.client.clone();
         let name = person.display_name.clone();
