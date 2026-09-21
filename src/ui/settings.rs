@@ -463,13 +463,12 @@ impl AppRoot {
             // has it, its arrow where the sidebar's gear sits so a stray
             // click on Settings is undone without moving the mouse.
             .child(
+                // No rule over it: T3 Code's sidebar footer has none.
                 div()
                     .h(px(44.))
                     .px(px(9.))
                     .flex()
                     .items_center()
-                    .border_t_1()
-                    .border_color(theme.sidebar_border)
                     .child(
                         div()
                             .id("settings-back")
