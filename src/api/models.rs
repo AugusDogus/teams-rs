@@ -121,14 +121,32 @@ pub struct Chat {
     pub meeting_information: Option<MeetingInformation>,
     #[serde(default)]
     pub chat_type: Option<String>,
+    /// When the thread last changed (epoch ms): an empty group's place in
+    /// the list, having no message to take it from.
+    #[serde(default)]
+    pub version: Option<f64>,
 }
 
 impl Chat {
     /// Whether the chat list shows this chat: something has been said in
-    /// it, and the user hasn't hidden it since.
+    /// it (or it is a group chat made and not yet written in, which the
+    /// official client keeps out of the list, and this one shows: a group
+    /// you made is yours to find), and the user hasn't hidden it since.
     pub fn listed(&self) -> bool {
         let has_message = self.last_message.as_ref().is_some_and(|m| m.compose_time.is_some());
-        has_message && !self.hidden_by_user()
+        (has_message || self.is_empty_group()) && !self.hidden_by_user()
+    }
+
+    /// A plain group chat (not a 1:1, not a meeting's) with no message in
+    /// it yet.
+    pub fn is_empty_group(&self) -> bool {
+        let has_message = self.last_message.as_ref().is_some_and(|m| m.compose_time.is_some());
+        !has_message
+            && !self.is_one_on_one
+            && self.meeting_information.is_none()
+            && !self.id.starts_with("19:meeting_")
+            && self.chat_type.as_deref() != Some("meeting")
+            && self.members.len() >= 3
     }
 
     /// Hidden by the user and nothing said since: the chat stays out of

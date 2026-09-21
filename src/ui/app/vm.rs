@@ -327,10 +327,13 @@ pub(super) fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashM
                 "Group chat".into()
             }
         });
-    let preview = last
+    let mut preview = last
         .and_then(|m| m.content.as_deref())
         .map(|html| Preview::line(html, c.is_last_message_from_me))
         .unwrap_or_default();
+    if c.is_empty_group() {
+        preview.text = "No messages yet".into();
+    }
     ChatVm {
         id: c.id.clone(),
         title,
@@ -342,7 +345,9 @@ pub(super) fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashM
         member_ids,
         titled,
         members_label: group_name.unwrap_or_default(),
-        last_time: last.and_then(|m| m.compose_time.clone()),
+        last_time: last.and_then(|m| m.compose_time.clone()).or_else(|| {
+            c.is_empty_group().then_some(c.version).flatten().and_then(|v| chrono::DateTime::<chrono::Utc>::from_timestamp_millis(v as i64)).map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        }),
         last_id: last.and_then(|m| m.id.clone()),
         muted: c.is_muted,
         private_channel: false,
