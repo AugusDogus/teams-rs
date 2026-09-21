@@ -3121,6 +3121,14 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 }
             }))
+            // Tab completes the picker's chosen person (the composer binds
+            // it to indenting, which a mention in progress outranks).
+            .capture_action(cx.listener(|this, _: &gpui_component::input::IndentInline, _, cx| {
+                if chat!(this).mention_picker.is_some() {
+                    this.pick_selected_mention(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
                 if chat!(this).mention_picker.is_some() {
                     this.set_mention_picker(None, cx);

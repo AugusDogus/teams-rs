@@ -530,6 +530,19 @@ impl AppRoot {
     /// (whose roster isn't loaded), everyone we know by name. `(object id,
     /// name)`, by name.
     pub(super) fn mention_candidates(&self) -> Vec<(String, String)> {
+        // A thread: the people in it, the root's author and everyone who
+        // has replied (a channel's chat is not listed, so this would have
+        // fallen through to everyone known).
+        if chat!(self).selected.as_deref().is_some_and(|id| id.contains(";messageid=")) {
+            let mut people: Vec<(String, String)> = chat!(self)
+                .messages
+                .iter()
+                .filter_map(|m| m.sender_id.clone().filter(|id| *id != self.my_id).map(|id| (id, m.sender.clone())))
+                .collect();
+            people.sort_by_key(|a| a.1.to_lowercase());
+            people.dedup_by(|a, b| a.0 == b.0);
+            return people;
+        }
         let chat = chat!(self).selected.as_deref().and_then(|id| self.find_chat(id));
         let ids: Vec<String> = match chat {
             Some(c) if c.user_id.is_some() => c.user_id.clone().into_iter().collect(),
