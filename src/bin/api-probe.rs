@@ -259,14 +259,16 @@ async fn main() -> Result<()> {
                 println!("{} | {} | {:?}", p.object_id, p.display_name, p.email);
             }
         }
-        // A channel's roster from Graph, raw: `channel-members <group id> <channel id>` (read-only).
-        "channel-members" => {
-            let group = std::env::args().nth(2).context("channel-members <group id> <channel id>")?;
-            let channel = std::env::args().nth(3).context("channel-members <group id> <channel id>")?;
-            let text = client.graph_get_raw(&format!("teams/{group}/channels/{}/members?$top=200", urlencoding_probe(&channel))).await?;
-            let v: serde_json::Value = serde_json::from_str(&text)?;
-            let members = v.get("value").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-            println!("{} members; first: {}", members.len(), members.first().map(|m| m.to_string()).unwrap_or_default().chars().take(400).collect::<String>());
+        // A conversation's members from the chat service, as the web
+        // client's mention picker reads them: `thread-members <conv>` (read-only).
+        "thread-members" => {
+            let conv = std::env::args().nth(2).context("thread-members <conv>")?;
+            let pages = client.thread_members_raw(&conv, 50).await?;
+            println!("{} page(s)", pages.len());
+            let v: serde_json::Value = serde_json::from_str(&pages[0])?;
+            println!("keys: {:?}", v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()));
+            let members = v.get("members").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+            println!("{} members on page 1; first: {}", members.len(), members.first().map(|m| m.to_string()).unwrap_or_default().chars().take(500).collect::<String>());
         }
         "people-card" => {
             // The profile card's data for a person, from the People Cards

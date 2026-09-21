@@ -537,27 +537,49 @@ impl AppRoot {
         self.channel_team(channel).map(|_| channel.to_string())
     }
 
-    /// Fetch the current channel's roster once, for its @ picker.
+    /// Fetch the current channel's roster once, for its @ picker, as the
+    /// web client's mention picker reads it: the chat service's thread
+    /// members, named through the profile fetch.
     pub(super) fn ensure_channel_members(&mut self, cx: &mut Context<Self>) {
         let Some(channel) = self.current_channel() else { return };
         if self.channel_members.contains_key(&channel) || !self.channel_members_loading.insert(channel.clone()) {
             return;
         }
-        let Some(group) = self.find_chat(&channel).and_then(|c| c.group_id.clone()) else { return };
         let client = self.client.clone();
-        let (g, c) = (group, channel.clone());
-        self.spawn_api(cx, async move { client.channel_members(&g, &c).await }, move |this, result, cx| {
-            this.channel_members_loading.remove(&channel);
-            match result {
-                Ok(people) => {
-                    this.learn_names(people.iter().map(|p| (p.object_id.as_str(), p.display_name.as_str())));
-                    this.channel_members.insert(channel, people);
-                    // A picker open on it fills in.
-                    this.update_mention_picker(cx);
+        let c = channel.clone();
+        self.spawn_api(
+            cx,
+            async move {
+                let ids = client.thread_members(&c).await?;
+                let mris: Vec<String> = ids.iter().map(|id| format!("8:orgid:{id}")).collect();
+                let names = client.fetch_profiles(&mris).await.unwrap_or_default();
+                Ok(ids
+                    .into_iter()
+                    .map(|id| {
+                        let name = names.get(&format!("8:orgid:{id}")).cloned().unwrap_or_default();
+                        Person { object_id: id, display_name: name, email: None }
+                    })
+                    .collect::<Vec<Person>>())
+            },
+            move |this, result, cx| {
+                this.channel_members_loading.remove(&channel);
+                match result {
+                    Ok(mut people) => {
+                        for p in &mut people {
+                            if p.display_name.is_empty() {
+                                p.display_name = this.names.get(&p.object_id).cloned().unwrap_or_default();
+                            }
+                        }
+                        people.retain(|p| !p.display_name.is_empty());
+                        this.learn_names(people.iter().map(|p| (p.object_id.as_str(), p.display_name.as_str())));
+                        this.channel_members.insert(channel, people);
+                        // A picker open on it fills in.
+                        this.update_mention_picker(cx);
+                    }
+                    Err(e) => log::warn!("channel members for {channel}: {e:#}"),
                 }
-                Err(e) => log::warn!("channel members for {channel}: {e:#}"),
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn mention_candidates(&self) -> Vec<(String, String)> {
@@ -607,6 +629,9 @@ impl AppRoot {
 
     /// Recompute the mention picker from the composer's text and cursor.
     pub(super) fn update_mention_picker(&mut self, cx: &mut Context<Self>) {
+        // A channel restored at launch was never opened through
+        // `select_conversation`: its roster is asked for here, once.
+        self.ensure_channel_members(cx);
         let (text, cursor) = {
             let state = chat!(self).input.read(cx);
             (state.value().to_string(), state.cursor())

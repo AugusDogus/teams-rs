@@ -965,28 +965,53 @@ impl TeamsClient {
 
     // ---- Microsoft Graph: calendars beyond the Teams feed ----
 
-    /// A channel's roster from Graph (`teams/{group}/channels/{channel}/members`,
-    /// every page): the people an @ in the channel may name.
-    pub async fn channel_members(&self, group_id: &str, channel_id: &str) -> Result<Vec<crate::api::models::Person>> {
-        let mut path = format!("teams/{group_id}/channels/{}/members?$top=200", urlencode(channel_id));
-        let mut people = Vec::new();
-        for _ in 0..20 {
-            let text = self.graph_get(&path).await?;
-            let v: serde_json::Value = serde_json::from_str(&text).context("parsing the channel's members")?;
-            for m in v.get("value").and_then(|v| v.as_array()).into_iter().flatten() {
-                let Some(id) = m.get("userId").and_then(|u| u.as_str()) else { continue };
-                people.push(crate::api::models::Person {
-                    object_id: id.to_string(),
-                    display_name: m.get("displayName").and_then(|d| d.as_str()).unwrap_or_default().to_string(),
-                    email: m.get("email").and_then(|e| e.as_str()).map(String::from),
-                });
+    /// A conversation's members as the web client's mention picker reads
+    /// them: the chat service's thread members, every page, User, Admin and
+    /// Guest roles (a channel's thread: the team's roster). Raw JSON pages.
+    pub async fn thread_members_raw(&self, conv_id: &str, page_size: u32) -> Result<Vec<String>> {
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let mut url = format!(
+            "{}/api/chatsvc/{}/v1/threads/{}/members?view=msnp24Equivalent&selectMemberRoles=User|Admin|Guest&pageSize={page_size}",
+            consts::API_BASE,
+            consts::REGION,
+            encode_conv_id(conv_id)
+        );
+        let mut pages = Vec::new();
+        for _ in 0..50 {
+            trace_request("GET", &url);
+            let resp = self.http.get(&url).bearer_auth(&token).send().await.context("thread members request failed")?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                bail!("thread members returned {status}: {}", truncate(&text));
             }
-            match v.get("@odata.nextLink").and_then(|n| n.as_str()) {
-                Some(next) => path = next.split("/v1.0/").nth(1).unwrap_or(next).to_string(),
-                None => break,
+            let next = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("nextLink").and_then(|n| n.as_str()).map(String::from));
+            pages.push(text);
+            match next {
+                Some(n) if !n.is_empty() => url = n,
+                _ => break,
             }
         }
-        Ok(people)
+        Ok(pages)
+    }
+
+    /// A conversation's members' object ids (see [`Self::thread_members_raw`]):
+    /// people only, with the roles the web client's mention picker takes.
+    pub async fn thread_members(&self, conv_id: &str) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for page in self.thread_members_raw(conv_id, 200).await? {
+            let v: serde_json::Value = serde_json::from_str(&page).context("parsing thread members")?;
+            for m in v.get("members").and_then(|m| m.as_array()).into_iter().flatten() {
+                let role = m.get("role").and_then(|r| r.as_str()).unwrap_or("");
+                if !matches!(role, "User" | "Admin" | "Guest") {
+                    continue;
+                }
+                if let Some(id) = m.get("id").and_then(|i| i.as_str()).and_then(|i| i.strip_prefix("8:orgid:")) {
+                    ids.push(id.to_string());
+                }
+            }
+        }
+        Ok(ids)
     }
 
     /// A channel's files folder: the drive it lives in and the folder's
