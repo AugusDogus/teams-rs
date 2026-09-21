@@ -1,60 +1,17 @@
 --- a/crates/base/src/text_selection.rs
 +++ b/crates/base/src/text_selection.rs
-@@ -1152,12 +1152,37 @@
+@@ -1152,7 +1152,9 @@
          // The ends of a selection outlive their paint: a participant a
          // virtual list has scrolled out is kept (its text state must still
          // be alive) so the selection spanning it survives, and comes back
 -        // as itself when it is painted again.
-+        // as itself when it is painted again. So does everything between
-+        // the ends in document order: a selection dragged across more than
-+        // a screen of a virtual list scrolls its middle out, and a copy
-+        // must still have it.
++        // as itself when it is painted again. What lies between the ends
++        // is not kept: a copy takes it from the host's gap filler (see
++        // `TextSelection::set_copy_gap_filler`), which knows it whole.
          let ends = [self.anchor.as_ref(), self.cursor.as_ref()]
              .into_iter()
              .flatten()
-             .filter_map(SelectionEndpoint::entity_id)
-             .collect::<Vec<_>>();
-+        let span = {
-+            let orders = ends
-+                .iter()
-+                .filter_map(|id| self.participants.get(id))
-+                .map(|registration| registration.registration.document_order)
-+                .collect::<Vec<_>>();
-+            match orders.as_slice() {
-+                [a, b] => Some((*a.min(b), *a.max(b))),
-+                _ => None,
-+            }
-+        };
-+        let between = stale
-+            .iter()
-+            .filter(|(id, _)| {
-+                span.is_some_and(|(lo, hi)| {
-+                    self.participants
-+                        .get(id)
-+                        .is_some_and(|registration| (lo..=hi).contains(&registration.registration.document_order))
-+                })
-+            })
-+            .map(|(id, _)| *id)
-+            .collect::<Vec<_>>();
-         let mounted = self
-             .participants
-             .values()
-@@ -1166,11 +1191,12 @@
-             .reduce(|a, b| a.union(&b));
-         let mut handlers = Vec::new();
-         for (id, participant) in stale {
--            if ends.contains(&id) && participant.upgrade().is_some() {
-+            if (ends.contains(&id) || between.contains(&id)) && participant.upgrade().is_some() {
-+                let is_end = ends.contains(&id);
-                 if let Some(entry) = self.participants.get_mut(&id) {
-                     if !entry.unmounted {
-                         entry.unmounted = true;
--                        if let Some(mounted) = mounted {
-+                        if let (true, Some(mounted)) = (is_end, mounted) {
-                             let mut registration = (*entry.registration).clone();
-                             let far = gpui::px(1.0e6);
-                             registration.bounds.origin.y =
-@@ -1835,16 +1861,91 @@
+@@ -1835,16 +1837,91 @@
  /// Window-level operations for text selection.
  pub struct TextSelection;
  
@@ -147,7 +104,7 @@
      /// Returns whether the window has a geometry selection or any participant
      /// has an active participant-local selection such as select-all.
      pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {
---- a/crates/base/src/lib.rs	2026-09-21 16:58:52.731572957 -0500
+--- a/crates/base/src/lib.rs
 +++ b/crates/base/src/lib.rs
 @@ -150,7 +150,7 @@
      TextSelection, TextSelectionContentKey, TextSelectionCopyHeading, TextSelectionCoverage, TextSelectionEndpoint,
