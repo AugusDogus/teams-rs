@@ -47,6 +47,32 @@ impl Segment {
     }
 }
 
+/// A paragraph's place in the tree (see [`Doc::spans`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub doc_start: usize,
+    pub text_len: usize,
+    /// Whether a marker ends it (the last text may have none).
+    pub marker: bool,
+    pub props: BTreeMap<String, serde_json::Value>,
+}
+
+impl Span {
+    pub fn style(&self) -> Style {
+        match self.props.get("style!reference").and_then(|s| s.as_str()) {
+            Some("Heading 1") => Style::Heading(1),
+            Some("Heading 2") => Style::Heading(2),
+            Some("Heading 3") => Style::Heading(3),
+            Some("Heading 4") => Style::Heading(4),
+            _ => Style::Body,
+        }
+    }
+
+    pub fn list_level(&self) -> Option<u32> {
+        self.props.get("list!reference").and_then(|l| l.as_str()).and_then(|l| l.split(';').next()).and_then(|n| n.parse().ok())
+    }
+}
+
 /// How a paragraph is set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Style {
@@ -196,6 +222,29 @@ impl Doc {
             at += len;
         }
         BTreeMap::new()
+    }
+
+    /// Every paragraph as it sits in the tree: where its text starts, how
+    /// long it is (its marker follows), and the marker's properties. Text
+    /// after the last marker is a paragraph with no marker.
+    pub fn spans(&self) -> Vec<Span> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        let mut start = 0;
+        for seg in &self.segments {
+            match seg {
+                Segment::Text { text, .. } => at += text.chars().count(),
+                Segment::Marker { props } => {
+                    out.push(Span { doc_start: start, text_len: at - start, marker: true, props: props.clone() });
+                    at += 1;
+                    start = at;
+                }
+            }
+        }
+        if at > start {
+            out.push(Span { doc_start: start, text_len: at - start, marker: false, props: BTreeMap::new() });
+        }
+        out
     }
 
     /// The paragraphs, in order. A placeholder paragraph (no text, a

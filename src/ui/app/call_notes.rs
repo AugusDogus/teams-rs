@@ -227,10 +227,14 @@ impl AppRoot {
             cx.notify();
             return;
         };
-        if let Some(op) = crate::notes::edit::edit_op(&mut text.doc, &notes.shown, &value, who) {
+        if let Some(op) = crate::notes::edit::display_edit(&mut text.doc, &notes.shown, &value, who) {
             let _ = out.send(crate::notes::edit::wrap_op(&text.store, op));
         }
+        // What the editor shows is the page's display form, which may not
+        // be what was typed (a lead typed becomes a bullet): the render
+        // brings the editor to it, the cursor carried along.
         notes.shown = value;
+        cx.notify();
     }
 
     /// The notes panel: the page's text in an editor under a header.
@@ -243,7 +247,7 @@ impl AppRoot {
         let mut editor_el: Option<AnyElement> = None;
         if let Some(notes) = self.call_notes.as_mut() {
             if let NotesState::Ready { text, .. } = &notes.state {
-                let page = text.doc.plain_text();
+                let (page, _) = crate::notes::edit::display(&text.doc);
                 let editor = match &notes.editor {
                     Some(e) => e.clone(),
                     None => {
