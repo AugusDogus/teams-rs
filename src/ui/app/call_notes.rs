@@ -251,7 +251,8 @@ impl AppRoot {
                 let editor = match &notes.editor {
                     Some(e) => e.clone(),
                     None => {
-                        let e = cx.new(|cx| TextareaState::new(window, cx).placeholder("Take notes…"));
+                        // As tall as the page (the panel scrolls), never less than a few lines.
+                        let e = cx.new(|cx| TextareaState::new(window, cx).placeholder("Take notes…").auto_grow(6, 4000));
                         e.update(cx, |s, cx| s.set_value(page.clone(), window, cx));
                         notes.shown = page.clone();
                         notes.editor_sub = Some(cx.subscribe(&e, |this, _, ev: &InputEvent, cx| {

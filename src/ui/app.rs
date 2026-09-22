@@ -2314,6 +2314,8 @@ impl AppRoot {
                 muted,
             };
             let roster = vec![person("8:orgid:stand-in-1", "Dana Whitfield", true), person("8:orgid:stand-in-2", "Marcus Bell", false)];
+            // A meeting's thread makes it a meeting (the Notes button shows).
+            this.call_is_meeting = conv.starts_with("19:meeting_");
             this.call = Some(crate::call::stub_call(Some(conv), roster));
             this.call_title = "Call".into();
             this.call_connected_at = Some(std::time::Instant::now());
