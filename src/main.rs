@@ -62,6 +62,7 @@ fn main() -> Result<()> {
     ensure_desktop_entry();
     app.run(move |cx| {
         gpui_component::init(cx);
+        teams_client::ui::bind_composer_keys(cx);
         #[cfg(target_os = "macos")]
         {
             cx.on_action(|_: &Quit, cx| cx.quit());

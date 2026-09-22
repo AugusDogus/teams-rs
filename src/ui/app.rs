@@ -11,6 +11,7 @@ mod sync;
 mod messages;
 mod threads;
 mod composer;
+mod rich_composer;
 mod reactions;
 use reactions::*;
 mod media;
@@ -1393,6 +1394,10 @@ pub struct Prefs {
     /// staged one is switched back by its mask button.
     #[serde(default = "default_true")]
     pub anonymise_file_names: bool,
+    /// The composer shows markdown styled as it is typed (T3 Code's rich
+    /// text composer); off, markers stay literal characters.
+    #[serde(default = "default_true")]
+    pub composer_rich_text: bool,
     /// The video player's loudness, 0 to 1.
     #[serde(default = "default_volume")]
     pub video_volume: f32,
@@ -1479,6 +1484,7 @@ impl Default for Prefs {
             always_active: false,
             streamer_mode: false,
             anonymise_file_names: true,
+            composer_rich_text: true,
             video_volume: 1.0,
             shown_calendars: Vec::new(),
             notifications: true,
@@ -2251,6 +2257,9 @@ impl AppRoot {
         // running — a report with no "app start" line means an old build.
         reflow_log(concat!("app start (built ", env!("BUILD_STAMP"), ")"));
         this.hydrate_from_cache();
+        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+            this.install_composer_styler(pane, cx);
+        }
         // Kick off avatar loads for the hydrated sidebar immediately — cached
         // photos come off disk before the live refresh returns, so the first
         // frames show real avatars instead of initials.

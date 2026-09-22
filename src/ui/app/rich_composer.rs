@@ -1,0 +1,357 @@
+//! The composer's rich text beside its box, as T3 Code keeps a styled
+//! document beside the markdown it stores: the box holds the flat text and
+//! shows it styled through a [`TextStyler`], the marks live here, and the
+//! message, the draft and the box's contents after a prefill are markdown.
+//! Typing a closing marker converts the span as Tiptap's mark input rules
+//! do, Ctrl+B/I/E and Ctrl+Shift+S toggle a mark, pasted markdown is
+//! parsed, Backspace right after a conversion undoes it, and undo and redo
+//! bring a text's marks back with it.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::{px, FontStyle, FontWeight, HighlightStyle, Hsla, SharedString, StrikethroughStyle};
+use gpui_base::input::{Inlay, Rope, StyleRun, TextStyler};
+
+use super::*;
+use crate::ui::rich_text::{input_rule, single_edit, Mark, Marks, RichText};
+
+/// How far before the caret an input rule looks, as Tiptap does.
+const RULE_LOOKBACK: usize = 500;
+/// How many states undo can bring the marks back from.
+const HISTORY: usize = 100;
+
+/// The colours and face the styler draws with, from the theme.
+#[derive(Clone)]
+pub(super) struct StylerPalette {
+    pub ghost: Hsla,
+    pub code_text: Hsla,
+    pub code_bg: Hsla,
+    pub mono: SharedString,
+}
+
+impl StylerPalette {
+    pub fn from_theme(cx: &gpui::App) -> Self {
+        let t = Theme::current(cx);
+        let mono = gpui_component::ActiveTheme::theme(cx).mono_font_family.clone();
+        StylerPalette { ghost: t.text_ghost, code_text: t.code_text, code_bg: t.code_bg, mono }
+    }
+}
+
+/// What the box asks at each paint: the style of its bytes, and the
+/// markers to show for where the caret is.
+pub(super) struct ComposerStyler {
+    rich: RefCell<RichText>,
+    palette: RefCell<StylerPalette>,
+}
+
+impl ComposerStyler {
+    fn style_of(marks: Marks, palette: &StylerPalette) -> (HighlightStyle, Option<SharedString>) {
+        let mut style = HighlightStyle::default();
+        if marks.has(Mark::Bold) {
+            style.font_weight = Some(FontWeight::BOLD);
+        }
+        if marks.has(Mark::Italic) {
+            style.font_style = Some(FontStyle::Italic);
+        }
+        if marks.has(Mark::Strike) {
+            style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
+        }
+        let mut family = None;
+        if marks.has(Mark::Code) {
+            style.color = Some(palette.code_text);
+            style.background_color = Some(palette.code_bg);
+            family = Some(palette.mono.clone());
+        }
+        (style, family)
+    }
+}
+
+impl TextStyler for ComposerStyler {
+    fn styles(&self, text: &Rope, range: &Range<usize>) -> Vec<StyleRun> {
+        let rich = self.rich.borrow();
+        // The model follows the box by an event: a frame apart, style nothing.
+        if rich.text.len() != text.len() {
+            return Vec::new();
+        }
+        let palette = self.palette.borrow();
+        let range = range.start.min(rich.text.len())..range.end.min(rich.text.len());
+        rich.runs(range)
+            .into_iter()
+            .filter(|(_, marks)| !marks.is_empty())
+            .map(|(range, marks)| {
+                let (style, font_family) = Self::style_of(marks, &palette);
+                StyleRun { range, style, font_family }
+            })
+            .collect()
+    }
+
+    fn inlays(&self, text: &Rope, selection: &Range<usize>) -> Vec<Inlay> {
+        let rich = self.rich.borrow();
+        if rich.text.len() != text.len() {
+            return Vec::new();
+        }
+        let ghost = self.palette.borrow().ghost;
+        rich.markers_for(selection)
+            .into_iter()
+            .map(|m| Inlay { at: m.at, text: m.text.into(), style: HighlightStyle { color: Some(ghost), ..Default::default() } })
+            .collect()
+    }
+}
+
+/// A conversion an input rule made, kept so Backspace can take it back.
+struct RuleUndo {
+    before: RichText,
+    /// The converted content in the text now.
+    range: Range<usize>,
+    /// What stood there before: the markers and content as typed.
+    original: String,
+}
+
+pub(super) struct RichComposer {
+    pub text: RichText,
+    pub styler: Rc<ComposerStyler>,
+    /// Marks for the next character typed at this offset (a toggle with
+    /// nothing selected, or what a conversion left), as ProseMirror's
+    /// stored marks.
+    pending_marks: Option<(usize, Marks)>,
+    /// Recent states, so undo and redo bring a text's marks back with it.
+    history: VecDeque<(String, Vec<Marks>)>,
+    last_rule: Option<RuleUndo>,
+    /// Undo or redo was pressed: the next change is looked up in `history`.
+    pub undo_pending: bool,
+}
+
+impl RichComposer {
+    pub fn new(cx: &gpui::App) -> Self {
+        let styler = Rc::new(ComposerStyler { rich: RefCell::new(RichText::default()), palette: RefCell::new(StylerPalette::from_theme(cx)) });
+        RichComposer { text: RichText::default(), styler, pending_marks: None, history: VecDeque::new(), last_rule: None, undo_pending: false }
+    }
+
+    fn sync(&mut self) {
+        *self.styler.rich.borrow_mut() = self.text.clone();
+    }
+
+    fn remember(&mut self) {
+        if self.history.back().is_some_and(|(t, m)| *t == self.text.text && *m == self.text.marks()) {
+            return;
+        }
+        if self.history.len() == HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back((self.text.text.clone(), self.text.marks().to_vec()));
+    }
+
+    /// The box was set by hand (a prefill, a clear): start over from `text`.
+    pub fn reset(&mut self, text: RichText) {
+        self.text = text;
+        self.pending_marks = None;
+        self.last_rule = None;
+        self.undo_pending = false;
+        self.history.clear();
+        self.remember();
+        self.sync();
+    }
+}
+
+impl AppRoot {
+    pub(super) fn composer_rich_enabled(&self) -> bool {
+        self.prefs.composer_rich_text
+    }
+
+    /// The pane's box styles its text through its styler while rich text
+    /// is on, and shows it plain otherwise.
+    pub(super) fn install_composer_styler(&self, pane: Pane, cx: &mut Context<Self>) {
+        let chat = self.chat_at(pane);
+        let styler: Option<Rc<dyn TextStyler>> = self.composer_rich_enabled().then(|| chat.rich.styler.clone() as Rc<dyn TextStyler>);
+        chat.input.update(cx, |state, cx| state.set_text_styler(styler, cx));
+    }
+
+    /// The theme changed: every box draws with its colours.
+    pub(super) fn refresh_composer_stylers(&self, cx: &mut Context<Self>) {
+        let palette = StylerPalette::from_theme(cx);
+        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+            *self.chat_at(pane).rich.styler.palette.borrow_mut() = palette.clone();
+            self.install_composer_styler(pane, cx);
+        }
+    }
+
+    /// The current pane's message as markdown: what goes out, and what the
+    /// draft keeps.
+    pub(super) fn composer_markdown(&self, cx: &Context<Self>) -> String {
+        if self.composer_rich_enabled() {
+            chat!(self).rich.text.to_markdown()
+        } else {
+            chat!(self).input.read(cx).value().to_string()
+        }
+    }
+
+    /// The rich text for `markdown` going into the current pane's box by
+    /// hand: the box takes the flat text, the model the marks.
+    pub(super) fn prefill_rich(&mut self, markdown: &str) -> String {
+        let rich = if self.composer_rich_enabled() { RichText::from_markdown(markdown) } else { RichText::plain(markdown) };
+        let flat = rich.text.clone();
+        chat!(self).rich.reset(rich);
+        flat
+    }
+
+    /// The box's text changed: the model follows, and a closing marker
+    /// just typed converts its span.
+    pub(super) fn on_composer_text_changed(&mut self, cx: &mut Context<Self>) {
+        let text = chat!(self).input.read(cx).value().to_string();
+        let enabled = self.composer_rich_enabled();
+        let chat = &mut chat!(self);
+        let rc = &mut chat.rich;
+        if !enabled {
+            if rc.text.text != text {
+                rc.text = RichText::plain(&text);
+                rc.sync();
+            }
+            return;
+        }
+        if rc.text.text == text {
+            return;
+        }
+        if std::mem::take(&mut rc.undo_pending) {
+            if let Some((_, marks)) = rc.history.iter().rev().find(|(t, _)| *t == text) {
+                rc.text = RichText::with_marks(text, marks.clone());
+                rc.last_rule = None;
+                rc.pending_marks = None;
+                rc.remember();
+                rc.sync();
+                return;
+            }
+        }
+        let (range, inserted) = single_edit(&rc.text.text, &text);
+        let typed = range.is_empty() && inserted.chars().count() == 1;
+        let inherited = rc.text.marks_for_insert(range.start);
+        // The stored marks, when the typing is where they were set.
+        let stored = rc.pending_marks.take().filter(|(at, _)| *at == range.start && typed).map(|(_, marks)| marks);
+        let mut replace: Option<(Range<usize>, String)> = None;
+        let mut new_text = inserted.clone();
+        let marks: Vec<Marks> = match stored {
+            Some(marks) => inserted.bytes().map(|b| if b == b'\n' { Marks::NONE } else { marks }).collect(),
+            _ if inserted.len() > 1 && inserted.contains(['*', '_', '~', '`']) => {
+                // Pasted markdown is parsed, as T3 Code's paste rules parse it.
+                let parsed = RichText::from_markdown(&inserted);
+                if parsed.text != inserted {
+                    replace = Some((range.start..range.start + inserted.len(), parsed.text.clone()));
+                    new_text = parsed.text.clone();
+                }
+                parsed.marks().to_vec()
+            }
+            _ => inserted.bytes().map(|b| if b == b'\n' { Marks::NONE } else { inherited }).collect(),
+        };
+        rc.text.replace_with(range.clone(), &new_text, marks);
+        rc.last_rule = None;
+        // A line break keeps the marks for what is typed after it (the
+        // stored ones first), as the web editor's `splitBlockKeepMarks`.
+        if inserted == "\n" {
+            rc.pending_marks = Some((range.start + 1, stored.unwrap_or(inherited)));
+        }
+        if typed && replace.is_none() {
+            let cursor = range.start + inserted.len();
+            let line_start = text[..cursor].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let mut from = line_start.max(cursor.saturating_sub(RULE_LOOKBACK));
+            while !text.is_char_boundary(from) {
+                from += 1;
+            }
+            if let Some(m) = input_rule(&text[from..cursor]) {
+                let (op, ce) = (from + m.opener.start, from + m.closer.end);
+                let content = from + m.content.start..from + m.content.end;
+                let original = text[op..ce].to_string();
+                let content_text = text[content.clone()].to_string();
+                let before = rc.text.clone();
+                let marks: Vec<Marks> = rc.text.marks()[content.clone()].iter().map(|x| x.with(m.mark)).collect();
+                rc.text.replace_with(op..ce, &content_text, marks);
+                let after = op + content_text.len();
+                // The mark is not carried on (Tiptap's `removeStoredMark`).
+                rc.pending_marks = Some((after, rc.text.marks_for_insert(after).without(m.mark)));
+                rc.last_rule = Some(RuleUndo { before, range: op..after, original });
+                replace = Some((op..ce, content_text));
+            }
+        }
+        rc.remember();
+        rc.sync();
+        if let Some(replacement) = replace {
+            chat.composer_replace_pending = Some(replacement);
+            cx.notify();
+        }
+    }
+
+    /// Backspace right after a conversion: the markers come back as typed
+    /// (Tiptap's `undoInputRule`). False when there is nothing to take back.
+    pub(in crate::ui) fn composer_undo_rule(&mut self, cx: &mut Context<Self>) -> bool {
+        let chat = &mut chat!(self);
+        let rc = &mut chat.rich;
+        let Some(undo) = rc.last_rule.take() else { return false };
+        rc.text = undo.before;
+        rc.pending_marks = None;
+        rc.remember();
+        rc.sync();
+        chat.composer_replace_pending = Some((undo.range, undo.original));
+        cx.notify();
+        true
+    }
+
+    /// Undo or redo is about to run in the box: its text is looked up in
+    /// the model's history for the marks it had.
+    pub(in crate::ui) fn note_composer_undo(&mut self) {
+        chat!(self).rich.undo_pending = true;
+    }
+
+    /// Ctrl+B and the like: the selection loses the mark when any of it has
+    /// it and takes it otherwise; with nothing selected, the next character
+    /// typed does (ProseMirror's `toggleMark`).
+    pub(in crate::ui) fn toggle_composer_mark(&mut self, mark: Mark, cx: &mut Context<Self>) {
+        if !self.composer_rich_enabled() {
+            return;
+        }
+        let (selection, cursor, len) = {
+            let state = chat!(self).input.read(cx);
+            (state.selected_range(), state.cursor(), state.value().len())
+        };
+        let rc = &mut chat!(self).rich;
+        if rc.text.text.len() != len {
+            return;
+        }
+        if selection.is_empty() {
+            let base = match rc.pending_marks {
+                Some((at, marks)) if at == cursor => marks,
+                _ => rc.text.marks_for_insert(cursor),
+            };
+            rc.pending_marks = Some((cursor, if base.has(mark) { base.without(mark) } else { base.with(mark) }));
+            return;
+        }
+        if rc.text.range_has(selection.clone(), mark) {
+            rc.text.remove_mark(selection, mark);
+        } else {
+            rc.text.add_mark(selection, mark);
+        }
+        rc.last_rule = None;
+        rc.remember();
+        rc.sync();
+        chat!(self).input.update(cx, |_, cx| cx.notify());
+    }
+
+    pub(in crate::ui) fn toggle_composer_rich_text_pref(&mut self, cx: &mut Context<Self>) {
+        // Each box re-reads its message in the new mode, as T3 Code remounts
+        // its editor from the markdown it stores.
+        let was = self.pane;
+        let mut markdown = Vec::new();
+        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+            self.enter(pane);
+            markdown.push((pane, self.composer_markdown(cx)));
+        }
+        self.prefs.composer_rich_text = !self.prefs.composer_rich_text;
+        self.prefs.save();
+        for (pane, text) in markdown {
+            self.panes[pane as usize].pending_prefill = Some(text);
+        }
+        self.enter(was);
+        self.refresh_composer_stylers(cx);
+        cx.notify();
+    }
+}

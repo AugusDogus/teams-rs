@@ -1,0 +1,615 @@
+diff --git a/crates/base/src/input/base/element.rs b/crates/base/src/input/base/element.rs
+index ed55d50..f905d82 100644
+--- a/crates/base/src/input/base/element.rs
++++ b/crates/base/src/input/base/element.rs
+@@ -473,6 +473,10 @@ impl<M: InputModeKind> TextElement<M> {
+             selected_range.start = masked_display_offset(&state.text, selected_range.start);
+             selected_range.end = masked_display_offset(&state.text, selected_range.end);
+             cursor = masked_display_offset(&state.text, cursor);
++        } else if !state.inlays.is_empty() {
++            selected_range.start = state.to_display(selected_range.start);
++            selected_range.end = state.to_display(selected_range.end);
++            cursor = state.to_display(cursor);
+         }
+ 
+         let mut scroll_offset = state.scroll_handle.offset();
+@@ -843,6 +847,9 @@ impl<M: InputModeKind> TextElement<M> {
+         if state.masked {
+             selected_range.start = masked_display_offset(&state.text, selected_range.start);
+             selected_range.end = masked_display_offset(&state.text, selected_range.end);
++        } else if !state.inlays.is_empty() {
++            selected_range.start = state.to_display(selected_range.start);
++            selected_range.end = state.to_display(selected_range.end);
+         }
+ 
+         let (start_ix, end_ix) = if selected_range.start < selected_range.end {
+@@ -1407,10 +1414,16 @@ impl<M: InputModeKind> TextElement<M> {
+         _visible_top: Pixels,
+         visible_byte_range: Range<usize>,
+         cx: &mut App,
+-    ) -> Option<Vec<(Range<usize>, HighlightStyle)>> {
++    ) -> Option<Vec<(Range<usize>, HighlightStyle, Option<SharedString>)>> {
+         let state = self.state.read(cx);
+         let text = &state.text;
+         let is_multi_line = state.is_multi_line();
++        let plain = |styles: Vec<(Range<usize>, HighlightStyle)>| {
++            styles
++                .into_iter()
++                .map(|(range, style)| (range, style, None))
++                .collect::<Vec<_>>()
++        };
+ 
+         let (mut highlighter, diagnostics) = match &state.mode {
+             LayoutMode::CodeEditor {
+@@ -1419,15 +1432,54 @@ impl<M: InputModeKind> TextElement<M> {
+                 ..
+             } => (highlighter.borrow_mut(), diagnostics),
+             _ => {
+-                return (!state.masked)
+-                    .then(|| {
+-                        compose_decoration_collections(
+-                            Vec::new(),
+-                            state.extras.decoration_layers().into_iter(),
+-                            visible_byte_range,
+-                        )
++                if state.masked {
++                    return None;
++                }
++                let Some(styler) = state.text_styler.as_ref() else {
++                    return compose_decoration_collections(
++                        Vec::new(),
++                        state.extras.decoration_layers().into_iter(),
++                        visible_byte_range,
++                    )
++                    .map(plain);
++                };
++                // The styler's runs tile the visible bytes; the decoration
++                // layers compose over them in buffer offsets, then the whole
++                // moves to display offsets with the inlays as runs of their
++                // own.
++                let runs = crate::input::highlighting::tile_style_runs(
++                    styler.styles(text, &visible_byte_range),
++                    &visible_byte_range,
++                );
++                let families: Vec<(Range<usize>, Option<SharedString>)> =
++                    runs.iter().map(|(r, _, f)| (r.clone(), f.clone())).collect();
++                let styles = compose_decoration_collections(
++                    runs.into_iter().map(|(r, s, _)| (r, s)).collect(),
++                    state.extras.decoration_layers().into_iter(),
++                    visible_byte_range.clone(),
++                )
++                .unwrap_or_default();
++                let family_at = |offset: usize| {
++                    families
++                        .iter()
++                        .find(|(r, _)| r.start <= offset && offset < r.end)
++                        .and_then(|(_, f)| f.clone())
++                };
++                let styles: Vec<_> = styles
++                    .into_iter()
++                    .map(|(r, s)| {
++                        let family = family_at(r.start);
++                        (r, s, family)
+                     })
+-                    .flatten();
++                    .collect();
++                if state.inlays.is_empty() {
++                    return Some(styles);
++                }
++                return Some(crate::input::highlighting::inlay_display_runs(
++                    &styles,
++                    &state.inlays,
++                    &visible_byte_range,
++                ));
+             }
+         };
+         let Some(highlighter) = highlighter.as_mut() else {
+@@ -1439,7 +1491,8 @@ impl<M: InputModeKind> TextElement<M> {
+                         visible_byte_range,
+                     )
+                 })
+-                .flatten();
++                .flatten()
++                .map(plain);
+         };
+ 
+         let mut styles = Vec::with_capacity(visible_buffer_lines.len());
+@@ -1549,7 +1602,7 @@ impl<M: InputModeKind> TextElement<M> {
+         // composed styles back to the groups.
+         styles = clip_styles_to_ranges(styles, &group_ranges);
+ 
+-        Some(styles)
++        Some(plain(styles))
+     }
+ }
+ 
+@@ -1689,12 +1742,37 @@ impl<M: InputModeKind> Element for TextElement<M> {
+ 
+         self.state.update(cx, |state, cx| {
+             state.display_map.set_font(font, text_size, cx);
+-            state.display_map.ensure_text_prepared(&state.text, cx);
++            let inlays = match (&state.text_styler, state.masked || state.text.len() == 0) {
++                (Some(styler), false) => {
++                    let selection: Range<usize> = state.selected_range.into();
++                    styler.inlays(&state.text, &selection)
++                }
++                _ => Vec::new(),
++            };
++            if inlays != state.inlays {
++                state.inlays = inlays;
++                if state.inlays.is_empty() {
++                    state.display_map.replace_text(&state.text, cx);
++                } else {
++                    state.inlay_text =
++                        crate::input::highlighting::inlay_display_text(&state.text, &state.inlays);
++                    state.display_map.replace_text(&state.inlay_text, cx);
++                }
++                if state.is_multi_line() {
++                    state.mode.update_auto_grow(&state.display_map);
++                }
++            }
++            if state.inlays.is_empty() {
++                state.display_map.ensure_text_prepared(&state.text, cx);
++            } else {
++                state.display_map.ensure_text_prepared(&state.inlay_text, cx);
++            }
+         });
+ 
+         let state = self.state.read(cx);
+         let multi_line = state.is_multi_line();
+         let text = state.text.clone();
++        let inlay_text = state.inlay_text.clone();
+         let is_empty = text.len() == 0;
+         let placeholder = self.placeholder.clone();
+ 
+@@ -1712,6 +1790,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
+                 &Rope::from(MASK_CHAR.to_string().repeat(text.chars().count())),
+                 fg,
+             )
++        } else if !state.inlays.is_empty() {
++            (&inlay_text, fg)
+         } else {
+             (&text, fg)
+         };
+@@ -1781,6 +1861,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
+             let range_offset = masked_display_offset(&text, visible_start_offset)
+                 ..masked_display_offset(&text, visible_end_offset);
+             (offsets, range_offset)
++        } else if !state.inlays.is_empty() {
++            let offsets = visible_line_byte_offsets
++                .iter()
++                .map(|&o| state.line_display_start(o))
++                .collect();
++            (
++                offsets,
++                state.line_display_start(visible_start_offset)..state.to_display(visible_end_offset),
++            )
+         } else {
+             (
+                 visible_line_byte_offsets,
+@@ -1827,15 +1916,21 @@ impl<M: InputModeKind> Element for TextElement<M> {
+ 
+         let ime_marked_range = ime_marked_display_range(
+             &text,
+-            state.ime_marked_range.as_ref().map(|m| m.start..m.end),
++            state
++                .ime_marked_range
++                .as_ref()
++                .map(|m| state.to_display(m.start)..state.to_display(m.end)),
+             state.masked,
+         );
+ 
+         let runs = if let (false, Some(highlight_styles)) = (is_empty, highlight_styles) {
+             let mut runs = Vec::with_capacity(highlight_styles.len() + 2);
+ 
+-            for (range, style) in &highlight_styles {
++            for (range, style, family) in &highlight_styles {
+                 let mut run = text_style.clone().highlight(*style).to_run(range.len());
++                if let Some(family) = family {
++                    run.font.family = family.clone();
++                }
+                 if disabled {
+                     run.color = run.color.opacity(0.5);
+                 }
+diff --git a/crates/base/src/input/base/state.rs b/crates/base/src/input/base/state.rs
+index 1aded2d..38885da 100644
+--- a/crates/base/src/input/base/state.rs
++++ b/crates/base/src/input/base/state.rs
+@@ -34,6 +34,7 @@ use crate::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
+ use crate::input::blink_cursor::CURSOR_WIDTH;
+ use crate::input::movement::MoveDirection;
+ use crate::input::{
++    Inlay, TextStyler,
+     InputExtras as _, Position, RopeExt as _, Selection, element::RIGHT_MARGIN, layout::LastLayout,
+ };
+ use crate::{AutoScroll, StepAction};
+@@ -340,6 +341,14 @@ pub struct InputBaseState<M: InputModeKind> {
+     pub(super) editor_scrollbar_snapshot: Cell<Option<EditorScrollbarSnapshot>>,
+     pub(super) editor_paddings: Edges<Pixels>,
+     pub(super) editor_style: InputEditorStyle,
++    /// A host's styler for the text outside code-editor mode (see
++    /// [`TextStyler`]); none styles nothing.
++    pub(super) text_styler: Option<Rc<dyn TextStyler>>,
++    /// The styler's inlays as last drawn, sorted by `at`; the wrap map holds
++    /// `inlay_text` (the text with them written in) while there are any, and
++    /// the text itself otherwise.
++    pub(super) inlays: Vec<Inlay>,
++    pub(super) inlay_text: Rope,
+ 
+     /// The mask pattern for formatting the input text
+     pub(crate) mask_pattern: MaskPattern,
+@@ -650,6 +659,9 @@ impl<M: InputModeKind> InputBaseState<M> {
+             mask_pattern: MaskPattern::default(),
+             mask_pattern_set: false,
+             editor_style: InputEditorStyle::default(),
++            text_styler: None,
++            inlays: Vec::new(),
++            inlay_text: Rope::new(),
+             diagnostic_popover: None,
+             context_menu_handler: None,
+             pending_context_menu: None,
+@@ -737,6 +749,53 @@ impl<M: InputModeKind> InputBaseState<M> {
+         self.mode.ensure_highlighter_factory(factory);
+     }
+ 
++    /// Style the text through `styler` (none: plain), outside code-editor
++    /// mode, where the highlighter styles it instead. Read at every paint,
++    /// so a change in the text shows at once.
++    pub fn set_text_styler(&mut self, styler: Option<Rc<dyn TextStyler>>, cx: &mut Context<Self>) {
++        self.text_styler = styler;
++        cx.notify();
++    }
++
++    /// Where buffer byte `offset` is drawn, past the inlays before it.
++    #[inline]
++    pub(super) fn to_display(&self, offset: usize) -> usize {
++        if self.inlays.is_empty() {
++            offset
++        } else {
++            crate::input::highlighting::inlay_display_offset(&self.inlays, offset)
++        }
++    }
++
++    /// Where the line beginning at buffer byte `offset` begins in the display.
++    #[inline]
++    pub(super) fn line_display_start(&self, offset: usize) -> usize {
++        if self.inlays.is_empty() {
++            offset
++        } else {
++            crate::input::highlighting::inlay_line_display_start(&self.inlays, offset)
++        }
++    }
++
++    /// The buffer byte drawn at display byte `display`.
++    #[inline]
++    pub(super) fn to_buffer(&self, display: usize) -> usize {
++        if self.inlays.is_empty() {
++            display
++        } else {
++            crate::input::highlighting::inlay_buffer_offset(&self.inlays, display)
++        }
++    }
++
++    /// After the text changed under inlays: the wrap map takes the text
++    /// itself, and the inlays are asked for again at the next paint.
++    pub(super) fn drop_inlays_for_edit(&mut self, cx: &mut Context<Self>) {
++        if !self.inlays.is_empty() {
++            self.inlays.clear();
++            self.display_map.replace_text(&self.text, cx);
++        }
++    }
++
+     pub fn set_editor_style(&mut self, style: InputEditorStyle) {
+         self.editor_style = style;
+     }
+@@ -795,6 +854,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         };
+         let line_height = last_layout.line_height;
+ 
++        let offset = self.to_display(offset);
+         let mut y_offset = last_layout.visible_top;
+         for (vi, line) in last_layout.lines.iter().enumerate() {
+             let prev_lines_offset = last_layout.visible_line_byte_offsets[vi];
+@@ -1879,7 +1939,8 @@ impl<M: InputModeKind> InputBaseState<M> {
+             .get(row.saturating_sub(last_layout.visible_range.start))
+         {
+             // Check to scroll horizontally and soft wrap lines
+-            if let Some(pos) = line.position_for_index(point.column, last_layout, false) {
++            let column = self.to_display(offset) - self.line_display_start(self.text.line_start_offset(row));
++            if let Some(pos) = line.position_for_index(column, last_layout, false) {
+                 let bounds_width = bounds.size.width - last_layout.line_number_width;
+                 let col_offset_x = pos.x;
+                 row_offset_y += pos.y;
+@@ -2168,7 +2229,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+                 return if self.masked {
+                     self.text.char_index_to_offset(index / MASK_CHAR.len_utf8())
+                 } else {
+-                    index.min(self.text.len())
++                    self.to_buffer(index).min(self.text.len())
+                 };
+             }
+ 
+@@ -2178,7 +2239,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+                 return if self.masked {
+                     self.text.char_index_to_offset(index / MASK_CHAR.len_utf8())
+                 } else {
+-                    index.min(self.text.len())
++                    self.to_buffer(index).min(self.text.len())
+                 };
+             } else if pos.y < px(0.) {
+                 // Mouse is above this line, return start of this line
+@@ -2186,7 +2247,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+                     self.text
+                         .char_index_to_offset(line_start_offset / MASK_CHAR.len_utf8())
+                 } else {
+-                    line_start_offset
++                    self.to_buffer(line_start_offset)
+                 };
+             }
+ 
+@@ -2789,8 +2850,12 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
+         // Adjust folds before updating wrap map: remove overlapping folds and shift others
+         self.display_map
+             .adjust_folds_for_edit(&old_text, &range, new_text);
+-        self.display_map
+-            .on_text_changed(&self.text, &range, &Rope::from(new_text), cx);
++        if self.inlays.is_empty() {
++            self.display_map
++                .on_text_changed(&self.text, &range, &Rope::from(new_text), cx);
++        } else {
++            self.drop_inlays_for_edit(cx);
++        }
+ 
+         self.mode.update_highlighter::<M>(
+             super::mode::HighlighterUpdate {
+@@ -2881,8 +2946,12 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
+         // Adjust folds before updating wrap map: remove overlapping folds and shift others
+         self.display_map
+             .adjust_folds_for_edit(&old_text, &range, new_text);
+-        self.display_map
+-            .on_text_changed(&self.text, &range, &Rope::from(new_text), cx);
++        if self.inlays.is_empty() {
++            self.display_map
++                .on_text_changed(&self.text, &range, &Rope::from(new_text), cx);
++        } else {
++            self.drop_inlays_for_edit(cx);
++        }
+ 
+         self.mode.update_highlighter::<M>(
+             super::mode::HighlighterUpdate {
+@@ -2943,6 +3012,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
+         let line_height = last_layout.line_height;
+         let line_number_width = last_layout.line_number_width;
+         let range = self.range_from_utf16(&range_utf16);
++        let range = self.to_display(range.start)..self.to_display(range.end);
+ 
+         let mut start_origin = None;
+         let mut end_origin = None;
+diff --git a/crates/base/src/input/editor/display_map/display_map.rs b/crates/base/src/input/editor/display_map/display_map.rs
+index 6df9123..311e6ab 100644
+--- a/crates/base/src/input/editor/display_map/display_map.rs
++++ b/crates/base/src/input/editor/display_map/display_map.rs
+@@ -257,6 +257,13 @@ impl DisplayMap {
+         self.rebuild_fold_projection();
+     }
+ 
++    /// Take `text` in place of the whole current text, every line wrapped
++    /// afresh: for a display text that differs from the buffer (inlays).
++    pub fn replace_text(&mut self, text: &Rope, cx: &mut App) {
++        self.wrap_map.replace_text(text, cx);
++        self.rebuild_fold_projection();
++    }
++
+     // ==================== Internal Helpers ====================
+ 
+     /// Rebuild fold projection after wrap_map or fold state changes
+diff --git a/crates/base/src/input/editor/display_map/text_wrapper.rs b/crates/base/src/input/editor/display_map/text_wrapper.rs
+index 768f754..45968ff 100644
+--- a/crates/base/src/input/editor/display_map/text_wrapper.rs
++++ b/crates/base/src/input/editor/display_map/text_wrapper.rs
+@@ -404,6 +404,13 @@ impl TextWrapper {
+         self.update(text, &(0..text.len()), &text, cx);
+     }
+ 
++    /// Take `text` in place of the whole current text, every line wrapped
++    /// afresh.
++    pub(crate) fn replace_text(&mut self, text: &Rope, cx: &mut App) {
++        let old_len = self.text.len();
++        self.update(text, &(0..old_len), text, cx);
++    }
++
+     /// Return display point (with soft wrap) from the given byte offset in the text.
+     ///
+     /// Panics if the `offset` is out of bounds.
+diff --git a/crates/base/src/input/editor/display_map/wrap_map.rs b/crates/base/src/input/editor/display_map/wrap_map.rs
+index cf593eb..d184dbe 100644
+--- a/crates/base/src/input/editor/display_map/wrap_map.rs
++++ b/crates/base/src/input/editor/display_map/wrap_map.rs
+@@ -136,6 +136,13 @@ impl WrapMap {
+         self.wrapper.prepare_if_need(text, cx);
+     }
+ 
++    /// Take `text` in place of the whole current text, rewrapped.
++    pub(super) fn replace_text(&mut self, text: &Rope, cx: &mut App) {
++        if !self.wrapper.prepare_if_need(text, cx) {
++            self.wrapper.replace_text(text, cx);
++        }
++    }
++
+     /// Get access to the underlying wrapper (for rendering/hit-testing)
+     pub(crate) fn wrapper(&self) -> &TextWrapper {
+         &self.wrapper
+diff --git a/crates/base/src/input/editor/highlighting.rs b/crates/base/src/input/editor/highlighting.rs
+index 64d3e46..7b9e24a 100644
+--- a/crates/base/src/input/editor/highlighting.rs
++++ b/crates/base/src/input/editor/highlighting.rs
+@@ -55,6 +55,156 @@ pub trait InputHighlighter {
+ }
+ 
+ pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighlighter>>>;
++
++/// A styled run of an input's text, from a [`TextStyler`]: byte offsets into
++/// the text, a style over the input's own, and a font family when the run
++/// is set in another face (code in monospace).
++#[derive(Clone, Debug, PartialEq)]
++pub struct StyleRun {
++    pub range: Range<usize>,
++    pub style: HighlightStyle,
++    pub font_family: Option<SharedString>,
++}
++
++/// Text drawn in an input that is not in its buffer: shown before the
++/// buffer byte at `at` (the caret at `at` sits after it), never edited or
++/// entered by the caret (a click on it lands at `at`). Holds no newline. A
++/// markup composer reveals a span's markers this way while the caret is on
++/// the span, as the web editors do with widget decorations.
++#[derive(Clone, Debug, PartialEq)]
++pub struct Inlay {
++    pub at: usize,
++    pub text: SharedString,
++    pub style: HighlightStyle,
++}
++
++/// Styles an input's text from the text alone, with no parser state: a host's
++/// own lightweight markup (a chat composer showing its bold and italics as
++/// they are typed). Asked at paint time for the visible byte range; the runs
++/// answered are byte ranges into `text`, ordered, non-overlapping and inside
++/// `range`, and bytes no run covers take the input's default style.
++pub trait TextStyler {
++    fn styles(&self, text: &Rope, range: &Range<usize>) -> Vec<StyleRun>;
++
++    /// The inlays to draw for this text with this selection (buffer
++    /// offsets), sorted by `at`. Asked at every paint, so a caret move can
++    /// reveal or hide them. None by default.
++    fn inlays(&self, text: &Rope, selection: &Range<usize>) -> Vec<Inlay> {
++        let _ = (text, selection);
++        Vec::new()
++    }
++}
++
++/// Where buffer byte `offset` is drawn in a text with `inlays`: after every
++/// inlay at or before it.
++pub(crate) fn inlay_display_offset(inlays: &[Inlay], offset: usize) -> usize {
++    offset
++        + inlays
++            .iter()
++            .take_while(|inlay| inlay.at <= offset)
++            .map(|inlay| inlay.text.len())
++            .sum::<usize>()
++}
++
++/// Where a line beginning at buffer byte `offset` begins in the display: an
++/// inlay at that byte belongs to the line, so it is not passed.
++pub(crate) fn inlay_line_display_start(inlays: &[Inlay], offset: usize) -> usize {
++    offset
++        + inlays
++            .iter()
++            .take_while(|inlay| inlay.at < offset)
++            .map(|inlay| inlay.text.len())
++            .sum::<usize>()
++}
++
++/// The buffer byte a display byte stands for; inside an inlay, the byte it
++/// is drawn before.
++pub(crate) fn inlay_buffer_offset(inlays: &[Inlay], display: usize) -> usize {
++    let mut prior = 0;
++    for inlay in inlays {
++        let start = inlay.at + prior;
++        if display < start {
++            break;
++        }
++        if display < start + inlay.text.len() {
++            return inlay.at;
++        }
++        prior += inlay.text.len();
++    }
++    display - prior
++}
++
++/// The text with the inlays written into it.
++pub(crate) fn inlay_display_text(text: &Rope, inlays: &[Inlay]) -> Rope {
++    let source = text.to_string();
++    let mut out = String::with_capacity(source.len() + inlays.iter().map(|i| i.text.len()).sum::<usize>());
++    let mut done = 0;
++    for inlay in inlays {
++        out.push_str(&source[done..inlay.at]);
++        out.push_str(&inlay.text);
++        done = inlay.at;
++    }
++    out.push_str(&source[done..]);
++    Rope::from(out.as_str())
++}
++
++/// The style runs of a stretch of buffer text, moved to display offsets with
++/// the inlays among them drawn as runs of their own. `styles` are ordered and
++/// tile `range` (buffer offsets); the result tiles the display range.
++pub(crate) fn inlay_display_runs(
++    styles: &[(Range<usize>, HighlightStyle, Option<SharedString>)],
++    inlays: &[Inlay],
++    range: &Range<usize>,
++) -> Vec<(Range<usize>, HighlightStyle, Option<SharedString>)> {
++    let mut out = Vec::with_capacity(styles.len() + inlays.len());
++    let mut display = inlay_line_display_start(inlays, range.start);
++    let mut push = |len: usize, style: HighlightStyle, family: Option<SharedString>, display: &mut usize| {
++        if len > 0 {
++            out.push((*display..*display + len, style, family));
++            *display += len;
++        }
++    };
++    let mut inlays = inlays.iter().filter(|inlay| inlay.at >= range.start && inlay.at <= range.end).peekable();
++    // An inlay at the very start goes before everything.
++    while let Some(inlay) = inlays.next_if(|inlay| inlay.at == range.start) {
++        push(inlay.text.len(), inlay.style, None, &mut display);
++    }
++    for (style_range, style, family) in styles {
++        let mut pos = style_range.start;
++        while let Some(inlay) = inlays.next_if(|inlay| inlay.at <= style_range.end) {
++            push(inlay.at - pos, *style, family.clone(), &mut display);
++            push(inlay.text.len(), inlay.style, None, &mut display);
++            pos = inlay.at;
++        }
++        push(style_range.end - pos, *style, family.clone(), &mut display);
++    }
++    out
++}
++
++/// `styles` over `range` with the gaps filled by the default style, in
++/// order.
++pub(crate) fn tile_style_runs(
++    styles: Vec<StyleRun>,
++    range: &Range<usize>,
++) -> Vec<(Range<usize>, HighlightStyle, Option<SharedString>)> {
++    let mut out = Vec::with_capacity(styles.len() * 2 + 1);
++    let mut pos = range.start;
++    for run in styles {
++        let start = run.range.start.max(pos).min(range.end);
++        let end = run.range.end.min(range.end);
++        if start > pos {
++            out.push((pos..start, HighlightStyle::default(), None));
++        }
++        if end > start {
++            out.push((start..end, run.style, run.font_family));
++            pos = end;
++        }
++    }
++    if range.end > pos {
++        out.push((pos..range.end, HighlightStyle::default(), None));
++    }
++    out
++}
+ pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
+ pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
+ 
+diff --git a/crates/base/src/input/mod.rs b/crates/base/src/input/mod.rs
+index e8d9c2b..b021c3d 100644
+--- a/crates/base/src/input/mod.rs
++++ b/crates/base/src/input/mod.rs
+@@ -73,7 +73,7 @@ pub use display_map::{BufferPoint, DisplayMap, DisplayPoint, FoldRange, Wrapping
+ pub use editor::{Editor, EditorState};
+ pub use highlighting::{
+     DiagnosticColors, FoldIconRenderer, HighlightStyleResolver, InputEditorStyle, InputHighlighter,
+-    InputHighlighterFactory, SharedHighlightStyleResolver,
++    InputHighlighterFactory, Inlay, SharedHighlightStyleResolver, StyleRun, TextStyler,
+ };
+ pub use indent::TabSize;
+ pub use input::{Input, InputState};

@@ -1,5 +1,6 @@
 mod app;
 mod autoscroll;
+mod rich_text;
 mod chrome;
 mod composer;
 mod copy_stand_in;
@@ -21,3 +22,4 @@ pub mod streamer;
 pub mod icons;
 
 pub use app::AppRoot;
+pub use composer::bind_keys as bind_composer_keys;

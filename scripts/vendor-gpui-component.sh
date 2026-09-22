@@ -61,6 +61,17 @@
 #                                text::selection_document_order(), so a
 #                                host's own participants sort among the
 #                                views around them.
+#   gpui-component-text-styler-inlays.patch
+#                                An input outside code-editor mode takes a
+#                                TextStyler (set_text_styler): style runs
+#                                for its bytes, read at every paint, and
+#                                inlays, text drawn before a buffer byte
+#                                but not in the buffer (a markup composer's
+#                                markers while the caret is on the span).
+#                                The wrap map follows the display text
+#                                (DisplayMap::replace_text rewraps it) and
+#                                the caret, selection, IME range and mouse
+#                                hits map between buffer and display bytes.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)

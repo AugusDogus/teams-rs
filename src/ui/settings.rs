@@ -606,6 +606,11 @@ impl AppRoot {
             this.note_toggle("anonymise-files-toggle");
             this.toggle_anonymise_file_names_pref(cx)
         });
+        let rich_text = self.prefs.composer_rich_text;
+        let rich_text_toggle = toggle_switch("composer-rich-text-toggle", rich_text, self.toggle_just_flipped("composer-rich-text-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("composer-rich-text-toggle");
+            this.toggle_composer_rich_text_pref(cx)
+        });
         let general = card(
             theme,
             vec![
@@ -644,6 +649,12 @@ impl AppRoot {
                     "Keep this computer active",
                     "Tell Teams you're at this computer even when it has sat idle, so notifications keep coming here instead of to your phone. Off, the phone takes over after five minutes without input, as with the official client.",
                     always_active_toggle.into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Rich text composer",
+                    "Show formatted Markdown as you type: **bold**, *italic*, ~~strikethrough~~ and `code` take their look as their closing marker goes in, the markers showing while the caret is on the span. Ctrl+B, Ctrl+I, Ctrl+Shift+S and Ctrl+E toggle them. Off, markers stay literal characters.",
+                    rich_text_toggle.into_any_element(),
                 ),
                 setting_row(
                     theme,

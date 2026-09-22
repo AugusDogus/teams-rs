@@ -142,6 +142,7 @@ impl AppRoot {
     /// a palette change has to tell them.
     pub(in crate::ui) fn refresh_child_views(&self, cx: &mut Context<Self>) {
         self.sidebar.update(cx, |v, cx| v.refresh(cx));
+        self.refresh_composer_stylers(cx);
         self.refresh_composer(cx);
     }
 

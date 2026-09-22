@@ -71,6 +71,8 @@ pub struct ChatPane {
     pub(super) autoscroll: Option<AutoScroll>,
     pub(super) transcript_smooth: SmoothScroll,
     pub(super) input: Entity<TextareaState>,
+    /// The box's text with its marks, and what styles the box.
+    pub(super) rich: super::rich_composer::RichComposer,
     pub(super) hovered_msg: Option<MsgLoc>,
     pub(super) reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     pub(super) msg_menu: Option<(MsgLoc, gpui::Point<Pixels>)>,
@@ -175,6 +177,7 @@ impl ChatPane {
                     }
                 }
                 InputEvent::Change => {
+                    this.on_composer_text_changed(cx);
                     this.update_mention_picker(cx);
                     this.maybe_send_typing(cx);
                     this.note_draft(cx);
@@ -214,6 +217,7 @@ impl ChatPane {
             transcript_bar: ScrollbarState::new(),
             autoscroll: None,
             transcript_smooth: SmoothScroll::default(),
+            rich: super::rich_composer::RichComposer::new(cx),
             input,
             hovered_msg: None,
             reaction_picker: None,
@@ -325,8 +329,11 @@ impl AppRoot {
             chat!(self).input.update(cx, |state, cx| state.set_value("", window, cx));
             // Set by hand, the box raises no change: the draft goes here.
             self.forget_draft();
+            self.prefill_rich("");
         }
         if let Some(text) = chat!(self).pending_prefill.take() {
+            // The box takes the text flat, the model its marks.
+            let text = self.prefill_rich(&text);
             // Editing continues from the end of the text, not its start.
             let end = text.len();
             chat!(self).input.update(cx, |state, cx| {
@@ -357,7 +364,7 @@ impl AppRoot {
     /// (and forgotten once it is empty).
     pub(super) fn note_draft(&mut self, cx: &mut Context<Self>) {
         let Some(conv) = chat!(self).selected.clone() else { return };
-        let text = chat!(self).input.read(cx).value().to_string();
+        let text = self.composer_markdown(cx);
         let changed = if text.trim().is_empty() {
             self.drafts.remove(&conv).is_some()
         } else {

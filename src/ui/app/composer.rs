@@ -207,7 +207,7 @@ impl AppRoot {
         let Some(conv_id) = chat!(self).selected.clone() else {
             return;
         };
-        let text = chat!(self).input.read(cx).value().trim().to_string();
+        let text = self.composer_markdown(cx).trim().to_string();
         if text.is_empty() && !chat!(self).has_pending_attachments() {
             // An edit emptied out and sent is a delete.
             if let Some(edit_id) = chat!(self).editing_msg.take() {
