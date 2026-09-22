@@ -724,12 +724,13 @@ mod delta_tests {
         assert_eq!(folders[0].chats[0].id, updates.chats[1].id);
         assert_eq!(folders[0].chats[0].title, "Larkspur Design Review");
         assert!(recent.iter().all(|c| c.id != updates.chats[1].id));
-        // The other changed chat has no timed message (its `hidden` flag
-        // means nothing: active chats carry it too), so it isn't surfaced in
-        // Recent; an unknown chat with one is, newest-first.
+        // The other changed chat is a group with no message yet (its
+        // `hidden` flag means nothing: active chats carry it too): listed,
+        // as an empty group is, so it surfaces in Recent; an unknown chat
+        // with a timed message does too, newest-first.
         assert!(updates.chats[0].hidden && !updates.chats[0].hidden_by_user());
-        assert!(!updates.chats[0].listed());
-        assert!(recent.iter().all(|c| c.id != updates.chats[0].id));
+        assert!(updates.chats[0].listed());
+        assert!(recent.iter().any(|c| c.id == updates.chats[0].id));
         merge_chat_delta(&mut folders, &mut recent, chat("19:new@thread.v2", "hello", Some("2026-08-28T00:00:00Z")), false);
         assert_eq!(recent[0].id, "19:new@thread.v2");
         assert!(recent.windows(2).all(|w| w[0].last_time >= w[1].last_time));
