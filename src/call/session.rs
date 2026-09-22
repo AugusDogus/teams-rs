@@ -253,6 +253,9 @@ enum CallControl {
     Accept,
     /// Decline an incoming call.
     Reject,
+    /// Send a reaction to everyone on the call (`like`, `heart`, `laugh`,
+    /// `surprised`, `applause`).
+    React(String),
     /// Bring someone into the call, on the group chat that carries it.
     AddParticipant { mri: String, thread_id: String },
 }
@@ -400,6 +403,10 @@ impl CallHandle {
     /// it from now on (made or extended by the caller of this).
     pub fn add_participant(&self, mri: String, thread_id: String) {
         let _ = self.control.send(CallControl::AddParticipant { mri, thread_id });
+    }
+
+    pub fn react(&self, name: &str) {
+        let _ = self.control.send(CallControl::React(name.to_string()));
     }
 
     pub fn leave(&self) {
@@ -896,6 +903,30 @@ async fn run_call(
                     // Answered or declined before the call was up; nothing to
                     // do once it is.
                     Some(CallControl::Accept) | Some(CallControl::Reject) => None,
+                    Some(CallControl::React(name)) => {
+                        // A reaction, as the web client sends one (captured
+                        // 2026-09-22): a message on the conversation to
+                        // everyone, its id made up per send.
+                        let body = json!({
+                            "from": from,
+                            "messageContent": [{
+                                "operationId": uuid::Uuid::new_v4().to_string(),
+                                "payload": {"values": [{"id": uuid::Uuid::new_v4().to_string(), "name": name, "count": 1, "attributes": {"skinTone": 0}}]},
+                                "scope": "all",
+                                "to": [],
+                                "type": "Reaction"
+                            }]
+                        });
+                        match calling_headers(
+                            http.post(ep_url("sendMessage")).header("x-skypetoken", &auth.skype_token).header("Origin", consts::ORIGIN),
+                            &chain_id,
+                        ).json(&body).send().await {
+                            Ok(resp) if resp.status().is_success() => log::info!("reacted {name} on the call"),
+                            Ok(resp) => log::warn!("reaction {name} returned {}", resp.status()),
+                            Err(e) => log::warn!("reaction {name}: {e:#}"),
+                        }
+                        None
+                    }
                     Some(CallControl::AddParticipant { mri, thread_id }) => {
                         // As the web client adds someone to a 1:1 call
                         // (captured 2026-09-17): the person and the group chat

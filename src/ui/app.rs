@@ -1250,6 +1250,10 @@ pub struct AppRoot {
     call_speaker_device: Option<String>,
     /// The in-call device popover, when open (device lists loaded on open).
     call_devices: Option<CallDevices>,
+    /// The reactions picker over its button, and the reaction just sent,
+    /// floated over the stage for a moment.
+    call_reactions_open: bool,
+    call_reaction_sent: Option<(String, std::time::Instant)>,
     /// User preferences (theme, meeting window).
     pub(super) prefs: Prefs,
     /// The settings page, when it's showing instead of the app.
@@ -2196,6 +2200,8 @@ impl AppRoot {
             call_mic_device: None,
             call_speaker_device: None,
             call_devices: None,
+            call_reactions_open: false,
+            call_reaction_sent: None,
             prefs,
             settings_page: None,
             settings_search,

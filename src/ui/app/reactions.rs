@@ -707,6 +707,7 @@ pub(super) const REACTION_SET: &[(&str, &str)] = &[
     ("wink", "😉"),
     ("cry", "😭"),
     ("clap", "👏"),
+    ("applause", "👏"),
     ("fire", "🔥"),
     ("smile", "🙂"),
     ("kiss", "😘"),

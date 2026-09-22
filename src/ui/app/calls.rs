@@ -588,6 +588,54 @@ impl AppRoot {
     }
 
     /// Open/close the in-call device popover (lists refreshed on open).
+    /// The reactions a call offers, as the official client's bar lists them.
+    pub(super) const CALL_REACTIONS: [&'static str; 5] = ["like", "heart", "laugh", "surprised", "applause"];
+
+    pub(super) fn toggle_call_reactions(&mut self, cx: &mut Context<Self>) {
+        self.call_reactions_open = !self.call_reactions_open;
+        if self.call_reactions_open {
+            self.call_devices = None;
+        }
+        cx.notify();
+    }
+
+    /// Send a reaction on the call, and show it over the stage for a moment.
+    pub(super) fn react_on_call(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            call.react(name);
+        }
+        self.call_reaction_sent = Some((name.to_string(), std::time::Instant::now()));
+        self.call_reactions_open = false;
+        cx.notify();
+    }
+
+    /// The reactions picker: the faces in a row over the button.
+    fn render_call_reactions(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut row = h_flex().p(px(6.)).gap(px(4.));
+        for name in Self::CALL_REACTIONS {
+            let hover_bg = t.overlay;
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("call-react-{name}")))
+                    .size(px(40.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .active(|d| d.opacity(0.65))
+                    .child(self.reaction_face(name, 24.))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.react_on_call(name, cx);
+                    })),
+            );
+        }
+        t.glass(row).rounded(px(12.)).occlude().into_any_element()
+    }
+
     pub(super) fn toggle_call_devices(&mut self, cx: &mut Context<Self>) {
         self.call_devices = match self.call_devices {
             Some(_) => None,
@@ -1760,8 +1808,9 @@ impl AppRoot {
                 }
             }))
             .on_click(cx.listener(|this, _, _, cx| {
-                if this.call_devices.is_some() {
+                if this.call_devices.is_some() || this.call_reactions_open {
                     this.call_devices = None;
+                    this.call_reactions_open = false;
                     cx.notify();
                 }
             }))
@@ -1976,6 +2025,19 @@ impl AppRoot {
                     })
                     .child(grid),
                 )
+                // The reaction just sent, large over the stage for three seconds.
+                .when_some(
+                    self.call_reaction_sent.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(3)).map(|(n, _)| n.clone()),
+                    |d, name| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(24.))
+                                .left(px(24.))
+                                .child(crate::ui::motion::pop_in("call-reaction-float", div().child(self.reaction_face(&name, 56.)), 0., 12.)),
+                        )
+                    },
+                )
                 // The meeting chat, the participants or the notes, beside
                 // the stage, its edge draggable.
                 .children(side_panel.map(|panel| div().relative().flex_none().h_full().child(panel).child(side_handle).into_any_element())),
@@ -2028,6 +2090,31 @@ impl AppRoot {
                             t,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx)))
+                    })
+                    .child({
+                        // React: the faces in a popover above the button; the
+                        // one picked goes to everyone and floats over the stage.
+                        let open = self.call_reactions_open;
+                        let mut wrap = div().relative().child(
+                            Self::call_button("call-react", "smile-plus", "React", if open { t.accent } else { t.overlay_strong }, if open { gpui::white() } else { t.text }, true, t)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_call_reactions(cx)
+                                })),
+                        );
+                        if open {
+                            wrap = wrap.child(
+                                gpui::deferred(
+                                    gpui::anchored()
+                                        .anchor(gpui::Anchor::BottomLeft)
+                                        .offset(gpui::point(px(-90.), px(-78.)))
+                                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                                        .child(crate::ui::motion::pop_in("call-react-in", div().child(self.render_call_reactions(t, cx)), 0., 4.)),
+                                )
+                                .with_priority(10),
+                            );
+                        }
+                        wrap
                     })
                     .child({
                         // Devices: mic/speaker switch, as a popover above the button.
