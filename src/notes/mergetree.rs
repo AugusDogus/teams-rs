@@ -163,6 +163,41 @@ impl Doc {
         }
     }
 
+    /// The text with each marker as a line break: a position in it is the
+    /// merge tree's position (a marker counts one), which is what an edit
+    /// made in it is sent as.
+    pub fn plain_text(&self) -> String {
+        let mut out = String::new();
+        for seg in &self.segments {
+            match seg {
+                Segment::Text { text, .. } => out.push_str(text),
+                Segment::Marker { .. } => out.push('\n'),
+            }
+        }
+        out
+    }
+
+    pub fn char_len(&self) -> usize {
+        self.segments.iter().map(Segment::len).sum()
+    }
+
+    /// The properties of the marker ending the paragraph `pos` is in (the
+    /// first marker at or after it): what a paragraph split there carries
+    /// over, its list and style.
+    pub fn paragraph_props_at(&self, pos: usize) -> BTreeMap<String, serde_json::Value> {
+        let mut at = 0;
+        for seg in &self.segments {
+            let len = seg.len();
+            if let Segment::Marker { props } = seg {
+                if at + len > pos {
+                    return props.clone();
+                }
+            }
+            at += len;
+        }
+        BTreeMap::new()
+    }
+
     /// The paragraphs, in order. A placeholder paragraph (no text, a
     /// prompt to add something) is left out.
     pub fn paragraphs(&self) -> Vec<Paragraph> {

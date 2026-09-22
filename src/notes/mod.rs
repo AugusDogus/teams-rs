@@ -8,6 +8,7 @@
 //! 2026-09-17 (`notes tab.har`).
 
 pub mod compact;
+pub mod edit;
 pub mod mergetree;
 pub mod socket;
 

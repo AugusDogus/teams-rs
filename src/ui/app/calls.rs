@@ -1594,7 +1594,7 @@ impl AppRoot {
             let me_id = format!("8:orgid:{}", self.my_id);
             Some(self.render_call_people_panel(&roster, &me_id, panel_theme, cx))
         } else if self.call_notes_open {
-            Some(self.render_call_notes_panel(panel_theme, cx))
+            Some(self.render_call_notes_panel(panel_theme, window, cx))
         } else {
             None
         };

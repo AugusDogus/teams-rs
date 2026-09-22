@@ -69,7 +69,8 @@ async fn main() -> Result<()> {
                 println!("session: socket {} document {} tenant {}", session.socket_host, session.document_id, session.tenant_id);
                 let (tx, mut rx) = futures::channel::mpsc::unbounded();
                 let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-                tokio::spawn(teams_client::notes::socket::run(session, tx, stop_rx));
+                let (_out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+                tokio::spawn(teams_client::notes::socket::run(session, tx, out_rx, stop_rx));
                 let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
                 loop {
                     use futures::StreamExt as _;
