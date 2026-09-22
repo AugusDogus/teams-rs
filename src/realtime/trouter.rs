@@ -47,8 +47,20 @@ pub enum PushKind {
     /// receipt echoed back. `last_read_id` is the id of the last message read.
     Read { last_read_id: i64 },
     /// The push channel is (again) registered: anything sent while it was
-    /// down came without a push, and is only to be had by asking.
-    Connected,
+    /// down came without a push, and is only to be had by asking. `surl`
+    /// is the callback root the service posts to, where subscriptions
+    /// (presence) name their delivery.
+    Connected { surl: String },
+    /// Presence the service pushed for people subscribed to (see
+    /// `TeamsClient::subscribe_presence`): each their MRI and availability.
+    Presence(Vec<PushPresence>),
+}
+
+/// One person's presence as a push carries it.
+#[derive(Debug, Clone)]
+pub struct PushPresence {
+    pub mri: String,
+    pub presence: crate::api::models::Presence,
 }
 
 /// What a new-message push carries that a notification needs.
@@ -362,8 +374,9 @@ async fn connect_once(
                         register(tokens, epid, &r.surl).await?;
                         log::info!("trouter: registered, receiving push notifications");
                         renew.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(REGISTRATION_TTL_SECS) - RENEW_BEFORE_END);
+                        let surl = r.surl.clone();
                         *resume = Some(r);
-                        let _ = tx.unbounded_send(TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected });
+                        let _ = tx.unbounded_send(TrouterEvent { conversation_id: String::new(), kind: PushKind::Connected { surl } });
                         ping_id += 1;
                         ws.send(Message::Text(activity_event(ping_id, *active))).await?;
                         log::info!("trouter: reported the user {}", if *active { "active" } else { "inactive" });
@@ -423,7 +436,8 @@ async fn connect_once(
                             PushKind::Read { last_read_id } => {
                                 log::debug!("trouter: {} read up to {last_read_id}", ev.conversation_id)
                             }
-                            PushKind::Connected => {}
+                            PushKind::Connected { .. } => {}
+                            PushKind::Presence(people) => log::debug!("trouter: presence for {} people", people.len()),
                         }
                         let _ = tx.unbounded_send(ev);
                     }
@@ -498,6 +512,24 @@ fn parse_push(data: &str) -> Option<TrouterEvent> {
     let envelope: serde_json::Value = serde_json::from_str(data).ok()?;
     let body_str = envelope.get("body")?.as_str()?;
     let body: serde_json::Value = serde_json::from_str(body_str).ok()?;
+    // A presence push (captured 2026-09-22): `{"presence":[{mri, presence:{availability,…}}]}`
+    // to the subscription's delivery path.
+    if envelope.get("url").and_then(|u| u.as_str()).is_some_and(|u| u.ends_with("/unifiedPresenceService")) {
+        let people: Vec<PushPresence> = body
+            .get("presence")
+            .and_then(|p| p.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| {
+                        let mri = e.get("mri")?.as_str()?.to_string();
+                        let presence = serde_json::from_value(e.get("presence")?.clone()).ok()?;
+                        Some(PushPresence { mri, presence })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        return (!people.is_empty()).then(|| TrouterEvent { conversation_id: String::new(), kind: PushKind::Presence(people) });
+    }
     let rt = body.get("resourceType").and_then(|r| r.as_str()).unwrap_or("");
     if rt == "ConversationUpdate" {
         return parse_read_push(&body);

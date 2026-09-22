@@ -17,6 +17,21 @@ impl AppRoot {
         ids.dedup();
         let mut mris = vec![me.clone()];
         mris.extend(ids.iter().map(|id| format!("8:orgid:{id}")));
+        // Subscribe to whoever is new to the list: their changes are then
+        // pushed (the poll stays as the backstop and the first read).
+        if let Some(surl) = self.trouter_surl.clone() {
+            let fresh: Vec<String> = mris.iter().filter(|m| !self.presence_subscribed.contains(*m)).cloned().collect();
+            if !fresh.is_empty() {
+                let purge = self.presence_subscribed.is_empty();
+                self.presence_subscribed.extend(fresh.iter().cloned());
+                let (client, endpoint) = (self.client.clone(), self.endpoint_id.clone());
+                self.spawn_api(cx, async move { client.subscribe_presence(&endpoint, &surl, &fresh, purge).await }, |_, result, _| {
+                    if let Err(e) = result {
+                        log::warn!("presence subscription: {e:#}");
+                    }
+                });
+            }
+        }
         self.spawn_api(cx, async move { client.get_presence(&mris).await }, move |this, result, cx| match result {
             Ok(entries) => {
                 for entry in entries {

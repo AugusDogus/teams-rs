@@ -674,6 +674,47 @@ impl TeamsClient {
     }
 
     /// Presence for a batch of users (`8:orgid:…` MRIs), ours included.
+    /// Subscribe to people's presence, as the web client does (captured
+    /// 2026-09-22): the service then pushes each change to our callback
+    /// root's `unifiedPresenceService` path. `purge` drops what was
+    /// subscribed before.
+    pub async fn subscribe_presence(&self, endpoint_id: &str, trouter_surl: &str, mris: &[String], purge: bool) -> Result<()> {
+        if mris.is_empty() {
+            return Ok(());
+        }
+        let token = self.tokens.token(consts::RES_PRESENCE).await?;
+        let url = format!("{}/ups/noam/v1/pubsub/subscriptions/{endpoint_id}", consts::API_BASE);
+        let body = json!({
+            "trouterUri": format!("{}/unifiedPresenceService", trouter_surl.trim_end_matches('/')),
+            "shouldPurgePreviousSubscriptions": purge,
+            "subscriptionsToAdd": mris.iter().map(|m| json!({"mri": m, "source": "ups"})).collect::<Vec<_>>(),
+            "subscriptionsToRemove": []
+        });
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            // The service turns the request away without these (400).
+            .header("x-ms-client-user-agent", "Teams-V2-Web")
+            .header("x-ms-client-type", "cdlworker")
+            .header("x-ms-endpoint-id", endpoint_id)
+            .header("x-ms-client-caller", "presence-sync-strategy:TrouterStateChanged")
+            .header("x-ms-client-version", "1415/26080200616")
+            .header("x-ms-session-id", uuid::Uuid::new_v4().to_string())
+            .header("x-ms-correlation-id", uuid::Uuid::new_v4().to_string())
+            .json(&body)
+            .send()
+            .await
+            .context("presence subscription request failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("presence subscription returned {status}: {}", truncate(&text));
+        }
+        Ok(())
+    }
+
     pub async fn get_presence(&self, mris: &[String]) -> Result<Vec<crate::api::models::PresenceEntry>> {
         let token = self.tokens.token(consts::RES_PRESENCE).await?;
         let url = format!("{}/ups/noam/v1/presence/getpresence/", consts::API_BASE);

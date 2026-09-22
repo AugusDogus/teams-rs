@@ -1220,6 +1220,10 @@ pub struct AppRoot {
     people_results: Vec<Person>,
     /// The people picked so far for a new group (`SearchMode::NewGroup`).
     group_draft: Vec<Person>,
+    /// The push channel's callback root, once registered, and the people
+    /// whose presence is subscribed to over it (see `refresh_presence`).
+    trouter_surl: Option<String>,
+    presence_subscribed: HashSet<String>,
     /// Each channel's roster (by channel id), for an @ in it or its
     /// threads; fetched when the channel opens.
     channel_members: HashMap<String, Vec<Person>>,
@@ -2182,6 +2186,8 @@ impl AppRoot {
             msg_image_dims: HashMap::new(),
             people_results: Vec::new(),
             group_draft: Vec::new(),
+            trouter_surl: None,
+            presence_subscribed: HashSet::new(),
             channel_members: HashMap::new(),
             channel_members_loading: HashSet::new(),
             message_hits: Vec::new(),

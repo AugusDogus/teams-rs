@@ -108,7 +108,7 @@ impl AppRoot {
         // A conversation the sidebar doesn't have (a group just made, here
         // or elsewhere): the next delta may not name it for a while, so a
         // full list is asked for now.
-        if !matches!(ev.kind, PushKind::Connected) && self.find_chat(&ev.conversation_id).is_none() && !ev.conversation_id.is_empty() {
+        if !matches!(ev.kind, PushKind::Connected { .. } | PushKind::Presence(_)) && self.find_chat(&ev.conversation_id).is_none() && !ev.conversation_id.is_empty() {
             log::info!("push for a chat the sidebar doesn't have ({}): refreshing the list", ev.conversation_id);
             self.updates_sync_token = None;
             self.load_updates(true, cx);
@@ -145,7 +145,25 @@ impl AppRoot {
             PushKind::Read { last_read_id } => self.note_read_elsewhere(&ev.conversation_id, last_read_id, cx),
             // Whatever was sent while the channel was down is only to be
             // had by asking; the poll's answer notifies for it.
-            PushKind::Connected => self.load_updates(true, cx),
+            PushKind::Connected { surl } => {
+                // A fresh registration: subscriptions made before it are
+                // gone with the old one.
+                self.trouter_surl = Some(surl);
+                self.presence_subscribed.clear();
+                self.load_updates(true, cx);
+                self.refresh_presence(cx);
+            }
+            PushKind::Presence(people) => {
+                let me = format!("8:orgid:{}", self.my_id);
+                for p in people {
+                    if p.mri == me {
+                        self.my_presence = Some(p.presence);
+                    } else if let (Some(id), Some(availability)) = (p.mri.strip_prefix("8:orgid:"), p.presence.availability) {
+                        self.presence_by_id.insert(id.to_string(), availability);
+                    }
+                }
+                cx.notify();
+            }
         }
     }
 
