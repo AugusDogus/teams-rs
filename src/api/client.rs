@@ -114,6 +114,23 @@ fn encode_conv_id(id: &str) -> String {
     out
 }
 
+/// A container's latest snapshot, and the epoch its op stream is on.
+pub struct LoopSnapshot {
+    pub bytes: Vec<u8>,
+    pub epoch: Option<String>,
+}
+
+/// A joined container session: what its socket is told (see
+/// [`crate::notes::socket`]).
+#[derive(Debug, Clone)]
+pub struct LoopSession {
+    pub socket_host: String,
+    pub document_id: String,
+    pub tenant_id: String,
+    pub token: String,
+    pub epoch: Option<String>,
+}
+
 /// A Loop page as a drive item: where its Fluid container is served from.
 #[derive(Debug, Clone)]
 pub struct LoopFile {
@@ -2311,10 +2328,19 @@ impl TeamsClient {
     /// POST whose multipart body carries the headers (the token, the method
     /// override, the sharing link the access comes through).
     async fn fluid_request(&self, file: &LoopFile, path: &str, accept: &str) -> Result<reqwest::Response> {
+        self.fluid_request_with(file, path, accept, "GET", &[]).await
+    }
+
+    /// A Fluid op-stream request as the web client's driver makes it: a
+    /// POST whose multipart body carries the headers (the token, the method
+    /// override, the sharing link the access comes through, and `extra`
+    /// lines such as the epoch).
+    async fn fluid_request_with(&self, file: &LoopFile, path: &str, accept: &str, method: &str, extra: &[String]) -> Result<reqwest::Response> {
         let token = self.sharepoint_token(&file.host).await?;
         let boundary = uuid::Uuid::new_v4().to_string();
+        let extra = extra.iter().map(|l| format!("{l}\r\n")).collect::<String>();
         let body = format!(
-            "--{boundary}\r\nX-CLP-Compliant-App: true\r\nAuthorization: Bearer {token}\r\nX-HTTP-Method-Override: GET\r\nprefer: manualredirect\r\nsl: {}\r\n_post: 1\r\n\r\n--{boundary}--",
+            "--{boundary}\r\nX-CLP-Compliant-App: true\r\n{extra}Authorization: Bearer {token}\r\nX-HTTP-Method-Override: {method}\r\nprefer: manualredirect\r\nsl: {}\r\n_post: 1\r\n\r\n--{boundary}--",
             file.share_link.split('?').next().unwrap_or(&file.share_link)
         );
         let url = format!("https://{}/_api/v2.1/drives/{}/items/{}/opStream/{path}", file.host, file.drive_id, file.item_id);
@@ -2336,11 +2362,42 @@ impl TeamsClient {
         Ok(resp)
     }
 
+    /// Join the container's session for its live op stream (captured
+    /// 2026-09-22): the socket host, the document and tenant the socket is
+    /// told, and the token it takes (the session's own, or the storage
+    /// token when the session gives none, as the web client's driver does).
+    pub async fn loop_join_session(&self, file: &LoopFile, epoch: Option<&str>) -> Result<LoopSession> {
+        let mut extra = vec!["Content-Type: application/json".to_string(), "Prefer: FluidRemoveCheckAccess".to_string()];
+        if let Some(epoch) = epoch {
+            extra.insert(0, format!("x-fluid-epoch: {epoch}"));
+        }
+        let resp = self.fluid_request_with(file, "joinSession?ump=1", "application/json", "POST", &extra).await?;
+        let text = resp.text().await.context("reading the session")?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing the session")?;
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
+        let socket = s("deltaStreamSocketUrl").context("session without a socket url")?;
+        // The socket's token: the session's own when it gives one, else a
+        // token for ODSP's push channel (what the web client sends; the
+        // storage token is refused).
+        let token = match s("socketToken").filter(|t| !t.is_empty()) {
+            Some(t) => t,
+            None => self.tokens.token(consts::RES_PUSHCHANNEL).await?,
+        };
+        Ok(LoopSession {
+            socket_host: socket.trim_start_matches("https://").trim_end_matches("/fluid").trim_end_matches('/').to_string(),
+            document_id: s("id").context("session without a document id")?,
+            tenant_id: s("runtimeTenantId").unwrap_or_default(),
+            token,
+            epoch: epoch.map(String::from),
+        })
+    }
+
     /// The latest snapshot of a Loop page's container, in ODSP's compact
     /// form (`notes::compact`).
-    pub async fn loop_snapshot(&self, file: &LoopFile) -> Result<Vec<u8>> {
+    pub async fn loop_snapshot(&self, file: &LoopFile) -> Result<LoopSnapshot> {
         let resp = self.fluid_request(file, "snapshots/trees/latest?ump=1&mds=6291456", "application/json, application/ms-fluid; v=1.0").await?;
-        Ok(resp.bytes().await.context("reading the snapshot")?.to_vec())
+        let epoch = resp.headers().get("x-fluid-epoch").and_then(|v| v.to_str().ok()).map(String::from);
+        Ok(LoopSnapshot { bytes: resp.bytes().await.context("reading the snapshot")?.to_vec(), epoch })
     }
 
     /// The container's ops after `since` (sequence numbers greater than

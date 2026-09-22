@@ -9,6 +9,7 @@
 
 pub mod compact;
 pub mod mergetree;
+pub mod socket;
 
 use anyhow::{Context, Result};
 

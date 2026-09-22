@@ -10,6 +10,9 @@ use teams_client::auth::{Session, TokenManager};
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_client=info")).try_init();
+    // The sockets' TLS (as the app installs it at startup).
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let what = std::env::args().nth(1).unwrap_or_else(|| "presence".into());
     let session = Session::load()?.context("no saved session")?;
     let me = format!("8:orgid:{}", session.user_id);
@@ -46,9 +49,9 @@ async fn main() -> Result<()> {
             println!("notes link {link}");
             let file = client.resolve_share(&link).await?;
             println!("file {} on {} drive {} item {}", file.name, file.host, file.drive_id, file.item_id);
-            let bytes = client.loop_snapshot(&file).await?;
-            println!("snapshot {} bytes", bytes.len());
-            let mut text = teams_client::notes::text_from_snapshot(&bytes)?;
+            let snapshot = client.loop_snapshot(&file).await?;
+            println!("snapshot {} bytes, epoch {:?}", snapshot.bytes.len(), snapshot.epoch);
+            let mut text = teams_client::notes::text_from_snapshot(&snapshot.bytes)?;
             println!("store {} at sequence {}", text.store, text.sequence);
             match client.loop_ops(&file, text.sequence).await {
                 Ok(ops) => {
@@ -58,6 +61,31 @@ async fn main() -> Result<()> {
                     }
                 }
                 Err(e) => println!("ops not read: {e:#}"),
+            }
+            // `notes <thread> live`: then join the session and watch the op
+            // stream for half a minute, printing what arrives.
+            if std::env::args().nth(3).as_deref() == Some("live") {
+                let session = client.loop_join_session(&file, snapshot.epoch.as_deref()).await?;
+                println!("session: socket {} document {} tenant {}", session.socket_host, session.document_id, session.tenant_id);
+                let (tx, mut rx) = futures::channel::mpsc::unbounded();
+                let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(teams_client::notes::socket::run(session, tx, stop_rx));
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+                loop {
+                    use futures::StreamExt as _;
+                    tokio::select! {
+                        ev = rx.next() => match ev {
+                            Some(teams_client::notes::socket::NotesEvent::Ops(msgs)) => {
+                                for m in &msgs { teams_client::notes::apply_message(&mut text, m); }
+                                println!("{} op(s), sequence now {}", msgs.len(), text.sequence);
+                            }
+                            Some(ev) => println!("{ev:?}"),
+                            None => break,
+                        },
+                        _ = tokio::time::sleep_until(deadline) => break,
+                    }
+                }
+                drop(stop_tx);
             }
             for p in text.doc.paragraphs() {
                 let indent = p.list_level.map(|l| "  ".repeat(l as usize + 1) + "• ").unwrap_or_default();

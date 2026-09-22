@@ -43,6 +43,9 @@ pub mod consts {
     /// The meeting collab service (notes, whiteboard, tasks of a meeting): the
     /// web client's audience for teams.cloud.microsoft/api/mcps.
     pub const RES_COLLAB: &str = "6bc3b958-689b-49f5-9006-36d165f30e00/.default";
+    /// ODSP's push channel: the token a Loop container's live op stream
+    /// socket is opened with (captured 2026-09-17).
+    pub const RES_PUSHCHANNEL: &str = "https://pushchannel.1drv.ms/.default";
 }
 
 #[cfg(target_os = "macos")]

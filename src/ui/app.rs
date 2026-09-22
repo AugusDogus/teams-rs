@@ -1306,7 +1306,6 @@ pub struct AppRoot {
     /// the panel's refresh loop is running.
     call_notes_open: bool,
     call_notes: Option<call_notes::CallNotes>,
-    call_notes_refreshing: bool,
     /// The 1:1 conversation of a direct call; a meeting's thread comes from
     /// the call itself (see `call_chat_conv`).
     call_chat_direct: Option<String>,
@@ -2228,7 +2227,6 @@ impl AppRoot {
             call_people_open: false,
             call_notes_open: false,
             call_notes: None,
-            call_notes_refreshing: false,
             call_chat_direct: None,
             incoming: None,
             call_chat_unseen: 0,

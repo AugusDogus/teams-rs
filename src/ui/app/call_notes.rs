@@ -1,20 +1,17 @@
 //! The meeting's notes beside a call, as the official client's Notes tab
 //! shows them: the Loop page the meeting's notes live in, read through
 //! `crate::notes` and shown as paragraphs (headings, bullets, text) in the
-//! chat's slot beside the stage. Read-only; brought forward every few
-//! seconds while the panel is open. The text is selectable, the panel a
-//! selection group of its own (a drag can't spill into the stage or the
-//! chat), and a copy keeps the bullets and line breaks.
+//! chat's slot beside the stage. Read-only; kept live over the container's
+//! op stream (`notes::socket`) while the panel is open, a fresh snapshot
+//! taken whenever the socket reconnects. The text is selectable, the
+//! panel a selection group of its own (a drag can't spill into the stage
+//! or the chat), and a copy keeps the bullets and line breaks.
 
 use super::*;
 use crate::api::client::LoopFile;
-use gpui_base::ElementExt as _;
+use crate::notes::socket::NotesEvent;
 use crate::notes::{LoopText, Paragraph, Style};
-
-/// How often the open panel asks for what changed, and how many of those
-/// turns pass between fresh snapshots (which cover an ops read that missed).
-const REFRESH: Duration = Duration::from_secs(10);
-const SNAPSHOT_EVERY: u32 = 6;
+use gpui_base::ElementExt as _;
 
 /// The notes of the call's meeting.
 pub(super) struct CallNotes {
@@ -23,14 +20,15 @@ pub(super) struct CallNotes {
     pub state: NotesState,
     /// A read in flight (a refresh waits for it).
     pub busy: bool,
-    pub ticks: u32,
     /// The panel's text selection, apart from any other's.
     pub group: gpui_base::TextSelectionGroupId,
+    /// Dropping it closes the op stream.
+    pub stop: Option<tokio::sync::watch::Sender<bool>>,
 }
 
 impl CallNotes {
     fn new(thread: String, state: NotesState, busy: bool) -> Self {
-        CallNotes { thread, state, busy, ticks: 0, group: gpui_base::TextSelectionGroupId::new() }
+        CallNotes { thread, state, busy, group: gpui_base::TextSelectionGroupId::new(), stop: None }
     }
 }
 
@@ -42,10 +40,11 @@ pub(super) enum NotesState {
     Failed(String),
 }
 
-/// The page as read: where it is and its text.
+/// The page as read: where it is, its text, and the op stream's epoch.
 pub(super) struct NotesRead {
     file: LoopFile,
     text: LoopText,
+    epoch: Option<String>,
 }
 
 impl AppRoot {
@@ -56,7 +55,6 @@ impl AppRoot {
             self.call_chat_open = false;
             self.call_people_open = false;
             self.load_call_notes(cx);
-            self.start_call_notes_refresh(cx);
         }
         cx.notify();
     }
@@ -87,87 +85,106 @@ impl AppRoot {
                     return Ok(None);
                 };
                 let file = client.resolve_share(&link).await?;
-                let bytes = client.loop_snapshot(&file).await?;
-                let text = crate::notes::text_from_snapshot(&bytes)?;
-                Ok(Some(NotesRead { file, text }))
+                let snapshot = client.loop_snapshot(&file).await?;
+                let text = crate::notes::text_from_snapshot(&snapshot.bytes)?;
+                Ok(Some(NotesRead { file, text, epoch: snapshot.epoch }))
             },
             move |this, result, cx| {
                 let Some(notes) = this.call_notes.as_mut().filter(|n| n.thread == for_thread) else { return };
                 notes.busy = false;
+                let mut stream = None;
                 notes.state = match result {
-                    Ok(Some(NotesRead { file, text })) => NotesState::Ready { file, text },
+                    Ok(Some(NotesRead { file, text, epoch })) => {
+                        stream = Some((file.clone(), epoch));
+                        NotesState::Ready { file, text }
+                    }
                     Ok(None) => NotesState::Absent,
                     Err(e) => {
                         log::warn!("reading the meeting's notes: {e:#}");
                         NotesState::Failed(format!("{e}"))
                     }
                 };
+                if let Some((file, epoch)) = stream {
+                    this.open_notes_stream(for_thread.clone(), file, epoch, cx);
+                }
                 cx.notify();
             },
         );
     }
 
-    /// Bring the page forward while the panel is open: the ops after what
-    /// we have, and now and then a fresh snapshot.
-    fn start_call_notes_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.call_notes_refreshing {
-            return;
+    /// Open the page's live op stream: the session joined, the socket run
+    /// on the runtime, its events applied here. A reconnect takes a fresh
+    /// snapshot for what passed while the socket was down.
+    fn open_notes_stream(&mut self, thread: String, file: LoopFile, epoch: Option<String>, cx: &mut Context<Self>) {
+        use futures::StreamExt as _;
+        let client = self.client.clone();
+        let rt = self.rt.clone();
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        if let Some(notes) = self.call_notes.as_mut().filter(|n| n.thread == thread) {
+            notes.stop = Some(stop_tx);
         }
-        self.call_notes_refreshing = true;
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(REFRESH).await;
-            let keep = this.update(cx, |this, cx| {
-                let open = this.call_notes_open && this.call.is_some();
-                if open {
-                    this.refresh_call_notes(cx);
-                } else {
-                    this.call_notes_refreshing = false;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<NotesEvent>();
+        rt.spawn(async move {
+            match client.loop_join_session(&file, epoch.as_deref()).await {
+                Ok(session) => crate::notes::socket::run(session, tx, stop_rx).await,
+                Err(e) => log::warn!("joining the notes session: {e:#}"),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let mut was_down = false;
+            while let Some(ev) = rx.next().await {
+                let keep = this.update(cx, |this, cx| {
+                    let Some(notes) = this.call_notes.as_mut().filter(|n| n.thread == thread) else { return false };
+                    match ev {
+                        NotesEvent::Ops(msgs) => {
+                            if let NotesState::Ready { text, .. } = &mut notes.state {
+                                for m in &msgs {
+                                    crate::notes::apply_message(text, m);
+                                }
+                                cx.notify();
+                            }
+                        }
+                        NotesEvent::Disconnected => was_down = true,
+                        NotesEvent::Connected { .. } => {
+                            if std::mem::take(&mut was_down) {
+                                this.refresh_call_notes(cx);
+                            }
+                        }
+                    }
+                    true
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
                 }
-                open
-            });
-            if !matches!(keep, Ok(true)) {
-                break;
             }
         })
         .detach();
     }
 
+    /// A fresh snapshot of the page, for after the op stream was down.
     fn refresh_call_notes(&mut self, cx: &mut Context<Self>) {
         let Some(notes) = self.call_notes.as_mut() else { return };
         if notes.busy {
             return;
         }
-        let NotesState::Ready { file, text } = &notes.state else { return };
-        notes.ticks += 1;
-        let fresh = notes.ticks % SNAPSHOT_EVERY == 0;
+        let NotesState::Ready { file, .. } = &notes.state else { return };
         let file = file.clone();
-        let since = text.sequence;
         let for_thread = notes.thread.clone();
         notes.busy = true;
         let client = self.client.clone();
         self.spawn_api(
             cx,
             async move {
-                if fresh {
-                    let bytes = client.loop_snapshot(&file).await?;
-                    Ok(Refresh::Snapshot(crate::notes::text_from_snapshot(&bytes)?))
-                } else {
-                    Ok(Refresh::Ops(client.loop_ops(&file, since).await?))
-                }
+                let snapshot = client.loop_snapshot(&file).await?;
+                crate::notes::text_from_snapshot(&snapshot.bytes)
             },
             move |this, result, cx| {
                 let Some(notes) = this.call_notes.as_mut().filter(|n| n.thread == for_thread) else { return };
                 notes.busy = false;
                 let NotesState::Ready { text, .. } = &mut notes.state else { return };
                 match result {
-                    Ok(Refresh::Snapshot(new)) => *text = new,
-                    Ok(Refresh::Ops(ops)) => {
-                        for op in &ops {
-                            crate::notes::apply_message(text, op);
-                        }
-                    }
-                    // A missed refresh leaves the page as last read; the
-                    // next snapshot turn catches up.
+                    Ok(new) => *text = new,
+                    // Left as last read; the stream carries on from here.
                     Err(e) => log::warn!("refreshing the meeting's notes: {e:#}"),
                 }
                 cx.notify();
@@ -251,9 +268,4 @@ impl AppRoot {
             (Style::Body, None) => div().py(px(2.)).text_size(px(13.)).text_color(t.text).child(selectable(p.text.clone())).into_any_element(),
         }
     }
-}
-
-enum Refresh {
-    Snapshot(LoopText),
-    Ops(Vec<serde_json::Value>),
 }
