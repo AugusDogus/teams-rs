@@ -368,7 +368,7 @@ the calling session registers as that. Implemented: `session::parse_incoming`,
 `Target::Incoming` (attach + progress at once, `CallState::Ringing`, then
 `accept`/`reject` on the handle), the media plane answering the offer
 (`MediaOptions.remote_offer`, str0m `accept_offer`; the answer keeps the
-caller's mids and payload types, `a=setup:passive`), `sdp::from_teams_offer`
+caller's mids and payload types, `a=setup:active`), `sdp::from_teams_offer`
 and `sdp::to_teams_answer`, the warm session's `watch_incoming`, and the ringing
 card in the main window (ring tone `ring.mp3`, repeated). Reject is a `DELETE`
 on the attach response's `callLeg` with `{callEnd: {code: 603, subCode: 0,
@@ -396,9 +396,13 @@ devices, mute and camera), swapped in for the running one, and the answer
 posted to `links.mediaAnswer`. A live `Rtc` cannot change its DTLS peer, so a
 new session is used rather than a patched one. Not yet verified live: it
 needs a call answered on Ask, then a third person added from either side.
-Open question: str0m answers `a=setup:passive`; if the mixer's offer is
-`actpass` and it will not take the client role, the plane must be made to
-answer `active` (a str0m patch).
+The DTLS role is settled (captured 2026-09-22, `long teams.har`: an
+incoming call answered, then two renegotiations after Ask added sentry):
+the web client answers every offer from the calling service with
+`a=setup:active`, and the mixer's offer is `actpass`. str0m takes the
+passive role against `actpass` and inverts only a definite role, so
+`from_teams_offer` gives the offer as `passive`; the answer then says
+`active` and our DTLS engine opens the handshake. No str0m patch.
 
 ## What to capture (answering "how do I record this for you?")
 

@@ -374,6 +374,17 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
             out.push(line.replace("http:\\\\", "http://").replace('\\', "/"));
             continue;
         }
+        // The DTLS role: the web client answers every offer from the calling
+        // service as the DTLS client (`a=setup:active`, captured 2026-09-22,
+        // an incoming call and the renegotiations after someone was added),
+        // and the mixer expects it. str0m takes the passive role against an
+        // `actpass` offer and only inverts a definite one, so the offer is
+        // given as `passive` here: our answer then says `active`, and our
+        // DTLS engine opens the handshake.
+        if line.trim_end() == "a=setup:actpass" {
+            out.push("a=setup:passive".to_string());
+            continue;
+        }
         out.push(line.to_string());
     }
     out.join(sep)
@@ -737,8 +748,8 @@ m=x-data 58642 RTP/SAVP 127 126\r\nc=IN IP4 52.115.62.117\r\na=x-data-protocol:s
         let teams = to_teams_answer(&answer, CALLER_OFFER);
         eprintln!("--- str0m answer ---\n{answer}\n--- teams answer ---\n{teams}");
         assert!(teams.contains("m=audio 40000 RTP/SAVP 111"), "{teams}");
-        // The stack takes the DTLS server role; the caller offered either.
-        assert!(teams.contains("a=setup:passive"));
+        // The answer takes the DTLS client role, as the web client's does.
+        assert!(teams.contains("a=setup:active"), "{teams}");
         assert!(teams.contains("a=mid:0") && teams.contains("a=mid:3"), "the caller's mids are kept");
         assert!(!teams.contains("a=mid:2"), "no renumbering");
         assert!(teams.contains("a=label:main-audio") && teams.contains("a=x-ssrc-range:"));
