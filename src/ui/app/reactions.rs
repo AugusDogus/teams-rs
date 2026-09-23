@@ -317,11 +317,8 @@ impl AppRoot {
         }
         // Reaches down over the badge (the bottom padding): no gap on the
         // way up, and its own hover keeps it open once there.
-        div()
+        let panel = div()
             .id("reaction-people")
-            .absolute()
-            .bottom(px(0.))
-            .left(px(0.))
             .pb(px(24.))
             .child(zone_recorder(&chat!(self).reaction_hover.panel_zone))
             .on_hover(cx.listener(|this, h: &bool, _, cx| {
@@ -335,8 +332,23 @@ impl AppRoot {
                 list.into_any_element()
             } else {
                 crate::ui::motion::pop_in("reaction-people-in", list, 0., 4.)
-            })
-            .into_any_element()
+            });
+        // Over the badge's bottom-left corner, kept inside the window: a
+        // badge near the right edge (our own messages) would push the list
+        // off screen otherwise. The badge's bounds are the last frame's;
+        // until there are any, the list hangs off the badge itself.
+        match chat!(self).reaction_hover.anchor_zone.get() {
+            Some(badge) => gpui::deferred(
+                gpui::anchored()
+                    .position(gpui::point(badge.left(), badge.bottom()))
+                    .anchor(gpui::Anchor::BottomLeft)
+                    .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                    .child(panel),
+            )
+            .with_priority(50)
+            .into_any_element(),
+            None => div().absolute().bottom(px(0.)).left(px(0.)).child(panel).into_any_element(),
+        }
     }
 
     pub(super) fn load_recent_reactions(&mut self, cx: &mut Context<Self>) {
