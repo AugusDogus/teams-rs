@@ -17,7 +17,7 @@ use super::icons::icon;
 use super::rich_text::Mark;
 use crate::theme::Theme;
 
-gpui::actions!(composer, [ToggleBold, ToggleItalic, ToggleStrike, ToggleCode, UndoWithMarks, RedoWithMarks, BackspaceWithMarks]);
+gpui::actions!(composer, [ToggleBold, ToggleItalic, ToggleStrike, ToggleCode, UndoWithMarks, RedoWithMarks, BackspaceWithMarks, RightWithMarks]);
 
 /// The composer's keys, bound in every text box's context after the
 /// library's own so they are matched first: the mark toggles as Tiptap
@@ -41,6 +41,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("cmd-shift-z", RedoWithMarks, ctx),
         KeyBinding::new("ctrl-y", RedoWithMarks, ctx),
         KeyBinding::new("backspace", BackspaceWithMarks, ctx),
+        KeyBinding::new("right", RightWithMarks, ctx),
     ]);
 }
 
@@ -196,6 +197,15 @@ impl Render for ComposerView {
                 let mut undone = false;
                 this.with_app(cx, |app, cx| undone = app.composer_undo_rule(cx));
                 if !undone {
+                    cx.propagate();
+                }
+            }))
+            // Right at the end of a code span leaves it; elsewhere it is the
+            // box's own arrow.
+            .on_action(cx.listener(|this, _: &RightWithMarks, _, cx| {
+                let mut left = false;
+                this.with_app(cx, |app, cx| left = app.exit_composer_code(cx));
+                if !left {
                     cx.propagate();
                 }
             }))

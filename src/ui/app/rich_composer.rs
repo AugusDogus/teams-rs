@@ -302,6 +302,40 @@ impl AppRoot {
         chat!(self).rich.undo_pending = true;
     }
 
+    /// Right arrow at the end of a line inside a code span: the span is
+    /// left (Tiptap's `exitable` code mark): a space goes in after it,
+    /// unmarked, and what's typed next is plain. False when the arrow is
+    /// just an arrow.
+    pub(in crate::ui) fn exit_composer_code(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.composer_rich_enabled() {
+            return false;
+        }
+        let (selection, cursor, text) = {
+            let state = chat!(self).input.read(cx);
+            (state.selected_range(), state.cursor(), state.value().to_string())
+        };
+        let at_line_end = cursor >= text.len() || text.as_bytes()[cursor] == b'\n';
+        if !selection.is_empty() || !at_line_end {
+            return false;
+        }
+        let chat = &mut chat!(self);
+        let rc = &mut chat.rich;
+        if rc.text.text != text {
+            return false;
+        }
+        // The text's own marks at the caret, as ProseMirror's `$from.marks()`
+        // (stored marks aside: a conversion just made leaves none of its
+        // mark stored, and the arrow still steps out of the span).
+        let marks = rc.text.marks_for_insert(cursor);
+        if !marks.has(Mark::Code) {
+            return false;
+        }
+        rc.pending_marks = Some((cursor, marks.without(Mark::Code)));
+        chat.composer_insert_pending = Some(" ".into());
+        cx.notify();
+        true
+    }
+
     /// Ctrl+B and the like: the selection loses the mark when any of it has
     /// it and takes it otherwise; with nothing selected, the next character
     /// typed does (ProseMirror's `toggleMark`).
