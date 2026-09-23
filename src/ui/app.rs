@@ -1017,6 +1017,8 @@ pub struct AppRoot {
     msg_images_no_full: std::collections::HashSet<String>,
     /// Open sidebar chat menu.
     sidebar_menu: Option<SidebarMenu>,
+    /// A reminder card's Snooze menu: the meeting's event id, and where.
+    snooze_menu: Option<(String, gpui::Point<Pixels>)>,
     /// The conversation folder tree (pinning, custom folders, the system
     /// "MutedChats" folder), with the version writes must echo.
     folders_state: Option<crate::api::models::FoldersResponse>,
@@ -2083,6 +2085,7 @@ impl AppRoot {
             copy_image_pending: None,
             msg_images_no_full: std::collections::HashSet::new(),
             sidebar_menu: None,
+            snooze_menu: None,
             folders_state: None,
             my_presence: None,
             presence_menu: None,
@@ -3388,6 +3391,7 @@ impl Render for AppRoot {
             .when_some(self.event_menu.clone(), |d, (ev, pos)| d.child(self.render_event_menu(ev, pos, cx)))
             .when_some(self.link_menu.clone(), |d, (url, pos)| d.child(self.render_link_menu(url, pos, cx)))
             .when_some(self.sidebar_menu.clone(), |d, m| d.child(self.render_sidebar_menu(m, cx)))
+            .when_some(self.snooze_menu.clone(), |d, (id, pos)| d.child(self.render_snooze_menu(id, pos, cx)))
             .when_some(self.presence_menu, |d, pos| d.child(self.render_presence_menu(pos, cx)))
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))
             .when_some(self.new_section_dialog.clone(), |d, conv| d.child(self.render_new_section_dialog(conv, cx)))

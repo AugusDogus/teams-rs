@@ -654,9 +654,10 @@ impl SidebarView {
                             .top(px(13.))
                             .right(px(42.))
                             .gap(px(4.))
-                            .child(pill(format!("meeting-snooze-{id}"), "Snooze", "clock", false).on_click(cx.listener(move |this, _, _, cx| {
+                            .child(pill(format!("meeting-snooze-{id}"), "Snooze", "clock", false).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                                 let id = snooze_id.trim_start_matches("meeting:").to_string();
-                                this.with_app(cx, move |app, cx| app.snooze_meeting_alert(&id, cx));
+                                let pos = e.position();
+                                this.with_app(cx, move |app, cx| app.open_snooze_menu(id, pos, cx));
                                 cx.stop_propagation();
                             })))
                             .child(pill(format!("meeting-join-{id}"), "Join", "video", true).on_click(cx.listener(move |this, _, _, cx| {

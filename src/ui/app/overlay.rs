@@ -226,6 +226,7 @@ pub(in crate::ui) enum Layer {
     NewEventForm,
     EventMenu,
     LinkMenu,
+    SnoozeMenu,
     AddThemeDialog,
     OrgModal,
     MattingSetup,
@@ -233,9 +234,10 @@ pub(in crate::ui) enum Layer {
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 25] = [
+    const STACK: [Layer; 26] = [
         Layer::MattingSetup,
         Layer::LinkMenu,
+        Layer::SnoozeMenu,
         Layer::VideoPlayer,
         Layer::TextViewer,
         Layer::Recap,
@@ -281,6 +283,7 @@ impl AppRoot {
             Layer::EventFlyout => self.event_flyout.is_some(),
             Layer::EventMenu => self.event_menu.is_some(),
             Layer::LinkMenu => self.link_menu.is_some(),
+            Layer::SnoozeMenu => self.snooze_menu.is_some(),
             Layer::AddThemeDialog => self.add_theme_open,
             Layer::EventModal => self.event_modal.is_some(),
             Layer::ProfileCard => self.profile_card.is_some(),
@@ -356,6 +359,7 @@ impl AppRoot {
             Layer::EventFlyout => self.event_flyout = None,
             Layer::EventMenu => self.event_menu = None,
             Layer::LinkMenu => self.link_menu = None,
+            Layer::SnoozeMenu => self.snooze_menu = None,
             Layer::AddThemeDialog => self.add_theme_open = false,
             Layer::EventModal => self.event_modal = None,
             Layer::MattingSetup => self.close_matting_setup(),

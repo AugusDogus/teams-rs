@@ -2,7 +2,8 @@
 //! the event was made with); we ask it for the day's reminders now and
 //! then, and when one comes due a card joins the sidebar's notification
 //! stack, where the other notifications live, saying what starts when,
-//! with Join, Snooze (five minutes) and Dismiss. Join goes to the pre-join
+//! with Join, Snooze (new Outlook's choices: a while from now, or until
+//! shortly before the start) and Dismiss. Join goes to the pre-join
 //! screen, where devices and mute are chosen, never straight into the
 //! meeting; the card itself opens the event. The card leaves on its own
 //! five minutes into the meeting. (No desktop notification: the official
@@ -62,17 +63,18 @@ impl AppRoot {
             }
         }
         // A snooze that has run out rings again; a meeting well under way
-        // leaves the stack.
-        let now_i = std::time::Instant::now();
+        // leaves the stack, unless snoozed past it or rung back just now.
         let mut rang = false;
         for alert in &mut self.meeting_alerts {
-            if alert.snoozed_until.is_some_and(|t| t <= now_i) {
+            if alert.snoozed_until.is_some_and(|t| t <= now) {
                 alert.snoozed_until = None;
+                alert.shown_at = now;
                 rang = true;
             }
         }
         let before = self.meeting_alerts.len();
-        self.meeting_alerts.retain(|a| a.start + chrono::Duration::minutes(5) > now);
+        self.meeting_alerts
+            .retain(|a| a.snoozed_until.is_some() || a.start + chrono::Duration::minutes(5) > now || a.shown_at + chrono::Duration::minutes(5) > now);
         if rang {
             self.play_alert_sound();
         }
@@ -91,7 +93,9 @@ impl AppRoot {
             .map(|a| {
                 let start = a.start.with_timezone(&chrono::Local);
                 let minutes = (a.start - now).num_minutes();
-                let when = if minutes <= 0 {
+                let when = if minutes < -1 {
+                    format!("Started {} minutes ago", -minutes)
+                } else if minutes <= 0 {
                     "Starting now".to_string()
                 } else if minutes == 1 {
                     "Starts in 1 minute".to_string()
@@ -143,25 +147,58 @@ impl AppRoot {
             location: r.location.clone(),
             start: r.start,
             snoozed_until: None,
+            shown_at: chrono::Utc::now(),
         });
         self.play_alert_sound();
     }
 
+    /// Teams' meet-up reminder chime (the message sound until it's fetched).
     fn play_alert_sound(&self) {
         if self.prefs.notification_sound
             && self.my_presence.as_ref().and_then(|p| p.availability.as_deref()) != Some("DoNotDisturb")
         {
-            if let Some(sound) = &self.notify_sound {
+            if let Some(sound) = self.call_sounds.get("meeting-reminder").or(self.notify_sound.as_ref()) {
                 sound.play();
             }
         }
     }
 
-    /// Snooze: the card leaves for five minutes and comes back with its
-    /// sound.
-    pub(in crate::ui) fn snooze_meeting_alert(&mut self, event_id: &str, cx: &mut Context<Self>) {
+    /// The Snooze menu beside a card's button.
+    pub(in crate::ui) fn open_snooze_menu(&mut self, event_id: String, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.snooze_menu = Some((event_id, pos));
+        cx.notify();
+    }
+
+    /// The snoozes a card offers, as new Outlook's reminder does: a while
+    /// from now, and (while the meeting is still ahead) shortly before it
+    /// starts or at its start.
+    pub(super) fn snooze_choices(&self, event_id: &str) -> Vec<(Snooze, String)> {
+        let mut out = Vec::new();
+        if let Some(a) = self.meeting_alerts.iter().find(|a| a.event_id == event_id) {
+            let ahead = a.start - chrono::Utc::now();
+            if ahead > chrono::Duration::minutes(5) {
+                out.push((Snooze::BeforeStart(5), "5 minutes before start".to_string()));
+            }
+            if ahead > chrono::Duration::zero() {
+                out.push((Snooze::BeforeStart(0), "At start time".to_string()));
+            }
+        }
+        for (minutes, label) in [(5, "5 minutes"), (10, "10 minutes"), (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours")] {
+            out.push((Snooze::For(minutes), label.to_string()));
+        }
+        out
+    }
+
+    /// Snooze: the card leaves and comes back with its sound, past the
+    /// start if the snooze runs that long.
+    pub(in crate::ui) fn snooze_meeting_alert(&mut self, event_id: &str, snooze: Snooze, cx: &mut Context<Self>) {
+        self.snooze_menu = None;
         if let Some(a) = self.meeting_alerts.iter_mut().find(|a| a.event_id == event_id) {
-            a.snoozed_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(5 * 60));
+            let until = match snooze {
+                Snooze::For(minutes) => chrono::Utc::now() + chrono::Duration::minutes(minutes),
+                Snooze::BeforeStart(minutes) => a.start - chrono::Duration::minutes(minutes),
+            };
+            a.snoozed_until = Some(until);
         }
         cx.notify();
     }
@@ -212,6 +249,20 @@ impl AppRoot {
     }
 }
 
+impl AppRoot {
+    pub(super) fn render_snooze_menu(&self, event_id: String, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let mut panel = menu::panel(&t).min_w(px(190.)).child(menu::heading(&t, "Snooze"));
+        for (ix, (snooze, label)) in self.snooze_choices(&event_id).into_iter().enumerate() {
+            let id = event_id.clone();
+            panel = panel.child(menu::row(&t, ("snooze-choice", ix), label).on_click(cx.listener(move |this, _, _, cx| {
+                this.snooze_meeting_alert(&id, snooze, cx);
+            })));
+        }
+        overlay::Overlay::popover("snooze-menu", pos, 60).render(panel.into_any_element(), overlay::Layer::SnoozeMenu, cx)
+    }
+}
+
 /// A meeting the stack is reminding about.
 pub(super) struct MeetingAlert {
     pub(super) event_id: String,
@@ -219,7 +270,18 @@ pub(super) struct MeetingAlert {
     pub(super) location: String,
     pub(super) start: chrono::DateTime<chrono::Utc>,
     /// Snoozed: hidden until then.
-    pub(super) snoozed_until: Option<std::time::Instant>,
+    pub(super) snoozed_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// When the card last appeared (raised, or rung back from a snooze).
+    pub(super) shown_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// How long a reminder card is put away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum Snooze {
+    /// This many minutes from now.
+    For(i64),
+    /// Until this many minutes before the meeting starts.
+    BeforeStart(i64),
 }
 
 fn reminder_key(r: &GraphReminder) -> String {
