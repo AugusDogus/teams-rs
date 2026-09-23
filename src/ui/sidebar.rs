@@ -654,13 +654,18 @@ impl SidebarView {
                             .top(px(13.))
                             .right(px(42.))
                             .gap(px(4.))
-                            .child(pill(format!("meeting-snooze-{id}"), "Snooze", "clock", false).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                            // The buttons act on the press: the card slides
+                            // as it opens under the pointer, and a click
+                            // (press and release on one spot) pressed during
+                            // the slide fell through to the card, opening
+                            // the meeting.
+                            .child(pill(format!("meeting-snooze-{id}"), "Snooze", "clock", false).on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                                 let id = snooze_id.trim_start_matches("meeting:").to_string();
-                                let pos = e.position();
+                                let pos = e.position;
                                 this.with_app(cx, move |app, cx| app.open_snooze_menu(id, pos, cx));
                                 cx.stop_propagation();
                             })))
-                            .child(pill(format!("meeting-join-{id}"), "Join", "video", true).on_click(cx.listener(move |this, _, _, cx| {
+                            .child(pill(format!("meeting-join-{id}"), "Join", "video", true).on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 let id = join_id.trim_start_matches("meeting:").to_string();
                                 this.with_app(cx, move |app, cx| app.join_meeting_alert(&id, cx));
                                 cx.stop_propagation();
@@ -683,7 +688,8 @@ impl SidebarView {
                             .bg(t.raised)
                             .hover(|e| e.bg(t.sidebar_item_background))
                             .child(svg_icon("x", 13., t.text_secondary))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            // On the press, as the meeting buttons (see them).
+                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 let id = dismiss_id.clone();
                                 this.with_app(cx, move |app, cx| app.dismiss_activity(&id, cx));
                                 cx.stop_propagation();
