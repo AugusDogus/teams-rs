@@ -152,12 +152,14 @@ impl AppRoot {
         self.play_alert_sound();
     }
 
-    /// Teams' meet-up reminder chime (the message sound until it's fetched).
+    /// The notification sound: Teams' sound set has no reminder chime (its
+    /// "Meet_Up_Reminder" is the lobby's, and sounds like joining a
+    /// meeting), and the web client raises no reminder to have one.
     fn play_alert_sound(&self) {
         if self.prefs.notification_sound
             && self.my_presence.as_ref().and_then(|p| p.availability.as_deref()) != Some("DoNotDisturb")
         {
-            if let Some(sound) = self.call_sounds.get("meeting-reminder").or(self.notify_sound.as_ref()) {
+            if let Some(sound) = &self.notify_sound {
                 sound.play();
             }
         }
