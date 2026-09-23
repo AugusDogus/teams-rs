@@ -243,6 +243,7 @@ impl AppRoot {
                         id: t.id.clone(),
                         name: t.name.clone(),
                         expanded: self.expanded_or(&t.id, false),
+                        unread: t.channels.iter().any(|c| c.unread && !c.muted),
                     });
                     if self.expanded_or(&t.id, false) {
                         rows.extend(t.channels.iter().cloned().map(SideRow::Channel));

@@ -783,8 +783,9 @@ pub(super) enum SideRow {
     Section { key: String, label: String, expanded: bool },
     /// A chat or direct message.
     Conv(ChatVm),
-    /// An expandable team row.
-    Team { id: String, name: String, expanded: bool },
+    /// An expandable team row; `unread` when one of its channels is (and
+    /// not muted), so a collapsed team says where the bell's dot comes from.
+    Team { id: String, name: String, expanded: bool, unread: bool },
     /// A channel nested under a team.
     Channel(ChatVm),
     /// A "Show more" affordance for the Recent list.

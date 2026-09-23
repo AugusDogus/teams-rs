@@ -1094,6 +1094,21 @@ impl AppRoot {
                 cx.dismiss_system_notification(&c.id);
             }
         }
+        // Channels the delta names (under their team, or on their own for
+        // private and shared ones): their read state and last post.
+        let fresh_channels = updates.teams.iter().flat_map(|t| t.channels.iter().chain(t.available_channels.iter())).chain(updates.channels.iter());
+        for fresh in fresh_channels {
+            for c in self.teams.iter_mut().flat_map(|t| t.channels.iter_mut()).filter(|c| c.id == fresh.id) {
+                c.unread = !fresh.is_message_read;
+                c.muted = fresh.is_muted;
+                if let Some(m) = &fresh.last_message {
+                    if m.id.is_some() {
+                        c.last_id = m.id.clone();
+                        c.last_time = m.compose_time.clone().or_else(|| c.last_time.clone());
+                    }
+                }
+            }
+        }
         if let Some(sel) = chat!(self).selected.clone() {
             if let Some(c) = self.find_chat(&sel) {
                 chat!(self).selected_title = c.title.clone();

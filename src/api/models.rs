@@ -244,6 +244,14 @@ pub struct Channel {
     /// The team's AAD group, which Graph names the team by.
     #[serde(default)]
     pub group_id: Option<String>,
+    /// Read state as the service keeps it for a chat (`isMessageRead`
+    /// here, `isRead` on a chat), the channel's mute, and its last post.
+    #[serde(default = "default_true")]
+    pub is_message_read: bool,
+    #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default)]
+    pub last_message: Option<LastMessage>,
 }
 
 // ---- Calendar: /api/mt .../calendarView ----

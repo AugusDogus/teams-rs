@@ -238,7 +238,7 @@ impl SidebarView {
                     .child(format!("Show {next} more"))
                     .into_any_element()
             }
-            SideRow::Team { id, name, expanded } => {
+            SideRow::Team { id, name, expanded, unread } => {
                 let (bg, fg) = super::app::avatar_colors(&id);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
@@ -281,8 +281,12 @@ impl SidebarView {
                             .map(|d| look.name_clip(d))
                             .text_size(px(13.))
                             .text_color(t.text)
+                            .when(unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(look.name_el(&name)),
                     )
+                    // The dot a chat row carries, so a glance down the list
+                    // finds the team with something unread.
+                    .when(unread, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(t.accent)))
                     .into_any_element()
             }
         };
@@ -326,9 +330,11 @@ impl SidebarView {
                         .min_w_0()
                         .map(|d| look.name_clip(d))
                         .text_size(px(13.))
-                        .text_color(t.text_secondary)
+                        .text_color(if chat.unread && !chat.muted { t.sidebar_text } else { t.text_secondary })
+                        .when(chat.unread && !chat.muted, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(look.chat_title_el(chat)),
                 )
+                .when(chat.unread && !chat.muted, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(t.accent)))
                 .into_any_element();
         }
 

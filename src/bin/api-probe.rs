@@ -117,6 +117,20 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        // Every team's channels with the read state the service keeps for
+        // them: what the sidebar's dots on channels and teams come from.
+        "channels" => {
+            let text = client.list_updates_raw().await?;
+            let updates: teams_client::api::models::UpdatesResponse = serde_json::from_str(&text)?;
+            for t in &updates.teams {
+                println!("{}", t.display_name.as_deref().unwrap_or("Team"));
+                for c in t.channels.iter().chain(t.available_channels.iter()) {
+                    println!("   {:<44} read={} muted={} last={:?}", c.display_name.as_deref().unwrap_or("?"), c.is_message_read, c.is_muted, c.last_message.as_ref().and_then(|m| m.compose_time.clone()));
+                }
+            }
+            let mine = updates.channels.iter().filter(|c| c.is_member).count();
+            println!("{} private/shared channels of mine, {} unread", mine, updates.channels.iter().filter(|c| c.is_member && !c.is_message_read).count());
+        }
         "folders" => {
             let f = client.get_folders().await?;
             println!("version {}", f.folder_hierarchy_version);
