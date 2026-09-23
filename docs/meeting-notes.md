@@ -19,6 +19,17 @@ answers 403 `CrossTenantRequest`. The calendar uid is the meeting thread's
 The older host (`teams.microsoft.com`) takes `organizerEmail` and
 `isSeriesMeeting` instead.
 
+A recurring meeting keeps its notes under the *occurrence's* uid (captured
+2026-09-23, `notes real.har`): the chat's `iCalUid` is the series master,
+and asked with it the service lists the meeting's files but no notes. The
+occurrence's uid is the master with the occurrence's date stamped into
+bytes 16 to 19 of the global object id (`…82E008` `07EA0917` `90724A05…` for
+2026-09-23; the master has `00000000` there), asked with
+`isSeriesMeeting=true` and `x-ms-meeting-type: Recurring`; the answer's
+notes resource names both (`metadata.iCalUid` the master,
+`instanceICalUid` the occurrence). `notes::occurrence_ical_uid` builds it and
+`find_meeting_notes_link` asks for today's occurrence first.
+
 ## Resolving the link
 
 Graph: `GET /v1.0/shares/u!<base64url(link)>?expand=driveitem(select=id,name,

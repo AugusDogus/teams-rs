@@ -89,7 +89,7 @@ impl AppRoot {
         self.spawn_api(
             cx,
             async move {
-                let Some(link) = client.meeting_notes_link(&thread, &ical, &organizer).await? else {
+                let Some(link) = client.find_meeting_notes_link(&thread, &ical, &organizer).await? else {
                     return Ok(None);
                 };
                 let file = client.resolve_share(&link).await?;

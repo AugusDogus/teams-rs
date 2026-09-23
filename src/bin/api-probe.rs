@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
             let ical = info.get("iCalUid").and_then(|s| s.as_str()).context("no iCalUid")?;
             let organizer = info.get("organizerId").and_then(|s| s.as_str()).context("no organizerId")?;
             println!("iCalUid {ical}\norganizer {organizer}");
-            let link = client.meeting_notes_link(&thread, ical, organizer).await?.context("the meeting has no notes")?;
+            let link = client.find_meeting_notes_link(&thread, ical, organizer).await?.context("the meeting has no notes")?;
             println!("notes link {link}");
             let file = client.resolve_share(&link).await?;
             println!("file {} on {} drive {} item {}", file.name, file.host, file.drive_id, file.item_id);

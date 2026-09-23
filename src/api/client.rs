@@ -2437,15 +2437,19 @@ impl TeamsClient {
     /// meeting collab service lists the meeting's resources by its thread,
     /// calendar uid and organizer, the organizer as `<oid>@<tenant>` in
     /// our tenant (captured 2026-09-17).
-    pub async fn meeting_notes_link(&self, thread_id: &str, ical_uid: &str, organizer_id: &str) -> Result<Option<String>> {
+    /// `occurrence`: `ical_uid` is one occurrence of a recurring meeting
+    /// (see `notes::occurrence_ical_uid`), asked for as the web client asks
+    /// (captured 2026-09-23: `isSeriesMeeting=true`, meeting type Recurring).
+    pub async fn meeting_notes_link(&self, thread_id: &str, ical_uid: &str, organizer_id: &str, occurrence: bool) -> Result<Option<String>> {
         let token = self.tokens.token(consts::RES_COLLAB).await?;
         let tenant = self.tokens.tenant_id().await;
         let url = format!(
-            "{}/api/mcps/us/contents/?threadId={}&iCalUid={}&organizerId={}&messageId=0",
+            "{}/api/mcps/us/contents/?threadId={}&iCalUid={}&organizerId={}&{}",
             consts::API_BASE,
             urlencode(thread_id),
             urlencode(ical_uid),
-            urlencode(&format!("{organizer_id}@{tenant}"))
+            urlencode(&format!("{organizer_id}@{tenant}")),
+            if occurrence { "isSeriesMeeting=true" } else { "messageId=0" }
         );
         trace_request("GET", &url);
         let resp = self
@@ -2453,7 +2457,7 @@ impl TeamsClient {
             .get(&url)
             .bearer_auth(token)
             .header("x-ms-caller-name", "CalendarMeetingDetails")
-            .header("x-ms-meeting-type", "Scheduled")
+            .header("x-ms-meeting-type", if occurrence { "Recurring" } else { "Scheduled" })
             .send()
             .await
             .context("meeting contents request failed")?;
@@ -2469,6 +2473,22 @@ impl TeamsClient {
             .and_then(|r| r.iter().find(|x| x.get("type").and_then(|t| t.as_str()) == Some("notes")))
             .and_then(|n| n.get("location").and_then(|l| l.as_str()))
             .map(String::from))
+    }
+
+    /// The meeting's notes link: under today's occurrence first (a
+    /// recurring meeting keeps its notes per occurrence, the chat naming
+    /// only the series), then under the uid as given.
+    pub async fn find_meeting_notes_link(&self, thread_id: &str, ical_uid: &str, organizer_id: &str) -> Result<Option<String>> {
+        let today = chrono::Local::now().date_naive();
+        let occurrence = crate::notes::occurrence_ical_uid(ical_uid, today);
+        if occurrence != ical_uid {
+            match self.meeting_notes_link(thread_id, &occurrence, organizer_id, true).await {
+                Ok(Some(link)) => return Ok(Some(link)),
+                Ok(None) => {}
+                Err(e) => log::info!("notes of today's occurrence: {e:#}; asking for the series"),
+            }
+        }
+        self.meeting_notes_link(thread_id, ical_uid, organizer_id, false).await
     }
 
     /// Resolve a sharing link to the drive item it points at, through

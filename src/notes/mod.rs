@@ -27,6 +27,19 @@ pub struct LoopText {
     pub sequence: i64,
 }
 
+/// The calendar uid of one occurrence of a recurring meeting: Outlook's
+/// global object id carries the occurrence's date (year, month, day) in
+/// its bytes 16 to 19, zero in the series master. A recurring meeting's
+/// notes are kept under the occurrence's uid (captured 2026-09-23), the
+/// chat carrying the master's.
+pub fn occurrence_ical_uid(master: &str, day: chrono::NaiveDate) -> String {
+    use chrono::Datelike as _;
+    if master.len() < 40 {
+        return master.to_string();
+    }
+    format!("{}{:04X}{:02X}{:02X}{}", &master[..32], day.year(), day.month(), day.day(), &master[40..])
+}
+
 /// The page's text from a compact snapshot: the canvas store (its package
 /// names `LoopCanvasComponentSingleton`), its `text` channel's content
 /// chunk and catch-up ops.
@@ -93,5 +106,19 @@ pub fn apply_message(text: &mut LoopText, message: &serde_json::Value) {
     }
     if let Some(seq) = message.get("sequenceNumber").and_then(|s| s.as_i64()) {
         text.sequence = text.sequence.max(seq);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn occurrence_uid_stamps_the_day_into_the_master() {
+        let master = "040000008200E00074C5B7101A82E0080000000090724A05B203DD01000000000000000010000000FCA544CCF85BF34897D0017CE959197D";
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 23).unwrap();
+        assert_eq!(
+            super::occurrence_ical_uid(master, day),
+            "040000008200E00074C5B7101A82E00807EA091790724A05B203DD01000000000000000010000000FCA544CCF85BF34897D0017CE959197D"
+        );
+        assert_eq!(super::occurrence_ical_uid("short", day), "short");
     }
 }
