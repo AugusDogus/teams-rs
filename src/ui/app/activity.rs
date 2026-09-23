@@ -306,6 +306,32 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// The activities about messages up to `newest` that reading `conv`
+    /// (a chat, a channel's posts, or a channel thread as
+    /// `<channel>;messageid=<root>`) has shown, marked read.
+    pub(super) fn activity_read_in(&mut self, conv: &str, newest: i64, cx: &mut Context<Self>) {
+        let seen: Vec<String> = self
+            .activity
+            .iter()
+            .filter(|a| !a.read)
+            .filter(|a| a.message_id.as_deref().and_then(|m| m.parse::<i64>().ok()).is_some_and(|m| m <= newest))
+            .filter(|a| {
+                // A reply inside a channel post's thread is seen in that
+                // thread; a post, a mention in one, or anything in a chat is
+                // seen in the conversation itself.
+                let reply_in_thread = a.in_channel() && a.reply_chain_id.is_some() && a.reply_chain_id != a.message_id;
+                match (reply_in_thread, &a.reply_chain_id) {
+                    (true, Some(root)) => conv == format!("{};messageid={root}", a.thread_id),
+                    _ => conv == a.thread_id,
+                }
+            })
+            .map(|a| a.id.clone())
+            .collect();
+        for id in seen {
+            self.dismiss_activity(&id, cx);
+        }
+    }
+
     /// Every unread row read, as the official client's "Mark all as read":
     /// the rows' marks, then the feed's bookmark and horizon.
     pub(super) fn mark_all_activity_read(&mut self, cx: &mut Context<Self>) {

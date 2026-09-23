@@ -1241,9 +1241,6 @@ impl AppRoot {
         if chat!(self).selected.as_deref().is_some_and(|c| super::members::draft_members(c).is_some()) {
             return;
         }
-        if !self.prefs.read_receipts {
-            return;
-        }
         let Some(conv_id) = chat!(self).selected.clone() else { return };
         // The chat's true last message can be newer than the newest rendered
         // one (recording cards and other system messages aren't rendered):
@@ -1252,6 +1249,15 @@ impl AppRoot {
         let rendered = chat!(self).messages.last().and_then(|m| m.id.parse::<i64>().ok());
         let listed = self.find_chat(&conv_id).and_then(|c| c.last_id.as_deref()?.parse::<i64>().ok());
         let Some(id) = rendered.max(listed) else { return };
+        // What is read here is read in the activity feed too: a mention, a
+        // reply or a reaction on a message up to this one, in this chat (or
+        // in this thread, for a reply in a channel), leaves the sidebar's
+        // stack and the badge as the message comes into view, rather than
+        // waiting for the feed to be opened.
+        self.activity_read_in(&conv_id, id, cx);
+        if !self.prefs.read_receipts {
+            return;
+        }
         let key = (conv_id.clone(), id.to_string());
         if chat!(self).read_sent.as_ref() == Some(&key) {
             return;

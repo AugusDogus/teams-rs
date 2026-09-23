@@ -167,13 +167,14 @@ async fn main() -> Result<()> {
             for m in msgs {
                 let a = m.properties.as_ref().and_then(|p| p.get("activity")).cloned().unwrap_or_default();
                 println!(
-                    "activity {} {:?} {:?} in {:?} by {:?} deleted={}",
+                    "activity {} {:?} {:?} in {:?} by {:?} deleted={} isread={:?}",
                     m.id,
                     a.get("activityType").and_then(|x| x.as_str()),
                     a.get("activityTimestamp").and_then(|x| x.as_str()),
                     a.get("sourceThreadTopic").and_then(|x| x.as_str()),
                     a.get("sourceUserImDisplayName").and_then(|x| x.as_str()),
-                    m.properties.as_ref().and_then(|p| p.get("deletetime")).is_some()
+                    m.properties.as_ref().and_then(|p| p.get("deletetime")).is_some(),
+                    m.properties.as_ref().and_then(|p| p.get("isread"))
                 );
             }
         }
