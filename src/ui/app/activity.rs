@@ -46,6 +46,8 @@ pub(super) struct ActivityVm {
     pub(super) reply_chain_id: Option<String>,
     /// The channel's or group's name, when the service names it.
     pub(super) topic: Option<String>,
+    /// The meeting a Calendar notice is about, from its deep link.
+    pub(super) meeting: Option<MeetingRef>,
     /// The service's read mark on the row (`isread`), the same one the
     /// official client shows and sets.
     pub(super) read: bool,
@@ -86,6 +88,36 @@ impl ActivityVm {
 
 /// Feed messages to rows, newest first; deleted ones and ones without an
 /// activity are left out.
+/// The meeting a Calendar notice (an invite, an update, a cancellation)
+/// points at: the feed's `customTapAction` is the web client's deep link,
+/// `…/l/meeting/details/?eventId=<Graph event id>&…`, and the notice's
+/// `activityContext.location` holds the meeting's time as a
+/// `<DateTimeRange>`.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MeetingRef {
+    pub(super) event_id: String,
+    pub(super) start: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+fn meeting_ref(a: &serde_json::Value) -> Option<MeetingRef> {
+    let link = a.get("customTapAction")?.as_str()?;
+    let query = link.split_once('?')?.1;
+    let event_id = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("eventId="))
+        .map(crate::util::percent_decode)
+        .filter(|id| !id.is_empty())?;
+    let start = a
+        .get("activityContext")
+        .and_then(|c| c.get("location"))
+        .and_then(|l| l.as_str())
+        .and_then(|l| {
+            let s = l.split_once("<StartDateTime>")?.1.split_once("</StartDateTime>")?.0;
+            chrono::DateTime::parse_from_rfc3339(s).ok().map(|t| t.with_timezone(&chrono::Utc))
+        });
+    Some(MeetingRef { event_id, start })
+}
+
 pub(super) fn build_activity_list(msgs: Vec<Message>) -> Vec<ActivityVm> {
     let mut rows: Vec<ActivityVm> = msgs.iter().filter_map(activity_row).collect();
     rows.sort_by_key(|a| std::cmp::Reverse(a.when_ms));
@@ -147,6 +179,7 @@ fn activity_row(m: &Message) -> Option<ActivityVm> {
         message_id: field("sourceMessageId").filter(|id| id != "1"),
         reply_chain_id: field("sourceReplyChainId"),
         topic: field("sourceThreadTopic"),
+        meeting: meeting_ref(a),
         read,
         horizon_ref,
     })
@@ -172,7 +205,17 @@ impl AppRoot {
             this.loading_activity = false;
             match result {
                 Ok(msgs) => {
+                    let notices = |list: &[ActivityVm]| -> Vec<String> {
+                        list.iter().filter(|a| a.meeting.is_some()).map(|a| a.id.clone()).collect()
+                    };
+                    let before = notices(&this.activity);
                     this.activity = build_activity_list(msgs);
+                    // A Calendar notice that wasn't there before: the grid
+                    // is fetched again, so the invite it is about is drawn
+                    // without a week's walk away and back.
+                    if !before.is_empty() && notices(&this.activity).iter().any(|id| !before.contains(id)) {
+                        this.load_calendar(cx);
+                    }
                     if this.view == AppView::Activity {
                         this.touch_activity_horizon();
                     }
@@ -356,7 +399,10 @@ impl AppRoot {
 
     fn open_activity_row(&mut self, a: &ActivityVm, cx: &mut Context<Self>) {
         if let ActivityKind::App { .. } = a.kind {
-            self.show_calendar(cx);
+            match a.meeting.clone() {
+                Some(m) => self.open_meeting_notice(m, cx),
+                None => self.show_calendar(cx),
+            }
             return;
         }
         if a.thread_id.is_empty() {
@@ -370,6 +416,23 @@ impl AppRoot {
         if a.in_channel() && a.message_id.is_some() && a.message_id != root {
             self.set_open_thread(root, cx);
         }
+    }
+
+    /// A Calendar notice opened: the grid goes to the meeting's day (fetched
+    /// afresh, so an invite that arrived since the last load is drawn) and
+    /// the meeting's dialog opens, as the web client's deep link does.
+    fn open_meeting_notice(&mut self, m: MeetingRef, cx: &mut Context<Self>) {
+        self.settings_page = None;
+        let day = m.start.map(|t| t.with_timezone(&chrono::Local).date_naive()).unwrap_or_else(|| chrono::Local::now().date_naive());
+        self.cal_go_to(day, cx);
+        self.scroll_cal_to_morning(cx);
+        let client = self.client.clone();
+        let id = m.event_id.clone();
+        let for_log = id.clone();
+        self.spawn_api(cx, async move { client.graph_event(&id).await }, move |this, result, cx| match result {
+            Ok(event) => this.open_event(build_event_from_graph(event, ""), cx),
+            Err(e) => log::warn!("meeting notice's event {for_log}: {e:#}"),
+        });
     }
 
     pub(super) fn render_activity(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -552,7 +615,11 @@ mod activity_tests {
                     "activityType": "msGraph", "activitySubtype": "privateMeetingCreated",
                     "sourceThreadId": "", "sourceMessageId": "1",
                     "sourceUserId": "28:app:9b3f", "sourceUserImDisplayName": "Julian Ashford",
-                    "messagePreview": "Ask Larkspur - Touch Base", "sourceAppDisplayName": "Calendar"
+                    "messagePreview": "Ask Larkspur - Touch Base", "sourceAppDisplayName": "Calendar",
+                    "customTapAction": "https://teams.microsoft.com/l/meeting/details/?eventId=AAMkAGRh%2BQ%3D&orderBy=1790173672422&context=%7b%22providerType%22%3a0%7d",
+                    "activityContext": {
+                        "location": "{\"Custom\":\"<DateTimeRange><StartDateTime>2026-09-23T16:00:00Z</StartDateTime><EndDateTime>2026-09-23T16:15:00Z</EndDateTime></DateTimeRange>\"}"
+                    }
                 }),
             ),
         ]);
@@ -560,5 +627,8 @@ mod activity_tests {
         assert_eq!(rows[0].kind, ActivityKind::App { app: "Calendar".into(), subtype: "privateMeetingCreated".into() });
         assert_eq!(rows[0].message_id, None);
         assert_eq!(rows[0].actor_id, None);
+        let m = rows[0].meeting.clone().expect("the notice names its meeting");
+        assert_eq!(m.event_id, "AAMkAGRh+Q=");
+        assert_eq!(m.start.map(|t| t.to_rfc3339()), Some("2026-09-23T16:00:00+00:00".into()));
     }
 }

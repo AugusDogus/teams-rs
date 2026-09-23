@@ -29,6 +29,9 @@ async fn main() -> Result<()> {
                 if let Some(e) = m.properties.as_ref().and_then(|p| p.get("emotions")) {
                     println!("emotions: {e}");
                 }
+                if let Some(a) = m.properties.as_ref().and_then(|p| p.get("activity")) {
+                    println!("activity: {a}");
+                }
             }
         }
         // A meeting's notes page: found, resolved, read and printed as text.
