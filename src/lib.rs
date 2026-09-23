@@ -46,6 +46,9 @@ pub mod consts {
     /// ODSP's push channel: the token a Loop container's live op stream
     /// socket is opened with (captured 2026-09-17).
     pub const RES_PUSHCHANNEL: &str = "https://pushchannel.1drv.ms/.default";
+    /// Outlook Web (OWA), which the web client's calendar is: its RSVP goes
+    /// through OWA's `RespondToCalendarEvent`.
+    pub const RES_OUTLOOK: &str = "https://outlook.office.com/.default";
 }
 
 #[cfg(target_os = "macos")]

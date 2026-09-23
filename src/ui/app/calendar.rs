@@ -513,6 +513,45 @@ impl AppRoot {
         }
     }
 
+    /// RSVP from the event dialog: sent as the web client sends it, and on
+    /// success the event and its attendee list read the new answer.
+    pub(super) fn respond_to_event(&mut self, event_id: &str, answer: &'static str, cx: &mut Context<Self>) {
+        if self.event_response_pending.is_some() {
+            return;
+        }
+        self.event_response_pending = Some(event_id.to_string());
+        let client = self.client.clone();
+        let id = event_id.to_string();
+        cx.notify();
+        self.spawn_api(cx, async move { client.respond_to_event(&id, answer).await.map(|()| id) }, move |this, result, cx| {
+            this.event_response_pending = None;
+            match result {
+                Ok(id) => {
+                    let response = match answer {
+                        "Accept" => "Accepted",
+                        "Tentative" => "TentativelyAccepted",
+                        _ => "Declined",
+                    };
+                    if let Some(e) = this.event_modal.as_mut().filter(|e| e.id == id) {
+                        e.response = Some(response.into());
+                    }
+                    for e in this.own_events.iter_mut().filter(|e| e.id == id) {
+                        e.response = Some(response.into());
+                    }
+                    this.merge_events(cx);
+                    // The attendee list is read again for our new answer.
+                    this.event_details.remove(&id);
+                    this.ensure_event_detail(&id, cx);
+                }
+                Err(e) => {
+                    log::warn!("rsvp: {e:#}");
+                    this.status = Some(format!("Couldn't send the response: {e}"));
+                }
+            }
+            cx.notify();
+        });
+    }
+
     /// Open the meeting's chat thread from an event.
     pub(super) fn open_event_chat(&mut self, e: &EventVm, cx: &mut Context<Self>) {
         let Some(cid) = e.chat_id.clone() else { return };
@@ -796,20 +835,55 @@ impl AppRoot {
         let join_url = e.join_url.clone();
 
         let mut toolbar = h_flex().gap(px(8.)).items_center().px(px(16.)).py(px(10.)).border_b_1().border_color(t.border);
-        toolbar = toolbar.child(
-            h_flex()
-                .gap(px(6.))
-                .items_center()
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(t.border)
-                .text_size(px(13.))
-                .text_color(if resp_ok { t.accent } else { t.text_secondary })
-                .when(resp_ok, |d| d.child(icon("check", 13., t.accent)))
-                .child(resp),
-        );
+        if e.response.as_deref() == Some("Organizer") {
+            toolbar = toolbar.child(
+                h_flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t.border)
+                    .text_size(px(13.))
+                    .text_color(if resp_ok { t.accent } else { t.text_secondary })
+                    .when(resp_ok, |d| d.child(icon("check", 13., t.accent)))
+                    .child(resp),
+            );
+        } else {
+            // RSVP, as the web client's event view offers it: the one given
+            // is lit; a press sends the response to the organizer.
+            let pending = self.event_response_pending.as_deref() == Some(e.id.as_str());
+            for (answer, label, current) in [
+                ("Accept", "Accept", e.response.as_deref() == Some("Accepted")),
+                ("Tentative", "Tentative", e.response.as_deref() == Some("TentativelyAccepted")),
+                ("Decline", "Decline", e.response.as_deref() == Some("Declined")),
+            ] {
+                let id = e.id.clone();
+                toolbar = toolbar.child(
+                    h_flex()
+                        .id(SharedString::from(format!("ev-dlg-rsvp-{answer}")))
+                        .gap(px(6.))
+                        .items_center()
+                        .px(px(10.))
+                        .py(px(5.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(if current { t.accent } else { t.border })
+                        .text_size(px(13.))
+                        .text_color(if current { t.accent } else { t.text_secondary })
+                        .when(pending, |d| d.opacity(0.5))
+                        .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
+                        .when(current, |d| d.child(icon("check", 13., t.accent)))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !current {
+                                this.respond_to_event(&id, answer, cx);
+                            }
+                        })),
+                );
+            }
+        }
         toolbar = toolbar.child(div().flex_1());
         if let Some(url) = join_url.clone() {
             toolbar = toolbar.child(

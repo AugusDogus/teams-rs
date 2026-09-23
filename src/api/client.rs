@@ -84,6 +84,10 @@ enum GraphBody {
 /// Channels known to be classic (no threads modality), in the cache dir.
 const CLASSIC_CHANNELS_FILE: &str = "classic-channels.json";
 
+/// The browser the web client runs in, for services that turn away a
+/// request without a browser-shaped User-Agent (AMS, OWA).
+const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0";
+
 fn trace_request(method: &str, url: &str) {
     let delta = if url.contains("syncState=") { " [delta]" } else { "" };
     log::debug!(target: "teams_client::api", "{method} {}{delta}", url.split('?').next().unwrap_or(url));
@@ -97,6 +101,9 @@ pub struct TeamsClient {
     /// modality": classic channels, whose roots page carries their replies).
     /// Shared across clones, so each is asked only once.
     classic_channels: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// This run's OWA session id, sent with every OWA call as the web
+    /// client sends its own.
+    owa_session: uuid::Uuid,
 }
 
 /// Percent-encode a conversation id for use as a path segment
@@ -150,6 +157,7 @@ impl TeamsClient {
             // Remembered across launches: a classic channel refuses the
             // threads query every time, so ask it once ever.
             classic_channels: Arc::new(std::sync::Mutex::new(crate::store::load(CLASSIC_CHANNELS_FILE).unwrap_or_default())),
+            owa_session: uuid::Uuid::new_v4(),
         }
     }
 
@@ -1156,6 +1164,132 @@ impl TeamsClient {
             bail!("graph {path} returned {status}: {}", truncate(&text));
         }
         Ok(text)
+    }
+
+    /// An Exchange JSON request for an OWA action: the body under the
+    /// header naming the mailbox's Windows time zone (`tz`).
+    fn owa_request(action: &str, tz: &str, body: serde_json::Value) -> serde_json::Value {
+        json!({
+            "__type": format!("{action}JsonRequest:#Exchange"),
+            "Header": {
+                "__type": "JsonRequestHeaders:#Exchange",
+                "RequestServerVersion": "V2018_01_08",
+                "TimeZoneContext": {
+                    "__type": "TimeZoneContext:#Exchange",
+                    "TimeZoneDefinition": { "__type": "TimeZoneDefinitionType:#Exchange", "Id": tz }
+                }
+            },
+            "Body": body,
+        })
+    }
+
+    /// An Outlook Web (OWA) service call, as the web client's hosted
+    /// calendar makes them (captured 2026-09-23): `request` rides in the
+    /// `x-owa-urlpostdata` header, percent-encoded, with an empty body,
+    /// under `action` and `x-owa-actionsource` naming it.
+    async fn owa_call(&self, action: &str, request: serde_json::Value) -> Result<serde_json::Value> {
+        let token = self.tokens.token(consts::RES_OUTLOOK).await?;
+        let url = format!("https://outlook.office.com/owa/service.svc?action={action}&app=Calendar");
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("action", action)
+            .header("x-owa-actionsource", action)
+            .header("x-owa-urlpostdata", urlencode(&request.to_string()))
+            .header("Content-Type", "application/json; charset=utf-8")
+            .header("Prefer", "IdType=\"ImmutableId\", exchange.behavior=\"IncludeThirdPartyOnlineMeetingProviders\"")
+            .header("x-owa-hosted-ux", "true")
+            .header("x-owa-host-app", "teams_desktop")
+            .header("x-req-source", "Calendar")
+            .header("x-owa-correlationid", uuid::Uuid::new_v4().to_string())
+            .header("x-owa-sessionid", self.owa_session.to_string())
+            .header("x-client-version", "20260911013.06")
+            .header("ms-cv", format!("{}.0", uuid::Uuid::new_v4().simple()))
+            .header(reqwest::header::USER_AGENT, BROWSER_UA)
+            // The body is empty (it rides in the header), but the service
+            // wants its length said (411 otherwise).
+            .header("Content-Length", "0")
+            .body(Vec::new())
+            .send()
+            .await
+            .context("owa request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading owa body")?;
+        if !status.is_success() {
+            bail!("owa {action} returned {status}: {}", truncate(&text));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("parsing owa {action} response"))?;
+        if let Some(code) = v.pointer("/Body/ResponseCode").and_then(|c| c.as_str()).filter(|c| *c != "NoError") {
+            bail!("owa {action} answered {code}: {}", truncate(&text));
+        }
+        Ok(v)
+    }
+
+    /// The mailbox's time zone as OWA names it ("Central Standard Time"),
+    /// from the user's OWA configuration; UTC when it has none.
+    pub async fn owa_time_zone(&self) -> Result<String> {
+        // This one takes no Exchange request wrapper: the web client sends
+        // `{}` and nothing else.
+        let v = self.owa_call("GetOwaUserConfiguration", json!({})).await?;
+        Ok(v.pointer("/UserOptions/TimeZone").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).unwrap_or("UTC").to_string())
+    }
+
+    /// A Graph event id as an EWS immutable item id, which OWA's calendar
+    /// calls take: Outlook's `translateExchangeIds` (restId to ewsId, ids
+    /// immutable by the Prefer header), as the web client converts ids.
+    pub async fn owa_item_id(&self, graph_event_id: &str) -> Result<String> {
+        let token = self.tokens.token(consts::RES_OUTLOOK).await?;
+        let url = "https://outlook.office.com/api/beta/me/translateExchangeIds";
+        trace_request("POST", url);
+        let tenant = self.tokens.tenant_id().await;
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(token)
+            .header("Prefer", "IdType=\"ImmutableId\", exchange.behavior=\"IncludeThirdPartyOnlineMeetingProviders\"")
+            .header("x-tenantid", tenant)
+            .header("x-ms-appname", "owa-reactcalendar")
+            .header("x-owa-sessionid", self.owa_session.to_string())
+            .json(&json!({ "InputIds": [graph_event_id], "SourceIdType": "restId", "TargetIdType": "ewsId" }))
+            .send()
+            .await
+            .context("translateExchangeIds failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading translateExchangeIds body")?;
+        if !status.is_success() {
+            bail!("translateExchangeIds returned {status}: {}", truncate(&text));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing translateExchangeIds")?;
+        v.pointer("/value/0/TargetId")
+            .and_then(|t| t.as_str())
+            .map(str::to_string)
+            .with_context(|| format!("translateExchangeIds answered without an id: {}", truncate(&text)))
+    }
+
+    /// RSVP to a meeting as the web client does: OWA's
+    /// `RespondToCalendarEvent` with the response sent to the organizer and
+    /// no note. `response` is `Accept`, `Tentative` or `Decline`.
+    pub async fn respond_to_event(&self, graph_event_id: &str, response: &str) -> Result<()> {
+        let item_id = self.owa_item_id(graph_event_id).await?;
+        let tz = self.owa_time_zone().await.unwrap_or_else(|e| {
+            log::warn!("owa time zone: {e:#}; responding in UTC");
+            "UTC".into()
+        });
+        let body = json!({
+            "__type": "RespondToCalendarEventRequest:#Exchange",
+            "EventId": { "__type": "ItemId:#Exchange", "Id": item_id },
+            "Response": response,
+            "SendResponse": true,
+            "Notes": { "__type": "BodyContentType:#Exchange", "BodyType": "HTML", "Value": "<div><br></div>" },
+            "ProposedStartTime": "",
+            "ProposedEndTime": "",
+            "Attendance": 0,
+            "Mode": 0
+        });
+        self.owa_call("RespondToCalendarEvent", Self::owa_request("RespondToCalendarEvent", &tz, body)).await?;
+        Ok(())
     }
 
     /// My OneDrive: `(drive id, personal site url)`, the site being the
@@ -2677,7 +2811,7 @@ impl TeamsClient {
         });
         // AMS derives a "platform id" from the User-Agent and rejects
         // requests without a browser-shaped one.
-        const AMS_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0";
+        const AMS_UA: &str = BROWSER_UA;
         let url = "https://us-api.asm.skype.com/v1/objects";
         trace_request("POST", url);
         let resp = self

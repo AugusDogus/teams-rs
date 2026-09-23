@@ -163,6 +163,16 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        // Read-only OWA checks for the RSVP path: a Graph event id as OWA's
+        // item id, and the mailbox's time zone.
+        "owa-id" => {
+            let id = std::env::args().nth(2).context("owa-id <graph event id>")?;
+            match client.owa_time_zone().await {
+                Ok(tz) => println!("time zone: {tz}"),
+                Err(e) => println!("time zone: {e:#}"),
+            }
+            println!("item id: {}", client.owa_item_id(&id).await?);
+        }
         "props" => {
             let v = client.get_user_properties().await?;
             let keys: Vec<_> = v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
