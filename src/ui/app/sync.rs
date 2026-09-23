@@ -28,7 +28,7 @@ impl AppRoot {
     fn user_present(&self) -> bool {
         match self.machine_idle {
             Some(idle) => idle < IDLE_TIMEOUT,
-            None => self.window_active,
+            None => self.any_window_active(),
         }
     }
 
@@ -118,7 +118,7 @@ impl AppRoot {
         let open = !showing.is_empty();
         match ev.kind {
             PushKind::Message(msg) => {
-                log::info!("push for {}: open={open} window_active={}", ev.conversation_id, self.window_active);
+                log::info!("push for {}: open={open} window_active={}", ev.conversation_id, self.any_window_active());
                 if let Ok(id) = msg.id.parse::<i64>() {
                     let seen = self.newest_seen.entry(ev.conversation_id.clone()).or_default();
                     *seen = (*seen).max(id);
@@ -226,6 +226,7 @@ impl AppRoot {
             .unwrap_or_else(chrono::Utc::now)
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut found = false;
+        let seen_here = open && self.any_window_active();
         for c in self
             .folders
             .iter_mut()
@@ -239,7 +240,7 @@ impl AppRoot {
                 c.preview_icon = preview.icon;
                 c.last_time = Some(time.clone());
                 c.last_id = Some(msg.id.clone());
-                if !from_me && !(open && self.window_active) {
+                if !from_me && !seen_here {
                     c.unread = true;
                 }
             }

@@ -1120,6 +1120,8 @@ pub struct AppRoot {
     section_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Calendar event whose full details dialog is open (double-click).
     event_modal: Option<EventVm>,
+    /// The event whose RSVP is on its way, while it is.
+    event_response_pending: Option<String>,
     /// Calendar event whose flyout is open (single click), and where.
     event_flyout: Option<(EventVm, gpui::Point<Pixels>)>,
     /// Every calendar Graph shows us (ours plus shared ones).
@@ -1138,6 +1140,8 @@ pub struct AppRoot {
     /// Whether our window is the active one (no notification for the open
     /// chat while it is).
     window_active: bool,
+    /// Whether the meeting's own window, when there is one, has focus.
+    call_window_active: bool,
     /// How long the session has gone without input, when the desktop
     /// answers (`idle::session_idle`); the activity report follows it.
     machine_idle: Option<Duration>,
@@ -1531,9 +1535,26 @@ pub struct CallWindow {
 }
 
 impl CallWindow {
-    fn new(app: Entity<AppRoot>, cx: &mut Context<Self>) -> Self {
+    fn new(app: Entity<AppRoot>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        // This window's focus counts as the user's being here (a message
+        // seen in the meeting's chat is not unread, no notification for it).
+        cx.observe_window_activation(window, |this, window, cx| {
+            let active = window.is_window_active();
+            this.app.update(cx, |app, _| {
+                app.call_window_active = active;
+                app.report_activity(false);
+            });
+        })
+        .detach();
         Self { app }
+    }
+}
+
+impl AppRoot {
+    /// One of our windows has focus: the main one, or the meeting's.
+    pub(super) fn any_window_active(&self) -> bool {
+        self.window_active || (self.call_window.is_some() && self.call_window_active)
     }
 }
 
@@ -2142,6 +2163,7 @@ impl AppRoot {
             reaction_art_requested: HashSet::new(),
             section_row_zone: Default::default(),
             event_modal: None,
+            event_response_pending: None,
             event_flyout: None,
             graph_calendars: Vec::new(),
             event_details: HashMap::new(),
@@ -2150,6 +2172,7 @@ impl AppRoot {
             shared_events: Vec::new(),
             own_events: Vec::new(),
             window_active: true,
+            call_window_active: false,
             machine_idle: None,
             activity_reported: None,
             activity: Vec::new(),

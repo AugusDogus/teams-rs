@@ -926,7 +926,7 @@ impl AppRoot {
                     true
                 });
             }
-            let view = cx.new(|cx| CallWindow::new(app.clone(), cx));
+            let view = cx.new(|cx| CallWindow::new(app.clone(), window, cx));
             cx.new(|cx| {
                 gpui_component::Root::new(view, window, cx)
                     .bordered(false)
