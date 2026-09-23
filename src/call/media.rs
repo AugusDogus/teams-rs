@@ -56,6 +56,12 @@ const H264_PT: u8 = 107;
 const VAD_THRESHOLD: f32 = 0.5;
 /// Frames (10 ms each) to keep transmitting after speech stops.
 const VAD_HANGOVER_FRAMES: u32 = 30;
+/// Voiced frames in a row before the gate opens: one frame of residual
+/// echo or a click lit the mic and sent it.
+const VAD_ONSET_FRAMES: u32 = 3;
+/// The echo canceller's residual-echo likelihood above which a voiced frame
+/// is taken for the speaker's leftovers rather than speech.
+const RESIDUAL_ECHO_LIKELY: f64 = 0.5;
 /// Video channels we negotiate: Teams mid 1 is the `main-video` channel (our
 /// camera out, a remote camera in), mid 2 is `applicationsharing-video`
 /// (screen share). Teams accepted only the first main-video channel and the
@@ -1174,11 +1180,7 @@ fn open_capture(
 }
 
 /// Open a playback stream on `dev` that drains the 48 kHz mono `ring`.
-/// How much far-end (speaker) audio to keep for the echo canceller when the
-/// capture side isn't consuming it: 1 s at 48 kHz.
-const FAR_END_CAP: usize = SAMPLE_RATE as usize;
-
-fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, far: Arc<Mutex<VecDeque<f32>>>) -> Result<cpal::Stream> {
+fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, apm: Option<Arc<webrtc_audio_processing::Processor>>) -> Result<cpal::Stream> {
     let cfg = pick_config(dev, false)?;
     let channels = cfg.channels() as usize;
     let rate = cfg.sample_rate();
@@ -1197,16 +1199,19 @@ fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, far: Arc<M
             move |out: &mut [f32], _| {
                 let frames = out.len() / channels.max(1);
                 while pending.len() < frames {
-                    let chunk: Vec<f32> = {
+                    let mut chunk: Vec<f32> = {
                         let mut r = ring.lock().unwrap();
                         (0..DENOISE_FRAME).map(|_| r.pop_front().unwrap_or(0.0)).collect()
                     };
                     // What's about to be played is the echo canceller's
-                    // reference (48 kHz mono, before device resampling).
-                    if let Ok(mut f) = far.lock() {
-                        f.extend(chunk.iter().copied());
-                        while f.len() > FAR_END_CAP {
-                            f.pop_front();
+                    // reference (48 kHz mono, before device resampling),
+                    // given to it here, in playback's own time: a queue the
+                    // mic side drained at its pace drifted against what the
+                    // speaker was really playing, and the leftovers passed
+                    // for speech whenever someone else talked.
+                    if let Some(apm) = &apm {
+                        if let Err(e) = apm.process_render_frame([&mut chunk[..]]) {
+                            log::debug!("aec render: {e:?}");
                         }
                     }
                     for s in resampler.process(&chunk) {
@@ -1253,10 +1258,17 @@ struct AudioShared {
 /// on `mic` feeding a fresh encode thread. Dropping the result closes the
 /// capture stream, which ends that encode thread (its channel disconnects).
 fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str>, speaker_device: Option<&str>, shared: &AudioShared) -> Result<AudioStreams> {
-    // Far-end reference shared by playback (producer) and the mic chain.
-    let far: Arc<Mutex<VecDeque<f32>>> = Default::default();
+    // The echo canceller, shared by playback (its render side) and the mic
+    // chain (its capture side).
+    let apm = match Aec::processor() {
+        Ok(p) => Some(Arc::new(p)),
+        Err(e) => {
+            log::warn!("echo cancellation unavailable: {e}; speaker audio may echo back");
+            None
+        }
+    };
     let out = match find_device(host, false, speaker_device) {
-        Some(dev) => Some(open_playback(&dev, shared.playback.clone(), far.clone())?),
+        Some(dev) => Some(open_playback(&dev, shared.playback.clone(), apm.clone())?),
         None => {
             log::warn!("no output device; no playback");
             None
@@ -1267,11 +1279,11 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
         let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
         let (stream, rate, channels) = open_capture(&dev, raw_tx)?;
         let shared = shared.clone();
-        let far = out.is_some().then(|| far.clone());
+        let apm = out.is_some().then(|| apm.clone()).flatten();
         std::thread::Builder::new()
             .name("teams-media-encode".into())
             .spawn(move || {
-                if let Err(e) = encode_loop(raw_rx, rate, channels, shared, far) {
+                if let Err(e) = encode_loop(raw_rx, rate, channels, shared, apm) {
                     log::warn!("encode loop ended: {e:#}");
                 }
             })
@@ -1326,18 +1338,18 @@ struct MicAnalyzer {
     /// Echo canceller (in a call, when there's playback to cancel).
     aec: Option<Aec>,
     near: [f32; DENOISE_FRAME],
+    /// Voiced frames in a row so far, towards the gate's onset.
+    onset: u32,
 }
 
-/// WebRTC AEC3 over 10 ms 48 kHz mono frames: the speaker feed goes in as
-/// the render stream, the mic frame comes back with the echo removed.
+/// WebRTC AEC3 over 10 ms 48 kHz mono frames: playback feeds the render
+/// stream as it plays, the mic frame comes back with the echo removed.
 struct Aec {
-    proc: webrtc_audio_processing::Processor,
-    far: Arc<Mutex<VecDeque<f32>>>,
-    far_frame: [f32; DENOISE_FRAME],
+    proc: Arc<webrtc_audio_processing::Processor>,
 }
 
 impl Aec {
-    fn new(far: Arc<Mutex<VecDeque<f32>>>) -> Result<Self> {
+    fn processor() -> Result<webrtc_audio_processing::Processor> {
         use webrtc_audio_processing::config::{Config, EchoCanceller};
         use webrtc_audio_processing::Processor;
         let proc = Processor::new(SAMPLE_RATE).map_err(|e| anyhow::anyhow!("{e:?}"))?;
@@ -1349,28 +1361,19 @@ impl Aec {
             ..Default::default()
         });
         log::info!("echo cancellation on (WebRTC AEC3)");
-        Ok(Self { proc, far, far_frame: [0.0; DENOISE_FRAME] })
+        Ok(proc)
     }
 
     /// Cancel the speaker echo from one mic frame (in place).
     fn process(&mut self, near: &mut [f32; DENOISE_FRAME]) {
-        // Far end: what's being played right now, or silence if nothing is.
-        {
-            let mut f = self.far.lock().unwrap_or_else(|e| e.into_inner());
-            if f.len() >= DENOISE_FRAME {
-                for s in self.far_frame.iter_mut() {
-                    *s = f.pop_front().unwrap_or(0.0);
-                }
-            } else {
-                self.far_frame.fill(0.0);
-            }
-        }
-        if let Err(e) = self.proc.process_render_frame([&mut self.far_frame[..]]) {
-            log::debug!("aec render: {e:?}");
-        }
         if let Err(e) = self.proc.process_capture_frame([&mut near[..]]) {
             log::debug!("aec capture: {e:?}");
         }
+    }
+
+    /// How likely the canceller finds echo left in what it just returned.
+    fn residual_echo_likelihood(&self) -> Option<f64> {
+        self.proc.get_stats().residual_echo_likelihood
     }
 }
 
@@ -1389,6 +1392,7 @@ impl MicAnalyzer {
             level,
             aec: None,
             near: [0.0; DENOISE_FRAME],
+            onset: 0,
         })
     }
 
@@ -1427,8 +1431,13 @@ impl MicAnalyzer {
             // word endings aren't clipped. Denoised silence still carries a
             // little residual that keeps Opus DTX from engaging, so non-speech
             // frames become exact zeros: that's what makes us go quiet on the
-            // wire like the real client.
-            if vad > VAD_THRESHOLD {
+            // wire like the real client. A voiced frame the canceller marks
+            // as likely echo does not count, and the gate opens on a few
+            // voiced frames in a row rather than one.
+            let echo = self.aec.as_ref().and_then(Aec::residual_echo_likelihood).is_some_and(|l| l > RESIDUAL_ECHO_LIKELY);
+            let voiced = vad > VAD_THRESHOLD && !echo;
+            self.onset = if voiced { self.onset + 1 } else { 0 };
+            if voiced && (self.hangover > 0 || self.onset >= VAD_ONSET_FRAMES) {
                 self.hangover = VAD_HANGOVER_FRAMES;
             } else if self.hangover > 0 {
                 self.hangover -= 1;
@@ -1445,15 +1454,10 @@ impl MicAnalyzer {
 }
 
 /// Raw device samples → analyzer → Opus → frames to `net`.
-fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, shared: AudioShared, far: Option<Arc<Mutex<VecDeque<f32>>>>) -> Result<()> {
+fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, shared: AudioShared, apm: Option<Arc<webrtc_audio_processing::Processor>>) -> Result<()> {
     let AudioShared { frame_tx, muted, speaking, level, stop, rtp_ts: rtp_ts_shared, playback: _ } = shared;
     let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level)?;
-    if let Some(far) = far {
-        match Aec::new(far) {
-            Ok(aec) => analyzer.aec = Some(aec),
-            Err(e) => log::warn!("echo cancellation unavailable: {e}; speaker audio may echo back"),
-        }
-    }
+    analyzer.aec = apm.map(|proc| Aec { proc });
     let mut encoder = audiopus::coder::Encoder::new(
         audiopus::SampleRate::Hz48000,
         audiopus::Channels::Mono,
