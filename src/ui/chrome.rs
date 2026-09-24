@@ -19,9 +19,19 @@ const CLIENT_FRAME_ROUNDING: f32 = 10.0;
 /// window picks up the resolved UI font (see [`crate::theme::ui_font`]).
 pub fn window_frame(content: AnyElement, window: &mut Window, cx: &App) -> AnyElement {
     let font = crate::theme::ui_font(cx);
+    // The UI font's fallback for what it lacks: the colour emoji font, or
+    // an emoji in a text box comes out as DejaVu's monochrome outline, the
+    // system's first font that covers it.
+    let ui_font = gpui::Font {
+        family: font,
+        features: Default::default(),
+        fallbacks: Some(gpui::FontFallbacks::from_fonts(vec!["Noto Color Emoji".into(), "Twemoji".into()])),
+        weight: Default::default(),
+        style: Default::default(),
+    };
     let Decorations::Client { tiling } = window.window_decorations() else {
         window.set_client_inset(px(0.0));
-        return div().size_full().font_family(font).child(content).into_any_element();
+        return div().size_full().font(ui_font).child(content).into_any_element();
     };
 
     let inset = px(CLIENT_FRAME_INSET);
@@ -74,7 +84,7 @@ pub fn window_frame(content: AnyElement, window: &mut Window, cx: &App) -> AnyEl
         .id("client-window-backdrop")
         .relative()
         .size_full()
-        .font_family(font)
+        .font(ui_font)
         .bg(transparent_black())
         .when(!tiling.top, |backdrop| backdrop.pt(inset))
         .when(!tiling.bottom, |backdrop| backdrop.pb(inset))

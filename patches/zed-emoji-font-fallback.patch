@@ -1,0 +1,26 @@
+diff --git a/crates/gpui_wgpu/src/cosmic_text_system.rs b/crates/gpui_wgpu/src/cosmic_text_system.rs
+index e84d924..9ea0345 100644
+--- a/crates/gpui_wgpu/src/cosmic_text_system.rs
++++ b/crates/gpui_wgpu/src/cosmic_text_system.rs
+@@ -349,8 +349,11 @@ impl CosmicTextSystemState {
+                 "Segoe Fluent Icons",
+             ];
+ 
++            // An emoji font maps no letters at all; it is what a fallback
++            // chain names to get colour emoji, so it stays.
+             if font.as_swash().charmap().map('m') == 0
+                 && !allowed_bad_font_names.contains(&postscript_name.as_str())
++                && !check_is_known_emoji_font(&postscript_name)
+             {
+                 self.font_system.db_mut().remove_face(font.id());
+                 continue;
+@@ -1033,8 +1036,7 @@ fn face_info_into_properties(
+ }
+ 
+ fn check_is_known_emoji_font(postscript_name: &str) -> bool {
+-    // TODO: Include other common emoji fonts
+-    postscript_name == "NotoColorEmoji"
++    postscript_name == "NotoColorEmoji" || postscript_name.contains("Emoji")
+ }
+ 
+ #[cfg(test)]

@@ -11,6 +11,14 @@
 #                                used by middle-click autoscroll.
 #   zed-draw-timing.patch        `GPUI_DRAW_TIMING=1` prints per-second
 #                                averages of the draw phases to stderr.
+#   zed-emoji-font-fallback.patch
+#                                The text system dropped any font that maps
+#                                no 'm', which is every emoji font, so a
+#                                fallback chain naming Noto Color Emoji
+#                                loaded nothing and emoji in an input came
+#                                out in DejaVu's monochrome outlines. Known
+#                                emoji fonts (postscript name NotoColorEmoji
+#                                or containing "Emoji") stay loadable.
 #   zed-effect-layers.patch      Mateo M.'s effect layers for gpui (zed PRs
 #                                #63771, #63792, #63793, #63773, #63777,
 #                                #63778, closed unmerged; the stack's diff
