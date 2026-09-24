@@ -3268,11 +3268,28 @@ impl Render for AppRoot {
             }))
             // Pasted images are staged on the composer; text falls through
             // to the input as usual.
-            .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, _, cx| {
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, window, cx| {
                 if chat!(this).selected.is_none() {
                     return;
                 }
                 let Some(item) = cx.read_from_clipboard() else { return };
+                // Text copied with its HTML (from a browser, a message here):
+                // the links and formatting come along, as markdown the box
+                // reads, rather than the plain text alone.
+                let markdown = item.entries().iter().find_map(|entry| match entry {
+                    gpui::ClipboardEntry::String(s) if item.entries().len() == 1 => {
+                        let html = s.metadata.as_deref()?;
+                        let has_markup = ["<a ", "<strong", "<b>", "<em", "<i>", "<code", "<li", "<blockquote", "<s>", "<del"].iter().any(|t| html.contains(t));
+                        has_markup.then(|| crate::util::html_to_markdown(html)).filter(|md| !md.trim().is_empty())
+                    }
+                    _ => None,
+                });
+                if let Some(markdown) = markdown {
+                    chat!(this).input.update(cx, |state, cx| state.insert(markdown, window, cx));
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 let images: Vec<gpui::Image> = item
                     .into_entries()
                     .filter_map(|entry| match entry {

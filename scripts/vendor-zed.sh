@@ -11,6 +11,11 @@
 #                                used by middle-click autoscroll.
 #   zed-draw-timing.patch        `GPUI_DRAW_TIMING=1` prints per-second
 #                                averages of the draw phases to stderr.
+#   zed-clipboard-html.patch     A clipboard read takes the source's HTML
+#                                (text/html) beside its text when offered,
+#                                as the text entry's metadata, so a paste
+#                                can keep links and formatting (Wayland and
+#                                X11).
 #   zed-emoji-font-fallback.patch
 #                                The text system dropped any font that maps
 #                                no 'm', which is every emoji font, so a

@@ -569,11 +569,43 @@ fn compose_body(text: &str) -> String {
     out
 }
 
-/// Split out URLs (left untouched, wrapped in `<a>`), format the rest.
+/// A `[label](http…)` link at the start of `s`: its label, its url and
+/// its length.
+fn markdown_link(s: &str) -> Option<(&str, &str, usize)> {
+    let inner = s.strip_prefix('[')?;
+    let close = inner.find("](")?;
+    let label = &inner[..close];
+    if label.is_empty() || label.contains('\n') || label.contains('[') {
+        return None;
+    }
+    let after = &inner[close + 2..];
+    let end = after.find(')')?;
+    let url = &after[..end];
+    if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains(char::is_whitespace) {
+        return None;
+    }
+    Some((label, url, 1 + close + 2 + end + 1))
+}
+
+/// Split out URLs (left untouched, wrapped in `<a>`) and `[label](url)`
+/// links (as a pasted link reads back in markdown), format the rest.
 fn linkify(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
     loop {
+        // A markdown link first, when one comes before any bare URL.
+        if let Some(open) = rest.find('[') {
+            if let Some((label, url, len)) = markdown_link(&rest[open..]) {
+                let bare_before = rest[..open].contains("http://") || rest[..open].contains("https://");
+                if !bare_before {
+                    out.push_str(&marks(&rest[..open]));
+                    let href = escape(url).replace('"', "%22");
+                    out.push_str(&format!("<a href=\"{href}\">{}</a>", marks(label)));
+                    rest = &rest[open + len..];
+                    continue;
+                }
+            }
+        }
         let start = match (rest.find("http://"), rest.find("https://")) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -946,6 +978,15 @@ mod reply_tests {
 #[cfg(test)]
 mod compose_tests {
     use super::compose_html;
+
+    #[test]
+    fn markdown_links_become_anchors() {
+        assert_eq!(
+            compose_html("see [the **docs**](https://x.test/a?b=1) and https://y.test now"),
+            "<p>see <a href=\"https://x.test/a?b=1\">the <strong>docs</strong></a> and <a href=\"https://y.test\">https://y.test</a> now</p>"
+        );
+        assert_eq!(compose_html("[not a link](nope) [x]"), "<p>[not a link](nope) [x]</p>");
+    }
 
     #[test]
     fn blockquotes_read_back_as_quote_lines() {

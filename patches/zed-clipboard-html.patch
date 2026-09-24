@@ -1,0 +1,60 @@
+diff --git a/crates/gpui_linux/src/linux/wayland/clipboard.rs b/crates/gpui_linux/src/linux/wayland/clipboard.rs
+index c94f6df..e2a21cd 100644
+--- a/crates/gpui_linux/src/linux/wayland/clipboard.rs
++++ b/crates/gpui_linux/src/linux/wayland/clipboard.rs
+@@ -23,6 +23,8 @@ pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
+ 
+ /// Text mime types that we'll accept from other programs.
+ pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
++/// Read beside the text when offered, kept as the text entry's metadata.
++pub(crate) const HTML_MIME_TYPE: &str = "text/html";
+ 
+ pub(crate) struct Clipboard {
+     connection: Connection,
+@@ -117,6 +119,17 @@ impl<T: ReceiveData> DataOffer<T> {
+         // copying from eg: firefox inserts a lot of blank
+         // lines, and that is super annoying.
+         let result = text_content.replace("\r\n", "\n");
++        // The source's HTML, when it offers one (a browser, a rich editor):
++        // the entry's metadata, for a paste that keeps links and formatting.
++        if self.has_mime_type(HTML_MIME_TYPE) {
++            if let Some(html) = self
++                .read_bytes(connection, HTML_MIME_TYPE)
++                .and_then(|bytes| String::from_utf8(bytes).ok())
++                .filter(|html| !html.trim().is_empty())
++            {
++                return Some(ClipboardItem::new_string_with_metadata(result, html));
++            }
++        }
+         Some(ClipboardItem::new_string(result))
+     }
+ 
+diff --git a/crates/gpui_linux/src/linux/x11/clipboard.rs b/crates/gpui_linux/src/linux/x11/clipboard.rs
+index 706e7b0..4f3b63a 100644
+--- a/crates/gpui_linux/src/linux/x11/clipboard.rs
++++ b/crates/gpui_linux/src/linux/x11/clipboard.rs
+@@ -77,7 +77,7 @@ x11rb::atom_manager! {
+         TEXT,
+         TEXT_MIME_UNKNOWN: b"text/plain",
+ 
+-        // HTML: b"text/html",
++        HTML: b"text/html",
+         // URI_LIST: b"text/uri-list",
+ 
+         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
+@@ -1065,6 +1065,15 @@ impl Clipboard {
+         } else {
+             String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
+         };
++        // The source's HTML too, when it serves one: the entry's metadata,
++        // for a paste that keeps links and formatting.
++        if let Ok(html) = self.inner.read(&[self.inner.atoms.HTML], selection) {
++            if let Ok(html) = String::from_utf8(html.bytes) {
++                if !html.trim().is_empty() {
++                    return Ok(ClipboardItem::new_string_with_metadata(text, html));
++                }
++            }
++        }
+         Ok(ClipboardItem::new_string(text))
+     }
+ 
