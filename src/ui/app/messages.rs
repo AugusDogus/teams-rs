@@ -551,11 +551,21 @@ impl AppRoot {
     /// code text colour (the renderer would otherwise fall back to its own
     /// theme's accent behind it).
     pub(super) fn body_text_style(t: &Theme) -> gpui_component::text::TextViewStyle {
-        gpui_component::text::TextViewStyle::default().inline_code(gpui::HighlightStyle {
-            background_color: Some(t.code_bg),
-            color: Some(t.code_text),
+        // A quote: the accent's bar down its left and the message's own
+        // text colour, where the renderer's default (the component theme's
+        // secondary colour, muted text) all but vanished on a bubble.
+        let quote = gpui::StyleRefinement {
+            border_color: Some(t.accent),
+            text: gpui::TextStyleRefinement { color: Some(t.text_secondary), ..Default::default() },
             ..Default::default()
-        })
+        };
+        gpui_component::text::TextViewStyle::default()
+            .inline_code(gpui::HighlightStyle {
+                background_color: Some(t.code_bg),
+                color: Some(t.code_text),
+                ..Default::default()
+            })
+            .blockquote(quote)
     }
 
     /// Links and mentions in message text take our accent, as the official

@@ -1,0 +1,46 @@
+diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
+index a1a9bf1..6f9ceff 100644
+--- a/crates/ui/src/text/node.rs
++++ b/crates/ui/src/text/node.rs
+@@ -2385,6 +2385,7 @@ impl BlockNode {
+                         .border_l_3()
+                         .border_color(cx.theme().secondary_active)
+                         .px_4()
++                        .refine_style(&node_cx.style.blockquote)
+                         .children({
+                             let children_len = children.len();
+                             children.into_iter().enumerate().map(move |(index, c)| {
+diff --git a/crates/ui/src/text/style.rs b/crates/ui/src/text/style.rs
+index 05a4604..3e7c8f3 100644
+--- a/crates/ui/src/text/style.rs
++++ b/crates/ui/src/text/style.rs
+@@ -20,6 +20,9 @@ pub struct TextViewStyle {
+     pub highlight_theme: Arc<HighlightTheme>,
+     /// The style refinement for code blocks.
+     pub code_block: StyleRefinement,
++    /// The style refinement for blockquotes (over the default: muted text
++    /// with a bar of the theme's secondary colour down the left).
++    pub blockquote: StyleRefinement,
+     /// Style refinement applied to the table container (the bordered wrapper
+     /// in wrap mode, the scroll viewport in horizontal-scroll mode).
+     ///
+@@ -76,6 +79,7 @@ impl Default for TextViewStyle {
+             heading_font_size: None,
+             highlight_theme: HighlightTheme::default_light().clone(),
+             code_block: StyleRefinement::default(),
++            blockquote: StyleRefinement::default(),
+             table: StyleRefinement::default(),
+             table_head: StyleRefinement::default(),
+             table_cell: StyleRefinement::default(),
+@@ -106,6 +110,11 @@ impl TextViewStyle {
+         self
+     }
+ 
++    pub fn blockquote(mut self, style: StyleRefinement) -> Self {
++        self.blockquote = style;
++        self
++    }
++
+     /// Set style for inline code spans.
+     pub fn inline_code(mut self, style: HighlightStyle) -> Self {
+         self.inline_code = style;

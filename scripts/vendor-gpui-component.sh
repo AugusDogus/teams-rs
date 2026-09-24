@@ -75,6 +75,10 @@
 #                                Overlays: ranges the styler names get an
 #                                element of the host's drawn over their
 #                                characters' box (an emoji's picture).
+#   gpui-component-blockquote-style.patch
+#                                TextViewStyle::blockquote: a style
+#                                refinement over a blockquote's default
+#                                (muted text, the theme's secondary bar).
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
