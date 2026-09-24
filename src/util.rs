@@ -161,6 +161,8 @@ pub fn compose_html(text: &str) -> String {
 /// ordinary text.
 enum Line<'a> {
     Item { level: usize, ordered: bool, text: &'a str },
+    /// A `> ` line: part of a quote.
+    Quote(&'a str),
     Text(&'a str),
 }
 
@@ -177,16 +179,22 @@ fn classify(line: &str) -> Line<'_> {
             return Line::Item { level, ordered: true, text };
         }
     }
+    // The body is escaped by now: a `>` reads `&gt;`.
+    if let Some(text) = trimmed.strip_prefix("&gt; ").or_else(|| (trimmed == "&gt;").then_some("")) {
+        return Line::Quote(text);
+    }
     Line::Text(line)
 }
 
 /// Group the formatted body's lines into blocks, as the official client
 /// sends them: a run of `- ` (or `* `) lines is a bulleted list and `1. `
-/// lines a numbered one, nested two spaces per level, and the rest is a
-/// paragraph with a line break per newline.
+/// lines a numbered one, nested two spaces per level, a run of `> ` lines
+/// a quote (the official client's Quote formatting, a `<blockquote>`), and
+/// the rest is a paragraph with a line break per newline.
 fn wrap_blocks(body: &str) -> String {
     let mut out = String::new();
     let mut paragraph: Vec<&str> = Vec::new();
+    let mut quote: Vec<&str> = Vec::new();
     let mut items: Vec<(usize, bool, &str)> = Vec::new();
     let flush_paragraph = |out: &mut String, paragraph: &mut Vec<&str>| {
         if !paragraph.is_empty() {
@@ -194,6 +202,14 @@ fn wrap_blocks(body: &str) -> String {
             out.push_str(&paragraph.join("<br>"));
             out.push_str("</p>");
             paragraph.clear();
+        }
+    };
+    let flush_quote = |out: &mut String, quote: &mut Vec<&str>| {
+        if !quote.is_empty() {
+            out.push_str("<blockquote><p>");
+            out.push_str(&quote.join("<br>"));
+            out.push_str("</p></blockquote>");
+            quote.clear();
         }
     };
     let flush_list = |out: &mut String, items: &mut Vec<(usize, bool, &str)>| {
@@ -206,15 +222,23 @@ fn wrap_blocks(body: &str) -> String {
         match classify(line) {
             Line::Item { level, ordered, text } => {
                 flush_paragraph(&mut out, &mut paragraph);
+                flush_quote(&mut out, &mut quote);
                 items.push((level, ordered, text));
+            }
+            Line::Quote(text) => {
+                flush_paragraph(&mut out, &mut paragraph);
+                flush_list(&mut out, &mut items);
+                quote.push(text);
             }
             Line::Text(text) => {
                 flush_list(&mut out, &mut items);
+                flush_quote(&mut out, &mut quote);
                 paragraph.push(text);
             }
         }
     }
     flush_list(&mut out, &mut items);
+    flush_quote(&mut out, &mut quote);
     if out.is_empty() || !paragraph.is_empty() {
         flush_paragraph(&mut out, &mut paragraph);
         if out.is_empty() {
@@ -924,6 +948,24 @@ mod compose_tests {
     use super::compose_html;
 
     #[test]
+    fn blockquotes_read_back_as_quote_lines() {
+        assert_eq!(
+            super::html_to_markdown("<p>see:</p><blockquote><p>a <strong>quoted</strong> line<br>and another</p></blockquote><p>after</p>"),
+            "see:\n> a **quoted** line\n> and another\nafter"
+        );
+    }
+
+    #[test]
+    fn quote_lines_become_a_blockquote() {
+        assert_eq!(
+            compose_html("see:\n> a **quoted** line\n> and another\nafter"),
+            "<p>see:</p><blockquote><p>a <strong>quoted</strong> line<br>and another</p></blockquote><p>after</p>"
+        );
+        assert_eq!(compose_html("> only"), "<blockquote><p>only</p></blockquote>");
+        assert_eq!(compose_html("a > b"), "<p>a &gt; b</p>");
+    }
+
+    #[test]
     fn marks_render_and_unmatched_stay_literal() {
         assert_eq!(compose_html("**bold** and *it* and _it_ and ~~gone~~"),
             "<p><strong>bold</strong> and <em>it</em> and <em>it</em> and <s>gone</s></p>");
@@ -1250,7 +1292,7 @@ pub fn html_to_markdown(html: &str) -> String {
                 out.push_str(&code);
                 out.push_str("\n```\n");
             }
-            BodySegment::Html(h) => out.push_str(&inline_markdown(&h)),
+            BodySegment::Html(h) => out.push_str(&markdown_with_quotes(&h)),
         }
     }
     // At most one blank line in a row, and none at the edges.
@@ -1263,6 +1305,30 @@ pub fn html_to_markdown(html: &str) -> String {
         lines.pop();
     }
     lines.join("\n")
+}
+
+/// Inline markdown for `html`, its `<blockquote>`s as `> ` lines.
+fn markdown_with_quotes(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(start) = rest.find("<blockquote") {
+        let Some(open_end) = rest[start..].find('>') else { break };
+        let inner_start = start + open_end + 1;
+        let Some(close) = rest[inner_start..].find("</blockquote>") else { break };
+        out.push_str(&inline_markdown(&rest[..start]));
+        let quoted = inline_markdown(&rest[inner_start..inner_start + close]);
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        for line in quoted.trim_matches('\n').lines() {
+            out.push_str("> ");
+            out.push_str(line);
+            out.push('\n');
+        }
+        rest = &rest[inner_start + close + "</blockquote>".len()..];
+    }
+    out.push_str(&inline_markdown(rest));
+    out
 }
 
 fn inline_markdown(html: &str) -> String {
