@@ -14,34 +14,26 @@ use super::app::{AppRoot, MentionPicker, Pane};
 use super::look::Look;
 use super::menu;
 use super::icons::icon;
-use super::rich_text::Mark;
+use super::app::Wrap;
 use crate::theme::Theme;
 
-gpui::actions!(composer, [ToggleBold, ToggleItalic, ToggleStrike, ToggleCode, UndoWithMarks, RedoWithMarks, BackspaceWithMarks, RightWithMarks]);
+gpui::actions!(composer, [WrapBold, WrapItalic, WrapUnderline, WrapStrike]);
 
 /// The composer's keys, bound in every text box's context after the
-/// library's own so they are matched first: the mark toggles as Tiptap
-/// binds them (Ctrl+E over the box's move-to-end), and undo, redo and
-/// Backspace noted on their way through to the box, which keeps them.
+/// library's own so they are matched first: Discord's, wrapping the
+/// selection in markers.
 pub fn bind_keys(cx: &mut gpui::App) {
     use gpui::KeyBinding;
     let ctx = Some("Input");
     cx.bind_keys([
-        KeyBinding::new("ctrl-b", ToggleBold, ctx),
-        KeyBinding::new("cmd-b", ToggleBold, ctx),
-        KeyBinding::new("ctrl-i", ToggleItalic, ctx),
-        KeyBinding::new("cmd-i", ToggleItalic, ctx),
-        KeyBinding::new("ctrl-shift-s", ToggleStrike, ctx),
-        KeyBinding::new("cmd-shift-s", ToggleStrike, ctx),
-        KeyBinding::new("ctrl-e", ToggleCode, ctx),
-        KeyBinding::new("cmd-e", ToggleCode, ctx),
-        KeyBinding::new("ctrl-z", UndoWithMarks, ctx),
-        KeyBinding::new("cmd-z", UndoWithMarks, ctx),
-        KeyBinding::new("ctrl-shift-z", RedoWithMarks, ctx),
-        KeyBinding::new("cmd-shift-z", RedoWithMarks, ctx),
-        KeyBinding::new("ctrl-y", RedoWithMarks, ctx),
-        KeyBinding::new("backspace", BackspaceWithMarks, ctx),
-        KeyBinding::new("right", RightWithMarks, ctx),
+        KeyBinding::new("ctrl-b", WrapBold, ctx),
+        KeyBinding::new("cmd-b", WrapBold, ctx),
+        KeyBinding::new("ctrl-i", WrapItalic, ctx),
+        KeyBinding::new("cmd-i", WrapItalic, ctx),
+        KeyBinding::new("ctrl-u", WrapUnderline, ctx),
+        KeyBinding::new("cmd-u", WrapUnderline, ctx),
+        KeyBinding::new("ctrl-shift-s", WrapStrike, ctx),
+        KeyBinding::new("cmd-shift-s", WrapStrike, ctx),
     ]);
 }
 
@@ -179,36 +171,10 @@ impl Render for ComposerView {
             .px(px(SIDE_PAD))
             .flex()
             .justify_center()
-            .on_action(cx.listener(|this, _: &ToggleBold, _, cx| this.with_app(cx, |app, cx| app.toggle_composer_mark(Mark::Bold, cx))))
-            .on_action(cx.listener(|this, _: &ToggleItalic, _, cx| this.with_app(cx, |app, cx| app.toggle_composer_mark(Mark::Italic, cx))))
-            .on_action(cx.listener(|this, _: &ToggleStrike, _, cx| this.with_app(cx, |app, cx| app.toggle_composer_mark(Mark::Strike, cx))))
-            .on_action(cx.listener(|this, _: &ToggleCode, _, cx| this.with_app(cx, |app, cx| app.toggle_composer_mark(Mark::Code, cx))))
-            // Undo, redo and Backspace go on to the box (`propagate`), the
-            // model told first.
-            .on_action(cx.listener(|this, _: &UndoWithMarks, _, cx| {
-                this.with_app(cx, |app, _| app.note_composer_undo());
-                cx.propagate();
-            }))
-            .on_action(cx.listener(|this, _: &RedoWithMarks, _, cx| {
-                this.with_app(cx, |app, _| app.note_composer_undo());
-                cx.propagate();
-            }))
-            .on_action(cx.listener(|this, _: &BackspaceWithMarks, _, cx| {
-                let mut taken = false;
-                this.with_app(cx, |app, cx| taken = app.composer_undo_rule(cx) || app.composer_unmark_at_backspace(cx));
-                if !taken {
-                    cx.propagate();
-                }
-            }))
-            // Right at the end of a code span leaves it; elsewhere it is the
-            // box's own arrow.
-            .on_action(cx.listener(|this, _: &RightWithMarks, _, cx| {
-                let mut left = false;
-                this.with_app(cx, |app, cx| left = app.exit_composer_code(cx));
-                if !left {
-                    cx.propagate();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &WrapBold, window, cx| this.with_app(cx, |app, cx| app.wrap_composer_selection(Wrap::Bold, window, cx))))
+            .on_action(cx.listener(|this, _: &WrapItalic, window, cx| this.with_app(cx, |app, cx| app.wrap_composer_selection(Wrap::Italic, window, cx))))
+            .on_action(cx.listener(|this, _: &WrapUnderline, window, cx| this.with_app(cx, |app, cx| app.wrap_composer_selection(Wrap::Underline, window, cx))))
+            .on_action(cx.listener(|this, _: &WrapStrike, window, cx| this.with_app(cx, |app, cx| app.wrap_composer_selection(Wrap::Strike, window, cx))))
             .child(
                 v_flex()
                     .relative()

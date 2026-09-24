@@ -653,7 +653,7 @@ impl AppRoot {
                 setting_row(
                     theme,
                     "Rich text composer",
-                    "Show formatted Markdown as you type: **bold**, *italic*, ~~strikethrough~~ and `code` take their look as their closing marker goes in, the markers showing while the caret is on the span. Ctrl+B, Ctrl+I, Ctrl+Shift+S and Ctrl+E toggle them. Off, markers stay literal characters.",
+                    "Show formatting as you type, as Discord's box does: **bold**, *italic*, __underline__, ~~strikethrough~~, `code` and links take their look in the box, the markers staying as typed. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+Shift+S wrap the selection. Off, the box is plain text.",
                     rich_text_toggle.into_any_element(),
                 ),
                 setting_row(

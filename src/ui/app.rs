@@ -12,6 +12,7 @@ mod messages;
 mod threads;
 mod composer;
 mod rich_composer;
+pub(super) use rich_composer::Wrap;
 mod reactions;
 use reactions::*;
 mod media;

@@ -689,6 +689,182 @@ fn wrap_pairs(s: &str, delim: &str, open_tag: &str, close_tag: &str, word_bound:
     out
 }
 
+/// What a stretch of composer text will look like once sent, as bits.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Hash)]
+pub struct MarkupStyle(u8);
+
+impl MarkupStyle {
+    pub const BOLD: MarkupStyle = MarkupStyle(1);
+    pub const ITALIC: MarkupStyle = MarkupStyle(2);
+    pub const STRIKE: MarkupStyle = MarkupStyle(4);
+    pub const UNDERLINE: MarkupStyle = MarkupStyle(8);
+    pub const CODE: MarkupStyle = MarkupStyle(16);
+    pub const LINK: MarkupStyle = MarkupStyle(32);
+
+    pub fn has(self, other: MarkupStyle) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    fn with(self, other: MarkupStyle) -> MarkupStyle {
+        MarkupStyle(self.0 | other.0)
+    }
+}
+
+/// The styled stretches of composer text, markers included, by the rules
+/// [`compose_html`] sends it with: code spans first (nothing inside them
+/// formats), bare URLs as links (never reformatted), then the marks in
+/// their order. What the box shows as it is typed, the markers staying
+/// as typed (as Discord's does). Ordered, non-overlapping, covering only
+/// styled bytes.
+pub fn markup_spans(text: &str) -> Vec<(std::ops::Range<usize>, MarkupStyle)> {
+    let mut bits = vec![MarkupStyle::default(); text.len()];
+    let mut mark = |range: std::ops::Range<usize>, style: MarkupStyle| {
+        for b in &mut bits[range] {
+            *b = b.with(style);
+        }
+    };
+    // Code spans, as compose_body takes them: a backtick to the next one.
+    let mut plain: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut at = 0;
+    while let Some(i) = text[at..].find('`') {
+        let i = at + i;
+        match text[i + 1..].find('`').filter(|j| *j > 0) {
+            Some(j) => {
+                plain.push(at..i);
+                mark(i..i + j + 2, MarkupStyle::CODE);
+                at = i + j + 2;
+            }
+            None => break,
+        }
+    }
+    plain.push(at..text.len());
+    // Links, then marks over what is left between them.
+    let mut segments: Vec<std::ops::Range<usize>> = Vec::new();
+    for seg in plain {
+        let mut rest = seg.start;
+        loop {
+            let s = &text[rest..seg.end];
+            let start = match (s.find("http://"), s.find("https://")) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let Some(start) = start else { break };
+            let tail = &s[start..];
+            let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+            let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+            if url.len() <= "https://".len() {
+                segments.push(rest..rest + start + end);
+                rest += start + end;
+                continue;
+            }
+            segments.push(rest..rest + start);
+            mark(rest + start..rest + start + url.len(), MarkupStyle::LINK);
+            rest += start + url.len();
+        }
+        segments.push(rest..seg.end);
+    }
+    for seg in segments {
+        let mut consumed = vec![false; seg.len()];
+        for (delim, style, word_bound) in [
+            ("***", MarkupStyle::BOLD.with(MarkupStyle::ITALIC), false),
+            ("**", MarkupStyle::BOLD, false),
+            ("~~", MarkupStyle::STRIKE, false),
+            ("__", MarkupStyle::UNDERLINE, false),
+            ("_", MarkupStyle::ITALIC, true),
+            ("*", MarkupStyle::ITALIC, false),
+        ] {
+            for range in pair_ranges(&text[seg.clone()], &mut consumed, delim, word_bound) {
+                mark(seg.start + range.start..seg.start + range.end, style);
+            }
+        }
+    }
+    // Runs of equal style, the unstyled left out.
+    let mut out: Vec<(std::ops::Range<usize>, MarkupStyle)> = Vec::new();
+    for (i, b) in bits.into_iter().enumerate() {
+        if b.is_empty() {
+            continue;
+        }
+        match out.last_mut() {
+            Some((r, last)) if *last == b && r.end == i => r.end = i + 1,
+            _ => out.push((i..i + 1, b)),
+        }
+    }
+    out
+}
+
+/// The `delim`-delimited spans of `s` (opener to closer, both included),
+/// by [`wrap_pairs`]'s rules, over the bytes not yet `consumed` by an
+/// earlier delimiter (those stand as the tags they became, neither space
+/// nor letter); the pairs found are consumed.
+fn pair_ranges(s: &str, consumed: &mut [bool], delim: &str, word_bound: bool) -> Vec<std::ops::Range<usize>> {
+    // The character at a byte for the neighbour checks: a consumed byte
+    // reads as a tag's `<`.
+    fn char_at(s: &str, consumed: &[bool], i: usize) -> Option<char> {
+        if i >= s.len() {
+            return None;
+        }
+        if consumed[i] {
+            return Some('<');
+        }
+        s[i..].chars().next()
+    }
+    fn char_before(s: &str, consumed: &[bool], i: usize) -> Option<char> {
+        if i == 0 {
+            return None;
+        }
+        let mut j = i - 1;
+        while !s.is_char_boundary(j) {
+            j -= 1;
+        }
+        if consumed[j] { Some('<') } else { s[j..].chars().next() }
+    }
+    let mut out = Vec::new();
+    let mark = delim.chars().next().unwrap();
+    let bytes = s.as_bytes();
+    let mut open: Option<usize> = None;
+    let mut i = 0;
+    while i < s.len() {
+        if consumed[i] || !s.is_char_boundary(i) || !s[i..].starts_with(delim) {
+            i += 1;
+            continue;
+        }
+        // The run of the marker character here, not yet consumed.
+        let mut run = 0;
+        while i + run < s.len() && bytes[i + run] == mark as u8 && !consumed[i + run] {
+            run += 1;
+        }
+        if run != delim.len() || (i > 0 && !consumed[i - 1] && bytes[i - 1] == mark as u8) {
+            i += run.max(1);
+            continue;
+        }
+        let before = char_before(s, consumed, i);
+        let after = char_at(s, consumed, i + delim.len());
+        let can_close = open.is_some_and(|start| i > start + delim.len())
+            && matches!(before, Some(c) if !c.is_whitespace())
+            && (!word_bound || !matches!(after, Some(c) if c.is_alphanumeric()));
+        let can_open = matches!(after, Some(c) if !c.is_whitespace())
+            && (!word_bound || !matches!(before, Some(c) if c.is_alphanumeric()));
+        if can_close {
+            let start = open.take().unwrap();
+            for b in &mut consumed[start..start + delim.len()] {
+                *b = true;
+            }
+            for b in &mut consumed[i..i + delim.len()] {
+                *b = true;
+            }
+            out.push(start..i + delim.len());
+        } else if open.is_none() && can_open {
+            open = Some(i);
+        }
+        i += delim.len();
+    }
+    out
+}
+
 /// Every `href="…"` in a snippet of message HTML, in order (entity-decoded
 /// enough for a URL: `&amp;` back to `&`). A mention is drawn as a link
 /// but isn't one, so its `mention:` address is left out.
@@ -978,6 +1154,26 @@ mod reply_tests {
 #[cfg(test)]
 mod compose_tests {
     use super::compose_html;
+
+    #[test]
+    fn markup_spans_follow_the_send_rules() {
+        use super::{markup_spans, MarkupStyle};
+        let spans = markup_spans("*Hello* **World** and `a **b**` https://x.test/p, snake_case __u__ ~~s~~");
+        let get = |i: usize| spans.iter().find(|(r, _)| r.contains(&i)).map(|(_, s)| *s);
+        assert_eq!(get(0), Some(MarkupStyle::ITALIC), "the opener is styled too");
+        assert_eq!(get(6), Some(MarkupStyle::ITALIC), "and the closer");
+        assert_eq!(get(9), Some(MarkupStyle::BOLD));
+        assert_eq!(get(7), None, "the space between");
+        assert_eq!(get(24), Some(MarkupStyle::CODE), "nothing formats inside code");
+        assert_eq!(get(32), Some(MarkupStyle::LINK));
+        assert_eq!(get(48), None, "the comma after the link");
+        assert!(spans.iter().all(|(r, s)| !(r.contains(&55) && s.has(MarkupStyle::ITALIC))), "snake_case stays plain");
+        assert_eq!(get(61), Some(MarkupStyle::UNDERLINE));
+        assert_eq!(get(67), Some(MarkupStyle::STRIKE));
+        assert_eq!(markup_spans("unmatched ** and * here"), vec![]);
+        let both = markup_spans("***x***");
+        assert_eq!(both, vec![(0..7, MarkupStyle::BOLD.with(MarkupStyle::ITALIC))]);
+    }
 
     #[test]
     fn markdown_links_become_anchors() {

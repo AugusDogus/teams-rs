@@ -1,6 +1,5 @@
 mod app;
 mod autoscroll;
-mod rich_text;
 mod chrome;
 mod composer;
 mod copy_stand_in;
