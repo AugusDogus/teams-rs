@@ -274,6 +274,9 @@ enum CalView {
 
 /// Height of one hour row in the calendar time grid.
 const HOUR_H: f32 = 48.0;
+/// The working day the time grid tints the hours outside of.
+const WORK_START: f32 = 8.0;
+const WORK_END: f32 = 17.0;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 

@@ -1249,13 +1249,17 @@ impl AppRoot {
         let (start, _) = self.cal_range();
         match self.cal_view {
             CalView::Month => self.cal_anchor.format("%B %Y").to_string(),
-            CalView::WorkWeek => {
-                let end = start + chrono::Duration::days(4);
-                format!("{} – {}", start.format("%b %-d"), end.format("%b %-d, %Y"))
-            }
-            CalView::Week => {
-                let end = start + chrono::Duration::days(6);
-                format!("{} – {}", start.format("%b %-d"), end.format("%b %-d, %Y"))
+            CalView::WorkWeek | CalView::Week => {
+                use chrono::Datelike as _;
+                let end = start + chrono::Duration::days(if self.cal_view == CalView::WorkWeek { 4 } else { 6 });
+                // Short, beside the bar's controls: "Sep 21 – 25", the
+                // month said once within one month, the year left to the
+                // sidebar's month.
+                if start.month() == end.month() {
+                    format!("{} – {}", start.format("%b %-d"), end.format("%-d"))
+                } else {
+                    format!("{} – {}", start.format("%b %-d"), end.format("%b %-d"))
+                }
             }
         }
     }
@@ -1506,6 +1510,7 @@ impl AppRoot {
             );
         }
 
+        let look = self.look();
         let mut grid = h_flex().w_full().items_start().relative().child(gutter);
         for i in 0..days {
             let day = start + Duration::days(i);
@@ -1543,6 +1548,20 @@ impl AppRoot {
                 );
             }
             col = col.child(lines);
+            // The hours outside the working day (8 to 5, until the mailbox's
+            // own hours are read) sit under a faint tint, so the day's span
+            // reads at a glance.
+            for (from, to) in [(0.0f32, WORK_START), (WORK_END, 24.0)] {
+                col = col.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(from * HOUR_H))
+                        .h(px((to - from) * HOUR_H))
+                        .bg(t.text.opacity(0.05)),
+                );
+            }
             // Timed events, overlapping ones side by side: each cluster of
             // mutually overlapping events shares the column's width.
             // An event being stretched or carried shows where it is going,
@@ -1582,7 +1601,7 @@ impl AppRoot {
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
                 let at = Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes };
-                col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active));
+                col = col.child(event_block(e, &t, &look, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active));
             }
             // The window being blocked out.
             if let Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }) = &self.cal_drag {
@@ -1844,26 +1863,61 @@ struct Placement {
 
 /// `ours` names the day column when the event is ours to stretch by its
 /// edges; `active` draws it as the one being stretched.
-fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool) -> AnyElement {
+/// "9:30 – 11:00 AM": the event's span, the first half-day mark left off
+/// when both ends share it.
+fn format_span(e: &EventVm) -> String {
+    let Some(s) = e.start else { return String::new() };
+    let Some(en) = e.end else { return s.format("%-I:%M %p").to_string() };
+    if s.format("%p").to_string() == en.format("%p").to_string() {
+        format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"))
+    } else {
+        format!("{} – {}", s.format("%-I:%M %p"), en.format("%-I:%M %p"))
+    }
+}
+
+/// An event on the time grid: a tinted card in its hue (the accent for the
+/// user's own calendar, the second hue for a shared one), bordered, with
+/// its answer as a mark before the title (a filled check when accepted or
+/// ours, a hollow ring when not answered or tentative, the card dimmed
+/// when declined), the organizer under the title, and the span along the
+/// bottom with the organizer's avatar when there is room.
+#[allow(clippy::too_many_arguments)]
+fn event_block(e: &EventVm, t: &Theme, look: &Look, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool) -> AnyElement {
     let Placement { top, height, lane, lanes } = at;
-    // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
+    let response = e.response.as_deref().unwrap_or("");
+    let accepted = matches!(response, "Accepted" | "Organizer") || e.calendar.is_some();
+    let declined = response == "Declined";
     let mut bg = hue;
-    bg.a = if active { 0.32 } else { 0.16 };
-    let time = e
-        .start
-        .map(|s| s.format("%-I:%M %p").to_string())
-        .unwrap_or_default();
-    let subtitle = if e.online {
+    bg.a = if active { 0.32 } else { 0.14 };
+    let subtitle = if !e.organizer.is_empty() {
+        look.shown_name(&e.organizer)
+    } else if e.online {
         "Microsoft Teams".to_string()
     } else {
         e.location.clone()
     };
-    let compact = height < 34.0;
+    let span = format_span(e);
+    let compact = height < 40.0;
+    let tall = height >= 64.0;
     let ev = e.clone();
     let grips_app = app.clone();
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
+    let mark: AnyElement = if accepted {
+        div()
+            .flex_none()
+            .size(px(14.))
+            .rounded_full()
+            .bg(hue)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("check", 9., gpui::white()))
+            .into_any_element()
+    } else {
+        div().flex_none().size(px(14.)).rounded_full().border(px(1.5)).border_color(hue).into_any_element()
+    };
     v_flex()
         .id(SharedString::from(format!("evb-{}", e.id)))
         .absolute()
@@ -1898,30 +1952,50 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
-        .px_1()
-        .py(px(1.))
-        .rounded(px(5.))
+        .px(px(7.))
+        .py(px(if compact { 2. } else { 4. }))
+        .rounded(px(7.))
         .bg(bg)
-        .border_l_2()
-        .border_color(hue)
+        .border_1()
+        .border_color(hue.opacity(0.6))
+        .when(declined, |d| d.opacity(0.55))
         .child(
-            div()
-                .map(|d| clip_name(d, streamer))
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text)
-                .child(title_el(&e.subject, streamer)),
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(mark)
+                .child(
+                    div()
+                        .min_w_0()
+                        .map(|d| clip_name(d, streamer))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .child(title_el(&e.subject, streamer)),
+                ),
         )
-        .when(!compact, |d| {
+        .when(!compact && !subtitle.is_empty(), |d| {
             d.child(
                 div()
+                    .pl(px(20.))
                     .truncate()
-                    .text_size(px(10.))
+                    .text_size(px(10.5))
                     .text_color(t.text_secondary)
-                    .child(if subtitle.is_empty() {
-                        time.clone()
-                    } else {
-                        format!("{} · {}", time, subtitle)
+                    .child(subtitle),
+            )
+        })
+        .when(!compact, |d| d.child(div().flex_1()))
+        .when(!compact && !span.is_empty(), |d| {
+            d.child(
+                h_flex()
+                    .items_end()
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(div().pl(px(20.)).truncate().text_size(px(10.5)).text_color(t.text_secondary).child(span))
+                    // A person's avatar; a shared calendar's events name the
+                    // calendar's mailbox, which is no one.
+                    .when(tall && !e.organizer.is_empty() && e.calendar.is_none(), |d| {
+                        d.child(look.avatar_el(&look.shown_name(&e.organizer), &e.organizer, None, 18.))
                     }),
             )
         })
