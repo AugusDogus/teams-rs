@@ -551,14 +551,21 @@ impl AppRoot {
     /// code text colour (the renderer would otherwise fall back to its own
     /// theme's accent behind it).
     pub(super) fn body_text_style(t: &Theme) -> gpui_component::text::TextViewStyle {
-        // A quote: the accent's bar down its left and the message's own
-        // text colour, where the renderer's default (the component theme's
-        // secondary colour, muted text) all but vanished on a bubble.
-        let quote = gpui::StyleRefinement {
-            border_color: Some(t.accent),
-            text: gpui::TextStyleRefinement { color: Some(t.text_secondary), ..Default::default() },
-            ..Default::default()
-        };
+        // A quote as the official client draws one: a bordered, rounded
+        // box on its own surface with a grey bar down its left, the text
+        // in the message's colour, and a line's gap after it (the
+        // renderer's default, a bar in the component theme's secondary
+        // colour and muted text, all but vanished on a bubble).
+        let quote = gpui::StyleRefinement::default()
+            .border_1()
+            .border_l_3()
+            .border_color(t.border_strong)
+            .bg(t.overlay)
+            .rounded(px(4.))
+            .px(px(12.))
+            .py(px(8.))
+            .mb(px(14.))
+            .text_color(t.text);
         gpui_component::text::TextViewStyle::default()
             .inline_code(gpui::HighlightStyle {
                 background_color: Some(t.code_bg),
