@@ -40,16 +40,26 @@ impl AppRoot {
         };
         let start = local_midnight(start_d);
         let end = local_midnight(end_d);
+        // One load: the user's own calendar and the shared ones asked for
+        // together, and the grid takes both at once when the last is in,
+        // rather than the shared ones landing seconds after the user's.
+        self.cal_load_gen = self.cal_load_gen.wrapping_add(1);
+        let gen = self.cal_load_gen;
+        self.cal_load = Some(CalLoad { gen, own: None, shared: None });
         let client = self.client.clone();
         let (s2, e2) = (start.clone(), end.clone());
         self.spawn_api(
             cx,
             async move { client.list_calendar(&start, &end).await },
-            |this, result, cx| {
-                if let Ok(events) = result {
-                    this.own_events = events.into_iter().map(build_event).collect();
-                    this.merge_events(cx);
-                }
+            move |this, result, cx| {
+                let events = match result {
+                    Ok(events) => events.into_iter().map(build_event).collect(),
+                    Err(e) => {
+                        log::warn!("calendar: {e:#}");
+                        this.own_events.clone()
+                    }
+                };
+                this.cal_loaded(gen, Some(events), None, cx);
             },
         );
         if self.graph_calendars.is_empty() {
@@ -57,12 +67,33 @@ impl AppRoot {
             self.spawn_api(cx, async move { client.graph_calendars().await }, move |this, result, cx| match result {
                 Ok(cals) => {
                     this.graph_calendars = cals;
-                    this.load_shared_calendars(&s2, &e2, cx);
+                    this.load_shared_calendars(gen, &s2, &e2, cx);
                 }
-                Err(e) => log::warn!("graph calendars: {e:#}"),
+                Err(e) => {
+                    log::warn!("graph calendars: {e:#}");
+                    this.cal_loaded(gen, None, Some(Vec::new()), cx);
+                }
             });
         } else {
-            self.load_shared_calendars(&s2, &e2, cx);
+            self.load_shared_calendars(gen, &s2, &e2, cx);
+        }
+    }
+
+    /// One half of a calendar load is in: the grid takes the load once
+    /// both halves are, the newest load only.
+    fn cal_loaded(&mut self, gen: u32, own: Option<Vec<EventVm>>, shared: Option<Vec<EventVm>>, cx: &mut Context<Self>) {
+        let Some(load) = self.cal_load.as_mut().filter(|l| l.gen == gen) else { return };
+        if own.is_some() {
+            load.own = own;
+        }
+        if shared.is_some() {
+            load.shared = shared;
+        }
+        if load.own.is_some() && load.shared.is_some() {
+            let load = self.cal_load.take().expect("checked");
+            self.own_events = load.own.unwrap_or_default();
+            self.shared_events = load.shared.unwrap_or_default();
+            self.merge_events(cx);
         }
     }
 
@@ -75,7 +106,8 @@ impl AppRoot {
         c.is_default_calendar || self.prefs.shown_calendars.contains(&c.id)
     }
 
-    pub(super) fn load_shared_calendars(&mut self, start: &str, end: &str, cx: &mut Context<Self>) {
+    /// The shared calendars' events for load `gen`, asked for all at once.
+    pub(super) fn load_shared_calendars(&mut self, gen: u32, start: &str, end: &str, cx: &mut Context<Self>) {
         let wanted: Vec<(String, String)> = self
             .graph_calendars
             .iter()
@@ -83,8 +115,7 @@ impl AppRoot {
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();
         if wanted.is_empty() {
-            self.shared_events.clear();
-            self.merge_events(cx);
+            self.cal_loaded(gen, None, Some(Vec::new()), cx);
             return;
         }
         let client = self.client.clone();
@@ -92,20 +123,24 @@ impl AppRoot {
         self.spawn_api(
             cx,
             async move {
-                let mut all = Vec::new();
-                for (id, name) in wanted {
-                    match client.graph_calendar_view(&id, &start, &end).await {
-                        Ok(events) => all.extend(events.into_iter().map(|e| build_event_from_graph(e, &name))),
-                        Err(e) => log::warn!("calendar {name}: {e:#}"),
+                let fetches = wanted.into_iter().map(|(id, name)| {
+                    let client = client.clone();
+                    let (start, end) = (start.clone(), end.clone());
+                    async move {
+                        match client.graph_calendar_view(&id, &start, &end).await {
+                            Ok(events) => events.into_iter().map(|e| build_event_from_graph(e, &name)).collect::<Vec<_>>(),
+                            Err(e) => {
+                                log::warn!("calendar {name}: {e:#}");
+                                Vec::new()
+                            }
+                        }
                     }
-                }
-                Ok::<_, anyhow::Error>(all)
+                });
+                Ok::<_, anyhow::Error>(futures::future::join_all(fetches).await.into_iter().flatten().collect::<Vec<_>>())
             },
-            |this, result, cx| {
-                if let Ok(events) = result {
-                    this.shared_events = events;
-                    this.merge_events(cx);
-                }
+            move |this, result, cx| {
+                let events = result.unwrap_or_else(|_| this.shared_events.clone());
+                this.cal_loaded(gen, None, Some(events), cx);
             },
         );
     }
@@ -1960,6 +1995,14 @@ fn format_minute(m: i64) -> String {
         _ => (h - 12, "PM"),
     };
     format!("{h12}:{mi:02} {half}")
+}
+
+/// A calendar load under way: its generation (a newer load supersedes
+/// it), and each half as it arrives.
+pub(super) struct CalLoad {
+    pub(super) gen: u32,
+    pub(super) own: Option<Vec<EventVm>>,
+    pub(super) shared: Option<Vec<EventVm>>,
 }
 
 /// A gesture on the time grid.

@@ -1140,6 +1140,10 @@ pub struct AppRoot {
     /// The default calendar's events (the Teams feed), kept apart so a
     /// shared calendar's reload doesn't drop them.
     own_events: Vec<EventVm>,
+    /// The calendar load under way, both halves taken together (see
+    /// `load_calendar`).
+    cal_load: Option<calendar::CalLoad>,
+    cal_load_gen: u32,
     /// Whether our window is the active one (no notification for the open
     /// chat while it is).
     window_active: bool,
@@ -2176,6 +2180,8 @@ impl AppRoot {
             calendars_menu: None,
             shared_events: Vec::new(),
             own_events: Vec::new(),
+            cal_load: None,
+            cal_load_gen: 0,
             window_active: true,
             call_window_active: false,
             machine_idle: None,
