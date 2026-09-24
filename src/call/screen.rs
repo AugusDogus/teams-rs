@@ -18,8 +18,15 @@ pub struct ScreenFrame {
     pub rgb: Vec<u8>,
 }
 
-/// Ask the portal for a source; returns the PipeWire node + remote fd.
-async fn open_portal() -> Result<(u32, OwnedFd)> {
+/// The portal session behind a capture. The desktop shows its "sharing"
+/// indicator for as long as the session is open, and open it stays until
+/// closed (the connection outlives the share), so the session is kept and
+/// closed when the capture ends.
+type PortalSession = ashpd::desktop::Session<ashpd::desktop::screencast::Screencast>;
+
+/// Ask the portal for a source; returns the session, the PipeWire node and
+/// the remote fd.
+async fn open_portal() -> Result<(PortalSession, u32, OwnedFd)> {
     use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
     use ashpd::desktop::PersistMode;
     let proxy = Screencast::new().await.context("screencast portal")?;
@@ -50,14 +57,14 @@ async fn open_portal() -> Result<(u32, OwnedFd)> {
         .open_pipe_wire_remote(&session, Default::default())
         .await
         .context("open pipewire remote")?;
-    Ok((stream.pipe_wire_node_id(), fd))
+    Ok((session, stream.pipe_wire_node_id(), fd))
 }
 
 /// Run the portal + PipeWire capture on the current thread until `stop` is
 /// set; frames go to `frames`. Blocks.
 pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>) -> Result<()> {
     // ashpd runs on its own async-io reactor thread; blocking here is fine.
-    let (node_id, fd) = futures::executor::block_on(open_portal())?;
+    let (session, node_id, fd) = futures::executor::block_on(open_portal())?;
     log::info!("screen share: pipewire node {node_id}");
 
     pw::init();
@@ -218,6 +225,10 @@ pub fn run_capture(frames: mpsc::SyncSender<ScreenFrame>, stop: Arc<AtomicBool>)
         .context("pw timer")?;
     mainloop.run();
     let _ = stream.disconnect();
+    // The session closed, the desktop's sharing indicator goes with it.
+    if let Err(e) = futures::executor::block_on(session.close()) {
+        log::warn!("closing the screen share portal session: {e}");
+    }
     log::info!("screen share capture stopped");
     Ok(())
 }
