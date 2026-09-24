@@ -891,6 +891,8 @@ pub struct AppRoot {
     /// Animated standalone-emoji images (CDN sprite strips transcoded to GIF),
     /// keyed by emoticon key.
     emoji_anim: HashMap<String, Arc<gpui::Image>>,
+    /// Teams' emoji artwork for the composers (see `rich_composer::EmojiArt`).
+    emoji_art: std::rc::Rc<std::cell::RefCell<rich_composer::EmojiArt>>,
     emoji_anim_requested: std::collections::HashSet<String>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
 
@@ -1861,7 +1863,8 @@ impl AppRoot {
         })
         .detach();
 
-        let panes = [ChatPane::new(Pane::Main, window, cx), ChatPane::new(Pane::Meeting, window, cx), ChatPane::new(Pane::Thread, window, cx)];
+        let emoji_art = std::rc::Rc::new(std::cell::RefCell::new(rich_composer::EmojiArt::default()));
+        let panes = [ChatPane::new(Pane::Main, &emoji_art, window, cx), ChatPane::new(Pane::Meeting, &emoji_art, window, cx), ChatPane::new(Pane::Thread, &emoji_art, window, cx)];
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
@@ -2054,6 +2057,7 @@ impl AppRoot {
             msg_images_full_requested: std::collections::HashSet::new(),
             reaction_images: load_reaction_images(),
             emoji_anim: HashMap::new(),
+            emoji_art: emoji_art.clone(),
             emoji_anim_requested: std::collections::HashSet::new(),
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
             // The lists touch their anchors, so they need hardly any grace;

@@ -154,7 +154,7 @@ pub struct ChatPane {
 impl ChatPane {
     /// A pane with nothing open, its composer and thread input made and
     /// wired to the app (their events act on this pane).
-    pub(super) fn new(pane: Pane, window: &mut Window, cx: &mut Context<AppRoot>) -> Self {
+    pub(super) fn new(pane: Pane, emoji_art: &std::rc::Rc<std::cell::RefCell<super::rich_composer::EmojiArt>>, window: &mut Window, cx: &mut Context<AppRoot>) -> Self {
         let input = cx.new(|cx| {
             // A textarea that wraps and grows with the message (up to eight
             // lines); Enter sends, Shift+Enter breaks a line.
@@ -217,7 +217,7 @@ impl ChatPane {
             transcript_bar: ScrollbarState::new(),
             autoscroll: None,
             transcript_smooth: SmoothScroll::default(),
-            rich: super::rich_composer::RichComposer::new(cx),
+            rich: super::rich_composer::RichComposer::new(emoji_art.clone(), cx),
             input,
             hovered_msg: None,
             reaction_picker: None,

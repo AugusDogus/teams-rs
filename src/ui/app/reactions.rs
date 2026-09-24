@@ -4,6 +4,23 @@ impl AppRoot {
     /// Fetch (and transcode) animated artwork for any standalone-emoji messages
     /// currently in the transcript. Cached on disk as ready-to-play GIFs.
     pub(super) fn fetch_emoji_anims(&mut self, cx: &mut Context<Self>) {
+        let keys: Vec<String> = chat!(self)
+            .messages
+            .iter()
+            .filter_map(|m| m.standalone_emoji.clone())
+            .collect();
+        for key in keys {
+            self.fetch_emoji_anim(key, cx);
+        }
+    }
+
+    /// One emoji's animated artwork, once: from the disk cache, else fetched
+    /// and transcoded. Kept for the transcript and given to the composers'
+    /// styler as well.
+    pub(super) fn fetch_emoji_anim(&mut self, key: String, cx: &mut Context<Self>) {
+        if !self.emoji_anim_requested.insert(key.clone()) {
+            return;
+        }
         let t = Theme::current(cx);
         let matte = {
             let rgba = gpui::Rgba::from(t.canvas);
@@ -13,49 +30,42 @@ impl AppRoot {
                 (rgba.b * 255.) as u8,
             ]
         };
-        let keys: Vec<String> = chat!(self)
-            .messages
-            .iter()
-            .filter_map(|m| m.standalone_emoji.clone())
-            .collect();
-        for key in keys {
-            if !self.emoji_anim_requested.insert(key.clone()) {
-                continue;
-            }
-            let cache_key = format!("emojianim-{key}-{}", if t.is_dark { "d" } else { "l" });
-            if let Some(bytes) = store::load_image(&cache_key) {
-                self.emoji_anim.insert(
-                    key,
-                    Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Gif, bytes)),
-                );
-                continue;
-            }
-            let client = self.client.clone();
-            let fetch_key = key.clone();
-            let pane = self.pane;
-            self.spawn_api(
-                cx,
-                async move {
-                    let url = format!(
-                        "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{fetch_key}/default/40_anim_f.png"
-                    );
-                    let strip = client.fetch_public(&url).await?;
-                    emoji_strip_to_gif(&strip, matte)
-                },
-                move |this, result, cx| {
-                    this.enter(pane);
-                    if let Ok(gif) = result {
-                        store::save_image(&cache_key, &gif);
-                        reflow_log(&format!("emoji anim loaded (network) {key}"));
-                        this.emoji_anim.insert(
-                            key,
-                            Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif)),
-                        );
-                        cx.notify();
-                    }
-                },
-            );
+        let cache_key = format!("emojianim-{key}-{}", if t.is_dark { "d" } else { "l" });
+        if let Some(bytes) = store::load_image(&cache_key) {
+            self.take_emoji_anim(key, Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Gif, bytes)), cx);
+            return;
         }
+        let client = self.client.clone();
+        let fetch_key = key.clone();
+        let pane = self.pane;
+        self.spawn_api(
+            cx,
+            async move {
+                let url = format!(
+                    "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{fetch_key}/default/40_anim_f.png"
+                );
+                let strip = client.fetch_public(&url).await?;
+                emoji_strip_to_gif(&strip, matte)
+            },
+            move |this, result, cx| {
+                this.enter(pane);
+                if let Ok(gif) = result {
+                    store::save_image(&cache_key, &gif);
+                    reflow_log(&format!("emoji anim loaded (network) {key}"));
+                    this.take_emoji_anim(key, Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif)), cx);
+                }
+            },
+        );
+    }
+
+    fn take_emoji_anim(&mut self, key: String, image: Arc<gpui::Image>, cx: &mut Context<Self>) {
+        self.emoji_art.borrow_mut().set_anim(&key, image.clone());
+        self.emoji_anim.insert(key, image);
+        // The composers draw the picture on their next paint.
+        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+            self.panes[pane as usize].input.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
     }
 
     pub(in crate::ui) fn toggle_reaction(&mut self, msg_id: &str, key: &str, on: bool, cx: &mut Context<Self>) {
@@ -472,6 +482,7 @@ impl AppRoot {
             .flat_map(|c| c.emoticons.iter())
             .filter_map(|e| e.unicode.clone().map(|u| (e.id.clone(), u)))
             .collect();
+        self.emoji_art.borrow_mut().set_catalog(&self.emoji_unicode);
         set_emoji_table(
             catalog
                 .categories

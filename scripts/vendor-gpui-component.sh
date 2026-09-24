@@ -72,6 +72,9 @@
 #                                (DisplayMap::replace_text rewraps it) and
 #                                the caret, selection, IME range and mouse
 #                                hits map between buffer and display bytes.
+#                                Overlays: ranges the styler names get an
+#                                element of the host's drawn over their
+#                                characters' box (an emoji's picture).
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)

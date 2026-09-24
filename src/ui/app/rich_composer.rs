@@ -8,11 +8,11 @@
 //! bring a text's marks back with it.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{px, FontStyle, FontWeight, HighlightStyle, Hsla, SharedString, StrikethroughStyle};
+use gpui::{px, AnyElement, FontStyle, FontWeight, HighlightStyle, Hsla, Pixels, SharedString, Size, StrikethroughStyle};
 use gpui_base::input::{Inlay, Rope, StyleRun, TextStyler};
 
 use super::*;
@@ -40,11 +40,76 @@ impl StylerPalette {
     }
 }
 
-/// What the box asks at each paint: the style of its bytes, and the
-/// markers to show for where the caret is.
+/// Teams' emoji artwork for the composer, as the web client's box shows an
+/// emoji (its Fluent picture, animated) rather than the font's glyph: the
+/// catalog's glyphs by their first character (the longest first, a glyph
+/// with and without its variation selector), and the animated pictures as
+/// they are fetched. One per app, shared by every pane's styler.
+#[derive(Default)]
+pub(super) struct EmojiArt {
+    glyphs: HashMap<char, Vec<(String, String)>>,
+    anims: HashMap<String, Arc<gpui::Image>>,
+}
+
+impl EmojiArt {
+    /// The catalog's glyphs, keyed for matching in text.
+    pub(super) fn set_catalog(&mut self, unicode: &HashMap<String, String>) {
+        let mut glyphs: HashMap<char, Vec<(String, String)>> = HashMap::new();
+        for (key, glyph) in unicode {
+            let mut forms = vec![glyph.clone()];
+            let bare: String = glyph.chars().filter(|c| *c != '\u{FE0F}').collect();
+            if bare != *glyph && !bare.is_empty() {
+                forms.push(bare);
+            }
+            for form in forms {
+                if let Some(first) = form.chars().next() {
+                    glyphs.entry(first).or_default().push((form, key.clone()));
+                }
+            }
+        }
+        for list in glyphs.values_mut() {
+            list.sort_by_key(|(glyph, _)| std::cmp::Reverse(glyph.len()));
+        }
+        self.glyphs = glyphs;
+    }
+
+    pub(super) fn set_anim(&mut self, key: &str, image: Arc<gpui::Image>) {
+        self.anims.insert(key.to_string(), image);
+    }
+
+    /// The catalog emoji at `at` in `text`, as (byte length, key).
+    fn emoji_at(&self, text: &str, at: usize) -> Option<(usize, String)> {
+        let first = text[at..].chars().next()?;
+        self.glyphs.get(&first)?.iter().find(|(glyph, _)| text[at..].starts_with(glyph.as_str())).map(|(glyph, key)| (glyph.len(), key.clone()))
+    }
+
+    /// Every catalog emoji in `text` within `range`: its byte range and key.
+    pub(super) fn find(&self, text: &str, range: Range<usize>) -> Vec<(Range<usize>, String)> {
+        let mut out = Vec::new();
+        let mut i = range.start;
+        while i < range.end.min(text.len()) {
+            if !text.is_char_boundary(i) {
+                i += 1;
+                continue;
+            }
+            match self.emoji_at(text, i) {
+                Some((len, key)) => {
+                    out.push((i..i + len, key));
+                    i += len;
+                }
+                None => i += text[i..].chars().next().map_or(1, char::len_utf8),
+            }
+        }
+        out
+    }
+}
+
+/// What the box asks at each paint: the style of its bytes, the markers to
+/// show for where the caret is, and the emoji drawn as pictures.
 pub(super) struct ComposerStyler {
     rich: RefCell<RichText>,
     palette: RefCell<StylerPalette>,
+    emoji: Rc<RefCell<EmojiArt>>,
 }
 
 impl ComposerStyler {
@@ -78,14 +143,52 @@ impl TextStyler for ComposerStyler {
         }
         let palette = self.palette.borrow();
         let range = range.start.min(rich.text.len())..range.end.min(rich.text.len());
-        rich.runs(range)
-            .into_iter()
-            .filter(|(_, marks)| !marks.is_empty())
-            .map(|(range, marks)| {
-                let (style, font_family) = Self::style_of(marks, &palette);
-                StyleRun { range, style, font_family }
-            })
-            .collect()
+        // An emoji's own glyph is drawn invisible, its picture over it.
+        let emoji = self.emoji.borrow().find(&rich.text, range.clone());
+        let mut out = Vec::new();
+        for (run, marks) in rich.runs(range) {
+            let (style, font_family) = Self::style_of(marks, &palette);
+            let mut pos = run.start;
+            for (e, _) in emoji.iter().filter(|(e, _)| e.start >= run.start && e.end <= run.end) {
+                if e.start > pos && !marks.is_empty() {
+                    out.push(StyleRun { range: pos..e.start, style, font_family: font_family.clone() });
+                }
+                out.push(StyleRun { range: e.clone(), style: HighlightStyle { color: Some(gpui::transparent_black()), ..style }, font_family: font_family.clone() });
+                pos = e.end;
+            }
+            if run.end > pos && !marks.is_empty() {
+                out.push(StyleRun { range: pos..run.end, style, font_family });
+            }
+        }
+        out
+    }
+
+    fn overlays(&self, text: &Rope, range: &Range<usize>) -> Vec<Range<usize>> {
+        let text = text.to_string();
+        let range = range.start.min(text.len())..range.end.min(text.len());
+        self.emoji.borrow().find(&text, range).into_iter().map(|(r, _)| r).collect()
+    }
+
+    fn overlay(&self, text: &str, size: Size<Pixels>, _window: &mut Window, _cx: &mut gpui::App) -> Option<AnyElement> {
+        let art = self.emoji.borrow();
+        let (_, key) = art.emoji_at(text, 0)?;
+        // Teams' picture in the glyph's box: square, as tall as the box
+        // allows, centred.
+        let side = size.width.min(size.height);
+        let picture: AnyElement = match art.anims.get(&key) {
+            Some(anim) => gpui::img(anim.clone()).id(SharedString::from(format!("composer-emoji-{key}"))).size(side).into_any_element(),
+            None => gpui::img(gpui::SharedUri::from(super::reactions::emoticon_art_url(&key))).size(side).into_any_element(),
+        };
+        Some(
+            gpui::div()
+                .w(size.width)
+                .h(size.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(picture)
+                .into_any_element(),
+        )
     }
 
     fn inlays(&self, text: &Rope, selection: &Range<usize>) -> Vec<Inlay> {
@@ -125,8 +228,8 @@ pub(super) struct RichComposer {
 }
 
 impl RichComposer {
-    pub fn new(cx: &gpui::App) -> Self {
-        let styler = Rc::new(ComposerStyler { rich: RefCell::new(RichText::default()), palette: RefCell::new(StylerPalette::from_theme(cx)) });
+    pub fn new(emoji: Rc<RefCell<EmojiArt>>, cx: &gpui::App) -> Self {
+        let styler = Rc::new(ComposerStyler { rich: RefCell::new(RichText::default()), palette: RefCell::new(StylerPalette::from_theme(cx)), emoji });
         RichComposer { text: RichText::default(), styler, pending_marks: None, history: VecDeque::new(), last_rule: None, undo_pending: false }
     }
 
@@ -201,6 +304,11 @@ impl AppRoot {
     /// just typed converts its span.
     pub(super) fn on_composer_text_changed(&mut self, cx: &mut Context<Self>) {
         let text = chat!(self).input.read(cx).value().to_string();
+        // The emoji in the box get their animated pictures fetched.
+        let keys: Vec<String> = self.emoji_art.borrow().find(&text, 0..text.len()).into_iter().map(|(_, k)| k).collect();
+        for key in keys {
+            self.fetch_emoji_anim(key, cx);
+        }
         let enabled = self.composer_rich_enabled();
         let chat = &mut chat!(self);
         let rc = &mut chat.rich;

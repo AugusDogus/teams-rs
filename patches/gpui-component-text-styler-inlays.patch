@@ -1,5 +1,5 @@
 diff --git a/crates/base/src/input/base/element.rs b/crates/base/src/input/base/element.rs
-index ed55d50..f905d82 100644
+index ed55d50..59c294c 100644
 --- a/crates/base/src/input/base/element.rs
 +++ b/crates/base/src/input/base/element.rs
 @@ -473,6 +473,10 @@ impl<M: InputModeKind> TextElement<M> {
@@ -23,7 +23,73 @@ index ed55d50..f905d82 100644
          }
  
          let (start_ix, end_ix) = if selected_range.start < selected_range.end {
-@@ -1407,10 +1414,16 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1118,6 +1125,65 @@ impl<M: InputModeKind> TextElement<M> {
+     ///
+     /// This creates hitboxes for the fold icon area, positioned to the right of line numbers.
+     /// Icons are created and prepainted here to avoid panics.
++    /// The styler's overlays over the visible text: each range's box found
++    /// in the laid-out lines (display offsets, past any inlays), the host's
++    /// element for it prepainted there.
++    fn layout_overlays(
++        &self,
++        bounds: &Bounds<Pixels>,
++        last_layout: &LastLayout,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> Vec<AnyElement> {
++        let (styler, boxes) = {
++            let state = self.state.read(cx);
++            let Some(styler) = state.text_styler.clone() else {
++                return Vec::new();
++            };
++            if state.masked || state.text.len() == 0 {
++                return Vec::new();
++            }
++            let visible = state.text.line_start_offset(last_layout.visible_range.start)
++                ..state.text.line_end_offset(last_layout.visible_range.end.saturating_sub(1));
++            let line_height = last_layout.line_height;
++            let mut boxes: Vec<(Bounds<Pixels>, String)> = Vec::new();
++            for range in styler.overlays(&state.text, &visible) {
++                if range.is_empty() || range.end > state.text.len() {
++                    continue;
++                }
++                let (start, end) = (state.to_display(range.start), state.to_display(range.end));
++                let mut offset_y = last_layout.visible_top;
++                for (vi, line) in last_layout.lines.iter().enumerate() {
++                    let line_start = last_layout.visible_line_byte_offsets[vi];
++                    if start >= line_start {
++                        if let Some(p) = line.position_for_index(start - line_start, last_layout, false) {
++                            let q = line
++                                .position_for_index(end - line_start, last_layout, false)
++                                .filter(|q| q.y == p.y)
++                                .map(|q| q.x)
++                                .unwrap_or(line.size(line_height).width);
++                            if q > p.x {
++                                let origin = bounds.origin + point(last_layout.line_number_width, offset_y) + p;
++                                boxes.push((Bounds::new(origin, size(q - p.x, line_height)), state.text.slice(range.clone()).to_string()));
++                            }
++                            break;
++                        }
++                    }
++                    offset_y += line.size(line_height).height;
++                }
++            }
++            (styler, boxes)
++        };
++        let mut out = Vec::with_capacity(boxes.len());
++        for (bounds, text) in boxes {
++            if let Some(mut el) = styler.overlay(&text, bounds.size, window, cx) {
++                el.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
++                out.push(el);
++            }
++        }
++        out
++    }
++
+     fn layout_fold_icons(
+         &self,
+         origin_x: Pixels,
+@@ -1407,10 +1473,16 @@ impl<M: InputModeKind> TextElement<M> {
          _visible_top: Pixels,
          visible_byte_range: Range<usize>,
          cx: &mut App,
@@ -41,7 +107,7 @@ index ed55d50..f905d82 100644
  
          let (mut highlighter, diagnostics) = match &state.mode {
              LayoutMode::CodeEditor {
-@@ -1419,15 +1432,54 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1419,15 +1491,54 @@ impl<M: InputModeKind> TextElement<M> {
                  ..
              } => (highlighter.borrow_mut(), diagnostics),
              _ => {
@@ -104,7 +170,7 @@ index ed55d50..f905d82 100644
              }
          };
          let Some(highlighter) = highlighter.as_mut() else {
-@@ -1439,7 +1491,8 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1439,7 +1550,8 @@ impl<M: InputModeKind> TextElement<M> {
                          visible_byte_range,
                      )
                  })
@@ -114,7 +180,7 @@ index ed55d50..f905d82 100644
          };
  
          let mut styles = Vec::with_capacity(visible_buffer_lines.len());
-@@ -1549,7 +1602,7 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1549,7 +1661,7 @@ impl<M: InputModeKind> TextElement<M> {
          // composed styles back to the groups.
          styles = clip_styles_to_ranges(styles, &group_ranges);
  
@@ -123,7 +189,17 @@ index ed55d50..f905d82 100644
      }
  }
  
-@@ -1689,12 +1742,37 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1575,6 +1687,9 @@ pub(super) struct PrepaintState {
+     bounds: Bounds<Pixels>,
+     /// Fold icon layout data
+     fold_icon_layout: FoldIconLayout,
++    /// The styler's overlays (see [`crate::input::TextStyler::overlays`]),
++    /// prepainted over their characters' boxes.
++    overlays: Vec<AnyElement>,
+     // Inline completion rendering data
+     /// Shaped ghost lines to paint after cursor row (completion lines 2+)
+     ghost_lines: Vec<ShapedLine>,
+@@ -1689,12 +1804,37 @@ impl<M: InputModeKind> Element for TextElement<M> {
  
          self.state.update(cx, |state, cx| {
              state.display_map.set_font(font, text_size, cx);
@@ -162,7 +238,7 @@ index ed55d50..f905d82 100644
          let is_empty = text.len() == 0;
          let placeholder = self.placeholder.clone();
  
-@@ -1712,6 +1790,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1712,6 +1852,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
                  &Rope::from(MASK_CHAR.to_string().repeat(text.chars().count())),
                  fg,
              )
@@ -171,7 +247,7 @@ index ed55d50..f905d82 100644
          } else {
              (&text, fg)
          };
-@@ -1781,6 +1861,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1781,6 +1923,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
              let range_offset = masked_display_offset(&text, visible_start_offset)
                  ..masked_display_offset(&text, visible_end_offset);
              (offsets, range_offset)
@@ -187,7 +263,7 @@ index ed55d50..f905d82 100644
          } else {
              (
                  visible_line_byte_offsets,
-@@ -1827,15 +1916,21 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1827,15 +1978,21 @@ impl<M: InputModeKind> Element for TextElement<M> {
  
          let ime_marked_range = ime_marked_display_range(
              &text,
@@ -211,8 +287,31 @@ index ed55d50..f905d82 100644
                  if disabled {
                      run.color = run.color.opacity(0.5);
                  }
+@@ -2052,8 +2209,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
+             )));
+         let fold_icon_layout =
+             self.layout_fold_icons(original_x, &bounds, &last_layout, window, cx);
++        let overlays = self.layout_overlays(&bounds, &last_layout, window, cx);
+ 
+         PrepaintState {
++            overlays,
+             bounds,
+             last_layout,
+             scroll_size,
+@@ -2258,6 +2417,11 @@ impl<M: InputModeKind> Element for TextElement<M> {
+             }
+         }
+ 
++        // The styler's overlays, over their characters.
++        for overlay in prepaint.overlays.iter_mut() {
++            overlay.paint(window, cx);
++        }
++
+         // Paint blinking cursor
+         if focused && show_cursor {
+             if let Some(cursor_bounds) = prepaint.cursor_bounds_with_scroll() {
 diff --git a/crates/base/src/input/base/state.rs b/crates/base/src/input/base/state.rs
-index 1aded2d..38885da 100644
+index 1aded2d..8c60595 100644
 --- a/crates/base/src/input/base/state.rs
 +++ b/crates/base/src/input/base/state.rs
 @@ -34,6 +34,7 @@ use crate::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
@@ -229,7 +328,7 @@ index 1aded2d..38885da 100644
      pub(super) editor_style: InputEditorStyle,
 +    /// A host's styler for the text outside code-editor mode (see
 +    /// [`TextStyler`]); none styles nothing.
-+    pub(super) text_styler: Option<Rc<dyn TextStyler>>,
++    pub(crate) text_styler: Option<Rc<dyn TextStyler>>,
 +    /// The styler's inlays as last drawn, sorted by `at`; the wrap map holds
 +    /// `inlay_text` (the text with them written in) while there are any, and
 +    /// the text itself otherwise.
@@ -440,10 +539,18 @@ index cf593eb..d184dbe 100644
      pub(crate) fn wrapper(&self) -> &TextWrapper {
          &self.wrapper
 diff --git a/crates/base/src/input/editor/highlighting.rs b/crates/base/src/input/editor/highlighting.rs
-index 64d3e46..7b9e24a 100644
+index 64d3e46..2b99472 100644
 --- a/crates/base/src/input/editor/highlighting.rs
 +++ b/crates/base/src/input/editor/highlighting.rs
-@@ -55,6 +55,156 @@ pub trait InputHighlighter {
+@@ -1,6 +1,6 @@
+ use std::{ops::Range, rc::Rc, sync::Arc};
+ 
+-use gpui::{AnyElement, Context, HighlightStyle, Hsla, SharedString, Window};
++use gpui::{AnyElement, App, Context, HighlightStyle, Hsla, Pixels, SharedString, Size, Window};
+ use ropey::Rope;
+ 
+ use super::{EditorState, FoldRange, InputEdit};
+@@ -55,6 +55,172 @@ pub trait InputHighlighter {
  }
  
  pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighlighter>>>;
@@ -484,6 +591,22 @@ index 64d3e46..7b9e24a 100644
 +    fn inlays(&self, text: &Rope, selection: &Range<usize>) -> Vec<Inlay> {
 +        let _ = (text, selection);
 +        Vec::new()
++    }
++
++    /// Byte ranges of `text` within `range` that an element of the host's
++    /// is drawn over, in the box their characters take (which `styles`
++    /// draws invisible as a rule): an emoji as a picture. Ordered, and
++    /// each inside one line.
++    fn overlays(&self, text: &Rope, range: &Range<usize>) -> Vec<Range<usize>> {
++        let _ = (text, range);
++        Vec::new()
++    }
++
++    /// The element drawn over one overlay range's characters (`text`), in
++    /// a box of `size`.
++    fn overlay(&self, text: &str, size: Size<Pixels>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
++        let _ = (text, size, window, cx);
++        None
 +    }
 +}
 +
