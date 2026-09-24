@@ -537,6 +537,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
                 images,
                 files,
                 links,
+                links_raw: m.properties.as_ref().and_then(|p| p.get("links")).and_then(|v| v.as_str()).map(String::from),
                 forwarded: m.forward_context(),
                 recording,
                 thread_root: None,

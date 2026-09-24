@@ -625,6 +625,9 @@ impl AppRoot {
             self.msg_image_dims.get(&img.id).map(|d| (d.0.to_bits(), d.1.to_bits())).hash(&mut h);
             self.msg_images.contains_key(&img.id).hash(&mut h);
         }
+        // The cards under the text: a link preview taken off shortens the item.
+        msg.links.len().hash(&mut h);
+        msg.files.len().hash(&mut h);
         h.finish()
     }
 

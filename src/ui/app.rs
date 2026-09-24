@@ -412,6 +412,10 @@ struct MessageVm {
     /// The message's link previews, drawn as cards under the text.
     #[serde(default)]
     links: Vec<crate::util::LinkPreview>,
+    /// The `links` property as the service holds it, for turning a preview
+    /// off (the whole list goes back with that link's preview disabled).
+    #[serde(default)]
+    links_raw: Option<String>,
     /// Ours, shown the moment it was sent, until the service's copy lands
     /// (or the send fails). Its id is `pending-<ms>`.
     #[serde(default)]

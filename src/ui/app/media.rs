@@ -881,7 +881,7 @@ impl AppRoot {
     /// A message's link preview cards: picture, title, description and
     /// site, under the text like the official client's; a click opens the
     /// link.
-    pub(super) fn render_link_cards(&self, msg: &MessageVm, t: &Theme, _cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_link_cards(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hover_bg = t.overlay;
         msg.links
             .iter()
@@ -889,8 +889,10 @@ impl AppRoot {
             .map(|(n, link)| {
                 let picture = link.picture_url().and_then(|p| self.link_thumbs.get(&p).cloned().flatten());
                 let open_url = link.url.clone();
+                let (remove_id, remove_url) = (msg.id.clone(), link.url.clone());
                 div()
                     .id(SharedString::from(format!("link-{}-{n}", msg.id)))
+                    .relative()
                     .mt(px(6.))
                     .w(px(360.))
                     .max_w_full()
@@ -902,6 +904,32 @@ impl AppRoot {
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover_bg))
                     .on_click(move |_, _, cx| cx.open_url(&open_url))
+                    // On one of ours, a cross in the corner takes the
+                    // preview off the message (for everyone), as the
+                    // official client's does.
+                    .when(msg.from_me && !msg.pending, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("link-x-{}-{n}", msg.id)))
+                                .absolute()
+                                .top(px(6.))
+                                .right(px(6.))
+                                .size(px(22.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(t.raised.opacity(0.85))
+                                .text_color(t.text_secondary)
+                                .hover(|d| d.text_color(t.text))
+                                .child(icon("x", 12., t.text_secondary))
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.remove_link_preview(&remove_id, &remove_url, cx);
+                                })),
+                        )
+                    })
                     .children(picture.map(|img| {
                         div()
                             .w_full()
@@ -924,6 +952,40 @@ impl AppRoot {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// Take a link's preview off one of our messages: the `links` property
+    /// goes back with that link's `previewenabled` false (which is how a
+    /// message reads whose sender turned a preview off), and the card goes
+    /// here at once.
+    pub(super) fn remove_link_preview(&mut self, msg_id: &str, url: &str, cx: &mut Context<Self>) {
+        let Some(conv) = chat!(self).selected.clone() else { return };
+        let Some(msg) = chat!(self).messages.iter_mut().find(|m| m.id == msg_id) else { return };
+        let Some(raw) = msg.links_raw.as_deref() else { return };
+        let Ok(mut links) = serde_json::from_str::<serde_json::Value>(raw) else { return };
+        let Some(entries) = links.as_array_mut() else { return };
+        for entry in entries.iter_mut() {
+            let same = entry.get("url").and_then(|u| u.as_str()).map(|u| u.replace("&amp;", "&")) == Some(url.to_string());
+            if same {
+                entry["previewenabled"] = serde_json::Value::Bool(false);
+            }
+        }
+        let updated = links.to_string();
+        msg.links.retain(|l| l.url != url);
+        msg.links_raw = Some(updated.clone());
+        let client = self.client.clone();
+        let id = msg_id.to_string();
+        self.spawn_api(
+            cx,
+            async move { client.set_message_property(&conv, &id, "links", serde_json::Value::String(updated)).await },
+            |this, result, _| {
+                if let Err(e) = result {
+                    log::warn!("link preview not removed: {e:#}");
+                    this.status = Some(format!("Couldn't remove the preview: {e}"));
+                }
+            },
+        );
+        cx.notify();
     }
 
     pub(super) fn render_file_cards(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {

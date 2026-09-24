@@ -315,6 +315,7 @@ impl AppRoot {
             reaction_users: HashMap::new(),
             images: vm_images,
             links: Vec::new(),
+            links_raw: None,
             files: files
                 .iter()
                 .map(|(_, name)| crate::util::FileCard {
