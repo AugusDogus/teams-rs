@@ -194,9 +194,9 @@ impl Render for ComposerView {
                 cx.propagate();
             }))
             .on_action(cx.listener(|this, _: &BackspaceWithMarks, _, cx| {
-                let mut undone = false;
-                this.with_app(cx, |app, cx| undone = app.composer_undo_rule(cx));
-                if !undone {
+                let mut taken = false;
+                this.with_app(cx, |app, cx| taken = app.composer_undo_rule(cx) || app.composer_unmark_at_backspace(cx));
+                if !taken {
                     cx.propagate();
                 }
             }))

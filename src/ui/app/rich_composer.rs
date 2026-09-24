@@ -259,6 +259,29 @@ impl RichComposer {
     }
 }
 
+/// The marks a shown marker stands for, from its text: "**" bold, "*"
+/// italic, "~~" strikethrough, "`" code, and a run of them ("***") each.
+fn marks_in_delimiters(text: &str) -> Vec<Mark> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (mark, len) = if rest.starts_with("**") {
+            (Mark::Bold, 2)
+        } else if rest.starts_with("~~") {
+            (Mark::Strike, 2)
+        } else if rest.starts_with('*') {
+            (Mark::Italic, 1)
+        } else if rest.starts_with('`') {
+            (Mark::Code, 1)
+        } else {
+            break;
+        };
+        out.push(mark);
+        rest = &rest[len..];
+    }
+    out
+}
+
 impl AppRoot {
     pub(super) fn composer_rich_enabled(&self) -> bool {
         self.prefs.composer_rich_text
@@ -404,6 +427,64 @@ impl AppRoot {
         true
     }
 
+    /// Backspace with the caret right after a shown marker (a span's
+    /// closing marker, or its opening one at the span's start): the marker
+    /// is what's under the caret, so it is what goes, taking its mark off
+    /// the span rather than a character out of it. False when no marker
+    /// ends at the caret.
+    pub(in crate::ui) fn composer_unmark_at_backspace(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.composer_rich_enabled() {
+            return false;
+        }
+        let (selection, cursor, len) = {
+            let state = chat!(self).input.read(cx);
+            (state.selected_range(), state.cursor(), state.value().len())
+        };
+        if !selection.is_empty() {
+            return false;
+        }
+        let chat = &mut chat!(self);
+        let rc = &mut chat.rich;
+        if rc.text.text.len() != len {
+            return false;
+        }
+        let markers = rc.text.markers_for(&(cursor..cursor));
+        // A closer ending at the caret first, else an opener drawn there.
+        let Some(marker) = markers.iter().find(|m| m.at == cursor && m.closing).or_else(|| markers.iter().find(|m| m.at == cursor)) else {
+            return false;
+        };
+        let marks = marks_in_delimiters(&marker.text);
+        if marks.is_empty() {
+            return false;
+        }
+        for mark in marks {
+            // The span the marker belongs to: the run of the mark ending at
+            // the caret (a closer), or beginning there (an opener).
+            let (mut start, mut end) = (cursor, cursor);
+            if marker.closing {
+                while start > 0 && rc.text.marks_at(start - 1).has(mark) {
+                    start -= 1;
+                }
+            } else {
+                while end < len && rc.text.marks_at(end).has(mark) {
+                    end += 1;
+                }
+            }
+            if start < end {
+                rc.text.remove_mark(start..end, mark);
+            }
+        }
+        rc.last_rule = None;
+        rc.pending_marks = Some((cursor, rc.text.marks_for_insert(cursor)));
+        rc.remember();
+        rc.sync();
+        chat.input.update(cx, |_, cx| cx.notify());
+        // The marks are the draft's markdown: kept, as a typed change is.
+        self.note_draft(cx);
+        cx.notify();
+        true
+    }
+
     /// Undo or redo is about to run in the box: its text is looked up in
     /// the model's history for the marks it had.
     pub(in crate::ui) fn note_composer_undo(&mut self) {
@@ -476,6 +557,7 @@ impl AppRoot {
         rc.remember();
         rc.sync();
         chat!(self).input.update(cx, |_, cx| cx.notify());
+        self.note_draft(cx);
     }
 
     pub(in crate::ui) fn toggle_composer_rich_text_pref(&mut self, cx: &mut Context<Self>) {
