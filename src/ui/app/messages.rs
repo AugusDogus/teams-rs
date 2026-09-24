@@ -722,6 +722,13 @@ impl AppRoot {
             return div().into_any_element();
         };
         let is_last_own = chat!(self).transcript_last_own == Some(ix);
+        // The newest of our messages they have seen, when newer ones of
+        // ours are not: it keeps its Seen, as Teams shows where they read
+        // to, and the newest says Sent.
+        let is_last_seen_own = !is_last_own
+            && msg.from_me
+            && self.is_seen(msg) == Some(true)
+            && chat!(self).messages[ix + 1..].iter().all(|m| !m.from_me || self.is_seen(m) != Some(true));
         // The inter-message gap lives inside the message's bubble column
         // (see `render_message`), where the hover bar floats.
         let _ = GAP;
@@ -754,7 +761,7 @@ impl AppRoot {
             .items_center()
             .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_ghost)))
             .when(unread_line, |col| col.child(divider("New messages".into(), t.accent)))
-            .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own, cx)))
+            .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own || is_last_seen_own, cx)))
             .into_any_element()
     }
 
@@ -1407,7 +1414,8 @@ impl AppRoot {
             }
             body_col.into_any_element()
         };
-        // Sending, Not sent, Sent or Seen under our newest message.
+        // Sending, Not sent, Sent or Seen under our newest message, and
+        // Seen under the newest they have seen (`is_last_own` is either).
         let receipt: Option<Receipt> = if msg.pending {
             Some(if chat!(self).failed_send.is_some() && !chat!(self).sending { Receipt::Failed } else { Receipt::Sending })
         } else {
