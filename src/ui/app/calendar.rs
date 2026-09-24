@@ -1246,12 +1246,21 @@ impl AppRoot {
     }
 
     pub(super) fn cal_title(&self) -> String {
+        let (start, _) = self.cal_range();
         match self.cal_view {
             CalView::Month => self.cal_anchor.format("%B %Y").to_string(),
-            // The day headers say the week's dates and the sidebar's month
-            // the month; a range here was clipped by the bar's controls in
-            // a narrow window.
-            CalView::WorkWeek | CalView::Week => String::new(),
+            CalView::WorkWeek | CalView::Week => {
+                use chrono::Datelike as _;
+                let end = start + chrono::Duration::days(if self.cal_view == CalView::WorkWeek { 4 } else { 6 });
+                // Short, beside the bar's controls: "Sep 21 – 25", the
+                // month said once within one month, the year left to the
+                // sidebar's month.
+                if start.month() == end.month() {
+                    format!("{} – {}", start.format("%b %-d"), end.format("%-d"))
+                } else {
+                    format!("{} – {}", start.format("%b %-d"), end.format("%b %-d"))
+                }
+            }
         }
     }
 
@@ -1550,7 +1559,7 @@ impl AppRoot {
                         .right_0()
                         .top(px(from * HOUR_H))
                         .h(px((to - from) * HOUR_H))
-                        .bg(t.text.opacity(0.07)),
+                        .bg(t.text.opacity(0.05)),
                 );
             }
             // Timed events, overlapping ones side by side: each cluster of
@@ -1881,9 +1890,7 @@ fn event_block(e: &EventVm, t: &Theme, look: &Look, at: Placement, app: &Entity<
     let declined = response == "Declined";
     let mut bg = hue;
     bg.a = if active { 0.32 } else { 0.14 };
-    // A shared calendar's events name the calendar's mailbox as their
-    // organizer, which is no one: their line is the place instead.
-    let subtitle = if !e.organizer.is_empty() && e.calendar.is_none() {
+    let subtitle = if !e.organizer.is_empty() {
         look.shown_name(&e.organizer)
     } else if e.online {
         "Microsoft Teams".to_string()
@@ -1891,36 +1898,26 @@ fn event_block(e: &EventVm, t: &Theme, look: &Look, at: Placement, app: &Entity<
         e.location.clone()
     };
     let span = format_span(e);
-    // A 15-minute event is 18 px tall: the title alone, small, flush.
-    let tiny = height < 24.0;
     let compact = height < 40.0;
     let tall = height >= 64.0;
-    // Three or more abreast: the mark would leave the title an ellipsis.
-    let narrow = lanes >= 3;
     let ev = e.clone();
     let grips_app = app.clone();
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
-    let mark_size = if tiny { 12. } else { 14. };
-    let mark: Option<AnyElement> = if narrow {
-        None
-    } else if accepted {
-        Some(
-            div()
-                .flex_none()
-                .size(px(mark_size))
-                .rounded_full()
-                .bg(hue)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon("check", if tiny { 8. } else { 9. }, gpui::white()))
-                .into_any_element(),
-        )
+    let mark: AnyElement = if accepted {
+        div()
+            .flex_none()
+            .size(px(14.))
+            .rounded_full()
+            .bg(hue)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("check", 9., gpui::white()))
+            .into_any_element()
     } else {
-        Some(div().flex_none().size(px(mark_size)).rounded_full().border(px(1.5)).border_color(hue).into_any_element())
+        div().flex_none().size(px(14.)).rounded_full().border(px(1.5)).border_color(hue).into_any_element()
     };
-    let indent = if narrow { 0. } else { mark_size + 6. };
     v_flex()
         .id(SharedString::from(format!("evb-{}", e.id)))
         .absolute()
@@ -1955,8 +1952,8 @@ fn event_block(e: &EventVm, t: &Theme, look: &Look, at: Placement, app: &Entity<
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
-        .px(px(if narrow { 4. } else { 7. }))
-        .py(px(if tiny { 0. } else if compact { 2. } else { 4. }))
+        .px(px(7.))
+        .py(px(if compact { 2. } else { 4. }))
         .rounded(px(7.))
         .bg(bg)
         .border_1()
@@ -1966,13 +1963,12 @@ fn event_block(e: &EventVm, t: &Theme, look: &Look, at: Placement, app: &Entity<
             h_flex()
                 .gap(px(6.))
                 .items_center()
-                .children(mark)
+                .child(mark)
                 .child(
                     div()
                         .min_w_0()
                         .map(|d| clip_name(d, streamer))
-                        .text_size(px(if tiny { 11. } else { 12. }))
-                        .line_height(px(if tiny { 16. } else { 18. }))
+                        .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.text)
                         .child(title_el(&e.subject, streamer)),
@@ -1981,7 +1977,7 @@ fn event_block(e: &EventVm, t: &Theme, look: &Look, at: Placement, app: &Entity<
         .when(!compact && !subtitle.is_empty(), |d| {
             d.child(
                 div()
-                    .pl(px(indent))
+                    .pl(px(20.))
                     .truncate()
                     .text_size(px(10.5))
                     .text_color(t.text_secondary)
@@ -1995,7 +1991,7 @@ fn event_block(e: &EventVm, t: &Theme, look: &Look, at: Placement, app: &Entity<
                     .items_end()
                     .justify_between()
                     .gap(px(6.))
-                    .child(div().pl(px(indent)).truncate().text_size(px(10.5)).text_color(t.text_secondary).child(span))
+                    .child(div().pl(px(20.)).truncate().text_size(px(10.5)).text_color(t.text_secondary).child(span))
                     // A person's avatar; a shared calendar's events name the
                     // calendar's mailbox, which is no one.
                     .when(tall && !e.organizer.is_empty() && e.calendar.is_none(), |d| {
