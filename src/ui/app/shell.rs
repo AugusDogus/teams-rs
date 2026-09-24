@@ -688,7 +688,7 @@ impl AppRoot {
     pub(super) fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let title: AnyElement = match self.view {
-            AppView::Calendar => div().whitespace_nowrap().child(self.cal_title()).into_any_element(),
+            AppView::Calendar => self.cal_title().into_any_element(),
             AppView::Activity => "Activity".into_any_element(),
             AppView::Chat => match chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
                 Some(chat) if chat.title == chat!(self).selected_title => self.chat_title_el(chat),
@@ -787,7 +787,7 @@ impl AppRoot {
                 let pill = |id: &'static str, label: &'static str, selected: bool| {
                     div()
                         .id(id)
-                        .px(px(8.))
+                        .px(px(10.))
                         .h(px(26.))
                         .rounded(px(7.))
                         .flex()
@@ -797,21 +797,6 @@ impl AppRoot {
                         .when(selected, |d| d.bg(t.sidebar_item_background).text_color(t.text))
                         .when(!selected, |d| d.text_color(t.text_secondary))
                         .hover(|d| d.bg(t.sidebar_item_background))
-                        .child(label)
-                };
-                // One segment of the view switch: raised when chosen.
-                let segment = |id: &'static str, label: &'static str, selected: bool| {
-                    div()
-                        .id(id)
-                        .px(px(8.))
-                        .h(px(24.))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .text_size(px(12.5))
-                        .cursor_pointer()
-                        .when(selected, |d| d.bg(t.raised).text_color(t.text))
-                        .when(!selected, |d| d.text_color(t.text_secondary).hover(|d| d.text_color(t.text)))
                         .child(label)
                 };
                 bar.child(
@@ -843,42 +828,34 @@ impl AppRoot {
                         .child(Icon::new(IconName::ChevronRight).size(px(16.)).text_color(t.text_secondary))
                         .on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))),
                 )
-                .child(div().w(px(6.)))
-                // The views as one segmented control, the chosen one raised.
-                .child(
-                    h_flex()
-                        .p(px(2.))
-                        .gap(px(1.))
-                        .rounded(px(9.))
-                        .bg(t.overlay)
-                        .child(segment("cal-ww", "Work week", self.cal_view == CalView::WorkWeek).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.cal_view = CalView::WorkWeek;
-                                this.load_calendar(cx);
-                                this.scroll_cal_to_morning(cx);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(segment("cal-w", "Week", self.cal_view == CalView::Week).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.cal_view = CalView::Week;
-                                this.load_calendar(cx);
-                                this.scroll_cal_to_morning(cx);
-                                cx.notify();
-                            },
-                        )))
-                        .child(segment("cal-m", "Month", self.cal_view == CalView::Month).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.cal_view = CalView::Month;
-                                this.load_calendar(cx);
-                                cx.notify();
-                            },
-                        ))),
-                )
-                .child(div().w(px(6.)))
+                .child(div().w(px(8.)))
+                .child(pill("cal-ww", "Work week", self.cal_view == CalView::WorkWeek).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.cal_view = CalView::WorkWeek;
+                        this.load_calendar(cx);
+                        this.scroll_cal_to_morning(cx);
+                        cx.notify();
+                    }),
+                ))
+                .child(pill("cal-w", "Week", self.cal_view == CalView::Week).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.cal_view = CalView::Week;
+                        this.load_calendar(cx);
+                        this.scroll_cal_to_morning(cx);
+                        cx.notify();
+                    },
+                )))
+                .child(pill("cal-m", "Month", self.cal_view == CalView::Month).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.cal_view = CalView::Month;
+                        this.load_calendar(cx);
+                        cx.notify();
+                    },
+                )))
+                .child(div().w(px(8.)))
                 .child(pill("cal-new", "New meeting", false).on_click(cx.listener(|this, _, window, cx| this.open_new_event(window, cx))))
                 .when(!self.graph_calendars.is_empty(), |d| {
-                    d.child(div().w(px(6.))).child(pill("cal-list", "Calendars", self.calendars_menu.is_some()).on_mouse_down(
+                    d.child(div().w(px(8.))).child(pill("cal-list", "Calendars", self.calendars_menu.is_some()).on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                             this.calendars_menu = Some(e.position);
