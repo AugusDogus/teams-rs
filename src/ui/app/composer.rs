@@ -6,8 +6,9 @@ impl AppRoot {
         if !msg.from_me {
             return;
         }
-        // Lossy for rich formatting: the composer edits plain markdown-lite.
-        let text = html_to_text(&msg.html).trim().to_string();
+        // The message as the markdown the composer sends: its quotes as
+        // `> ` lines, its marks and links as markers, every blank line kept.
+        let text = crate::util::message_markdown(&msg.html);
         let id = msg.id.clone();
         chat!(self).msg_menu = None;
         let MsgLoc::Feed(_) = loc;

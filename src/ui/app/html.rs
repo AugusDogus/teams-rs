@@ -168,7 +168,11 @@ pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
     // The composer writes ordinary spacing as non-breaking spaces (before an
     // emoji, at a line's end); as glue they'd forbid wrapping there and make
     // ragged lines. Emoji sit in the flow as pictures, so a plain space does.
-    // A paragraph that is nothing but one stays as it is: that's a blank line.
+    // A paragraph that is nothing but one stays as it is: that's a blank
+    // line, and so is one right after a line break (`<br>&nbsp;</p>`, how
+    // the official client's editor ends a paragraph with a blank line): a
+    // plain space there would be trimmed away with the line.
+    let out = keep_nbsp_after_breaks(&out);
     let out = out.replace(BLANK_LINE, "\u{0}").replace("&nbsp;", " ").replace('\u{0}', BLANK_LINE);
     // Blank lines at the very end (a post's padding) would only lengthen
     // the bubble.
@@ -281,6 +285,25 @@ pub(super) fn unwrap_spacing_spans(html: &str) -> String {
         out.push_str(&rest[..start]);
         out.push_str(inner);
         rest = &after[close + "</span>".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `html` with each `&nbsp;` that follows a `<br>` (whitespace between
+/// allowed) spelled as the character, so the entity pass leaves it alone.
+fn keep_nbsp_after_breaks(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find("<br>") {
+        let after = at + "<br>".len();
+        out.push_str(&rest[..after]);
+        rest = &rest[after..];
+        let ws = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+        if let Some(stripped) = ws.strip_prefix("&nbsp;") {
+            out.push('\u{a0}');
+            rest = stripped;
+        }
     }
     out.push_str(rest);
     out

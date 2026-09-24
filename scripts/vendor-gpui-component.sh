@@ -22,7 +22,15 @@
 #                                an element's children: none, so the break
 #                                vanished and a multi-line message ran
 #                                together. It is a newline in the paragraph
-#                                text, as a markdown hard break is.
+#                                text, as a markdown hard break is, marked
+#                                as one on its inline node. A block closes
+#                                as a browser closes it: trailing whitespace
+#                                is dropped, a `<br>` right before the end
+#                                adds no line, and a block of nothing but
+#                                breaks is one line; whitespace-only text
+#                                between blocks (the official client's
+#                                newlines between `<p>`s) had been a
+#                                paragraph of its own, a stray gap.
 #   gpui-component-mention-links.patch
 #                                Links whose href starts with `mention:` (a
 #                                person's name in a message) take the link

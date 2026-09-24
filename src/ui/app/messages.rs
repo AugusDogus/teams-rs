@@ -551,22 +551,28 @@ impl AppRoot {
     /// code text colour (the renderer would otherwise fall back to its own
     /// theme's accent behind it).
     pub(super) fn body_text_style(t: &Theme) -> gpui_component::text::TextViewStyle {
-        // A quote as the official client draws one: a bordered, rounded
-        // box on its own surface with a grey bar down its left, the text
-        // in the message's colour, and a line's gap after it (the
-        // renderer's default, a bar in the component theme's secondary
-        // colour and muted text, all but vanished on a bubble).
+        // A quote as the official client draws one (its blockquote rule:
+        // 1px border, 4px down the left, 4px radius, 7px 15px padding, 7px
+        // above and below, at least 36px tall), on its own surface with the
+        // text in the message's colour; the renderer's default is a bar in
+        // the component theme's secondary colour and muted text, all but
+        // vanished on a bubble. Paragraphs have no gap of their own, as the
+        // official client draws them: the space between lines is what the
+        // sender left (a blank line after a quote is one they typed, or
+        // its editor put there, and can take out).
         let quote = gpui::StyleRefinement::default()
             .border_1()
-            .border_l_3()
+            .border_l(px(4.))
             .border_color(t.border_strong)
             .bg(t.overlay)
             .rounded(px(4.))
-            .px(px(12.))
-            .py(px(8.))
-            .mb(px(14.))
+            .px(px(15.))
+            .py(px(7.))
+            .my(px(7.))
+            .min_h(px(36.))
             .text_color(t.text);
         gpui_component::text::TextViewStyle::default()
+            .paragraph_gap(gpui::rems(0.))
             .inline_code(gpui::HighlightStyle {
                 background_color: Some(t.code_bg),
                 color: Some(t.code_text),

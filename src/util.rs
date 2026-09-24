@@ -1193,6 +1193,17 @@ mod compose_tests {
     }
 
     #[test]
+    fn edit_markdown_keeps_every_blank_line() {
+        // The official client's reply under a quote: a blank line inside the
+        // paragraph (`<br>` then a non-breaking space) and an empty
+        // paragraph after it, then the next quote; a `<br>` closing a
+        // paragraph is no line.
+        let html = "<blockquote>\n<p>one</p>\n</blockquote>\n<p>reply<br>\n&nbsp;</p>\n<p>&nbsp;</p>\n<blockquote>\n<p>two</p>\n</blockquote>\n<p><br>\nafter<br>\n</p>";
+        assert_eq!(super::message_markdown(html), "> one\nreply\n\n\n> two\n\nafter");
+        assert_eq!(super::html_to_markdown(html), "> one\nreply\n\n> two\n\nafter");
+    }
+
+    #[test]
     fn quote_lines_become_a_blockquote() {
         assert_eq!(
             compose_html("see:\n> a **quoted** line\n> and another\nafter"),
@@ -1518,6 +1529,23 @@ mod recording_tests {
 /// links become `[text](href)`; emoji images their Unicode; other images a
 /// placeholder.
 pub fn html_to_markdown(html: &str) -> String {
+    // At most one blank line in a row, and none at the edges.
+    let mut lines = markdown_lines(html);
+    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    lines.join("\n")
+}
+
+/// The markdown of a message body for editing it: every blank line the
+/// sender left stays (a `<br>` before a non-breaking space, an empty
+/// paragraph), so the box shows what the message shows; only the edges are
+/// trimmed.
+pub fn message_markdown(html: &str) -> String {
+    markdown_lines(html).join("\n")
+}
+
+/// The markdown lines of `html`, trailing blank lines and leading ones
+/// dropped.
+fn markdown_lines(html: &str) -> Vec<String> {
     let mut out = String::new();
     for segment in split_code_blocks(html) {
         match segment {
@@ -1529,19 +1557,71 @@ pub fn html_to_markdown(html: &str) -> String {
                 out.push_str(&code);
                 out.push_str("\n```\n");
             }
-            BodySegment::Html(h) => out.push_str(&markdown_with_quotes(&h)),
+            BodySegment::Html(h) => out.push_str(&markdown_with_quotes(&collapse_html_whitespace(&h))),
         }
     }
-    // At most one blank line in a row, and none at the edges.
-    let mut lines: Vec<&str> = out.lines().map(str::trim_end).collect();
-    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    let mut lines: Vec<String> = out.lines().map(|l| l.trim_end().to_string()).collect();
     while lines.first().is_some_and(|l| l.is_empty()) {
         lines.remove(0);
     }
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
-    lines.join("\n")
+    lines
+}
+
+/// `html` with its whitespace as a browser reads it: line breaks and tabs
+/// are spaces, a run of them one space, and whitespace touching a block
+/// tag (the newlines the official client puts between `<p>`s) is nothing.
+/// `&nbsp;` is an entity, not whitespace, and stays.
+fn collapse_html_whitespace(html: &str) -> String {
+    const BLOCKS: [&str; 12] = ["p", "div", "blockquote", "br", "ul", "ol", "li", "pre", "h1", "h2", "h3", "h4"];
+    let tag_name = |tag: &str| {
+        tag.trim_start_matches('<')
+            .trim_start_matches('/')
+            .split(|c: char| c == '>' || c == '/' || c.is_whitespace())
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    let mut after_block = true;
+    while !rest.is_empty() {
+        let (text, tag, after) = match rest.find('<') {
+            Some(i) => match rest[i..].find('>') {
+                Some(j) => (&rest[..i], &rest[i..i + j + 1], &rest[i + j + 1..]),
+                None => (rest, "", ""),
+            },
+            None => (rest, "", ""),
+        };
+        let before_block = !tag.is_empty() && BLOCKS.contains(&tag_name(tag).as_str());
+        // Whitespace right after a block tag goes; the rest is one space,
+        // unless it runs into a block tag.
+        let mut space = false;
+        let mut seen = false;
+        for c in text.chars() {
+            if c.is_ascii_whitespace() {
+                space = true;
+            } else {
+                if space && (seen || !after_block) {
+                    out.push(' ');
+                }
+                space = false;
+                seen = true;
+                out.push(c);
+            }
+        }
+        if space && (seen || !after_block) && !before_block {
+            out.push(' ');
+        }
+        out.push_str(tag);
+        if !tag.is_empty() {
+            after_block = before_block;
+        }
+        rest = after;
+    }
+    out
 }
 
 /// Inline markdown for `html`, its `<blockquote>`s as `> ` lines.
@@ -1586,7 +1666,14 @@ fn inline_markdown(html: &str) -> String {
                 let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("").to_lowercase();
                 match name.as_str() {
                     "br" => out.push('\n'),
-                    "p" | "div" if closing => out.push('\n'),
+                    // A block's end is a line's end; a `<br>` right before
+                    // it, or an empty block, adds no line (as a browser
+                    // draws them).
+                    "p" | "div" if closing => {
+                        if !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                    }
                     "li" if !closing => out.push_str("\n- "),
                     "ul" | "ol" if closing => out.push('\n'),
                     "b" | "strong" => out.push_str("**"),
