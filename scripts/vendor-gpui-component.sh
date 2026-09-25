@@ -30,7 +30,10 @@
 #                                breaks is one line; whitespace-only text
 #                                between blocks (the official client's
 #                                newlines between `<p>`s) had been a
-#                                paragraph of its own, a stray gap.
+#                                paragraph of its own, a stray gap. A list
+#                                item's child of pictures alone (an emoji
+#                                after its text) counts as content; it had
+#                                been dropped for having no text.
 #   gpui-component-mention-links.patch
 #                                Links whose href starts with `mention:` (a
 #                                person's name in a message) take the link
@@ -111,3 +114,13 @@ for p in patches/gpui-component-*.patch; do
     git -C vendor/gpui-component apply "../../$p"
 done
 echo "vendor/gpui-component at $REV, $(ls patches/gpui-component-*.patch 2>/dev/null | wc -l | tr -d ' ') patch(es) applied"
+#   gpui-component-window-selection-miss.patch
+#                                A press in blank space fell to the piece
+#                                above it, however far, and a stand-in there
+#                                (a link card) counted as reached and
+#                                copied its whole message: a drag begun in
+#                                the gap over a message copied the one
+#                                before it too. The miss falls to the
+#                                nearer piece, and a stand-in whose endpoint
+#                                lies past it, on the side the selection
+#                                leaves, is not in the copy.

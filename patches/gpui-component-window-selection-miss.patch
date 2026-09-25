@@ -1,0 +1,143 @@
+--- a/crates/base/src/text_selection.rs
++++ b/crates/base/src/text_selection.rs
+@@ -8,7 +8,7 @@
+ use gpui::{
+     App, AppContext as _, Bounds, Context, Element, ElementId, Entity, EntityId, EventEmitter,
+     Global, GlobalElementId, Half, Hitbox, InspectorElementId, IntoElement, LayoutId, MouseButton,
+-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, SharedString,
++    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, SharedString, Size,
+     Style, Subscription, TextLayout, WeakEntity, Window,
+ };
+ 
+@@ -770,7 +770,7 @@
+         }
+     }
+ 
+-    fn copy_item(&self, document_order: u64, cx: &mut App) -> Option<CopyItem> {
++    fn copy_item(&self, document_order: u64, me: EntityId, extent: Size<Pixels>, cx: &mut App) -> Option<CopyItem> {
+         if !(self.snapshot.is_some() || self.local_selection) {
+             return None;
+         }
+@@ -782,8 +782,16 @@
+                 !selected.trim().is_empty() && selected.trim() == entire(cx).trim()
+             }
+             // A participant without text of its own (a stand-in) is whole
+-            // once the selection reaches it.
+-            (Some(_), _, None) => true,
++            // once the selection reaches it: its endpoint lies in it, or
++            // on the side the selection comes from. An endpoint put on it
++            // by a press in the blank space past it (a gap between
++            // messages falls to the nearest piece) reaches nothing of it.
++            (Some(snapshot), _, None) => {
++                if !stand_in_reached(snapshot, me, extent) {
++                    return None;
++                }
++                true
++            }
+             _ => self.local_selection,
+         };
+         Some(CopyItem {
+@@ -801,6 +809,21 @@
+     }
+ }
+ 
++/// Whether a selection with an endpoint on a stand-in (a participant with
++/// no text of its own, `extent` big) reaches it: the endpoint lies in it,
++/// or on the side the selection comes from. An endpoint put on it by a
++/// press in the blank space past it (a gap between messages falls to the
++/// nearest piece) reaches nothing of it.
++fn stand_in_reached(snapshot: &TextSelectionSnapshot, me: EntityId, extent: Size<Pixels>) -> bool {
++    let endpoint = if snapshot.anchor.entity_id() == Some(me) { snapshot.anchor } else { snapshot.cursor };
++    let y = endpoint.content_point().y;
++    match snapshot.coverage {
++        TextSelectionCoverage::ToEnd => y < extent.height,
++        TextSelectionCoverage::FromStart => y >= Pixels::ZERO,
++        TextSelectionCoverage::Bounded | TextSelectionCoverage::Full => true,
++    }
++}
++
+ /// A stable, participant-neutral handle for text that participates in window selection.
+ #[derive(Clone)]
+ pub struct TextSelectionHandle(Entity<SelectableTextState>);
+@@ -1277,11 +1300,12 @@
+ 
+     fn copy_items(&self, cx: &mut App) -> Vec<CopyItem> {
+         self.participants
+-            .values()
+-            .filter_map(|registration| {
++            .iter()
++            .filter_map(|(id, registration)| {
+                 let participant = registration.participant.upgrade()?;
+                 let order = registration.registration.document_order;
+-                participant.update(cx, |state, cx| state.copy_item(order, cx))
++                let extent = registration.registration.bounds.size;
++                participant.update(cx, |state, cx| state.copy_item(order, *id, extent, cx))
+             })
+             .collect()
+     }
+@@ -1508,6 +1532,10 @@
+             WeakEntity<SelectableTextState>,
+             Rc<TextSelectionRegistration>,
+         )> = None;
++        let mut successor: Option<(
++            WeakEntity<SelectableTextState>,
++            Rc<TextSelectionRegistration>,
++        )> = None;
+         let mut first: Option<(
+             WeakEntity<SelectableTextState>,
+             Rc<TextSelectionRegistration>,
+@@ -1553,6 +1581,18 @@
+                     participant_geometry.clone(),
+                 ));
+             }
++            if participant_geometry.bounds.top() > position.y
++                && successor.as_ref().is_none_or(|(_, best)| {
++                    participant_geometry.bounds.top() < best.bounds.top()
++                        || (participant_geometry.bounds.top() == best.bounds.top()
++                            && participant_geometry.document_order < best.document_order)
++                })
++            {
++                successor = Some((
++                    registration.participant.clone(),
++                    participant_geometry.clone(),
++                ));
++            }
+             if first.as_ref().is_none_or(|(_, best)| {
+                 participant_geometry.bounds.top() < best.bounds.top()
+                     || (participant_geometry.bounds.top() == best.bounds.top()
+@@ -1565,10 +1605,22 @@
+             }
+         }
+ 
++        // A press in blank space falls to the nearer piece: the one above
++        // when the point is beside or just under it, the one below when
++        // that is closer (a press in the gap over a message's first line
++        // starts there, as a drag through a margin does in a browser).
++        let nearest = match (predecessor, successor) {
++            (Some(above), Some(below)) => {
++                let gap_above = (position.y - above.1.bounds.bottom()).max(Pixels::ZERO);
++                let gap_below = below.1.bounds.top() - position.y;
++                if gap_below < gap_above { Some(below) } else { Some(above) }
++            }
++            (above, below) => above.or(below),
++        };
+         let selection = hit
+             .map(|(participant, registration, _)| (participant, registration, true))
+             .or_else(|| {
+-                predecessor
++                nearest
+                     .or(first)
+                     .map(|(participant, registration)| (participant, registration, false))
+             });
+@@ -1622,6 +1674,11 @@
+             .map(|mut snapshot| {
+                 snapshot.coverage = self.coverage_for(*id);
+                 snapshot
++            })
++            // A stand-in the selection never reaches is not in it (nor
++            // drawn as if it were).
++            .filter(|snapshot| {
++                participant.read(cx).copy.is_some() || stand_in_reached(snapshot, *id, registration.registration.bounds.size)
+             });
+             participant.update(cx, |state, cx| state.set_snapshot(participant_snapshot, cx));
+         }
