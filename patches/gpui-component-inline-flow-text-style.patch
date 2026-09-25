@@ -1,21 +1,173 @@
 diff --git a/crates/ui/src/text/inline_flow.rs b/crates/ui/src/text/inline_flow.rs
-index 3477737..f850dae 100644
+index f850dae..2998d99 100644
 --- a/crates/ui/src/text/inline_flow.rs
 +++ b/crates/ui/src/text/inline_flow.rs
-@@ -213,10 +213,15 @@ impl Element for InlineFlow {
-             .collect::<Vec<_>>();
-         let layout_state = InlineFlowLayoutState::default();
-         let layout_ref = layout_state.layout.clone();
-+        // This element's text style. The measure closure runs at layout
-+        // time, outside the element's style scope, where `window.text_style()`
-+        // is the window default: wrapping would be computed for that size
-+        // and drawn at this one.
-+        let text_style = window.text_style();
+@@ -6,7 +6,7 @@ use std::{
+ use gpui::{
+     AbsoluteLength, AnyElement, App, AvailableSpace, Bounds, DefiniteLength, Element, ElementId,
+     GlobalElementId, HighlightStyle, InspectorElementId, InteractiveElement as _, IntoElement,
+-    LayoutId, LineFragment as WrapLineFragment, ObjectFit, Pixels, ShapedLine, SharedString,
++    LayoutId, ObjectFit, Pixels, ShapedLine, SharedString,
+     SharedUri, Size, StatefulInteractiveElement as _, Styled, StyledImage as _, TextRun, TextStyle,
+     WhiteSpace, Window, img, point, prelude::FluentBuilder as _, px, relative, size,
+ };
+@@ -548,59 +548,115 @@ fn line_ranges(
+     };
+     let rem_size = window.rem_size();
+     let font_size = text_style.font_size.to_pixels(rem_size);
+-    let mut wrapper = window
+-        .text_system()
+-        .line_wrapper(text_style.font(), font_size);
+     let mut ranges = Vec::new();
  
-         let layout_id = window.request_measured_layout(Default::default(), {
-             move |known_dimensions, available_space, window, _cx| {
--                let text_style = window.text_style();
-+                let text_style = text_style.clone();
-                 let wrap_width = if text_style.white_space == WhiteSpace::Normal {
-                     known_dimensions.width.or(match available_space.width {
-                         AvailableSpace::Definite(width) => Some(width),
++    // Lines are filled from tokens (a word, a run of spaces, a picture)
++    // measured as shaped, with the runs' own weight and size. The text
++    // system's line wrapper estimates every character with the
++    // paragraph's font, so bold or larger runs came out narrow: a line was
++    // given more than fit, and its end drew past the edge, clipped.
++    #[derive(Clone, Copy)]
++    struct Token {
++        start: usize,
++        end: usize,
++        width: Pixels,
++        space: bool,
++        /// A text token: its item and the range within that item's text.
++        text: Option<(usize, usize, usize)>,
++    }
++    let measure = |item_ix: usize, a: usize, b: usize, window: &mut Window| -> (Pixels, ShapedLine) {
++        let MeasureItem::Text { text, highlights, .. } = &items[item_ix] else {
++            return (Pixels::ZERO, shape_line(SharedString::default(), font_size, &[], window));
++        };
++        let piece = SharedString::from(text[a..b].to_string());
++        let highlights = slice_ranges(highlights, a, b, |range, style| (range, *style));
++        let runs = runs_for_highlights(&piece, text_style, highlights);
++        let shaped = shape_line(piece, font_size, &runs, window);
++        (shaped.width(), shaped)
++    };
++
+     for hard_line in hard_lines {
++        let mut tokens: Vec<Token> = Vec::new();
+         let mut item_start = 0;
+-        let wrap_fragments = items
+-            .iter()
+-            .enumerate()
+-            .filter_map(|(ix, item)| {
+-                let item_end = item_start + item.len();
+-                let fragment = if item_end <= hard_line.start || item_start >= hard_line.end {
+-                    None
+-                } else {
+-                    match item {
+-                        MeasureItem::Text { text, .. } => {
+-                            let start = hard_line.start.max(item_start) - item_start;
+-                            let end = hard_line.end.min(item_end) - item_start;
+-                            (start < end).then(|| WrapLineFragment::text(&text[start..end]))
++        for (ix, item) in items.iter().enumerate() {
++            let item_end = item_start + item.len();
++            if item_end > hard_line.start && item_start < hard_line.end {
++                match item {
++                    MeasureItem::Text { text, .. } => {
++                        let start = hard_line.start.max(item_start) - item_start;
++                        let end = hard_line.end.min(item_end) - item_start;
++                        let mut a = start;
++                        while a < end {
++                            let space = text[a..].starts_with(' ');
++                            let b = text[a..end]
++                                .find(|c: char| (c == ' ') != space)
++                                .map(|n| a + n)
++                                .unwrap_or(end);
++                            let (width, _) = measure(ix, a, b, window);
++                            tokens.push(Token { start: item_start + a, end: item_start + b, width, space, text: Some((ix, a, b)) });
++                            a = b;
+                         }
+-                        MeasureItem::Image { .. } => (hard_line.start <= item_start
+-                            && item_end <= hard_line.end)
+-                            .then(|| {
+-                                WrapLineFragment::element(
+-                                    image_sizes[ix]
+-                                        .expect("image size should be measured before wrapping")
+-                                        .width,
+-                                    IMAGE_LEN,
+-                                )
+-                            }),
+                     }
+-                };
+-                item_start = item_end;
+-                fragment
+-            })
+-            .collect::<Vec<_>>();
+-
+-        let boundaries = wrapper
+-            .wrap_line(&wrap_fragments, wrap_width)
+-            .map(|boundary| hard_line.start + boundary.ix.min(hard_line.len()))
+-            .collect::<Vec<_>>();
+-        let mut start = hard_line.start;
+-
+-        for end in boundaries {
+-            if start < end {
+-                ranges.push(start..end);
++                    MeasureItem::Image { .. } => {
++                        if hard_line.start <= item_start && item_end <= hard_line.end {
++                            let width = image_sizes[ix].expect("image size should be measured before wrapping").width;
++                            tokens.push(Token { start: item_start, end: item_end, width, space: false, text: None });
++                        }
++                    }
++                }
+             }
+-            start = end;
++            item_start = item_end;
+         }
+ 
+-        if start < hard_line.end || hard_line.is_empty() {
+-            ranges.push(start..hard_line.end);
++        let mut line_start = hard_line.start;
++        let mut x = Pixels::ZERO;
++        let mut has_content = false;
++        let mut i = 0;
++        while i < tokens.len() {
++            let token = tokens[i];
++            if token.space {
++                // Spaces at a line's end may run past it, as in any text.
++                x += token.width;
++                i += 1;
++                continue;
++            }
++            if has_content && x + token.width > wrap_width {
++                ranges.push(line_start..token.start);
++                line_start = token.start;
++                x = Pixels::ZERO;
++                has_content = false;
++                continue;
++            }
++            if !has_content && token.width > wrap_width {
++                // A word wider than the line (a long URL): as much of it
++                // as fits, and the rest on the next.
++                if let Some((ix, a, b)) = token.text {
++                    let (_, shaped) = measure(ix, a, b, window);
++                    let MeasureItem::Text { text, .. } = &items[ix] else { unreachable!() };
++                    let mut cut = shaped.closest_index_for_x(wrap_width).min(b - a);
++                    while cut > 0 && !text.is_char_boundary(a + cut) {
++                        cut -= 1;
++                    }
++                    if cut == 0 {
++                        cut = text[a..b].chars().next().map(char::len_utf8).unwrap_or(1);
++                    }
++                    if cut < b - a {
++                        ranges.push(line_start..token.start + cut);
++                        let (width, _) = measure(ix, a + cut, b, window);
++                        tokens[i] = Token { start: token.start + cut, end: token.end, width, space: false, text: Some((ix, a + cut, b)) };
++                        line_start = token.start + cut;
++                        x = Pixels::ZERO;
++                        has_content = false;
++                        continue;
++                    }
++                }
++            }
++            x += token.width;
++            has_content = true;
++            i += 1;
++        }
++        if line_start < hard_line.end || hard_line.is_empty() {
++            ranges.push(line_start..hard_line.end);
+         }
+     }
+ 

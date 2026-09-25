@@ -221,7 +221,19 @@ pub(super) fn rewrite_emoticon_spans(html: &str) -> String {
             continue;
         }
         let close = close.unwrap();
-        let unicode = &after_tag[..close];
+        let inner = &after_tag[..close];
+        // The span holds the character, or (the official client's own
+        // messages) an `<img>` of the emoji whose `alt` is the character;
+        // the picture pass has already made that a `<span><img …></span>`,
+        // and the first `</span>` found is that inner one.
+        let (unicode, close) = if inner.contains('<') {
+            let alt = attr(inner, "alt").unwrap_or_default();
+            let close = after_tag[close + "</span>".len()..].find("</span>").map(|c| c + close + "</span>".len()).unwrap_or(close);
+            (alt, close)
+        } else {
+            (inner.to_string(), close)
+        };
+        let unicode = unicode.as_str();
         out.push_str(&rest[..start]);
         let key = attr(tag, "type")
             .map(|t| t.trim_matches(['(', ')']).to_string())
@@ -400,6 +412,19 @@ pub(super) fn escape_text(s: &str) -> String {
 #[cfg(test)]
 mod message_html_tests {
     use super::*;
+
+    #[test]
+    fn an_emoticon_span_around_a_picture_keeps_its_text() {
+        // The official client's own messages wrap the emoji picture in the
+        // emoticon span; the text around it stays and the alt is the emoji.
+        let (html, _) = process_message_html(
+            r#"<p>resubmit</strong> (Hugo) <span title="Checkmark button" type="(2705_whiteheavycheckmark)" class="animated-emoticon-20-2705_whiteheavycheckmark" itemscope=""><img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="2705_whiteheavycheckmark" src="https://x/20_f.png" title="Checkmark button" alt="✅" style="width:20px; height:20px"></span> after</p>"#,
+        );
+        assert_eq!(
+            html,
+            r#"<p>resubmit</strong> (Hugo) <span><img src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/2705_whiteheavycheckmark/default/20_f.png" width="20" height="20" alt="✅"></span> after</p>"#
+        );
+    }
 
     #[test]
     fn a_typed_blank_line_survives_the_space_conversion() {

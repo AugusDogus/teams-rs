@@ -1,5 +1,5 @@
 diff --git a/crates/ui/src/text/format/html.rs b/crates/ui/src/text/format/html.rs
-index 9b24560..a020a94 100644
+index 9b24560..11972e6 100644
 --- a/crates/ui/src/text/format/html.rs
 +++ b/crates/ui/src/text/format/html.rs
 @@ -349,7 +349,7 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &Rc<Node>) {
@@ -20,7 +20,18 @@ index 9b24560..a020a94 100644
                  None
              }
              local_name!("h1")
-@@ -664,6 +664,42 @@ fn consume_paragraph(children: &mut Vec<BlockNode>, paragraph: &mut Paragraph) {
+@@ -527,7 +527,9 @@ fn parse_node(
+                     if let Some(child_node) = parse_node(child, &mut child_paragraph, cx) {
+                         children.push(child_node);
+                     }
+-                    if child_paragraph.text_len() > 0 {
++                    // A child of pictures alone (an inline emoji after the
++                    // item's text) is content too, not only one with text.
++                    if !child_paragraph.is_empty() {
+                         // If last child is paragraph, merge child
+                         if let Some(last_child) = children.last_mut() {
+                             if let BlockNode::Paragraph(last_paragraph) = last_child {
+@@ -664,6 +666,42 @@ fn consume_paragraph(children: &mut Vec<BlockNode>, paragraph: &mut Paragraph) {
          return;
      }
  
@@ -63,7 +74,7 @@ index 9b24560..a020a94 100644
      children.push(BlockNode::Paragraph(paragraph.take()));
  }
  
-@@ -816,3 +852,4 @@ mod tests {
+@@ -816,3 +854,4 @@ mod tests {
          );
      }
  }

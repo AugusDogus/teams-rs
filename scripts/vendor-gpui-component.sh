@@ -15,7 +15,12 @@
 #                                for 16 px text while being drawn at 14 px,
 #                                short and ragged, with an outsized gap at
 #                                each picture. The element's own style is
-#                                captured beforehand.
+#                                captured beforehand. Its lines are filled
+#                                from words, spaces and pictures measured as
+#                                shaped (the text system's wrapper estimates
+#                                every character with the paragraph's font,
+#                                so bold runs came out narrow and a line was
+#                                given more than fit, its end clipped).
 #   gpui-component-html-line-break.patch
 #                                A `<br>` inside a paragraph fell into the
 #                                inline parser's default arm, which merges
