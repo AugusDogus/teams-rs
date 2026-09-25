@@ -1,5 +1,17 @@
 use super::*;
 
+/// The private preview's frames are cached under this key (apart from the
+/// call's own local preview, whose frames come from the send side).
+const PANEL_PREVIEW: usize = usize::MAX - 1;
+
+/// What the camera panel shows.
+pub(super) enum VideoPanel {
+    /// The camera is on: the panel shows the picture the call is sending.
+    Sending,
+    /// The camera is off: a private look through it, seen by nobody else.
+    Preview(crate::call::media::CameraPreview),
+}
+
 /// The object ids a 1:1 thread id (`<a>_<b>`, sorted) names.
 fn c_ids(pair: &str) -> Vec<String> {
     pair.split('_').map(String::from).collect()
@@ -285,6 +297,7 @@ impl AppRoot {
         self.call_notes = None;
         self.call_chat_unseen = 0;
         self.call_camera = false;
+        self.call_video_panel = None;
         self.install_call(ring.handle, ring.invite.caller_name.clone(), false, cx);
         self.open_call_window(cx);
     }
@@ -554,6 +567,7 @@ impl AppRoot {
         }
         self.call_connected_at = None;
         self.call_camera = false;
+        self.call_video_panel = None;
         self.call_sharing = false;
         self.call_share_requested = None;
         self.call_devices = None;
@@ -577,14 +591,156 @@ impl AppRoot {
 
     /// Toggle the camera on the active call (first camera for now).
     pub(super) fn toggle_camera(&mut self, cx: &mut Context<Self>) {
-        if let Some(call) = &self.call {
-            self.call_camera = !self.call_camera;
-            call.set_camera(self.call_camera.then(|| (self.call_camera_source.clone(), self.prefs.camera_background.clone())));
-            if !self.call_camera {
-                self.video_images.remove(&LOCAL_PREVIEW);
-            }
-            cx.notify();
+        if self.call.is_none() {
+            return;
         }
+        self.call_camera = !self.call_camera;
+        // The panel, when open, follows the camera: the private preview
+        // gives the device up before the call opens it (its drop waits for
+        // the capture thread), and takes it back when the camera goes off.
+        if self.call_video_panel.is_some() {
+            self.call_video_panel = Some(if self.call_camera { VideoPanel::Sending } else { self.start_panel_preview() });
+        }
+        if let Some(call) = &self.call {
+            call.set_camera(self.call_camera.then(|| (self.call_camera_source.clone(), self.prefs.camera_background.clone())));
+        }
+        if !self.call_camera {
+            self.video_images.remove(&LOCAL_PREVIEW);
+        }
+        cx.notify();
+    }
+
+    /// A private preview of the call's camera, under the chosen background.
+    fn start_panel_preview(&mut self) -> VideoPanel {
+        self.video_images.remove(&PANEL_PREVIEW);
+        VideoPanel::Preview(crate::call::media::CameraPreview::start(self.call_camera_source.clone(), self.prefs.camera_background.clone()))
+    }
+
+    /// Open or close the camera panel over the bar. With the camera off it
+    /// opens a private preview, so you can check how you look and what is
+    /// behind you before anyone else sees it.
+    pub(super) fn toggle_video_panel(&mut self, cx: &mut Context<Self>) {
+        if self.call.is_none() {
+            return;
+        }
+        self.call_video_panel = match self.call_video_panel.take() {
+            Some(_) => None,
+            None => {
+                self.call_devices = None;
+                self.call_reactions_open = false;
+                Some(if self.call_camera { VideoPanel::Sending } else { self.start_panel_preview() })
+            }
+        };
+        cx.notify();
+    }
+
+    /// The camera panel: the picture, the background choices, and the
+    /// camera switch.
+    fn render_video_panel(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let sending = self.call_camera;
+        let frame = match &self.call_video_panel {
+            Some(VideoPanel::Preview(preview)) => preview.frame().map(|f| (PANEL_PREVIEW, f)),
+            Some(VideoPanel::Sending) => self.call.as_ref().and_then(|c| c.video_frames().into_iter().find(|(slot, _)| *slot == LOCAL_PREVIEW)),
+            None => None,
+        };
+        let img = frame.map(|(slot, f)| self.video_image(slot, &f));
+        let background = self.prefs.camera_background.clone();
+        let entries = self.background_entries();
+        let selected = Self::background_entry_id(&background);
+        let mut backgrounds = v_flex().gap(px(1.)).child(
+            div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child("Background"),
+        );
+        let mut list: Vec<(Option<String>, String)> = vec![(None, "None".into())];
+        list.extend(entries.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
+        for (id, name) in list {
+            let is_sel = id.as_deref() == selected.as_deref();
+            let id_for_click = id.clone();
+            backgrounds = backgrounds.child(
+                h_flex()
+                    .id(SharedString::from(format!("call-video-bg-{}", id.clone().unwrap_or_default())))
+                    .h(px(30.))
+                    .px(px(10.))
+                    .gap(px(8.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(t.overlay))
+                    .child(div().w(px(14.)).flex_none().child(if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() }))
+                    .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).whitespace_nowrap().text_ellipsis().overflow_hidden().child(name))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.choose_background_entry(id_for_click.clone(), window, cx);
+                    })),
+            );
+        }
+        v_flex()
+            .id("call-video-panel")
+            .w(px(360.))
+            .p(px(6.))
+            .gap(px(6.))
+            .rounded(px(10.))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .w_full()
+                    .h(px(195.))
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .relative()
+                    .bg(t.canvas)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(match img {
+                        Some(img) => gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                        None => div().text_size(px(12.)).text_color(t.text_tertiary).child("Starting the camera…").into_any_element(),
+                    })
+                    .children(self.background_status_pill(&background, t))
+                    .when(!sending, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(8.))
+                                .left(px(8.))
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .bg(gpui::black().opacity(0.6))
+                                .text_size(px(11.))
+                                .text_color(gpui::white())
+                                .child("Preview: only you can see this"),
+                        )
+                    }),
+            )
+            .child(backgrounds)
+            .child(
+                div()
+                    .id("call-video-switch")
+                    .mt(px(2.))
+                    .h(px(34.))
+                    .rounded(px(8.))
+                    .bg(if sending { t.overlay_strong } else { t.accent })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|d| d.opacity(0.85))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if sending { t.text } else { gpui::white() })
+                    .child(if sending { "Turn camera off" } else { "Turn camera on" })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_camera(cx);
+                    })),
+            )
+            .into_any_element()
     }
 
     /// Open/close the in-call device popover (lists refreshed on open).
@@ -595,6 +751,7 @@ impl AppRoot {
         self.call_reactions_open = !self.call_reactions_open;
         if self.call_reactions_open {
             self.call_devices = None;
+            self.call_video_panel = None;
         }
         cx.notify();
     }
@@ -640,6 +797,7 @@ impl AppRoot {
         self.call_devices = match self.call_devices {
             Some(_) => None,
             None => {
+                self.call_video_panel = None;
                 let (inputs, outputs) = list_devices();
                 Some(CallDevices { inputs, outputs })
             }
@@ -703,6 +861,9 @@ impl AppRoot {
             if let Some(preview) = &p.camera_preview {
                 preview.set_background(background.clone());
             }
+        }
+        if let Some(VideoPanel::Preview(preview)) = &self.call_video_panel {
+            preview.set_background(background.clone());
         }
         if let Some(call) = &self.call {
             call.set_background(background.clone());
@@ -1808,9 +1969,10 @@ impl AppRoot {
                 }
             }))
             .on_click(cx.listener(|this, _, _, cx| {
-                if this.call_devices.is_some() || this.call_reactions_open {
+                if this.call_devices.is_some() || this.call_reactions_open || this.call_video_panel.is_some() {
                     this.call_devices = None;
                     this.call_reactions_open = false;
+                    this.call_video_panel = None;
                     cx.notify();
                 }
             }))
@@ -2066,17 +2228,61 @@ impl AppRoot {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
                     )
                     .child({
+                        // Camera: the button switches it; the chevron beside
+                        // it opens the panel (a private preview while it is
+                        // off, the background picker), as the official
+                        // client's video settings do.
                         let cam = self.call_camera;
-                        Self::call_button(
-                            "call-video",
-                            if cam { "video" } else { "video-off" },
-                            if cam { "Camera on" } else { "Camera" },
-                            if cam { t.overlay_strong } else { t.danger },
-                            if cam { t.text } else { gpui::white() },
-                            true,
-                            t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx)))
+                        let open = self.call_video_panel.is_some();
+                        let mut wrap = div().relative().child(
+                            h_flex()
+                                .items_start()
+                                .child(
+                                    Self::call_button(
+                                        "call-video",
+                                        if cam { "video" } else { "video-off" },
+                                        if cam { "Camera on" } else { "Camera" },
+                                        if cam { t.overlay_strong } else { t.danger },
+                                        if cam { t.text } else { gpui::white() },
+                                        true,
+                                        t,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx))),
+                                )
+                                .child(
+                                    div()
+                                        .id("call-video-more")
+                                        .mt(px(10.))
+                                        .ml(px(3.))
+                                        .w(px(20.))
+                                        .h(px(24.))
+                                        .rounded(px(6.))
+                                        .bg(if open { t.accent } else { t.overlay_strong })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|d| d.opacity(0.85))
+                                        .child(icon("chevron-up", 12., if open { gpui::white() } else { t.text }))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.toggle_video_panel(cx)
+                                        })),
+                                ),
+                        );
+                        if open {
+                            wrap = wrap.child(
+                                gpui::deferred(
+                                    gpui::anchored()
+                                        .anchor(gpui::Anchor::BottomLeft)
+                                        .offset(gpui::point(px(-150.), px(-78.)))
+                                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                                        .child(crate::ui::motion::pop_in("call-video-in", div().child(self.render_video_panel(t, cx)), 0., 4.)),
+                                )
+                                .with_priority(10),
+                            );
+                        }
+                        wrap
                     })
                     .child({
                         let sharing = self.call_sharing;

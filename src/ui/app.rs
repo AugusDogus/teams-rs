@@ -1273,6 +1273,9 @@ pub struct AppRoot {
     call_speaker_device: Option<String>,
     /// The in-call device popover, when open (device lists loaded on open).
     call_devices: Option<CallDevices>,
+    /// The camera panel over the bar: a look at yourself before the camera
+    /// goes on (and the background picker), or what the call is sending.
+    call_video_panel: Option<calls::VideoPanel>,
     /// The reactions picker over its button, and the reaction just sent,
     /// floated over the stage for a moment.
     call_reactions_open: bool,
@@ -2254,6 +2257,7 @@ impl AppRoot {
             call_mic_device: None,
             call_speaker_device: None,
             call_devices: None,
+            call_video_panel: None,
             call_reactions_open: false,
             call_reaction_sent: None,
             prefs,
@@ -2374,6 +2378,11 @@ impl AppRoot {
             // A meeting's thread makes it a meeting (the Notes button shows).
             this.call_is_meeting = conv.starts_with("19:meeting_");
             this.call = Some(crate::call::stub_call(Some(conv), roster));
+            // With TEAMS_DEBUG_CAMERA=test the camera panel previews the
+            // synthetic pattern instead of opening a real camera.
+            if std::env::var("TEAMS_DEBUG_CAMERA").as_deref() == Ok("test") {
+                this.call_camera_source = crate::call::media::CameraSource::TestPattern;
+            }
             this.call_title = "Call".into();
             this.call_connected_at = Some(std::time::Instant::now());
             // In its own window when the preference says so, as a joined call is.
