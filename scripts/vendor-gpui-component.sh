@@ -119,6 +119,14 @@ for p in patches/gpui-component-*.patch; do
     git -C vendor/gpui-component apply "../../$p"
 done
 echo "vendor/gpui-component at $REV, $(ls patches/gpui-component-*.patch 2>/dev/null | wc -l | tr -d ' ') patch(es) applied"
+#   gpui-component-copy-paragraph-lines.patch
+#                                The HTML parser wraps every block element
+#                                in a group of its own, and a copy ended a
+#                                group with a line after the paragraph's
+#                                own: a blank line between every two
+#                                paragraphs of a message, where a paragraph
+#                                is a line. A group whose text already ends
+#                                a line adds none.
 #   gpui-component-window-selection-miss.patch
 #                                A press in blank space fell to the piece
 #                                above it, however far, and a stand-in there

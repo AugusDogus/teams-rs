@@ -1,0 +1,19 @@
+--- a/crates/ui/src/text/node.rs
++++ b/crates/ui/src/text/node.rs
+@@ -152,10 +152,15 @@
+         let mut text = String::new();
+         match self {
+             BlockNode::Root { children, .. } => {
++                // A group of blocks, each of which ends its own line: the
++                // HTML parser wraps every block element in one, so a line
++                // of its own here put a blank line between paragraphs.
+                 let block_text = Self::children_text(children, kind);
+                 if !block_text.is_empty() {
+                     text.push_str(&block_text);
+-                    text.push('\n');
++                    if !block_text.ends_with('\n') {
++                        text.push('\n');
++                    }
+                 }
+             }
+             BlockNode::Paragraph(paragraph) => {
