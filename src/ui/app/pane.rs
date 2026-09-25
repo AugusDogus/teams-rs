@@ -368,10 +368,10 @@ impl AppRoot {
         let changed = if text.trim().is_empty() {
             self.drafts.remove(&conv).is_some()
         } else {
-            self.drafts.insert(conv, text.clone()).as_deref() != Some(text.as_str())
+            self.drafts.insert(conv.clone(), text.clone()).as_deref() != Some(text.as_str())
         };
         if changed {
-            self.drafts_dirty = true;
+            self.draft_changes.insert(conv, (!text.trim().is_empty()).then_some(text));
         }
     }
 
@@ -379,17 +379,29 @@ impl AppRoot {
     pub(super) fn forget_draft(&mut self) {
         if let Some(conv) = chat!(self).selected.as_deref() {
             if self.drafts.remove(conv).is_some() {
-                self.drafts_dirty = true;
+                self.draft_changes.insert(conv.to_string(), None);
             }
         }
     }
 
     /// The drafts to disk, when any changed: as a chat is left, and on the
-    /// poll tick.
+    /// poll tick. Only this instance's changes go: they are laid over what
+    /// the file holds now, so another instance running beside this one
+    /// (a second window, a test run) cannot put back a draft this one sent,
+    /// nor this one a draft that one sent.
     pub(super) fn persist_drafts(&mut self) {
-        if std::mem::take(&mut self.drafts_dirty) {
-            store::save("drafts.json", &self.drafts);
+        if self.draft_changes.is_empty() {
+            return;
         }
+        let mut on_disk: HashMap<String, String> = store::load("drafts.json").unwrap_or_default();
+        for (conv, text) in std::mem::take(&mut self.draft_changes) {
+            match text {
+                Some(text) => on_disk.insert(conv, text),
+                None => on_disk.remove(&conv),
+            };
+        }
+        store::save("drafts.json", &on_disk);
+        self.drafts = on_disk;
     }
 
     /// The current pane's per-frame work: the hover graces, the flash of a

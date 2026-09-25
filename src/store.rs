@@ -72,6 +72,12 @@ pub fn image_age(key: &str) -> Option<std::time::Duration> {
 /// Serialize `value` to `name` in the cache. Best-effort; errors are ignored
 /// because a failed cache write must never break the live app.
 pub fn save<T: Serialize>(name: &str, value: &T) {
+    // A test instance beside the real one (TEAMS_NO_PERSIST=1) keeps its
+    // state to itself: it would otherwise write its own, stale, copy of
+    // the drafts or the preferences over the running app's.
+    if std::env::var_os("TEAMS_NO_PERSIST").is_some() {
+        return;
+    }
     if let Ok(bytes) = serde_json::to_vec(value) {
         let _ = std::fs::write(cache_dir().join(name), bytes);
     }

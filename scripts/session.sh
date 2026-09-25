@@ -20,4 +20,5 @@ pkill -9 -f "target/debug/teams-client" 2>/dev/null || true
 sleep 0.5
 exec env -u WAYLAND_DISPLAY DISPLAY="$DPY" \
      TEAMS_OPEN="${TEAMS_OPEN:-}" TEAMS_VIEW="${TEAMS_VIEW:-}" \
+     TEAMS_NO_NOTIFY=1 TEAMS_NO_PERSIST=1 \
      "$ROOT/target/debug/teams-client"

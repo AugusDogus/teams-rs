@@ -49,6 +49,12 @@ Then `Read` the PNG. Requires `Xvfb` and `ffmpeg` (both installed). The script
 runs the app on `:99`, waits for it to auth/load, grabs one frame, and exits.
 It reuses a running Xvfb, so repeat shots are fast.
 
+**Every headless instance must run with `TEAMS_NO_PERSIST=1`** (the scripts
+set it). It shares `~/.cache/teams-client` with the user's running app, and
+without it writes its own stale copy of `drafts.json` and `prefs.json` over
+theirs: on 2026-09-25 a thread draft the user had already sent came back
+that way. Never copy an old backup of those files over the live ones either.
+
 To get useful conversation ids for `TEAMS_OPEN`, read them from a live
 `updates` response or the sidebar log.
 

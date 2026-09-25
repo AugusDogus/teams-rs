@@ -38,6 +38,7 @@ fi
 pkill -9 -f "DISPLAY=$DISPLAY_NUM.*teams-client" 2>/dev/null
 env -u WAYLAND_DISPLAY DISPLAY="$DISPLAY_NUM" \
     TEAMS_OPEN="${TEAMS_OPEN:-}" TEAMS_VIEW="${TEAMS_VIEW:-}" \
+    TEAMS_NO_NOTIFY=1 TEAMS_NO_PERSIST=1 \
     "$BIN" >/tmp/teams_shot_app.log 2>&1 &
 APP=$!
 

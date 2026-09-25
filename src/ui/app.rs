@@ -821,7 +821,9 @@ pub struct AppRoot {
     /// Unsent composer text by conversation: a draft stays with its chat
     /// across switches and restarts (`drafts.json`).
     drafts: HashMap<String, String>,
-    drafts_dirty: bool,
+    /// What this instance changed in the drafts since they were last
+    /// written: the text kept for a conversation, or `None` for one dropped.
+    draft_changes: HashMap<String, Option<String>>,
     /// The chat panes (see `pane.rs`): the main window's, the meeting's and the thread's.
     panes: [ChatPane; 3],
     /// The pane the chat code acts on (`chat!`), set at every way in.
@@ -2017,7 +2019,7 @@ impl AppRoot {
 
         let mut this = Self {
             drafts: store::load("drafts.json").unwrap_or_default(),
-            drafts_dirty: false,
+            draft_changes: HashMap::new(),
             panes,
             pane: Pane::Main,
             panel_resize: None,
