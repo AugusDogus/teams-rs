@@ -1276,6 +1276,8 @@ pub struct AppRoot {
     /// The camera panel over the bar: a look at yourself before the camera
     /// goes on (and the background picker), or what the call is sending.
     call_video_panel: Option<calls::VideoPanel>,
+    /// The camera chevron's menu (background, preview) is open.
+    call_camera_menu: bool,
     /// The reactions picker over its button, and the reaction just sent,
     /// floated over the stage for a moment.
     call_reactions_open: bool,
@@ -2258,6 +2260,7 @@ impl AppRoot {
             call_speaker_device: None,
             call_devices: None,
             call_video_panel: None,
+            call_camera_menu: false,
             call_reactions_open: false,
             call_reaction_sent: None,
             prefs,

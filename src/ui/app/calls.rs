@@ -568,6 +568,7 @@ impl AppRoot {
         self.call_connected_at = None;
         self.call_camera = false;
         self.call_video_panel = None;
+        self.call_camera_menu = false;
         self.call_sharing = false;
         self.call_share_requested = None;
         self.call_devices = None;
@@ -616,13 +617,15 @@ impl AppRoot {
         VideoPanel::Preview(crate::call::media::CameraPreview::start(self.call_camera_source.clone(), self.prefs.camera_background.clone()))
     }
 
-    /// Open or close the camera panel over the bar. With the camera off it
-    /// opens a private preview, so you can check how you look and what is
-    /// behind you before anyone else sees it.
+    /// Open or close the camera preview over the bar (the camera menu's
+    /// "Preview camera"). With the camera off it is a private look through
+    /// it, so you can check how you look and what is behind you before
+    /// anyone else sees it.
     pub(super) fn toggle_video_panel(&mut self, cx: &mut Context<Self>) {
         if self.call.is_none() {
             return;
         }
+        self.call_camera_menu = false;
         self.call_video_panel = match self.call_video_panel.take() {
             Some(_) => None,
             None => {
@@ -634,8 +637,136 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// The camera panel: the picture, the background choices, and the
-    /// camera switch.
+    /// Open or close the camera chevron's menu.
+    pub(super) fn toggle_camera_menu(&mut self, cx: &mut Context<Self>) {
+        self.call_camera_menu = !self.call_camera_menu;
+        if self.call_camera_menu {
+            self.call_devices = None;
+            self.call_reactions_open = false;
+            self.call_video_panel = None;
+        }
+        cx.notify();
+    }
+
+    /// The camera chevron's menu: the background choices, and the preview.
+    fn render_camera_menu(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let row = |id: SharedString, lead: AnyElement, name: String, t: Theme| {
+            h_flex()
+                .id(id)
+                .h(px(30.))
+                .px(px(10.))
+                .gap(px(8.))
+                .items_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(t.overlay))
+                .child(div().w(px(14.)).flex_none().child(lead))
+                .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).whitespace_nowrap().text_ellipsis().overflow_hidden().child(name))
+        };
+        let selected = Self::background_entry_id(&self.prefs.camera_background);
+        let mut col = v_flex().gap(px(1.)).child(
+            div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child("Background"),
+        );
+        let mut list: Vec<(Option<String>, String)> = vec![(None, "None".into())];
+        list.extend(self.background_entries().iter().map(|d| (Some(d.id.clone()), d.name.clone())));
+        for (id, name) in list {
+            let is_sel = id.as_deref() == selected.as_deref();
+            let id_for_click = id.clone();
+            let check = if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() };
+            col = col.child(row(SharedString::from(format!("call-video-bg-{}", id.unwrap_or_default())), check, name, t).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.call_camera_menu = false;
+                    this.choose_background_entry(id_for_click.clone(), window, cx);
+                },
+            )));
+        }
+        col = col.child(div().h(px(1.)).my(px(4.)).mx(px(6.)).bg(t.border)).child(
+            row("call-video-preview".into(), icon("video", 14., t.text_secondary).into_any_element(), "Preview camera".into(), t).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_video_panel(cx);
+            })),
+        );
+        v_flex()
+            .id("call-camera-menu")
+            .w(px(260.))
+            .p(px(6.))
+            .rounded(px(10.))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(col)
+            .into_any_element()
+    }
+
+    /// A group of bar buttons on one rounded surface.
+    fn bar_pill(t: Theme) -> gpui::Div {
+        h_flex().h(px(44.)).p(px(4.)).gap(px(2.)).items_center().rounded(px(10.)).bg(t.overlay)
+    }
+
+    /// A bar button: an icon with a tooltip. `danger` draws it as the muted
+    /// mic (red on its own red tint), `active` as a switched-on state.
+    fn bar_button(id: &'static str, icon_name: &'static str, tip: &'static str, danger: bool, active: bool, t: Theme) -> gpui::Stateful<gpui::Div> {
+        let (bg, fg) = if danger {
+            (t.danger.opacity(0.22), t.danger)
+        } else if active {
+            (t.accent, gpui::white())
+        } else {
+            (gpui::transparent_black(), t.text)
+        };
+        div()
+            .id(id)
+            .w(px(44.))
+            .h(px(36.))
+            .rounded(px(8.))
+            .bg(bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |d| d.bg(if danger { t.danger.opacity(0.3) } else if active { t.accent.opacity(0.85) } else { t.overlay_strong }))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+            .child(icon(icon_name, 18., fg))
+    }
+
+    /// The chevron beside a bar button, opening its menu.
+    fn bar_chevron(id: &'static str, tip: &'static str, open: bool, danger: bool, t: Theme) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .w(px(22.))
+            .h(px(36.))
+            .rounded(px(8.))
+            .bg(if open { t.overlay_strong } else { gpui::transparent_black() })
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |d| d.bg(t.overlay_strong))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+            .child(icon(if open { "chevron-up" } else { "chevron-down" }, 13., if danger { t.danger } else { t.text_secondary }))
+    }
+
+    /// A header switch for a side panel: an icon, tinted while its panel is open.
+    fn header_button(id: &'static str, icon_name: &'static str, tip: &'static str, open: bool, enabled: bool, t: Theme) -> gpui::Stateful<gpui::Div> {
+        h_flex()
+            .id(id)
+            .gap(px(4.))
+            .items_center()
+            .px(px(6.))
+            .h(px(26.))
+            .rounded(px(6.))
+            .when(enabled, |d| d.cursor_pointer().hover(move |d| d.bg(t.overlay)))
+            .when(!enabled, |d| d.opacity(0.4))
+            .when(open, |d| d.bg(t.overlay))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+            .child(icon(icon_name, 15., if open { t.accent } else { t.text_tertiary }))
+    }
+
+    /// The camera preview: the picture and the camera switch.
     fn render_video_panel(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let sending = self.call_camera;
         let frame = match &self.call_video_panel {
@@ -645,34 +776,6 @@ impl AppRoot {
         };
         let img = frame.map(|(slot, f)| self.video_image(slot, &f));
         let background = self.prefs.camera_background.clone();
-        let entries = self.background_entries();
-        let selected = Self::background_entry_id(&background);
-        let mut backgrounds = v_flex().gap(px(1.)).child(
-            div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child("Background"),
-        );
-        let mut list: Vec<(Option<String>, String)> = vec![(None, "None".into())];
-        list.extend(entries.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
-        for (id, name) in list {
-            let is_sel = id.as_deref() == selected.as_deref();
-            let id_for_click = id.clone();
-            backgrounds = backgrounds.child(
-                h_flex()
-                    .id(SharedString::from(format!("call-video-bg-{}", id.clone().unwrap_or_default())))
-                    .h(px(30.))
-                    .px(px(10.))
-                    .gap(px(8.))
-                    .items_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(t.overlay))
-                    .child(div().w(px(14.)).flex_none().child(if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() }))
-                    .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).whitespace_nowrap().text_ellipsis().overflow_hidden().child(name))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.choose_background_entry(id_for_click.clone(), window, cx);
-                    })),
-            );
-        }
         v_flex()
             .id("call-video-panel")
             .w(px(360.))
@@ -718,7 +821,6 @@ impl AppRoot {
                         )
                     }),
             )
-            .child(backgrounds)
             .child(
                 div()
                     .id("call-video-switch")
@@ -752,6 +854,7 @@ impl AppRoot {
         if self.call_reactions_open {
             self.call_devices = None;
             self.call_video_panel = None;
+            self.call_camera_menu = false;
         }
         cx.notify();
     }
@@ -798,6 +901,8 @@ impl AppRoot {
             Some(_) => None,
             None => {
                 self.call_video_panel = None;
+                self.call_camera_menu = false;
+                self.call_reactions_open = false;
                 let (inputs, outputs) = list_devices();
                 Some(CallDevices { inputs, outputs })
             }
@@ -934,7 +1039,7 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// The in-call device popover: mic and speaker lists, current one checked.
+    /// The mic chevron's menu: mic and speaker lists, current one checked.
     pub(super) fn render_call_devices(&self, devices: &CallDevices, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let section = |which: DevicePicker, title: &'static str, none: &'static str, list: &[AudioDevice], selected: Option<&str>, cx: &mut Context<Self>| {
             let mut col = v_flex().gap(px(1.)).child(
@@ -991,7 +1096,6 @@ impl AppRoot {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(section(DevicePicker::Mic, "Microphone", "System default", &devices.inputs, self.call_mic_device.as_deref(), cx))
             .child(section(DevicePicker::Speaker, "Speaker", "System default", &devices.outputs, self.call_speaker_device.as_deref(), cx))
-            .child(section(DevicePicker::Background, "Background", "None", &self.background_entries(), Self::background_entry_id(&self.prefs.camera_background).as_deref(), cx))
             .into_any_element()
     }
 
@@ -1969,10 +2073,11 @@ impl AppRoot {
                 }
             }))
             .on_click(cx.listener(|this, _, _, cx| {
-                if this.call_devices.is_some() || this.call_reactions_open || this.call_video_panel.is_some() {
+                if this.call_devices.is_some() || this.call_reactions_open || this.call_video_panel.is_some() || this.call_camera_menu {
                     this.call_devices = None;
                     this.call_reactions_open = false;
                     this.call_video_panel = None;
+                    this.call_camera_menu = false;
                     cx.notify();
                 }
             }))
@@ -2019,21 +2124,59 @@ impl AppRoot {
                             .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.call_title.clone()))
                             .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(status))
                             .child(div().flex_1())
-                            .child(
+                            // The side panels' switches, in the header as
+                            // Discord keeps its chat toggle: people (with the
+                            // count), the notes, the chat (with what arrived
+                            // while it was closed).
+                            .child({
+                                let people_open = self.call_people_open;
+                                let notes_open = self.call_notes_open;
+                                let chat_open = self.call_chat_open;
+                                let unseen = self.call_chat_unseen;
+                                let has_chat = self.call_chat_conv().is_some();
                                 h_flex()
-                                    .id("call-people-count")
-                                    .gap(px(4.))
+                                    .gap(px(2.))
                                     .items_center()
-                                    .px(px(6.))
-                                    .h(px(24.))
                                     .mr(px(8.))
-                                    .rounded(px(6.))
-                                    .cursor_pointer()
-                                    .hover(|d| d.bg(t.overlay))
-                                    .child(icon("users", 14., t.text_tertiary))
-                                    .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{count}")))
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx))),
-                            ),
+                                    .child(
+                                        Self::header_button("call-people-count", "users", "People", people_open, true, t)
+                                            .child(div().text_size(px(12.)).text_color(if people_open { t.accent } else { t.text_tertiary }).child(format!("{count}")))
+                                            .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx))),
+                                    )
+                                    .when(self.call_is_meeting, |row| {
+                                        row.child(
+                                            Self::header_button("call-notes", "notebook-pen", "Notes", notes_open, has_chat, t)
+                                                .when(has_chat, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_notes(cx)))),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .child(
+                                                Self::header_button("call-chat", "message-square", "Chat", chat_open, has_chat, t)
+                                                    .when(has_chat, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_chat(cx)))),
+                                            )
+                                            .when(!chat_open && unseen > 0, |d| {
+                                                d.child(
+                                                    div()
+                                                        .absolute()
+                                                        .top(px(-3.))
+                                                        .right(px(-4.))
+                                                        .min_w(px(16.))
+                                                        .h(px(16.))
+                                                        .px(px(4.))
+                                                        .rounded_full()
+                                                        .bg(t.danger)
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(10.))
+                                                        .text_color(gpui::white())
+                                                        .child(format!("{unseen}")),
+                                                )
+                                            }),
+                                    )
+                            }),
                     )
                     .child(window_controls_with(
                         window,
@@ -2069,11 +2212,11 @@ impl AppRoot {
                                 .map(|p| format!("{} is sharing", p.name))
                                 .unwrap_or_else(|| "Shared screen".to_string())
                         };
-                        // Explicit height: header 44 + bar 92 + padding 48 + gap 16
+                        // Explicit height: header 44 + bar 72 + padding 48 + gap 16
                         // + the tile strip; with an indefinite box the image
                         // scaled to width and got clipped instead of letterboxed.
                         let strip_h = tile_w * 0.62 + 4.;
-                        let stage_h = (window.viewport_size().height - px(44. + 92. + 48. + 16. + strip_h)).max(px(120.));
+                        let stage_h = (window.viewport_size().height - px(44. + 72. + 48. + 16. + strip_h)).max(px(120.));
                         let chat_w = if self.call_chat_open || self.call_people_open || self.call_notes_open { self.prefs.call_panel_w } else { 0. };
                         let stage_w = (window.viewport_size().width - px(48. + chat_w)).max(px(160.));
                         // Letterbox by hand (gpui's Contain scaled to width here).
@@ -2204,70 +2347,86 @@ impl AppRoot {
                 // the stage, its edge draggable.
                 .children(side_panel.map(|panel| div().relative().flex_none().h_full().child(panel).child(side_handle).into_any_element())),
             )
-            // Control bar
+            // Control bar, as Discord's: the mic and camera in one pill, each
+            // with a chevron for its menu, share and react in a second, and
+            // the red leave button apart; icons with tooltips, no labels.
             .child(
                 h_flex()
-                    .h(px(92.))
+                    .h(px(72.))
                     .px(px(20.))
-                    .gap(px(22.))
+                    .gap(px(12.))
                     .items_center()
                     .justify_center()
                     .border_t_1()
                     .border_color(t.border)
                     .bg(t.canvas)
-                    .child(
-                        Self::call_button(
-                            "call-mic",
-                            if muted { "mic-off" } else { "mic" },
-                            if muted { "Unmute" } else { "Mute" },
-                            if muted { t.danger } else { t.overlay_strong },
-                            if muted { gpui::white() } else { t.text },
-                            true,
-                            t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
-                    )
                     .child({
-                        // Camera: the button switches it; the chevron beside
-                        // it opens the panel (a private preview while it is
-                        // off, the background picker), as the official
-                        // client's video settings do.
+                        let mic_open = self.call_devices.is_some();
+                        let cam_open = self.call_camera_menu;
                         let cam = self.call_camera;
-                        let open = self.call_video_panel.is_some();
+                        let preview_open = self.call_video_panel.is_some();
                         let mut wrap = div().relative().child(
-                            h_flex()
-                                .items_start()
+                            Self::bar_pill(t)
                                 .child(
-                                    Self::call_button(
-                                        "call-video",
-                                        if cam { "video" } else { "video-off" },
-                                        if cam { "Camera on" } else { "Camera" },
-                                        if cam { t.overlay_strong } else { t.danger },
-                                        if cam { t.text } else { gpui::white() },
-                                        true,
-                                        t,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx))),
+                                    Self::bar_button("call-mic", if muted { "mic-off" } else { "mic" }, if muted { "Unmute" } else { "Mute" }, muted, false, t)
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
                                 )
                                 .child(
-                                    div()
-                                        .id("call-video-more")
-                                        .mt(px(10.))
-                                        .ml(px(3.))
-                                        .w(px(20.))
-                                        .h(px(24.))
-                                        .rounded(px(6.))
-                                        .bg(if open { t.accent } else { t.overlay_strong })
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .hover(|d| d.opacity(0.85))
-                                        .child(icon("chevron-up", 12., if open { gpui::white() } else { t.text }))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.toggle_video_panel(cx)
-                                        })),
+                                    Self::bar_chevron("call-mic-more", "Audio devices", mic_open, muted, t).on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_call_devices(cx)
+                                    })),
+                                )
+                                .child(div().w(px(6.)))
+                                .child(
+                                    Self::bar_button("call-video", if cam { "video" } else { "video-off" }, if cam { "Turn camera off" } else { "Turn camera on" }, false, false, t)
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx))),
+                                )
+                                .child(
+                                    Self::bar_chevron("call-video-more", "Camera options", cam_open || preview_open, false, t).on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_camera_menu(cx)
+                                    })),
+                                ),
+                        );
+                        let popover = |el: AnyElement, key: &'static str, x: f32| {
+                            gpui::deferred(
+                                gpui::anchored()
+                                    // Laid out below the pill: lifted by its height and a gap.
+                                    .anchor(gpui::Anchor::BottomLeft)
+                                    .offset(gpui::point(px(x), px(-52.)))
+                                    .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
+                                    .child(crate::ui::motion::pop_in(key, div().child(el), 0., 4.)),
+                            )
+                            .with_priority(10)
+                        };
+                        if let Some(devices) = &self.call_devices {
+                            wrap = wrap.child(popover(self.render_call_devices(devices, t, cx), "call-devices-in", 0.));
+                        }
+                        if cam_open {
+                            wrap = wrap.child(popover(self.render_camera_menu(t, cx), "call-camera-menu-in", 76.));
+                        }
+                        if preview_open {
+                            wrap = wrap.child(popover(self.render_video_panel(t, cx), "call-video-in", 40.));
+                        }
+                        wrap
+                    })
+                    .child({
+                        let sharing = self.call_sharing;
+                        let open = self.call_reactions_open;
+                        let mut wrap = div().relative().child(
+                            Self::bar_pill(t)
+                                .child(
+                                    Self::bar_button("call-share", "screen-share", if sharing { "Stop sharing" } else { "Share your screen" }, false, sharing, t)
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx))),
+                                )
+                                .child(
+                                    // React: the faces in a popover above the button; the
+                                    // one picked goes to everyone and floats over the stage.
+                                    Self::bar_button("call-react", "smile-plus", "React", false, open, t).on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_call_reactions(cx)
+                                    })),
                                 ),
                         );
                         if open {
@@ -2275,45 +2434,7 @@ impl AppRoot {
                                 gpui::deferred(
                                     gpui::anchored()
                                         .anchor(gpui::Anchor::BottomLeft)
-                                        .offset(gpui::point(px(-150.), px(-78.)))
-                                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                                        .child(crate::ui::motion::pop_in("call-video-in", div().child(self.render_video_panel(t, cx)), 0., 4.)),
-                                )
-                                .with_priority(10),
-                            );
-                        }
-                        wrap
-                    })
-                    .child({
-                        let sharing = self.call_sharing;
-                        Self::call_button(
-                            "call-share",
-                            "screen-share",
-                            if sharing { "Stop sharing" } else { "Share" },
-                            if sharing { t.accent } else { t.overlay_strong },
-                            if sharing { gpui::white() } else { t.text },
-                            true,
-                            t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_share(cx)))
-                    })
-                    .child({
-                        // React: the faces in a popover above the button; the
-                        // one picked goes to everyone and floats over the stage.
-                        let open = self.call_reactions_open;
-                        let mut wrap = div().relative().child(
-                            Self::call_button("call-react", "smile-plus", "React", if open { t.accent } else { t.overlay_strong }, if open { gpui::white() } else { t.text }, true, t)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_call_reactions(cx)
-                                })),
-                        );
-                        if open {
-                            wrap = wrap.child(
-                                gpui::deferred(
-                                    gpui::anchored()
-                                        .anchor(gpui::Anchor::BottomLeft)
-                                        .offset(gpui::point(px(-90.), px(-78.)))
+                                        .offset(gpui::point(px(-40.), px(-52.)))
                                         .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
                                         .child(crate::ui::motion::pop_in("call-react-in", div().child(self.render_call_reactions(t, cx)), 0., 4.)),
                                 )
@@ -2322,97 +2443,20 @@ impl AppRoot {
                         }
                         wrap
                     })
-                    .child({
-                        // Devices: mic/speaker switch, as a popover above the button.
-                        let open = self.call_devices.is_some();
-                        let mut wrap = div().relative().child(
-                            Self::call_button(
-                                "call-devices",
-                                "settings",
-                                "Devices",
-                                if open { t.accent } else { t.overlay_strong },
-                                if open { gpui::white() } else { t.text },
-                                true,
-                                t,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_call_devices(cx)
-                            })),
-                        );
-                        if let Some(devices) = &self.call_devices {
-                            wrap = wrap.child(
-                                gpui::deferred(
-                                    gpui::anchored()
-                                        // The anchored child is laid out below the
-                                        // button, so lift it by the button's height.
-                                        .anchor(gpui::Anchor::BottomLeft)
-                                        .offset(gpui::point(px(-150.), px(-78.)))
-                                        .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
-                                        .child(crate::ui::motion::pop_in("call-devices-in", div().child(self.render_call_devices(devices, t, cx)), 0., 4.)),
-                                )
-                                .with_priority(10),
-                            );
-                        }
-                        wrap
-                    })
-                    .child({
-                        // People: who is in the call, in a panel beside the stage.
-                        let open = self.call_people_open;
-                        Self::call_button("call-people", "users", "People", if open { t.accent } else { t.overlay_strong }, if open { gpui::white() } else { t.text }, true, t)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx)))
-                    })
-                    .when(self.call_is_meeting, |bar| {
-                        // Notes: the meeting's notes page beside the stage.
-                        let open = self.call_notes_open;
-                        let known = self.call_chat_conv().is_some();
-                        bar.child(
-                            Self::call_button("call-notes", "notebook-pen", "Notes", if open { t.accent } else { t.overlay_strong }, if open { gpui::white() } else { t.text }, known, t)
-                                .when(known, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_notes(cx)))),
-                        )
-                    })
-                    .child({
-                        // Chat: the meeting's chat in a panel beside the stage,
-                        // with a count of what arrived while it was closed.
-                        let open = self.call_chat_open;
-                        let unseen = self.call_chat_unseen;
-                        let has_chat = self.call_chat_conv().is_some();
-                        div()
-                            .relative()
-                            .child(
-                                Self::call_button(
-                                    "call-chat",
-                                    "message-square",
-                                    "Chat",
-                                    if open { t.accent } else { t.overlay_strong },
-                                    if open { gpui::white() } else { t.text },
-                                    has_chat,
-                                    t,
-                                )
-                                .when(has_chat, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_chat(cx)))),
-                            )
-                            .when(!open && unseen > 0, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-4.))
-                                        .right(px(-6.))
-                                        .min_w(px(18.))
-                                        .h(px(18.))
-                                        .px(px(5.))
-                                        .rounded_full()
-                                        .bg(t.danger)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(11.))
-                                        .text_color(gpui::white())
-                                        .child(format!("{unseen}")),
-                                )
-                            })
-                    })
                     .child(
-                        Self::call_button("call-leave", "phone-off", "Leave", t.danger, gpui::white(), true, t)
+                        div()
+                            .id("call-leave")
+                            .w(px(64.))
+                            .h(px(44.))
+                            .rounded(px(10.))
+                            .bg(t.danger)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|d| d.opacity(0.85))
+                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Leave").build(window, cx))
+                            .child(icon("phone-off", 20., gpui::white()))
                             .on_click(cx.listener(|this, _, _, cx| this.end_call(cx))),
                     ),
             )
