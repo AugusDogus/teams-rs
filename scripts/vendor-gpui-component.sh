@@ -127,6 +127,15 @@ echo "vendor/gpui-component at $REV, $(ls patches/gpui-component-*.patch 2>/dev/
 #                                paragraphs of a message, where a paragraph
 #                                is a line. A group whose text already ends
 #                                a line adds none.
+#   gpui-component-word-drag-selection.patch
+#                                A double click selected a word (a triple
+#                                the run) as a fixed selection of the text
+#                                view's own, so a drag from it did nothing.
+#                                The click now begins a window selection
+#                                of that unit, and the run under the moving
+#                                pointer extends it by whole units in either
+#                                direction, as an editor's does; the view's
+#                                own multi-click state goes.
 #   gpui-component-window-selection-miss.patch
 #                                A press in blank space fell to the piece
 #                                above it, however far, and a stand-in there
