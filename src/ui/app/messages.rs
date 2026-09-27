@@ -1041,6 +1041,14 @@ impl AppRoot {
         } else {
             out.push_str(html_to_text(&m.html).trim());
         }
+        // The pictures, as their placeholders, after the text they were
+        // drawn under.
+        for n in 0..m.images.len() {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&Self::image_placeholder(n, m.images.len()));
+        }
         out
     }
 

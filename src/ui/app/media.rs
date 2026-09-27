@@ -1236,9 +1236,10 @@ impl AppRoot {
     }
 
     /// Rendered inline images for a message (only those already fetched).
-    /// Each picture is a selection participant copying `[Image]`; the
-    /// first carries `lead` (the message's context) ahead of it in a
-    /// selection spanning further, when the pictures are the message.
+    /// Each picture is a selection participant copying its placeholder
+    /// (see `image_placeholder`); the first carries `lead` (the message's
+    /// context) ahead of it in a selection spanning further, when the
+    /// pictures are the message.
     pub(super) fn render_msg_images(
         &self,
         msg: &MessageVm,
@@ -1247,22 +1248,30 @@ impl AppRoot {
         lead: Option<String>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let drawn: Vec<(String, AnyElement)> = msg
+        let drawn: Vec<(usize, String, AnyElement)> = msg
             .images
             .iter()
-            .filter_map(|im| Some((im.id.clone(), self.render_msg_image(im, t, max_w, cx)?)))
+            .enumerate()
+            .filter_map(|(n, im)| Some((n, im.id.clone(), self.render_msg_image(im, t, max_w, cx)?)))
             .collect();
         drawn
             .into_iter()
             .enumerate()
-            .map(|(i, (id, el))| {
+            .map(|(i, (n, id, el))| {
+                let label = Self::image_placeholder(n, msg.images.len());
                 let spanning = match (&lead, i) {
-                    (Some(lead), 0) => format!("{lead}[Image]"),
-                    _ => "[Image]".to_string(),
+                    (Some(lead), 0) => format!("{lead}{label}"),
+                    _ => label.clone(),
                 };
-                self.stand_in(msg, &format!("img-{}-{id}", msg.id), "[Image]", spanning, el)
+                self.stand_in(msg, &format!("img-{}-{id}", msg.id), &label, spanning, el)
             })
             .collect()
+    }
+
+    /// What a message's `n`th picture (of `count`) copies as: `[Image]`,
+    /// or `[Image 1]`, `[Image 2]` when the message has several.
+    pub(super) fn image_placeholder(n: usize, count: usize) -> String {
+        if count > 1 { format!("[Image {}]", n + 1) } else { "[Image]".to_string() }
     }
 
     fn render_msg_image(&self, im: &MsgImage, t: &Theme, max_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
