@@ -136,6 +136,21 @@ echo "vendor/gpui-component at $REV, $(ls patches/gpui-component-*.patch 2>/dev/
 #                                pointer extends it by whole units in either
 #                                direction, as an editor's does; the view's
 #                                own multi-click state goes.
+#   gpui-component-flow-single-run.patch
+#                                A paragraph with pictures in its text (our
+#                                inline emoji) was split into a selectable
+#                                run per piece of text, each knowing only
+#                                itself: a picture was a wall to a drag, a
+#                                word or paragraph under a click stopped at
+#                                it, and a copy left it out. The flow is one
+#                                run whose text is the whole paragraph's,
+#                                each picture standing in for its alt text
+#                                (an emoji is its character); its fragments
+#                                add their part to one selection, a picture
+#                                in the band is selected and tinted, and a
+#                                click's word or line is found in the whole
+#                                text with its ends resolved through the
+#                                fragments drawn.
 #   gpui-component-window-selection-miss.patch
 #                                A press in blank space fell to the piece
 #                                above it, however far, and a stand-in there

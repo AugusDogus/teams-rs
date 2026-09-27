@@ -1,0 +1,825 @@
+--- a/crates/ui/src/text/inline.rs
++++ b/crates/ui/src/text/inline.rs
+@@ -43,15 +43,24 @@
+     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+ 
+     state: Arc<Mutex<InlineState>>,
++    /// A fragment of a flow: where `text` starts in the state's text, which
++    /// is the whole flow's (pictures standing in for their alt text). Its
++    /// selection is merged into the state's rather than replacing it, and
++    /// a word or line under a click is found in the whole text.
++    fragment: Option<usize>,
+ }
+ 
+ /// The inline text state, used RefCell to keep the selection state.
+-#[derive(Debug, Default, PartialEq)]
++#[derive(Debug, Default)]
+ pub(crate) struct InlineState {
+     hovered_index: Option<usize>,
+     /// The text that actually rendering, matched with selection.
+     pub(super) text: SharedString,
+     pub(super) selection: Option<Selection>,
++    /// How the text was drawn this frame, in pieces: a flow's fragments (a
++    /// run of text on one line, a picture), each with the range of the
++    /// text it stands for and where its characters sit on screen.
++    pub(super) fragments: Vec<FragmentGeometry>,
+ }
+ 
+ impl InlineState {
+@@ -59,6 +68,52 @@
+     pub(crate) fn set_text(&mut self, text: SharedString) {
+         self.text = text;
+     }
++
++    /// Adds `range` (in the state's text) to the selection.
++    pub(super) fn add_selection(&mut self, range: Range<usize>) {
++        self.selection = Some(match &self.selection {
++            Some(current) => (current.start.min(range.start)..current.end.max(range.end)).into(),
++            None => range.into(),
++        });
++    }
++
++    /// The window point of `offset` in the text, from the fragments drawn:
++    /// at the end of the fragment ending there when `at_end`, at the start
++    /// of the one beginning there otherwise.
++    pub(super) fn point_for_offset(&self, offset: usize, at_end: bool) -> Option<Point<Pixels>> {
++        let fragment = self.fragments.iter().find(|f| {
++            if at_end {
++                f.range.start < offset && offset <= f.range.end
++            } else {
++                f.range.start <= offset && offset < f.range.end
++            }
++        })?;
++        match &fragment.kind {
++            FragmentKind::Text { positions, end } => {
++                if offset == fragment.range.end {
++                    return Some(*end);
++                }
++                positions.iter().find(|(at, _)| *at == offset).map(|(_, p)| *p)
++            }
++            FragmentKind::Picture { bounds } => Some(if at_end { bounds.top_right() } else { bounds.origin }),
++        }
++    }
++}
++
++/// One piece of a flow as drawn, and the range of the flow's text it is.
++#[derive(Debug)]
++pub(super) struct FragmentGeometry {
++    pub(super) range: Range<usize>,
++    pub(super) kind: FragmentKind,
++}
++
++#[derive(Debug)]
++pub(super) enum FragmentKind {
++    /// Text: each character's offset in the flow's text and its window
++    /// point, and the point after the last.
++    Text { positions: Vec<(usize, Point<Pixels>)>, end: Point<Pixels> },
++    /// A picture, at its window bounds.
++    Picture { bounds: Bounds<Pixels> },
+ }
+ 
+ impl Inline {
+@@ -82,6 +137,30 @@
+             styled_text: StyledText::new(text),
+             link_click_handler,
+             state,
++            fragment: None,
++        }
++    }
++
++    /// A fragment of a flow: `text` is the part of `state`'s text from
++    /// `offset`, drawn on its own.
++    pub(super) fn fragment(
++        id: impl Into<ElementId>,
++        state: Arc<Mutex<InlineState>>,
++        offset: usize,
++        text: SharedString,
++        links: Vec<(Range<usize>, LinkMark)>,
++        highlights: Vec<(Range<usize>, HighlightStyle)>,
++        link_click_handler: Option<Arc<LinkClickHandlerFn>>,
++    ) -> Self {
++        Self {
++            id: id.into(),
++            links: Rc::new(links),
++            highlights,
++            text: text.clone(),
++            styled_text: StyledText::new(text),
++            link_click_handler,
++            state,
++            fragment: Some(offset),
+         }
+     }
+ 
+@@ -401,6 +480,25 @@
+             }
+         }
+ 
++        if let Some(offset) = self.fragment
++            && let Ok(mut state) = self.state.lock()
++        {
++            let layout = self.styled_text.layout();
++            let mut positions = Vec::new();
++            let mut at = 0;
++            for c in self.text.chars() {
++                if let Some(p) = layout.position_for_index(at) {
++                    positions.push((offset + at, p));
++                }
++                at += c.len_utf8();
++            }
++            let end = layout.position_for_index(self.text.len()).unwrap_or(bounds.top_right());
++            state.fragments.push(FragmentGeometry {
++                range: offset..offset + self.text.len(),
++                kind: FragmentKind::Text { positions, end },
++            });
++        }
++
+         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+         hitbox
+     }
+@@ -429,7 +527,16 @@
+         let (is_selectable, is_selection, selection) =
+             self.layout_selections(&text_layout, window, cx);
+ 
+-        state.selection = selection;
++        match self.fragment {
++            // The flow's selection is the union of its fragments' (the flow
++            // cleared it as its paint began).
++            Some(offset) => {
++                if let Some(local) = &selection {
++                    state.add_selection(offset + local.start..offset + local.end);
++                }
++            }
++            None => state.selection = selection.clone(),
++        }
+ 
+         if is_selection || is_selectable {
+             window.set_cursor_style(CursorStyle::IBeam, &hitbox);
+@@ -449,7 +556,7 @@
+             }
+         }
+ 
+-        if let Some(selection) = &state.selection {
++        if let Some(selection) = &selection {
+             Self::paint_selection(selection, &text_layout, &bounds, window, cx);
+         }
+ 
+@@ -469,6 +576,8 @@
+                 let hitbox = hitbox.clone();
+                 let text_layout = text_layout.clone();
+                 let text = self.text.clone();
++                let inline_state = self.state.clone();
++                let fragment = self.fragment;
+                 move |event: &MouseDownEvent, phase, window, cx| {
+                     if !phase.bubble()
+                         || !hitbox.is_hovered(window)
+@@ -487,7 +596,7 @@
+                         _ => return,
+                     };
+                     let Some((start, end)) =
+-                        unit_points(&text, &text_layout, hitbox.bounds, event.position, unit)
++                        unit_points(&text, &text_layout, hitbox.bounds, event.position, unit, &inline_state, fragment)
+                     else {
+                         return;
+                     };
+@@ -505,6 +614,8 @@
+             let hitbox = hitbox.clone();
+             let text_layout = text_layout.clone();
+             let text = self.text.clone();
++            let inline_state = self.state.clone();
++            let fragment = self.fragment;
+             let mut hovered_index = state.hovered_index;
+             move |event: &MouseMoveEvent, phase, window, cx| {
+                 if !phase.bubble() || !hitbox.is_hovered(window) {
+@@ -514,7 +625,7 @@
+                 if event.pressed_button == Some(MouseButton::Left)
+                     && let Some(unit) = gpui_base::TextSelection::unit_drag(window, cx)
+                     && let Some((start, end)) =
+-                        unit_points(&text, &text_layout, hitbox.bounds, event.position, unit)
++                        unit_points(&text, &text_layout, hitbox.bounds, event.position, unit, &inline_state, fragment)
+                 {
+                     gpui_base::TextSelection::extend_by_unit(start, end, event.position, window, cx);
+                 }
+@@ -573,12 +684,17 @@
+ }
+ 
+ /// The two ends, as window points, of the `unit` under `pos` in this run.
++/// For a fragment of a flow (`fragment` its offset in the flow's text), the
++/// unit is found in the whole flow's text, a picture in it standing for its
++/// alt text, and its ends may lie in other fragments.
+ fn unit_points(
+     text: &str,
+     text_layout: &TextLayout,
+     bounds: Bounds<Pixels>,
+     pos: Point<Pixels>,
+     unit: TextSelectionUnit,
++    state: &Arc<Mutex<InlineState>>,
++    fragment: Option<usize>,
+ ) -> Option<(Point<Pixels>, Point<Pixels>)> {
+     if !bounds.contains(&pos) {
+         return None;
+@@ -586,11 +702,23 @@
+ 
+     let offset = text_layout.index_for_position(pos).ok()?;
+ 
++    if let Some(fragment_offset) = fragment {
++        let state = state.lock().ok()?;
++        let whole = state.text.as_ref();
++        let range = match unit {
++            TextSelectionUnit::Word => word_range_at(whole, fragment_offset + offset)?,
++            TextSelectionUnit::Line => {
++                if whole.is_empty() {
++                    return None;
++                }
++                0..whole.len()
++            }
++        };
++        return Some((state.point_for_offset(range.start, false)?, state.point_for_offset(range.end, true)?));
++    }
++
+     let range = match unit {
+         TextSelectionUnit::Word => word_range_at(text, offset)?,
+-        // Known limitation: a paragraph maps to a single Inline run here. When a
+-        // paragraph embeds an inline image it is split into multiple Inline runs,
+-        // so triple-click only selects the run on the clicked side of the image.
+         TextSelectionUnit::Line => {
+             if text.is_empty() {
+                 return None;
+@@ -605,7 +733,7 @@
+ }
+ 
+ /// Check if a `pos` is within a `bounds`, considering multi-line selections.
+-fn point_in_text_selection(
++pub(super) fn point_in_text_selection(
+     pos: Point<Pixels>,
+     char_width: Pixels,
+     selection_start: Point<Pixels>,
+--- a/crates/ui/src/text/inline_flow.rs
++++ b/crates/ui/src/text/inline_flow.rs
+@@ -6,33 +6,40 @@
+ use gpui::{
+     AbsoluteLength, AnyElement, App, AvailableSpace, Bounds, DefiniteLength, Element, ElementId,
+     GlobalElementId, HighlightStyle, InspectorElementId, InteractiveElement as _, IntoElement,
+-    LayoutId, ObjectFit, Pixels, ShapedLine, SharedString,
++    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, ShapedLine, SharedString,
+     SharedUri, Size, StatefulInteractiveElement as _, Styled, StyledImage as _, TextRun, TextStyle,
+     WhiteSpace, Window, img, point, prelude::FluentBuilder as _, px, relative, size,
+ };
+ 
++use gpui_base::TextSelectionUnit;
++
+ use crate::{
++    ActiveTheme as _, global_state::UiGlobalState,
+     text::text_view::{LinkClickHandlerFn, handle_link_click},
+     tooltip::Tooltip,
+ };
+ 
+ use super::{
+-    inline::{Inline, InlineState},
++    inline::{FragmentGeometry, FragmentKind, Inline, InlineState, point_in_text_selection},
+     node::LinkMark,
++    selection::word_range_at,
+     utils::image_source,
+ };
+ 
+-const IMAGE_LEN: usize = 1;
+-
++/// A paragraph with pictures in its text, laid out on shared lines. For
++/// selection it is one run: `state` holds the whole text, each picture
++/// standing in for its alt text (an emoji is its character), so a drag, a
++/// double or triple click and a copy go through pictures as through any
++/// character.
+ pub(super) struct InlineFlow {
+     id: ElementId,
+     items: Vec<InlineFlowItem>,
+     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
++    state: Arc<Mutex<InlineState>>,
+ }
+ 
+ pub(super) enum InlineFlowItem {
+     Text {
+-        state: Arc<Mutex<InlineState>>,
+         text: SharedString,
+         links: Vec<(Range<usize>, LinkMark)>,
+         highlights: Vec<(Range<usize>, HighlightStyle)>,
+@@ -41,11 +48,23 @@
+         url: SharedUri,
+         link: Option<LinkMark>,
+         title: String,
++        /// What the picture stands for in the text (its alt).
++        alt: SharedString,
+         width: Option<DefiniteLength>,
+         height: Option<DefiniteLength>,
+     },
+ }
+ 
++impl InlineFlowItem {
++    /// The item's length in the flow's text.
++    fn len(&self) -> usize {
++        match self {
++            InlineFlowItem::Text { text, .. } => text.len(),
++            InlineFlowItem::Image { alt, .. } => alt.len(),
++        }
++    }
++}
++
+ #[derive(Default)]
+ pub(crate) struct InlineFlowLayoutState {
+     layout: Arc<Mutex<Option<InlineFlowLayout>>>,
+@@ -83,6 +102,7 @@
+     },
+     Image {
+         url: SharedUri,
++        len: usize,
+         width: Option<DefiniteLength>,
+         height: Option<DefiniteLength>,
+     },
+@@ -108,15 +128,28 @@
+     pub(super) fn new(
+         id: impl Into<ElementId>,
+         items: Vec<InlineFlowItem>,
++        state: Arc<Mutex<InlineState>>,
+         link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+     ) -> Self {
+         Self {
+             id: id.into(),
+             items,
+             link_click_handler,
++            state,
+         }
+     }
+ 
++    /// Where each item starts in the flow's text.
++    fn item_offsets(&self) -> Vec<usize> {
++        let mut offsets = Vec::with_capacity(self.items.len());
++        let mut at = 0;
++        for item in &self.items {
++            offsets.push(at);
++            at += item.len();
++        }
++        offsets
++    }
++
+     fn image_element(
+         ix: usize,
+         url: &SharedUri,
+@@ -174,7 +207,7 @@
+ 
+ impl Element for InlineFlow {
+     type RequestLayoutState = InlineFlowLayoutState;
+-    type PrepaintState = Vec<AnyElement>;
++    type PrepaintState = InlineFlowPrepaint;
+ 
+     fn id(&self) -> Option<ElementId> {
+         Some(self.id.clone())
+@@ -198,7 +231,7 @@
+             .iter()
+             .enumerate()
+             .map(|(ix, item)| match item {
+-                MeasureItem::Image { url, width, height } => Some(measure_image_size(
++                MeasureItem::Image { url, width, height, .. } => Some(measure_image_size(
+                     ix,
+                     url,
+                     *width,
+@@ -264,6 +297,11 @@
+             .and_then(|layout| layout.as_ref().map(|layout| layout.fragments.clone()))
+             .unwrap_or_default();
+         let mut elements = Vec::with_capacity(fragments.len());
++        let offsets = self.item_offsets();
++        if let Ok(mut state) = self.state.lock() {
++            state.fragments.clear();
++        }
++        let mut pictures = Vec::new();
+ 
+         for fragment in fragments {
+             match fragment {
+@@ -277,21 +315,11 @@
+                     highlights,
+                     ..
+                 } => {
+-                    let state = match &self.items[item_ix] {
+-                        InlineFlowItem::Text {
+-                            state,
+-                            text: source,
+-                            ..
+-                        } if source_range == (0..source.len()) => state.clone(),
+-                        _ => Arc::new(Mutex::new(InlineState::default())),
+-                    };
+-                    if let Ok(mut state) = state.lock() {
+-                        state.set_text(text);
+-                    }
+-
+-                    let mut element = Inline::new(
++                    let mut element = Inline::fragment(
+                         elements.len(),
+-                        state,
++                        self.state.clone(),
++                        offsets[item_ix] + source_range.start,
++                        text,
+                         links,
+                         highlights,
+                         self.link_click_handler.clone(),
+@@ -337,11 +365,17 @@
+                         cx,
+                     );
+                     elements.push(element);
++                    let picture_bounds = Bounds::new(bounds.origin + origin, fragment_size);
++                    let range = offsets[item_ix]..offsets[item_ix] + self.items[item_ix].len();
++                    pictures.push((range.clone(), picture_bounds));
++                    if let Ok(mut state) = self.state.lock() {
++                        state.fragments.push(FragmentGeometry { range, kind: FragmentKind::Picture { bounds: picture_bounds } });
++                    }
+                 }
+             }
+         }
+ 
+-        elements
++        InlineFlowPrepaint { elements, pictures }
+     }
+ 
+     fn paint(
+@@ -354,9 +388,113 @@
+         window: &mut Window,
+         cx: &mut App,
+     ) {
+-        for element in prepaint {
++        // The frame's selection is gathered afresh: each text fragment adds
++        // its part as it paints, and the pictures theirs below.
++        if let Ok(mut state) = self.state.lock() {
++            state.selection = None;
++        }
++        for element in &mut prepaint.elements {
+             element.paint(window, cx);
+         }
++        self.paint_picture_selections(&prepaint.pictures, window, cx);
++    }
++}
++
++/// The flow's elements for the frame, and its pictures with the range of
++/// the text each stands for.
++pub(crate) struct InlineFlowPrepaint {
++    elements: Vec<AnyElement>,
++    pictures: Vec<(Range<usize>, Bounds<Pixels>)>,
++}
++
++impl InlineFlow {
++    /// A picture in the selection's band is selected as a character of the
++    /// text is: it joins the flow's selection and is tinted.
++    fn paint_picture_selections(&self, pictures: &[(Range<usize>, Bounds<Pixels>)], window: &mut Window, cx: &mut App) {
++        if pictures.is_empty() {
++            return;
++        }
++        let Some(text_view_state) = UiGlobalState::global(cx).text_view_state().cloned() else {
++            return;
++        };
++        let (all, band) = {
++            let view = text_view_state.read(cx);
++            if !view.is_selectable() {
++                return;
++            }
++            (view.is_all_selected(), view.selection_points(cx))
++        };
++        let line_height = window.line_height();
++        let mut selected = Vec::new();
++        for (range, bounds) in pictures {
++            let hit = all
++                || band.is_some_and(|(start, end)| {
++                    point_in_text_selection(bounds.origin, bounds.size.width, start, end, line_height)
++                });
++            if hit {
++                selected.push((range.clone(), *bounds));
++            }
++        }
++        if let Ok(mut state) = self.state.lock() {
++            for (range, _) in &selected {
++                state.add_selection(range.clone());
++            }
++        }
++        for (_, bounds) in &selected {
++            window.paint_quad(gpui::fill(*bounds, cx.theme().selection));
++        }
++        // A press on a picture is a press on text.
++        text_view_state.update(cx, |state, _| {
++            state.selection_adapter.register_inline(pictures.iter().map(|(_, b)| *b).collect());
++        });
++
++        // A double click on a picture takes it as the word it is (a triple
++        // the whole paragraph), and a drag by units reaching one extends to
++        // it, as over any character of the text.
++        let pictures: Vec<(Range<usize>, Bounds<Pixels>)> = pictures.to_vec();
++        let unit_points = {
++            let state = self.state.clone();
++            let pictures = pictures.clone();
++            move |position: Point<Pixels>, unit: TextSelectionUnit| -> Option<(Point<Pixels>, Point<Pixels>)> {
++                let (range, _) = pictures.iter().find(|(_, bounds)| bounds.contains(&position))?;
++                let state = state.lock().ok()?;
++                let range = match unit {
++                    TextSelectionUnit::Word => word_range_at(state.text.as_ref(), range.start)?,
++                    TextSelectionUnit::Line => 0..state.text.len(),
++                };
++                Some((state.point_for_offset(range.start, false)?, state.point_for_offset(range.end, true)?))
++            }
++        };
++        let current_view = window.current_view();
++        window.on_mouse_event({
++            let unit_points = unit_points.clone();
++            move |event: &MouseDownEvent, phase, window, cx| {
++                if !phase.bubble() || event.button != MouseButton::Left {
++                    return;
++                }
++                let unit = match event.click_count {
++                    2 => TextSelectionUnit::Word,
++                    3 => TextSelectionUnit::Line,
++                    _ => return,
++                };
++                let Some((start, end)) = unit_points(event.position, unit) else {
++                    return;
++                };
++                gpui_base::GlobalState::suppress_text_selection(cx);
++                gpui_base::TextSelection::begin_unit_drag(unit, start, end, window, cx);
++                cx.notify(current_view);
++            }
++        });
++        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
++            if !phase.bubble() || event.pressed_button != Some(MouseButton::Left) {
++                return;
++            }
++            if let Some(unit) = gpui_base::TextSelection::unit_drag(window, cx)
++                && let Some((start, end)) = unit_points(event.position, unit)
++            {
++                gpui_base::TextSelection::extend_by_unit(start, end, event.position, window, cx);
++            }
++        });
+     }
+ }
+ 
+@@ -364,7 +502,6 @@
+     fn from(item: &InlineFlowItem) -> Self {
+         match item {
+             InlineFlowItem::Text {
+-                state: _,
+                 text,
+                 links,
+                 highlights,
+@@ -375,9 +512,10 @@
+                 highlights: highlights.clone(),
+             },
+             InlineFlowItem::Image {
+-                url, width, height, ..
++                url, alt, width, height, ..
+             } => MeasureItem::Image {
+                 url: url.clone(),
++                len: alt.len(),
+                 width: *width,
+                 height: *height,
+             },
+@@ -389,7 +527,7 @@
+     fn len(&self) -> usize {
+         match self {
+             MeasureItem::Text { text, .. } => text.len(),
+-            MeasureItem::Image { .. } => IMAGE_LEN,
++            MeasureItem::Image { len, .. } => *len,
+         }
+     }
+ }
+@@ -463,7 +601,7 @@
+                         });
+                     }
+                 }
+-                MeasureItem::Image { .. } => {
++                MeasureItem::Image { len, .. } => {
+                     if line_range.start <= item_start && item_end <= line_range.end {
+                         let size = image_sizes[item_ix]
+                             .expect("image size should be measured before layout");
+@@ -473,7 +611,7 @@
+                             item_ix,
+                             kind: LineFragmentKind::Image,
+                             size,
+-                            source_range: 0..IMAGE_LEN,
++                            source_range: 0..*len,
+                         });
+                     }
+                 }
+--- a/crates/ui/src/text/node.rs
++++ b/crates/ui/src/text/node.rs
+@@ -544,65 +544,6 @@
+     out
+ }
+ 
+-/// How a selection covers one rendered run, so the caller can tell whether it
+-/// continues into an adjacent inline image.
+-#[derive(Default)]
+-struct RunSelection {
+-    emitted: bool,
+-    at_start: bool,
+-    at_end: bool,
+-}
+-
+-/// Emit the selected part of one rendered run, preceded by the images the
+-/// selection has run into. `run` holds the run's children with their offset
+-/// into the run's concatenated text.
+-fn emit_run(
+-    state: &Arc<Mutex<InlineState>>,
+-    run: &[(usize, &InlineNode)],
+-    pending_images: &mut Vec<String>,
+-    out: &mut String,
+-) -> RunSelection {
+-    let mut selected = RunSelection::default();
+-    let Ok(state) = state.lock() else {
+-        return selected;
+-    };
+-    let Some(selection) = &state.selection else {
+-        return selected;
+-    };
+-    if selection.start >= selection.end {
+-        return selected;
+-    }
+-
+-    selected.at_start = selection.start == 0;
+-    selected.at_end = selection.end >= state.text.len();
+-
+-    for (start, child) in run {
+-        let end = start + child.text.len();
+-        let lo = selection.start.max(*start);
+-        let hi = selection.end.min(end);
+-        if lo >= hi {
+-            continue;
+-        }
+-
+-        if !selected.emitted {
+-            if selected.at_start {
+-                out.push_str(&pending_images.join(""));
+-            }
+-            pending_images.clear();
+-        }
+-        selected.emitted = true;
+-
+-        out.push_str(&reconstruct_markdown(
+-            &child.text,
+-            &child.marks,
+-            (lo - start)..(hi - start),
+-        ));
+-    }
+-
+-    selected
+-}
+-
+-/// The Markdown source for an inline image, e.g. `![alt](url "title")`.
+ fn image_markdown(image: &ImageNode) -> String {
+     let alt = image.alt.clone().unwrap_or_default();
+     let title = image
+@@ -884,62 +825,47 @@
+     /// instead of the rendered text, using each inline node's `marks` (see
+     /// [`reconstruct_markdown`]).
+     ///
+-    /// Selection offsets index an `InlineState.text`, and one such state spans
+-    /// *several* children: [`Paragraph::render`] concatenates children until it
+-    /// hits an inline image, stores that run in the image child's state, then
+-    /// starts over; whatever follows the last image is stored in `self.state`.
+-    /// So walk the children in the same runs and map each selected byte back to
+-    /// the child it was rendered from — mapping against a single child's text
+-    /// would attribute the same offsets to children in other runs.
+-    ///
+-    /// An image has no selection of its own, so it is emitted when the
+-    /// selection runs into it: reaching the end of the run before it, and
+-    /// starting at the beginning of the run after it. A paragraph that begins
+-    /// or ends with an image has no run on that side, which counts as reaching
+-    /// it.
++    /// The selection is a range of the paragraph's text (see
++    /// [`text`](Self::text)), which a picture is part of as its alt: a
++    /// picture the selection covers any of is emitted as its markdown, and a
++    /// text node the part of it that is selected.
+     pub(super) fn selected_source(&self) -> String {
++        let Ok(state) = self.state.lock() else {
++            return String::new();
++        };
++        let Some(selection) = &state.selection else {
++            return String::new();
++        };
++        if selection.start >= selection.end {
++            return String::new();
++        }
+         let mut source = String::new();
+-        let mut pending_images: Vec<String> = Vec::new();
+-        let mut run: Vec<(usize, &InlineNode)> = Vec::new();
+         let mut offset = 0;
+-        let mut enters_image = true;
+-
+         for child in self.children.iter() {
+-            let Some(image) = &child.image else {
+-                run.push((offset, child));
+-                offset += child.text.len();
+-                continue;
++            let len = match &child.image {
++                Some(image) => image_stand_in(image).len(),
++                None => child.text.len(),
+             };
+-
+-            // The run before an image is stored in that image's own state.
+-            let run_before = !run.is_empty();
+-            let selected = emit_run(&child.state, &run, &mut pending_images, &mut source);
+-            if run_before {
+-                enters_image = selected.emitted && selected.at_end;
+-            }
+-            if enters_image {
+-                pending_images.push(image_markdown(image));
+-            } else {
+-                pending_images.clear();
++            let (lo, hi) = (selection.start.max(offset), selection.end.min(offset + len));
++            if lo < hi {
++                match &child.image {
++                    Some(image) => source.push_str(&image_markdown(image)),
++                    None => source.push_str(&reconstruct_markdown(&child.text, &child.marks, (lo - offset)..(hi - offset))),
++                }
+             }
+-
+-            run.clear();
+-            offset = 0;
+-        }
+-
+-        let trailing = emit_run(&self.state, &run, &mut pending_images, &mut source);
+-        // Trailing images have no run after them to flush them.
+-        if !trailing.emitted && enters_image && !source.is_empty() {
+-            source.push_str(&pending_images.join(""));
++            offset += len;
+         }
+-
+         source
+     }
+ 
++    /// The paragraph's text, each picture in it standing in for its alt.
+     pub(super) fn text(&self) -> String {
+         let mut text = String::new();
+         for node in self.children.iter() {
+-            text.push_str(&node.text);
++            match &node.image {
++                Some(image) => text.push_str(&image_stand_in(image)),
++                None => text.push_str(&node.text),
++            }
+         }
+         text
+     }
+@@ -1404,6 +1330,7 @@
+             return InlineFlow::new(
+                 span.unwrap_or_default(),
+                 self.inline_flow_items(node_cx, cx),
++                self.state.clone(),
+                 node_cx.link_click_handler.clone(),
+             )
+             .into_any_element();
+@@ -1586,11 +1513,7 @@
+ 
+             if let Some(image) = &inline_node.image {
+                 if !text.is_empty() {
+-                    if let Ok(mut state) = inline_node.state.lock() {
+-                        state.set_text(text.clone().into());
+-                    }
+                     items.push(InlineFlowItem::Text {
+-                        state: inline_node.state.clone(),
+                         text: text.clone().into(),
+                         links: links.clone(),
+                         highlights: highlights.clone(),
+@@ -1601,6 +1524,7 @@
+                     url: image.url.clone(),
+                     link: image.link.clone(),
+                     title: image.title(),
++                    alt: image_stand_in(image).into(),
+                     width: image.width,
+                     height: image.height,
+                 });
+@@ -1669,21 +1593,32 @@
+         }
+ 
+         if !text.is_empty() {
+-            if let Ok(mut state) = self.state.lock() {
+-                state.set_text(text.clone().into());
+-            }
+             items.push(InlineFlowItem::Text {
+-                state: self.state.clone(),
+                 text: text.into(),
+                 links,
+                 highlights,
+             });
+         }
+ 
++        // The flow is one run for selection: its text is the whole
++        // paragraph's, each picture standing in for its alt.
++        if let Ok(mut state) = self.state.lock() {
++            state.set_text(self.text().into());
++        }
++
+         items
+     }
+ }
+ 
++/// What a picture stands for in its paragraph's text: its alt (an emoji's
++/// picture has the emoji), or a space when it has none.
++pub(super) fn image_stand_in(image: &ImageNode) -> String {
++    match image.alt.as_deref().map(str::trim) {
++        Some(alt) if !alt.is_empty() => alt.to_string(),
++        _ => " ".to_string(),
++    }
++}
++
+ impl Paragraph {
+     fn to_markdown(&self) -> String {
+         let mut text = self
