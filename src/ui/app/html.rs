@@ -94,7 +94,8 @@ pub(super) fn emoji_to_teams_markup(html: &str) -> String {
             match known_emoji(&table, rest) {
                 Some((unicode, key, title)) => {
                     out.push_str(&format!(
-                        r#"<img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="{key}" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png" title="{}" alt="{unicode}" style="width:20px; height:20px">"#,
+                        r#"<img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="{key}" src="{}" title="{}" alt="{unicode}" style="width:20px; height:20px">"#,
+                        emoticon_asset_url(key, "20_f"),
                         escape_text(title)
                     ));
                     rest = &rest[unicode.len()..];
@@ -382,9 +383,38 @@ const FLUENT_PICTURE_START: &str = "<span><img src=\"https://statics.teams.cdn.o
 /// An inline Fluent emoji picture for the HTML renderer, wrapped so it flows
 /// with the text around it; `alt` is the Unicode fallback.
 pub(super) fn fluent_emoji_img(key: &str, unicode: &str) -> String {
-    format!(
-        r#"<span><img src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png" width="20" height="20" alt="{unicode}"></span>"#
-    )
+    format!(r#"<span><img src="{}" width="20" height="20" alt="{unicode}"></span>"#, emoticon_asset_url(key, "20_f"))
+}
+
+/// An emoticon key split from its skin tone: `yes-tone1` is `yes` at tone
+/// 1 (the lightest of five), as the web client names a toned emoji or
+/// reaction.
+pub(super) fn split_tone(key: &str) -> (&str, Option<u8>) {
+    match key.rsplit_once("-tone") {
+        Some((base, tone)) if !base.is_empty() => match tone.parse::<u8>() {
+            Ok(n) if (1..=5).contains(&n) => (base, Some(n)),
+            _ => (key, None),
+        },
+        _ => (key, None),
+    }
+}
+
+/// The CDN's picture of an emoticon: `frame` is `20_f`, `40_f` or
+/// `40_anim_f`. A toned key's picture is the base's at that tone, which
+/// the CDN files as `_s2` to `_s6` (checked 2026-09-28: `_s1` does not
+/// exist, `_s2` is the lightest).
+pub(super) fn emoticon_asset_url(key: &str, frame: &str) -> String {
+    let (base, tone) = split_tone(key);
+    let suffix = tone.map(|n| format!("_s{}", n + 1)).unwrap_or_default();
+    format!("https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{base}/default/{frame}{suffix}.png")
+}
+
+/// `glyph` at skin tone `n` (1 to 5): the Unicode modifier appended.
+pub(super) fn toned_glyph(glyph: &str, n: u8) -> String {
+    match char::from_u32(0x1F3FA + u32::from(n)) {
+        Some(modifier) => format!("{glyph}{modifier}"),
+        None => glyph.to_string(),
+    }
 }
 
 /// Extract the AMS object id from an image src (`.../objects/<id>/views/...`).
@@ -412,6 +442,17 @@ pub(super) fn escape_text(s: &str) -> String {
 #[cfg(test)]
 mod message_html_tests {
     use super::*;
+
+    #[test]
+    fn toned_keys_take_the_cdn_tone_suffix() {
+        assert_eq!(split_tone("yes-tone1"), ("yes", Some(1)));
+        assert_eq!(split_tone("yes"), ("yes", None));
+        assert_eq!(split_tone("yes-tone9"), ("yes-tone9", None));
+        assert!(emoticon_asset_url("yes-tone1", "40_f").ends_with("/emoticons/yes/default/40_f_s2.png"));
+        assert!(emoticon_asset_url("yes-tone5", "40_anim_f").ends_with("/emoticons/yes/default/40_anim_f_s6.png"));
+        assert!(emoticon_asset_url("like", "20_f").ends_with("/emoticons/like/default/20_f.png"));
+        assert_eq!(toned_glyph("👍", 1), "👍🏻");
+    }
 
     #[test]
     fn an_emoticon_span_around_a_picture_keeps_its_text() {

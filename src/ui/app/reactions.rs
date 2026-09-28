@@ -41,9 +41,7 @@ impl AppRoot {
         self.spawn_api(
             cx,
             async move {
-                let url = format!(
-                    "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{fetch_key}/default/40_anim_f.png"
-                );
+                let url = super::html::emoticon_asset_url(&fetch_key, "40_anim_f");
                 let strip = client.fetch_public(&url).await?;
                 emoji_strip_to_gif(&strip, matte)
             },
@@ -618,12 +616,18 @@ impl AppRoot {
     /// built-in set before it loads). Two keys can share one: "like" and
     /// "yes" are both a thumbs up.
     fn reaction_glyph(&self, key: &str) -> Option<String> {
-        self.emoji_catalog
+        let (base, tone) = super::html::split_tone(key);
+        let glyph = self
+            .emoji_catalog
             .iter()
             .flat_map(|c| c.emoticons.iter())
-            .find(|e| e.id == key)
+            .find(|e| e.id == base)
             .and_then(|e| e.unicode.clone())
-            .or_else(|| REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| g.to_string()))
+            .or_else(|| REACTION_SET.iter().find(|(k, _)| *k == base).map(|(_, g)| g.to_string()))?;
+        Some(match tone {
+            Some(n) => super::html::toned_glyph(&glyph, n),
+            None => glyph,
+        })
     }
 
     /// The first `n` of `keys` that draw differently from each other.
@@ -648,7 +652,7 @@ impl AppRoot {
 
     /// Insert an emoji (by catalog key) into the composer at the cursor.
     pub(super) fn insert_emoji_into_composer(&mut self, key: &str, cx: &mut Context<Self>) {
-        let glyph = self.emoji_unicode.get(key).cloned().unwrap_or_else(|| reaction_fallback(key).to_string());
+        let glyph = glyph_for(&self.emoji_unicode, key);
         chat!(self).composer_insert_pending = Some(glyph);
         cx.notify();
     }
@@ -761,16 +765,27 @@ pub(super) fn reaction_face(
     match images.get(key) {
         Some(img) => gpui::img(img.clone()).size(px(size)).into_any_element(),
         None if key.contains(';') => div().size(px(size)).into_any_element(),
-        None => {
-            let glyph = unicode.get(key).cloned().unwrap_or_else(|| reaction_fallback(key).to_string());
-            div().text_size(px(size - 2.)).child(glyph).into_any_element()
-        }
+        None => div().text_size(px(size - 2.)).child(glyph_for(unicode, key)).into_any_element(),
     }
 }
 
 /// The CDN's static 40 px frame of a Fluent emoji.
 pub(super) fn emoticon_art_url(key: &str) -> String {
-    format!("https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{key}/default/40_f.png")
+    super::html::emoticon_asset_url(key, "40_f")
+}
+
+/// A key's Unicode from `unicode` (the catalog's), a toned key's from its
+/// base with the tone's modifier, else the built-in set's, else a thumb.
+pub(super) fn glyph_for(unicode: &HashMap<String, String>, key: &str) -> String {
+    if let Some(g) = unicode.get(key) {
+        return g.clone();
+    }
+    let (base, tone) = super::html::split_tone(key);
+    let glyph = unicode.get(base).cloned().unwrap_or_else(|| reaction_fallback(base).to_string());
+    match tone {
+        Some(n) => super::html::toned_glyph(&glyph, n),
+        None => glyph,
+    }
 }
 
 pub(super) const PICKER_COLS: usize = 9;
