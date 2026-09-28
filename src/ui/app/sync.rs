@@ -1067,9 +1067,25 @@ impl AppRoot {
                         reflow_log(&format!("page handled in {:.1} ms", handled_at.elapsed().as_secs_f32() * 1000.));
                     }
                     Err(e) => {
+                        let text = format!("{e:#}");
+                        log::warn!("messages of {conv_for_check} not loaded: {text}");
+                        // A meeting of another organization drops us from its
+                        // roster when it ends, and its messages with it; what
+                        // was read while we were in it is shown from the cache.
+                        let gone = text.contains("AclCheckFailed");
                         if !silent {
                             chat!(this).loading_messages_since = None;
-                            this.status = Some(format!("Failed to load messages: {e}"));
+                            this.status = Some(if gone {
+                                "This chat is no longer available to you: the meeting was another organization's and has ended. Messages from while you were in it are shown.".into()
+                            } else {
+                                format!("Failed to load messages: {e}")
+                            });
+                        }
+                        // Opening the chat still reads it: the read horizon
+                        // takes the listed last message, and the service
+                        // accepts it for a chat it no longer lets us read.
+                        if !silent || chat!(this).read_sent.is_none() {
+                            this.mark_open_conversation_read(cx);
                         }
                     }
                 }

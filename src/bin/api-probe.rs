@@ -138,6 +138,28 @@ async fn main() -> Result<()> {
                 println!("  {} {:?} {:?} ({} items)", folder.id, folder.name, folder.folder_type, folder.conversation_folder_items.len());
             }
         }
+        "chat" => {
+            // One chat's object from /updates, whole.
+            let conv = std::env::args().nth(2).context("chat <conv>")?;
+            let text = client.list_updates_raw().await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            for key in ["chats", "channels"] {
+                for c in v.get(key).and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                    if c.get("id").and_then(|x| x.as_str()) == Some(conv.as_str()) {
+                        println!("{}", serde_json::to_string_pretty(&c)?);
+                    }
+                }
+            }
+        }
+        "mark-read" => {
+            // Our own read horizon on a chat, as opening it in the app sets it.
+            let conv = std::env::args().nth(2).context("mark-read <conv> <message id>")?;
+            let id: i64 = std::env::args().nth(3).context("mark-read <conv> <message id>")?.parse()?;
+            match client.set_consumption_horizon(&conv, id).await {
+                Ok(()) => println!("horizon set to {id}"),
+                Err(e) => println!("horizon not set: {e:#}"),
+            }
+        }
         "unread-state" => {
             // What the service calls unread right now: chats and channels
             // from /updates, and the newest activity feed rows.
@@ -197,6 +219,29 @@ async fn main() -> Result<()> {
         "calendars" => {
             for c in client.graph_calendars().await? {
                 println!("{} default={} owner={:?}\n   {}", c.name, c.is_default_calendar, c.owner.map(|o| o.address), c.id);
+            }
+        }
+        "events" => {
+            // One day's events from the Teams calendar, raw, with what
+            // joining needs: subject, organizer, the join link, the ids.
+            let day = std::env::args().nth(2).context("events <YYYY-MM-DD>")?;
+            let d = chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d")?;
+            let to_utc = |d: chrono::NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_local_timezone(chrono::Local).single().unwrap().with_timezone(&chrono::Utc).to_rfc3339();
+            let text = client.list_calendar_raw(&to_utc(d), &to_utc(d + chrono::Duration::days(1))).await?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            for e in v.get("value").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                let subject = e.get("subject").and_then(|x| x.as_str()).unwrap_or("-");
+                if std::env::args().nth(3).is_some_and(|want| !subject.to_lowercase().contains(&want.to_lowercase())) {
+                    continue;
+                }
+                println!("== {subject}");
+                let mut keys: Vec<&String> = e.as_object().map(|o| o.keys().collect()).unwrap_or_default();
+                keys.sort();
+                for k in keys {
+                    let val = e[k].to_string();
+                    if val == "null" || val == "\"\"" || val == "[]" || val == "{}" { continue; }
+                    println!("  {k}: {}", if val.len() > 400 { format!("{}…", &val[..400]) } else { val });
+                }
             }
         }
         "long-events" => {

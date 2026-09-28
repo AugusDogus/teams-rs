@@ -83,8 +83,12 @@ pub enum Target {
         passcode: String,
         url: String,
     },
-    /// A raw meeting thread id (`19:meeting_…@thread.v2`).
-    Thread(String),
+    /// A meeting thread id (`19:meeting_…@thread.v2`), with the organizer
+    /// and their tenant when the link named them (the `context` of a
+    /// `meetup-join` link): a meeting of another organization is found by
+    /// them, and resolved by the thread id alone in our own tenant it would
+    /// be a new meeting.
+    Thread { id: String, organizer: Option<MeetingOrganizer> },
     /// A user MRI for a 1:1 call (`8:orgid:<guid>`).
     Mri(String),
     /// A call already running, joined at its own conversation URL (the one
@@ -96,6 +100,14 @@ pub enum Target {
     /// A call someone placed to us, as its push described it: attached and
     /// rung at once; answered or declined by the handle's `accept`/`reject`.
     Incoming(Box<IncomingCall>),
+}
+
+/// The organizer of a meeting and their tenant, as a `meetup-join` link's
+/// `context` names them (`{"Tid": …, "Oid": …}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeetingOrganizer {
+    pub tenant_id: String,
+    pub organizer_id: String,
 }
 
 /// An incoming direct call, from the `evt: 107` push the calling Trouter
@@ -150,11 +162,23 @@ impl Target {
     pub fn parse(arg: &str) -> Result<Self> {
         if let Some(rest) = arg.split("/l/meetup-join/").nth(1) {
             // The thread id is the first path segment, percent-encoded
-            // (`19%3ameeting_…%40thread.v2`).
+            // (`19%3ameeting_…%40thread.v2`); the organizer and their
+            // tenant are in the `context` query, JSON percent-encoded.
             let segment = rest.split(['/', '?']).next().unwrap_or("");
             let thread = percent_decode(segment);
             if thread.starts_with("19:") {
-                return Ok(Target::Thread(thread));
+                let organizer = rest
+                    .split_once('?')
+                    .map(|(_, query)| query)
+                    .into_iter()
+                    .flat_map(|query| query.split('&'))
+                    .find_map(|kv| kv.strip_prefix("context="))
+                    .and_then(|context| serde_json::from_str::<serde_json::Value>(&percent_decode(context)).ok())
+                    .and_then(|context| {
+                        let s = |key: &str| context.get(key).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(String::from);
+                        Some(MeetingOrganizer { tenant_id: s("Tid")?, organizer_id: s("Oid")? })
+                    });
+                return Ok(Target::Thread { id: thread, organizer });
             }
             bail!("meetup-join link without a thread id: {arg}");
         }
@@ -172,7 +196,7 @@ impl Target {
             });
         }
         if arg.starts_with("19:") {
-            Ok(Target::Thread(arg.to_string()))
+            Ok(Target::Thread { id: arg.to_string(), organizer: None })
         } else if arg.starts_with("8:") {
             Ok(Target::Mri(arg.to_string()))
         } else {
@@ -182,7 +206,7 @@ impl Target {
 
     fn thread_id(&self) -> Option<String> {
         match self {
-            Target::Thread(t) => Some(t.clone()),
+            Target::Thread { id, .. } => Some(id.clone()),
             Target::Live { meeting, .. } => Some(meeting.group_chat.thread_id.clone()),
             _ => None,
         }
@@ -205,7 +229,27 @@ mod target_tests {
     fn meetup_join_links_resolve_to_the_thread() {
         let url = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_NjU4NWYyZjMtYzNlNy00Y2MyLWExNDQtNGY0MjNmNDcxM2Uz%40thread.v2/0?context=%7b%22Tid%22%3a%229b3f%22%7d";
         match Target::parse(url).unwrap() {
-            Target::Thread(t) => assert_eq!(t, "19:meeting_NjU4NWYyZjMtYzNlNy00Y2MyLWExNDQtNGY0MjNmNDcxM2Uz@thread.v2"),
+            Target::Thread { id, organizer } => {
+                assert_eq!(id, "19:meeting_NjU4NWYyZjMtYzNlNy00Y2MyLWExNDQtNGY0MjNmNDcxM2Uz@thread.v2");
+                // A context naming no organizer names no one.
+                assert_eq!(organizer, None);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn meetup_join_links_carry_the_organizer_and_tenant() {
+        // Another organization's meeting, as its invite links it (captured
+        // 2026-09-28): the join must name the organizer's tenant.
+        let url = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_MGJkOWU0ODItZTQ1ZC00ZjZhLTgyOTMtMTM4NzRlODcyMmNm%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-4000-8000-000000000101%22%2c%22Oid%22%3a%2200000000-0000-4000-8000-000000000102%22%7d";
+        match Target::parse(url).unwrap() {
+            Target::Thread { id, organizer } => {
+                assert_eq!(id, "19:meeting_MGJkOWU0ODItZTQ1ZC00ZjZhLTgyOTMtMTM4NzRlODcyMmNm@thread.v2");
+                let organizer = organizer.unwrap();
+                assert_eq!(organizer.tenant_id, "00000000-0000-4000-8000-000000000101");
+                assert_eq!(organizer.organizer_id, "00000000-0000-4000-8000-000000000102");
+            }
             other => panic!("{other:?}"),
         }
     }
@@ -2156,8 +2200,15 @@ async fn epconv(sig: &Signalling<'_>, flightproxy: &str, trouter_base: &str, tar
         Target::Meeting { code, passcode, url } => {
             body["meetingData"] = json!({"meetingCode": code, "passcode": passcode, "meetingUrl": url});
         }
-        Target::Thread(t) => {
-            body["groupChat"] = json!({"threadId": t, "messageId":"0"});
+        Target::Thread { id, organizer } => {
+            // As the web client resolves a `meetup-join` link (captured
+            // 2026-09-16): the thread, and the organizer and tenant its
+            // context named. Without them a thread of another tenant is
+            // looked up in ours, and the service makes a new meeting of it.
+            body["groupChat"] = json!({"threadId": id, "messageId":"0"});
+            if let Some(organizer) = organizer {
+                body["meetingInfo"] = json!({"tenantId": organizer.tenant_id, "organizerId": organizer.organizer_id});
+            }
         }
         Target::Mri(mri) => {
             // A direct call, as the web client places one (captured
