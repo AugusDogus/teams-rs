@@ -283,6 +283,9 @@ impl AppRoot {
             if !same {
                 chat!(self).reaction_hover_key = Some((msg_id.to_string(), key.to_string()));
                 chat!(self).reaction_hover.reset();
+                // The badge's bounds are recorded as it draws open; the
+                // last badge's would place the list a frame too far.
+                chat!(self).reaction_hover.anchor_zone.set(None);
                 changed = true;
             }
             changed |= chat!(self).reaction_hover.note_anchor(true, false);
@@ -323,11 +326,15 @@ impl AppRoot {
                     .child(div().map(|d| self.name_clip(d)).text_size(px(12.5)).whitespace_nowrap().child(self.selectable_name(id, name))),
             );
         }
-        // Reaches down over the badge (the bottom padding): no gap on the
-        // way up, and its own hover keeps it open once there.
-        let panel = div()
-            .id("reaction-people")
-            .pb(px(24.))
+        // The list, and under it a pad reaching down over the badge: no gap
+        // on the way up, and its own hover keeps it open once there. The pad
+        // is only as wide as the badge, and the list and pad each take the
+        // pointer on their own: a pad as wide as the list lay over the next
+        // badge along, which then never saw the pointer, and the list stayed
+        // on the first badge as the pointer moved between them.
+        let badge = chat!(self).reaction_hover.anchor_zone.get();
+        let list = div()
+            .id("reaction-people-list")
             .child(zone_recorder(&chat!(self).reaction_hover.panel_zone))
             .on_hover(cx.listener(|this, h: &bool, _, cx| {
                 if chat!(this).reaction_hover.note_panel(*h, false) {
@@ -341,11 +348,22 @@ impl AppRoot {
             } else {
                 crate::ui::motion::pop_in("reaction-people-in", list, 0., 4.)
             });
+        let pad = div()
+            .id("reaction-people-pad")
+            .h(px(24.))
+            .w(badge.map(|b| b.size.width).unwrap_or(px(24.)))
+            .on_hover(cx.listener(|this, h: &bool, _, cx| {
+                if chat!(this).reaction_hover.note_panel(*h, false) {
+                    cx.notify();
+                }
+            }))
+            .occlude();
+        let panel = v_flex().items_start().child(list).child(pad);
         // Over the badge's bottom-left corner, kept inside the window: a
         // badge near the right edge (our own messages) would push the list
         // off screen otherwise. The badge's bounds are the last frame's;
         // until there are any, the list hangs off the badge itself.
-        match chat!(self).reaction_hover.anchor_zone.get() {
+        match badge {
             Some(badge) => gpui::deferred(
                 gpui::anchored()
                     .position(gpui::point(badge.left(), badge.bottom()))
