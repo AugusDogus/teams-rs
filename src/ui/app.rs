@@ -404,6 +404,10 @@ struct MessageVm {
     /// as a line of its own rather than a bubble.
     #[serde(default)]
     call_event: Option<CallEvent>,
+    /// Someone added to or removed from the chat, drawn as a line of its
+    /// own, as the official client tells it.
+    #[serde(default)]
+    member_event: Option<MemberEvent>,
     /// A channel post's title.
     #[serde(default)]
     subject: Option<String>,
@@ -452,6 +456,20 @@ struct CallEvent {
 }
 
 /// Read an `Event/Call` message's XML-ish body.
+/// A membership change posted into a chat (see `vm::parse_member_event`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(super) struct MemberEvent {
+    /// Added (else removed).
+    pub(super) added: bool,
+    /// Who did it (an object id), when the service said.
+    pub(super) initiator: Option<String>,
+    /// Who it was done to (object ids).
+    pub(super) targets: Vec<String>,
+    /// For an addition, the `shareHistoryTime` given: 0 for none, -1 for
+    /// all, else the epoch ms history is shared from.
+    pub(super) history: Option<i64>,
+}
+
 fn parse_call_event(content: &str) -> CallEvent {
     let between = |open: &str, close: &str| {
         let start = content.find(open)? + open.len();
@@ -1050,6 +1068,9 @@ pub struct AppRoot {
     /// The "New section" dialog: the chat it will hold, and its name box.
     /// The group being renamed, and its dialog's field.
     rename_dialog: Option<String>,
+    /// Adding someone to a group: the chat and the person, awaiting the
+    /// history choice and the go-ahead.
+    add_member_dialog: Option<(String, Person)>,
     rename_input: Entity<InputState>,
     /// The New meeting page: its draft (open while `Some`), its fields,
     /// the people suggested for the attendee field, and whether the
@@ -2138,6 +2159,7 @@ impl AppRoot {
             status_editing: false,
             status_input,
             rename_dialog: None,
+            add_member_dialog: None,
             rename_input,
             new_event: None,
             new_event_focus_pending: false,
@@ -2394,6 +2416,12 @@ impl AppRoot {
             this.open_call_window(cx);
             this.start_call_tick(cx);
             cx.notify();
+        }
+        // TEAMS_DEBUG_ADD_MEMBER=<name>: the add-to-chat dialog for a
+        // stand-in person and chat, for a look at it (Add would go to a
+        // chat that does not exist).
+        if let Ok(name) = std::env::var("TEAMS_DEBUG_ADD_MEMBER") {
+            this.open_add_member_dialog("19:debug@thread.v2".into(), Person { object_id: "debug".into(), display_name: name, email: None }, cx);
         }
         // TEAMS_DEBUG_TYPIST=<name>: someone of that name is typing in the
         // open chat, for looking at the typing line.
@@ -3466,6 +3494,7 @@ impl Render for AppRoot {
             .when_some(self.duration_dialog, |d, draft| d.child(self.render_duration_dialog(draft, cx)))
             .when_some(self.new_section_dialog.clone(), |d, conv| d.child(self.render_new_section_dialog(conv, cx)))
             .when_some(self.rename_dialog.clone(), |d, conv| d.child(self.render_rename_dialog(conv, cx)))
+            .when_some(self.add_member_dialog.clone(), |d, (conv, person)| d.child(self.render_add_member_dialog(conv, person, cx)))
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
             .when(!self.call_in_own_window(), |d| d.when_some(self.matting_setup.clone(), |d, s| d.child(self.render_matting_setup(&s, cx))))

@@ -419,7 +419,7 @@ impl AppRoot {
             PaletteAction::AddMember(person) => {
                 if let SearchMode::AddMember(conv) = self.search_mode.clone() {
                     self.close_search(cx);
-                    self.add_member(conv, person, cx);
+                    self.open_add_member_dialog(conv, person, cx);
                 }
             }
             PaletteAction::AddToCall(person) => {
@@ -597,83 +597,6 @@ impl AppRoot {
                                 )
                             })
                             .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
-                    )
-                    // Sharing history is a group's choice; a 1:1 makes a
-                    // new group, which starts empty.
-                    .when(
-                        matches!(&self.search_mode, SearchMode::AddMember(conv) if self.find_chat(conv).is_some_and(|c| c.user_id.is_none())),
-                        |d| {
-                        let mode = chat!(self).add_history;
-                        let days = match mode {
-                            HistoryShare::Days(n) => n,
-                            _ => 1,
-                        };
-                        let chip = |id: &'static str, label: String, on: bool| {
-                            div()
-                                .id(id)
-                                .px(px(8.))
-                                .h(px(22.))
-                                .rounded(px(6.))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.))
-                                .cursor_pointer()
-                                .text_color(if on { t.text } else { t.text_secondary })
-                                .when(on, |d| d.bg(t.sidebar_item_background))
-                                .hover(|d| d.bg(t.overlay))
-                                .child(label)
-                        };
-                        let stepper = |id: &'static str, glyph: &'static str| {
-                            div()
-                                .id(id)
-                                .size(px(18.))
-                                .rounded(px(4.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(12.))
-                                .text_color(t.text_secondary)
-                                .cursor_pointer()
-                                .hover(|d| d.bg(t.overlay))
-                                .child(glyph)
-                        };
-                        d.child(
-                            h_flex()
-                                .px(px(12.))
-                                .h(px(34.))
-                                .gap(px(4.))
-                                .items_center()
-                                .border_b_1()
-                                .border_color(t.border)
-                                .child(div().text_size(px(11.)).text_color(t.text_tertiary).mr(px(4.)).child("History:"))
-                                .child(chip("hist-none", "None".into(), mode == HistoryShare::None).on_click(cx.listener(|this, _, _, cx| {
-                                    chat!(this).add_history = HistoryShare::None;
-                                    cx.notify();
-                                })))
-                                .child(
-                                    chip("hist-days", format!("Last {days} day{}", if days == 1 { "" } else { "s" }), matches!(mode, HistoryShare::Days(_))).on_click(
-                                        cx.listener(move |this, _, _, cx| {
-                                            chat!(this).add_history = HistoryShare::Days(days);
-                                            cx.notify();
-                                        }),
-                                    ),
-                                )
-                                .when(matches!(mode, HistoryShare::Days(_)), |d| {
-                                    d.child(stepper("hist-less", "−").on_click(cx.listener(move |this, _, _, cx| {
-                                        chat!(this).add_history = HistoryShare::Days(days.saturating_sub(1).max(1));
-                                        cx.notify();
-                                    })))
-                                    .child(stepper("hist-more", "+").on_click(cx.listener(move |this, _, _, cx| {
-                                        chat!(this).add_history = HistoryShare::Days((days + 1).min(365));
-                                        cx.notify();
-                                    })))
-                                })
-                                .child(chip("hist-all", "All".into(), mode == HistoryShare::All).on_click(cx.listener(|this, _, _, cx| {
-                                    chat!(this).add_history = HistoryShare::All;
-                                    cx.notify();
-                                }))),
-                        )
-                    },
                     )
                     // The people picked for the new group, each with a way out.
                     .when(self.search_mode == SearchMode::NewGroup && !self.group_draft.is_empty(), |d| {

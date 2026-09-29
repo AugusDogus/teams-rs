@@ -101,6 +101,13 @@ impl Preview {
         if html.contains("Video.2/CallRecording") {
             return Preview { icon: Some(PreviewIcon::Video), text: "Meeting recording".to_string() };
         }
+        // A membership change's markup (`<addmember>…`) is ids, not words.
+        if html.contains("<addmember>") {
+            return text("Someone was added to the chat");
+        }
+        if html.contains("<deletemember>") {
+            return text("Someone left the chat");
+        }
         let plain = html_to_text(html).replace('\n', " ");
         let plain = plain.trim();
         if !plain.is_empty() {

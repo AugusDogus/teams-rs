@@ -395,6 +395,8 @@ impl AppRoot {
         self.folders = snap.folders;
         self.recent = snap.recent;
         self.teams = snap.teams;
+        // A row saved twice (a payload listing a chat twice) comes back once.
+        super::vm::dedup_chats(&mut self.recent);
         // Earlier builds saved a bare "You:" for a chat whose last message
         // was deleted; an empty line lets the backfill fill it from history.
         for c in self.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(self.recent.iter_mut()) {
@@ -1172,7 +1174,7 @@ impl AppRoot {
                     }
                     // The newest message still there (a deleted one is gone
                     // from the list), skipping call events as the row does.
-                    let Some(last) = vms.into_iter().rev().find(|m| m.call_event.is_none()) else {
+                    let Some(last) = vms.into_iter().rev().find(|m| m.call_event.is_none() && m.member_event.is_none()) else {
                         return;
                     };
                     let p = Self::preview_of_message(&last);
@@ -1315,7 +1317,7 @@ impl AppRoot {
     /// a delta can lag a send; the transcript is the truth once loaded.
     pub(super) fn sync_sidebar_row_from_transcript(&mut self) {
         let Some(conv_id) = chat!(self).selected.clone() else { return };
-        let Some(newest) = chat!(self).messages.iter().rev().find(|m| !m.pending && m.call_event.is_none()) else { return };
+        let Some(newest) = chat!(self).messages.iter().rev().find(|m| !m.pending && m.call_event.is_none() && m.member_event.is_none()) else { return };
         let newest_ms = newest.id.parse::<i64>().unwrap_or(0);
         let preview = Self::preview_of_message(newest);
         let (id, iso) = (newest.id.clone(), newest.iso.clone());

@@ -634,6 +634,7 @@ impl AppRoot {
         msg.reply.is_some().hash(&mut h);
         msg.standalone_emoji.is_some().hash(&mut h);
         msg.forwarded.is_some().hash(&mut h);
+        msg.member_event.is_some().hash(&mut h);
         for img in &msg.images {
             self.msg_image_dims.get(&img.id).map(|d| (d.0.to_bits(), d.1.to_bits())).hash(&mut h);
             self.msg_images.contains_key(&img.id).hash(&mut h);
@@ -1378,6 +1379,9 @@ impl AppRoot {
     ) -> AnyElement {
         if let Some(event) = &msg.call_event {
             return self.render_call_event(msg, event, cx);
+        }
+        if let Some(event) = &msg.member_event {
+            return self.render_member_event(msg, event, cx);
         }
         // The hover "reactor" bar floats in this message's own top padding,
         // anchored to the bubble column so hovering beside the bubble does

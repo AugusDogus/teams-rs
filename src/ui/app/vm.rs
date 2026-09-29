@@ -77,7 +77,8 @@ pub(super) fn build_sidebar(
         })
         .collect();
     recent.sort_by(|a, b| b.0.cmp(&a.0));
-    let recent = recent.into_iter().map(|(_, vm)| vm).collect();
+    let mut recent: Vec<ChatVm> = recent.into_iter().map(|(_, vm)| vm).collect();
+    dedup_chats(&mut recent);
 
     // Teams and their channels. In a delta payload the full channel set is the
     // union of hydrated `channels` and stub `availableChannels`; dedup by id and
@@ -142,6 +143,14 @@ pub(super) fn build_sidebar(
 /// lives (keeping a preview the delta doesn't carry and a title the delta
 /// can't name), or add it to the top of Recent when it's new. Recent stays
 /// newest-first.
+/// One row per chat: the service can list a chat twice in one payload (it
+/// did after a member was added, on 2026-09-29), and a row that stays is
+/// the first, the newest.
+pub(super) fn dedup_chats(chats: &mut Vec<ChatVm>) {
+    let mut seen = std::collections::HashSet::new();
+    chats.retain(|c| seen.insert(c.id.clone()));
+}
+
 pub(super) fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: ChatVm, hidden: bool) {
     let mut found = false;
     for existing in folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(recent.iter_mut()) {
@@ -179,6 +188,7 @@ pub(super) fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm
         recent.insert(0, fresh);
     }
     recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+    dedup_chats(recent);
 }
 
 /// Fold a delta page of messages into the loaded list: edits and deletions
@@ -475,6 +485,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
     let mut vms: Vec<MessageVm> = msgs.into_iter()
         .filter(|m| {
             matches!(m.messagetype.as_deref(), Some("Event/Call"))
+                || parse_member_event(m).is_some()
                 || (matches!(m.kind.as_deref(), Some("Message"))
                     && matches!(
                         m.messagetype.as_deref(),
@@ -484,7 +495,8 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
         .filter_map(|m| {
             let content = m.content.clone().unwrap_or_default();
             let call_event = matches!(m.messagetype.as_deref(), Some("Event/Call")).then(|| parse_call_event(&content));
-            let content = if call_event.is_some() { String::new() } else { content };
+            let member_event = parse_member_event(&m);
+            let content = if call_event.is_some() || member_event.is_some() { String::new() } else { content };
             let is_recording = matches!(m.messagetype.as_deref(), Some("RichText/Media_CallRecording"));
             let recording = is_recording.then(|| crate::util::parse_recording_card(&content)).flatten();
             if is_recording && recording.is_none() {
@@ -497,7 +509,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
             // markup); an emoji-only message reads as its characters.
             let files = crate::util::parse_file_cards(m.properties.as_ref());
             let links = crate::util::parse_link_previews(m.properties.as_ref());
-            if recording.is_none() && call_event.is_none() && html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img") && files.is_empty()
+            if recording.is_none() && call_event.is_none() && member_event.is_none() && html_to_text(&html).trim().is_empty() && images.is_empty() && !html.contains("<img") && files.is_empty()
             {
                 return None;
             }
@@ -525,6 +537,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
                 reactions,
                 reaction_users,
                 call_event,
+                member_event,
                 subject: m
                     .properties
                     .as_ref()
@@ -822,4 +835,37 @@ mod reaction_tests {
         assert_eq!(vm.reactions, vec![("like".to_string(), 2, false)]);
         assert_eq!(vm.reaction_users["like"], vec!["bbb".to_string(), "ccc".to_string()]);
     }
+}
+
+/// A membership change the service posted into the chat (a
+/// `ThreadActivity/AddMember` or `DeleteMember` message): who did it, to
+/// whom, and how much history the added were given.
+pub(super) fn parse_member_event(m: &Message) -> Option<MemberEvent> {
+    let added = match m.messagetype.as_deref() {
+        Some("ThreadActivity/AddMember") => true,
+        Some("ThreadActivity/DeleteMember") => false,
+        _ => return None,
+    };
+    let content = m.content.as_deref().unwrap_or("");
+    let between = |open: &str, close: &str| {
+        content.find(open).and_then(|i| {
+            let start = i + open.len();
+            content[start..].find(close).map(|j| content[start..start + j].to_string())
+        })
+    };
+    let person = |s: &str| s.trim().trim_start_matches("8:orgid:").to_string();
+    let initiator = between("<initiator>", "</initiator>").map(|s| person(&s)).filter(|s| !s.is_empty());
+    let mut targets = Vec::new();
+    let mut rest = content;
+    while let Some(i) = rest.find("<target>") {
+        let start = i + "<target>".len();
+        let Some(j) = rest[start..].find("</target>") else { break };
+        let id = person(&rest[start..start + j]);
+        if !id.is_empty() && !targets.contains(&id) {
+            targets.push(id);
+        }
+        rest = &rest[start + j..];
+    }
+    let history = between("<sharehistorytime>", "</sharehistorytime>").and_then(|s| s.trim().parse::<i64>().ok());
+    Some(MemberEvent { added, initiator, targets, history })
 }

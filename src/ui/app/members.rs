@@ -38,6 +38,203 @@ impl AppRoot {
         }
     }
 
+    /// Ask how much history the person is to see, then add them: the
+    /// official client's dialog on a pick (none, the last so many days, all).
+    pub(super) fn open_add_member_dialog(&mut self, conv: String, person: Person, cx: &mut Context<Self>) {
+        chat!(self).add_history = HistoryShare::None;
+        self.add_member_dialog = Some((conv, person));
+        cx.notify();
+    }
+
+    pub(super) fn render_add_member_dialog(&self, conv: String, person: Person, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let mode = chat!(self).add_history;
+        let days = match mode {
+            HistoryShare::Days(n) => n,
+            _ => 7,
+        };
+        let button = move |text: &str, primary: bool| {
+            div()
+                .px(px(14.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if primary { t.accent } else { t.border })
+                .when(primary, |d| d.bg(t.accent).text_color(gpui::white()))
+                .when(!primary, |d| d.hover(move |d| d.bg(hover_bg)))
+                .child(text.to_string())
+        };
+        // A choice: a radio dot and its words, the whole row a target.
+        let choice = |id: &'static str, label: AnyElement, on: bool| {
+            h_flex()
+                .id(id)
+                .gap(px(10.))
+                .items_center()
+                .px(px(20.))
+                .py(px(7.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(
+                    div()
+                        .size(px(16.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(if on { t.accent } else { t.border_strong })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(on, |d| d.child(div().size(px(8.)).rounded_full().bg(t.accent))),
+                )
+                .child(div().text_size(px(13.)).text_color(t.text).child(label))
+        };
+        let stepper = |id: &'static str, glyph: &'static str| {
+            div()
+                .id(id)
+                .size(px(20.))
+                .rounded(px(4.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(t.text_secondary)
+                .cursor_pointer()
+                .border_1()
+                .border_color(t.border)
+                .hover(move |d| d.bg(hover_bg))
+                .child(glyph)
+        };
+        let days_label = h_flex()
+            .gap(px(6.))
+            .items_center()
+            .child("Include history from the past")
+            .child(stepper("hist-less", "−").on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                chat!(this).add_history = HistoryShare::Days(days.saturating_sub(1).max(1));
+                cx.notify();
+            })))
+            .child(div().min_w(px(20.)).text_align(gpui::TextAlign::Center).child(format!("{days}")))
+            .child(stepper("hist-more", "+").on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                chat!(this).add_history = HistoryShare::Days((days + 1).min(365));
+                cx.notify();
+            })))
+            .child(if days == 1 { "day" } else { "days" })
+            .into_any_element();
+        let (conv_add, person_add) = (conv.clone(), person.clone());
+        let panel = v_flex()
+            .w(px(440.))
+            .max_w_full()
+            .map(|d| t.glass_dialog(d))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(t.border_strong)
+            .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .px(px(20.))
+                    .pt(px(16.))
+                    .pb(px(4.))
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("Add {} to the chat", person.display_name)),
+            )
+            .child(div().px(px(20.)).pb(px(10.)).text_size(px(12.)).text_color(t.text_tertiary).child("How much of the chat's history should they see?"))
+            .child(choice("hist-none", div().child("Don't include chat history").into_any_element(), mode == HistoryShare::None).on_click(cx.listener(|this, _, _, cx| {
+                chat!(this).add_history = HistoryShare::None;
+                cx.notify();
+            })))
+            .child(choice("hist-days", days_label, matches!(mode, HistoryShare::Days(_))).on_click(cx.listener(move |this, _, _, cx| {
+                if !matches!(chat!(this).add_history, HistoryShare::Days(_)) {
+                    chat!(this).add_history = HistoryShare::Days(days);
+                    cx.notify();
+                }
+            })))
+            .child(choice("hist-all", div().child("Include all chat history").into_any_element(), mode == HistoryShare::All).on_click(cx.listener(|this, _, _, cx| {
+                chat!(this).add_history = HistoryShare::All;
+                cx.notify();
+            })))
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .px(px(20.))
+                    .pt(px(14.))
+                    .pb(px(16.))
+                    .child(button("Cancel", false).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.close_layer(overlay::Layer::AddMemberDialog, cx)),
+                    ))
+                    .child(button("Add", true).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.add_member_dialog = None;
+                            this.add_member(conv_add.clone(), person_add.clone(), cx);
+                        }),
+                    )),
+            );
+        overlay::Overlay::modal("add-member-dialog").render(panel.into_any_element(), overlay::Layer::AddMemberDialog, cx)
+    }
+
+    /// "Augie added Iris Halden to the chat and shared all of its history":
+    /// the line the official client draws for a membership change.
+    pub(super) fn render_member_event(&self, msg: &MessageVm, event: &MemberEvent, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let name_of = |id: &str| -> String {
+            if id == self.my_id {
+                "You".to_string()
+            } else {
+                self.names.get(id).cloned().unwrap_or_else(|| "Someone".into())
+            }
+        };
+        let list = |ids: &[String]| -> String {
+            let names: Vec<String> = ids.iter().map(|id| name_of(id).to_string()).collect();
+            match names.len() {
+                0 => "someone".into(),
+                1 => names[0].clone(),
+                n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]),
+            }
+        };
+        let by = event.initiator.as_deref();
+        let self_service = event.targets.len() == 1 && by == Some(event.targets[0].as_str());
+        let mut text = match (event.added, self_service, by) {
+            (true, true, _) => format!("{} joined the chat", list(&event.targets)),
+            (true, false, Some(who)) => format!("{} added {} to the chat", name_of(who), list(&event.targets)),
+            (true, false, None) => format!("{} was added to the chat", list(&event.targets)),
+            (false, true, _) => format!("{} left the chat", list(&event.targets)),
+            (false, false, Some(who)) => format!("{} removed {} from the chat", name_of(who), list(&event.targets)),
+            (false, false, None) => format!("{} was removed from the chat", list(&event.targets)),
+        };
+        if event.added && !self_service {
+            match event.history {
+                Some(-1) => text.push_str(" and shared all chat history"),
+                Some(ms) if ms > 0 => {
+                    if let Some(from) = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms) {
+                        text.push_str(&format!(" and shared chat history from {}", from.with_timezone(&chrono::Local).format("%b %-d")));
+                    }
+                }
+                _ => {}
+            }
+        }
+        // "You" reads as "you" mid-sentence.
+        let text = text.replacen(" You ", " you ", 1);
+        h_flex()
+            .gap(px(8.))
+            .items_center()
+            .pt(px(10.))
+            .pb(px(2.))
+            .pl(px(4.))
+            .text_size(px(12.))
+            .text_color(t.text_tertiary)
+            .child(icon("users", 14., t.text_ghost))
+            .child(div().text_color(t.text_ghost).child(msg.time.clone()))
+            .child(div().child(text))
+            .into_any_element()
+    }
+
     pub(super) fn add_member(&mut self, conv: String, person: Person, cx: &mut Context<Self>) {
         let share = chat!(self).add_history.share_history_time();
         let client = self.client.clone();

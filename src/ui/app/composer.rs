@@ -331,6 +331,7 @@ impl AppRoot {
             standalone_emoji: None,
             reply,
             call_event: None,
+            member_event: None,
             subject: None,
             pending: true,
         });

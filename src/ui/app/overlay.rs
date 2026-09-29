@@ -222,6 +222,7 @@ pub(in crate::ui) enum Layer {
     ProfileCard,
     GifPicker,
     RenameDialog,
+    AddMemberDialog,
     EventPicker,
     NewEventForm,
     EventMenu,
@@ -234,8 +235,9 @@ pub(in crate::ui) enum Layer {
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 26] = [
+    const STACK: [Layer; 27] = [
         Layer::MattingSetup,
+        Layer::AddMemberDialog,
         Layer::LinkMenu,
         Layer::SnoozeMenu,
         Layer::VideoPlayer,
@@ -289,6 +291,7 @@ impl AppRoot {
             Layer::ProfileCard => self.profile_card.is_some(),
             Layer::GifPicker => self.gif_picker.is_some(),
             Layer::RenameDialog => self.rename_dialog.is_some(),
+            Layer::AddMemberDialog => self.add_member_dialog.is_some(),
             Layer::EventPicker => self.new_event.as_ref().is_some_and(|d| d.picker.is_some()) || !self.attendee_results.is_empty(),
             Layer::NewEventForm => self.new_event.is_some(),
             Layer::OrgModal => self.org_modal.is_some(),
@@ -333,6 +336,7 @@ impl AppRoot {
             Layer::MsgMenu => chat!(self).msg_menu = None,
             Layer::GifPicker => self.gif_picker = None,
             Layer::RenameDialog => self.rename_dialog = None,
+            Layer::AddMemberDialog => self.add_member_dialog = None,
             Layer::EventPicker => {
                 if let Some(d) = self.new_event.as_mut() {
                     d.picker = None;
