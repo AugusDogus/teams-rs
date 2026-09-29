@@ -1096,6 +1096,13 @@ impl AppRoot {
         );
     }
 
+    /// Whether `conv` was marked read from here up to `last_id` (its last
+    /// message, as a delta names it) or beyond.
+    fn marked_read_through(&self, conv: &str, last_id: Option<&str>) -> bool {
+        let Some(marked) = self.read_marked.get(conv) else { return false };
+        last_id.and_then(|id| id.parse::<i64>().ok()).is_none_or(|last| last <= *marked)
+    }
+
     /// Apply a delta `/updates` response: update the chats it names in place
     /// (title, preview, time, unread), keeping a preview the delta doesn't
     /// carry; chats we don't know yet go to the top of Recent until the next
@@ -1104,7 +1111,14 @@ impl AppRoot {
         self.learn_names_from_updates(&updates);
         let my_mri = format!("8:orgid:{}", self.my_id);
         for c in &updates.chats {
-            let fresh = build_chat_vm(&my_mri, &self.my_name, c, &self.names);
+            let mut fresh = build_chat_vm(&my_mri, &self.my_name, c, &self.names);
+            // A delta made before our read mark reached the service says
+            // unread of a chat read here (two messages seconds apart, on
+            // 2026-09-29: the second's mark cleared the badge, then the
+            // delta for it put the badge back). What we marked read stays read.
+            if fresh.unread && self.marked_read_through(&c.id, fresh.last_id.as_deref()) {
+                fresh.unread = false;
+            }
             let was_unread = self.find_chat(&c.id).is_some_and(|c| c.unread);
             merge_chat_delta(&mut self.folders, &mut self.recent, fresh, !c.listed());
             // Read elsewhere between polls: its notification goes with the badge.
@@ -1116,8 +1130,10 @@ impl AppRoot {
         // private and shared ones): their read state and last post.
         let fresh_channels = updates.teams.iter().flat_map(|t| t.channels.iter().chain(t.available_channels.iter())).chain(updates.channels.iter());
         for fresh in fresh_channels {
+            let last_id = fresh.last_message.as_ref().and_then(|m| m.id.clone());
+            let read_here = self.marked_read_through(&fresh.id, last_id.as_deref());
             for c in self.teams.iter_mut().flat_map(|t| t.channels.iter_mut()).filter(|c| c.id == fresh.id) {
-                c.unread = !fresh.is_message_read;
+                c.unread = !fresh.is_message_read && !read_here;
                 c.muted = fresh.is_muted;
                 if let Some(m) = &fresh.last_message {
                     if m.id.is_some() {
@@ -1281,6 +1297,8 @@ impl AppRoot {
             return;
         }
         chat!(self).read_sent = Some(key);
+        let marked = self.read_marked.entry(conv_id.clone()).or_default();
+        *marked = (*marked).max(id);
         let client = self.client.clone();
         self.spawn_api(
             cx,

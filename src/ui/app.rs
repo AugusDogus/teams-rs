@@ -1071,6 +1071,10 @@ pub struct AppRoot {
     /// Adding someone to a group: the chat and the person, awaiting the
     /// history choice and the go-ahead.
     add_member_dialog: Option<(String, Person)>,
+    /// The newest message id each chat was marked read up to from here,
+    /// so a sidebar delta the service made before that mark landed cannot
+    /// put the chat's badge back.
+    read_marked: HashMap<String, i64>,
     rename_input: Entity<InputState>,
     /// The New meeting page: its draft (open while `Some`), its fields,
     /// the people suggested for the attendee field, and whether the
@@ -2160,6 +2164,7 @@ impl AppRoot {
             status_input,
             rename_dialog: None,
             add_member_dialog: None,
+            read_marked: HashMap::new(),
             rename_input,
             new_event: None,
             new_event_focus_pending: false,
