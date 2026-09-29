@@ -342,8 +342,21 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
     let sep = line_sep(teams_sdp);
     let mut out: Vec<String> = Vec::new();
     let mut in_data = false;
+    // A section with no direction line gets `a=sendrecv`, SDP's default:
+    // a strict parser wants exactly one per section, and a caller's offer
+    // (Iris Halden's, 2026-09-29) came without one on its audio.
+    let mut section_has_direction = true;
+    let is_direction = |l: &str| matches!(l.trim_end(), "a=sendrecv" | "a=sendonly" | "a=recvonly" | "a=inactive");
+    let close_section = |out: &mut Vec<String>, has_direction: bool| {
+        if !has_direction {
+            let at = out.iter().rposition(|l| l.starts_with("a=mid:")).map(|i| i + 1).unwrap_or(out.len());
+            out.insert(at, "a=sendrecv".to_string());
+        }
+    };
     for line in teams_sdp.split(sep) {
         if let Some(rest) = line.strip_prefix("m=") {
+            close_section(&mut out, section_has_direction);
+            section_has_direction = false;
             in_data = rest.starts_with("x-data");
             if in_data {
                 let port = rest.split_whitespace().nth(1).unwrap_or("9");
@@ -385,8 +398,12 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
             out.push("a=setup:passive".to_string());
             continue;
         }
+        if is_direction(line) {
+            section_has_direction = true;
+        }
         out.push(line.to_string());
     }
+    close_section(&mut out, section_has_direction);
     out.join(sep)
 }
 
@@ -729,6 +746,24 @@ mod tests {
 m=audio 58642 RTP/SAVP 111 9 0 8 13 110 126\r\nc=IN IP4 52.115.62.117\r\na=x-signaling-fb:* x-message app recv:dsh\r\na=x-ssrc-range:2486741748-2486741748\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtcp:58642\r\na=rtcp-fb:111 rrtr\r\na=rtcp-fb:111 transport-cc\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=setup:actpass\r\na=mid:0\r\na=msid:00000000-0000-4000-8000-000000000070 00000000-0000-4000-8000-000000000071\r\na=sendrecv\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=candidate:1247993177 1 tcp-act 1518285567 fd72:6cda:224a:6a60:516e:41b9:8a5b:604e 9 typ host\r\na=candidate:1898879929 1 udp 1685987071 203.0.113.72 38307 typ srflx raddr 192.0.2.10 rport 38307\r\na=candidate:3610850517 1 udp 58597887 52.115.62.117 58642 typ relay raddr 203.0.113.72 rport 38307\r\na=candidate:3731126919 1 udp 2122194687 192.0.2.10 38307 typ host\r\na=ice-options:trickle\r\na=ssrc:2486741748 cname:caller00\r\na=ssrc:2486741748 msid:00000000-0000-4000-8000-000000000070 00000000-0000-4000-8000-000000000071\r\na=rtcp-mux\r\na=label:main-audio\r\n\
 m=video 58642 RTP/SAVP 108 109\r\nc=IN IP4 52.115.62.117\r\na=x-signaling-fb:* x-message app send:src recv:src,vc\r\na=rtpmap:108 H264/90000\r\na=rtpmap:109 rtx/90000\r\na=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\na=fmtp:109 apt=108\r\na=rtcp:58642\r\na=rtcp-fb:108 rrtr\r\na=rtcp-fb:* goog-remb\r\na=rtcp-fb:* transport-cc\r\na=rtcp-fb:* ccm fir\r\na=rtcp-fb:* nack\r\na=rtcp-fb:* nack pli\r\na=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=setup:actpass\r\na=mid:1\r\na=recvonly\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=ice-options:trickle\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=label:main-video\r\n\
 m=x-data 58642 RTP/SAVP 127 126\r\nc=IN IP4 52.115.62.117\r\na=x-data-protocol:sctp\r\na=x-ssrc-range:2232096070-2232096070\r\na=rtpmap:127 x-data/90000\r\na=rtpmap:126 rtx/90000\r\na=fmtp:126 apt=127\r\na=setup:actpass\r\na=mid:3\r\na=sendrecv\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=ice-options:trickle\r\na=rtcp-mux\r\na=label:data\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n";
+
+    #[test]
+    fn a_section_without_a_direction_gets_sendrecv() {
+        // The captured offer with its audio direction taken out, as a
+        // caller's offer came on 2026-09-29 ("Expected exactly one of
+        // a=sendrecv … for mid").
+        let offer = CALLER_OFFER.replacen("a=mid:0\r\na=msid:00000000-0000-4000-8000-000000000070 00000000-0000-4000-8000-000000000071\r\na=sendrecv\r\n", "a=mid:0\r\na=msid:00000000-0000-4000-8000-000000000070 00000000-0000-4000-8000-000000000071\r\n", 1);
+        assert_ne!(offer, CALLER_OFFER, "the direction was taken out");
+        let standard = from_teams_offer(&offer);
+        let audio = standard.split("\r\nm=").nth(1).expect("audio section");
+        assert_eq!(audio.matches("a=sendrecv").count(), 1, "{audio}");
+        assert!(audio.contains("a=mid:0\r\na=sendrecv\r\n"), "after the mid: {audio}");
+        str0m::change::SdpOffer::from_sdp_string(&standard).expect("str0m parses the offer");
+        // One with directions keeps them as they are.
+        let kept = from_teams_offer(CALLER_OFFER);
+        assert_eq!(kept.matches("a=sendrecv").count(), 2);
+        assert_eq!(kept.matches("a=recvonly").count(), 1);
+    }
 
     #[test]
     fn a_callers_offer_parses_and_is_answered_in_the_dialect() {

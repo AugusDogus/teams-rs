@@ -207,7 +207,16 @@ impl AppRoot {
                 break;
             }
             if ended {
+                let failure = match &*state.borrow() {
+                    CallState::Failed(e) => Some(e.clone()),
+                    _ => None,
+                };
                 let _ = this.update(cx, |this, cx| {
+                    // A failure is said where the user is looking, the call
+                    // window being about to close with it.
+                    if let Some(e) = failure {
+                        this.status = Some(format!("Call failed: {e}"));
+                    }
                     // Ended from the other side (Leave already played ours).
                     if this.call.is_some() {
                         this.play_call_sound("call-ended");

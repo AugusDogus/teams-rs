@@ -106,6 +106,16 @@ impl CallingSession {
         rx
     }
 
+    /// A fresh warm state whatever the current one's age: for a request the
+    /// service refused as unauthorized with the current one.
+    pub async fn rebuild(&self, tokens: &Arc<TokenManager>) -> Result<Warm> {
+        let mut guard = self.inner.lock().await;
+        log::info!("calling session rebuilt on request");
+        let w = build(tokens).await?;
+        *guard = Some(w.clone());
+        Ok(w)
+    }
+
     /// The warm state, (re)built if missing, stale, or its Trouter died.
     pub async fn get(&self, tokens: &Arc<TokenManager>) -> Result<Warm> {
         let mut guard = self.inner.lock().await;

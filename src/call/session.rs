@@ -521,6 +521,74 @@ struct CallFeeds {
     local: Arc<std::sync::Mutex<Option<LocalMic>>>,
 }
 
+/// A call's signalling identity, bound to one warm session: what the
+/// session gave (its token, callback URL), this call's own callAgent
+/// guid on that URL, the frames the session relays for it, and who we
+/// are in the call.
+struct Bound {
+    auth: crate::api::models::CallingAuth,
+    trouter_base: String,
+    flightproxy: String,
+    chain_id: String,
+    from: ParticipantFrom,
+    frames_rx: mpsc::UnboundedReceiver<String>,
+}
+
+impl Bound {
+    fn signalling<'a>(&'a self, http: &'a reqwest::Client) -> Signalling<'a> {
+        Signalling { trouter_base: &self.trouter_base, http, skype_token: &self.auth.skype_token, chain_id: &self.chain_id, from: &self.from }
+    }
+}
+
+/// Bind a call to `warm`: frames for *this* call are the Trouter broadcast
+/// filtered by its callAgent guid (other calls, past or concurrent, use
+/// different guids).
+fn bind_session(warm: crate::call::warm::Warm, incoming: &Option<IncomingCall>, my_id: &str, my_name: &str) -> Bound {
+    let agent = uuid::Uuid::new_v4().to_string();
+    let (frames_tx, frames_rx) = mpsc::unbounded_channel::<String>();
+    {
+        let mut sub = warm.frames.subscribe();
+        let agent = agent.clone();
+        tokio::spawn(async move {
+            loop {
+                match sub.recv().await {
+                    Ok(f) => {
+                        if f.contains(&agent) && frames_tx.send(f).is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+    let trouter_base = format!("{}/callAgent/{}/x", warm.surl.trim_end_matches('/'), agent);
+    let from = ParticipantFrom {
+        id: format!("8:orgid:{my_id}"),
+        display_name: my_name.to_string(),
+        // A call placed to us rang the registered endpoint, and named the
+        // participant we are in it.
+        endpoint_id: match incoming {
+            Some(_) => warm.registration_id.clone(),
+            None => uuid::Uuid::new_v4().to_string(),
+        },
+        participant_id: match incoming {
+            Some(invite) => invite.my_participant_id.clone(),
+            None => uuid::Uuid::new_v4().to_string(),
+        },
+        language_id: "en-us".into(),
+    };
+    Bound {
+        flightproxy: format!("https://api-{}.flightproxy.teams.microsoft.com", warm.controller_region),
+        auth: warm.auth.clone(),
+        trouter_base,
+        chain_id: uuid::Uuid::new_v4().to_string(),
+        from,
+        frames_rx,
+    }
+}
+
 /// The full call flow. Returns when the call ends (leave, meeting end, or error).
 async fn run_call(
     tokens: Arc<TokenManager>,
@@ -558,59 +626,9 @@ async fn run_call(
 
     // 1+2+3. Skype token, calling Trouter, and registration come from the warm
     // session (kept alive across calls); without one, build them now.
-    let warm = match warm {
-        Some(w) => w,
-        None => CallingSession::new(),
-    };
-    let warm = warm.get(&tokens).await?;
-    let auth = warm.auth.clone();
-    let surl = warm.surl.clone();
-    let controller_region = warm.controller_region.clone();
+    let session = warm.unwrap_or_else(CallingSession::new);
+    let mut bound = bind_session(session.get(&tokens).await?, &incoming, &my_id, &my_name);
     log::debug!("warm session ready {:.1}s", started.elapsed().as_secs_f32());
-
-    // Frames for *this* call: the Trouter broadcast filtered by our callAgent
-    // guid (other calls, past or concurrent, use different guids).
-    let agent = uuid::Uuid::new_v4().to_string();
-    let (frames_tx, mut frames_rx) = mpsc::unbounded_channel::<String>();
-    {
-        let mut sub = warm.frames.subscribe();
-        let agent = agent.clone();
-        tokio::spawn(async move {
-            loop {
-                match sub.recv().await {
-                    Ok(f) => {
-                        if f.contains(&agent) && frames_tx.send(f).is_err() {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => break,
-                }
-            }
-        });
-    }
-    let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<String>();
-
-    // 4. Mint identifiers and resolve the conversation (epconv).
-    let trouter_base = format!("{}/callAgent/{}/x", surl.trim_end_matches('/'), agent);
-    let chain_id = uuid::Uuid::new_v4().to_string();
-    let from = ParticipantFrom {
-        id: format!("8:orgid:{my_id}"),
-        display_name: my_name,
-        // A call placed to us rang the registered endpoint, and named the
-        // participant we are in it.
-        endpoint_id: match &incoming {
-            Some(_) => warm.registration_id.clone(),
-            None => uuid::Uuid::new_v4().to_string(),
-        },
-        participant_id: match &incoming {
-            Some(invite) => invite.my_participant_id.clone(),
-            None => uuid::Uuid::new_v4().to_string(),
-        },
-        language_id: "en-us".into(),
-    };
-    let flightproxy = format!("https://api-{controller_region}.flightproxy.teams.microsoft.com");
-    let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
     // A direct call carries its media offer in the conversation request
     // itself (the invitation the other person's clients ring with), so
     // that one waits for the offer; a meeting's offer goes in the join.
@@ -627,6 +645,30 @@ async fn run_call(
     let mut subscribe: Option<String> = None;
     let mut roster: std::collections::BTreeMap<String, CallParticipant> = Default::default();
     let subs = Subscriptions::default();
+    // The conversation (epconv) for a target that needs one. A 401 (the
+    // service refusing the session's token, "SEAL artifact validation",
+    // 2026-09-29) is tried once more with a session rebuilt from scratch.
+    let created = if matches!(target, Target::Live { .. } | Target::Incoming(_)) {
+        None
+    } else {
+        let invitation_offer = early_offer.as_ref().map(|(_, _, shaped)| shaped.to_string());
+        let mut retried = false;
+        loop {
+            let sig = bound.signalling(&http);
+            match epconv(&sig, &bound.flightproxy, &bound.trouter_base, &target, invitation_offer.as_deref()).await {
+                Ok(created) => break Some(created),
+                Err(e) if !retried && format!("{e:#}").contains("returned 401") => {
+                    log::warn!("epconv refused as unauthorized; rebuilding the calling session and trying once more: {e:#}");
+                    retried = true;
+                    bound = bind_session(session.rebuild(&tokens).await?, &incoming, &my_id, &my_name);
+                }
+                Err(e) => return Err(e).context("epconv"),
+            }
+        }
+    };
+    let Bound { auth, trouter_base, chain_id, from, mut frames_rx, .. } = bound;
+    let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<String>();
+    let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
     let (controller, meeting, meeting_preferences) = match &target {
         Target::Live { conversation_url, meeting } => (conversation_url.clone(), Some(meeting.clone()), None),
         Target::Incoming(invite) => {
@@ -650,8 +692,7 @@ async fn run_call(
             (invite.conversation_url.clone(), None, None)
         }
         _ => {
-            let invitation_offer = early_offer.as_ref().map(|(_, _, shaped)| shaped.as_str());
-            let created = epconv(&sig, &flightproxy, &trouter_base, &target, invitation_offer).await.context("epconv")?;
+            let created = created.context("the conversation was not resolved")?;
             log::debug!("epconv {:.1}s", started.elapsed().as_secs_f32());
             if let Some(m) = &created.meeting {
                 let _ = thread_tx.send(Some(m.group_chat.thread_id.clone()));
@@ -2139,14 +2180,32 @@ async fn ring_until_answered(
     // answer goes out in the acceptance.
     let standard = sdp::from_teams_offer(&invite.offer);
     log::debug!("caller's offer, standard:\n{standard}");
-    let options = MediaOptions { remote_offer: Some(standard), ..media };
-    let (call, answer) = tokio::task::spawn_blocking(move || {
+    let options = MediaOptions { remote_offer: Some(standard.clone()), ..media };
+    let answered = tokio::task::spawn_blocking(move || {
         let call = RustMedia::new(options)?;
         let answer = call.create_offer()?;
         anyhow::Ok((call, answer))
     })
     .await
-    .context("media answer task")??;
+    .context("media answer task");
+    let (call, answer) = match answered.and_then(|r| r) {
+        Ok(v) => v,
+        Err(e) => {
+            // The offer we could not answer, whole, for the next look; and
+            // the leg we attached ends, so the caller is not left ringing
+            // an endpoint that cannot pick up.
+            log::warn!("the caller's offer could not be answered: {e:#}\n--- as received ---\n{}\n--- as converted ---\n{standard}", invite.offer);
+            let end = json!({"callEnd": {"code": 500, "subCode": 0, "phrase": "CallEndReasonUnexpectedError", "resultCategories": ["UnexpectedError"]}});
+            let _ = calling_headers(
+                http.delete(&attached.reject_url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
+                chain_id,
+            )
+            .json(&end)
+            .send()
+            .await;
+            return Err(e);
+        }
+    };
     let shaped = sdp::to_teams_answer(&answer, &invite.offer);
     log::debug!("our answer, shaped:\n{shaped}");
     let base = sig.trouter_base.trim_end_matches('/');
