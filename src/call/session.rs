@@ -871,7 +871,10 @@ async fn run_call(
                                         video: call.video_state(),
                                     });
                                 }
-                                subs = Subscriptions::default();
+                                // The slots are re-requested on the new
+                                // transport; their stream ids are the
+                                // sections', which the mixer's offer keeps.
+                                subs = Subscriptions { camera_msid: subs.camera_msid.take(), share_msid: subs.share_msid.take(), ..Subscriptions::default() };
                                 roster_dirty = true;
                             }
                             Err(e) => log::warn!("renegotiation failed: {e:#}"),
@@ -1626,32 +1629,107 @@ pub(crate) async fn connect_calling_trouter(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let tc = json!({"cv":"2026.29.01.1","ua":"SkypeSpaces","hr":"","v":"1415/26080200616"})
-        .to_string();
-    let epid = uuid::Uuid::new_v4().to_string();
+    let identity = TrouterIdentity { epid: uuid::Uuid::new_v4().to_string(), cor_id: uuid::Uuid::new_v4().to_string(), con_num: format!("{now}_0") };
+    let (ws, resume) = open_calling_socket(tokens, &identity, None).await?;
+    let surl = resume.surl.clone();
+
+    // Keepalive + relay frames, for as long as the session lives. The
+    // service closes a socket now and then (the web client's lasts hours,
+    // ours was closed at twelve minutes on 2026-09-29, reason unlogged);
+    // the session is resumed on a new socket at the host and connection
+    // id it named, which keeps the callback URL, so a call's roster and
+    // media links registered at its start keep delivering. Only when a
+    // resume comes back under another URL, or keeps failing, is the
+    // session given up (the warm state rebuilds it for the next call).
+    let tokens = tokens.clone();
+    tokio::spawn(async move {
+        let mut ws = ws;
+        let mut resume = resume;
+        let mut failures = 0u32;
+        loop {
+            let closed = relay_calling_socket(&mut ws, &frames_tx).await;
+            log::info!("calling trouter closed ({closed})");
+            let mut delay = Duration::from_secs(1);
+            let reopened = loop {
+                match open_calling_socket(&tokens, &identity, Some(&resume)).await {
+                    Ok((fresh, info)) if info.surl == resume.surl => {
+                        log::info!("calling trouter: session resumed after {failures} failed attempt(s)");
+                        break Some((fresh, info));
+                    }
+                    Ok((_, info)) => {
+                        log::warn!("calling trouter: resumed under another callback URL ({} vs {}); the session is stale", info.surl, resume.surl);
+                        break None;
+                    }
+                    Err(e) => {
+                        failures += 1;
+                        if failures > 8 {
+                            log::warn!("calling trouter: giving up resuming after {failures} attempts: {e:#}");
+                            break None;
+                        }
+                        log::warn!("calling trouter: resume failed ({e:#}); retrying in {}s", delay.as_secs());
+                        tokio::time::sleep(delay).await;
+                        delay = (delay * 2).min(Duration::from_secs(30));
+                    }
+                }
+            };
+            match reopened {
+                Some((fresh, info)) => {
+                    ws = fresh;
+                    resume = info;
+                    failures = 0;
+                }
+                None => break,
+            }
+        }
+        alive.store(false, std::sync::atomic::Ordering::Relaxed);
+    });
+    Ok(surl)
+}
+
+/// What names one Trouter session across its sockets.
+struct TrouterIdentity {
+    epid: String,
+    cor_id: String,
+    con_num: String,
+}
+
+/// What the service gave on connecting, to resume the session by: the host
+/// to go back to, the connection id, the connect parameters, and the
+/// callback URL the resume must come back under.
+#[derive(Clone)]
+struct CallingResume {
+    reconnect_url: String,
+    ccid: String,
+    connectparams: Option<serde_json::Value>,
+    surl: String,
+}
+
+type CallingSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Open the calling Trouter socket (fresh, or resuming `resume`'s session
+/// at its host, as the web client does: same epid, the connection id in
+/// `ccid`), authenticate, and wait for `trouter.connected`.
+async fn open_calling_socket(tokens: &Arc<TokenManager>, identity: &TrouterIdentity, resume: Option<&CallingResume>) -> Result<(CallingSocket, CallingResume)> {
+    let tc = json!({"cv":"2026.29.01.1","ua":"SkypeSpaces","hr":"","v":"1415/26080200616"}).to_string();
+    let (base, ccid) = match resume {
+        Some(r) => (r.reconnect_url.trim_end_matches('/').to_string(), r.ccid.as_str()),
+        None => ("wss://go.trouter.teams.microsoft.com/v4/c".to_string(), ""),
+    };
     let url = format!(
-        "wss://go.trouter.teams.microsoft.com/v4/c/?tc={}&timeout=40&epid={}&cor_id={}&con_num={}_0",
+        "{base}?tc={}&timeout=40&epid={}&ccid={ccid}&dom=teams.cloud.microsoft&cor_id={}&con_num={}",
         urlencoding(&tc),
-        epid,
-        uuid::Uuid::new_v4(),
-        now
+        identity.epid,
+        identity.cor_id,
+        identity.con_num
     );
     let mut req = url.into_client_request().context("trouter ws request")?;
-    req.headers_mut()
-        .insert("Origin", HeaderValue::from_static(consts::ORIGIN));
-    let (mut ws, _) = tokio_tungstenite::connect_async(req)
-        .await
-        .context("calling trouter connect")?;
+    req.headers_mut().insert("Origin", HeaderValue::from_static(consts::ORIGIN));
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.context("calling trouter connect")?;
 
     let token = tokens.token(consts::RES_CHATSVC).await?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    let mut surl = None;
     while tokio::time::Instant::now() < deadline {
-        let Some(msg) = tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .ok()
-            .flatten()
-        else {
+        let Some(msg) = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.ok().flatten() else {
             break;
         };
         let text = match msg.context("trouter read")? {
@@ -1659,6 +1737,9 @@ pub(crate) async fn connect_calling_trouter(
             Message::Ping(p) => {
                 ws.send(Message::Pong(p)).await.ok();
                 continue;
+            }
+            Message::Close(frame) => {
+                bail!("calling trouter closed during the handshake ({})", frame.map(|f| f.reason.to_string()).unwrap_or_default());
             }
             _ => continue,
         };
@@ -1668,10 +1749,11 @@ pub(crate) async fn connect_calling_trouter(
         let data = parts.nth(1).unwrap_or("");
         match ptype {
             "1" => {
-                let auth = json!({
-                    "name":"user.authenticate",
-                    "args":[{"headers":{"Authorization":format!("Bearer {token}"),"X-Ms-Test-User":"False"}}]
-                });
+                let mut args = json!({"headers":{"Authorization":format!("Bearer {token}"),"X-Ms-Test-User":"False"}});
+                if let Some(params) = resume.and_then(|r| r.connectparams.clone()) {
+                    args["connectparams"] = params;
+                }
+                let auth = json!({"name":"user.authenticate", "args":[args]});
                 ws.send(Message::Text(format!("5:::{auth}"))).await?;
             }
             "2" => {
@@ -1681,70 +1763,79 @@ pub(crate) async fn connect_calling_trouter(
                 if !id.is_empty() {
                     ws.send(Message::Text(format!("6:::{id}"))).await.ok();
                 }
-                if let Ok(ev) = serde_json::from_str::<serde_json::Value>(data) {
-                    if ev.get("name").and_then(|n| n.as_str()) == Some("trouter.connected") {
-                        if let Some(s) = ev
-                            .get("args")
-                            .and_then(|a| a.get(0))
-                            .and_then(|i| i.get("surl"))
-                            .and_then(|s| s.as_str())
-                        {
-                            surl = Some(s.to_string());
-                            break;
-                        }
-                    }
+                let Ok(ev) = serde_json::from_str::<serde_json::Value>(data) else { continue };
+                if ev.get("name").and_then(|n| n.as_str()) != Some("trouter.connected") {
+                    continue;
                 }
+                let Some(info) = ev.get("args").and_then(|a| a.get(0)) else { continue };
+                let field = |k: &str| info.get(k).and_then(|v| v.as_str()).map(String::from);
+                let surl = field("surl").context("trouter.connected without a surl")?;
+                return Ok((
+                    ws,
+                    CallingResume {
+                        reconnect_url: field("reconnectUrl").unwrap_or_else(|| "wss://go.trouter.teams.microsoft.com/v4/c".into()),
+                        ccid: field("ccid").unwrap_or_default(),
+                        connectparams: info.get("connectparams").cloned(),
+                        surl,
+                    },
+                ));
             }
             _ => {}
         }
     }
-    let surl = surl.context("trouter did not report a surl")?;
+    bail!("trouter did not report a surl")
+}
 
-    // Keepalive + relay frames. A relayed HTTP POST (type 3) needs a synchronous
-    // 200 response (a type-3 frame echoing the request's correlation headers), or
-    // the media controller reports "Invoke Transport Api failed". Type-5 socket.io
-    // events take a bare `6:::` ack.
-    // Trouter expects a client `ping` event within the `timeout` from the
-    // connect URL (40 s); without one it closes the socket after ~200 s and
-    // every call notification after that is lost.
-    tokio::spawn(async move {
-        let mut ping = tokio::time::interval(Duration::from_secs(30));
-        ping.tick().await;
-        let mut ping_id: u64 = 100;
-        loop {
-            let msg = tokio::select! {
-                m = ws.next() => match m {
-                    Some(Ok(m)) => m,
-                    Some(Err(e)) => {
-                        log::warn!("calling trouter read: {e}");
-                        break;
-                    }
-                    None => break,
-                },
-                _ = ping.tick() => {
-                    ping_id += 1;
-                    if let Err(e) = ws.send(Message::Text(format!("5:{ping_id}+::{{\"name\":\"ping\"}}"))).await {
-                        log::warn!("calling trouter ping: {e}");
-                        break;
-                    }
-                    continue;
+/// Relay the socket's frames until it ends; the answer says how. A relayed
+/// HTTP POST (type 3) needs a synchronous 200 response (a type-3 frame
+/// echoing the request's correlation headers), or the media controller
+/// reports "Invoke Transport Api failed"; type-5 socket.io events take a
+/// bare `6:::` ack. Trouter expects a client `ping` within the `timeout`
+/// of the connect URL (40 s), and one it leaves unanswered means the
+/// socket is dead though open.
+async fn relay_calling_socket(ws: &mut CallingSocket, frames_tx: &tokio::sync::broadcast::Sender<String>) -> String {
+    const PONG_WITHIN: Duration = Duration::from_secs(10);
+    let mut ping = tokio::time::interval(Duration::from_secs(30));
+    ping.tick().await;
+    let mut ping_id: u64 = 100;
+    let mut awaiting_pong: Option<u64> = None;
+    let mut pong_due: Option<tokio::time::Instant> = None;
+    loop {
+        let pong_deadline = pong_due.unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(u64::MAX / 4));
+        let msg = tokio::select! {
+            m = ws.next() => match m {
+                Some(Ok(m)) => m,
+                Some(Err(e)) => return format!("read error: {e}"),
+                None => return "stream ended".into(),
+            },
+            _ = ping.tick() => {
+                ping_id += 1;
+                if let Err(e) = ws.send(Message::Text(format!("5:{ping_id}+::{{\"name\":\"ping\"}}"))).await {
+                    return format!("ping failed: {e}");
                 }
-            };
-            if let Message::Ping(p) = &msg {
-                let _ = ws.send(Message::Pong(p.clone())).await;
+                awaiting_pong = Some(ping_id);
+                pong_due = Some(tokio::time::Instant::now() + PONG_WITHIN);
                 continue;
             }
-            if matches!(msg, Message::Close(_)) {
-                log::info!("calling trouter: server closed connection");
-                break;
+            _ = tokio::time::sleep_until(pong_deadline) => {
+                return format!("ping unanswered for {} s", PONG_WITHIN.as_secs());
             }
-            if let Message::Text(t) = msg {
+        };
+        match msg {
+            Message::Ping(p) => {
+                let _ = ws.send(Message::Pong(p)).await;
+            }
+            Message::Close(frame) => {
+                return format!("server closed the connection ({})", frame.map(|f| format!("{} {}", f.code, f.reason)).unwrap_or_default());
+            }
+            Message::Text(t) => {
                 let mut p = t.splitn(4, ':');
                 let ptype = p.next().unwrap_or("");
                 let id = p.next().unwrap_or("");
                 let _ = p.next();
                 let data = p.next().unwrap_or("");
                 match ptype {
+                    "0" => return format!("server disconnected ({data})"),
                     "2" => {
                         let _ = ws.send(Message::Text("2::".into())).await;
                     }
@@ -1755,9 +1846,7 @@ pub(crate) async fn connect_calling_trouter(
                             if let Some(cv) = req.pointer("/headers/MS-CV").and_then(|v| v.as_str()) {
                                 headers.insert("MS-CV".into(), json!(cv));
                             }
-                            if let Some(tr) =
-                                req.pointer("/headers/trouter-request").and_then(|v| v.as_str())
-                            {
+                            if let Some(tr) = req.pointer("/headers/trouter-request").and_then(|v| v.as_str()) {
                                 headers.insert("trouter-request".into(), json!(tr));
                             }
                             headers.insert("trouter-client".into(), json!("{\"cd\":1}"));
@@ -1770,16 +1859,26 @@ pub(crate) async fn connect_calling_trouter(
                         if !id.is_empty() {
                             let _ = ws.send(Message::Text(format!("6:::{id}"))).await;
                         }
+                        // The service asking us to move: to itself again,
+                        // or to another host (the reconnect follows).
+                        if data.contains("\"trouter.reconnect\"") {
+                            return "reconnect requested".into();
+                        }
                         let _ = frames_tx.send(t.to_string());
+                    }
+                    "6" => {
+                        let acked = data.split('+').next().and_then(|n| n.parse::<u64>().ok());
+                        if acked.is_some() && acked == awaiting_pong {
+                            awaiting_pong = None;
+                            pong_due = None;
+                        }
                     }
                     _ => {}
                 }
             }
+            _ => {}
         }
-        log::info!("calling trouter closed");
-        alive.store(false, std::sync::atomic::Ordering::Relaxed);
-    });
-    Ok(surl)
+    }
 }
 
 /// Register the endpoint with the registrar so calls route to our Trouter.
