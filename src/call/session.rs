@@ -1996,7 +1996,7 @@ fn negotiation_from_frame(frame: &str) -> Option<Negotiation> {
 async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, media: MediaOptions, muted: bool) -> Result<RustMedia> {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let standard = sdp::from_teams_offer(&negotiation.offer);
-    log::debug!("renegotiation offer, standard:\n{standard}");
+    log::info!("renegotiation offer, as received:\n{}\n--- as converted ---\n{standard}", negotiation.offer);
     let options = MediaOptions { remote_offer: Some(standard), muted, ..media };
     let (call, answer) = tokio::task::spawn_blocking(move || {
         let call = RustMedia::new(options)?;
@@ -2006,7 +2006,7 @@ async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, media: Med
     .await
     .context("media answer task")??;
     let shaped = sdp::to_teams_answer(&answer, &negotiation.offer);
-    log::debug!("renegotiation answer, shaped:\n{shaped}");
+    log::info!("renegotiation answer, shaped:\n{shaped}");
     let base = sig.trouter_base.trim_end_matches('/');
     let call_link = |name: &str| format!("{base}/call/{name}/");
     let body = json!({"mediaAnswer": {
@@ -2179,7 +2179,7 @@ async fn ring_until_answered(
     // Answer the caller's offer: the media session mirrors it, and its
     // answer goes out in the acceptance.
     let standard = sdp::from_teams_offer(&invite.offer);
-    log::debug!("caller's offer, standard:\n{standard}");
+    log::info!("caller's offer, as received:\n{}\n--- as converted ---\n{standard}", invite.offer);
     let options = MediaOptions { remote_offer: Some(standard.clone()), ..media };
     let answered = tokio::task::spawn_blocking(move || {
         let call = RustMedia::new(options)?;
@@ -2207,6 +2207,7 @@ async fn ring_until_answered(
         }
     };
     let shaped = sdp::to_teams_answer(&answer, &invite.offer);
+    log::info!("our answer, shaped:\n{shaped}");
     log::debug!("our answer, shaped:\n{shaped}");
     let base = sig.trouter_base.trim_end_matches('/');
     let call_link = |name: &str| format!("{base}/call/{name}/");

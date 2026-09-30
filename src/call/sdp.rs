@@ -95,11 +95,18 @@ fn shape(webrtc_sdp: &str, answer_to: Option<&str>) -> String {
     // reads as *disabled*, which contradicts the recvonly channels we declare in
     // the join's `mediaDescriptions` and makes the media controller reject the
     // offer (MediaCreationFailure / "resolve ownership").
-    let host = lines.iter().find_map(|l| {
-        let f: Vec<&str> = l.strip_prefix("a=candidate:")?.split_whitespace().collect();
-        (f.len() >= 6 && f[2].eq_ignore_ascii_case("udp") && usable_ipv4(f[4]))
-            .then(|| (f[4].to_string(), f[5].to_string()))
-    });
+    // The default address is the most reachable candidate, as ICE's
+    // default-candidate rule and the web client's offers (a relay's port
+    // there) have it: the server-reflexive one when there is one, else
+    // the host.
+    let candidate_of = |typ: &str| {
+        lines.iter().find_map(|l| {
+            let f: Vec<&str> = l.strip_prefix("a=candidate:")?.split_whitespace().collect();
+            (f.len() >= 8 && f[2].eq_ignore_ascii_case("udp") && usable_ipv4(f[4]) && f[6] == "typ" && f[7] == typ)
+                .then(|| (f[4].to_string(), f[5].to_string()))
+        })
+    };
+    let host = candidate_of("srflx").or_else(|| candidate_of("host"));
     let host_ip = host.as_ref().map(|(ip, _)| ip.clone());
     let host_port = host.as_ref().map(|(_, p)| p.clone());
     let has_opus_fmtp = webrtc_sdp.contains("a=fmtp:111");
@@ -362,7 +369,9 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
                 let port = rest.split_whitespace().nth(1).unwrap_or("9");
                 out.push(format!("m=application {port} UDP/DTLS/SCTP webrtc-datachannel"));
             } else {
-                out.push(format!("m={}", rest.replacen(TEAMS_PROTO, WEBRTC_PROTO, 1)));
+                // The service's own offers (a call moved onto its media
+                // relay) say `RTP/AVP`; either profile is the one transport.
+                out.push(format!("m={}", rest.replacen(TEAMS_PROTO, WEBRTC_PROTO, 1).replacen(" RTP/AVP ", &format!(" {WEBRTC_PROTO} "), 1)));
             }
             continue;
         }
@@ -746,6 +755,26 @@ mod tests {
 m=audio 58642 RTP/SAVP 111 9 0 8 13 110 126\r\nc=IN IP4 52.115.62.117\r\na=x-signaling-fb:* x-message app recv:dsh\r\na=x-ssrc-range:2486741748-2486741748\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtcp:58642\r\na=rtcp-fb:111 rrtr\r\na=rtcp-fb:111 transport-cc\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=setup:actpass\r\na=mid:0\r\na=msid:00000000-0000-4000-8000-000000000070 00000000-0000-4000-8000-000000000071\r\na=sendrecv\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=candidate:1247993177 1 tcp-act 1518285567 fd72:6cda:224a:6a60:516e:41b9:8a5b:604e 9 typ host\r\na=candidate:1898879929 1 udp 1685987071 203.0.113.72 38307 typ srflx raddr 192.0.2.10 rport 38307\r\na=candidate:3610850517 1 udp 58597887 52.115.62.117 58642 typ relay raddr 203.0.113.72 rport 38307\r\na=candidate:3731126919 1 udp 2122194687 192.0.2.10 38307 typ host\r\na=ice-options:trickle\r\na=ssrc:2486741748 cname:caller00\r\na=ssrc:2486741748 msid:00000000-0000-4000-8000-000000000070 00000000-0000-4000-8000-000000000071\r\na=rtcp-mux\r\na=label:main-audio\r\n\
 m=video 58642 RTP/SAVP 108 109\r\nc=IN IP4 52.115.62.117\r\na=x-signaling-fb:* x-message app send:src recv:src,vc\r\na=rtpmap:108 H264/90000\r\na=rtpmap:109 rtx/90000\r\na=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\na=fmtp:109 apt=108\r\na=rtcp:58642\r\na=rtcp-fb:108 rrtr\r\na=rtcp-fb:* goog-remb\r\na=rtcp-fb:* transport-cc\r\na=rtcp-fb:* ccm fir\r\na=rtcp-fb:* nack\r\na=rtcp-fb:* nack pli\r\na=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=setup:actpass\r\na=mid:1\r\na=recvonly\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=ice-options:trickle\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=label:main-video\r\n\
 m=x-data 58642 RTP/SAVP 127 126\r\nc=IN IP4 52.115.62.117\r\na=x-data-protocol:sctp\r\na=x-ssrc-range:2232096070-2232096070\r\na=rtpmap:127 x-data/90000\r\na=rtpmap:126 rtx/90000\r\na=fmtp:126 apt=127\r\na=setup:actpass\r\na=mid:3\r\na=sendrecv\r\na=ice-ufrag:fx02\r\na=ice-pwd:fixtureIcePassword000004\r\na=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:04\r\na=ice-options:trickle\r\na=rtcp-mux\r\na=label:data\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n";
+
+    #[test]
+    fn a_server_reflexive_candidate_is_the_default_address() {
+        let offer = "v=0\r\ns=-\r\na=group:BUNDLE a\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=candidate:1 1 udp 2 192.168.1.9 40000 typ host\r\na=candidate:2 1 udp 1 203.0.113.72 40000 typ srflx raddr 192.168.1.9 rport 40000\r\na=mid:a\r\na=ssrc:1000 cname:x\r\n";
+        let shaped = to_teams_offer(offer);
+        assert!(shaped.contains("m=audio 40000 RTP/SAVP 111"), "{shaped}");
+        assert!(shaped.contains("c=IN IP4 203.0.113.72"), "{shaped}");
+        assert!(shaped.contains("typ srflx raddr 192.168.1.9"), "the candidate itself is kept: {shaped}");
+        // Without one, the host as before.
+        let host_only = offer.replace("a=candidate:2 1 udp 1 203.0.113.72 40000 typ srflx raddr 192.168.1.9 rport 40000\r\n", "");
+        assert!(to_teams_offer(&host_only).contains("c=IN IP4 192.168.1.9"));
+    }
+
+    #[test]
+    fn a_relay_offer_on_the_plain_profile_is_converted() {
+        let offer = CALLER_OFFER.replace("RTP/SAVP", "RTP/AVP");
+        let standard = from_teams_offer(&offer);
+        assert!(standard.contains("m=audio 58642 UDP/TLS/RTP/SAVPF 111"), "{standard}");
+        assert!(!standard.contains("RTP/AVP "), "{standard}");
+    }
 
     #[test]
     fn a_section_without_a_direction_gets_sendrecv() {

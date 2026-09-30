@@ -160,6 +160,12 @@ async fn main() -> Result<()> {
                 Err(e) => println!("horizon not set: {e:#}"),
             }
         }
+        "stun" => {
+            // Our address as the internet sees it, from the media socket's
+            // STUN binding (the Teams relay gateway, else a public server).
+            let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
+            println!("local {} -> reflexive {:?}", socket.local_addr()?, teams_client::call::media::stun_reflexive(&socket));
+        }
         "unread-state" => {
             // What the service calls unread right now: chats and channels
             // from /updates, and the newest activity feed rows.

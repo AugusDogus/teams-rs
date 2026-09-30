@@ -270,6 +270,24 @@ impl RustMedia {
         let mut rtc = cfg.build(Instant::now());
         let cand = Candidate::host(local_addr, "udp").context("host candidate")?;
         rtc.add_local_candidate(cand);
+        // Our address as the internet sees it, as a server-reflexive
+        // candidate: a call placed to us has the caller reach us, and a
+        // private LAN address (all an incoming call had offered, on
+        // 2026-09-29 and 09-30) is reachable by nobody. The Teams relay
+        // gateway answers a STUN binding (the web client's `MDN_TRAP`
+        // relay, udp 3478), a public STUN server failing that.
+        match stun_reflexive(&socket) {
+            Some(mapped) if mapped != local_addr => match Candidate::server_reflexive(mapped, local_addr, "udp") {
+                Ok(cand) => {
+                    log::info!("ice: host {local_addr}, server-reflexive {mapped}");
+                    rtc.add_local_candidate(cand);
+                }
+                Err(e) => log::warn!("server-reflexive candidate {mapped} not added: {e}"),
+            },
+            Some(mapped) => log::info!("ice: host {local_addr} is public ({mapped})"),
+            None => log::warn!("ice: no server-reflexive address (STUN answered nothing); only the host candidate {local_addr} is offered"),
+        }
+        socket.set_read_timeout(Some(Duration::from_millis(20))).context("socket read timeout")?;
         let (mid, video_mids, data_cid, offer_text, pending) = match &opts.remote_offer {
             // Answering: the offer's sections are ours to mirror. Its audio
             // mid carries the call; its video mids are the slots in order;
@@ -608,6 +626,65 @@ impl Drop for RustMedia {
 }
 
 /// The IP a default-route socket would source from (our host candidate).
+/// Our socket's address as a STUN server sees it (RFC 5389 binding):
+/// the Teams relay gateway first, then a public server.
+pub fn stun_reflexive(socket: &UdpSocket) -> Option<SocketAddr> {
+    const SERVERS: [&str; 2] = ["gateway-world.az.relay.teams.cloud.microsoft:3478", "stun.l.google.com:19302"];
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
+    for server in SERVERS {
+        let Ok(mut addrs) = std::net::ToSocketAddrs::to_socket_addrs(&server) else { continue };
+        let Some(addr) = addrs.find(|a| a.is_ipv4()) else { continue };
+        let mut tx = [0u8; 12];
+        tx.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
+        let mut req = Vec::with_capacity(20);
+        req.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42]);
+        req.extend_from_slice(&tx);
+        if socket.send_to(&req, addr).is_err() {
+            continue;
+        }
+        let mut buf = [0u8; 256];
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(800) {
+            let Ok((n, from)) = socket.recv_from(&mut buf) else { break };
+            if from != addr || n < 20 || buf[0] != 0x01 || buf[1] != 0x01 || buf[8..20] != tx {
+                continue;
+            }
+            if let Some(mapped) = stun_mapped_address(&buf[20..n], &tx) {
+                return Some(mapped);
+            }
+            break;
+        }
+        log::debug!("stun: no usable answer from {server}");
+    }
+    None
+}
+
+/// The XOR-MAPPED-ADDRESS (else MAPPED-ADDRESS) of a binding response's
+/// attributes, IPv4.
+fn stun_mapped_address(mut attrs: &[u8], tx: &[u8; 12]) -> Option<SocketAddr> {
+    let mut plain = None;
+    while attrs.len() >= 4 {
+        let kind = u16::from_be_bytes([attrs[0], attrs[1]]);
+        let len = u16::from_be_bytes([attrs[2], attrs[3]]) as usize;
+        let value = attrs.get(4..4 + len)?;
+        if (kind == 0x0020 || kind == 0x0001) && value.len() >= 8 && value[1] == 0x01 {
+            let mut port = u16::from_be_bytes([value[2], value[3]]);
+            let mut ip = [value[4], value[5], value[6], value[7]];
+            if kind == 0x0020 {
+                port ^= 0x2112;
+                for (b, m) in ip.iter_mut().zip([0x21, 0x12, 0xA4, 0x42]) {
+                    *b ^= m;
+                }
+                return Some(SocketAddr::from((ip, port)));
+            }
+            let _ = tx;
+            plain = Some(SocketAddr::from((ip, port)));
+        }
+        attrs = &attrs[4 + (len + 3) / 4 * 4..];
+    }
+    plain
+}
+
 fn local_ip() -> Result<IpAddr> {
     let probe = UdpSocket::bind("0.0.0.0:0").context("probe socket")?;
     probe
