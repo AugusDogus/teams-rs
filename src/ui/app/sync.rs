@@ -597,6 +597,9 @@ impl AppRoot {
                             return;
                         }
                         this.learn_names_from_updates(&updates);
+                        if !updates.conversation_folders.conversation_folder_order.is_empty() {
+                            this.folder_order = updates.conversation_folders.conversation_folder_order.clone();
+                        }
                         let (mut folders, recent, teams) =
                             build_sidebar(&my_id, &my_name, &this.names, updates);
                         // `/updates` never hydrates some chats' last message

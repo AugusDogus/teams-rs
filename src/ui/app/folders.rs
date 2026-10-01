@@ -92,6 +92,117 @@ impl AppRoot {
         self.run_folder_actions(version, actions, cx);
     }
 
+    /// A chat dragged onto a row: reordered within its section (one
+    /// `ReorderItems` with the whole order, as the web client sends), moved
+    /// into another (`AddItem` at the slot, `RemoveItem` from the old one),
+    /// or taken out of sections. The sidebar moves the row at once; the
+    /// write's reload settles it.
+    pub(in crate::ui) fn drop_chat(&mut self, conv_id: String, drop: ChatDrop, cx: &mut Context<Self>) {
+        let Some(state) = self.folders_state.as_ref() else {
+            self.status = Some("Sections haven't loaded yet; try again in a moment.".into());
+            cx.notify();
+            return;
+        };
+        let version = state.folder_hierarchy_version;
+        let current = self.section_of(&conv_id);
+        let (target, index) = match drop {
+            ChatDrop::OnChat { section, chat, after } => {
+                if chat == conv_id {
+                    return;
+                }
+                let Some(folder) = state.conversation_folders.iter().find(|f| f.id == section) else { return };
+                let Some(j) = folder.conversation_folder_items.iter().position(|i| i.conversation_id == chat) else { return };
+                // Within its own section the slot is the one `chat` holds
+                // once the dragged chat is out: before it from below, after
+                // it from above.
+                let same = current.as_deref() == Some(section.as_str());
+                (Some(section), if same { j } else { j + usize::from(after) })
+            }
+            ChatDrop::SectionTop(section) => (Some(section), 0),
+            ChatDrop::OutOfSections => (None, 0),
+        };
+        let actions = match (&current, &target) {
+            (None, None) => return,
+            (Some(from), Some(to)) if from == to => {
+                let order: Vec<String> = state
+                    .conversation_folders
+                    .iter()
+                    .find(|f| &f.id == from)
+                    .map(|f| f.conversation_folder_items.iter().map(|i| i.conversation_id.clone()).collect())
+                    .unwrap_or_default();
+                let new = moved(&order, &conv_id, index);
+                if new == order {
+                    return;
+                }
+                vec![serde_json::json!({ "action": "ReorderItems", "folderId": from, "newItemsOrder": new })]
+            }
+            _ => {
+                let mut actions = Vec::new();
+                if let Some(to) = &target {
+                    actions.push(serde_json::json!({ "action": "AddItem", "folderId": to, "itemId": conv_id, "itemIndex": index }));
+                }
+                if let Some(from) = &current {
+                    actions.push(serde_json::json!({ "action": "RemoveItem", "folderId": from, "itemId": conv_id }));
+                }
+                actions
+            }
+        };
+        self.move_chat_row(&conv_id, target.as_deref(), index);
+        cx.notify();
+        self.run_folder_actions(version, actions, cx);
+    }
+
+    /// Move a chat's sidebar row: out of wherever it is, into section `to`
+    /// at `index`, or to the top of Recent. A section the sidebar isn't
+    /// showing (it was empty) gets its row on the reload.
+    fn move_chat_row(&mut self, conv_id: &str, to: Option<&str>, index: usize) {
+        let mut taken = None;
+        for list in self.folders.iter_mut().map(|f| &mut f.chats).chain(std::iter::once(&mut self.recent)) {
+            if let Some(pos) = list.iter().position(|c| c.id == conv_id) {
+                taken = Some(list.remove(pos));
+                break;
+            }
+        }
+        let Some(chat) = taken else { return };
+        match to {
+            Some(id) => {
+                if let Some(folder) = self.folders.iter_mut().find(|f| f.id == id) {
+                    folder.chats.insert(index.min(folder.chats.len()), chat);
+                }
+            }
+            None => self.recent.insert(0, chat),
+        }
+    }
+
+    /// A section's header dragged onto another's: the user's sections take
+    /// that order, with the system folders keeping their slots in the
+    /// service's list (`ReorderFolders`, as the web client sends).
+    pub(in crate::ui) fn drop_section(&mut self, key: String, onto: String, cx: &mut Context<Self>) {
+        if key == onto {
+            return;
+        }
+        let Some(state) = self.folders_state.as_ref() else {
+            self.status = Some("Sections haven't loaded yet; try again in a moment.".into());
+            cx.notify();
+            return;
+        };
+        let version = state.folder_hierarchy_version;
+        let shown: Vec<String> = self.folders.iter().map(|f| f.id.clone()).collect();
+        let Some(j) = shown.iter().position(|id| *id == onto) else { return };
+        let new = moved(&shown, &key, j);
+        if new == shown {
+            return;
+        }
+        let Some(full) = with_sections_ordered(&self.folder_order, &new) else {
+            self.status = Some("The section order hasn't synced yet; try again in a moment.".into());
+            cx.notify();
+            return;
+        };
+        self.folders.sort_by_key(|f| new.iter().position(|id| *id == f.id));
+        cx.notify();
+        self.run_folder_actions(version, vec![serde_json::json!({ "action": "ReorderFolders", "newFoldersOrder": full })], cx);
+    }
+
     /// Open the "New section" dialog for a chat.
     pub(super) fn open_new_section_dialog(&mut self, conv_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_menu = None;
@@ -234,6 +345,9 @@ impl AppRoot {
             }
             Err(e) => {
                 this.status = Some(format!("Couldn't update folders: {e}"));
+                // The sidebar may have moved ahead of the write: put it back.
+                this.updates_sync_token = None;
+                this.load_updates(true, cx);
                 cx.notify();
             }
         });
@@ -447,5 +561,66 @@ impl AppRoot {
                 overlay::Layer::SidebarMenu,
                 cx,
             )
+    }
+}
+
+/// `order` with `id` placed at `index` of the list without it.
+fn moved(order: &[String], id: &str, index: usize) -> Vec<String> {
+    let mut out: Vec<String> = order.iter().filter(|x| x.as_str() != id).cloned().collect();
+    out.insert(index.min(out.len()), id.to_string());
+    out
+}
+
+/// The service's full folder order with the user's sections in `sections`'
+/// order and the other folders keeping their slots; `None` when a section
+/// isn't in the full list (it is from an older sync).
+fn with_sections_ordered(full: &[String], sections: &[String]) -> Option<Vec<String>> {
+    if sections.iter().any(|s| !full.contains(s)) {
+        return None;
+    }
+    let mut next = sections.iter();
+    Some(
+        full.iter()
+            .map(|id| if sections.contains(id) { next.next().cloned().unwrap_or_else(|| id.clone()) } else { id.clone() })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod drag_order_tests {
+    use super::*;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_chat_dragged_down_lands_after_the_row_it_was_dropped_on() {
+        // The dropped-on row's slot, once the dragged one is out: c is at 1
+        // without a, so index 2 puts a after c.
+        assert_eq!(moved(&ids(&["a", "b", "c", "d"]), "a", 2), ids(&["b", "c", "a", "d"]));
+    }
+
+    #[test]
+    fn a_chat_dragged_up_lands_before_the_row_it_was_dropped_on() {
+        assert_eq!(moved(&ids(&["a", "b", "c", "d"]), "d", 1), ids(&["a", "d", "b", "c"]));
+    }
+
+    #[test]
+    fn dropping_a_chat_where_it_already_is_changes_nothing() {
+        let order = ids(&["a", "b", "c"]);
+        assert_eq!(moved(&order, "b", 1), order);
+        assert_eq!(moved(&order, "c", 5), order);
+    }
+
+    #[test]
+    fn sections_are_permuted_within_their_slots_of_the_full_order() {
+        let full = ids(&["~QuickViews", "u1", "~Favorites", "u2", "u3", "~RecentChats"]);
+        assert_eq!(
+            with_sections_ordered(&full, &ids(&["u3", "u1", "u2"])),
+            Some(ids(&["~QuickViews", "u3", "~Favorites", "u1", "u2", "~RecentChats"]))
+        );
+        // A section the full order doesn't know yet: refuse rather than drop it.
+        assert_eq!(with_sections_ordered(&full, &ids(&["u3", "u4"])), None);
     }
 }

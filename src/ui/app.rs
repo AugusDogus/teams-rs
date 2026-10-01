@@ -815,6 +815,18 @@ pub(super) enum SideRow {
     ShowMore { remaining: usize },
 }
 
+/// Where a chat dragged in the sidebar was let go.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum ChatDrop {
+    /// On another chat in a section: before it, or after it when the chat
+    /// was dragged down the list onto it.
+    OnChat { section: String, chat: String, after: bool },
+    /// On a section's header: the top of that section.
+    SectionTop(String),
+    /// On Recent: out of its section.
+    OutOfSections,
+}
+
 /// On-disk snapshot of the sidebar and last session state, persisted to the
 /// local cache so startup is instant instead of blank.
 #[derive(Serialize, Deserialize, Default)]
@@ -1050,6 +1062,10 @@ pub struct AppRoot {
     /// The conversation folder tree (pinning, custom folders, the system
     /// "MutedChats" folder), with the version writes must echo.
     folders_state: Option<crate::api::models::FoldersResponse>,
+    /// The service's `conversationFolderOrder` from the last full `/updates`:
+    /// every folder, system ones included, in sidebar order. Echoed, with the
+    /// user's sections permuted, when they are dragged.
+    folder_order: Vec<String>,
     /// Our presence as the service last reported it.
     my_presence: Option<crate::api::models::Presence>,
     /// The avatar menu (status, status message, work location, sign out).
@@ -2154,6 +2170,7 @@ impl AppRoot {
             sidebar_menu: None,
             snooze_menu: None,
             folders_state: None,
+            folder_order: Vec::new(),
             my_presence: None,
             presence_menu: None,
             presence_submenu: None,

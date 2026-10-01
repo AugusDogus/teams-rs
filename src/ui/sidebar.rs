@@ -20,7 +20,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _, VirtualListScrollHandle};
 
-use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatVm, SideRow, RECENT_PAGE};
+use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatDrop, ChatVm, SideRow, RECENT_PAGE};
 use super::icons::icon as svg_icon;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
@@ -68,6 +68,51 @@ pub struct MiniMonth {
     pub today: chrono::NaiveDate,
     pub range_start: chrono::NaiveDate,
     pub range_end: chrono::NaiveDate,
+}
+
+/// A chat row being dragged: rows above it take the drop before them,
+/// rows below it after them.
+#[derive(Clone)]
+struct DraggedChat {
+    id: String,
+    title: String,
+    row: usize,
+}
+
+/// A section header being dragged, likewise.
+#[derive(Clone)]
+struct DraggedSection {
+    key: String,
+    label: String,
+    row: usize,
+}
+
+/// What follows the pointer during a drag: the row's name in a pill.
+struct DragGhost {
+    label: SharedString,
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        div()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(7.))
+            .bg(t.overlay_strong)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow_md()
+            .text_size(px(13.))
+            .text_color(t.text)
+            .child(self.label.clone())
+    }
+}
+
+/// The user's sections can be dragged and dropped into; the built-in
+/// groups (Recent, Teams and channels) keep their keys prefixed.
+fn user_section(key: &str) -> bool {
+    !key.starts_with("__")
 }
 
 pub struct SidebarView {
@@ -185,6 +230,14 @@ impl SidebarView {
         v_flex().px(px(12.)).pb(px(8.)).gap(px(2.)).child(header).child(grid).into_any_element()
     }
 
+    /// The key of the section row `ix` sits under, if any.
+    fn section_at(&self, ix: usize) -> Option<&str> {
+        self.data.rows[..ix.min(self.data.rows.len())].iter().rev().find_map(|r| match r {
+            SideRow::Section { key, .. } => Some(key.as_str()),
+            _ => None,
+        })
+    }
+
     fn render_side_row(&self, ix: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let look = self.data.look.clone();
@@ -194,30 +247,70 @@ impl SidebarView {
         // Rows carry the sidebar's horizontal padding themselves so the
         // virtual list (and its scrollbar) can span the full sidebar width.
         let inner: AnyElement = match row {
-            SideRow::Section { key, label, expanded } => div()
-                .id(SharedString::from(format!("h-{key}")))
-                .h(px(28.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .cursor_pointer()
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.sidebar_text_muted)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let key = key.clone();
-                    this.with_app(cx, |app, cx| app.toggle(&key, true, cx));
-                }))
-                .child(
-                    Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                        .size(px(12.))
-                        .text_color(t.text_ghost),
-                )
-                .child(label)
-                .into_any_element(),
-            SideRow::Conv(chat) => self.render_conv_row(&chat, false, cx),
-            SideRow::Channel(chat) => self.render_conv_row(&chat, true, cx),
+            SideRow::Section { key, label, expanded } => {
+                let user = user_section(&key);
+                let takes_chats = user || key == "__recent";
+                let (drag_key, drag_label, drop_key, chat_drop_key) = (key.clone(), label.clone(), key.clone(), key.clone());
+                let (accent, hover_bg) = (t.accent, t.sidebar_row_hover);
+                div()
+                    .id(SharedString::from(format!("h-{key}")))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.sidebar_text_muted)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let key = key.clone();
+                        this.with_app(cx, |app, cx| app.toggle(&key, true, cx));
+                    }))
+                    // A section can be dragged above or below another.
+                    .when(user, |d| {
+                        d.on_drag(DraggedSection { key: drag_key, label: drag_label, row: ix }, |d, _, _, cx| {
+                            cx.new(|_| DragGhost { label: d.label.clone().into() })
+                        })
+                        .drag_over::<DraggedSection>(move |s, d, _, _| {
+                            if d.row == ix {
+                                s
+                            } else if d.row < ix {
+                                s.border_b_2().border_color(accent)
+                            } else {
+                                s.border_t_2().border_color(accent)
+                            }
+                        })
+                        .on_drop(cx.listener(move |this, d: &DraggedSection, _, cx| {
+                            let (key, onto) = (d.key.clone(), drop_key.clone());
+                            this.with_app(cx, move |app, cx| app.drop_section(key, onto, cx));
+                        }))
+                    })
+                    // A chat dropped on a header goes to that section's top,
+                    // or out of its section on Recent's.
+                    .when(takes_chats, |d| {
+                        d.drag_over::<DraggedChat>(move |s, _, _, _| s.bg(hover_bg)).on_drop(cx.listener(
+                            move |this, d: &DraggedChat, _, cx| {
+                                let drop = if chat_drop_key == "__recent" {
+                                    ChatDrop::OutOfSections
+                                } else {
+                                    ChatDrop::SectionTop(chat_drop_key.clone())
+                                };
+                                let id = d.id.clone();
+                                this.with_app(cx, move |app, cx| app.drop_chat(id, drop, cx));
+                            },
+                        ))
+                    })
+                    .child(
+                        Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                            .size(px(12.))
+                            .text_color(t.text_ghost),
+                    )
+                    .child(label)
+                    .into_any_element()
+            }
+            SideRow::Conv(chat) => self.render_conv_row(ix, &chat, false, self.section_at(ix).map(str::to_string), cx),
+            SideRow::Channel(chat) => self.render_conv_row(ix, &chat, true, None, cx),
             SideRow::ShowMore { remaining } => {
                 let next = remaining.min(RECENT_PAGE);
                 div()
@@ -293,7 +386,10 @@ impl SidebarView {
         div().size_full().px(px(10.)).child(inner).into_any_element()
     }
 
-    fn render_conv_row(&self, chat: &ChatVm, channel: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// `section` is the key of the section the row sits under (none while
+    /// filtering): rows in the user's sections can be dragged, and take
+    /// drops; rows in Recent take a chat out of its section.
+    fn render_conv_row(&self, ix: usize, chat: &ChatVm, channel: bool, section: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let look = &self.data.look;
         let is_sel = (self.data.chat_view && self.data.selected.as_deref() == Some(chat.id.as_str()))
@@ -400,6 +496,34 @@ impl SidebarView {
                 let (id, title) = (id.clone(), title.clone());
                 this.with_app(cx, |app, cx| app.select_conversation(id, title, cx));
             }))
+            .when_some(section.clone().filter(|k| user_section(k)), |d, section| {
+                let (accent, self_id) = (t.accent, chat.id.clone());
+                let drop_chat = chat.id.clone();
+                d.on_drag(DraggedChat { id: chat.id.clone(), title: chat.title.clone(), row: ix }, |d, _, _, cx| {
+                    cx.new(|_| DragGhost { label: d.title.clone().into() })
+                })
+                .drag_over::<DraggedChat>(move |s, d, _, _| {
+                    if d.id == self_id {
+                        s
+                    } else if d.row < ix {
+                        s.border_b_2().border_color(accent)
+                    } else {
+                        s.border_t_2().border_color(accent)
+                    }
+                })
+                .on_drop(cx.listener(move |this, d: &DraggedChat, _, cx| {
+                    let drop = ChatDrop::OnChat { section: section.clone(), chat: drop_chat.clone(), after: d.row < ix };
+                    let id = d.id.clone();
+                    this.with_app(cx, move |app, cx| app.drop_chat(id, drop, cx));
+                }))
+            })
+            .when(section.as_deref() == Some("__recent"), |d| {
+                let hover_bg = t.sidebar_row_hover;
+                d.drag_over::<DraggedChat>(move |s, _, _, _| s.bg(hover_bg)).on_drop(cx.listener(|this, d: &DraggedChat, _, cx| {
+                    let id = d.id.clone();
+                    this.with_app(cx, move |app, cx| app.drop_chat(id, ChatDrop::OutOfSections, cx));
+                }))
+            })
             .child(avatar)
             .child(
                 v_flex()
