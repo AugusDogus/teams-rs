@@ -327,8 +327,9 @@ pub(super) const PICTURE_MARK: &str = "<!--picture-->";
 /// The composer's blank line.
 pub(super) const BLANK_LINE: &str = "<p>&nbsp;</p>";
 
-/// Remove the blank paragraphs directly before and after each picture mark,
-/// and the marks themselves.
+/// Remove the blank paragraphs directly before and after each picture
+/// mark; the marks stay, for the transcript to draw each picture where it
+/// was (`split_pictures`).
 pub(super) fn strip_picture_padding(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
@@ -357,10 +358,61 @@ pub(super) fn strip_picture_padding(html: &str) -> String {
                 break;
             }
         }
-        out.push('\n');
+        out.push_str(PICTURE_MARK);
     }
     out.push_str(rest);
     out
+}
+
+/// The body cut where its pictures were: one more piece than marks, in
+/// order, each a fragment the renderer draws on its own. The paragraph a
+/// picture sat in by itself leaves nothing behind (its opening tag would
+/// end the piece before, its closing tag begin the piece after); a
+/// picture inside a line of text leaves the text's two halves.
+pub(super) fn split_pictures(html: &str) -> Vec<String> {
+    html.split(PICTURE_MARK)
+        .map(|piece| {
+            let mut p = piece.trim();
+            if let Some(open) = p.rfind("<p") {
+                let tail = &p[open..];
+                if tail.ends_with('>') && tail.find('>') == Some(tail.len() - 1) {
+                    p = p[..open].trim_end();
+                }
+            }
+            if let Some(rest) = p.strip_prefix("</p>") {
+                p = rest.trim_start();
+            }
+            p.to_string()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod picture_split_tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_between_paragraphs_leaves_the_paragraphs_whole() {
+        let (html, images) = process_message_html(
+            r#"<p>look</p><p><img src="https://x/objects/0-a/views/imgo" itemtype="http://schema.skype.com/AMSImage"></p><p>after</p>"#,
+        );
+        assert_eq!(images.len(), 1);
+        assert_eq!(split_pictures(&html), vec!["<p>look</p>", "<p>after</p>"]);
+    }
+
+    #[test]
+    fn a_picture_inside_a_line_splits_the_line() {
+        let (html, _) = process_message_html(r#"<p>hi <img src="https://x/objects/0-a/views/imgo"> there</p>"#);
+        assert_eq!(split_pictures(&html), vec!["<p>hi", "there</p>"]);
+    }
+
+    #[test]
+    fn pictures_first_and_last_leave_empty_pieces_in_their_place() {
+        let (html, _) = process_message_html(
+            r#"<p><img src="https://x/objects/0-a/views/imgo"></p><p>mid</p><p><img src="https://x/objects/0-b/views/imgo"></p>"#,
+        );
+        assert_eq!(split_pictures(&html), vec!["", "<p>mid</p>", ""]);
+    }
 }
 
 /// `html` with its inline Fluent pictures taken out: what text is left.

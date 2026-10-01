@@ -165,30 +165,18 @@ impl TextStyler for ComposerStyler {
             let (style, font_family) = Self::style_of(marks, &palette);
             out.push(StyleRun { range: start..end, style, font_family });
         }
-        // An emoji's own glyph is drawn invisible, its picture over it:
-        // split the runs around each and add the invisible piece.
+        // An emoji's own glyph is drawn invisible, its picture over it.
         for e in emoji {
-            let mut next: Vec<StyleRun> = Vec::with_capacity(out.len() + 2);
-            let mut covered = false;
-            for run in out.drain(..) {
-                if run.range.end <= e.start || run.range.start >= e.end {
-                    next.push(run);
-                    continue;
-                }
-                covered = true;
-                if run.range.start < e.start {
-                    next.push(StyleRun { range: run.range.start..e.start, style: run.style, font_family: run.font_family.clone() });
-                }
-                next.push(StyleRun { range: e.clone(), style: HighlightStyle { color: Some(gpui::transparent_black()), ..run.style }, font_family: run.font_family.clone() });
-                if run.range.end > e.end {
-                    next.push(StyleRun { range: e.end..run.range.end, style: run.style, font_family: run.font_family });
-                }
+            carve(&mut out, e, |style| HighlightStyle { color: Some(gpui::transparent_black()), ..style });
+        }
+        // A staged picture's stand-in reads as a chip, not as typed text.
+        let chip_fg = palette.link;
+        let chip_bg = Hsla { a: 0.18, ..palette.link };
+        for (token, _) in crate::util::image_tokens(&text) {
+            let clipped = token.start.max(range.start)..token.end.min(range.end);
+            if clipped.start < clipped.end {
+                carve(&mut out, clipped, |style| HighlightStyle { color: Some(chip_fg), background_color: Some(chip_bg), font_weight: Some(FontWeight::MEDIUM), ..style });
             }
-            if !covered {
-                next.push(StyleRun { range: e, style: HighlightStyle { color: Some(gpui::transparent_black()), ..Default::default() }, font_family: None });
-            }
-            next.sort_by_key(|r| r.range.start);
-            out = next;
         }
         out
     }
@@ -220,6 +208,33 @@ impl TextStyler for ComposerStyler {
                 .into_any_element(),
         )
     }
+}
+
+/// Give the characters of `range` a restyled run, splitting the runs it
+/// falls across (and adding a run where none covered it).
+fn carve(out: &mut Vec<StyleRun>, range: Range<usize>, restyle: impl Fn(HighlightStyle) -> HighlightStyle) {
+    let mut next: Vec<StyleRun> = Vec::with_capacity(out.len() + 2);
+    let mut covered = false;
+    for run in out.drain(..) {
+        if run.range.end <= range.start || run.range.start >= range.end {
+            next.push(run);
+            continue;
+        }
+        covered = true;
+        if run.range.start < range.start {
+            next.push(StyleRun { range: run.range.start..range.start, style: run.style, font_family: run.font_family.clone() });
+        }
+        let inner = run.range.start.max(range.start)..run.range.end.min(range.end);
+        next.push(StyleRun { range: inner, style: restyle(run.style), font_family: run.font_family.clone() });
+        if run.range.end > range.end {
+            next.push(StyleRun { range: range.end..run.range.end, style: run.style, font_family: run.font_family });
+        }
+    }
+    if !covered {
+        next.push(StyleRun { range, style: restyle(HighlightStyle::default()), font_family: None });
+    }
+    next.sort_by_key(|r| r.range.start);
+    *out = next;
 }
 
 /// A pane's composer styling: its styler, installed on the box while

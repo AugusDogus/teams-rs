@@ -222,6 +222,9 @@ impl AppRoot {
         }
         // Sending ends this typing spell; the next keystroke tells again.
         chat!(self).typing_sent = None;
+        // A staged picture's token becomes a slot the upload fills in
+        // (an edit carries no pictures, so its tokens stay as typed).
+        let text = if chat!(self).editing_msg.is_some() { text } else { image_tokens_to_slots(&text, chat!(self).pending_images.len()) };
         let (body, mentions) = if text.is_empty() {
             (String::new(), None)
         } else {
@@ -291,9 +294,22 @@ impl AppRoot {
         let ms = now.timestamp_millis();
         let id = format!("{PENDING_ID}{ms}");
         let pending_id = id.clone();
-        let (body, mut vm_images) = process_message_html(html);
+        // The pictures in the order their slots come in the text, then
+        // those with no slot; each slot becomes the mark the transcript
+        // draws its picture at.
+        let mut html = html.to_string();
+        let mut order: Vec<(usize, usize)> = (0..images.len()).filter_map(|n| html.find(&image_slot(n)).map(|at| (at, n))).collect();
+        order.sort();
+        let mut order: Vec<usize> = order.into_iter().map(|(_, n)| n).collect();
+        for n in &order {
+            html = html.replacen(&image_slot(*n), super::html::PICTURE_MARK, 1);
+        }
+        let unplaced: Vec<usize> = (0..images.len()).filter(|n| !order.contains(n)).collect();
+        order.extend(unplaced);
+        let (body, mut vm_images) = process_message_html(&html);
         let (body, reply) = split_reply(&body);
-        for (n, (bytes, _name, dims)) in images.iter().enumerate() {
+        for n in order {
+            let (bytes, _name, dims) = &images[n];
             let img_id = format!("{id}-img{n}");
             let fmt = guess_image_format(bytes);
             let dims = dims.or_else(|| image_dimensions(bytes));
@@ -421,16 +437,26 @@ impl AppRoot {
                     return Ok(conv_id);
                 }
                 // Upload each image, then send one message referencing them
-                // all (the official client's AMSImage markup).
+                // all (the official client's AMSImage markup): each in the
+                // slot its token left in the text, or after the text when
+                // its token was taken out.
                 let mut html = html;
                 let mut ids = Vec::new();
-                for (bytes, name, dims) in images {
+                for (n, (bytes, name, dims)) in images.into_iter().enumerate() {
                     let ext = name.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
                     let id = client.upload_image(&conv_id, &name, bytes).await?;
+                    // Sized as the official client sends: 250 tall.
                     let (w, h) = dims.unwrap_or((300., 200.));
-                    html.push_str(&format!(
-                        "<p><img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\"></p>"
-                    ));
+                    let (w, h) = if h > 250. { (w * 250. / h, 250.) } else { (w, h) };
+                    let tag = format!(
+                        "<img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\">"
+                    );
+                    let slot = image_slot(n);
+                    if html.contains(&slot) {
+                        html = html.replacen(&slot, &tag, 1);
+                    } else {
+                        html.push_str(&format!("<p>{tag}</p>"));
+                    }
                     ids.push(id);
                 }
                 client.send_message_with(&conv_id, &html, properties, &ids).await?;
@@ -470,11 +496,16 @@ impl AppRoot {
     /// Stage image files on the composer (dropped or picked); other kinds
     /// are skipped with a note, since files go through OneDrive, which
     /// isn't wired up.
-    pub(super) fn stage_files(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+    /// Stage dropped, picked or pasted files: pictures and files each to
+    /// their strip, and a token for each picture put into the text at the
+    /// caret, where the picture will go in the message (with no window to
+    /// type into, the pictures go after the text).
+    pub(super) fn stage_files(&mut self, paths: &[std::path::PathBuf], window: Option<&mut Window>, cx: &mut Context<Self>) {
         // Graph takes files of this size through an upload session; past
         // it, keep the composer honest rather than tie the app up.
         const MAX_FILE: u64 = 250 * 1024 * 1024;
         let mut skipped: Vec<String> = Vec::new();
+        let first_picture = chat!(self).pending_images.len();
         for path in paths {
             let name = path.file_name().and_then(|n| n.to_str()).map(str::to_string).unwrap_or_else(|| "file".into());
             let too_big = std::fs::metadata(path).map(|m| m.len() > MAX_FILE).unwrap_or(false);
@@ -502,6 +533,36 @@ impl AppRoot {
                 skipped.join(", ")
             ));
         }
+        if let Some(window) = window {
+            self.insert_image_tokens(first_picture, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Put the tokens of the pictures staged from `first` on into the
+    /// text at the caret, one line each.
+    pub(super) fn insert_image_tokens(&mut self, first: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = chat!(self).pending_images.len();
+        if first >= count {
+            return;
+        }
+        let tokens: Vec<String> = (first + 1..=count).map(crate::util::image_token).collect();
+        let tokens = tokens.join("\n");
+        chat!(self).input.update(cx, |state, cx| state.insert(tokens, window, cx));
+    }
+
+    /// Take a staged picture off the strip, and its token out of the text
+    /// (the later pictures' tokens counting one lower).
+    pub(super) fn remove_pending_image(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ix >= chat!(self).pending_images.len() {
+            return;
+        }
+        chat!(self).pending_images.remove(ix);
+        let text = chat!(self).input.read(cx).value().to_string();
+        let renumbered = crate::util::renumber_image_tokens(&text, ix + 1);
+        if renumbered != text {
+            chat!(self).input.update(cx, |state, cx| state.set_value(renumbered, window, cx));
+        }
         cx.notify();
     }
 
@@ -518,11 +579,14 @@ impl AppRoot {
             prompt: Some("Attach".into()),
         });
         let pane = self.pane;
+        let handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.enter(pane);
-                    this.stage_files(&paths, cx)
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.enter(pane);
+                        this.stage_files(&paths, Some(window), cx)
+                    });
                 });
             }
         })
@@ -758,11 +822,8 @@ impl AppRoot {
                                                 cx.notify();
                                             })),
                                     )
-                                    .child(corner_button(format!("rm-img-{ix}"), "x", false).on_click(cx.listener(move |this, _, _, cx| {
-                                        if ix < chat!(this).pending_images.len() {
-                                            chat!(this).pending_images.remove(ix);
-                                        }
-                                        cx.notify();
+                                    .child(corner_button(format!("rm-img-{ix}"), "x", false).on_click(cx.listener(move |this, _, window, cx| {
+                                        this.remove_pending_image(ix, window, cx);
                                     }))),
                             ),
                     )
@@ -862,7 +923,7 @@ impl AppRoot {
             .absolute()
             .inset(px(10.))
             .occlude()
-            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.drop_files(paths, cx)))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
             .rounded(px(12.))
             .border_2()
             .border_dashed()
@@ -889,11 +950,11 @@ impl AppRoot {
     }
 
     /// Files dropped on the window: staged on the composer like pasted ones.
-    pub(super) fn drop_files(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
+    pub(super) fn drop_files(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         log::info!("files dropped: {:?}", paths.paths());
         chat!(self).file_drag_over = false;
         if chat!(self).selected.is_some() {
-            self.stage_files(paths.paths(), cx);
+            self.stage_files(paths.paths(), Some(window), cx);
         }
         cx.notify();
     }
@@ -916,5 +977,43 @@ impl AppRoot {
                 d.child(div().absolute().inset_0().border_2().border_color(gpui::rgba(0xff5500cc)))
             })
             .into_any_element()
+    }
+}
+
+/// The slot a staged picture's token leaves in the text being sent, for
+/// the upload to fill with the picture's tag: a character no one types,
+/// around the picture's index.
+fn image_slot(n: usize) -> String {
+    format!("\u{FFFC}{n}\u{FFFC}")
+}
+
+/// `text` with the token of each of the `count` staged pictures replaced
+/// by its slot; a token with no picture behind it stays as typed.
+fn image_tokens_to_slots(text: &str, count: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (range, n) in crate::util::image_tokens(text) {
+        out.push_str(&text[from..range.start]);
+        if (1..=count).contains(&n) {
+            out.push_str(&image_slot(n - 1));
+        } else {
+            out.push_str(&text[range.clone()]);
+        }
+        from = range.end;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+#[cfg(test)]
+mod image_slot_tests {
+    use super::*;
+
+    #[test]
+    fn tokens_with_a_picture_become_slots_and_survive_the_html() {
+        let text = image_tokens_to_slots("see\n[image 1]\nand [image 2] here, not [image 3]", 2);
+        assert_eq!(text, format!("see\n{}\nand {} here, not [image 3]", image_slot(0), image_slot(1)));
+        let html = crate::util::compose_html(&text);
+        assert_eq!(html, format!("<p>see<br>{}<br>and {} here, not [image 3]</p>", image_slot(0), image_slot(1)));
     }
 }

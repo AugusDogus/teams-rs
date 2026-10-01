@@ -2509,7 +2509,7 @@ impl AppRoot {
         // (TEAMS_STAGE_FILES, PATH-style list), as a drop would.
         if let Some(list) = std::env::var_os("TEAMS_STAGE_FILES") {
             let paths: Vec<std::path::PathBuf> = std::env::split_paths(&list).collect();
-            this.stage_files(&paths, cx);
+            this.stage_files(&paths, None, cx);
         }
         this.refresh_presence(cx);
         this.load_recent_reactions(cx);
@@ -3326,7 +3326,7 @@ impl Render for AppRoot {
             }))
             // Files dropped onto the window off the drop zone (its margin,
             // or with no chat open): the same staging.
-            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.drop_files(paths, cx)))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
             // Files carried over the window light the drop zone; the drag
             // leaving the window (or ending) puts it out, see `render`.
             .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
@@ -3369,12 +3369,15 @@ impl Render for AppRoot {
                 if images.is_empty() {
                     return;
                 }
+                let first = chat!(this).pending_images.len();
                 for image in images {
                     let dims = image_dimensions(&image.bytes);
                     let name = format!("image.{}", image.format.extension());
                     let anonymise = this.prefs.anonymise_file_names;
                     chat!(this).pending_images.push(PendingImage::new(image.bytes, image.format, dims, name, anonymise));
                 }
+                // The picture goes where the caret is.
+                this.insert_image_tokens(first, window, cx);
                 cx.notify();
                 cx.stop_propagation();
             }))

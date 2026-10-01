@@ -15,6 +15,13 @@ pub(super) struct CodeBlock<'a> {
     pub(super) heading: (u64, String),
 }
 
+/// A message body as drawn: its text in the segments `split_code_blocks`
+/// gives, and its pictures where the text has them.
+enum BodyPiece {
+    Text(BodySegment),
+    Picture(usize),
+}
+
 impl AppRoot {
     /// The transcript is showing its oldest loaded messages: fetch the page
     /// of history before them and splice it in above (the scroll helpers
@@ -1040,15 +1047,27 @@ impl AppRoot {
         if let Some(card) = &m.recording {
             out.push_str(&Self::recording_copy_line(card));
         } else {
-            out.push_str(html_to_text(&m.html).trim());
-        }
-        // The pictures, as their placeholders, after the text they were
-        // drawn under.
-        for n in 0..m.images.len() {
-            if !out.ends_with('\n') {
-                out.push('\n');
+            // The pictures, as their placeholders, where the text has
+            // them; any the text has no place for after it.
+            let pieces = super::html::split_pictures(&m.html);
+            let mut text = String::new();
+            for (i, piece) in pieces.iter().enumerate() {
+                if i > 0 && i - 1 < m.images.len() {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    text.push_str(&Self::image_placeholder(i - 1, m.images.len()));
+                    text.push('\n');
+                }
+                text.push_str(html_to_text(piece).trim());
             }
-            out.push_str(&Self::image_placeholder(n, m.images.len()));
+            for n in pieces.len().saturating_sub(1)..m.images.len() {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&Self::image_placeholder(n, m.images.len()));
+            }
+            out.push_str(text.trim());
         }
         out
     }
@@ -1420,14 +1439,46 @@ impl AppRoot {
         // message's context (name, time, quoted reply) heads its first
         // piece's text, and every piece speaks for itself.
         let context = self.message_copy_context(msg);
+        let image_only = msg.standalone_emoji.is_none()
+            && msg.reply.is_none()
+            && msg.recording.is_none()
+            && !msg.images.is_empty()
+            && !msg.html.contains("<img")
+            && html_to_text(&msg.html).trim().is_empty();
+        // Every picture, each taken where the text places it, or under
+        // the text when it places none.
+        let mut pictures: Vec<Option<AnyElement>> = self
+            .render_msg_images(msg, &t, 380., image_only.then(|| context.clone()), cx)
+            .into_iter()
+            .map(Some)
+            .collect();
         let body = if let Some(card) = &msg.recording {
             let line = Self::recording_copy_line(card);
             let card = self.render_recording_card(msg, card, &t, cx);
             self.stand_in(msg, &format!("rec-{}", msg.id), line.clone(), format!("{context}{line}"), card)
         } else {
             let mut body_col = v_flex().gap(px(6.));
-            for (n, segment) in crate::util::split_code_blocks(&html).into_iter().enumerate() {
+            // The pictures sit in the text where they were sent: the body
+            // is drawn in pieces with each picture between its two.
+            let pieces = super::html::split_pictures(&html);
+            let mut segments: Vec<BodyPiece> = Vec::new();
+            for (i, piece) in pieces.iter().enumerate() {
+                if i > 0 {
+                    segments.push(BodyPiece::Picture(i - 1));
+                }
+                segments.extend(crate::util::split_code_blocks(piece).into_iter().map(BodyPiece::Text));
+            }
+            for (n, segment) in segments.into_iter().enumerate() {
                 let lead = if n == 0 { context.as_str() } else { "" };
+                let segment = match segment {
+                    BodyPiece::Picture(i) => {
+                        if let Some(picture) = pictures.get_mut(i).and_then(Option::take) {
+                            body_col = body_col.child(picture);
+                        }
+                        continue;
+                    }
+                    BodyPiece::Text(segment) => segment,
+                };
                 body_col = body_col.child(match segment {
                     BodySegment::Html(h) => {
                         let key = format!("m-{}-{n}", msg.id);
@@ -1484,19 +1535,15 @@ impl AppRoot {
 
         // An image-only message is just its images: no empty bubble, and the
         // images themselves are the hover and right-click target.
-        let image_only = msg.standalone_emoji.is_none()
-            && msg.reply.is_none()
-            && msg.recording.is_none()
-            && !msg.images.is_empty()
-            && !msg.html.contains("<img")
-            && html_to_text(&msg.html).trim().is_empty();
         let align_end = msg.from_me;
-        // Images go inside the bubble under the text, or stand alone when
-        // there is no text; a little air above them either way.
-        // Bare pictures are the message: the first carries its context.
-        let images: Vec<AnyElement> = self
-            .render_msg_images(msg, &t, 380., image_only.then(|| context.clone()), cx)
+        // Pictures the text has no place for (sent after it, or by an
+        // older client) go inside the bubble under the text, or stand
+        // alone when there is no text; a little air above them either
+        // way. Bare pictures are the message: the first carries its
+        // context.
+        let images: Vec<AnyElement> = pictures
             .into_iter()
+            .flatten()
             .map(|img| div().pt(px(6.)).child(img).into_any_element())
             .collect();
         let (bubble_images, bare_images): (Vec<AnyElement>, Vec<AnyElement>) =

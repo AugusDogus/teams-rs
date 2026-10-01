@@ -1886,3 +1886,76 @@ pub fn percent_decode(s: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
+
+/// The composer's stand-in for a staged picture: `[image N]`, N counting
+/// the staged pictures from 1. Where it sits in the text is where the
+/// picture goes in the message.
+pub fn image_token(n: usize) -> String {
+    format!("[image {n}]")
+}
+
+/// Every image token in `text`: its byte range and its number, in order.
+pub fn image_tokens(text: &str) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("[image ").map(|i| i + from) {
+        let digits_at = i + "[image ".len();
+        let digits = text[digits_at..].bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && text[digits_at + digits..].starts_with(']') {
+            let end = digits_at + digits + 1;
+            if let Ok(n) = text[digits_at..digits_at + digits].parse::<usize>() {
+                out.push((i..end, n));
+            }
+            from = end;
+        } else {
+            from = digits_at;
+        }
+    }
+    out
+}
+
+/// `text` without the token of picture `removed` (and one space beside it,
+/// so the words around it don't run together), the later pictures' tokens
+/// counting one lower.
+pub fn renumber_image_tokens(text: &str, removed: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (range, n) in image_tokens(text) {
+        let before = &text[from..range.start];
+        if n == removed {
+            // A space on one side goes with the token.
+            let after_space = text[range.end..].starts_with(' ');
+            if before.ends_with(' ') && !after_space {
+                out.push_str(&before[..before.len() - 1]);
+            } else {
+                out.push_str(before);
+            }
+            from = if after_space { range.end + 1 } else { range.end };
+            continue;
+        }
+        out.push_str(before);
+        out.push_str(&image_token(if n > removed { n - 1 } else { n }));
+        from = range.end;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+#[cfg(test)]
+mod image_token_tests {
+    use super::*;
+
+    #[test]
+    fn tokens_are_found_with_their_numbers() {
+        let t = "see [image 1] and [image 12], not [image] or [image x]";
+        let found: Vec<(usize, &str)> = image_tokens(t).into_iter().map(|(r, n)| (n, &t[r])).collect();
+        assert_eq!(found, vec![(1, "[image 1]"), (12, "[image 12]")]);
+    }
+
+    #[test]
+    fn removing_a_picture_drops_its_token_and_renumbers_the_rest() {
+        assert_eq!(renumber_image_tokens("a [image 1] b\n[image 2]\n[image 3] c", 2), "a [image 1] b\n\n[image 2] c");
+        assert_eq!(renumber_image_tokens("[image 1] after", 1), "after");
+        assert_eq!(renumber_image_tokens("before [image 1]", 1), "before");
+    }
+}
