@@ -648,6 +648,15 @@ pub(super) struct MentionPicker {
 /// (inserting into the message) rather than reacting to a message.
 const COMPOSER_PICKER: &str = "__composer";
 
+/// What a conversation's draft holds besides its text (see
+/// `AppRoot::stash_staged`).
+#[derive(Default)]
+struct StagedDraft {
+    images: Vec<PendingImage>,
+    files: Vec<PendingFile>,
+    mentions: Vec<crate::util::Mention>,
+}
+
 /// An image pasted into the composer, waiting to be sent.
 struct PendingImage {
     bytes: Vec<u8>,
@@ -854,6 +863,10 @@ pub struct AppRoot {
     /// What this instance changed in the drafts since they were last
     /// written: the text kept for a conversation, or `None` for one dropped.
     draft_changes: HashMap<String, Option<String>>,
+    /// The rest of a conversation's draft, kept in memory while another
+    /// chat is open: its staged pictures and files, and the people picked
+    /// into its text.
+    staged_drafts: HashMap<String, StagedDraft>,
     /// The chat panes (see `pane.rs`): the main window's, the meeting's and the thread's.
     panes: [ChatPane; 3],
     /// The pane the chat code acts on (`chat!`), set at every way in.
@@ -2061,6 +2074,7 @@ impl AppRoot {
         let mut this = Self {
             drafts: store::load("drafts.json").unwrap_or_default(),
             draft_changes: HashMap::new(),
+            staged_drafts: HashMap::new(),
             panes,
             pane: Pane::Main,
             panel_resize: None,
@@ -2615,8 +2629,10 @@ impl AppRoot {
             return;
         }
         let opened_at = std::time::Instant::now();
-        // The composer's text stays with the chat it was written in.
+        // The composer's text stays with the chat it was written in, and
+        // so do its pictures, files and picked people.
         self.note_draft(cx);
+        self.stash_staged();
         self.persist_drafts();
         let draft = self.drafts.get(&id).cloned().unwrap_or_default();
         // Opening the chat answers its notification.
@@ -2646,7 +2662,7 @@ impl AppRoot {
         chat!(self).copy_handles.clear();
         chat!(self).transcript_order_base = 0;
         chat!(self).mention_picker = None;
-        chat!(self).composer_mentions.borrow_mut().clear();
+        self.restore_staged();
         chat!(self).last_message_id = None;
         chat!(self).read_until = chat!(self).selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
         chat!(self).read_by_member.clear();

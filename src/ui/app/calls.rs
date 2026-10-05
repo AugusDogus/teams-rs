@@ -591,6 +591,7 @@ impl AppRoot {
         let prev = self.pane;
         self.enter(Pane::Meeting);
         self.note_draft(cx);
+        self.stash_staged();
         self.enter(prev);
         self.panes[Pane::Meeting as usize].close();
         self.share_view.reset();

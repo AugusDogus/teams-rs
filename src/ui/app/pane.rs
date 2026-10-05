@@ -377,6 +377,33 @@ impl AppRoot {
         }
     }
 
+    /// The current pane's staged pictures and files, and the people picked
+    /// into its text, go into their conversation's keeping as it is left
+    /// (the text itself goes to `drafts`, see [`Self::note_draft`]).
+    pub(super) fn stash_staged(&mut self) {
+        let Some(conv) = chat!(self).selected.clone() else { return };
+        let staged = StagedDraft {
+            images: std::mem::take(&mut chat!(self).pending_images),
+            files: std::mem::take(&mut chat!(self).pending_files),
+            mentions: std::mem::take(&mut *chat!(self).composer_mentions.borrow_mut()),
+        };
+        if staged.images.is_empty() && staged.files.is_empty() && staged.mentions.is_empty() {
+            self.staged_drafts.remove(&conv);
+        } else {
+            self.staged_drafts.insert(conv, staged);
+        }
+    }
+
+    /// What the current pane's conversation had staged when it was left
+    /// comes back to the pane.
+    pub(super) fn restore_staged(&mut self) {
+        let Some(conv) = chat!(self).selected.clone() else { return };
+        let staged = self.staged_drafts.remove(&conv).unwrap_or_default();
+        chat!(self).pending_images = staged.images;
+        chat!(self).pending_files = staged.files;
+        *chat!(self).composer_mentions.borrow_mut() = staged.mentions;
+    }
+
     /// The current pane's conversation has nothing unsent (its message went).
     pub(super) fn forget_draft(&mut self) {
         if let Some(conv) = chat!(self).selected.as_deref() {
@@ -489,6 +516,7 @@ impl AppRoot {
                 let prev = self.pane;
                 self.enter(Pane::Thread);
                 self.note_draft(cx);
+                self.stash_staged();
                 self.enter(prev);
                 self.panes[Pane::Thread as usize].close();
             }
