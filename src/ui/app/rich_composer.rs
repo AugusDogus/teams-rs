@@ -111,6 +111,9 @@ pub(super) struct ComposerStyler {
     pub mentions: Rc<RefCell<Vec<Mention>>>,
     /// The app, for how people are drawn (a mention chip's avatar).
     app: WeakEntity<AppRoot>,
+    /// The pad each chip's text was measured to need, by that text:
+    /// settled at its first paint (see [`Self::chip_el`]).
+    pads: RefCell<HashMap<String, usize>>,
     spans: RefCell<(String, Spans)>,
 }
 
@@ -126,18 +129,21 @@ enum Chip {
 }
 
 impl Chip {
-    /// The room the chip takes past its text, as a non-breaking pad drawn
-    /// after it (an inlay, not in the text): its picture, gap and padding
-    /// come to about 2.5em, of which the text's own `@` or brackets give
-    /// some and the label, set smaller than the text, gives more the
-    /// longer it is.
-    fn pad(&self) -> SharedString {
-        let label_chars = match self {
-            Chip::Image(n) => format!("image {n}").chars().count(),
-            Chip::Mention(m) => m.name.chars().count(),
-        };
-        let spaces = (9 - (label_chars / 6).min(4)).max(5);
-        SharedString::from("\u{a0}".repeat(spaces))
+    /// The chip's label.
+    fn label(&self) -> String {
+        match self {
+            Chip::Image(n) => format!("image {n}"),
+            Chip::Mention(m) => m.name.clone(),
+        }
+    }
+
+    /// A first guess at the room the chip takes past its text, in
+    /// non-breaking spaces, before it has been measured: its picture, gap
+    /// and padding come to about 2.5em, of which the text's own `@` or
+    /// brackets give some and the label, set smaller than the text, gives
+    /// more the longer it is.
+    fn pad_guess(&self) -> usize {
+        (9 - (self.label().chars().count() / 6).min(4)).max(5)
     }
 }
 
@@ -191,12 +197,50 @@ impl ComposerStyler {
     /// with a leading picture and a smaller medium-weight label, filling
     /// the box its text and pad take. A piece of a chip wrapped across
     /// rows carries its part of the label, the first piece the picture.
-    fn chip_el(&self, chip: &Chip, text: &str, piece: Range<usize>, size: Size<Pixels>, window: &Window, cx: &gpui::App) -> AnyElement {
+    /// The pad `chip` (whose text is `text`) is drawn with, in non-breaking
+    /// spaces: as measured, or guessed until then.
+    fn pad_count(&self, chip: &Chip, text: &str) -> usize {
+        self.pads.borrow().get(text).copied().unwrap_or_else(|| chip.pad_guess())
+    }
+
+    /// The pad `chip` needs for its box to hold its picture, gap, padding
+    /// and label exactly, measured with the box's text system: the box is
+    /// `width` wide with `pad` spaces in it now. When that differs from
+    /// the pad drawn, it is remembered and the window redrawn, so the chip
+    /// settles at its next frame.
+    fn settle_pad(&self, chip: &Chip, text: &str, width: Pixels, pad: usize, font_size: Pixels, window: &mut Window) {
+        let em = |k: f32| px(f32::from(font_size) * k);
+        let style = window.text_style();
+        let measure = |s: &str, size: Pixels, weight: FontWeight| {
+            let mut font = style.font();
+            font.weight = weight;
+            let run = gpui::TextRun { len: s.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+            window.text_system().shape_line(SharedString::from(s.to_string()), size, &[run], None).width
+        };
+        let space = measure("\u{a0}", font_size, style.font_weight);
+        if space <= px(0.) {
+            return;
+        }
+        let label = measure(&chip.label(), em(0.86), FontWeight::MEDIUM);
+        // Border, padding, picture, gap, label.
+        let needed = px(2.) + em(1.) + em(1.17) + em(0.33) + label;
+        let text_width = width - space * pad as f32;
+        let wanted = (f32::from((needed - text_width) / space)).ceil().max(1.) as usize;
+        if wanted != pad {
+            self.pads.borrow_mut().insert(text.to_string(), wanted);
+            window.refresh();
+        }
+    }
+
+    fn chip_el(&self, chip: &Chip, text: &str, piece: Range<usize>, size: Size<Pixels>, window: &mut Window, cx: &gpui::App) -> AnyElement {
         let palette = self.palette.borrow();
         // The box's own text size is the chip's em.
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let em = |k: f32| px(f32::from(font_size) * k);
         let whole = piece.start == 0 && piece.end >= text.len();
+        if whole {
+            self.settle_pad(chip, text, size.width, self.pad_count(chip, text), font_size, window);
+        }
         let look = self.app.upgrade().map(|app| app.read(cx).look());
         let (leading, label): (Option<AnyElement>, AnyElement) = match chip {
             Chip::Image(n) => {
@@ -289,7 +333,13 @@ impl TextStyler for ComposerStyler {
 
     fn inlays(&self, text: &Rope, _selection: &Range<usize>) -> Vec<Inlay> {
         let text = text.to_string();
-        self.chips(&text).into_iter().map(|(range, chip)| Inlay { at: range.end, text: chip.pad(), style: HighlightStyle::default() }).collect()
+        self.chips(&text)
+            .into_iter()
+            .map(|(range, chip)| {
+                let pad = self.pad_count(&chip, &text[range.clone()]);
+                Inlay { at: range.end, text: SharedString::from("\u{a0}".repeat(pad)), style: HighlightStyle::default() }
+            })
+            .collect()
     }
 
     fn overlays(&self, text: &Rope, range: &Range<usize>) -> Vec<Range<usize>> {
@@ -367,6 +417,7 @@ impl RichComposer {
             emoji,
             mentions: Rc::new(RefCell::new(Vec::new())),
             app,
+            pads: RefCell::new(HashMap::new()),
             spans: RefCell::new((String::new(), Vec::new())),
         });
         RichComposer { styler }
