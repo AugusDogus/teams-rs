@@ -2646,7 +2646,7 @@ impl AppRoot {
         chat!(self).copy_handles.clear();
         chat!(self).transcript_order_base = 0;
         chat!(self).mention_picker = None;
-        chat!(self).composer_mentions.clear();
+        chat!(self).composer_mentions.borrow_mut().clear();
         chat!(self).last_message_id = None;
         chat!(self).read_until = chat!(self).selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
         chat!(self).read_by_member.clear();

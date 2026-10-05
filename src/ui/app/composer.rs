@@ -228,11 +228,11 @@ impl AppRoot {
         let (body, mentions) = if text.is_empty() {
             (String::new(), None)
         } else {
-            crate::util::compose_html_mentions(&text, &chat!(self).composer_mentions)
+            crate::util::compose_html_mentions(&text, &chat!(self).composer_mentions.borrow())
         };
         // Emoji go out as the official clients' pictures.
         let body = emoji_to_teams_markup(&body);
-        chat!(self).composer_mentions.clear();
+        chat!(self).composer_mentions.borrow_mut().clear();
         chat!(self).mention_picker = None;
         chat!(self).pending_clear = true;
         chat!(self).sending = true;
@@ -706,7 +706,7 @@ impl AppRoot {
         let picker = Self::mention_query(&text, cursor).and_then(|(at, query)| {
             let query = query.trim_end();
             // A pick just made: the name sits complete after its `@`.
-            if chat!(self).composer_mentions.iter().any(|m| m.name == query) {
+            if chat!(self).composer_mentions.borrow().iter().any(|m| m.name == query) {
                 return None;
             }
             let query = query.to_lowercase();
@@ -761,9 +761,11 @@ impl AppRoot {
         let Some((id, name)) = picker.items.get(ix).cloned() else { return };
         let cursor = chat!(self).input.read(cx).cursor().max(picker.at);
         chat!(self).composer_replace_pending = Some((picker.at..cursor, format!("@{name} ")));
-        if !chat!(self).composer_mentions.iter().any(|m| m.name == name) {
-            chat!(self).composer_mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
+        let mut mentions = chat!(self).composer_mentions.borrow_mut();
+        if !mentions.iter().any(|m| m.name == name) {
+            mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
         }
+        drop(mentions);
         self.refresh_composer(cx);
         cx.notify();
     }

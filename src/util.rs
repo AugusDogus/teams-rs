@@ -512,6 +512,28 @@ pub struct Mention {
     pub mri: String,
 }
 
+/// Where each `@name` of `mentions` stands in `text`: the range of the
+/// `@` and the name, and which mention it is. The longest name wins where
+/// one is a prefix of another (`@Julian Ashford` over `@Julian`).
+pub fn mention_spans(text: &str, mentions: &[Mention]) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut by_length: Vec<(usize, &Mention)> = mentions.iter().enumerate().collect();
+    by_length.sort_by_key(|(_, m)| std::cmp::Reverse(m.name.len()));
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find('@').map(|i| i + from) {
+        let after = &text[i + 1..];
+        match by_length.iter().find(|(_, m)| !m.name.is_empty() && after.starts_with(m.name.as_str())) {
+            Some((ix, m)) => {
+                let end = i + 1 + m.name.len();
+                out.push((i..end, *ix));
+                from = end;
+            }
+            None => from = i + 1,
+        }
+    }
+    out
+}
+
 /// `text` as message HTML with each `@name` of `mentions` as the official
 /// client's mention span, and the `mentions` property naming them (None
 /// when no one was mentioned after all).
@@ -519,37 +541,26 @@ pub fn compose_html_mentions(text: &str, mentions: &[Mention]) -> (String, Optio
     if mentions.is_empty() {
         return (compose_html(text), None);
     }
-    // The longest name wins where one is a prefix of another.
-    let mut by_length: Vec<&Mention> = mentions.iter().collect();
-    by_length.sort_by_key(|m| std::cmp::Reverse(m.name.len()));
     let mut out = String::new();
     let mut used: Vec<serde_json::Value> = Vec::new();
-    let mut rest = text;
-    'text: loop {
-        let mut from = 0;
-        while let Some(i) = rest[from..].find('@').map(|i| i + from) {
-            let after = &rest[i + 1..];
-            if let Some(m) = by_length.iter().find(|m| after.starts_with(m.name.as_str())) {
-                out.push_str(&compose_body(&rest[..i]));
-                let n = used.len();
-                out.push_str(&format!(
-                    "<span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"{n}\">{}</span>",
-                    escape(&m.name)
-                ));
-                used.push(serde_json::json!({
-                    "itemid": n,
-                    "mri": m.mri,
-                    "mentionType": "person",
-                    "displayName": m.name,
-                }));
-                rest = &after[m.name.len()..];
-                continue 'text;
-            }
-            from = i + 1;
-        }
-        break;
+    let mut rest_from = 0;
+    for (range, ix) in mention_spans(text, mentions) {
+        let m = &mentions[ix];
+        out.push_str(&compose_body(&text[rest_from..range.start]));
+        let n = used.len();
+        out.push_str(&format!(
+            "<span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"{n}\">{}</span>",
+            escape(&m.name)
+        ));
+        used.push(serde_json::json!({
+            "itemid": n,
+            "mri": m.mri,
+            "mentionType": "person",
+            "displayName": m.name,
+        }));
+        rest_from = range.end;
     }
-    out.push_str(&compose_body(rest));
+    out.push_str(&compose_body(&text[rest_from..]));
     let html = wrap_blocks(&out);
     let property = (!used.is_empty()).then(|| serde_json::Value::Array(used).to_string());
     (html, property)
@@ -993,6 +1004,18 @@ mod href_tests {
             ])
         );
         assert_eq!(super::compose_html_mentions("no one", &people), ("<p>no one</p>".to_string(), None));
+    }
+
+    #[test]
+    fn mention_spans_cover_the_at_and_the_longest_name() {
+        let people = vec![
+            super::Mention { name: "Julian".into(), mri: "8:orgid:k".into() },
+            super::Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() },
+        ];
+        let t = "hey @Julian Ashford, @nobody and @Julian, mail a@b";
+        let found: Vec<(&str, usize)> = super::mention_spans(t, &people).into_iter().map(|(r, ix)| (&t[r], ix)).collect();
+        assert_eq!(found, vec![("@Julian Ashford", 1), ("@Julian", 0)]);
+        assert!(super::mention_spans("no one", &people).is_empty());
     }
 
     #[test]

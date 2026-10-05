@@ -99,9 +99,10 @@ pub struct ChatPane {
     pub(super) composer_replace_pending: Option<(std::ops::Range<usize>, String)>,
     /// The @mention picker, while an `@query` is being typed.
     pub(in crate::ui) mention_picker: Option<MentionPicker>,
-    /// People picked into the composer so far: their `@name` becomes a
-    /// mention when the message goes out.
-    pub(super) composer_mentions: Vec<crate::util::Mention>,
+    /// People picked into the composer so far: their `@name` is drawn as
+    /// a chip and becomes a mention when the message goes out. The box's
+    /// styler holds the same list.
+    pub(super) composer_mentions: std::rc::Rc<std::cell::RefCell<Vec<crate::util::Mention>>>,
     /// The "new messages" line: drawn before the first message from someone
     /// else newer than this (the read position when the chat was opened
     /// unread), until the next chat is opened.
@@ -164,6 +165,7 @@ impl ChatPane {
             let app = cx.entity().downgrade();
             cx.new(|_| ComposerView::new(app, input.clone(), pane))
         };
+        let rich = super::rich_composer::RichComposer::new(emoji_art.clone(), cx);
         cx.subscribe(&input, move |this, _input, event: &InputEvent, cx| {
             this.enter(pane);
             match event {
@@ -217,7 +219,8 @@ impl ChatPane {
             transcript_bar: ScrollbarState::new(),
             autoscroll: None,
             transcript_smooth: SmoothScroll::default(),
-            rich: super::rich_composer::RichComposer::new(emoji_art.clone(), cx),
+            composer_mentions: rich.styler.mentions.clone(),
+            rich,
             input,
             hovered_msg: None,
             reaction_picker: None,
@@ -232,7 +235,6 @@ impl ChatPane {
             composer_insert_pending: None,
             composer_replace_pending: None,
             mention_picker: None,
-            composer_mentions: Vec::new(),
             unread_divider_after: None,
             members_menu: None,
             failed_send: None,
@@ -286,7 +288,7 @@ impl ChatPane {
         self.composing_reply = None;
         self.editing_msg = None;
         self.mention_picker = None;
-        self.composer_mentions.clear();
+        self.composer_mentions.borrow_mut().clear();
         self.pending_images.clear();
         self.pending_files.clear();
         self.channel_threads.clear();

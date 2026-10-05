@@ -105,6 +105,9 @@ impl EmojiArt {
 pub(super) struct ComposerStyler {
     palette: RefCell<StylerPalette>,
     emoji: Rc<RefCell<EmojiArt>>,
+    /// Who has been picked into the box: their `@name` is drawn as a chip.
+    /// Shared with the pane, which adds to it and clears it.
+    pub mentions: Rc<RefCell<Vec<crate::util::Mention>>>,
     spans: RefCell<(String, Spans)>,
 }
 
@@ -169,10 +172,13 @@ impl TextStyler for ComposerStyler {
         for e in emoji {
             carve(&mut out, e, |style| HighlightStyle { color: Some(gpui::transparent_black()), ..style });
         }
-        // A staged picture's stand-in reads as a chip, not as typed text.
+        // A staged picture's stand-in and a picked person's `@name` read as
+        // chips, not as typed text.
         let chip_fg = palette.link;
         let chip_bg = Hsla { a: 0.18, ..palette.link };
-        for (token, _) in crate::util::image_tokens(&text) {
+        let mentions = self.mentions.borrow();
+        let chips = crate::util::image_tokens(&text).into_iter().chain(crate::util::mention_spans(&text, &mentions));
+        for (token, _) in chips {
             let clipped = token.start.max(range.start)..token.end.min(range.end);
             if clipped.start < clipped.end {
                 carve(&mut out, clipped, |style| HighlightStyle { color: Some(chip_fg), background_color: Some(chip_bg), font_weight: Some(FontWeight::MEDIUM), ..style });
@@ -245,7 +251,12 @@ pub(super) struct RichComposer {
 
 impl RichComposer {
     pub fn new(emoji: Rc<RefCell<EmojiArt>>, cx: &gpui::App) -> Self {
-        let styler = Rc::new(ComposerStyler { palette: RefCell::new(StylerPalette::from_theme(cx)), emoji, spans: RefCell::new((String::new(), Vec::new())) });
+        let styler = Rc::new(ComposerStyler {
+            palette: RefCell::new(StylerPalette::from_theme(cx)),
+            emoji,
+            mentions: Rc::new(RefCell::new(Vec::new())),
+            spans: RefCell::new((String::new(), Vec::new())),
+        });
         RichComposer { styler }
     }
 }
