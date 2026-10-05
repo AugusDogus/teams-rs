@@ -745,6 +745,37 @@ impl AppRoot {
         }
     }
 
+    /// Backspace with the caret right after a mention chip trims the name
+    /// to its first word or takes the chip out (see
+    /// [`backspace_into_mention`]). True when it did either.
+    pub(super) fn backspace_into_mention(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let (text, cursor, focused) = {
+            let state = chat!(self).input.read(cx);
+            if !state.selected_range().is_empty() {
+                return false;
+            }
+            (state.value().to_string(), state.cursor(), state.focus_handle(cx).is_focused(window))
+        };
+        if !focused {
+            return false;
+        }
+        let edit = backspace_into_mention(&text, cursor, &chat!(self).composer_mentions.borrow());
+        let Some((range, replacement)) = edit else { return false };
+        if let Some(first) = replacement.strip_prefix('@') {
+            let mut mentions = chat!(self).composer_mentions.borrow_mut();
+            if !mentions.iter().any(|m| m.name == first) {
+                let mri = mentions.iter().find(|m| text[range.clone()].strip_prefix('@') == Some(m.name.as_str())).map(|m| m.mri.clone());
+                if let Some(mri) = mri {
+                    mentions.push(crate::util::Mention { name: first.to_string(), mri });
+                }
+            }
+        }
+        chat!(self).composer_replace_pending = Some((range, replacement));
+        self.refresh_composer(cx);
+        cx.notify();
+        true
+    }
+
     /// Put the picker's `ix`th person into the composer over the `@query`
     /// as `@Name `, and remember them for the send.
     /// Redraw the current pane's composer view. Deferred to after the
@@ -991,6 +1022,18 @@ fn image_slot(n: usize) -> String {
 
 /// `text` with the token of each of the `count` staged pictures replaced
 /// by its slot; a token with no picture behind it stays as typed.
+/// What Backspace does with the caret right after a mention chip, as the
+/// official client has it: a name of several words is trimmed to its first
+/// (the chip stays, for that name), a single word takes the chip out. The
+/// range to replace and the text to put there, when the caret is at such
+/// a chip's end.
+fn backspace_into_mention(text: &str, cursor: usize, mentions: &[crate::util::Mention]) -> Option<(std::ops::Range<usize>, String)> {
+    let (range, ix) = crate::util::mention_spans(text, mentions).into_iter().find(|(range, _)| range.end == cursor)?;
+    let name = &mentions[ix].name;
+    let first = name.split_whitespace().next().filter(|first| first.len() < name.trim().len());
+    Some((range, first.map(|first| format!("@{first}")).unwrap_or_default()))
+}
+
 fn image_tokens_to_slots(text: &str, count: usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
@@ -1010,6 +1053,20 @@ fn image_tokens_to_slots(text: &str, count: usize) -> String {
 #[cfg(test)]
 mod image_slot_tests {
     use super::*;
+
+    #[test]
+    fn backspace_trims_a_mention_to_its_first_name_then_takes_it_out() {
+        let people = vec![
+            crate::util::Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() },
+            crate::util::Mention { name: "Julian".into(), mri: "8:orgid:ko".into() },
+        ];
+        let text = "hey @Julian Ashford and @Julian";
+        assert_eq!(backspace_into_mention(text, 18, &people), Some((4..18, "@Julian".to_string())));
+        assert_eq!(backspace_into_mention(text, 28, &people), Some((23..28, String::new())));
+        // Elsewhere, Backspace is the box's own.
+        assert_eq!(backspace_into_mention(text, 17, &people), None);
+        assert_eq!(backspace_into_mention(text, 22, &people), None);
+    }
 
     #[test]
     fn tokens_with_a_picture_become_slots_and_survive_the_html() {
