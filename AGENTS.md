@@ -155,6 +155,9 @@ scripts/session.sh
 scripts/xdo.sh mousemove 200 308 click 1   # click a sidebar row
 scripts/xdo.sh type 'hello'; scripts/xdo.sh key Return
 scripts/grab.sh out.png                     # screenshot the running session
+# To paste a picture into the composer (no xclip here): serve one on the
+# headless clipboard, then `scripts/xdo.sh key ctrl+v`:
+DISPLAY=:99 python3 scripts/xclip-serve.py pic.png   # run_in_background
 ```
 
 Framebuffer is 1280x820; the 1100x760 window is centered (~92,30 offset), so a

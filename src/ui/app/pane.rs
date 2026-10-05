@@ -165,7 +165,7 @@ impl ChatPane {
             let app = cx.entity().downgrade();
             cx.new(|_| ComposerView::new(app, input.clone(), pane))
         };
-        let rich = super::rich_composer::RichComposer::new(emoji_art.clone(), cx);
+        let rich = super::rich_composer::RichComposer::new(emoji_art.clone(), cx.entity().downgrade(), cx);
         cx.subscribe(&input, move |this, _input, event: &InputEvent, cx| {
             this.enter(pane);
             match event {

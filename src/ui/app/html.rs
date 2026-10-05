@@ -546,7 +546,7 @@ mod message_html_tests {
             "<p>look:</p>\n<p>&nbsp;</p>\n<img src=\"https://x/a.gif\" width=\"1\" height=\"1\">\n<p>&nbsp;</p>\n<p>&nbsp;</p>\n<p>after</p>",
         );
         assert_eq!(images.len(), 1);
-        assert_eq!(html, "<p>look:</p>\n<p>after</p>");
+        assert_eq!(html, format!("<p>look:</p>{PICTURE_MARK}<p>after</p>"));
     }
 
     #[test]

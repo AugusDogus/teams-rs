@@ -12,11 +12,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{px, AnyElement, FontStyle, FontWeight, HighlightStyle, Hsla, Pixels, SharedString, Size, StrikethroughStyle, UnderlineStyle};
-use gpui_base::input::{Rope, StyleRun, TextStyler};
+use gpui::{px, AnyElement, FontStyle, FontWeight, HighlightStyle, Hsla, Pixels, SharedString, Size, StrikethroughStyle, UnderlineStyle, WeakEntity};
+use gpui_base::input::{Inlay, Rope, StyleRun, TextStyler};
 
 use super::*;
-use crate::util::{markup_spans, MarkupStyle};
+use crate::util::{markup_spans, MarkupStyle, Mention};
 
 /// The colours and face the styler draws with, from the theme.
 #[derive(Clone)]
@@ -24,6 +24,7 @@ pub(super) struct StylerPalette {
     pub code_text: Hsla,
     pub code_bg: Hsla,
     pub link: Hsla,
+    pub text: Hsla,
     pub mono: SharedString,
 }
 
@@ -31,7 +32,7 @@ impl StylerPalette {
     pub fn from_theme(cx: &gpui::App) -> Self {
         let t = Theme::current(cx);
         let mono = gpui_component::ActiveTheme::theme(cx).mono_font_family.clone();
-        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.accent, mono }
+        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.accent, text: t.text, mono }
     }
 }
 
@@ -107,12 +108,38 @@ pub(super) struct ComposerStyler {
     emoji: Rc<RefCell<EmojiArt>>,
     /// Who has been picked into the box: their `@name` is drawn as a chip.
     /// Shared with the pane, which adds to it and clears it.
-    pub mentions: Rc<RefCell<Vec<crate::util::Mention>>>,
+    pub mentions: Rc<RefCell<Vec<Mention>>>,
+    /// The app, for how people are drawn (a mention chip's avatar).
+    app: WeakEntity<AppRoot>,
     spans: RefCell<(String, Spans)>,
 }
 
 /// A text's styled stretches.
 type Spans = Vec<(Range<usize>, MarkupStyle)>;
+
+/// What a chip in the box stands for.
+enum Chip {
+    /// A staged picture's token, `[image N]`.
+    Image(usize),
+    /// A picked person's `@name`.
+    Mention(Mention),
+}
+
+impl Chip {
+    /// The room the chip takes past its text, as a non-breaking pad drawn
+    /// after it (an inlay, not in the text): its picture, gap and padding
+    /// come to about 2.5em, of which the text's own `@` or brackets give
+    /// some and the label, set smaller than the text, gives more the
+    /// longer it is.
+    fn pad(&self) -> SharedString {
+        let label_chars = match self {
+            Chip::Image(n) => format!("image {n}").chars().count(),
+            Chip::Mention(m) => m.name.chars().count(),
+        };
+        let spaces = (9 - (label_chars / 6).min(4)).max(5);
+        SharedString::from("\u{a0}".repeat(spaces))
+    }
+}
 
 impl ComposerStyler {
     fn style_of(marks: MarkupStyle, palette: &StylerPalette) -> (HighlightStyle, Option<SharedString>) {
@@ -140,6 +167,83 @@ impl ComposerStyler {
             family = Some(palette.mono.clone());
         }
         (style, family)
+    }
+
+    /// The chips in `text`, in order: staged pictures' tokens and picked
+    /// people's `@name`s.
+    fn chips(&self, text: &str) -> Vec<(Range<usize>, Chip)> {
+        let mentions = self.mentions.borrow();
+        let mut out: Vec<(Range<usize>, Chip)> = crate::util::image_tokens(text).into_iter().map(|(r, n)| (r, Chip::Image(n))).collect();
+        out.extend(crate::util::mention_spans(text, &mentions).into_iter().map(|(r, ix)| (r, Chip::Mention(mentions[ix].clone()))));
+        out.sort_by_key(|(r, _)| r.start);
+        out
+    }
+
+    /// The chip `text` (a whole overlay range) stands for, if any.
+    fn chip_of(&self, text: &str) -> Option<Chip> {
+        match self.chips(text).pop() {
+            Some((range, chip)) if range.start == 0 && range.end == text.len() => Some(chip),
+            _ => None,
+        }
+    }
+
+    /// A chip the way T3 Code draws one: a bordered, tinted, rounded box
+    /// with a leading picture and a smaller medium-weight label, filling
+    /// the box its text and pad take. A piece of a chip wrapped across
+    /// rows carries its part of the label, the first piece the picture.
+    fn chip_el(&self, chip: &Chip, text: &str, piece: Range<usize>, size: Size<Pixels>, window: &Window, cx: &gpui::App) -> AnyElement {
+        let palette = self.palette.borrow();
+        // The box's own text size is the chip's em.
+        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let em = |k: f32| px(f32::from(font_size) * k);
+        let whole = piece.start == 0 && piece.end >= text.len();
+        let look = self.app.upgrade().map(|app| app.read(cx).look());
+        let (leading, label): (Option<AnyElement>, AnyElement) = match chip {
+            Chip::Image(n) => {
+                let leading = (piece.start == 0).then(|| super::super::icons::icon("image", f32::from(em(1.17)), palette.text).into_any_element());
+                let label = if whole { format!("image {n}") } else { text[piece].trim_matches(['[', ']']).to_string() };
+                (leading, label.into_any_element())
+            }
+            Chip::Mention(m) => {
+                let id = m.mri.strip_prefix("8:orgid:").unwrap_or(&m.mri);
+                let leading = (piece.start == 0).then(|| match &look {
+                    Some(look) => look.avatar_el(&look.shown_name(&m.name), id, Some(id), f32::from(em(1.17))),
+                    None => super::super::icons::icon("users", f32::from(em(1.17)), palette.text).into_any_element(),
+                });
+                let shown = if whole { m.name.as_str() } else { text[piece].trim_start_matches('@') };
+                let label = match &look {
+                    Some(look) => look.name_el(shown),
+                    None => shown.to_string().into_any_element(),
+                };
+                (leading, label)
+            }
+        };
+        gpui::div()
+            .w(size.width)
+            .h(size.height)
+            .flex()
+            .items_center()
+            .child(
+                gpui::div()
+                    .w_full()
+                    .h(em(1.41).min(size.height))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(em(0.33))
+                    .px(em(0.5))
+                    .rounded(em(0.5))
+                    .border_1()
+                    .border_color(Hsla { a: 0.45, ..palette.link })
+                    .bg(Hsla { a: 0.11, ..palette.link })
+                    .text_color(palette.text)
+                    .text_size(em(0.86))
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(em(1.))
+                    .children(leading)
+                    .child(gpui::div().truncate().child(label)),
+            )
+            .into_any_element()
     }
 
     /// The text's spans, worked out afresh when the text changed.
@@ -172,28 +276,35 @@ impl TextStyler for ComposerStyler {
         for e in emoji {
             carve(&mut out, e, |style| HighlightStyle { color: Some(gpui::transparent_black()), ..style });
         }
-        // A staged picture's stand-in and a picked person's `@name` read as
-        // chips, not as typed text.
-        let chip_fg = palette.link;
-        let chip_bg = Hsla { a: 0.18, ..palette.link };
-        let mentions = self.mentions.borrow();
-        let chips = crate::util::image_tokens(&text).into_iter().chain(crate::util::mention_spans(&text, &mentions));
-        for (token, _) in chips {
+        // A staged picture's token and a picked person's `@name` are drawn
+        // as chips over their text, which is drawn invisible.
+        for (token, _) in self.chips(&text) {
             let clipped = token.start.max(range.start)..token.end.min(range.end);
             if clipped.start < clipped.end {
-                carve(&mut out, clipped, |style| HighlightStyle { color: Some(chip_fg), background_color: Some(chip_bg), font_weight: Some(FontWeight::MEDIUM), ..style });
+                carve(&mut out, clipped, |style| HighlightStyle { color: Some(gpui::transparent_black()), ..style });
             }
         }
         out
     }
 
+    fn inlays(&self, text: &Rope, _selection: &Range<usize>) -> Vec<Inlay> {
+        let text = text.to_string();
+        self.chips(&text).into_iter().map(|(range, chip)| Inlay { at: range.end, text: chip.pad(), style: HighlightStyle::default() }).collect()
+    }
+
     fn overlays(&self, text: &Rope, range: &Range<usize>) -> Vec<Range<usize>> {
         let text = text.to_string();
         let range = range.start.min(text.len())..range.end.min(text.len());
-        self.emoji.borrow().find(&text, range).into_iter().map(|(r, _)| r).collect()
+        let mut out: Vec<Range<usize>> = self.emoji.borrow().find(&text, range.clone()).into_iter().map(|(r, _)| r).collect();
+        out.extend(self.chips(&text).into_iter().map(|(r, _)| r).filter(|r| r.start < range.end && r.end > range.start));
+        out.sort_by_key(|r| r.start);
+        out
     }
 
-    fn overlay(&self, text: &str, size: Size<Pixels>, _window: &mut Window, _cx: &mut gpui::App) -> Option<AnyElement> {
+    fn overlay(&self, text: &str, piece: Range<usize>, size: Size<Pixels>, window: &mut Window, cx: &mut gpui::App) -> Option<AnyElement> {
+        if let Some(chip) = self.chip_of(text) {
+            return Some(self.chip_el(&chip, text, piece, size, window, cx));
+        }
         let art = self.emoji.borrow();
         let (_, key) = art.emoji_at(text, 0)?;
         // Teams' picture in the glyph's box: square, as tall as the box
@@ -250,11 +361,12 @@ pub(super) struct RichComposer {
 }
 
 impl RichComposer {
-    pub fn new(emoji: Rc<RefCell<EmojiArt>>, cx: &gpui::App) -> Self {
+    pub fn new(emoji: Rc<RefCell<EmojiArt>>, app: WeakEntity<AppRoot>, cx: &gpui::App) -> Self {
         let styler = Rc::new(ComposerStyler {
             palette: RefCell::new(StylerPalette::from_theme(cx)),
             emoji,
             mentions: Rc::new(RefCell::new(Vec::new())),
+            app,
             spans: RefCell::new((String::new(), Vec::new())),
         });
         RichComposer { styler }

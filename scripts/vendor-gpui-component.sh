@@ -90,7 +90,12 @@
 #                                hits map between buffer and display bytes.
 #                                Overlays: ranges the styler names get an
 #                                element of the host's drawn over their
-#                                characters' box (an emoji's picture).
+#                                characters' box (an emoji's picture, a
+#                                mention's chip), one box per wrapped row
+#                                with the piece of the range it holds; a
+#                                clear highlight colour draws its run
+#                                clear (a highlight blends over the text's
+#                                colour, so clear had changed nothing).
 #   gpui-component-blockquote-style.patch
 #                                TextViewStyle::blockquote: a style
 #                                refinement over a blockquote's default

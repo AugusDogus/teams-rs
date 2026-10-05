@@ -1,5 +1,5 @@
 diff --git a/crates/base/src/input/base/element.rs b/crates/base/src/input/base/element.rs
-index ed55d50..59c294c 100644
+index ed55d50..17ccf39 100644
 --- a/crates/base/src/input/base/element.rs
 +++ b/crates/base/src/input/base/element.rs
 @@ -473,6 +473,10 @@ impl<M: InputModeKind> TextElement<M> {
@@ -23,7 +23,7 @@ index ed55d50..59c294c 100644
          }
  
          let (start_ix, end_ix) = if selected_range.start < selected_range.end {
-@@ -1118,6 +1125,65 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1118,6 +1125,72 @@ impl<M: InputModeKind> TextElement<M> {
      ///
      /// This creates hitboxes for the fold icon area, positioned to the right of line numbers.
      /// Icons are created and prepainted here to avoid panics.
@@ -48,28 +48,35 @@ index ed55d50..59c294c 100644
 +            let visible = state.text.line_start_offset(last_layout.visible_range.start)
 +                ..state.text.line_end_offset(last_layout.visible_range.end.saturating_sub(1));
 +            let line_height = last_layout.line_height;
-+            let mut boxes: Vec<(Bounds<Pixels>, String)> = Vec::new();
++            let mut boxes: Vec<(Bounds<Pixels>, String, Range<usize>)> = Vec::new();
 +            for range in styler.overlays(&state.text, &visible) {
 +                if range.is_empty() || range.end > state.text.len() {
 +                    continue;
 +                }
++                let text = state.text.slice(range.clone()).to_string();
 +                let (start, end) = (state.to_display(range.start), state.to_display(range.end));
 +                let mut offset_y = last_layout.visible_top;
 +                for (vi, line) in last_layout.lines.iter().enumerate() {
 +                    let line_start = last_layout.visible_line_byte_offsets[vi];
-+                    if start >= line_start {
-+                        if let Some(p) = line.position_for_index(start - line_start, last_layout, false) {
-+                            let q = line
-+                                .position_for_index(end - line_start, last_layout, false)
-+                                .filter(|q| q.y == p.y)
-+                                .map(|q| q.x)
-+                                .unwrap_or(line.size(line_height).width);
-+                            if q > p.x {
-+                                let origin = bounds.origin + point(last_layout.line_number_width, offset_y) + p;
-+                                boxes.push((Bounds::new(origin, size(q - p.x, line_height)), state.text.slice(range.clone()).to_string()));
++                    let line_end = line_start + line.len();
++                    if start < line_end && end > line_start {
++                        let local = start.max(line_start) - line_start..end.min(line_end) - line_start;
++                        for (part, x0, x1, row) in line.boxes_for_range(local, last_layout) {
++                            if x1 <= x0 {
++                                continue;
 +                            }
-+                            break;
++                            let origin = bounds.origin
++                                + point(last_layout.line_number_width + x0, offset_y + line_height * row as f32);
++                            // The part in the host's text: display offsets back to the
++                            // buffer's, relative to the range (a trailing inlay maps to
++                            // the range's end).
++                            let piece = state.to_buffer(line_start + part.start).saturating_sub(range.start)
++                                ..state.to_buffer(line_start + part.end).saturating_sub(range.start).min(text.len());
++                            boxes.push((Bounds::new(origin, size(x1 - x0, line_height)), text.clone(), piece));
 +                        }
++                    }
++                    if end <= line_end {
++                        break;
 +                    }
 +                    offset_y += line.size(line_height).height;
 +                }
@@ -77,8 +84,8 @@ index ed55d50..59c294c 100644
 +            (styler, boxes)
 +        };
 +        let mut out = Vec::with_capacity(boxes.len());
-+        for (bounds, text) in boxes {
-+            if let Some(mut el) = styler.overlay(&text, bounds.size, window, cx) {
++        for (bounds, text, piece) in boxes {
++            if let Some(mut el) = styler.overlay(&text, piece, bounds.size, window, cx) {
 +                el.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
 +                out.push(el);
 +            }
@@ -89,7 +96,7 @@ index ed55d50..59c294c 100644
      fn layout_fold_icons(
          &self,
          origin_x: Pixels,
-@@ -1407,10 +1473,16 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1407,10 +1480,16 @@ impl<M: InputModeKind> TextElement<M> {
          _visible_top: Pixels,
          visible_byte_range: Range<usize>,
          cx: &mut App,
@@ -107,7 +114,7 @@ index ed55d50..59c294c 100644
  
          let (mut highlighter, diagnostics) = match &state.mode {
              LayoutMode::CodeEditor {
-@@ -1419,15 +1491,54 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1419,15 +1498,54 @@ impl<M: InputModeKind> TextElement<M> {
                  ..
              } => (highlighter.borrow_mut(), diagnostics),
              _ => {
@@ -170,7 +177,7 @@ index ed55d50..59c294c 100644
              }
          };
          let Some(highlighter) = highlighter.as_mut() else {
-@@ -1439,7 +1550,8 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1439,7 +1557,8 @@ impl<M: InputModeKind> TextElement<M> {
                          visible_byte_range,
                      )
                  })
@@ -180,7 +187,7 @@ index ed55d50..59c294c 100644
          };
  
          let mut styles = Vec::with_capacity(visible_buffer_lines.len());
-@@ -1549,7 +1661,7 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1549,7 +1668,7 @@ impl<M: InputModeKind> TextElement<M> {
          // composed styles back to the groups.
          styles = clip_styles_to_ranges(styles, &group_ranges);
  
@@ -189,7 +196,7 @@ index ed55d50..59c294c 100644
      }
  }
  
-@@ -1575,6 +1687,9 @@ pub(super) struct PrepaintState {
+@@ -1575,6 +1694,9 @@ pub(super) struct PrepaintState {
      bounds: Bounds<Pixels>,
      /// Fold icon layout data
      fold_icon_layout: FoldIconLayout,
@@ -199,7 +206,7 @@ index ed55d50..59c294c 100644
      // Inline completion rendering data
      /// Shaped ghost lines to paint after cursor row (completion lines 2+)
      ghost_lines: Vec<ShapedLine>,
-@@ -1689,12 +1804,37 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1689,12 +1811,37 @@ impl<M: InputModeKind> Element for TextElement<M> {
  
          self.state.update(cx, |state, cx| {
              state.display_map.set_font(font, text_size, cx);
@@ -238,7 +245,7 @@ index ed55d50..59c294c 100644
          let is_empty = text.len() == 0;
          let placeholder = self.placeholder.clone();
  
-@@ -1712,6 +1852,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1712,6 +1859,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
                  &Rope::from(MASK_CHAR.to_string().repeat(text.chars().count())),
                  fg,
              )
@@ -247,7 +254,7 @@ index ed55d50..59c294c 100644
          } else {
              (&text, fg)
          };
-@@ -1781,6 +1923,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1781,6 +1930,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
              let range_offset = masked_display_offset(&text, visible_start_offset)
                  ..masked_display_offset(&text, visible_end_offset);
              (offsets, range_offset)
@@ -263,7 +270,7 @@ index ed55d50..59c294c 100644
          } else {
              (
                  visible_line_byte_offsets,
-@@ -1827,15 +1978,21 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1827,15 +1985,27 @@ impl<M: InputModeKind> Element for TextElement<M> {
  
          let ime_marked_range = ime_marked_display_range(
              &text,
@@ -284,10 +291,16 @@ index ed55d50..59c294c 100644
 +                if let Some(family) = family {
 +                    run.font.family = family.clone();
 +                }
++                // A highlight blends its colour over the text's, so a clear
++                // one changes nothing: a styler asking for clear text (its
++                // overlay stands in for the characters) gets it drawn clear.
++                if let Some(color) = style.color.filter(|color| color.a == 0.) {
++                    run.color = color;
++                }
                  if disabled {
                      run.color = run.color.opacity(0.5);
                  }
-@@ -2052,8 +2209,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -2052,8 +2222,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
              )));
          let fold_icon_layout =
              self.layout_fold_icons(original_x, &bounds, &last_layout, window, cx);
@@ -298,7 +311,7 @@ index ed55d50..59c294c 100644
              bounds,
              last_layout,
              scroll_size,
-@@ -2258,6 +2417,11 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -2258,6 +2430,11 @@ impl<M: InputModeKind> Element for TextElement<M> {
              }
          }
  
@@ -503,7 +516,7 @@ index 6df9123..311e6ab 100644
  
      /// Rebuild fold projection after wrap_map or fold state changes
 diff --git a/crates/base/src/input/editor/display_map/text_wrapper.rs b/crates/base/src/input/editor/display_map/text_wrapper.rs
-index 768f754..45968ff 100644
+index 768f754..b39725c 100644
 --- a/crates/base/src/input/editor/display_map/text_wrapper.rs
 +++ b/crates/base/src/input/editor/display_map/text_wrapper.rs
 @@ -404,6 +404,13 @@ impl TextWrapper {
@@ -520,6 +533,38 @@ index 768f754..45968ff 100644
      /// Return display point (with soft wrap) from the given byte offset in the text.
      ///
      /// Panics if the `offset` is out of bounds.
+@@ -637,6 +644,31 @@ impl LineLayout {
+         None
+     }
+ 
++    /// The stretches of `range` (byte offsets within this line) row by row:
++    /// each soft-wrapped row's part of it as (its range, left x, right x,
++    /// row index). A part ending at a soft wrap ends at the row's width.
++    pub(crate) fn boxes_for_range(
++        &self,
++        range: Range<usize>,
++        last_layout: &LastLayout,
++    ) -> Vec<(Range<usize>, Pixels, Pixels, usize)> {
++        let x_offset = last_layout.alignment_offset(self.longest_width);
++        let mut out = Vec::new();
++        let mut acc_len = 0;
++        for (i, line) in self.wrapped_lines.iter().enumerate() {
++            let start = range.start.max(acc_len);
++            let end = range.end.min(acc_len + line.len);
++            if start < end {
++                let indent = x_offset + self.line_indent(i);
++                let x0 = line.x_for_index(start - acc_len) + indent;
++                let x1 = line.x_for_index(end - acc_len) + indent;
++                out.push((start..end, x0, x1, i));
++            }
++            acc_len += line.len;
++        }
++        out
++    }
++
+     /// Get the closest index for the given x in this line layout.
+     pub(crate) fn closest_index_for_x(&self, x: Pixels, last_layout: &LastLayout) -> usize {
+         let mut acc_len = 0;
 diff --git a/crates/base/src/input/editor/display_map/wrap_map.rs b/crates/base/src/input/editor/display_map/wrap_map.rs
 index cf593eb..d184dbe 100644
 --- a/crates/base/src/input/editor/display_map/wrap_map.rs
@@ -539,7 +584,7 @@ index cf593eb..d184dbe 100644
      pub(crate) fn wrapper(&self) -> &TextWrapper {
          &self.wrapper
 diff --git a/crates/base/src/input/editor/highlighting.rs b/crates/base/src/input/editor/highlighting.rs
-index 64d3e46..2b99472 100644
+index 64d3e46..a2da06a 100644
 --- a/crates/base/src/input/editor/highlighting.rs
 +++ b/crates/base/src/input/editor/highlighting.rs
 @@ -1,6 +1,6 @@
@@ -550,7 +595,7 @@ index 64d3e46..2b99472 100644
  use ropey::Rope;
  
  use super::{EditorState, FoldRange, InputEdit};
-@@ -55,6 +55,172 @@ pub trait InputHighlighter {
+@@ -55,6 +55,181 @@ pub trait InputHighlighter {
  }
  
  pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighlighter>>>;
@@ -603,9 +648,11 @@ index 64d3e46..2b99472 100644
 +    }
 +
 +    /// The element drawn over one overlay range's characters (`text`), in
-+    /// a box of `size`.
-+    fn overlay(&self, text: &str, size: Size<Pixels>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-+        let _ = (text, size, window, cx);
++    /// a box of `size`. A range wrapped across rows is drawn in pieces, one
++    /// box each: `piece` is the part of `text` this box holds (the whole of
++    /// it when it fits one row).
++    fn overlay(&self, text: &str, piece: Range<usize>, size: Size<Pixels>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
++        let _ = (text, piece, size, window, cx);
 +        None
 +    }
 +}
@@ -664,35 +711,42 @@ index 64d3e46..2b99472 100644
 +}
 +
 +/// The style runs of a stretch of buffer text, moved to display offsets with
-+/// the inlays among them drawn as runs of their own. `styles` are ordered and
-+/// tile `range` (buffer offsets); the result tiles the display range.
++/// the inlays among them drawn as runs of their own. `styles` are ordered
++/// buffer ranges within `range`; each is placed by where its start is drawn
++/// (cut where an inlay falls inside it), so a gap between them, or a run
++/// dropped on the way here, moves nothing else.
 +pub(crate) fn inlay_display_runs(
 +    styles: &[(Range<usize>, HighlightStyle, Option<SharedString>)],
 +    inlays: &[Inlay],
 +    range: &Range<usize>,
 +) -> Vec<(Range<usize>, HighlightStyle, Option<SharedString>)> {
 +    let mut out = Vec::with_capacity(styles.len() + inlays.len());
-+    let mut display = inlay_line_display_start(inlays, range.start);
-+    let mut push = |len: usize, style: HighlightStyle, family: Option<SharedString>, display: &mut usize| {
-+        if len > 0 {
-+            out.push((*display..*display + len, style, family));
-+            *display += len;
-+        }
-+    };
-+    let mut inlays = inlays.iter().filter(|inlay| inlay.at >= range.start && inlay.at <= range.end).peekable();
-+    // An inlay at the very start goes before everything.
-+    while let Some(inlay) = inlays.next_if(|inlay| inlay.at == range.start) {
-+        push(inlay.text.len(), inlay.style, None, &mut display);
-+    }
 +    for (style_range, style, family) in styles {
++        let mut push_text = |text_range: Range<usize>| {
++            if !text_range.is_empty() {
++                let display = inlay_display_offset(inlays, text_range.start);
++                out.push((display..display + text_range.len(), *style, family.clone()));
++            }
++        };
 +        let mut pos = style_range.start;
-+        while let Some(inlay) = inlays.next_if(|inlay| inlay.at <= style_range.end) {
-+            push(inlay.at - pos, *style, family.clone(), &mut display);
-+            push(inlay.text.len(), inlay.style, None, &mut display);
++        for inlay in inlays.iter().filter(|inlay| inlay.at > style_range.start && inlay.at < style_range.end) {
++            push_text(pos..inlay.at);
 +            pos = inlay.at;
 +        }
-+        push(style_range.end - pos, *style, family.clone(), &mut display);
++        push_text(pos..style_range.end);
 +    }
++    // The inlays themselves, those at one byte in their order.
++    let mut at_byte: Option<(usize, usize)> = None;
++    for inlay in inlays.iter().filter(|inlay| inlay.at >= range.start && inlay.at <= range.end) {
++        let before = inlay_line_display_start(inlays, inlay.at);
++        let taken = match at_byte {
++            Some((at, taken)) if at == inlay.at => taken,
++            _ => 0,
++        };
++        out.push((before + taken..before + taken + inlay.text.len(), inlay.style, None));
++        at_byte = Some((inlay.at, taken + inlay.text.len()));
++    }
++    out.sort_by_key(|(r, _, _)| r.start);
 +    out
 +}
 +
