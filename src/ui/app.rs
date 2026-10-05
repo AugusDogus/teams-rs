@@ -3286,9 +3286,9 @@ impl Render for AppRoot {
             .capture_action(cx.listener(|this, _: &gpui_component::input::Backspace, window, cx| {
                 // Backspace on an empty field takes back the last person
                 // picked for a group, else steps a submenu back to the root.
-                // In the composer, right after a mention chip, it trims the
+                // In the composer, right after a chip, it trims a mention's
                 // name or takes the chip out.
-                if !this.search_open && this.view == AppView::Chat && this.backspace_into_mention(window, cx) {
+                if !this.search_open && this.view == AppView::Chat && this.backspace_into_chip(window, cx) {
                     cx.stop_propagation();
                 } else if this.search_open && this.search_query.is_empty() && this.search_mode == SearchMode::NewGroup && this.group_draft.pop().is_some() {
                     cx.notify();

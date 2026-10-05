@@ -745,10 +745,9 @@ impl AppRoot {
         }
     }
 
-    /// Backspace with the caret right after a mention chip trims the name
-    /// to its first word or takes the chip out (see
-    /// [`backspace_into_mention`]). True when it did either.
-    pub(super) fn backspace_into_mention(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+    /// Backspace with the caret right after a chip edits the chip (see
+    /// [`backspace_into_chip`]). True when it did.
+    pub(super) fn backspace_into_chip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let (text, cursor, focused) = {
             let state = chat!(self).input.read(cx);
             if !state.selected_range().is_empty() {
@@ -759,21 +758,40 @@ impl AppRoot {
         if !focused {
             return false;
         }
-        let edit = backspace_into_mention(&text, cursor, &chat!(self).composer_mentions.borrow());
-        let Some((range, replacement)) = edit else { return false };
-        if let Some(first) = replacement.strip_prefix('@') {
-            let mut mentions = chat!(self).composer_mentions.borrow_mut();
-            if !mentions.iter().any(|m| m.name == first) {
-                let mri = mentions.iter().find(|m| text[range.clone()].strip_prefix('@') == Some(m.name.as_str())).map(|m| m.mri.clone());
-                if let Some(mri) = mri {
-                    mentions.push(crate::util::Mention { name: first.to_string(), mri });
+        let edit = backspace_into_chip(&text, cursor, &chat!(self).composer_mentions.borrow());
+        match edit {
+            None => false,
+            Some(ChipBackspace::Replace(range, replacement)) => {
+                if let Some(first) = replacement.strip_prefix('@') {
+                    let mut mentions = chat!(self).composer_mentions.borrow_mut();
+                    if !mentions.iter().any(|m| m.name == first) {
+                        let mri = mentions.iter().find(|m| text[range.clone()].strip_prefix('@') == Some(m.name.as_str())).map(|m| m.mri.clone());
+                        if let Some(mri) = mri {
+                            mentions.push(crate::util::Mention { name: first.to_string(), mri });
+                        }
+                    }
                 }
+                chat!(self).composer_replace_pending = Some((range, replacement));
+                self.refresh_composer(cx);
+                cx.notify();
+                true
+            }
+            Some(ChipBackspace::RemoveImage(range, n)) => {
+                if n >= 1 && n - 1 < chat!(self).pending_images.len() {
+                    self.remove_pending_image(n - 1, window, cx);
+                    // The caret stays where the token was (a space beside
+                    // it may have gone with it).
+                    let now = chat!(self).input.read(cx).value().to_string();
+                    let at = text.bytes().zip(now.bytes()).take_while(|(a, b)| a == b).count().min(range.start).min(now.len());
+                    chat!(self).input.update(cx, |state, cx| state.set_selected_range(at..at, cx));
+                } else {
+                    chat!(self).composer_replace_pending = Some((range, String::new()));
+                    self.refresh_composer(cx);
+                    cx.notify();
+                }
+                true
             }
         }
-        chat!(self).composer_replace_pending = Some((range, replacement));
-        self.refresh_composer(cx);
-        cx.notify();
-        true
     }
 
     /// Put the picker's `ix`th person into the composer over the `@query`
@@ -1022,16 +1040,27 @@ fn image_slot(n: usize) -> String {
 
 /// `text` with the token of each of the `count` staged pictures replaced
 /// by its slot; a token with no picture behind it stays as typed.
-/// What Backspace does with the caret right after a mention chip, as the
-/// official client has it: a name of several words is trimmed to its first
-/// (the chip stays, for that name), a single word takes the chip out. The
-/// range to replace and the text to put there, when the caret is at such
-/// a chip's end.
-fn backspace_into_mention(text: &str, cursor: usize, mentions: &[crate::util::Mention]) -> Option<(std::ops::Range<usize>, String)> {
-    let (range, ix) = crate::util::mention_spans(text, mentions).into_iter().find(|(range, _)| range.end == cursor)?;
-    let name = &mentions[ix].name;
-    let first = name.split_whitespace().next().filter(|first| first.len() < name.trim().len());
-    Some((range, first.map(|first| format!("@{first}")).unwrap_or_default()))
+/// What Backspace does with the caret right after a chip.
+#[derive(Debug, PartialEq)]
+enum ChipBackspace {
+    /// Put this text over the chip's: a mention of several words trimmed
+    /// to its first (the chip stays, for that name), a single word taken
+    /// out, as the official client's box has it.
+    Replace(std::ops::Range<usize>, String),
+    /// Take the picture token out, and the Nth staged picture with it.
+    RemoveImage(std::ops::Range<usize>, usize),
+}
+
+/// The edit Backspace makes with the caret at `cursor`, when that is right
+/// after a chip; elsewhere Backspace is the box's own.
+fn backspace_into_chip(text: &str, cursor: usize, mentions: &[crate::util::Mention]) -> Option<ChipBackspace> {
+    if let Some((range, ix)) = crate::util::mention_spans(text, mentions).into_iter().find(|(range, _)| range.end == cursor) {
+        let name = &mentions[ix].name;
+        let first = name.split_whitespace().next().filter(|first| first.len() < name.trim().len());
+        return Some(ChipBackspace::Replace(range, first.map(|first| format!("@{first}")).unwrap_or_default()));
+    }
+    let (range, n) = crate::util::image_tokens(text).into_iter().find(|(range, _)| range.end == cursor)?;
+    Some(ChipBackspace::RemoveImage(range, n))
 }
 
 fn image_tokens_to_slots(text: &str, count: usize) -> String {
@@ -1056,16 +1085,19 @@ mod image_slot_tests {
 
     #[test]
     fn backspace_trims_a_mention_to_its_first_name_then_takes_it_out() {
+        use super::ChipBackspace::*;
         let people = vec![
             crate::util::Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() },
             crate::util::Mention { name: "Julian".into(), mri: "8:orgid:ko".into() },
         ];
-        let text = "hey @Julian Ashford and @Julian";
-        assert_eq!(backspace_into_mention(text, 18, &people), Some((4..18, "@Julian".to_string())));
-        assert_eq!(backspace_into_mention(text, 28, &people), Some((23..28, String::new())));
+        let text = "hey @Julian Ashford and @Julian [image 2]";
+        assert_eq!(backspace_into_chip(text, 18, &people), Some(Replace(4..18, "@Julian".to_string())));
+        assert_eq!(backspace_into_chip(text, 28, &people), Some(Replace(23..28, String::new())));
+        assert_eq!(backspace_into_chip(text, 38, &people), Some(RemoveImage(29..38, 2)));
         // Elsewhere, Backspace is the box's own.
-        assert_eq!(backspace_into_mention(text, 17, &people), None);
-        assert_eq!(backspace_into_mention(text, 22, &people), None);
+        assert_eq!(backspace_into_chip(text, 17, &people), None);
+        assert_eq!(backspace_into_chip(text, 22, &people), None);
+        assert_eq!(backspace_into_chip(text, 37, &people), None);
     }
 
     #[test]
