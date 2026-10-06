@@ -327,7 +327,12 @@ impl AppRoot {
                                 title: title.into_any_element(),
                                 subtitle: Some(preview.chars().take(120).collect()),
                                 trailing: hit.time.as_deref().and_then(rel_time),
-                                action: PaletteAction::OpenChat { id: hit.conversation_id.clone(), title: chat_title },
+                                action: PaletteAction::OpenMessage {
+                                    conv: hit.conversation_id.clone(),
+                                    msg_id: hit.message_id.clone(),
+                                    root: hit.parent_id.clone(),
+                                    title: chat_title,
+                                },
                             }
                         })
                         .collect();
@@ -424,6 +429,15 @@ impl AppRoot {
             PaletteAction::OpenChat { id, title } => {
                 self.close_search(cx);
                 self.select_conversation(id, title, cx);
+            }
+            PaletteAction::OpenMessage { conv, msg_id, root, title } => {
+                self.close_search(cx);
+                let in_channel = conv.ends_with("@thread.tacv2") || conv.ends_with("@thread.skype");
+                let target = if in_channel { root.clone().unwrap_or_else(|| msg_id.clone()) } else { msg_id.clone() };
+                self.jump_to_message(conv, Some(target), title, cx);
+                if in_channel && root.is_some() {
+                    self.set_open_thread(root, cx);
+                }
             }
             PaletteAction::OpenPerson(person) => {
                 self.open_person_chat(&person, cx);
@@ -689,6 +703,9 @@ struct PaletteGroup {
 #[derive(Clone)]
 enum PaletteAction {
     OpenChat { id: String, title: String },
+    /// A found message: its chat, scrolled to it; a channel reply's
+    /// post, with the reply's thread open.
+    OpenMessage { conv: String, msg_id: String, root: Option<String>, title: String },
     OpenPerson(Person),
     AddMember(Person),
     AddToCall(Person),

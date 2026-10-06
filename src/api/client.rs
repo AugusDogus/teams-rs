@@ -1791,7 +1791,10 @@ impl TeamsClient {
                 "contentSources": ["Teams"],
                 // The sender's mri rides on an extension the service only
                 // sends when asked for (the official client's list).
-                "fields": ["Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String"],
+                "fields": [
+                    "Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String",
+                    "Extension_SkypeSpaces_ConversationPost_Extension_ParentMessageId_String",
+                ],
                 "propertySet": "Optimized",
                 "query": {
                     "queryString": format!("NOT (isClientSoftDeleted:TRUE) AND {query}"),
@@ -1843,16 +1846,20 @@ impl TeamsClient {
                         .and_then(|f| f.get("EmailAddress"))
                         .map(|a| text(a, "Name"))
                         .unwrap_or_default();
-                    let sender_id = src
-                        .get("Extensions")
-                        .and_then(|e| e.get("SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId"))
-                        .and_then(|m| m.as_str())
-                        .and_then(|m| m.strip_prefix("8:orgid:"))
-                        .map(|s| s.to_string());
+                    let extension = |key: &str| {
+                        src.get("Extensions")
+                            .and_then(|e| e.get(format!("SkypeSpaces_ConversationPost_Extension_{key}")))
+                            .and_then(|m| m.as_str())
+                            .map(|s| s.to_string())
+                    };
+                    let sender_id = extension("FromSkypeInternalId").and_then(|m| m.strip_prefix("8:orgid:").map(|s| s.to_string()));
+                    let message_id = text(src, "InternetMessageId");
+                    let parent_id = extension("ParentMessageId").filter(|p| *p != message_id);
                     let summary = text(res, "HitHighlightedSummary");
                     hits.push(MessageHit {
                         conversation_id: conversation_id.to_string(),
-                        message_id: text(src, "InternetMessageId"),
+                        message_id,
+                        parent_id,
                         sender,
                         sender_id,
                         to: text(src, "DisplayTo"),

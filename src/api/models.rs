@@ -515,6 +515,8 @@ pub struct ForwardContext {
 pub struct MessageHit {
     pub conversation_id: String,
     pub message_id: String,
+    /// The post a channel reply is under, when the hit is a reply.
+    pub parent_id: Option<String>,
     pub sender: String,
     /// The sender's object id, for their avatar.
     pub sender_id: Option<String>,
