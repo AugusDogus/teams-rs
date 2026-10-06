@@ -520,13 +520,16 @@ impl AppRoot {
     /// Open `conv` and land on `msg_id` (a forwarded message's original).
     pub(super) fn jump_to_message(&mut self, conv: String, msg_id: Option<String>, title: String, cx: &mut Context<Self>) {
         self.select_conversation(conv.clone(), title, cx);
-        chat!(self).pending_jump = msg_id.map(|id| PendingJump { conv, id, pages_left: 8 });
+        chat!(self).pending_jump = msg_id.map(|id| PendingJump { conv, id, pages_left: 8, settle: None });
         cx.notify();
     }
 
     /// Once per frame while a jump is pending: scroll to the message when
     /// it's loaded (one message of context above it, and a flash), else
-    /// fetch the next older page, up to a limit.
+    /// fetch the next older page, up to a limit. For a few frames after
+    /// the scroll the message is checked to be in view, and put at the top
+    /// if it is not: the message above it may be tall (a card, a picture),
+    /// and rows settle their heights over the first frames.
     pub(super) fn advance_pending_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(jump) = chat!(self).pending_jump.clone() else { return };
         if chat!(self).selected.as_deref() != Some(jump.conv.as_str()) {
@@ -540,10 +543,24 @@ impl AppRoot {
             return;
         }
         if let Some(ix) = chat!(self).messages.iter().position(|m| m.id == jump.id) {
-            chat!(self).transcript_list
-                .scroll_to(gpui::ListOffset { item_ix: ix.saturating_sub(1), offset_in_item: px(0.) });
-            chat!(self).flash_msg = Some((jump.id, std::time::Instant::now()));
-            chat!(self).pending_jump = None;
+            let list = &chat!(self).transcript_list;
+            let settle = match jump.settle {
+                None => {
+                    list.scroll_to(gpui::ListOffset { item_ix: ix.saturating_sub(1), offset_in_item: px(0.) });
+                    chat!(self).flash_msg = Some((jump.id.clone(), std::time::Instant::now()));
+                    JUMP_SETTLE_FRAMES
+                }
+                Some(left) => {
+                    let shown = list
+                        .bounds_for_item(ix)
+                        .is_some_and(|b| b.top() >= list.viewport_bounds().top() && b.bottom() <= list.viewport_bounds().bottom());
+                    if !shown {
+                        list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+                    }
+                    left.saturating_sub(1)
+                }
+            };
+            chat!(self).pending_jump = (settle > 0).then(|| PendingJump { settle: Some(settle), ..jump });
             window.request_animation_frame();
         } else if jump.pages_left > 0 && chat!(self).messages_back.is_some() {
             chat!(self).pending_jump = Some(PendingJump { pages_left: jump.pages_left - 1, ..jump });

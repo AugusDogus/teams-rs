@@ -361,7 +361,13 @@ struct PendingJump {
     id: String,
     /// How many older pages may still be fetched looking for it.
     pages_left: u8,
+    /// Once scrolled to: frames left in which the message is checked to be
+    /// in view and brought to the top if not.
+    settle: Option<u8>,
 }
+
+/// Frames a jumped-to message is held in view after the first scroll.
+const JUMP_SETTLE_FRAMES: u8 = 12;
 
 /// How long a jumped-to message stays highlighted.
 const FLASH: Duration = Duration::from_millis(1600);
