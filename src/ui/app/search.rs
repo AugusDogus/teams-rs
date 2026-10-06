@@ -1,4 +1,6 @@
 use super::*;
+use crate::util::term_spans;
+use gpui::{HighlightStyle, StyledText};
 
 impl AppRoot {
     pub(in crate::ui) fn open_search(&mut self, cx: &mut Context<Self>) {
@@ -522,7 +524,14 @@ impl AppRoot {
                 let selected = flat_ix == highlighted;
                 flat_ix += 1;
                 let action = item.action.clone();
-                let row = overlay_row(item.id, item.leading, item.title, item.subtitle.as_deref(), t, self.prefs.streamer_mode)
+                // The words searched for stand out in a row's second line,
+                // as the official client has them.
+                let subtitle = item.subtitle.map(|s| {
+                    let hits = term_spans(&s, self.search_query.trim().trim_start_matches('>'));
+                    let mark = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), color: Some(t.text), ..Default::default() };
+                    StyledText::new(s).with_highlights(hits.into_iter().map(|r| (r, mark))).into_any_element()
+                });
+                let row = overlay_row(item.id, item.leading, item.title, subtitle, t, self.prefs.streamer_mode)
                     .when(selected, |d| d.bg(t.sidebar_item_background))
                     .when_some(item.trailing, |d, hint| {
                         d.child(div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(hint))

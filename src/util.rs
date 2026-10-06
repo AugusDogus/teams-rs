@@ -1019,10 +1019,56 @@ mod href_tests {
     }
 
     #[test]
+    fn term_spans_find_each_word_case_aside_and_do_not_overlap() {
+        let t = "Theo's video: THEORETICALLY the theo & Ben one";
+        let found: Vec<&str> = super::term_spans(t, "theo the").into_iter().map(|r| &t[r]).collect();
+        assert_eq!(found, vec!["Theo", "THEO", "the", "theo"]);
+        // A capital sharp s is a byte shorter lowered; what follows still maps.
+        let t = "STRAẞE Theo";
+        let found: Vec<&str> = super::term_spans(t, "straße theo").into_iter().map(|r| &t[r]).collect();
+        assert_eq!(found, vec!["STRAẞE", "Theo"]);
+        assert!(super::term_spans("nothing", "").is_empty());
+    }
+
+    #[test]
     fn mentions_are_not_links() {
         let html = "<p><a href=\"mention:0\">Julian</a> see <a href=\"https://x.io/a?b=1&amp;c=2\">this</a></p>";
         assert_eq!(hrefs(html), vec!["https://x.io/a?b=1&c=2".to_string()]);
     }
+}
+
+/// Where each word of a search `query` occurs in `text`, letter case aside,
+/// as byte ranges of `text` in order, without overlaps: the parts of a
+/// search result's passage to mark as the hits.
+pub fn term_spans(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    // Lowercasing can change a character's byte length, so the lowered
+    // copy carries, for each of its bytes, the original offset it came from.
+    let mut lower = String::new();
+    let mut back: Vec<usize> = Vec::new();
+    for (at, c) in text.char_indices() {
+        for l in c.to_lowercase() {
+            let from = lower.len();
+            lower.push(l);
+            back.extend(std::iter::repeat(at).take(lower.len() - from));
+        }
+    }
+    back.push(text.len());
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    for term in query.split_whitespace() {
+        let term = term.to_lowercase();
+        for (at, _) in lower.match_indices(term.as_str()) {
+            spans.push(back[at]..back[at + term.len()]);
+        }
+    }
+    spans.sort_by_key(|r| (r.start, r.end));
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+    for r in spans {
+        match merged.last_mut() {
+            Some(last) if r.start < last.end => last.end = last.end.max(r.end),
+            _ => merged.push(r),
+        }
+    }
+    merged
 }
 
 /// Convert a Teams HTML message body into readable plain text. This is a

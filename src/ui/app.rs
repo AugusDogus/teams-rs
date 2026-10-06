@@ -3740,7 +3740,7 @@ fn overlay_row(
     id: SharedString,
     avatar: AnyElement,
     title: AnyElement,
-    subtitle: Option<&str>,
+    subtitle: Option<AnyElement>,
     t: Theme,
     streamer: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -3771,7 +3771,7 @@ fn overlay_row(
                             .truncate()
                             .text_size(px(11.5))
                             .text_color(t.text_tertiary)
-                            .child(s.to_string()),
+                            .child(s),
                     )
                 }),
         )
