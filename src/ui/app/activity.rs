@@ -6,6 +6,43 @@ use super::*;
 
 /// The conversation the feed lives in.
 pub(super) const FEED_CONV: &str = "48:notifications";
+/// The mentions feed: a row per mention of me, with its own read mark,
+/// which the official client's Mentions view lists (a row without the
+/// mark counts as unread there). Reading a mention here marks its row
+/// read too, as the official client marks the two together.
+pub(super) const MENTIONS_CONV: &str = "48:mentions";
+
+/// A row of the mentions feed.
+#[derive(Clone, Debug)]
+pub(super) struct MentionRow {
+    pub(super) id: String,
+    pub(super) read: bool,
+}
+
+/// The mentions feed's rows by the message each is about.
+pub(super) fn build_mention_rows(msgs: &[Message]) -> HashMap<(String, String), MentionRow> {
+    msgs.iter()
+        .filter_map(|m| {
+            let props = m.properties.as_ref()?;
+            if props.get("deletetime").is_some() {
+                return None;
+            }
+            let a = props.get("activity")?;
+            let thread = a.get("sourceThreadId")?.as_str()?.to_string();
+            let message = match a.get("sourceMessageId")? {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Number(n) => n.to_string(),
+                _ => return None,
+            };
+            let read = match props.get("isread") {
+                Some(serde_json::Value::String(s)) => s == "true",
+                Some(serde_json::Value::Bool(b)) => *b,
+                _ => false,
+            };
+            Some(((thread, message), MentionRow { id: m.id.clone(), read }))
+        })
+        .collect()
+}
 
 /// What an activity is about, from `activityType` and `activitySubtype`.
 #[derive(Clone, Debug, PartialEq)]
@@ -201,10 +238,23 @@ impl AppRoot {
     pub(super) fn load_activity(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self.loading_activity = true;
-        self.spawn_api(cx, async move { client.get_messages(FEED_CONV, 200).await }, |this, result, cx| {
+        self.spawn_api(
+            cx,
+            async move {
+                let (feed, mentions) = tokio::join!(client.get_messages(FEED_CONV, 200), client.get_messages(MENTIONS_CONV, 200));
+                let mentions = mentions.unwrap_or_else(|e| {
+                    log::warn!("mentions feed: {e:#}");
+                    Vec::new()
+                });
+                feed.map(|feed| (feed, mentions))
+            },
+            |this, result, cx| {
             this.loading_activity = false;
             match result {
-                Ok(msgs) => {
+                Ok((msgs, mentions)) => {
+                    if !mentions.is_empty() {
+                        this.mention_rows = build_mention_rows(&mentions);
+                    }
                     let notices = |list: &[ActivityVm]| -> Vec<String> {
                         list.iter().filter(|a| a.meeting.is_some()).map(|a| a.id.clone()).collect()
                     };
@@ -296,6 +346,7 @@ impl AppRoot {
             return;
         }
         a.read = true;
+        let mention = matches!(a.kind, ActivityKind::Mention { .. }).then(|| (a.thread_id.clone(), a.message_id.clone()));
         let client = self.client.clone();
         let id = id.to_string();
         self.rt.spawn(async move {
@@ -303,7 +354,27 @@ impl AppRoot {
                 log::warn!("marking activity {id} read: {e:#}");
             }
         });
+        if let Some((thread, Some(message))) = mention {
+            self.mark_mention_row_read(&thread, &message);
+        }
         cx.notify();
+    }
+
+    /// The mentions feed's row about `message` in `thread` read, here and
+    /// on the service.
+    fn mark_mention_row_read(&mut self, thread: &str, message: &str) {
+        let Some(row) = self.mention_rows.get_mut(&(thread.to_string(), message.to_string())) else { return };
+        if row.read {
+            return;
+        }
+        row.read = true;
+        let client = self.client.clone();
+        let id = row.id.clone();
+        self.rt.spawn(async move {
+            if let Err(e) = client.mark_feed_read(MENTIONS_CONV, &id).await {
+                log::warn!("marking mention row {id} read: {e:#}");
+            }
+        });
     }
 
     /// The activities about messages up to `newest` that reading `conv`
@@ -339,12 +410,21 @@ impl AppRoot {
         for a in self.activity.iter_mut() {
             a.read = true;
         }
+        let unread_mentions: Vec<String> = self.mention_rows.values().filter(|r| !r.read).map(|r| r.id.clone()).collect();
+        for r in self.mention_rows.values_mut() {
+            r.read = true;
+        }
         let client = self.client.clone();
         let newest = self.activity.iter().max_by_key(|a| a.id.parse::<i64>().unwrap_or(0)).map(|a| (a.id.clone(), a.horizon_ref.clone()));
         self.rt.spawn(async move {
             for id in unread {
                 if let Err(e) = client.mark_activity_read(&id).await {
                     log::warn!("marking activity {id} read: {e:#}");
+                }
+            }
+            for id in unread_mentions {
+                if let Err(e) = client.mark_feed_read(MENTIONS_CONV, &id).await {
+                    log::warn!("marking mention row {id} read: {e:#}");
                 }
             }
             if let Err(e) = client.mark_unread(FEED_CONV).await {
@@ -613,6 +693,25 @@ mod activity_tests {
 
     /// The service's read mark: a string on recent rows, a bool on older
     /// ones, absent on some.
+    #[test]
+    fn mention_rows_are_keyed_by_their_message_and_unread_without_a_mark() {
+        let row = |id: &str, isread: Option<serde_json::Value>, msg: serde_json::Value| {
+            let mut props = serde_json::json!({ "activity": { "activityType": "mentions", "sourceThreadId": "19:m@thread.v2", "sourceMessageId": msg } });
+            if let Some(v) = isread {
+                props["isread"] = v;
+            }
+            Message { id: id.into(), properties: Some(props), ..Default::default() }
+        };
+        let rows = super::build_mention_rows(&[
+            row("10", None, serde_json::json!(1791296372838u64)),
+            row("11", Some(serde_json::json!("true")), serde_json::json!("1700000000000")),
+        ]);
+        let a = &rows[&("19:m@thread.v2".to_string(), "1791296372838".to_string())];
+        assert_eq!((a.id.as_str(), a.read), ("10", false));
+        let b = &rows[&("19:m@thread.v2".to_string(), "1700000000000".to_string())];
+        assert_eq!((b.id.as_str(), b.read), ("11", true));
+    }
+
     #[test]
     fn read_marks_come_from_isread() {
         let row = |isread: serde_json::Value| Message {

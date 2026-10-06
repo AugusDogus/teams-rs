@@ -1248,6 +1248,9 @@ pub struct AppRoot {
     /// The activity feed, newest first.
     activity: Vec<ActivityVm>,
     loading_activity: bool,
+    /// The mentions feed's rows (one per mention of me, with its own read
+    /// mark) by the mentioning message, `(conversation, message id)`.
+    mention_rows: HashMap<(String, String), MentionRow>,
     /// The feed's list: eased wheel scrolling, a scrollbar and
     /// middle-click autoscroll like the other long lists.
     activity_scroll: gpui::UniformListScrollHandle,
@@ -2292,6 +2295,7 @@ impl AppRoot {
             activity_reported: None,
             activity: Vec::new(),
             loading_activity: false,
+            mention_rows: HashMap::new(),
             activity_scroll: gpui::UniformListScrollHandle::new(),
             activity_smooth: SmoothScroll::default(),
             activity_bar: ScrollbarState::new(),

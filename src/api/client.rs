@@ -580,7 +580,13 @@ impl TeamsClient {
     /// Mark an activity feed row read: `isread` "true" on its message, as
     /// the official client does when the row is opened.
     pub async fn mark_activity_read(&self, message_id: &str) -> Result<()> {
-        self.set_message_property("48:notifications", message_id, "isread", serde_json::Value::from("true")).await
+        self.mark_feed_read("48:notifications", message_id).await
+    }
+
+    /// Mark a row of one of the feeds (`48:notifications`, `48:mentions`)
+    /// read.
+    pub async fn mark_feed_read(&self, feed: &str, message_id: &str) -> Result<()> {
+        self.set_message_property(feed, message_id, "isread", serde_json::Value::from("true")).await
     }
 
     /// The feed's consumption horizon, as the official client sets it when
