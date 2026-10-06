@@ -1050,6 +1050,9 @@ pub struct AppRoot {
     /// Focus the overlay's input on the next frame (opening code has no
     /// window in hand).
     search_focus_pending: bool,
+    /// The palette's field is emptied at the next render (closing has no
+    /// window to do it with), so it reopens blank.
+    search_clear_pending: bool,
     /// A recording's recap open over the chat: the video and its
     /// transcript side by side, as the official client's Recap tab.
     recap: Option<RecapView>,
@@ -2179,6 +2182,7 @@ impl AppRoot {
             search_open: false,
             search_mode: SearchMode::All,
             search_focus_pending: false,
+            search_clear_pending: false,
             recap: None,
             recap_search,
             transcripts: HashMap::new(),
@@ -3194,6 +3198,9 @@ impl Render for AppRoot {
 
         if std::mem::take(&mut self.sidebar_filter_clear_pending) {
             self.clear_sidebar_filter(window, cx);
+        }
+        if std::mem::take(&mut self.search_clear_pending) {
+            self.search.update(cx, |state, cx| state.set_value("", window, cx));
         }
         if self.search_open && std::mem::take(&mut self.search_focus_pending) {
             let handle = self.search.read(cx).focus_handle(cx);

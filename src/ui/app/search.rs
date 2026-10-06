@@ -26,6 +26,7 @@ impl AppRoot {
         chat!(self).composer_focus_pending = true;
         self.search_mode = SearchMode::All;
         self.search_query.clear();
+        self.search_clear_pending = true;
         self.people_results.clear();
         self.message_hits.clear();
         cx.notify();
