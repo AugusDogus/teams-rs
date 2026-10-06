@@ -237,7 +237,7 @@ impl AppRoot {
         let id = event_id.clone();
         self.spawn_api(cx, async move { client.graph_event(&id).await }, move |this, result, cx| {
             let Ok(event) = result else { return };
-            let vm = build_event_from_graph(event, "");
+            let vm = build_event_from_graph(event, None);
             match vm.join_url.clone().filter(|_| join) {
                 Some(url) => this.start_call(&url, cx),
                 None => {

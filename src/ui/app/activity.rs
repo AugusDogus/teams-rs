@@ -536,7 +536,7 @@ impl AppRoot {
         let id = m.event_id.clone();
         let for_log = id.clone();
         self.spawn_api(cx, async move { client.graph_event(&id).await }, move |this, result, cx| match result {
-            Ok(event) => this.open_event(build_event_from_graph(event, ""), cx),
+            Ok(event) => this.open_event(build_event_from_graph(event, None), cx),
             Err(e) => log::warn!("meeting notice's event {for_log}: {e:#}"),
         });
     }

@@ -602,7 +602,7 @@ async fn main() -> Result<()> {
         }
         "event-delete" => {
             let id = std::env::args().nth(2).context("event-delete <id>")?;
-            client.delete_event(&id).await?;
+            client.delete_event(None, &id).await?;
             println!("deleted");
         }
         "reminders" => {
@@ -669,7 +669,7 @@ async fn main() -> Result<()> {
             println!("created {id}");
             let got = client.graph_event(&id).await?;
             println!("read back: {:?} online={} start={:?}", got.subject, got.is_online_meeting, got.start.as_ref().map(|s| s.date_time.clone()));
-            client.delete_event(&id).await?;
+            client.delete_event(None, &id).await?;
             println!("deleted");
         }
         "delete-own" => {

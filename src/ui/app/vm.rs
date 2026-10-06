@@ -602,11 +602,12 @@ pub(super) fn build_event(e: CalendarEvent) -> EventVm {
         chat_id: e.skype_teams_data_object.and_then(|d| d.cid),
         body_preview: e.body_preview.unwrap_or_default(),
         calendar: None,
+        calendar_id: None,
     }
 }
 
 /// A Graph event (from a shared calendar) in the calendar's terms.
-pub(super) fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar: &str) -> EventVm {
+pub(super) fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar: Option<&crate::api::models::GraphCalendar>) -> EventVm {
     let all_day = e.is_all_day;
     let parse = |dt: &Option<crate::api::models::GraphDateTime>| {
         let dt = dt.as_ref()?;
@@ -646,7 +647,8 @@ pub(super) fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar
         .to_string()),
         chat_id,
         body_preview: e.body_preview.clone(),
-        calendar: Some(calendar.to_string()),
+        calendar: calendar.map(|c| c.name.clone()),
+        calendar_id: calendar.map(|c| c.id.clone()),
     }
 }
 

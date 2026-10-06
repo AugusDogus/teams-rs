@@ -262,8 +262,10 @@ struct EventVm {
     /// The invite body as plain text (meeting id, passcode, dial-in…).
     body_preview: String,
     /// Which calendar it came from when not the user's own default one (a
-    /// shared department calendar, a colleague's).
+    /// shared department calendar, a colleague's): its name, and its id,
+    /// which its changes are addressed through.
     calendar: Option<String>,
+    calendar_id: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

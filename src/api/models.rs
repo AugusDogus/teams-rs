@@ -775,6 +775,10 @@ pub struct GraphCalendar {
     pub name: String,
     #[serde(default)]
     pub is_default_calendar: bool,
+    /// Whether we may change its events (a shared calendar with editor
+    /// rights; a colleague's read-only one not).
+    #[serde(default)]
+    pub can_edit: bool,
     #[serde(default)]
     pub owner: Option<GraphEmail>,
 }

@@ -1406,7 +1406,7 @@ impl TeamsClient {
 
     /// Every calendar we can see: ours, plus shared ones (a department's).
     pub async fn graph_calendars(&self) -> Result<Vec<crate::api::models::GraphCalendar>> {
-        let text = self.graph_get("me/calendars?$select=id,name,owner,isDefaultCalendar&$top=50").await?;
+        let text = self.graph_get("me/calendars?$select=id,name,owner,isDefaultCalendar,canEdit&$top=50").await?;
         let list: crate::api::models::GraphList<crate::api::models::GraphCalendar> =
             serde_json::from_str(&text).context("parsing graph calendars")?;
         Ok(list.value)
@@ -1562,14 +1562,32 @@ impl TeamsClient {
             .context("no address on our profile")
     }
 
-    /// Move an event of ours to new times (wall-clock in `time_zone`).
-    pub async fn update_event_times(&self, event_id: &str, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, time_zone: &str) -> Result<()> {
+    /// An event's Graph path: through its calendar when it is on one
+    /// other than our default (a shared calendar's events are addressed
+    /// under that calendar), else under our events.
+    fn event_path(calendar_id: Option<&str>, event_id: &str) -> String {
+        match calendar_id {
+            Some(cal) => format!("me/calendars/{cal}/events/{event_id}"),
+            None => format!("me/events/{event_id}"),
+        }
+    }
+
+    /// Move an event to new times (wall-clock in `time_zone`): one of
+    /// ours, or one on a calendar shared with us that we may edit.
+    pub async fn update_event_times(
+        &self,
+        calendar_id: Option<&str>,
+        event_id: &str,
+        start: chrono::NaiveDateTime,
+        end: chrono::NaiveDateTime,
+        time_zone: &str,
+    ) -> Result<()> {
         let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
         let body = serde_json::json!({
             "start": { "dateTime": stamp(start), "timeZone": time_zone },
             "end": { "dateTime": stamp(end), "timeZone": time_zone },
         });
-        self.graph_send(reqwest::Method::PATCH, &format!("me/events/{event_id}"), GraphBody::Json(body)).await?;
+        self.graph_send(reqwest::Method::PATCH, &Self::event_path(calendar_id, event_id), GraphBody::Json(body)).await?;
         Ok(())
     }
 
@@ -1602,9 +1620,10 @@ impl TeamsClient {
             .collect())
     }
 
-    /// Take an event of ours off the calendar.
-    pub async fn delete_event(&self, event_id: &str) -> Result<()> {
-        self.graph_send(reqwest::Method::DELETE, &format!("me/events/{event_id}"), GraphBody::None).await?;
+    /// Take an event off the calendar: one of ours, or one on a shared
+    /// calendar we may edit.
+    pub async fn delete_event(&self, calendar_id: Option<&str>, event_id: &str) -> Result<()> {
+        self.graph_send(reqwest::Method::DELETE, &Self::event_path(calendar_id, event_id), GraphBody::None).await?;
         Ok(())
     }
 

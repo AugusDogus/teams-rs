@@ -108,12 +108,8 @@ impl AppRoot {
 
     /// The shared calendars' events for load `gen`, asked for all at once.
     pub(super) fn load_shared_calendars(&mut self, gen: u32, start: &str, end: &str, cx: &mut Context<Self>) {
-        let wanted: Vec<(String, String)> = self
-            .graph_calendars
-            .iter()
-            .filter(|c| !c.is_default_calendar && self.calendar_shown(c))
-            .map(|c| (c.id.clone(), c.name.clone()))
-            .collect();
+        let wanted: Vec<crate::api::models::GraphCalendar> =
+            self.graph_calendars.iter().filter(|c| !c.is_default_calendar && self.calendar_shown(c)).cloned().collect();
         if wanted.is_empty() {
             self.cal_loaded(gen, None, Some(Vec::new()), cx);
             return;
@@ -123,14 +119,14 @@ impl AppRoot {
         self.spawn_api(
             cx,
             async move {
-                let fetches = wanted.into_iter().map(|(id, name)| {
+                let fetches = wanted.into_iter().map(|cal| {
                     let client = client.clone();
                     let (start, end) = (start.clone(), end.clone());
                     async move {
-                        match client.graph_calendar_view(&id, &start, &end).await {
-                            Ok(events) => events.into_iter().map(|e| build_event_from_graph(e, &name)).collect::<Vec<_>>(),
+                        match client.graph_calendar_view(&cal.id, &start, &end).await {
+                            Ok(events) => events.into_iter().map(|e| build_event_from_graph(e, Some(&cal))).collect::<Vec<_>>(),
                             Err(e) => {
-                                log::warn!("calendar {name}: {e:#}");
+                                log::warn!("calendar {}: {e:#}", cal.name);
                                 Vec::new()
                             }
                         }
@@ -331,10 +327,12 @@ impl AppRoot {
 
     /// Take one of our events off the calendar; anyone invited is told.
     fn delete_event(&mut self, id: String, cx: &mut Context<Self>) {
+        let calendar_id = self.events.iter().find(|e| e.id == id).and_then(|e| e.calendar_id.clone());
         self.events.retain(|e| e.id != id);
         self.own_events.retain(|e| e.id != id);
+        self.shared_events.retain(|e| e.id != id);
         let client = self.client.clone();
-        self.spawn_api(cx, async move { client.delete_event(&id).await }, |this, result, cx| {
+        self.spawn_api(cx, async move { client.delete_event(calendar_id.as_deref(), &id).await }, |this, result, cx| {
             if let Err(e) = result {
                 this.status = Some(format!("Couldn't delete the event: {e:#}"));
             }
@@ -443,14 +441,15 @@ impl AppRoot {
                     return;
                 }
                 self.cal_just_dragged = true;
+                let calendar_id = self.events.iter().find(|e| e.id == event_id).and_then(|e| e.calendar_id.clone());
                 // Shown at once; Exchange follows, and the grid reloads.
-                for e in self.events.iter_mut().chain(self.own_events.iter_mut()).filter(|e| e.id == event_id) {
+                for e in self.events.iter_mut().chain(self.own_events.iter_mut()).chain(self.shared_events.iter_mut()).filter(|e| e.id == event_id) {
                     e.start = start.and_local_timezone(chrono::Local).single();
                     e.end = end.and_local_timezone(chrono::Local).single();
                 }
                 let client = self.client.clone();
                 let tz = super::new_event::local_time_zone();
-                self.spawn_api(cx, async move { client.update_event_times(&event_id, start, end, &tz).await }, |this, result, cx| {
+                self.spawn_api(cx, async move { client.update_event_times(calendar_id.as_deref(), &event_id, start, end, &tz).await }, |this, result, cx| {
                     if let Err(e) = result {
                         this.status = Some(format!("Couldn't move the event: {e:#}"));
                     }
@@ -462,12 +461,18 @@ impl AppRoot {
         }
     }
 
-    /// Whether an event is ours to stretch: we organised it, on our own
-    /// calendar.
+    /// Whether an event is ours to stretch, move or delete: one we
+    /// organised on our own calendar, or any on a shared calendar we have
+    /// editor rights to (a department's), as the official client lets
+    /// an editor move what anyone put there.
     fn event_is_ours(&self, e: &EventVm) -> bool {
-        e.calendar.is_none()
-            && !e.all_day
-            && (e.response.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("organizer")) || (!e.organizer.is_empty() && e.organizer == self.my_name))
+        if e.all_day {
+            return false;
+        }
+        match &e.calendar_id {
+            Some(cal) => self.graph_calendars.iter().any(|c| c.id == *cal && c.can_edit),
+            None => e.response.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("organizer")) || (!e.organizer.is_empty() && e.organizer == self.my_name),
+        }
     }
 
     pub(super) fn render_calendars_menu(&self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
