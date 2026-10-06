@@ -370,9 +370,10 @@ enum JumpPhase {
     /// Waiting for the message to be loaded.
     Seek,
     /// Cut to the message at the top of the view, so that this frame lays
-    /// out and measures the screen below it; the next frame steps down
-    /// that screen and glides back up onto it.
-    Cut,
+    /// out and measures it and the screen below; the next frame steps a
+    /// screen away and glides back onto it, from below when the message
+    /// was above the view (`from_below`), from above when it was below.
+    Cut { from_below: bool },
     /// Frames left in which the message is checked to be in view, a glide
     /// under way steered onto it, and a shortfall glided away.
     Settle(u8),

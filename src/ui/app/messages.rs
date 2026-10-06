@@ -532,7 +532,10 @@ impl AppRoot {
     /// ones is a guess that lands short or long): a message whose row is
     /// laid out is glided to directly; for one further off the view is
     /// cut to the message at its top, which lays out the screen below it,
-    /// then stepped down that screen and glided back up onto it. For a
+    /// then stepped a screen away and glided back onto it, from the side
+    /// it was on (up onto a message that was above the view, down onto
+    /// one that was below, the step there over estimated rows that the
+    /// glide's steering takes up as they measure). For a
     /// few frames after that the message is checked to be in view, as rows
     /// settle their heights, and any shortfall glided away.
     pub(super) fn advance_pending_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -579,16 +582,17 @@ impl AppRoot {
                             JumpPhase::Settle(JUMP_SETTLE_FRAMES)
                         }
                         None => {
+                            let from_below = ix <= list.logical_scroll_top().item_ix;
                             list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
-                            JumpPhase::Cut
+                            JumpPhase::Cut { from_below }
                         }
                     }
                 }
-                JumpPhase::Cut => {
+                JumpPhase::Cut { from_below } => {
                     // Measured before the step: the list places no row
                     // above its top.
-                    let screen = view.size.height;
-                    if let Some(dy) = ideal().filter(|_| screen > px(0.)) {
+                    let screen = if from_below { view.size.height } else { -view.size.height };
+                    if let Some(dy) = ideal().filter(|_| screen != px(0.)) {
                         handle.scroll_by(-screen);
                         chat!(self).transcript_smooth.glide_by(&handle, dy - screen);
                     }
