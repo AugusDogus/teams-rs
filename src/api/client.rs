@@ -1778,6 +1778,34 @@ impl TeamsClient {
             .collect())
     }
 
+    /// The user's notification settings for a channel of a team (the
+    /// team's own id for its General channel), from the notification
+    /// settings service; `{}` means the defaults.
+    pub async fn channel_notify_settings(&self, team_id: &str, channel_id: &str) -> Result<crate::api::models::ChannelNotifySettings> {
+        let token = self.tokens.token(consts::RES_UIS).await?;
+        let tenant = self.tokens.tenant_id().await;
+        let url = format!(
+            "{}/api/nss/{}/v1/me/notificationSettings/team/{team_id}/channel/{channel_id}?threadTenantId={tenant}",
+            consts::API_BASE,
+            consts::REGION
+        );
+        trace_request("GET", &url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .context("channel notification settings request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading channel notification settings body")?;
+        if !status.is_success() {
+            bail!("channel notification settings returned {status}: {}", truncate(&text));
+        }
+        serde_json::from_str(&text).context("parsing channel notification settings")
+    }
+
     /// Full-text search Teams messages (substrate search service).
     pub async fn search_messages(&self, query: &str) -> Result<Vec<crate::api::models::MessageHit>> {
         use crate::api::models::MessageHit;

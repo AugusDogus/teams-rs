@@ -49,6 +49,9 @@ pub mod consts {
     /// Outlook Web (OWA), which the web client's calendar is: its RSVP goes
     /// through OWA's `RespondToCalendarEvent`.
     pub const RES_OUTLOOK: &str = "https://outlook.office.com/.default";
+    /// The notification settings service (`/api/nss/`), which holds a
+    /// channel's per-user notification choices (captured 2026-10-06).
+    pub const RES_UIS: &str = "https://uis.teams.microsoft.com/.default";
 }
 
 #[cfg(target_os = "macos")]

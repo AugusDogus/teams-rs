@@ -934,6 +934,10 @@ pub struct AppRoot {
     /// polls: a poll that finds a newer one found a message the push
     /// channel missed (see `notify_missed`).
     newest_seen: HashMap<String, i64>,
+    /// Each channel's notification settings as last fetched, with when:
+    /// a channel post is only announced as they say (see `maybe_notify`).
+    channel_notify: HashMap<String, (std::time::Instant, crate::api::models::ChannelNotifySettings)>,
+    channel_notify_pending: HashSet<String>,
     /// Where each day column was painted, to turn a pointer into a time.
     cal_col_zones: Vec<Zone>,
     /// The month the sidebar's mini calendar shows when it isn't the one
@@ -2131,6 +2135,8 @@ impl AppRoot {
             event_menu: None,
             link_menu: None,
             newest_seen: HashMap::new(),
+            channel_notify: HashMap::new(),
+            channel_notify_pending: HashSet::new(),
             cal_col_zones: (0..7).map(|_| Zone::default()).collect(),
             cal_mini_month: None,
             expanded: HashMap::new(),

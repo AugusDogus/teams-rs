@@ -4,6 +4,14 @@ use super::*;
 /// client's `appIdleTimeoutInMs`.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+/// How long a channel's fetched notification settings are trusted.
+const CHANNEL_NOTIFY_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// A channel's conversation id (a team's or a channel's thread).
+fn is_channel(conv_id: &str) -> bool {
+    conv_id.ends_with("@thread.tacv2") || conv_id.ends_with("@thread.skype")
+}
+
 impl AppRoot {
     /// Tell the realtime connection whether the user is at this client
     /// (someone is at the computer, or the "always active" preference is
@@ -257,7 +265,7 @@ impl AppRoot {
     /// only nag), the chat is muted, we're on Do not disturb, or the user
     /// turned notifications off. `TEAMS_NO_NOTIFY=1` disables them outright
     /// (headless runs).
-    pub(super) fn maybe_notify(&self, conv_id: &str, msg: crate::realtime::PushMessage, open: bool, cx: &mut Context<Self>) {
+    pub(super) fn maybe_notify(&mut self, conv_id: &str, msg: crate::realtime::PushMessage, open: bool, cx: &mut Context<Self>) {
         let skip = |why: &str| log::info!("notification skipped for {conv_id}: {why}");
         if !self.prefs.notifications || std::env::var_os("TEAMS_NO_NOTIFY").is_some() {
             return skip("notifications are off");
@@ -276,6 +284,58 @@ impl AppRoot {
         }
         if self.my_presence.as_ref().and_then(|p| p.availability.as_deref()) == Some("DoNotDisturb") {
             return skip("do not disturb");
+        }
+        // A channel post is announced as the channel's notification
+        // settings say, as the official client has it: a mention of me
+        // always, a mention of the channel or team unless turned off,
+        // any other post only when "all new posts" is on (a reply, when
+        // thread replies are included too). The settings are fetched
+        // when first needed and kept a while; the post waits for them.
+        if is_channel(conv_id) {
+            let my_mri = format!("8:orgid:{}", self.my_id);
+            if msg.mentions.iter().any(|m| *m == my_mri) {
+                log::info!("channel post in {conv_id} mentions me");
+            } else {
+                let Some(team_id) = self.teams.iter().find(|t| t.channels.iter().any(|c| c.id == conv_id)).map(|t| t.id.clone()) else {
+                    return skip("a channel of no team the sidebar knows");
+                };
+                let settings = self
+                    .channel_notify
+                    .get(conv_id)
+                    .filter(|(at, _)| at.elapsed() < CHANNEL_NOTIFY_TTL)
+                    .map(|(_, s)| s.clone());
+                let Some(settings) = settings else {
+                    if self.channel_notify_pending.insert(conv_id.to_string()) {
+                        let client = self.client.clone();
+                        let conv = conv_id.to_string();
+                        let channel = conv.clone();
+                        self.spawn_api(
+                            cx,
+                            async move { client.channel_notify_settings(&team_id, &channel).await },
+                            move |this, result, cx| {
+                                this.channel_notify_pending.remove(&conv);
+                                match result {
+                                    Ok(settings) => {
+                                        log::info!("notification settings for {conv}: {settings:?}");
+                                        this.channel_notify.insert(conv.clone(), (std::time::Instant::now(), settings));
+                                        let open = !this.panes_showing(&conv).is_empty();
+                                        this.maybe_notify(&conv, msg, open, cx);
+                                    }
+                                    Err(e) => log::warn!("notification settings for {conv}: {e:#}"),
+                                }
+                            },
+                        );
+                        return;
+                    }
+                    return skip("its notification settings are still being fetched");
+                };
+                let channel_mentioned = msg.mentions.iter().any(|m| *m == conv_id || *m == team_id);
+                if channel_mentioned && settings.banners_channel_mention() {
+                    log::info!("channel post in {conv_id} mentions the channel");
+                } else if !settings.banners_post(msg.reply_to.is_some()) {
+                    return skip("the channel's settings do not announce it");
+                }
+            }
         }
         let chat = self.find_chat(conv_id);
         let group = chat.is_some_and(|c| c.user_id.is_none() && c.member_ids.len() >= 2);
@@ -1406,6 +1466,8 @@ fn newly_arrived(
                     sender_mri,
                     content: last.content.clone().unwrap_or_default(),
                     message_type: last.message_type.clone().unwrap_or_else(|| "Text".into()),
+                    mentions: crate::realtime::mentioned_mris(last.properties.as_ref()),
+                    reply_to: last.parent_message_id.clone().filter(|p| *p != id.to_string()),
                 },
             ))
         })

@@ -73,6 +73,21 @@ pub struct PushMessage {
     /// The message HTML.
     pub content: String,
     pub message_type: String,
+    /// The MRIs the message mentions (people, or a channel or team).
+    pub mentions: Vec<String>,
+    /// The post a channel reply is under.
+    pub reply_to: Option<String>,
+}
+
+/// The MRIs named in a message's `mentions` property, a JSON array as a
+/// string (`[{"itemid":0,"mri":"8:orgid:…","mentionType":"person",…}]`).
+pub fn mentioned_mris(properties: Option<&serde_json::Value>) -> Vec<String> {
+    let Some(text) = properties.and_then(|p| p.get("mentions")).and_then(|m| m.as_str()) else { return Vec::new() };
+    serde_json::from_str::<Vec<serde_json::Value>>(text)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|m| m.get("mri").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .collect()
 }
 
 const CLIENT_VERSION: &str = "1415/26080200616";
@@ -556,6 +571,8 @@ fn parse_push(data: &str) -> Option<TrouterEvent> {
             sender_mri,
             content: text("content"),
             message_type,
+            mentions: mentioned_mris(resource.get("properties")),
+            reply_to: None,
         }),
         _ => PushKind::Update,
     };
@@ -578,7 +595,14 @@ fn parse_push(data: &str) -> Option<TrouterEvent> {
                 .map(|s| s.to_string())
         })?;
     // A channel reply's conversation is `<channel>;messageid=<root>`.
-    let conversation_id = conv.split(";messageid=").next().unwrap_or(&conv).to_string();
+    let (conversation_id, root) = match conv.split_once(";messageid=") {
+        Some((channel, root)) => (channel.to_string(), Some(root.to_string())),
+        None => (conv.clone(), None),
+    };
+    let kind = match kind {
+        PushKind::Message(msg) => PushKind::Message(PushMessage { reply_to: root, ..msg }),
+        other => other,
+    };
     Some(TrouterEvent { conversation_id, kind })
 }
 
@@ -734,6 +758,34 @@ mod push_tests {
         })))
         .unwrap();
         assert_eq!(ev.conversation_id, "19:chan@thread.tacv2");
+        match ev.kind {
+            PushKind::Message(m) => assert_eq!(m.reply_to.as_deref(), Some("1788000000000")),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_push_names_who_it_mentions() {
+        let ev = parse_push(&envelope(serde_json::json!({
+            "resourceType": "NewMessage",
+            "resource": {
+                "id": "3",
+                "conversationLink": "https://x/v1/users/ME/conversations/19:chan@thread.tacv2",
+                "from": "https://x/v1/users/ME/contacts/8:orgid:1111",
+                "imdisplayname": "Henry",
+                "messagetype": "RichText/Html",
+                "content": "<span itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">Augie</span> hi",
+                "properties": { "mentions": "[{\"itemid\":0,\"mri\":\"8:orgid:2222\",\"mentionType\":\"person\",\"displayName\":\"Augie\"}]" }
+            }
+        })))
+        .unwrap();
+        match ev.kind {
+            PushKind::Message(m) => {
+                assert_eq!(m.mentions, vec!["8:orgid:2222".to_string()]);
+                assert_eq!(m.reply_to, None);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

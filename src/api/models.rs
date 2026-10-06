@@ -206,6 +206,12 @@ pub struct LastMessage {
     /// The sender's MRI.
     #[serde(default)]
     pub from: Option<String>,
+    /// The post a channel reply is under (its own id for a post).
+    #[serde(default)]
+    pub parent_message_id: Option<String>,
+    /// `mentions` and the like, as on a fetched message.
+    #[serde(default)]
+    pub properties: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -508,6 +514,34 @@ pub struct ForwardContext {
     pub thread_id: Option<String>,
     /// The original message's id in that thread.
     pub message_id: Option<String>,
+}
+
+/// What a user chose for a channel's notifications (the official client's
+/// "Channel notification settings" dialog). The service answers `{}` for
+/// a channel left at its defaults, which are: no notification for new
+/// posts, notifications for channel mentions.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelNotifySettings {
+    /// "Notify me for all new posts": `BannerAndFeed`, `Banner`, `Feed`
+    /// or `Off`; absent for the default, off.
+    pub all_new_posts: Option<String>,
+    /// "Include thread replies", under all new posts.
+    pub include_replies: Option<bool>,
+    /// A `@channel` or `@team` mention: `Off` to not be told.
+    pub channel_mentions: Option<String>,
+}
+
+impl ChannelNotifySettings {
+    /// Whether a post in the channel (a reply when `reply`) gets a banner.
+    pub fn banners_post(&self, reply: bool) -> bool {
+        self.all_new_posts.as_deref().is_some_and(|a| a.starts_with("Banner")) && (!reply || self.include_replies == Some(true))
+    }
+
+    /// Whether a mention of the channel or its team gets a banner.
+    pub fn banners_channel_mention(&self) -> bool {
+        self.channel_mentions.as_deref() != Some("Off")
+    }
 }
 
 /// A message that matched a full-text search.
