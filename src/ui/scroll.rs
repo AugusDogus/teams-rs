@@ -363,6 +363,51 @@ impl SmoothScroll {
         self.shown = Some((shown, handle.position()));
     }
 
+    /// Glide the view down by `dy` (up when negative) over the same short
+    /// time as the glide to the end: a jump to a message whose place is
+    /// known, rather than a cut to it. It starts from where the target is
+    /// now, so a cut made just before it (to a screen above a far message)
+    /// is taken as the start, not as a move that cancels the glide.
+    pub fn glide_by(&mut self, handle: &ScrollTarget, dy: Pixels) {
+        let now = Instant::now();
+        self.fling = None;
+        self.booster.reset();
+        self.to_end = false;
+        let shown = handle.clamp(handle.offset());
+        let target = handle.clamp(point(shown.x, shown.y - dy));
+        if to_px(to_f64(shown)) == to_px(to_f64(target)) {
+            return;
+        }
+        log::trace!("glide by {dy:?}: from {:?} to {:?}, at {:?}", shown.y, target.y, handle.position());
+        let mut curve = Curve::new(to_f64(shown), to_f64(target), now);
+        curve.total_duration = GLIDE_TO_END_SECS;
+        self.curve = Some(curve);
+        self.shown = Some((shown, handle.position()));
+    }
+
+    /// A running glide's end moved to `dy` below where the view is drawn
+    /// now (above when negative): the curve is retargeted from its present
+    /// value with its velocity kept, as a wheel notch retargets one, so a
+    /// jump whose distance firms up as rows get measured stays one motion.
+    pub fn glide_retarget(&mut self, dy: Pixels) {
+        let Some(curve) = &mut self.curve else { return };
+        // From the offset last drawn, which `dy` was measured against, not
+        // the curve's value now: the step since would count twice.
+        let Some((drawn, _)) = self.shown else { return };
+        let drawn = to_f64(drawn);
+        let target = point(drawn.x, drawn.y - f64::from(f32::from(dy)));
+        if (target.y - curve.target.y).abs() < 2.0 {
+            return;
+        }
+        log::trace!("glide retargeted by {dy:?}: end {:?} -> {:?}", curve.target.y, target.y);
+        curve.update_target(curve.t(Instant::now()), target);
+    }
+
+    /// Whether a glide is under way.
+    pub fn is_gliding(&self) -> bool {
+        self.curve.is_some()
+    }
+
     pub fn on_wheel(&mut self, handle: &ScrollTarget, e: &ScrollWheelEvent, window: Size<Pixels>, gpui_applied: bool) {
         let now = Instant::now();
         self.to_end = false;
@@ -530,6 +575,7 @@ impl SmoothScroll {
         let t = curve.t(now);
         let value = handle.clamp(to_px(curve.value(t)));
         Self::step_to(handle, shown, value);
+        log::trace!("curve t={t:.3}: {:?} -> {:?}, now at {:?} ({:?})", shown.y, value.y, handle.offset().y, handle.position());
         self.shown = Some((value, handle.position()));
         if curve.finished(t) || Self::hit_end(handle, value.y - shown.y) {
             self.curve = None;

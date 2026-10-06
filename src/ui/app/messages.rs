@@ -520,16 +520,21 @@ impl AppRoot {
     /// Open `conv` and land on `msg_id` (a forwarded message's original).
     pub(super) fn jump_to_message(&mut self, conv: String, msg_id: Option<String>, title: String, cx: &mut Context<Self>) {
         self.select_conversation(conv.clone(), title, cx);
-        chat!(self).pending_jump = msg_id.map(|id| PendingJump { conv, id, pages_left: 8, settle: None });
+        chat!(self).pending_jump = msg_id.map(|id| PendingJump { conv, id, pages_left: 8, phase: JumpPhase::Seek });
         cx.notify();
     }
 
     /// Once per frame while a jump is pending: scroll to the message when
-    /// it's loaded (one message of context above it, and a flash), else
-    /// fetch the next older page, up to a limit. For a few frames after
-    /// the scroll the message is checked to be in view, and put at the top
-    /// if it is not: the message above it may be tall (a card, a picture),
-    /// and rows settle their heights over the first frames.
+    /// it's loaded (a little context above it, and a flash), else fetch
+    /// the next older page, up to a limit. The view glides onto the
+    /// message rather than cutting to it. A glide is only ever run over
+    /// rows the list has measured (a pixel distance through unmeasured
+    /// ones is a guess that lands short or long): a message whose row is
+    /// laid out is glided to directly; for one further off the view is
+    /// cut to the message at its top, which lays out the screen below it,
+    /// then stepped down that screen and glided back up onto it. For a
+    /// few frames after that the message is checked to be in view, as rows
+    /// settle their heights, and any shortfall glided away.
     pub(super) fn advance_pending_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(jump) = chat!(self).pending_jump.clone() else { return };
         if chat!(self).selected.as_deref() != Some(jump.conv.as_str()) {
@@ -543,24 +548,72 @@ impl AppRoot {
             return;
         }
         if let Some(ix) = chat!(self).messages.iter().position(|m| m.id == jump.id) {
-            let list = &chat!(self).transcript_list;
-            let settle = match jump.settle {
-                None => {
-                    list.scroll_to(gpui::ListOffset { item_ix: ix.saturating_sub(1), offset_in_item: px(0.) });
-                    chat!(self).flash_msg = Some((jump.id.clone(), std::time::Instant::now()));
-                    JUMP_SETTLE_FRAMES
-                }
-                Some(left) => {
-                    let shown = list
-                        .bounds_for_item(ix)
-                        .is_some_and(|b| b.top() >= list.viewport_bounds().top() && b.bottom() <= list.viewport_bounds().bottom());
-                    if !shown {
-                        list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+            let list = chat!(self).transcript_list.clone();
+            let handle = ScrollTarget::from(&list);
+            // The view, less the strip of it under the composer's overlay.
+            let mut view = list.viewport_bounds();
+            let composer_h = chat!(self).composer_zone.get().map(|b| b.size.height).unwrap_or(px(0.));
+            view.size.height = (view.size.height - composer_h).max(px(0.));
+            // How far down the view must move for the message to sit a
+            // little below the top (up when negative): None while its row
+            // is not laid out.
+            let ideal = || list.bounds_for_item(ix).map(|b| b.top() - view.top() - JUMP_CONTEXT);
+            // That, or nothing when the message is in view already (or
+            // within a couple of pixels of where it would be put).
+            let shortfall = || {
+                list.bounds_for_item(ix).map(|b| {
+                    let dy = (b.top() - view.top() - JUMP_CONTEXT).min(b.top() - view.top());
+                    if (b.top() < view.top() + JUMP_CONTEXT || b.bottom() > view.bottom()) && dy.abs() > px(2.) {
+                        dy
+                    } else {
+                        px(0.)
                     }
-                    left.saturating_sub(1)
+                })
+            };
+            let phase = match jump.phase {
+                JumpPhase::Seek => {
+                    chat!(self).flash_msg = Some((jump.id.clone(), std::time::Instant::now()));
+                    match shortfall() {
+                        Some(dy) => {
+                            chat!(self).transcript_smooth.glide_by(&handle, dy);
+                            JumpPhase::Settle(JUMP_SETTLE_FRAMES)
+                        }
+                        None => {
+                            list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+                            JumpPhase::Cut
+                        }
+                    }
+                }
+                JumpPhase::Cut => {
+                    // Measured before the step: the list places no row
+                    // above its top.
+                    let screen = view.size.height;
+                    if let Some(dy) = ideal().filter(|_| screen > px(0.)) {
+                        handle.scroll_by(-screen);
+                        chat!(self).transcript_smooth.glide_by(&handle, dy - screen);
+                    }
+                    JumpPhase::Settle(JUMP_SETTLE_FRAMES)
+                }
+                // A glide under way is steered onto the message's measured
+                // place as that firms up, rather than followed by another.
+                JumpPhase::Settle(left) if chat!(self).transcript_smooth.is_gliding() => {
+                    if let Some(dy) = ideal() {
+                        chat!(self).transcript_smooth.glide_retarget(dy);
+                    }
+                    JumpPhase::Settle(left)
+                }
+                JumpPhase::Settle(left) => {
+                    let shortfall = shortfall();
+                    log::trace!("jump settle: {left} frames left, shortfall {shortfall:?}");
+                    match shortfall {
+                        Some(dy) if dy != px(0.) => chat!(self).transcript_smooth.glide_by(&handle, dy),
+                        Some(_) => {}
+                        None => list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) }),
+                    }
+                    JumpPhase::Settle(left.saturating_sub(1))
                 }
             };
-            chat!(self).pending_jump = (settle > 0).then(|| PendingJump { settle: Some(settle), ..jump });
+            chat!(self).pending_jump = (phase != JumpPhase::Settle(0)).then(|| PendingJump { phase, ..jump });
             window.request_animation_frame();
         } else if jump.pages_left > 0 && chat!(self).messages_back.is_some() {
             chat!(self).pending_jump = Some(PendingJump { pages_left: jump.pages_left - 1, ..jump });

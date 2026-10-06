@@ -361,13 +361,27 @@ struct PendingJump {
     id: String,
     /// How many older pages may still be fetched looking for it.
     pages_left: u8,
-    /// Once scrolled to: frames left in which the message is checked to be
-    /// in view and brought to the top if not.
-    settle: Option<u8>,
+    phase: JumpPhase,
+}
+
+/// Where a jump to a message has got to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JumpPhase {
+    /// Waiting for the message to be loaded.
+    Seek,
+    /// Cut to the message at the top of the view, so that this frame lays
+    /// out and measures the screen below it; the next frame steps down
+    /// that screen and glides back up onto it.
+    Cut,
+    /// Frames left in which the message is checked to be in view, a glide
+    /// under way steered onto it, and a shortfall glided away.
+    Settle(u8),
 }
 
 /// Frames a jumped-to message is held in view after the first scroll.
 const JUMP_SETTLE_FRAMES: u8 = 12;
+/// Room left above a jumped-to message when the view glides to it.
+const JUMP_CONTEXT: Pixels = px(48.);
 
 /// How long a jumped-to message stays highlighted.
 const FLASH: Duration = Duration::from_millis(1600);
