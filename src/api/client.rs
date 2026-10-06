@@ -1572,22 +1572,51 @@ impl TeamsClient {
         }
     }
 
-    /// Move an event to new times (wall-clock in `time_zone`): one of
-    /// ours, or one on a calendar shared with us that we may edit.
-    pub async fn update_event_times(
-        &self,
-        calendar_id: Option<&str>,
-        event_id: &str,
-        start: chrono::NaiveDateTime,
-        end: chrono::NaiveDateTime,
-        time_zone: &str,
-    ) -> Result<()> {
-        let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
-        let body = serde_json::json!({
-            "start": { "dateTime": stamp(start), "timeZone": time_zone },
-            "end": { "dateTime": stamp(end), "timeZone": time_zone },
+    /// Move an event to new times (local wall-clock) without telling
+    /// anyone, as the official client's calendar does when an event is
+    /// dragged (captured 2026-10-06): OWA's `UpdateCalendarEvent` setting
+    /// the start and end and their zones, with the update to attendees
+    /// withheld. Graph's update has no such choice and Exchange would
+    /// send every attendee a meeting update. Exchange knows only Windows
+    /// zone names (an IANA one is a TimeZoneException), so the times go
+    /// as UTC under a UTC context, and the event's own zone is set to the
+    /// mailbox's, as the official client sets it.
+    pub async fn move_event_quietly(&self, graph_event_id: &str, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime) -> Result<()> {
+        let item_id = self.owa_item_id(graph_event_id).await?;
+        let zone = self.owa_time_zone().await.unwrap_or_else(|e| {
+            log::warn!("owa time zone: {e:#}; the event's zone is left as UTC");
+            "UTC".into()
         });
-        self.graph_send(reqwest::Method::PATCH, &Self::event_path(calendar_id, event_id), GraphBody::Json(body)).await?;
+        let stamp = |t: chrono::NaiveDateTime| {
+            let utc = t.and_local_timezone(chrono::Local).single().map(|l| l.naive_utc()).unwrap_or(t);
+            utc.format("%Y-%m-%dT%H:%M:%S%.3f").to_string()
+        };
+        let set = |field: &str, value: serde_json::Value| {
+            json!({
+                "__type": "SetItemField:#Exchange",
+                "Path": { "__type": "PropertyUri:#Exchange", "FieldURI": field },
+                "Item": { "__type": "CalendarItem:#Exchange", field: value }
+            })
+        };
+        let body = json!({
+            "__type": "UpdateCalendarEventRequest:#Exchange",
+            "EventId": { "__type": "ItemId:#Exchange", "Id": item_id },
+            "ItemChange": {
+                "__type": "ItemChange:#Exchange",
+                "Updates": [
+                    set("End", json!(stamp(end))),
+                    set("EndTimeZoneId", json!(zone)),
+                    set("Start", json!(stamp(start))),
+                    set("StartTimeZoneId", json!(zone)),
+                ],
+                "ItemId": { "__type": "ItemId:#Exchange", "Id": item_id }
+            },
+            "EventScope": 0,
+            "ShouldSendUpdateToAttendees": false,
+            "TargetAudience": 0,
+            "ClientSupportsIrm": true
+        });
+        self.owa_call("UpdateCalendarEvent", Self::owa_request("UpdateCalendarEvent", "UTC", body)).await?;
         Ok(())
     }
 

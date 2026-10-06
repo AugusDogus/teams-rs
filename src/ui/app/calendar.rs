@@ -441,15 +441,13 @@ impl AppRoot {
                     return;
                 }
                 self.cal_just_dragged = true;
-                let calendar_id = self.events.iter().find(|e| e.id == event_id).and_then(|e| e.calendar_id.clone());
                 // Shown at once; Exchange follows, and the grid reloads.
                 for e in self.events.iter_mut().chain(self.own_events.iter_mut()).chain(self.shared_events.iter_mut()).filter(|e| e.id == event_id) {
                     e.start = start.and_local_timezone(chrono::Local).single();
                     e.end = end.and_local_timezone(chrono::Local).single();
                 }
                 let client = self.client.clone();
-                let tz = super::new_event::local_time_zone();
-                self.spawn_api(cx, async move { client.update_event_times(calendar_id.as_deref(), &event_id, start, end, &tz).await }, |this, result, cx| {
+                self.spawn_api(cx, async move { client.move_event_quietly(&event_id, start, end).await }, |this, result, cx| {
                     if let Err(e) = result {
                         this.status = Some(format!("Couldn't move the event: {e:#}"));
                     }
