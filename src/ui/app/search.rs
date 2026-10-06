@@ -27,16 +27,19 @@ impl AppRoot {
         self.search_mode = SearchMode::All;
         self.search_query.clear();
         self.search_clear_pending = true;
+        self.search_in_flight = 0;
         self.people_results.clear();
         self.message_hits.clear();
         cx.notify();
     }
 
-    pub(super) fn run_people_search(&self, cx: &mut Context<Self>) {
+    pub(super) fn run_people_search(&mut self, cx: &mut Context<Self>) {
         let q = self.search_query.trim().to_string();
         if q.len() < 2 {
+            self.search_in_flight = 0;
             return;
         }
+        self.search_in_flight = 2;
         let client = self.client.clone();
         let asked = q.clone();
         let q2 = q.clone();
@@ -57,10 +60,11 @@ impl AppRoot {
                 if this.search_query.trim() != asked {
                     return;
                 }
+                this.search_in_flight = this.search_in_flight.saturating_sub(1);
                 if let Ok(people) = result {
                     this.people_results = people;
-                    cx.notify();
                 }
+                cx.notify();
             },
         );
         let client = self.client.clone();
@@ -72,10 +76,11 @@ impl AppRoot {
                 if this.search_query.trim() != asked {
                     return;
                 }
+                this.search_in_flight = this.search_in_flight.saturating_sub(1);
                 if let Ok(hits) = result {
                     this.message_hits = hits;
-                    cx.notify();
                 }
+                cx.notify();
             },
         );
     }
@@ -555,7 +560,17 @@ impl AppRoot {
                 results = results.child(row);
             }
         }
-        if total == 0 {
+        if total == 0 && self.search_in_flight > 0 {
+            results = results.child(
+                h_flex()
+                    .p(px(16.))
+                    .gap(px(8.))
+                    .text_size(px(13.))
+                    .text_color(t.text_tertiary)
+                    .child(crate::ui::motion::spinner("search-waiting", 13., t.text_tertiary))
+                    .child("Searching…"),
+            );
+        } else if total == 0 {
             results = results.child(
                 div()
                     .p(px(16.))
@@ -633,7 +648,10 @@ impl AppRoot {
                                         .child(crumb),
                                 )
                             })
-                            .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
+                            .child(div().flex_1().child(Input::new(&self.search).appearance(false)))
+                            .when(self.search_in_flight > 0, |d| {
+                                d.child(crate::ui::motion::spinner("search-loading", 14., t.text_tertiary))
+                            }),
                     )
                     // The people picked for the new group, each with a way out.
                     .when(self.search_mode == SearchMode::NewGroup && !self.group_draft.is_empty(), |d| {

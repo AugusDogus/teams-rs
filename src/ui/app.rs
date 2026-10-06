@@ -1316,6 +1316,9 @@ pub struct AppRoot {
     /// id (used to size the lightbox precisely for zooming).
     msg_image_dims: HashMap<String, (f32, f32)>,
     people_results: Vec<Person>,
+    /// Replies still to come for the palette's current query (people and
+    /// messages are asked separately), for its spinner.
+    search_in_flight: u8,
     /// The people picked so far for a new group (`SearchMode::NewGroup`).
     group_draft: Vec<Person>,
     /// The push channel's callback root, once registered, and the people
@@ -2322,6 +2325,7 @@ impl AppRoot {
             preview_backfilled: HashMap::new(),
             msg_image_dims: HashMap::new(),
             people_results: Vec::new(),
+            search_in_flight: 0,
             group_draft: Vec::new(),
             trouter_surl: None,
             presence_subscribed: HashSet::new(),
