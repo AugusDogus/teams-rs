@@ -35,6 +35,7 @@ impl AppRoot {
             return;
         }
         let client = self.client.clone();
+        let asked = q.clone();
         let q2 = q.clone();
         self.spawn_api(
             cx,
@@ -47,7 +48,12 @@ impl AppRoot {
                 }
                 Ok(people)
             },
-            |this, result, cx| {
+            // A reply to an earlier, shorter query can land after the
+            // current one's: only the current query's results are shown.
+            move |this, result, cx| {
+                if this.search_query.trim() != asked {
+                    return;
+                }
                 if let Ok(people) = result {
                     this.people_results = people;
                     cx.notify();
@@ -55,10 +61,14 @@ impl AppRoot {
             },
         );
         let client = self.client.clone();
+        let asked = q2.clone();
         self.spawn_api(
             cx,
             async move { client.search_messages(&q2).await },
-            |this, result, cx| {
+            move |this, result, cx| {
+                if this.search_query.trim() != asked {
+                    return;
+                }
                 if let Ok(hits) = result {
                     this.message_hits = hits;
                     cx.notify();
@@ -300,19 +310,22 @@ impl AppRoot {
                         .iter()
                         .map(|hit| {
                             let preview = html_to_text(&hit.preview).replace('\n', " ");
-                            let title = if hit.sender.is_empty() {
-                                preview.clone().into_any_element()
-                            } else {
-                                h_flex().child(self.name_el(&hit.sender)).child(format!(": {preview}")).into_any_element()
-                            };
+                            let chat = self.find_chat(&hit.conversation_id);
+                            let chat_title = chat.map(|c| c.title.clone()).unwrap_or_else(|| hit.to.clone());
                             let sender = if hit.sender.is_empty() { "Message".to_string() } else { hit.sender.clone() };
+                            let mut title = h_flex().gap_1().child(self.name_el(&sender));
+                            if !chat_title.is_empty() && chat_title != sender {
+                                let to = if hit.conversation_id.ends_with("@unq.gbl.spaces") { "to" } else { "in" };
+                                title = title.child(format!("{to} {chat_title}"));
+                            }
+                            let color_key = hit.sender_id.clone().unwrap_or_else(|| sender.clone());
                             PaletteItem {
-                                id: SharedString::from(format!("sr-m-{}", hit.conversation_id)),
-                                leading: self.avatar_el(&self.shown_name(&sender), &hit.conversation_id, None, 26., cx),
-                                title,
-                                subtitle: Some(preview.chars().take(80).collect()),
-                                trailing: None,
-                                action: PaletteAction::OpenChat { id: hit.conversation_id.clone(), title: "Chat".into() },
+                                id: SharedString::from(format!("sr-m-{}-{}", hit.conversation_id, hit.message_id)),
+                                leading: self.avatar_el(&self.shown_name(&sender), &color_key, hit.sender_id.as_deref(), 26., cx),
+                                title: title.into_any_element(),
+                                subtitle: Some(preview.chars().take(120).collect()),
+                                trailing: hit.time.as_deref().and_then(rel_time),
+                                action: PaletteAction::OpenChat { id: hit.conversation_id.clone(), title: chat_title },
                             }
                         })
                         .collect();

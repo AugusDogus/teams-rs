@@ -514,7 +514,14 @@ pub struct ForwardContext {
 #[derive(Debug, Clone)]
 pub struct MessageHit {
     pub conversation_id: String,
+    pub message_id: String,
     pub sender: String,
+    /// The sender's object id, for their avatar.
+    pub sender_id: Option<String>,
+    /// Who it went to, as the service names them: the chat's other
+    /// people, or a channel's name.
+    pub to: String,
+    /// The matched passage with the hit in it, else the message's start.
     pub preview: String,
     pub time: Option<String>,
 }

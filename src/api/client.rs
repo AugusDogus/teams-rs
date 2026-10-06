@@ -1789,6 +1789,10 @@ impl TeamsClient {
             "EntityRequests": [{
                 "entityType": "Message",
                 "contentSources": ["Teams"],
+                // The sender's mri rides on an extension the service only
+                // sends when asked for (the official client's list).
+                "fields": ["Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String"],
+                "propertySet": "Optimized",
                 "query": {
                     "queryString": format!("NOT (isClientSoftDeleted:TRUE) AND {query}"),
                     "displayQueryString": query,
@@ -1831,20 +1835,28 @@ impl TeamsClient {
                     let Some(conversation_id) = conversation_id else {
                         continue;
                     };
+                    let text = |v: &serde_json::Value, key: &str| {
+                        v.get(key).and_then(|p| p.as_str()).unwrap_or("").to_string()
+                    };
                     let sender = src
                         .get("From")
-                        .and_then(|f| f.get("DisplayName").or_else(|| f.get("Name")))
-                        .and_then(|d| d.as_str())
-                        .unwrap_or("")
-                        .to_string();
+                        .and_then(|f| f.get("EmailAddress"))
+                        .map(|a| text(a, "Name"))
+                        .unwrap_or_default();
+                    let sender_id = src
+                        .get("Extensions")
+                        .and_then(|e| e.get("SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId"))
+                        .and_then(|m| m.as_str())
+                        .and_then(|m| m.strip_prefix("8:orgid:"))
+                        .map(|s| s.to_string());
+                    let summary = text(res, "HitHighlightedSummary");
                     hits.push(MessageHit {
                         conversation_id: conversation_id.to_string(),
+                        message_id: text(src, "InternetMessageId"),
                         sender,
-                        preview: src
-                            .get("Preview")
-                            .and_then(|p| p.as_str())
-                            .unwrap_or("")
-                            .to_string(),
+                        sender_id,
+                        to: text(src, "DisplayTo"),
+                        preview: if summary.is_empty() { text(src, "Preview") } else { summary },
                         time: src
                             .get("DateTimeReceived")
                             .and_then(|d| d.as_str())
