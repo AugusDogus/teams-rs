@@ -23,7 +23,8 @@ pub struct PeopleCard {
     pub office: String,
     pub email: String,
     pub phone: String,
-    /// "Available", "Away", "Busy", … and a finer activity.
+    /// "Available", "Away", "Busy", … ("OutOfOffice" when their automatic
+    /// replies are on and they are not at their desk) and a finer activity.
     pub availability: String,
     pub activity: String,
     /// ISO-8601, when they were last active.
@@ -234,6 +235,7 @@ impl TeamsClient {
         }
         if let Ok(o) = oof {
             out.out_of_office = s(&o, "/outOfOfficeState") == "Enabled";
+            out.availability = crate::api::models::shown_availability(&out.availability, &out.activity, out.out_of_office).to_string();
         }
         Ok(out)
     }

@@ -40,7 +40,7 @@ impl AppRoot {
                         continue;
                     }
                     if let (Some(id), Some(availability)) =
-                        (entry.mri.strip_prefix("8:orgid:"), entry.presence.and_then(|p| p.availability))
+                        (entry.mri.strip_prefix("8:orgid:"), entry.presence.and_then(|p| p.shown_availability()))
                     {
                         this.presence_by_id.insert(id.to_string(), availability);
                     }
@@ -129,7 +129,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let presence = self.my_presence.clone().unwrap_or_default();
-        let availability = presence.availability.clone();
+        let availability = presence.shown_availability();
         let note = presence.note.as_ref().map(|n| html_to_text(&n.message).trim().to_string()).unwrap_or_default();
         let location = presence.work_location.as_ref().and_then(|w| w.location.clone());
         let row = |id: &'static str, label: &str| menu::row(&t, id, label.to_string());

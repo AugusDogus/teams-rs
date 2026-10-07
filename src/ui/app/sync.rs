@@ -166,7 +166,7 @@ impl AppRoot {
                 for p in people {
                     if p.mri == me {
                         self.my_presence = Some(p.presence);
-                    } else if let (Some(id), Some(availability)) = (p.mri.strip_prefix("8:orgid:"), p.presence.availability) {
+                    } else if let (Some(id), Some(availability)) = (p.mri.strip_prefix("8:orgid:"), p.presence.shown_availability()) {
                         self.presence_by_id.insert(id.to_string(), availability);
                     }
                 }

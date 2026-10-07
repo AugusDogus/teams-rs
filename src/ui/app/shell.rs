@@ -116,7 +116,7 @@ impl AppRoot {
             look: self.look(),
             my_id: self.my_id.clone(),
             my_name: self.my_name.clone(),
-            my_availability: self.my_presence.as_ref().and_then(|p| p.availability.clone()),
+            my_availability: self.my_presence.as_ref().and_then(|p| p.shown_availability()),
             presence: self.presence_by_id.clone(),
             loading: crate::ui::motion::past_delay(self.loading_chats_since),
         }
@@ -492,7 +492,7 @@ impl AppRoot {
         let mut rows = v_flex().id("members-list").gap(px(1.)).overflow_y_scroll().max_h(px(370.));
         for (id, name) in people {
             let availability = if id == self.my_id {
-                self.my_presence.as_ref().and_then(|p| p.availability.clone())
+                self.my_presence.as_ref().and_then(|p| p.shown_availability())
             } else {
                 self.presence_by_id.get(&id).cloned()
             };

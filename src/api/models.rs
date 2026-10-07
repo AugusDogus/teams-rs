@@ -683,7 +683,8 @@ pub struct PresenceEntry {
 #[serde(rename_all = "camelCase")]
 pub struct Presence {
     /// "Available", "Busy", "DoNotDisturb", "BeRightBack", "Away", "Offline",
-    /// "PresenceUnknown".
+    /// "PresenceUnknown". See [`Presence::shown_availability`] for the
+    /// out-of-office state the official client derives from it.
     #[serde(default)]
     pub availability: Option<String>,
     /// A finer activity ("InACall", "Presenting", "OffWork", …).
@@ -695,6 +696,76 @@ pub struct Presence {
     pub work_location: Option<WorkLocation>,
     #[serde(default)]
     pub last_active_time: Option<String>,
+    #[serde(default)]
+    pub calendar_data: Option<PresenceCalendarData>,
+}
+
+/// What a person's calendar adds to their presence: whether their
+/// automatic replies are on, and the reply.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceCalendarData {
+    #[serde(default)]
+    pub is_out_of_office: bool,
+    #[serde(default)]
+    pub out_of_office_note: Option<PresenceNote>,
+}
+
+impl Presence {
+    /// The availability as the official client shows it: "OutOfOffice"
+    /// (the purple state) when automatic replies are on and the person is
+    /// not actively doing something, else the availability as reported.
+    pub fn shown_availability(&self) -> Option<String> {
+        let availability = self.availability.as_deref()?;
+        let out_of_office = self.calendar_data.as_ref().is_some_and(|c| c.is_out_of_office);
+        Some(shown_availability(availability, self.activity.as_deref().unwrap_or(""), out_of_office).to_string())
+    }
+}
+
+/// The official client's rule for the out-of-office state: a person whose
+/// automatic replies are on shows as "OutOfOffice" unless their activity
+/// says they are at their desk (available, busy, in a call or a meeting,
+/// presenting, do not disturb). An offline or away person with replies on
+/// is out of office, whatever their availability says.
+pub fn shown_availability<'a>(availability: &'a str, activity: &str, out_of_office: bool) -> &'a str {
+    const ACTIVE: [&str; 8] =
+        ["Available", "Busy", "InAMeeting", "InACall", "InAConferenceCall", "DoNotDisturb", "Presenting", "UrgentInterruptionsOnly"];
+    if out_of_office && !ACTIVE.contains(&activity) {
+        "OutOfOffice"
+    } else {
+        availability
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    fn presence(json: &str) -> Presence {
+        serde_json::from_str(json).expect("presence json")
+    }
+
+    #[test]
+    fn automatic_replies_on_while_away_or_offline_show_as_out_of_office() {
+        let julian = presence(
+            r#"{"calendarData":{"outOfOfficeNote":{"message":"At a conference."},"isOutOfOffice":true},"availability":"Offline","activity":"Offline"}"#,
+        );
+        assert_eq!(julian.shown_availability().as_deref(), Some("OutOfOffice"));
+        let ron = presence(r#"{"calendarData":{"isOutOfOffice":true},"availability":"Away","activity":"OutOfOffice"}"#);
+        assert_eq!(ron.shown_availability().as_deref(), Some("OutOfOffice"));
+        let phone = presence(r#"{"calendarData":{"isOutOfOffice":true},"availability":"Offline","activity":"OffWork"}"#);
+        assert_eq!(phone.shown_availability().as_deref(), Some("OutOfOffice"));
+    }
+
+    #[test]
+    fn automatic_replies_on_at_the_desk_keep_the_availability() {
+        let busy = presence(r#"{"calendarData":{"isOutOfOffice":true},"availability":"Busy","activity":"InACall"}"#);
+        assert_eq!(busy.shown_availability().as_deref(), Some("Busy"));
+        let off = presence(r#"{"calendarData":{"isOutOfOffice":false},"availability":"Offline","activity":"Offline"}"#);
+        assert_eq!(off.shown_availability().as_deref(), Some("Offline"));
+        let bare = presence(r#"{"availability":"Away","activity":"Away"}"#);
+        assert_eq!(bare.shown_availability().as_deref(), Some("Away"));
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

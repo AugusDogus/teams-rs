@@ -616,6 +616,8 @@ pub(super) fn presence_color(availability: Option<&str>, t: &Theme) -> Hsla {
         Some("Available") => hsla(0.36, 0.7, 0.42, 1.),
         Some("Busy") | Some("DoNotDisturb") => t.danger,
         Some("BeRightBack") | Some("Away") => hsla(0.12, 0.9, 0.5, 1.),
+        // The official client's out-of-office purple (#B4009E).
+        Some("OutOfOffice") => hsla(0.84, 1.0, 0.353, 1.),
         _ => t.text_ghost,
     }
 }
@@ -634,6 +636,7 @@ fn availability_label(availability: Option<&str>) -> &'static str {
         Some("BeRightBack") => "Be right back",
         Some("Away") => "Away",
         Some("Offline") => "Offline",
+        Some("OutOfOffice") => "Out of office",
         _ => "Unknown",
     }
 }
