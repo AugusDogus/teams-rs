@@ -1583,14 +1583,17 @@ impl TeamsClient {
     /// mailbox's, as the official client sets it.
     pub async fn move_event_quietly(&self, graph_event_id: &str, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime) -> Result<()> {
         let item_id = self.owa_item_id(graph_event_id).await?;
-        let zone = self.owa_time_zone().await.unwrap_or_else(|e| {
-            log::warn!("owa time zone: {e:#}; the event's zone is left as UTC");
-            "UTC".into()
-        });
-        let stamp = |t: chrono::NaiveDateTime| {
-            let utc = t.and_local_timezone(chrono::Local).single().map(|l| l.naive_utc()).unwrap_or(t);
-            utc.format("%Y-%m-%dT%H:%M:%S%.3f").to_string()
+        // Exchange reads the times in the zone the item is given, so they
+        // go as the wall time in the mailbox's zone, as the official
+        // client sends them (captured 2026-10-06). Without the zone they
+        // go as UTC under UTC.
+        let zone = self.owa_time_zone().await.map_err(|e| log::warn!("owa time zone: {e:#}; the event's zone is left as UTC")).ok();
+        let as_utc = zone.is_none();
+        let stamp = move |t: chrono::NaiveDateTime| {
+            let t = if as_utc { t.and_local_timezone(chrono::Local).single().map(|l| l.naive_utc()).unwrap_or(t) } else { t };
+            t.format("%Y-%m-%dT%H:%M:%S%.3f").to_string()
         };
+        let zone = zone.unwrap_or_else(|| "UTC".to_string());
         let set = |field: &str, value: serde_json::Value| {
             json!({
                 "__type": "SetItemField:#Exchange",
@@ -1616,7 +1619,7 @@ impl TeamsClient {
             "TargetAudience": 0,
             "ClientSupportsIrm": true
         });
-        self.owa_call("UpdateCalendarEvent", Self::owa_request("UpdateCalendarEvent", "UTC", body)).await?;
+        self.owa_call("UpdateCalendarEvent", Self::owa_request("UpdateCalendarEvent", &zone, body)).await?;
         Ok(())
     }
 

@@ -600,6 +600,32 @@ async fn main() -> Result<()> {
             let got = client.graph_event(&id).await?;
             println!("{:?} start={:?} end={:?}", got.subject, got.start.as_ref().map(|s| s.date_time.clone()), got.end.as_ref().map(|s| s.date_time.clone()));
         }
+        "cal-find" => {
+            // Events on a day across every Graph calendar whose subject
+            // contains a word: cal-find <YYYY-MM-DD> <word>
+            let day = std::env::args().nth(2).context("cal-find <YYYY-MM-DD> <word>")?;
+            let word = std::env::args().nth(3).unwrap_or_default().to_lowercase();
+            let d = chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d")?;
+            let to_utc = |d: chrono::NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_local_timezone(chrono::Local).single().unwrap().with_timezone(&chrono::Utc).to_rfc3339();
+            let (from, to) = (to_utc(d), to_utc(d + chrono::Duration::days(1)));
+            for c in client.graph_calendars().await? {
+                for e in client.graph_calendar_view(&c.id, &from, &to).await? {
+                    if !e.subject.to_lowercase().contains(&word) { continue; }
+                    let at = |t: &Option<teams_client::api::models::GraphDateTime>| t.as_ref().map(|d| format!("{} {}", d.date_time, d.time_zone)).unwrap_or_default();
+                    println!("{} | {} | start={} end={} | {}", c.name, e.subject, at(&e.start), at(&e.end), e.id);
+                }
+            }
+        }
+        "event-move" => {
+            // event-move <id> <YYYY-MM-DDTHH:MM> <YYYY-MM-DDTHH:MM> (local)
+            let id = std::env::args().nth(2).context("event-move <id> <start> <end>")?;
+            let at = |n: usize| -> Result<chrono::NaiveDateTime> {
+                let s = std::env::args().nth(n).context("event-move <id> <start> <end>")?;
+                Ok(chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M")?)
+            };
+            client.move_event_quietly(&id, at(3)?, at(4)?).await?;
+            println!("moved");
+        }
         "event-delete" => {
             let id = std::env::args().nth(2).context("event-delete <id>")?;
             client.delete_event(None, &id).await?;
