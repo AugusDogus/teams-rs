@@ -956,6 +956,9 @@ pub struct AppRoot {
     /// organisation, from the federated lookup (the card service knows
     /// nothing of them).
     externals: HashMap<String, crate::api::models::Profile>,
+    /// Everyone the directory has answered for, by object id: their title
+    /// and department head a profile card before the card's own answer.
+    directory: HashMap<String, crate::api::models::Profile>,
     /// Fetched profile pictures, keyed by user object id.
     avatars: Arc<HashMap<String, Arc<gpui::Image>>>,
     avatars_requested: std::collections::HashSet<String>,
@@ -2150,6 +2153,7 @@ impl AppRoot {
             expanded: HashMap::new(),
             names: HashMap::new(),
             externals: HashMap::new(),
+            directory: HashMap::new(),
             avatars: Arc::new(HashMap::new()),
             avatars_requested: std::collections::HashSet::new(),
             updates_sync_token: None,

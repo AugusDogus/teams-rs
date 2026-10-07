@@ -1710,7 +1710,18 @@ impl TeamsClient {
         let mut profiles: HashMap<String, crate::api::models::Profile> = parsed
             .value
             .into_iter()
-            .filter_map(|u| Some((u.mri?, crate::api::models::Profile { name: u.display_name?, email: None, organisation: None })))
+            .filter_map(|u| {
+                Some((
+                    u.mri?,
+                    crate::api::models::Profile {
+                        name: u.display_name?,
+                        title: u.job_title.unwrap_or_default(),
+                        department: u.department.unwrap_or_default(),
+                        email: None,
+                        organisation: None,
+                    },
+                ))
+            })
             .collect();
         // People from other organisations aren't in the tenant's directory:
         // the official client asks the federated lookup for whoever is left.
@@ -1827,6 +1838,8 @@ impl TeamsClient {
             .filter_map(|u| {
                 let profile = crate::api::models::Profile {
                     name: u.display_name?,
+                    title: String::new(),
+                    department: String::new(),
                     email: u.email.filter(|e| !e.is_empty()),
                     organisation: u.tenant_name.filter(|t| !t.is_empty()),
                 };

@@ -55,6 +55,9 @@ impl AppRoot {
                 self.profile_hover.reset();
             }
             self.profile_pending = Some((id.to_string(), name.to_string(), pos));
+            // Looked up as the pointer arrives, so the answer is usually
+            // in by the time the card opens.
+            self.ensure_people_card(id, name, cx);
             if self.profile_hover.note_anchor(true, false) {
                 cx.notify();
             }
@@ -174,6 +177,16 @@ impl AppRoot {
             .map(|c| c.availability.clone())
             .filter(|a| !a.is_empty())
             .or_else(|| self.presence_by_id.get(&state.user_id).cloned());
+        let directory = self.directory.get(&state.user_id);
+        let known = |from_card: fn(&PeopleCard) -> &str, from_directory: fn(&crate::api::models::Profile) -> &str| -> Option<String> {
+            card.as_ref()
+                .map(from_card)
+                .filter(|s| !s.is_empty())
+                .or_else(|| directory.map(from_directory).filter(|s| !s.is_empty()))
+                .map(str::to_string)
+        };
+        let title = known(|c| &c.title, |p| &p.title);
+        let department = known(|c| &c.department, |p| &p.department);
         let (uid, uname) = (state.user_id.clone(), name.clone());
         let hover_bg = t.overlay;
         let action = |id: &'static str, glyph: &'static str, label: &'static str| {
@@ -217,8 +230,8 @@ impl AppRoot {
                     .min_w_0()
                     .gap(px(1.))
                     .child(div().map(|d| self.name_clip(d)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&name)))
-                    .children(card.as_ref().filter(|c| !c.title.is_empty()).map(|c| div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_secondary).child(c.title.clone())))
-                    .children(card.as_ref().filter(|c| !c.department.is_empty()).map(|c| div().text_size(px(12.)).text_color(t.text_tertiary).child(c.department.clone()))),
+                    .children(title.map(|title| div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_secondary).child(title)))
+                    .children(department.map(|department| div().text_size(px(12.)).text_color(t.text_tertiary).child(department))),
             );
         let tabs = h_flex()
             .px(px(14.))
@@ -234,17 +247,7 @@ impl AppRoot {
             })));
         let body: AnyElement = match card.as_ref() {
             Some(c) => self.render_card_body(c, &t, cx),
-            None => div()
-                .px(px(14.))
-                .py(px(18.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .text_color(t.text_tertiary)
-                .child(crate::ui::motion::spinner("profile-loading", 13., t.text_tertiary))
-                .child("Looking them up…")
-                .into_any_element(),
+            None => Self::render_card_skeleton(&t),
         };
         let panel = v_flex()
             .id("profile-card-panel")
@@ -284,6 +287,22 @@ impl AppRoot {
             .ok();
         })
         .detach();
+    }
+
+    /// The card's body before its answer is in: the facts box and the
+    /// contact lines as bars where the text will be.
+    fn render_card_skeleton(t: &Theme) -> AnyElement {
+        let bar = |w: f32| h_flex().gap(px(8.)).items_center().h(px(16.)).child(div().size(px(13.)).rounded_full().bg(t.overlay)).child(div().w(px(w)).h(px(10.)).rounded(px(5.)).bg(t.overlay));
+        let facts = v_flex().mx(px(14.)).mt(px(10.)).px(px(12.)).py(px(8.)).gap(px(6.)).rounded(px(8.)).bg(t.inset).child(bar(150.)).child(bar(120.));
+        let contact = v_flex()
+            .px(px(14.))
+            .pt(px(10.))
+            .gap(px(6.))
+            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Contact"))
+            .child(bar(180.))
+            .child(bar(110.))
+            .child(bar(140.));
+        v_flex().child(facts).child(contact).into_any_element()
     }
 
     /// The card's facts: presence and hours, then how to reach them.

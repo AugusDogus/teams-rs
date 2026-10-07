@@ -729,8 +729,11 @@ impl AppRoot {
     /// Resolve display names for 1:1 partners and group members, cache them, and
     /// re-title chats. Cached names also make future rebuilds flicker-free.
     pub(super) fn resolve_profiles(&mut self, cx: &mut Context<Self>) {
-        // Every user id referenced by a chat (1:1 partner or group member) whose
-        // name we don't already have.
+        // Every user id referenced by a chat (1:1 partner or group member)
+        // whose name or directory profile we don't already have (the
+        // names come back with the cached sidebar; the directory's title
+        // and department are asked for once a session, as the official
+        // client asks for each contact's profile at startup).
         let mut seen = std::collections::HashSet::new();
         let mut ids: Vec<String> = Vec::new();
         for c in self
@@ -740,7 +743,7 @@ impl AppRoot {
             .chain(self.recent.iter())
         {
             for uid in c.user_id.iter().chain(c.member_ids.iter()) {
-                if !self.names.contains_key(uid) && seen.insert(uid.clone()) {
+                if (!self.names.contains_key(uid) || !self.directory.contains_key(uid)) && seen.insert(uid.clone()) {
                     ids.push(uid.clone());
                 }
             }
@@ -763,8 +766,9 @@ impl AppRoot {
                         if let Some(id) = mri.strip_prefix("8:orgid:") {
                             this.names.insert(id.to_string(), profile.name.clone());
                             if profile.email.is_some() || profile.organisation.is_some() {
-                                this.externals.insert(id.to_string(), profile);
+                                this.externals.insert(id.to_string(), profile.clone());
                             }
+                            this.directory.insert(id.to_string(), profile);
                         }
                     }
                     this.retitle_chats();

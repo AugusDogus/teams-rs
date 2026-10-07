@@ -456,6 +456,10 @@ pub struct UserProfile {
     pub mri: Option<String>,
     #[serde(default)]
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub job_title: Option<String>,
+    #[serde(default)]
+    pub department: Option<String>,
     /// The federated lookup's fields for someone outside the tenant.
     #[serde(default)]
     pub email: Option<String>,
@@ -463,12 +467,16 @@ pub struct UserProfile {
     pub tenant_name: Option<String>,
 }
 
-/// What is known of a person, by MRI: their name, and for someone outside
-/// the tenant their address and organisation (the directory has neither,
-/// the federated lookup both).
+/// What is known of a person, by MRI: their name, the directory's title
+/// and department, and for someone outside the tenant their address and
+/// organisation (the directory has neither, the federated lookup both).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
     pub name: String,
+    /// The directory's job title and department (empty for someone
+    /// outside the tenant).
+    pub title: String,
+    pub department: String,
     pub email: Option<String>,
     pub organisation: Option<String>,
 }
