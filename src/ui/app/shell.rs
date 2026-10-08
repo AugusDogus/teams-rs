@@ -74,16 +74,23 @@ impl AppRoot {
     /// years-old meeting chats nobody opened don't add up to a number),
     /// the unread activity, and the followed threads with unread replies.
     pub(super) fn unread_badge_count(&self) -> u64 {
+        (self.unread_chats().len() + self.activity_unread() + self.followed_threads.iter().filter(|f| f.unread).count()) as u64
+    }
+
+    /// The unread chats the badge counts (see [`Self::unread_badge_count`]),
+    /// newest first: what the Activity view's Unread tab lists.
+    pub(super) fn unread_chats(&self) -> Vec<&ChatVm> {
         let mut seen: HashSet<&str> = HashSet::new();
-        let unread_chats = self
+        let mut chats: Vec<&ChatVm> = self
             .folders
             .iter()
             .flat_map(|f| f.chats.iter())
             .chain(self.recent.iter().take(self.recent_shown))
             .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
             .filter(|c| c.unread && !c.muted && seen.insert(c.id.as_str()))
-            .count();
-        (unread_chats + self.activity_unread() + self.followed_threads.iter().filter(|f| f.unread).count()) as u64
+            .collect();
+        chats.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+        chats
     }
 
     pub(super) fn update_badge(&mut self) {
@@ -766,7 +773,39 @@ impl AppRoot {
                         d.child(div().ml(px(10.)).child(crate::ui::motion::spinner("header-loading", 14., t.text_tertiary)))
                     }),
             )
-            .when(self.view == AppView::Activity && self.activity_unread() > 0, |bar| {
+            // The Activity view's tabs: the feed, and the unread chats the
+            // bell's dot counts with it.
+            .when(self.view == AppView::Activity, |bar| {
+                let tab = |id: &'static str, label: String, which: activity::ActivityTab| {
+                    let selected = self.activity_tab == which;
+                    div()
+                        .id(id)
+                        .px(px(10.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.5))
+                        .cursor_pointer()
+                        .when(selected, |d| d.bg(t.sidebar_item_background).text_color(t.text))
+                        .when(!selected, |d| d.text_color(t.text_secondary))
+                        .hover(|d| d.bg(t.sidebar_item_background))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.activity_tab = which;
+                            cx.notify();
+                        }))
+                };
+                let count = |n: usize, label: &str| if n > 0 { format!("{label} · {n}") } else { label.to_string() };
+                bar.child(
+                    h_flex()
+                        .ml(px(16.))
+                        .gap(px(4.))
+                        .child(tab("activity-tab-feed", count(self.activity_unread(), "Activity"), activity::ActivityTab::Feed))
+                        .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), activity::ActivityTab::Unread)),
+                )
+            })
+            .when(self.view == AppView::Activity && self.activity_tab == activity::ActivityTab::Feed && self.activity_unread() > 0, |bar| {
                 bar.child(div().flex_1()).child(
                     div()
                         .id("activity-mark-read")

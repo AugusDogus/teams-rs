@@ -1256,6 +1256,9 @@ pub struct AppRoot {
     /// The activity feed, newest first.
     activity: Vec<ActivityVm>,
     loading_activity: bool,
+    /// Which of the Activity view's tabs shows: the feed, or the unread
+    /// chats the bell's dot also counts.
+    activity_tab: activity::ActivityTab,
     /// The mentions feed's rows (one per mention of me, with its own read
     /// mark) by the mentioning message, `(conversation, message id)`.
     mention_rows: HashMap<(String, String), MentionRow>,
@@ -2313,6 +2316,7 @@ impl AppRoot {
             activity_reported: None,
             activity: Vec::new(),
             loading_activity: false,
+            activity_tab: activity::ActivityTab::Feed,
             mention_rows: HashMap::new(),
             activity_scroll: gpui::UniformListScrollHandle::new(),
             activity_smooth: SmoothScroll::default(),

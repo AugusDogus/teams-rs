@@ -59,6 +59,15 @@ pub(super) enum ActivityKind {
     Other(String),
 }
 
+/// The Activity view's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ActivityTab {
+    /// The feed: mentions, reactions, replies, apps.
+    Feed,
+    /// The unread chats and followed threads the bell's dot counts.
+    Unread,
+}
+
 /// One row of the feed.
 #[derive(Clone, Debug)]
 pub(super) struct ActivityVm {
@@ -543,6 +552,9 @@ impl AppRoot {
 
     pub(super) fn render_activity(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
+        if self.activity_tab == ActivityTab::Unread {
+            return self.render_unread_tab(&t, cx);
+        }
         if self.activity.is_empty() {
             return div()
                 .id("activity")
@@ -584,6 +596,64 @@ impl AppRoot {
                     .child(list)
                     .child(crate::ui::scrollbar::vertical(&target, &self.activity_bar)),
             )
+            .into_any_element()
+    }
+
+    /// The Unread tab: the followed threads with unread replies, then the
+    /// unread chats the bell counts, newest first, each opening its chat.
+    fn render_unread_tab(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let chats = self.unread_chats();
+        let followed = self.render_followed_section(t, cx);
+        if chats.is_empty() && followed.is_none() {
+            return div()
+                .id("activity-unread")
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(t.text_tertiary)
+                .child("Nothing unread.")
+                .into_any_element();
+        }
+        let hover_bg = t.overlay;
+        let look = self.look();
+        let mut list = v_flex().px(px(8.)).py(px(6.));
+        for chat in chats {
+            let (id, title) = (chat.id.clone(), chat.title.clone());
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("unread-{}", chat.id)))
+                    .h(px(ACTIVITY_ROW_H - 4.))
+                    .px(px(10.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .active(|d| d.opacity(0.7))
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_conversation(id.clone(), title.clone(), cx)))
+                    .child(div().size(px(8.)).flex_none().rounded_full().bg(t.accent))
+                    .child(look.chat_avatar_el(chat, 36.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(look.chat_title_el(chat)))
+                            .when(!chat.preview.is_empty(), |d| {
+                                d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(chat.preview.clone()))
+                            }),
+                    )
+                    .children(chat.last_time.as_deref().and_then(rel_time).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age))),
+            );
+        }
+        v_flex()
+            .id("activity-unread")
+            .size_full()
+            .overflow_y_scroll()
+            .children(followed)
+            .child(list)
             .into_any_element()
     }
 
