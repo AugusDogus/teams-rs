@@ -1061,6 +1061,7 @@ async fn run_call(
                         // Both halves: stop the audio at the pipeline, and tell
                         // the roster (mute icon) via endpoint state.
                         muted = now_muted;
+                        log::info!("mic {}", if muted { "muted" } else { "unmuted" });
                         call.set_muted(muted);
                         state_seq += 1;
                         update_endpoint_state(&sig, &ep_url("updateEndpointState"), state_seq, Some(muted)).await;

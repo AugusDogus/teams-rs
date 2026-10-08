@@ -60,8 +60,17 @@ const VAD_HANGOVER_FRAMES: u32 = 30;
 /// echo or a click lit the mic and sent it.
 const VAD_ONSET_FRAMES: u32 = 3;
 /// The echo canceller's residual-echo likelihood above which a voiced frame
-/// is taken for the speaker's leftovers rather than speech.
+/// is taken for the speaker's leftovers rather than speech, while the
+/// speaker has played something in the last `RENDER_HOT_FRAMES`: with
+/// nothing playing there is no echo to be left over, whatever the
+/// canceller's estimate says.
 const RESIDUAL_ECHO_LIKELY: f64 = 0.5;
+const RENDER_HOT_FRAMES: u32 = 50;
+/// Mean square of a 10 ms playback frame above which it counts as sound
+/// (about -50 dBFS).
+const RENDER_HOT_ENERGY: f32 = 1e-5;
+/// How often the send side reports what the mic gate has been doing.
+const MIC_REPORT_EVERY: Duration = Duration::from_secs(10);
 /// Video channels we negotiate: Teams mid 1 is the `main-video` channel (our
 /// camera out, a remote camera in), mid 2 is `applicationsharing-video`
 /// (screen share). Teams accepted only the first main-video channel and the
@@ -384,6 +393,7 @@ impl RustMedia {
                 playback: playback.clone(),
                 muted: muted.clone(),
                 speaking: speaking.clone(),
+                render_hot: Arc::new(AtomicU32::new(0)),
                 level: level.clone(),
                 stop: stop.clone(),
                 rtp_ts: Arc::new(AtomicU32::new(rand::random())),
@@ -1257,7 +1267,7 @@ fn open_capture(
 }
 
 /// Open a playback stream on `dev` that drains the 48 kHz mono `ring`.
-fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, apm: Option<Arc<webrtc_audio_processing::Processor>>) -> Result<cpal::Stream> {
+fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, render_hot: Arc<AtomicU32>, apm: Option<Arc<webrtc_audio_processing::Processor>>) -> Result<cpal::Stream> {
     let cfg = pick_config(dev, false)?;
     let channels = cfg.channels() as usize;
     let rate = cfg.sample_rate();
@@ -1290,6 +1300,15 @@ fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, apm: Optio
                         if let Err(e) = apm.process_render_frame([&mut chunk[..]]) {
                             log::debug!("aec render: {e:?}");
                         }
+                    }
+                    // Sound going out keeps the speaker "hot" for half a
+                    // second: only then can the mic be hearing an echo.
+                    let energy: f32 = chunk.iter().map(|x| x * x).sum::<f32>() / DENOISE_FRAME as f32;
+                    if energy > RENDER_HOT_ENERGY {
+                        render_hot.store(RENDER_HOT_FRAMES, Ordering::Relaxed);
+                    } else {
+                        let n = render_hot.load(Ordering::Relaxed);
+                        render_hot.store(n.saturating_sub(1), Ordering::Relaxed);
                     }
                     for s in resampler.process(&chunk) {
                         pending.push_back(s);
@@ -1324,6 +1343,9 @@ struct AudioStreams {
 struct AudioShared {
     frame_tx: mpsc::Sender<Frame>,
     playback: Arc<Mutex<VecDeque<f32>>>,
+    /// Frames (10 ms) of recent speaker sound still counting: while
+    /// above zero the speaker is playing something an echo could be of.
+    render_hot: Arc<AtomicU32>,
     muted: Arc<AtomicBool>,
     speaking: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
@@ -1345,7 +1367,7 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
         }
     };
     let out = match find_device(host, false, speaker_device) {
-        Some(dev) => Some(open_playback(&dev, shared.playback.clone(), apm.clone())?),
+        Some(dev) => Some(open_playback(&dev, shared.playback.clone(), shared.render_hot.clone(), apm.clone())?),
         None => {
             log::warn!("no output device; no playback");
             None
@@ -1415,8 +1437,61 @@ struct MicAnalyzer {
     /// Echo canceller (in a call, when there's playback to cancel).
     aec: Option<Aec>,
     near: [f32; DENOISE_FRAME],
-    /// Voiced frames in a row so far, towards the gate's onset.
+    /// Voiced frames lately, towards the gate's onset: up by one for a
+    /// voiced frame, down by one for an unvoiced, so a frame that dips
+    /// under the threshold mid-word does not start the count over.
     onset: u32,
+    render_hot: Arc<AtomicU32>,
+    report: MicReport,
+}
+
+/// What the gate did over the last report period, for the log: a mic
+/// that went quiet mid-call shows here as voiced frames the gate kept
+/// shut, and why (echo veto, or voice under the threshold).
+#[derive(Default)]
+struct MicReport {
+    since: Option<Instant>,
+    frames: u32,
+    voiced: u32,
+    echo_vetoed: u32,
+    open: u32,
+    meter_sum: f32,
+    meter_max: f32,
+    vad_sum: f32,
+}
+
+impl MicReport {
+    fn note(&mut self, meter: f32, vad: f32, voiced_by_vad: bool, echo_vetoed: bool, open: bool) {
+        self.frames += 1;
+        self.voiced += u32::from(voiced_by_vad);
+        self.echo_vetoed += u32::from(echo_vetoed);
+        self.open += u32::from(open);
+        self.meter_sum += meter;
+        self.meter_max = self.meter_max.max(meter);
+        self.vad_sum += vad;
+    }
+
+    /// Log the period's figures once it is up, and start the next.
+    fn flush(&mut self, muted: bool, speaker_hot: bool) {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        if since.elapsed() < MIC_REPORT_EVERY || self.frames == 0 {
+            return;
+        }
+        let pct = |n: u32| n * 100 / self.frames;
+        let n = self.frames as f32;
+        log::info!(
+            "mic: level avg {:.2} max {:.2}, vad avg {:.2}, voiced {}%, echo-vetoed {}%, gate open {}%{}{}",
+            self.meter_sum / n,
+            self.meter_max,
+            self.vad_sum / n,
+            pct(self.voiced),
+            pct(self.echo_vetoed),
+            pct(self.open),
+            if muted { ", muted" } else { "" },
+            if speaker_hot { ", speaker playing" } else { "" },
+        );
+        *self = Self { since: Some(Instant::now()), ..Self::default() };
+    }
 }
 
 /// WebRTC AEC3 over 10 ms 48 kHz mono frames: playback feeds the render
@@ -1455,7 +1530,7 @@ impl Aec {
 }
 
 impl MicAnalyzer {
-    fn new(rate: u32, channels: usize, speaking: Arc<AtomicBool>, level: Arc<AtomicU32>) -> Result<Self> {
+    fn new(rate: u32, channels: usize, speaking: Arc<AtomicBool>, level: Arc<AtomicU32>, render_hot: Arc<AtomicU32>) -> Result<Self> {
         Ok(Self {
             resampler: Resampler::new(rate, SAMPLE_RATE)?,
             channels: channels.max(1),
@@ -1470,6 +1545,8 @@ impl MicAnalyzer {
             aec: None,
             near: [0.0; DENOISE_FRAME],
             onset: 0,
+            render_hot,
+            report: MicReport::default(),
         })
     }
 
@@ -1511,16 +1588,14 @@ impl MicAnalyzer {
             // wire like the real client. A voiced frame the canceller marks
             // as likely echo does not count, and the gate opens on a few
             // voiced frames in a row rather than one.
-            let echo = self.aec.as_ref().and_then(Aec::residual_echo_likelihood).is_some_and(|l| l > RESIDUAL_ECHO_LIKELY);
-            let voiced = vad > VAD_THRESHOLD && !echo;
-            self.onset = if voiced { self.onset + 1 } else { 0 };
-            if voiced && (self.hangover > 0 || self.onset >= VAD_ONSET_FRAMES) {
-                self.hangover = VAD_HANGOVER_FRAMES;
-            } else if self.hangover > 0 {
-                self.hangover -= 1;
-            }
+            let speaker_hot = self.render_hot.load(Ordering::Relaxed) > 0;
+            let voiced_by_vad = vad > VAD_THRESHOLD;
+            let echo = speaker_hot && self.aec.as_ref().and_then(Aec::residual_echo_likelihood).is_some_and(|l| l > RESIDUAL_ECHO_LIKELY);
+            let voiced = voiced_by_vad && !echo;
+            (self.onset, self.hangover) = gate_step(self.onset, self.hangover, voiced);
             let talking = self.hangover > 0;
             self.speaking.store(talking, Ordering::Relaxed);
+            self.report.note(meter, vad, voiced_by_vad, voiced_by_vad && echo, talking);
             if talking {
                 out.extend(self.dout.iter().map(|s| (s / 32767.0).clamp(-1.0, 1.0)));
             } else {
@@ -1530,10 +1605,64 @@ impl MicAnalyzer {
     }
 }
 
+/// One 10 ms frame through the gate: the onset count and the hangover
+/// after it. The gate opens on `VAD_ONSET_FRAMES` voiced frames, a dip
+/// in between costing one rather than starting the count over, and
+/// stays open `VAD_HANGOVER_FRAMES` past the last voiced frame.
+fn gate_step(onset: u32, hangover: u32, voiced: bool) -> (u32, u32) {
+    let onset = if voiced { (onset + 1).min(VAD_ONSET_FRAMES) } else { onset.saturating_sub(1) };
+    let hangover = if voiced && (hangover > 0 || onset >= VAD_ONSET_FRAMES) {
+        VAD_HANGOVER_FRAMES
+    } else {
+        hangover.saturating_sub(1)
+    };
+    (onset, hangover)
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    fn run(frames: &[bool]) -> Vec<bool> {
+        let (mut onset, mut hangover) = (0, 0);
+        frames
+            .iter()
+            .map(|&v| {
+                (onset, hangover) = gate_step(onset, hangover, v);
+                hangover > 0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_gate_opens_on_three_voiced_frames_and_not_on_one() {
+        assert_eq!(run(&[true, false, false, false, false]), [false; 5]);
+        assert_eq!(run(&[true, true, true]), [false, false, true]);
+    }
+
+    #[test]
+    fn a_dip_under_the_threshold_mid_word_does_not_start_the_count_over() {
+        // Voiced, voiced, a dip, voiced, voiced: the dip costs one frame,
+        // so the gate opens on the fifth rather than needing three more.
+        assert_eq!(run(&[true, true, false, true, true]), [false, false, false, false, true]);
+        // Three dips in a row do drain it.
+        assert_eq!(run(&[true, true, false, false, false, true, true]), [false; 7]);
+    }
+
+    #[test]
+    fn the_gate_stays_open_through_the_hangover_then_shuts() {
+        let mut frames = vec![true, true, true];
+        frames.extend(std::iter::repeat_n(false, VAD_HANGOVER_FRAMES as usize + 1));
+        let open = run(&frames);
+        assert!(open[2..2 + VAD_HANGOVER_FRAMES as usize].iter().all(|&o| o));
+        assert!(!open[frames.len() - 1]);
+    }
+}
+
 /// Raw device samples → analyzer → Opus → frames to `net`.
 fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, shared: AudioShared, apm: Option<Arc<webrtc_audio_processing::Processor>>) -> Result<()> {
-    let AudioShared { frame_tx, muted, speaking, level, stop, rtp_ts: rtp_ts_shared, playback: _ } = shared;
-    let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level)?;
+    let AudioShared { frame_tx, muted, speaking, level, stop, rtp_ts: rtp_ts_shared, playback: _, render_hot } = shared;
+    let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level, render_hot)?;
     analyzer.aec = apm.map(|proc| Aec { proc });
     let mut encoder = audiopus::coder::Encoder::new(
         audiopus::SampleRate::Hz48000,
@@ -1566,6 +1695,8 @@ fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, sha
         if is_muted {
             speaking.store(false, Ordering::Relaxed);
         }
+        let speaker_hot = analyzer.render_hot.load(Ordering::Relaxed) > 0;
+        analyzer.report.flush(is_muted, speaker_hot);
 
         // Encode in 20 ms frames.
         while clean.len() >= OPUS_FRAME {
@@ -2088,7 +2219,7 @@ impl MicPreview {
                         return;
                     }
                 };
-                let Ok(mut analyzer) = MicAnalyzer::new(rate, channels, speaking2, level2) else {
+                let Ok(mut analyzer) = MicAnalyzer::new(rate, channels, speaking2, level2, Arc::new(AtomicU32::new(0))) else {
                     return;
                 };
                 let mut sink = Vec::new();
