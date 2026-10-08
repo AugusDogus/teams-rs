@@ -115,7 +115,9 @@ impl AppRoot {
             calendar_active: self.view == AppView::Calendar,
             mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
             activity_active: self.view == AppView::Activity,
-            activity_badge: self.unread_badge_count() > 0 || !self.meeting_alerts.is_empty(),
+            // The bell's dot: something a tab lists, or a meeting card in
+            // the stack (a snoozed one is out of sight, so out of the dot).
+            activity_badge: self.unread_badge_count() > 0 || self.meeting_alerts.iter().any(|a| a.snoozed_until.is_none()),
             // Meetings about to start head the stack, then the activities.
             activity_cards: self.meeting_cards().into_iter().chain(self.activity_cards()).collect(),
             search: self.sidebar_search.clone(),
