@@ -1298,7 +1298,10 @@ impl AppRoot {
                     // image loader; sized from the tag's declared size. The
                     // id matters: the frame index is element state, and
                     // gpui only steps (and requests frames for) an image
-                    // that has one.
+                    // that has one. While it loads, the box is blank; when
+                    // it cannot be had, the box says so.
+                    use gpui::StyledImage as _;
+                    let (fallback_bg, fallback_fg) = (t.sidebar_item_background, t.text_tertiary);
                     return Some(
                         div()
                             .w(px(w))
@@ -1311,7 +1314,22 @@ impl AppRoot {
                                 gpui::img(gpui::SharedUri::from(url.clone()))
                                     .id(SharedString::from(format!("remote-{}", im.id)))
                                     .size_full()
-                                    .object_fit(gpui::ObjectFit::Contain),
+                                    .object_fit(gpui::ObjectFit::Contain)
+                                    .with_fallback(move || {
+                                        div()
+                                            .size_full()
+                                            .bg(fallback_bg)
+                                            .flex()
+                                            .flex_col()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(px(6.))
+                                            .text_size(px(12.))
+                                            .text_color(fallback_fg)
+                                            .child(icon("image", 20., fallback_fg))
+                                            .child("Couldn't load this GIF")
+                                            .into_any_element()
+                                    }),
                             )
                             .into_any_element(),
                     );

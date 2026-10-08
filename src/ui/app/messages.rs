@@ -1546,8 +1546,13 @@ impl AppRoot {
                 let lead = if n == 0 { context.as_str() } else { "" };
                 let segment = match segment {
                     BodyPiece::Picture(i) => {
-                        if let Some(picture) = pictures.get_mut(i).and_then(Option::take) {
-                            body_col = body_col.child(picture);
+                        // An image-only message draws no body column: its
+                        // pictures stay bare (below) rather than going
+                        // into the column that is not drawn.
+                        if !image_only {
+                            if let Some(picture) = pictures.get_mut(i).and_then(Option::take) {
+                                body_col = body_col.child(picture);
+                            }
                         }
                         continue;
                     }
