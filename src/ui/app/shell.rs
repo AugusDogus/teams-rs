@@ -784,8 +784,8 @@ impl AppRoot {
                         d.child(div().ml(px(10.)).child(crate::ui::motion::spinner("header-loading", 14., t.text_tertiary)))
                     }),
             )
-            // The Activity view's tabs: the feed, and the unread chats the
-            // bell's dot counts with it.
+            // The Activity view's tabs: the feed, the unread chats the
+            // bell's dot counts with it, and the meeting reminders.
             .when(self.view == AppView::Activity, |bar| {
                 let tab = |id: &'static str, label: String, which: activity::ActivityTab| {
                     let selected = self.activity_tab == which;
@@ -813,7 +813,8 @@ impl AppRoot {
                         .ml(px(16.))
                         .gap(px(4.))
                         .child(tab("activity-tab-feed", count(self.activity_unread(), "Activity"), activity::ActivityTab::Feed))
-                        .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), activity::ActivityTab::Unread)),
+                        .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), activity::ActivityTab::Unread))
+                        .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Alerts"), activity::ActivityTab::Alerts)),
                 )
             })
             .when(self.view == AppView::Activity && self.activity_tab == activity::ActivityTab::Feed && self.activity_unread() > 0, |bar| {

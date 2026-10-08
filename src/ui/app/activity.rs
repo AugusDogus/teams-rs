@@ -66,6 +66,8 @@ pub(super) enum ActivityTab {
     Feed,
     /// The unread chats and followed threads the bell's dot counts.
     Unread,
+    /// The meeting reminders: the ones ringing, and the snoozed ones.
+    Alerts,
 }
 
 /// One row of the feed.
@@ -559,6 +561,9 @@ impl AppRoot {
         let t = Theme::current(cx);
         if self.activity_tab == ActivityTab::Unread {
             return self.render_unread_tab(&t, cx);
+        }
+        if self.activity_tab == ActivityTab::Alerts {
+            return self.render_alerts_tab(&t, cx);
         }
         if self.activity.is_empty() {
             return div()
