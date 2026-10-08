@@ -1691,6 +1691,15 @@ impl Render for CallWindow {
                     .relative()
                     .child(app.pane_scope(Pane::Meeting, cx))
                     .capture_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| this.enter(Pane::Meeting)))
+                    // Files dropped on the meeting window go to its chat.
+                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                        this.enter(Pane::Meeting);
+                        this.drop_files(paths, window, cx);
+                    }))
+                    .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                        this.enter(Pane::Meeting);
+                        this.light_drop_zone(Pane::Meeting, cx);
+                    }))
                     .child(surface)
                     .children(overlays)
                     .when_some(app.matting_setup.clone(), |d, s| d.child(app.render_matting_setup(&s, cx)))
@@ -3073,8 +3082,10 @@ impl Render for AppRoot {
         }
         let player_image = self.player_frame.clone();
         // TEAMS_DEBUG_DROPZONE keeps the drop zone up for a look at it.
-        if chat!(self).file_drag_over && !cx.has_active_drag() && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_none() {
-            chat!(self).file_drag_over = false;
+        if !cx.has_active_drag() && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_none() {
+            for pane in &mut self.panes {
+                pane.file_drag_over = false;
+            }
         }
         let frames_debug = std::env::var_os("TEAMS_DEBUG_FRAMES").is_some();
         let render_started = std::time::Instant::now();
@@ -3397,14 +3408,19 @@ impl Render for AppRoot {
             }))
             // Files dropped onto the window off the drop zone (its margin,
             // or with no chat open): the same staging.
-            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
-            // Files carried over the window light the drop zone; the drag
-            // leaving the window (or ending) puts it out, see `render`.
-            .on_drag_move(cx.listener(|this, _: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
-                if !chat!(this).file_drag_over {
-                    chat!(this).file_drag_over = true;
-                    cx.notify();
-                }
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                let pane = this.drop_pane(window.mouse_position());
+                this.enter(pane);
+                this.drop_files(paths, window, cx)
+            }))
+            // Files carried over the window light the drop zone of the
+            // chat under them (the main chat, or a call's chat beside the
+            // call drawn in this window); the drag leaving the window (or
+            // ending) puts it out, see `render`.
+            .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                let pane = this.drop_pane(ev.event.position);
+                this.enter(pane);
+                this.light_drop_zone(pane, cx);
             }))
             // Pasted images are staged on the composer; text falls through
             // to the input as usual.

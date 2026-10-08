@@ -1000,8 +1000,32 @@ impl AppRoot {
         gpui::deferred(zone).with_priority(1).into_any_element()
     }
 
+    /// Which chat a drag at `pos` in the main window is over: the call's
+    /// chat when the call is drawn in this window with its chat panel open
+    /// and the pointer is over that panel's transcript, else the main one.
+    pub(super) fn drop_pane(&self, pos: gpui::Point<Pixels>) -> Pane {
+        let over_call_chat = self.call.is_some()
+            && !self.call_in_own_window()
+            && self.call_chat_open
+            && self.chat_at(Pane::Meeting).transcript_zone.get().is_some_and(|b| b.contains(&pos));
+        if over_call_chat { Pane::Meeting } else { Pane::Main }
+    }
+
+    /// Light `pane`'s drop zone, putting out any other's.
+    pub(super) fn light_drop_zone(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for (ix, p) in self.panes.iter_mut().enumerate() {
+            let on = ix == pane as usize;
+            changed |= p.file_drag_over != on;
+            p.file_drag_over = on;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
     /// Files dropped on the window: staged on the composer like pasted ones.
-    pub(super) fn drop_files(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn drop_files(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         log::info!("files dropped: {:?}", paths.paths());
         chat!(self).file_drag_over = false;
         if chat!(self).selected.is_some() {
