@@ -3433,6 +3433,17 @@ impl Render for AppRoot {
                     return;
                 }
                 let Some(item) = cx.read_from_clipboard() else { return };
+                // A URL pasted over selected text makes that text a link.
+                let url = match item.entries() {
+                    [gpui::ClipboardEntry::String(s)] => Some(s.text().to_string()),
+                    _ => None,
+                };
+                if let Some(url) = url {
+                    if this.link_composer_selection(&url, window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 // Text copied with its HTML (from a browser, a message here):
                 // the links and formatting come along, as markdown the box
                 // reads, rather than the plain text alone.

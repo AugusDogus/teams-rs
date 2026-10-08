@@ -506,10 +506,67 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// A URL pasted over a selection makes the selection a link to it,
+    /// as the official client's box does: `[selection](url)` goes in for
+    /// the selection, the caret after it. Returns whether the paste was
+    /// taken that way.
+    pub(in crate::ui) fn link_composer_selection(&mut self, pasted: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (selection, text) = {
+            let state = chat!(self).input.read(cx);
+            (state.selected_range(), state.value().to_string())
+        };
+        let (start, end) = (selection.start.min(selection.end), selection.start.max(selection.end));
+        let Some(link) = link_over_selection(text.get(start..end).unwrap_or(""), pasted) else { return false };
+        chat!(self).input.update(cx, |state, cx| {
+            state.set_selected_range(start..end, cx);
+            state.replace(link.clone(), window, cx);
+            state.set_selected_range(start + link.len()..start + link.len(), cx);
+        });
+        cx.notify();
+        true
+    }
+
     pub(in crate::ui) fn toggle_composer_rich_text_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.composer_rich_text = !self.prefs.composer_rich_text;
         self.prefs.save();
         self.refresh_composer_stylers(cx);
         cx.notify();
+    }
+}
+
+/// The markdown link `pasted` makes of `selection`, when `pasted` is one
+/// URL and `selection` is text that can be a label: on one line, with no
+/// brackets of its own (the link's parser takes none in a label).
+fn link_over_selection(selection: &str, pasted: &str) -> Option<String> {
+    let url = pasted.trim();
+    let is_url = (url.starts_with("http://") || url.starts_with("https://"))
+        && url.len() > "https://".len()
+        && !url.contains(char::is_whitespace)
+        && !url.contains(')');
+    let label = selection.trim();
+    let is_label = !label.is_empty() && !label.contains(['\n', '[', ']']);
+    (is_url && is_label).then(|| format!("[{label}]({url})"))
+}
+
+#[cfg(test)]
+mod link_paste_tests {
+    use super::link_over_selection;
+
+    #[test]
+    fn a_url_pasted_over_text_links_it() {
+        assert_eq!(link_over_selection("the docs", "https://x.dev/a?b=1\n"), Some("[the docs](https://x.dev/a?b=1)".to_string()));
+        assert_eq!(link_over_selection(" docs ", "http://x.dev"), Some("[docs](http://x.dev)".to_string()));
+    }
+
+    #[test]
+    fn anything_else_pastes_as_usual() {
+        assert_eq!(link_over_selection("", "https://x.dev"), None);
+        assert_eq!(link_over_selection("   ", "https://x.dev"), None);
+        assert_eq!(link_over_selection("docs", "see https://x.dev"), None);
+        assert_eq!(link_over_selection("docs", "https://"), None);
+        assert_eq!(link_over_selection("docs", "x.dev"), None);
+        assert_eq!(link_over_selection("two\nlines", "https://x.dev"), None);
+        assert_eq!(link_over_selection("a [b]", "https://x.dev"), None);
+        assert_eq!(link_over_selection("docs", "https://x.dev/a)b"), None);
     }
 }
