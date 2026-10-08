@@ -125,7 +125,7 @@ impl WidthTween {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AppView {
+pub(in crate::ui) enum AppView {
     Chat,
     Calendar,
     Activity,
@@ -922,6 +922,9 @@ pub struct AppRoot {
 
     pub(super) dark: bool,
     view: AppView,
+    /// The view the calendar or the Activity view was opened from: a
+    /// second click on their sidebar button goes back to it.
+    prev_view: AppView,
 
     folders: Vec<FolderVm>,
     recent: Vec<ChatVm>,
@@ -2162,6 +2165,7 @@ impl AppRoot {
                 Ok("activity") => AppView::Activity,
                 _ => AppView::Chat,
             },
+            prev_view: AppView::Chat,
             folders: Vec::new(),
             recent: Vec::new(),
             teams: Vec::new(),
@@ -2690,6 +2694,36 @@ impl AppRoot {
         if chat!(self).transcript_following_on_leave {
             chat!(self).transcript_list.set_follow_mode(FollowMode::Tail);
             cx.notify();
+        }
+    }
+
+    /// Back to the chat view, on the conversation that was open.
+    pub(in crate::ui) fn show_chat(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, title)) = chat!(self).selected.clone().zip(Some(chat!(self).selected_title.clone())) {
+            self.select_conversation(id, title, cx);
+        } else {
+            self.view = AppView::Chat;
+            cx.notify();
+        }
+    }
+
+    /// A view's sidebar button: opens the view, or when it is the one
+    /// shown goes back to the view it was opened from (a settings page
+    /// over it closes first, leaving the view).
+    pub(in crate::ui) fn view_button(&mut self, view: AppView, cx: &mut Context<Self>) {
+        let target = if self.view == view && self.settings_page.is_none() { self.prev_view } else { view };
+        self.settings_page = None;
+        match target {
+            AppView::Chat => self.show_chat(cx),
+            AppView::Activity => self.show_activity(cx),
+            AppView::Calendar => self.show_calendar(cx),
+        }
+    }
+
+    /// A view opening: the one it opens from is kept for its button.
+    fn note_prev_view(&mut self, view: AppView) {
+        if self.view != view {
+            self.prev_view = self.view;
         }
     }
 
@@ -3530,12 +3564,7 @@ impl Render for AppRoot {
                             true
                         }
                         "2" => {
-                            if let Some((id, title)) = chat!(this).selected.clone().zip(Some(chat!(this).selected_title.clone())) {
-                                this.select_conversation(id, title, cx);
-                            } else {
-                                this.view = AppView::Chat;
-                                cx.notify();
-                            }
+                            this.show_chat(cx);
                             true
                         }
                         "4" => {

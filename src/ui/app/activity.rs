@@ -235,6 +235,7 @@ fn activity_row(m: &Message) -> Option<ActivityVm> {
 
 impl AppRoot {
     pub(in crate::ui) fn show_activity(&mut self, cx: &mut Context<Self>) {
+        self.note_prev_view(AppView::Activity);
         // The Activity view is the main window's: what it shows and
         // opens is the main pane's, whichever pane the keyboard was last
         // in (a thread's composer leaves the cursor on the thread pane).

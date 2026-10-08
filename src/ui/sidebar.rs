@@ -1065,7 +1065,7 @@ impl Render for SidebarView {
                         .active(|e| e.opacity(0.7))
                         .child(Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary))
                         .child(div().text_size(px(13.)).text_color(t.text_secondary).child("Calendar"))
-                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_calendar(cx)))),
+                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
                 )
                 .child(
                     glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_secondary), self.data.activity_active, &t)
@@ -1073,7 +1073,7 @@ impl Render for SidebarView {
                         .when(self.data.activity_badge, |b| {
                             b.child(div().absolute().top(px(3.)).right(px(3.)).size(px(8.)).rounded_full().bg(t.accent).border_1().border_color(t.sidebar))
                         })
-                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_activity(cx)))),
+                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
                 ),
             )
             .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
