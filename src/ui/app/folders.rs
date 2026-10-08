@@ -1,10 +1,13 @@
 use super::*;
 
 impl AppRoot {
-    pub(in crate::ui) fn open_sidebar_menu(&mut self, id: String, unread: bool, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn open_sidebar_menu(&mut self, id: String, target: MenuTarget, unread: bool, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         let section = self.section_of(&id);
-        let muted = self.is_muted(&id);
-        self.sidebar_menu = Some(SidebarMenu { id, unread, section, sections_open: false, muted, pos });
+        let muted = match target {
+            MenuTarget::Team => self.team_muted(&id),
+            MenuTarget::Chat | MenuTarget::Channel => self.is_muted(&id),
+        };
+        self.sidebar_menu = Some(SidebarMenu { id, target, unread, section, open: None, muted, pos });
         cx.notify();
     }
 
@@ -48,8 +51,9 @@ impl AppRoot {
             .is_some_and(|f| f.conversation_folder_items.iter().any(|i| i.conversation_id == conv_id))
     }
 
+    /// Muted by the service, or here (a channel's own mute or its team's).
     pub(super) fn is_muted(&self, conv_id: &str) -> bool {
-        self.find_chat(conv_id).is_some_and(|c| c.muted)
+        self.find_chat(conv_id).is_some_and(|c| c.muted) || self.locally_muted(conv_id)
     }
 
     pub(super) fn set_chat_muted(&mut self, id: &str, muted: bool) {
@@ -402,63 +406,72 @@ impl AppRoot {
         });
     }
 
-    /// The sidebar chat's right-click menu, themed like the message menus.
-    /// Sections sit behind "Move to section", a submenu that opens beside
-    /// the row on hover and closes when another row is hovered.
+    /// The sidebar row's right-click menu, themed like the message menus.
+    /// A chat's: its section, read state, mute and hiding. A channel's and
+    /// a team's: Discord's, a mute for a while or for good and a
+    /// notification level, each behind a submenu that opens beside the
+    /// row on hover and closes when another row is hovered.
     pub(super) fn render_sidebar_menu(&self, m: SidebarMenu, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let pos = m.pos;
         let row = |id: &'static str, label: &str| menu::row(&t, id, label.to_string());
         // Hovering any plain row puts the submenu away.
-        let close_sections = || {
+        let close_subs = || {
             cx.listener(|this, hovered: &bool, _, cx| {
                 if let Some(m) = this.sidebar_menu.as_mut() {
-                    if *hovered && m.sections_open {
-                        m.sections_open = false;
+                    if *hovered && m.open.is_some() {
+                        m.open = None;
                         cx.notify();
                     }
                 }
             })
         };
+        // A row a submenu hangs off: lit while it is out, opened by a hover
+        // or a press, its bounds recorded for the submenu's place.
+        let sub_row = |which: SubMenu, row: gpui::Stateful<gpui::Div>| {
+            let zone = match which {
+                SubMenu::Sections => &self.section_row_zone,
+                SubMenu::Mute => &self.mute_row_zone,
+                SubMenu::Notify => &self.notify_row_zone,
+            };
+            row.relative()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .when(m.open == Some(which), |d| d.bg(hover_bg))
+                .child(icon("chevron-right", 13., t.text_tertiary))
+                .child(zone_recorder(zone))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if let Some(m) = this.sidebar_menu.as_mut() {
+                        if *hovered && m.open != Some(which) {
+                            m.open = Some(which);
+                            cx.notify();
+                        }
+                    }
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(m) = this.sidebar_menu.as_mut() {
+                            m.open = if m.open == Some(which) { None } else { Some(which) };
+                            cx.notify();
+                        }
+                    }),
+                )
+        };
         let mut menu = menu::panel(&t).min_w(px(170.));
         let sections = self.sections();
-        if !sections.is_empty() {
-            menu = menu.child(
-                row("sidebar-menu-sections", "Move to section")
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .when(m.sections_open, |d| d.bg(hover_bg))
-                    .child(icon("chevron-right", 13., t.text_tertiary))
-                    .child(zone_recorder(&self.section_row_zone))
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if let Some(m) = this.sidebar_menu.as_mut() {
-                            if *hovered && !m.sections_open {
-                                m.sections_open = true;
-                                cx.notify();
-                            }
-                        }
-                    }))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            if let Some(m) = this.sidebar_menu.as_mut() {
-                                m.sections_open = !m.sections_open;
-                                cx.notify();
-                            }
-                        }),
-                    ),
-            );
+        if m.target == MenuTarget::Chat && !sections.is_empty() {
+            menu = menu.child(sub_row(SubMenu::Sections, row("sidebar-menu-sections", "Move to section")));
         }
-        {
+        if m.target != MenuTarget::Team {
             let id = m.id.clone();
             let unread = m.unread;
             menu = menu.child(
                 row("sidebar-menu-read", if unread { "Mark as read" } else { "Mark as unread" })
-                    .on_hover(close_sections())
+                    .on_hover(close_subs())
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -472,79 +485,78 @@ impl AppRoot {
                     ),
             );
         }
-        {
-            let id = m.id.clone();
-            menu = menu.child(
-                row("sidebar-menu-mute", if m.muted { "Unmute" } else { "Mute" })
-                    .on_hover(close_sections())
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.close_layer(overlay::Layer::SidebarMenu, cx);
-                            this.toggle_chat_mute(&id, cx);
-                        }),
-                    ),
-            );
-        }
-        menu = menu.child(menu::separator(&t));
-        {
-            let id = m.id.clone();
-            menu = menu.child(row("sidebar-menu-hide", "Hide").on_hover(close_sections()).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.close_layer(overlay::Layer::SidebarMenu, cx);
-                    this.hide_chat(&id, cx);
-                }),
-            ));
+        match m.target {
+            MenuTarget::Chat => {
+                let id = m.id.clone();
+                menu = menu.child(
+                    row("sidebar-menu-mute", if m.muted { "Unmute" } else { "Mute" })
+                        .on_hover(close_subs())
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.close_layer(overlay::Layer::SidebarMenu, cx);
+                                this.toggle_chat_mute(&id, cx);
+                            }),
+                        ),
+                );
+                menu = menu.child(menu::separator(&t));
+                let id = m.id.clone();
+                menu = menu.child(row("sidebar-menu-hide", "Hide").on_hover(close_subs()).on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.close_layer(overlay::Layer::SidebarMenu, cx);
+                        this.hide_chat(&id, cx);
+                    }),
+                ));
+            }
+            MenuTarget::Channel | MenuTarget::Team => {
+                let what = if m.target == MenuTarget::Team { "team" } else { "channel" };
+                if m.muted {
+                    let (id, target) = (m.id.clone(), m.target);
+                    menu = menu.child(
+                        row("sidebar-menu-unmute", &format!("Unmute {what}"))
+                            .on_hover(close_subs())
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.close_layer(overlay::Layer::SidebarMenu, cx);
+                                    this.unmute(&id, target, cx);
+                                }),
+                            ),
+                    );
+                } else {
+                    menu = menu.child(sub_row(SubMenu::Mute, row("sidebar-menu-mute", &format!("Mute {what}"))));
+                }
+                let summary = self.notify_summary(&m.id, m.target);
+                let notify_row = menu::item(&t, "sidebar-menu-notify").child(
+                    v_flex()
+                        .gap(px(1.))
+                        .child("Notification settings")
+                        .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(summary)),
+                );
+                menu = menu.child(sub_row(SubMenu::Notify, notify_row));
+            }
         }
         let panel = |menu: gpui::Div| menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()));
 
         // The submenu, beside the row it hangs off (its bounds come from the
         // frame that opened it).
-        let submenu = (m.sections_open && !sections.is_empty())
-            .then(|| self.section_row_zone.get())
-            .flatten()
-            .map(|row_bounds| {
-                let mut sub = menu::panel(&t).min_w(px(150.));
-                for (sid, name) in sections {
-                    let on = m.section.as_deref() == Some(sid.as_str());
-                    let id = m.id.clone();
-                    sub = sub.child(
-                        menu::row(&t, SharedString::from(format!("sidebar-section-{sid}")), name)
-                            .child(div().flex_1())
-                            .when(on, |d| d.child(icon("check", 13., t.accent)))
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.close_layer(overlay::Layer::SidebarMenu, cx);
-                                    this.move_to_section(&id, Some(sid.clone()), cx);
-                                }),
-                            ),
-                    );
-                }
-                sub = sub.child(menu::separator(&t)).child(
-                    menu::row(&t, "sidebar-section-new", "New section…")
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener({
-                                let id = m.id.clone();
-                                move |this, _, window, cx| this.open_new_section_dialog(id.clone(), window, cx)
-                            }),
-                        ),
-                );
-                if m.section.is_some() {
-                    let id = m.id.clone();
-                    sub = sub.child(
-                        menu::row(&t, "sidebar-section-remove", "Remove from section")
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.close_layer(overlay::Layer::SidebarMenu, cx);
-                                    this.move_to_section(&id, None, cx);
-                                }),
-                            ),
-                    );
-                }
+        let submenu = m
+            .open
+            .and_then(|which| {
+                let zone = match which {
+                    SubMenu::Sections => &self.section_row_zone,
+                    SubMenu::Mute => &self.mute_row_zone,
+                    SubMenu::Notify => &self.notify_row_zone,
+                };
+                zone.get().map(|bounds| (which, bounds))
+            })
+            .map(|(which, row_bounds)| {
+                let sub = match which {
+                    SubMenu::Sections => self.render_sections_submenu(&m, &sections, &t, cx),
+                    SubMenu::Mute => self.render_mute_submenu(&m, &t, cx),
+                    SubMenu::Notify => self.render_notify_submenu(&m, &t, cx),
+                };
                 gpui::deferred(
                     gpui::anchored()
                         .position(gpui::point(row_bounds.right() - px(2.), row_bounds.top() - px(5.)))
@@ -561,6 +573,52 @@ impl AppRoot {
                 overlay::Layer::SidebarMenu,
                 cx,
             )
+    }
+
+    /// The "Move to section" submenu: the sections, the chat's ticked, a
+    /// new one, and out of its section.
+    fn render_sections_submenu(&self, m: &SidebarMenu, sections: &[(String, String)], t: &Theme, cx: &Context<Self>) -> gpui::Div {
+        let mut sub = menu::panel(t).min_w(px(150.));
+        for (sid, name) in sections {
+            let on = m.section.as_deref() == Some(sid.as_str());
+            let (id, sid) = (m.id.clone(), sid.clone());
+            sub = sub.child(
+                menu::row(t, SharedString::from(format!("sidebar-section-{sid}")), name.clone())
+                    .child(div().flex_1())
+                    .when(on, |d| d.child(icon("check", 13., t.accent)))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.close_layer(overlay::Layer::SidebarMenu, cx);
+                            this.move_to_section(&id, Some(sid.clone()), cx);
+                        }),
+                    ),
+            );
+        }
+        sub = sub.child(menu::separator(t)).child(
+            menu::row(t, "sidebar-section-new", "New section…")
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener({
+                        let id = m.id.clone();
+                        move |this, _, window, cx| this.open_new_section_dialog(id.clone(), window, cx)
+                    }),
+                ),
+        );
+        if m.section.is_some() {
+            let id = m.id.clone();
+            sub = sub.child(
+                menu::row(t, "sidebar-section-remove", "Remove from section")
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.close_layer(overlay::Layer::SidebarMenu, cx);
+                            this.move_to_section(&id, None, cx);
+                        }),
+                    ),
+            );
+        }
+        sub
     }
 }
 

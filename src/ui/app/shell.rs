@@ -87,7 +87,7 @@ impl AppRoot {
             .flat_map(|f| f.chats.iter())
             .chain(self.recent.iter().take(self.recent_shown))
             .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
-            .filter(|c| c.unread && !c.muted && seen.insert(c.id.as_str()))
+            .filter(|c| c.unread && !c.muted && !self.locally_muted(&c.id) && seen.insert(c.id.as_str()))
             .collect();
         chats.sort_by(|a, b| b.last_time.cmp(&a.last_time));
         chats
@@ -198,13 +198,20 @@ impl AppRoot {
         self.select_conversation(id, title, cx);
     }
 
+    /// A channel's row with a mute set here (its own or its team's) shown
+    /// as the service's would be.
+    fn with_local_mute(&self, mut c: ChatVm) -> ChatVm {
+        c.muted = c.muted || self.locally_muted(&c.id);
+        c
+    }
+
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
         if self.sidebar_filter_active() {
             // Filtering: just the matches, channels marked as such.
             return self
                 .sidebar_matches()
                 .into_iter()
-                .map(|c| if c.id.ends_with("@thread.tacv2") || c.id.ends_with("@thread.skype") { SideRow::Channel(c) } else { SideRow::Conv(c) })
+                .map(|c| if sync::is_channel(&c.id) { SideRow::Channel(self.with_local_mute(c)) } else { SideRow::Conv(c) })
                 .collect();
         }
         let mut rows = Vec::new();
@@ -246,14 +253,16 @@ impl AppRoot {
             });
             if self.expanded_or("__teams", true) {
                 for t in &self.teams {
+                    let channels: Vec<ChatVm> = t.channels.iter().cloned().map(|c| self.with_local_mute(c)).collect();
                     rows.push(SideRow::Team {
                         id: t.id.clone(),
                         name: t.name.clone(),
                         expanded: self.expanded_or(&t.id, false),
-                        unread: t.channels.iter().any(|c| c.unread && !c.muted),
+                        unread: channels.iter().any(|c| c.unread && !c.muted),
+                        muted: self.team_muted(&t.id),
                     });
                     if self.expanded_or(&t.id, false) {
-                        rows.extend(t.channels.iter().cloned().map(SideRow::Channel));
+                        rows.extend(channels.into_iter().map(SideRow::Channel));
                     }
                 }
             }

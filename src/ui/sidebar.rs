@@ -331,10 +331,18 @@ impl SidebarView {
                     .child(format!("Show {next} more"))
                     .into_any_element()
             }
-            SideRow::Team { id, name, expanded, unread } => {
+            SideRow::Team { id, name, expanded, unread, muted } => {
                 let (bg, fg) = super::app::avatar_colors(&id);
+                let (menu_id, menu_unread) = (id.clone(), unread);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                            let (id, pos) = (menu_id.clone(), e.position);
+                            this.with_app(cx, move |app, cx| app.open_sidebar_menu(id, super::app::MenuTarget::Team, menu_unread, pos, cx));
+                        }),
+                    )
                     .w_full()
                     .h(px(36.))
                     .px(px(6.))
@@ -377,6 +385,7 @@ impl SidebarView {
                             .when(unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(look.name_el(&name)),
                     )
+                    .when(muted, |d| d.child(svg_icon("bell-off", 12., t.text_ghost)))
                     // The dot a chat row carries, so a glance down the list
                     // finds the team with something unread.
                     .when(unread, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(t.accent)))
@@ -398,8 +407,16 @@ impl SidebarView {
         let title = chat.title.clone();
 
         if channel {
+            let (menu_id, menu_unread) = (chat.id.clone(), chat.unread);
             return h_flex()
                 .id(SharedString::from(format!("ch-{}", chat.id)))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        let (id, pos) = (menu_id.clone(), e.position);
+                        this.with_app(cx, move |app, cx| app.open_sidebar_menu(id, super::app::MenuTarget::Channel, menu_unread, pos, cx));
+                    }),
+                )
                 .w_full()
                 .h(px(30.))
                 .pl(px(30.))
@@ -430,6 +447,7 @@ impl SidebarView {
                         .when(chat.unread && !chat.muted, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(look.chat_title_el(chat)),
                 )
+                .when(chat.muted, |d| d.child(svg_icon("bell-off", 12., t.text_ghost)))
                 .when(chat.unread && !chat.muted, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(t.accent)))
                 .into_any_element();
         }
@@ -480,7 +498,7 @@ impl SidebarView {
                 gpui::MouseButton::Right,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                     let (id, pos) = (menu_id.clone(), e.position);
-                    this.with_app(cx, move |app, cx| app.open_sidebar_menu(id, menu_unread, pos, cx));
+                    this.with_app(cx, move |app, cx| app.open_sidebar_menu(id, super::app::MenuTarget::Chat, menu_unread, pos, cx));
                 }),
             )
             .w_full()

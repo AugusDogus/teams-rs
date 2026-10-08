@@ -38,6 +38,9 @@ use profile::*;
 mod gifs;
 mod members;
 mod follow;
+mod mutes;
+pub(in crate::ui) use mutes::{MenuTarget, NotifyLevel};
+use mutes::SubMenu;
 use follow::*;
 mod files;
 use files::*;
@@ -815,11 +818,13 @@ impl PendingImage {
 #[derive(Clone)]
 struct SidebarMenu {
     id: String,
+    /// A chat's row, a channel's or a team's: each has its own rows.
+    target: MenuTarget,
     unread: bool,
     /// The section (folder) the chat is filed under, if any.
     section: Option<String>,
-    /// The "Move to section" submenu is out.
-    sections_open: bool,
+    /// The submenu out, if one is.
+    open: Option<SubMenu>,
     muted: bool,
     pos: gpui::Point<Pixels>,
 }
@@ -843,7 +848,7 @@ pub(super) enum SideRow {
     Conv(ChatVm),
     /// An expandable team row; `unread` when one of its channels is (and
     /// not muted), so a collapsed team says where the bell's dot comes from.
-    Team { id: String, name: String, expanded: bool, unread: bool },
+    Team { id: String, name: String, expanded: bool, unread: bool, muted: bool },
     /// A channel nested under a team.
     Channel(ChatVm),
     /// A "Show more" affordance for the Recent list.
@@ -1218,6 +1223,8 @@ pub struct AppRoot {
     /// Where the sidebar menu's "Move to section" row was painted, for the
     /// submenu to hang off.
     section_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    mute_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    notify_row_zone: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Calendar event whose full details dialog is open (double-click).
     event_modal: Option<EventVm>,
     /// The event whose RSVP is on its way, while it is.
@@ -1546,6 +1553,13 @@ pub struct Prefs {
     /// (else the system default); `None` is the system default.
     #[serde(default)]
     pub mic_device: Option<PreferredDevice>,
+    /// Channels and teams (`team:<id>`) muted here (see `mutes.rs`): until
+    /// when, in unix seconds, or `None` for good.
+    #[serde(default)]
+    pub mutes: HashMap<String, Option<i64>>,
+    /// The notification level set here for a channel or a team (`team:<id>`).
+    #[serde(default)]
+    pub notify_levels: HashMap<String, NotifyLevel>,
     #[serde(default)]
     pub speaker_device: Option<PreferredDevice>,
 }
@@ -1625,6 +1639,8 @@ impl Default for Prefs {
             camera_background: Default::default(),
             mic_device: None,
             speaker_device: None,
+            mutes: HashMap::new(),
+            notify_levels: HashMap::new(),
         }
     }
 }
@@ -2299,6 +2315,8 @@ impl AppRoot {
             reaction_usage: store::load("reaction-usage.json").unwrap_or_default(),
             reaction_art_requested: HashSet::new(),
             section_row_zone: Default::default(),
+            mute_row_zone: Default::default(),
+            notify_row_zone: Default::default(),
             event_modal: None,
             event_response_pending: None,
             event_flyout: None,

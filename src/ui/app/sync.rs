@@ -8,7 +8,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const CHANNEL_NOTIFY_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// A channel's conversation id (a team's or a channel's thread).
-fn is_channel(conv_id: &str) -> bool {
+pub(super) fn is_channel(conv_id: &str) -> bool {
     conv_id.ends_with("@thread.tacv2") || conv_id.ends_with("@thread.skype")
 }
 
@@ -293,8 +293,21 @@ impl AppRoot {
         // when first needed and kept a while; the post waits for them.
         if is_channel(conv_id) {
             let my_mri = format!("8:orgid:{}", self.my_id);
-            if msg.mentions.iter().any(|m| *m == my_mri) {
+            let mentions_me = msg.mentions.iter().any(|m| *m == my_mri);
+            // A level set here (the channel's, else its team's; see
+            // `mutes.rs`) decides instead of the service's settings.
+            let level = self.channel_level(conv_id);
+            if level == Some(NotifyLevel::Nothing) {
+                return skip("its level here is nothing");
+            }
+            if mentions_me {
                 log::info!("channel post in {conv_id} mentions me");
+            } else if let Some(level) = level {
+                let team_id = self.team_id_of(conv_id).map(str::to_string);
+                let channel_mentioned = msg.mentions.iter().any(|m| *m == conv_id || Some(m) == team_id.as_ref());
+                if level == NotifyLevel::Mentions && !channel_mentioned {
+                    return skip("its level here is mentions only");
+                }
             } else {
                 let Some(team_id) = self.teams.iter().find(|t| t.channels.iter().any(|c| c.id == conv_id)).map(|t| t.id.clone()) else {
                     return skip("a channel of no team the sidebar knows");
