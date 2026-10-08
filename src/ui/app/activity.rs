@@ -233,6 +233,10 @@ fn activity_row(m: &Message) -> Option<ActivityVm> {
 
 impl AppRoot {
     pub(in crate::ui) fn show_activity(&mut self, cx: &mut Context<Self>) {
+        // The Activity view is the main window's: what it shows and
+        // opens is the main pane's, whichever pane the keyboard was last
+        // in (a thread's composer leaves the cursor on the thread pane).
+        self.enter(Pane::Main);
         self.transcript_leaving();
         self.view = AppView::Activity;
         chat!(self).composer_focus_pending = true;
@@ -507,6 +511,7 @@ impl AppRoot {
     /// Go where an activity points: the message in its chat, a post's
     /// thread in its channel, or the calendar for a meeting notice.
     fn open_activity(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.enter(Pane::Main);
         let Some(a) = self.activity.get(ix).cloned() else { return };
         self.dismiss_activity(&a.id, cx);
         self.open_activity_row(&a, cx);
@@ -632,7 +637,10 @@ impl AppRoot {
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover_bg))
                     .active(|d| d.opacity(0.7))
-                    .on_click(cx.listener(move |this, _, _, cx| this.select_conversation(id.clone(), title.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.enter(Pane::Main);
+                        this.select_conversation(id.clone(), title.clone(), cx);
+                    }))
                     .child(div().size(px(8.)).flex_none().rounded_full().bg(t.accent))
                     .child(look.chat_avatar_el(chat, 36.))
                     .child(

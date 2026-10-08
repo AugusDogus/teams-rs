@@ -45,7 +45,17 @@ impl AppRoot {
                                 .collect();
                             chat!(this).messages = roots;
                             chat!(this).channel_threads = threads;
-                            if chat!(this).open_thread.as_ref().is_some_and(|root| !chat!(this).messages.iter().any(|m| &m.id == root)) {
+                            // A thread whose root this page does not carry
+                            // closes, unless a jump is still paging back to
+                            // that root (an older post, opened from the
+                            // activity feed): it keeps its panel for when
+                            // the root lands.
+                            let sought = chat!(this).pending_jump.as_ref().map(|j| j.id.clone());
+                            if chat!(this)
+                                .open_thread
+                                .as_ref()
+                                .is_some_and(|root| sought.as_ref() != Some(root) && !chat!(this).messages.iter().any(|m| &m.id == root))
+                            {
                                 this.set_open_thread(None, cx);
                             }
                             store::save(&format!("msg-{}.json", store::conv_key(&conv_for_check)), &chat!(this).messages);

@@ -169,6 +169,7 @@ impl AppRoot {
                     )
                     .children(rel_time(&f.latest_time).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age)))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.enter(Pane::Main);
                         this.mark_followed_read(&feed_id, cx);
                         this.jump_to_message(channel.clone(), Some(root.clone()), title.clone(), cx);
                         this.set_open_thread(Some(root.clone()), cx);

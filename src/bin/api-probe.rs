@@ -626,6 +626,22 @@ async fn main() -> Result<()> {
             client.move_event_quietly(&id, at(3)?, at(4)?).await?;
             println!("moved");
         }
+        "feed" => {
+            // The activity feed's channel rows: what each names as its
+            // thread, message and reply chain. feed [count]
+            let count: u32 = std::env::args().nth(2).and_then(|n| n.parse().ok()).unwrap_or(40);
+            let page = client.get_messages("48:notifications", count).await?;
+            for m in &page {
+                let Some(a) = m.properties.as_ref().and_then(|p| p.get("activity")) else { continue };
+                let a: serde_json::Value = match a {
+                    serde_json::Value::String(s) => serde_json::from_str::<serde_json::Value>(s).unwrap_or_default(),
+                    v => v.clone(),
+                };
+                let g = |k: &str| a.get(k).map(|v| v.to_string()).unwrap_or_else(|| "-".into());
+                if !g("sourceThreadId").contains("tacv2") && !g("sourceThreadId").contains("skype") { continue; }
+                println!("{} | {} {} | thread={} msg={} chain={} | {}", m.id, g("activityType"), g("activitySubtype"), g("sourceThreadId"), g("sourceMessageId"), g("sourceReplyChainId"), g("messagePreview").chars().take(50).collect::<String>());
+            }
+        }
         "event-delete" => {
             let id = std::env::args().nth(2).context("event-delete <id>")?;
             client.delete_event(None, &id).await?;
