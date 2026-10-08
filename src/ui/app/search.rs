@@ -431,6 +431,10 @@ impl AppRoot {
     }
 
     fn run_palette_action(&mut self, action: PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
+        // The palette is the main window's: what it opens, opens there,
+        // whichever pane the keyboard was last in (a thread's composer
+        // leaves the cursor on the thread pane).
+        self.enter(Pane::Main);
         match action {
             PaletteAction::OpenChat { id, title } => {
                 self.close_search(cx);
