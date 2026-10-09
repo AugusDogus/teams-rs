@@ -20,6 +20,15 @@ async fn main() -> Result<()> {
     match what.as_str() {
         // The newest messages of a chat as the service holds them: type and
         // raw content, for a look at markup other clients send.
+        "msg" => {
+            // One message of a chat, whole: content and every property.
+            let conv = std::env::args().nth(2).context("msg <conv> <id>")?;
+            let id = std::env::args().nth(3).context("msg <conv> <id>")?;
+            let page = client.get_messages_page(&conv, 30).await?;
+            for m in page.messages.iter().filter(|m| m.id == id) {
+                println!("{m:#?}");
+            }
+        }
         "raw" => {
             let conv = std::env::args().nth(2).context("raw <conv> [count]")?;
             let count: u32 = std::env::args().nth(3).and_then(|n| n.parse().ok()).unwrap_or(20);
