@@ -8881,6 +8881,7 @@ dependencies = [
  "openh264",
  "ort",
  "pipewire",
+ "quick-xml",
  "rand 0.8.8",
  "reqwest",
  "reqwest_client",

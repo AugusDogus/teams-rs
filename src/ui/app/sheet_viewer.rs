@@ -14,14 +14,20 @@ const NUM_W: f32 = 44.;
 const CARD_ROWS: usize = 7;
 const CARD_COLS: usize = 5;
 
-/// Each column's width from what it holds in the first rows: enough for
-/// the longest cell, within reason.
+/// Each column's width: the file's own where it sets one (so the sheet
+/// is laid out as its author left it), else enough for the longest cell
+/// in the first rows, within reason.
 fn column_widths(sheet: &Sheet) -> Vec<f32> {
     let mut widths = vec![64f32; sheet.width];
     for row in sheet.rows.iter().take(300) {
         for (ix, cell) in row.iter().enumerate().take(sheet.width) {
             let want = 16. + cell.chars().count() as f32 * 7.2;
             widths[ix] = widths[ix].max(want.min(320.));
+        }
+    }
+    for (ix, w) in widths.iter_mut().enumerate() {
+        if let Some(Some(set)) = sheet.col_widths.get(ix) {
+            *w = *set;
         }
     }
     widths
@@ -42,7 +48,9 @@ fn cell(t: &Theme, text: String, w: f32, h: f32, strong: bool) -> gpui::Div {
         .when(strong, |d| d.font_weight(FontWeight::SEMIBOLD).text_color(t.text_secondary).bg(t.inset))
         .when(!strong, |d| d.text_color(t.text))
         .overflow_hidden()
-        .child(div().truncate().child(text))
+        // A cell is one line here, as an unwrapped cell is in Excel: a
+        // break in its text would spill into the row below.
+        .child(div().truncate().child(text.replace(['\n', '\r'], " ")))
 }
 
 impl AppRoot {
@@ -105,7 +113,7 @@ impl AppRoot {
         };
         let book = view.workbook.clone();
         let sheet_ix = view.sheet_ix.min(book.sheets.len().saturating_sub(1));
-        let sheet = book.sheets.get(sheet_ix).cloned().unwrap_or(Sheet { name: String::new(), rows: Vec::new(), width: 0, first_col: 0, first_row: 0 });
+        let sheet = book.sheets.get(sheet_ix).cloned().unwrap_or(Sheet { name: String::new(), rows: Vec::new(), width: 0, first_col: 0, first_row: 0, col_widths: Vec::new() });
         let widths: std::rc::Rc<Vec<f32>> = std::rc::Rc::new(column_widths(&sheet));
         let sheet = std::rc::Rc::new(sheet);
         let cells_w: f32 = widths.iter().sum();

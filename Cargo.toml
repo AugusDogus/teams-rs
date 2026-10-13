@@ -49,6 +49,8 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 # Spreadsheets shared in a chat, read for an in-app look at the cells.
 calamine = { version = "0.36", features = ["dates"] }
+# The parts of an xlsx calamine leaves out (column widths), read from its XML.
+quick-xml = "0.41"
 base64 = "0.22"
 futures = "0.3"
 futures-util = "0.3"
