@@ -39,6 +39,7 @@ mod gifs;
 mod members;
 mod follow;
 mod mutes;
+mod mcp;
 pub(in crate::ui) use mutes::{MenuTarget, NotifyLevel};
 use mutes::SubMenu;
 use follow::*;
@@ -2483,6 +2484,8 @@ impl AppRoot {
         // and take the calls placed to us through it.
         this.calling.prewarm(&this.rt, this.client.tokens().clone());
         this.watch_incoming_calls(cx);
+        // An agent's way in, while the app runs.
+        this.start_mcp(cx);
         // A copy spanning more of the transcript than was painted takes the
         // rest from the messages themselves.
         {

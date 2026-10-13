@@ -142,6 +142,17 @@ HAR) — no need to reverse the Teams JS bundle; use it for a future emoji picke
   subject-first messages describing the code change. Don't commit the HAR
   (`teams.cloud.microsoft.har`) or `session.json` — both are git-ignored.
 
+## The MCP server
+
+The running app serves MCP (Streamable HTTP) on `127.0.0.1:7325/mcp` from
+`src/mcp.rs`, reads only, with a bearer token minted per launch and written
+to `~/.local/share/teams-client/mcp.json` (`{url, token}`). A headless copy
+(`TEAMS_NO_PERSIST=1`) does not serve unless given its own `TEAMS_MCP_PORT`,
+and `TEAMS_MCP_CONFIG` moves its config file, so a test copy never takes the
+user's port or overwrites their token. Questions about in-app state go to the
+UI thread over a channel (`src/ui/app/mcp.rs`); everything else calls the
+client directly on the tokio runtime.
+
 ## Interactive control (click / type)
 
 `scripts/shot.sh` launches-grabs-kills for one-off shots. To actually *drive* the

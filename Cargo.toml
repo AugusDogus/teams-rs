@@ -42,6 +42,11 @@ cosmic-text = "0.19"
 hdrhistogram = { version = "7", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+# The in-app MCP server: Streamable HTTP on loopback, served with hyper.
+rmcp = { version = "3.5", features = ["server", "transport-streamable-http-server"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 base64 = "0.22"
 futures = "0.3"
 futures-util = "0.3"

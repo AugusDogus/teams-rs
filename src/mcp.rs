@@ -1,0 +1,391 @@
+//! The app's MCP server: an agent's way into the signed-in account while
+//! the app runs. Streamable HTTP on loopback, served by hyper on the
+//! app's own tokio runtime, so it lives and dies with the window and
+//! shares the session (one token owner, no second login). A bearer token
+//! minted at launch is written beside the app's data for the client's
+//! config; without it every request is refused.
+//!
+//! Reads only so far: the chats and teams the sidebar holds, a chat's
+//! messages, message search, an inline picture, and the calendar.
+
+use std::{convert::Infallible, sync::Arc};
+
+use anyhow::Result;
+use base64::Engine as _;
+use hyper::{body::Bytes, Request, Response, StatusCode};
+use http_body_util::{combinators::BoxBody, BodyExt, Full};
+use rmcp::{
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig},
+    schemars, tool, tool_handler, tool_router,
+    transport::streamable_http_server::{session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService},
+    ErrorData as McpError, ServerHandler,
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::api::client::TeamsClient;
+
+/// The port the server listens on, unless `TEAMS_MCP_PORT` says otherwise.
+pub const DEFAULT_PORT: u16 = 7325;
+
+/// A chat or channel as the sidebar lists it.
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatInfo {
+    pub id: String,
+    pub title: String,
+    /// `chat`, `meeting` or `channel`.
+    pub kind: &'static str,
+    pub preview: String,
+    pub unread: bool,
+    pub muted: bool,
+    /// RFC 3339 time of the last message, when known.
+    pub last_time: Option<String>,
+}
+
+/// A team and its channels.
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamInfo {
+    pub id: String,
+    pub name: String,
+    pub channels: Vec<ChatInfo>,
+}
+
+/// A question for the app's own state, answered on the UI thread.
+pub enum AppQuery {
+    ListChats { reply: oneshot::Sender<Vec<ChatInfo>> },
+    ListTeams { reply: oneshot::Sender<Vec<TeamInfo>> },
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListChatsArgs {
+    /// How many chats, newest first (default 50, at most 500).
+    pub limit: Option<usize>,
+    /// Only chats with unread messages.
+    pub unread_only: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReadMessagesArgs {
+    /// The chat or channel id from list_chats or list_teams.
+    pub conversation_id: String,
+    /// How many messages, newest first (default 30, at most 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchArgs {
+    /// Words to look for across every chat and channel.
+    pub query: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ImageArgs {
+    /// An image id from a message's `images`.
+    pub object_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CalendarArgs {
+    /// Start of the range, RFC 3339 (default: now).
+    pub start: Option<String>,
+    /// End of the range, RFC 3339 (default: a week from the start).
+    pub end: Option<String>,
+}
+
+/// A message as the tools report it.
+#[derive(Debug, Serialize)]
+struct MessageOut {
+    id: String,
+    sender: String,
+    sender_id: Option<String>,
+    time: Option<String>,
+    /// `message`, or the event kind for a call, a membership change and
+    /// the like.
+    kind: String,
+    text: String,
+    edited: bool,
+    /// Ids of the pictures in the message, for get_image.
+    images: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct EventOut {
+    id: String,
+    subject: String,
+    start: Option<String>,
+    end: Option<String>,
+    all_day: bool,
+    organizer: Option<String>,
+    location: Option<String>,
+    online_meeting: bool,
+    my_response: String,
+    preview: String,
+}
+
+#[derive(Clone)]
+struct TeamsMcp {
+    client: Arc<TeamsClient>,
+    app: mpsc::UnboundedSender<AppQuery>,
+}
+
+fn json_result<T: Serialize>(value: &T) -> Result<CallToolResult, McpError> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| McpError::internal_error(e.to_string(), None))?;
+    Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+}
+
+fn failed(what: &str, e: anyhow::Error) -> McpError {
+    McpError::internal_error(format!("{what}: {e:#}"), None)
+}
+
+/// The picture format from its first bytes.
+fn image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// A sender's id as the service names people (`8:orgid:<object id>`),
+/// off the contacts URL `from` carries.
+fn sender_mri(from: &str) -> String {
+    from.rsplit('/').next().unwrap_or(from).to_string()
+}
+
+/// The ids of the pictures in a message's HTML (`.../objects/<id>/views/...`).
+fn image_ids(html: &str) -> Vec<String> {
+    html.split("/objects/")
+        .skip(1)
+        .filter_map(|rest| rest.split('/').next())
+        .filter(|id| !id.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+#[tool_router]
+impl TeamsMcp {
+    #[tool(description = "The chats the sidebar lists (1:1s, groups and meeting chats), newest first, with each one's last message and unread state.")]
+    async fn list_chats(&self, Parameters(args): Parameters<ListChatsArgs>) -> Result<CallToolResult, McpError> {
+        let (reply, rx) = oneshot::channel();
+        self.app.send(AppQuery::ListChats { reply }).map_err(|_| McpError::internal_error("the app is closing", None))?;
+        let chats = rx.await.map_err(|_| McpError::internal_error("the app did not answer", None))?;
+        let limit = args.limit.unwrap_or(50).min(500);
+        let unread_only = args.unread_only.unwrap_or(false);
+        let out: Vec<ChatInfo> = chats.into_iter().filter(|c| !unread_only || c.unread).take(limit).collect();
+        json_result(&out)
+    }
+
+    #[tool(description = "The teams I belong to and their channels.")]
+    async fn list_teams(&self) -> Result<CallToolResult, McpError> {
+        let (reply, rx) = oneshot::channel();
+        self.app.send(AppQuery::ListTeams { reply }).map_err(|_| McpError::internal_error("the app is closing", None))?;
+        let teams = rx.await.map_err(|_| McpError::internal_error("the app did not answer", None))?;
+        json_result(&teams)
+    }
+
+    #[tool(description = "The latest messages of a chat or channel, newest first, as plain text with the ids of any pictures.")]
+    async fn read_messages(&self, Parameters(args): Parameters<ReadMessagesArgs>) -> Result<CallToolResult, McpError> {
+        let limit = args.limit.unwrap_or(30).clamp(1, 100);
+        let messages = self.client.get_messages(&args.conversation_id, limit).await.map_err(|e| failed("reading messages", e))?;
+        let out: Vec<MessageOut> = messages
+            .into_iter()
+            .filter(|m| !m.id.is_empty())
+            .map(|m| {
+                let html = m.content.unwrap_or_default();
+                let kind = match m.messagetype.as_deref() {
+                    None | Some("RichText/Html") | Some("Text") | Some("RichText/Media_Card") => "message".to_string(),
+                    Some(other) => other.to_string(),
+                };
+                // An event's body is the service's XML, no use to a reader.
+                let text = if kind == "message" { crate::util::html_to_text(&html) } else { String::new() };
+                MessageOut {
+                    id: m.id,
+                    sender: m.imdisplayname.unwrap_or_default(),
+                    sender_id: m.from.map(|f| sender_mri(&f)),
+                    time: m.composetime,
+                    kind,
+                    text,
+                    edited: m.properties.as_ref().and_then(|p| p.get("edittime")).is_some(),
+                    images: image_ids(&html),
+                }
+            })
+            .collect();
+        json_result(&out)
+    }
+
+    #[tool(description = "Search messages across every chat and channel; each hit names its chat, sender, time and the matching passage.")]
+    async fn search_messages(&self, Parameters(args): Parameters<SearchArgs>) -> Result<CallToolResult, McpError> {
+        let hits = self.client.search_messages(&args.query).await.map_err(|e| failed("searching", e))?;
+        json_result(&hits)
+    }
+
+    #[tool(description = "A picture from a message, by the id read_messages gave for it.")]
+    async fn get_image(&self, Parameters(args): Parameters<ImageArgs>) -> Result<CallToolResult, McpError> {
+        let bytes = self.client.fetch_object_image(&args.object_id).await.map_err(|e| failed("fetching the picture", e))?;
+        let Some(bytes) = bytes else {
+            return Err(McpError::invalid_params("no picture with that id", None));
+        };
+        let mime = image_mime(&bytes);
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        Ok(CallToolResult::success(vec![ContentBlock::image(data, mime)]))
+    }
+
+    #[tool(description = "My calendar's events in a time range (default: the coming week).")]
+    async fn calendar_view(&self, Parameters(args): Parameters<CalendarArgs>) -> Result<CallToolResult, McpError> {
+        let start = match args.start {
+            Some(s) => chrono::DateTime::parse_from_rfc3339(&s).map_err(|e| McpError::invalid_params(format!("start: {e}"), None))?.with_timezone(&chrono::Utc),
+            None => chrono::Utc::now(),
+        };
+        let end = match args.end {
+            Some(s) => chrono::DateTime::parse_from_rfc3339(&s).map_err(|e| McpError::invalid_params(format!("end: {e}"), None))?.with_timezone(&chrono::Utc),
+            None => start + chrono::Duration::days(7),
+        };
+        let calendars = self.client.graph_calendars().await.map_err(|e| failed("listing calendars", e))?;
+        let Some(cal) = calendars.iter().find(|c| c.is_default_calendar).or(calendars.first()) else {
+            return Err(McpError::internal_error("no calendar on this account", None));
+        };
+        let events = self.client.graph_calendar_view(&cal.id, &start.to_rfc3339(), &end.to_rfc3339()).await.map_err(|e| failed("reading the calendar", e))?;
+        let out: Vec<EventOut> = events
+            .into_iter()
+            .map(|e| EventOut {
+                id: e.id,
+                subject: e.subject,
+                start: e.start.map(|d| d.date_time),
+                end: e.end.map(|d| d.date_time),
+                all_day: e.is_all_day,
+                organizer: e.organizer.map(|o| o.email_address.name).filter(|s| !s.is_empty()),
+                location: e.location.map(|l| l.display_name).filter(|s| !s.is_empty()),
+                online_meeting: e.is_online_meeting,
+                my_response: e.response_status.response,
+                preview: e.body_preview,
+            })
+            .collect();
+        json_result(&out)
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for TeamsMcp {
+    fn get_info(&self) -> ServerConfig {
+        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
+        info.server_info = rmcp::model::Implementation::new("teams-client", env!("CARGO_PKG_VERSION"));
+        info.with_instructions(
+            "The signed-in Microsoft Teams account, read through the running Teams app. \
+             Start with list_chats or list_teams for conversation ids, read_messages for a conversation's text, \
+             search_messages to find something across all of them, get_image for a picture a message holds, \
+             and calendar_view for upcoming events.",
+        )
+    }
+}
+
+/// What a client needs: the URL and the bearer token, written to
+/// `mcp.json` in the app's data directory.
+#[derive(Debug, Serialize)]
+struct ClientConfig<'a> {
+    url: String,
+    token: &'a str,
+}
+
+fn write_client_config(port: u16, token: &str) -> Result<std::path::PathBuf> {
+    // `TEAMS_MCP_CONFIG` puts it elsewhere (a test copy of the app).
+    let path = std::env::var_os("TEAMS_MCP_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|| crate::store::data_dir().join("mcp.json"));
+    let body = serde_json::to_string_pretty(&ClientConfig { url: format!("http://127.0.0.1:{port}/mcp"), token })?;
+    std::fs::write(&path, body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(path)
+}
+
+fn plain(status: StatusCode, text: &'static str) -> Response<BoxBody<Bytes, Infallible>> {
+    Response::builder().status(status).body(Full::new(Bytes::from_static(text.as_bytes())).boxed()).unwrap_or_else(|_| Response::new(Full::new(Bytes::new()).boxed()))
+}
+
+/// Start serving on the runtime: a listener on loopback, each connection
+/// checked for the token before the MCP service sees it. Logs and gives
+/// up when the port is taken (another copy of the app has it).
+pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>) {
+    let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+    let token: Arc<str> = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()).into();
+    let service = Arc::new(StreamableHttpService::new(
+        move || Ok(TeamsMcp { client: client.clone(), app: app.clone() }),
+        LocalSessionManager::default().into(),
+        StreamableHttpServerConfig::default(),
+    ));
+    rt.spawn(async move {
+        let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(l) => l,
+            Err(e) => {
+                log::warn!("mcp: not serving, port {port} unavailable: {e}");
+                return;
+            }
+        };
+        match write_client_config(port, &token) {
+            Ok(path) => log::info!("mcp: serving at http://127.0.0.1:{port}/mcp; client config at {}", path.display()),
+            Err(e) => log::warn!("mcp: serving at http://127.0.0.1:{port}/mcp, but the client config was not written: {e:#}"),
+        }
+        loop {
+            let (stream, _) = match listener.accept().await {
+                Ok(s) => s,
+                Err(e) => {
+                    log::warn!("mcp: accept failed: {e}");
+                    continue;
+                }
+            };
+            let (service, token) = (service.clone(), token.clone());
+            tokio::spawn(async move {
+                let handler = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                    let (service, token) = (service.clone(), token.clone());
+                    async move {
+                        let presented = req.headers().get(hyper::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+                        if presented != Some(&*token) {
+                            return Ok::<_, Infallible>(plain(StatusCode::UNAUTHORIZED, "a bearer token from mcp.json is required"));
+                        }
+                        if req.uri().path() != "/mcp" {
+                            return Ok(plain(StatusCode::NOT_FOUND, "the MCP endpoint is /mcp"));
+                        }
+                        Ok(service.handle(req).await)
+                    }
+                });
+                if let Err(e) = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), handler).await {
+                    log::debug!("mcp: connection ended: {e}");
+                }
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picture_ids_come_from_the_object_urls() {
+        let html = r#"<p>hi <img src="https://x/objects/0-a/views/imgo"></p><p><img src="https://x/objects/0-b/views/imgo"></p>"#;
+        assert_eq!(image_ids(html), vec!["0-a", "0-b"]);
+        assert!(image_ids("<p>none</p>").is_empty());
+    }
+
+    #[test]
+    fn a_senders_id_is_the_end_of_the_contacts_url() {
+        assert_eq!(sender_mri("https://teams.cloud.microsoft/api/chatsvc/amer/v1/users/ME/contacts/8:orgid:abc"), "8:orgid:abc");
+        assert_eq!(sender_mri("8:orgid:abc"), "8:orgid:abc");
+    }
+
+    #[test]
+    fn the_format_is_read_off_the_bytes() {
+        assert_eq!(image_mime(b"\x89PNG\r\n"), "image/png");
+        assert_eq!(image_mime(b"\xff\xd8\xff"), "image/jpeg");
+        assert_eq!(image_mime(b"RIFF\0\0\0\0WEBPVP8 "), "image/webp");
+        assert_eq!(image_mime(b"nope"), "application/octet-stream");
+    }
+}

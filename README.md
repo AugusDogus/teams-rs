@@ -262,6 +262,22 @@ and tenant id in files (kept out of the repo):
 cargo run --bin probe -- <refresh_token_file> <tenant_file> <user_object_id>
 ```
 
+## MCP server
+
+While the app runs it serves MCP over Streamable HTTP on loopback, so an
+agent can read the signed-in account through the app itself: the chats and
+teams, a conversation's messages, message search, a picture from a message,
+and the calendar. Reads only. The URL and a bearer token minted at launch are
+in `~/.local/share/teams-client/mcp.json`; nothing answers without the
+token, and nothing answers when the app is closed. To add it to Claude Code:
+
+```sh
+claude mcp add --transport http teams http://127.0.0.1:7325/mcp \
+  --header "Authorization: Bearer $(jq -r .token ~/.local/share/teams-client/mcp.json)"
+```
+
+`TEAMS_MCP_PORT` moves the port.
+
 ## Design & license
 
 The visual design (graphite palette, sidebar with New/Search/Calendar action

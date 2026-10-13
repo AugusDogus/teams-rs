@@ -553,7 +553,7 @@ impl ChannelNotifySettings {
 }
 
 /// A message that matched a full-text search.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct MessageHit {
     pub conversation_id: String,
     pub message_id: String,

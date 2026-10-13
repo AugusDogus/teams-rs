@@ -2,6 +2,7 @@ pub mod api;
 pub mod auth;
 pub mod call;
 pub mod logging;
+pub mod mcp;
 pub mod badge;
 pub mod idle;
 pub mod notes;
