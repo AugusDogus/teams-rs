@@ -458,16 +458,34 @@ impl ServerHandler for TeamsMcp {
 
 /// What a client needs: the URL and the bearer token, written to
 /// `mcp.json` in the app's data directory.
-#[derive(Debug, Serialize)]
-struct ClientConfig<'a> {
+#[derive(Debug, Serialize, Deserialize)]
+struct ClientConfig {
     url: String,
-    token: &'a str,
+    token: String,
+}
+
+/// Where the client config lives: `TEAMS_MCP_CONFIG` puts it elsewhere
+/// (a test copy of the app).
+fn client_config_path() -> std::path::PathBuf {
+    std::env::var_os("TEAMS_MCP_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|| crate::store::data_dir().join("mcp.json"))
+}
+
+/// The token to serve with: the one in the config file from the last
+/// launch, so a client's configuration keeps working across restarts, or
+/// a fresh one when there is none (or it is unreadable). Deleting the
+/// file rotates it.
+fn stable_token() -> String {
+    let kept = std::fs::read_to_string(client_config_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<ClientConfig>(&text).ok())
+        .map(|c| c.token)
+        .filter(|t| t.len() >= 32 && t.chars().all(|c| c.is_ascii_alphanumeric()));
+    kept.unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()))
 }
 
 fn write_client_config(port: u16, token: &str) -> Result<std::path::PathBuf> {
-    // `TEAMS_MCP_CONFIG` puts it elsewhere (a test copy of the app).
-    let path = std::env::var_os("TEAMS_MCP_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|| crate::store::data_dir().join("mcp.json"));
-    let body = serde_json::to_string_pretty(&ClientConfig { url: format!("http://127.0.0.1:{port}/mcp"), token })?;
+    let path = client_config_path();
+    let body = serde_json::to_string_pretty(&ClientConfig { url: format!("http://127.0.0.1:{port}/mcp"), token: token.to_string() })?;
     std::fs::write(&path, body)?;
     #[cfg(unix)]
     {
@@ -486,7 +504,7 @@ fn plain(status: StatusCode, text: &'static str) -> Response<BoxBody<Bytes, Infa
 /// up when the port is taken (another copy of the app has it).
 pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>) {
     let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
-    let token: Arc<str> = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()).into();
+    let token: Arc<str> = stable_token().into();
     let service = Arc::new(StreamableHttpService::new(
         move || Ok(TeamsMcp { client: client.clone(), app: app.clone() }),
         LocalSessionManager::default().into(),

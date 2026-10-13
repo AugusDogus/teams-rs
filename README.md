@@ -269,9 +269,10 @@ agent can read the signed-in account through the app itself: the chats and
 teams, a conversation's messages, message search, a picture from a message,
 the calendar, and the mailbox (folders, a folder's messages, search, one
 message with its body as text, an attachment). Reads only, by design: the
-Graph token has no Mail.Send and no send tool exists. The URL and a bearer token minted at launch are
-in `~/.local/share/teams-client/mcp.json`; nothing answers without the
-token, and nothing answers when the app is closed. To add it to Claude Code:
+Graph token has no Mail.Send and no send tool exists. The URL and a bearer token are
+in `~/.local/share/teams-client/mcp.json` (minted on the first launch and
+kept from then on; delete the file to rotate it); nothing answers without
+the token, and nothing answers when the app is closed. To add it to Claude Code:
 
 ```sh
 claude mcp add --transport http teams http://127.0.0.1:7325/mcp \
