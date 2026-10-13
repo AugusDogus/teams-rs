@@ -6,7 +6,8 @@
 //! config; without it every request is refused.
 //!
 //! Reads only so far: the chats and teams the sidebar holds, a chat's
-//! messages, message search, an inline picture, and the calendar.
+//! messages, message search, an inline picture, the calendar, and mail
+//! (folders, a folder's messages, a search, one message, an attachment).
 
 use std::{convert::Infallible, sync::Arc};
 
@@ -93,6 +94,93 @@ pub struct CalendarArgs {
     pub end: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MailListArgs {
+    /// A folder id from mail_folders, or a well-known name: inbox (default), sentitems, drafts, archive, junkemail, deleteditems.
+    pub folder: Option<String>,
+    /// How many messages, newest first (default 25, at most 100).
+    pub limit: Option<u32>,
+    /// Only unread messages.
+    pub unread_only: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MailSearchArgs {
+    /// Words to look for in subjects, bodies and senders across the mailbox.
+    pub query: String,
+    /// How many hits (default 25, at most 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MailReadArgs {
+    /// A message id from mail_list or mail_search.
+    pub message_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MailAttachmentArgs {
+    /// The message's id.
+    pub message_id: String,
+    /// The attachment's id from mail_read.
+    pub attachment_id: String,
+}
+
+/// A mail message as the tools list it.
+#[derive(Debug, Serialize)]
+struct MailOut {
+    id: String,
+    subject: String,
+    from: String,
+    to: Vec<String>,
+    received: String,
+    read: bool,
+    has_attachments: bool,
+    preview: String,
+}
+
+/// One mail message whole.
+#[derive(Debug, Serialize)]
+struct MailFullOut {
+    id: String,
+    subject: String,
+    from: String,
+    to: Vec<String>,
+    cc: Vec<String>,
+    received: String,
+    read: bool,
+    text: String,
+    attachments: Vec<AttachmentOut>,
+    web_link: String,
+}
+
+#[derive(Debug, Serialize)]
+struct AttachmentOut {
+    id: String,
+    name: String,
+    content_type: String,
+    size: u64,
+    inline: bool,
+}
+
+fn address(r: &crate::api::mail::MailRecipient) -> String {
+    let a = &r.email_address;
+    if a.name.is_empty() || a.name == a.address { a.address.clone() } else { format!("{} <{}>", a.name, a.address) }
+}
+
+fn mail_out(m: crate::api::mail::MailMessage) -> MailOut {
+    MailOut {
+        id: m.id,
+        subject: m.subject,
+        from: m.from.as_ref().map(address).unwrap_or_default(),
+        to: m.to_recipients.iter().map(address).collect(),
+        received: m.received_date_time,
+        read: m.is_read,
+        has_attachments: m.has_attachments,
+        preview: m.body_preview,
+    }
+}
+
 /// A message as the tools report it.
 #[derive(Debug, Serialize)]
 struct MessageOut {
@@ -127,6 +215,13 @@ struct EventOut {
 struct TeamsMcp {
     client: Arc<TeamsClient>,
     app: mpsc::UnboundedSender<AppQuery>,
+}
+
+impl TeamsMcp {
+    /// Every tool: the Teams ones and the mail ones, one router.
+    fn routers(&self) -> rmcp::handler::server::router::tool::ToolRouter<Self> {
+        Self::tool_router() + Self::mail_router()
+    }
 }
 
 fn json_result<T: Serialize>(value: &T) -> Result<CallToolResult, McpError> {
@@ -271,7 +366,82 @@ impl TeamsMcp {
     }
 }
 
-#[tool_handler]
+#[tool_router(router = mail_router)]
+impl TeamsMcp {
+    #[tool(description = "The mailbox's folders with their unread and total counts.")]
+    async fn mail_folders(&self) -> Result<CallToolResult, McpError> {
+        let folders = self.client.mail_folders().await.map_err(|e| failed("listing mail folders", e))?;
+        json_result(&folders)
+    }
+
+    #[tool(description = "A mail folder's newest messages (the inbox unless told otherwise) without bodies; mail_read gives one whole.")]
+    async fn mail_list(&self, Parameters(args): Parameters<MailListArgs>) -> Result<CallToolResult, McpError> {
+        let folder = args.folder.unwrap_or_else(|| "inbox".into());
+        let limit = args.limit.unwrap_or(25).clamp(1, 100);
+        let messages = self.client.mail_list(&folder, limit, args.unread_only.unwrap_or(false)).await.map_err(|e| failed("listing mail", e))?;
+        let out: Vec<MailOut> = messages.into_iter().map(mail_out).collect();
+        json_result(&out)
+    }
+
+    #[tool(description = "Search the mailbox; hits come as mail_list lists them, best match first.")]
+    async fn mail_search(&self, Parameters(args): Parameters<MailSearchArgs>) -> Result<CallToolResult, McpError> {
+        let limit = args.limit.unwrap_or(25).clamp(1, 100);
+        let messages = self.client.mail_search(&args.query, limit).await.map_err(|e| failed("searching mail", e))?;
+        let out: Vec<MailOut> = messages.into_iter().map(mail_out).collect();
+        json_result(&out)
+    }
+
+    #[tool(description = "One mail message whole: its people, its body as plain text, and its attachments (fetch one with mail_attachment).")]
+    async fn mail_read(&self, Parameters(args): Parameters<MailReadArgs>) -> Result<CallToolResult, McpError> {
+        let m = self.client.mail_message(&args.message_id).await.map_err(|e| failed("reading the message", e))?;
+        let attachments = if m.has_attachments {
+            self.client.mail_attachments(&args.message_id).await.map_err(|e| failed("listing the attachments", e))?
+        } else {
+            Vec::new()
+        };
+        let text = match m.body {
+            Some(b) if b.content_type.eq_ignore_ascii_case("html") => crate::util::html_to_text(&b.content),
+            Some(b) => b.content,
+            None => m.body_preview,
+        };
+        let out = MailFullOut {
+            id: m.id,
+            subject: m.subject,
+            from: m.from.as_ref().map(address).unwrap_or_default(),
+            to: m.to_recipients.iter().map(address).collect(),
+            cc: m.cc_recipients.iter().map(address).collect(),
+            received: m.received_date_time,
+            read: m.is_read,
+            text,
+            attachments: attachments
+                .into_iter()
+                .map(|a| AttachmentOut { id: a.id, name: a.name, content_type: a.content_type, size: a.size, inline: a.is_inline })
+                .collect(),
+            web_link: m.web_link,
+        };
+        json_result(&out)
+    }
+
+    #[tool(description = "A mail attachment: a picture comes as an image, anything else as its text when it is text, else its name, type and size.")]
+    async fn mail_attachment(&self, Parameters(args): Parameters<MailAttachmentArgs>) -> Result<CallToolResult, McpError> {
+        let a = self.client.mail_attachment(&args.message_id, &args.attachment_id).await.map_err(|e| failed("fetching the attachment", e))?;
+        let Some(b64) = a.content_bytes else {
+            return Err(McpError::invalid_params("that attachment is not a file (an attached item or a link)", None));
+        };
+        if a.content_type.starts_with("image/") {
+            return Ok(CallToolResult::success(vec![ContentBlock::image(b64, a.content_type)]));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&b64).map_err(|e| McpError::internal_error(format!("decoding the attachment: {e}"), None))?;
+        if a.content_type.starts_with("text/") {
+            if let Ok(text) = String::from_utf8(bytes) {
+                return Ok(CallToolResult::success(vec![ContentBlock::text(text)]));
+            }
+        }
+        Ok(CallToolResult::success(vec![ContentBlock::text(format!("{} ({}, {} bytes): not a picture or text, so not shown here", a.name, a.content_type, a.size))]))
+    }
+}
+
+#[tool_handler(router = self.routers())]
 impl ServerHandler for TeamsMcp {
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
@@ -280,7 +450,8 @@ impl ServerHandler for TeamsMcp {
             "The signed-in Microsoft Teams account, read through the running Teams app. \
              Start with list_chats or list_teams for conversation ids, read_messages for a conversation's text, \
              search_messages to find something across all of them, get_image for a picture a message holds, \
-             and calendar_view for upcoming events.",
+             calendar_view for upcoming events, and mail_folders, mail_list, mail_search, mail_read and \
+             mail_attachment for the mailbox. Everything is read-only.",
         )
     }
 }
