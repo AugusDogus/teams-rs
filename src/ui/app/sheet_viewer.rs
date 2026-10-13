@@ -49,6 +49,7 @@ impl AppRoot {
     pub(super) fn open_sheet_viewer(&mut self, view: SheetViewer) {
         self.sheet_viewer = Some(view);
         uniform_target(&self.viewer_scroll).set_offset(gpui::point(px(0.), px(0.)));
+        self.sheet_scroll.set_offset(gpui::point(px(0.), px(0.)));
     }
 
     /// The card's grid: the first sheet's first rows and columns.
@@ -106,43 +107,82 @@ impl AppRoot {
         let sheet_ix = view.sheet_ix.min(book.sheets.len().saturating_sub(1));
         let sheet = book.sheets.get(sheet_ix).cloned().unwrap_or(Sheet { name: String::new(), rows: Vec::new(), width: 0, first_col: 0, first_row: 0 });
         let widths: std::rc::Rc<Vec<f32>> = std::rc::Rc::new(column_widths(&sheet));
-        let total_w: f32 = NUM_W + widths.iter().sum::<f32>();
         let sheet = std::rc::Rc::new(sheet);
-        // The column letters, above the rows and scrolled with them.
-        let mut head = h_flex().flex_none().w(px(total_w)).child(cell(&t, String::new(), NUM_W, HEAD_H, true));
+        let cells_w: f32 = widths.iter().sum();
+        // Each scroller takes its own axis of the wheel only: a list that
+        // scrolls one way otherwise takes the other axis's delta as its
+        // own, which moved the sheet both ways on a plain wheel.
+        fn one_axis<E: gpui::Styled>(mut el: E) -> E {
+            el.style().restrict_scroll_to_axis = Some(true);
+            el
+        }
+        // The column letters, above the rows and scrolled sideways with
+        // them (the same handle).
+        let mut head = h_flex().flex_none().w(px(cells_w));
         for (c, w) in widths.iter().enumerate() {
             head = head.child(cell(&t, column_letters(sheet.first_col + c as u32), *w, HEAD_H, true));
         }
         let rows = {
             let sheet = sheet.clone();
             let widths = widths.clone();
-            gpui::uniform_list("sheet-viewer-rows", sheet.rows.len(), move |range, _, cx| {
-                let t = Theme::current(cx);
-                range
-                    .map(|r| {
-                        let mut line = h_flex().flex_none().w(px(total_w)).child(cell(&t, (sheet.first_row + r as u32 + 1).to_string(), NUM_W, ROW_H, true));
-                        for (c, w) in widths.iter().enumerate() {
-                            line = line.child(cell(&t, sheet.rows[r].get(c).cloned().unwrap_or_default(), *w, ROW_H, false));
-                        }
-                        line
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .track_scroll(&self.viewer_scroll)
-            .w(px(total_w))
+            one_axis(
+                gpui::uniform_list("sheet-viewer-rows", sheet.rows.len(), move |range, _, cx| {
+                    let t = Theme::current(cx);
+                    range
+                        .map(|r| {
+                            let mut line = h_flex().flex_none().w(px(cells_w));
+                            for (c, w) in widths.iter().enumerate() {
+                                line = line.child(cell(&t, sheet.rows[r].get(c).cloned().unwrap_or_default(), *w, ROW_H, false));
+                            }
+                            line
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .track_scroll(&self.viewer_scroll),
+            )
+            .w(px(cells_w))
             .h_full()
         };
+        // The row numbers: a gutter that stays put sideways, scrolled
+        // down in step with the rows (its offset set to theirs each frame).
         let viewer_target = uniform_target(&self.viewer_scroll);
+        uniform_target(&self.sheet_gutter_scroll).set_offset(gpui::point(px(0.), viewer_target.offset().y));
+        let gutter = {
+            let sheet = sheet.clone();
+            one_axis(
+                gpui::uniform_list("sheet-viewer-gutter", sheet.rows.len(), move |range, _, cx| {
+                    let t = Theme::current(cx);
+                    range.map(|r| cell(&t, (sheet.first_row + r as u32 + 1).to_string(), NUM_W, ROW_H, true)).collect::<Vec<_>>()
+                })
+                .track_scroll(&self.sheet_gutter_scroll),
+            )
+            .w(px(NUM_W))
+            .h_full()
+        };
+        let gutter_col = v_flex().flex_none().w(px(NUM_W)).h_full().child(cell(&t, String::new(), NUM_W, HEAD_H, true)).child(div().flex_1().min_h_0().child(gutter));
+        // The cells scroll sideways in a box of their own.
+        let grid = one_axis(
+            div()
+                .id("sheet-viewer-scroll")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .overflow_x_scroll()
+                .track_scroll(&self.sheet_scroll)
+                .child(v_flex().w(px(cells_w)).h_full().child(head).child(div().flex_1().min_h_0().w(px(cells_w)).child(rows))),
+        );
+        // The vertical scrollbar sits at the panel's edge, beside what
+        // scrolls, not inside it; the wheel's up and down feed the rows.
         let body = div()
-            .id("sheet-viewer-scroll")
+            .relative()
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .overflow_x_scroll()
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, _| {
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
                 this.viewer_smooth.on_wheel(&uniform_target(&this.viewer_scroll), e, window.viewport_size(), true);
+                cx.notify();
             }))
-            .child(v_flex().w(px(total_w)).h_full().child(head).child(div().flex_1().min_h_0().w(px(total_w)).child(rows)))
+            .child(h_flex().size_full().child(gutter_col).child(grid))
             .child(crate::ui::scrollbar::vertical(&viewer_target, &self.viewer_bar));
         // A tab per sheet, the open one lit.
         let mut tabs = h_flex().gap(px(4.)).items_center().px(px(12.)).h(px(36.)).flex_none().border_b_1().border_color(t.border);
@@ -166,17 +206,16 @@ impl AppRoot {
                             v.sheet_ix = ix;
                         }
                         uniform_target(&this.viewer_scroll).set_offset(gpui::point(px(0.), px(0.)));
+                        this.sheet_scroll.set_offset(gpui::point(px(0.), px(0.)));
                         cx.notify();
                     })),
             );
         }
         let note = if book.truncated() { format!("first {} rows", crate::sheet::ROW_CAP) } else { format!("{} rows · {} columns", sheet.rows.len(), sheet.width) };
+        // The whole window, less the modal's margin: a sheet wants the room.
         let panel = v_flex()
             .id("sheet-viewer-panel")
-            .w(px(1000.))
-            .max_w_full()
-            .h(px(720.))
-            .max_h_full()
+            .size_full()
             .rounded(px(12.))
             .bg(t.raised)
             .border_1()

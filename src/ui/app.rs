@@ -1049,6 +1049,10 @@ pub struct AppRoot {
     /// The text viewer's and the emoji picker's lists: eased wheel
     /// scrolling, a scrollbar and middle-click autoscroll like the rest.
     viewer_scroll: gpui::UniformListScrollHandle,
+    /// The spreadsheet viewer's sideways scroll.
+    sheet_scroll: gpui::ScrollHandle,
+    /// Its row-number gutter, kept in step with the rows.
+    sheet_gutter_scroll: gpui::UniformListScrollHandle,
     viewer_smooth: SmoothScroll,
     viewer_bar: std::rc::Rc<ScrollbarState>,
     emoji_scroll: gpui::UniformListScrollHandle,
@@ -2242,6 +2246,8 @@ impl AppRoot {
             sidebar_scroll: sidebar_scroll.clone(),
             search_scroll: ScrollHandle::new(),
             viewer_scroll: gpui::UniformListScrollHandle::new(),
+            sheet_scroll: gpui::ScrollHandle::new(),
+            sheet_gutter_scroll: gpui::UniformListScrollHandle::new(),
             viewer_smooth: SmoothScroll::default(),
             viewer_bar: ScrollbarState::new(),
             emoji_scroll: gpui::UniformListScrollHandle::new(),
