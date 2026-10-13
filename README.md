@@ -269,14 +269,20 @@ agent can read the signed-in account through the app itself: the chats and
 teams, a conversation's messages, message search, a picture from a message,
 the calendar, and the mailbox (folders, a folder's messages, search, one
 message with its body as text, an attachment). Reads only, by design: the
-Graph token has no Mail.Send and no send tool exists. The URL and a bearer token are
-in `~/.local/share/teams-client/mcp.json` (minted on the first launch and
-kept from then on; delete the file to rotate it); nothing answers without
-the token, and nothing answers when the app is closed. To add it to Claude Code:
+Graph token has no Mail.Send and no send tool exists. Nothing answers when
+the app is closed.
+
+An agent signs in once, the way MCP clients sign in to any HTTP server
+(OAuth with PKCE, the app being its own authorization server): add the URL
+to the client, start its sign-in, and a card in the app asks whether to let
+that agent in. The token it gets never expires and survives restarts of the
+app; Settings lists the agents let in, each with a Remove that revokes its
+token at once.
 
 ```sh
-claude mcp add --transport http teams http://127.0.0.1:7325/mcp \
-  --header "Authorization: Bearer $(jq -r .token ~/.local/share/teams-client/mcp.json)"
+claude mcp add --transport http teams http://127.0.0.1:7325/mcp   # then /mcp in Claude Code to sign in
+codex mcp add teams --url http://127.0.0.1:7325/mcp && codex mcp login teams
+# opencode: {"type": "remote", "url": "http://127.0.0.1:7325/mcp"} under "mcp", then `opencode mcp auth teams`
 ```
 
 `TEAMS_MCP_PORT` moves the port.

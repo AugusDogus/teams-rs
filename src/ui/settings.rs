@@ -115,6 +115,31 @@ fn setting_row(theme: Theme, title: &'static str, description: &'static str, con
         .child(control)
 }
 
+/// A card row whose words are made at render time (an agent's name).
+fn agent_row(theme: Theme, title: String, description: String, control: AnyElement) -> gpui::Div {
+    div()
+        .w_full()
+        .min_h(px(60.))
+        .px(px(20.))
+        .py(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(24.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
+                .child(div().mt(px(5.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_secondary).child(description)),
+        )
+        .child(control)
+}
+
+/// A card row that only says something.
+fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
+    div().w_full().px(px(20.)).py(px(16.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_secondary).child(text)
+}
+
 /// A raised card of rows separated by hairlines.
 fn card(theme: Theme, rows: Vec<gpui::Div>) -> gpui::Div {
     let mut c = div().mt(px(15.)).w_full().flex().flex_col().rounded(px(13.)).overflow_hidden().bg(theme.raised);
@@ -679,7 +704,37 @@ impl AppRoot {
                 setting_row(theme, "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", device_select(&self.speaker_select)),
             ],
         );
-        div().flex().flex_col().child(general).child(label("Calls")).child(devices).into_any_element()
+        let agents = self.linked_agents();
+        let agent_rows: Vec<gpui::Div> = if !self.mcp_serving() {
+            vec![note_row(theme, "The MCP server is not running in this copy of the app.")]
+        } else if agents.is_empty() {
+            vec![note_row(theme, "None yet. Add http://127.0.0.1:7325/mcp to an agent (Claude Code, Codex, opencode) and sign in from there: a card here asks whether to let it in.")]
+        } else {
+            agents
+                .into_iter()
+                .map(|a| {
+                    let linked = chrono::DateTime::parse_from_rfc3339(&a.linked_at).map(|d| d.with_timezone(&chrono::Local).format("%b %-d, %Y at %-I:%M %p").to_string()).unwrap_or_default();
+                    let hash = a.token_hash.clone();
+                    let remove = div().flex()
+                        .id(SharedString::from(format!("agent-remove-{}", a.token_hash)))
+                        .h(px(30.))
+                        .px(px(12.))
+                        .items_center()
+                        .rounded(px(15.))
+                        .bg(theme.overlay)
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(theme.overlay_strong))
+                        .child("Remove")
+                        .on_click(cx.listener(move |this, _, _, cx| this.revoke_agent(&hash, cx)));
+                    agent_row(theme, a.client_name, format!("Linked {linked}. Reads your Teams, calendar and mail through this app."), remove.into_any_element())
+                })
+                .collect()
+        };
+        let agents_card = card(theme, agent_rows);
+        div().flex().flex_col().child(general).child(label("Calls")).child(devices).child(label("Connected agents")).child(agents_card).into_any_element()
     }
 
     /// Appearance, laid out as T3 Code's theme settings (adapted through

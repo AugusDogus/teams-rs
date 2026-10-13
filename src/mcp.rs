@@ -1,15 +1,18 @@
 //! The app's MCP server: an agent's way into the signed-in account while
 //! the app runs. Streamable HTTP on loopback, served by hyper on the
 //! app's own tokio runtime, so it lives and dies with the window and
-//! shares the session (one token owner, no second login). A bearer token
-//! minted at launch is written beside the app's data for the client's
-//! config; without it every request is refused.
+//! shares the session (one token owner, no second login). A client signs
+//! in once through the app's own OAuth server (`auth`): the app asks the
+//! user to let it in, and the token it gets then outlives restarts.
 //!
 //! Reads only so far: the chats and teams the sidebar holds, a chat's
 //! messages, message search, an inline picture, the calendar, and mail
 //! (folders, a folder's messages, a search, one message, an attachment).
 
-use std::{convert::Infallible, sync::Arc};
+use std::{
+    convert::Infallible,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::Result;
 use base64::Engine as _;
@@ -26,6 +29,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::api::client::TeamsClient;
+
+pub mod auth;
+pub use auth::{ApprovalRequest, AuthStore, LinkedAgent};
 
 /// The port the server listens on, unless `TEAMS_MCP_PORT` says otherwise.
 pub const DEFAULT_PORT: u16 = 7325;
@@ -456,60 +462,24 @@ impl ServerHandler for TeamsMcp {
     }
 }
 
-/// What a client needs: the URL and the bearer token, written to
-/// `mcp.json` in the app's data directory.
-#[derive(Debug, Serialize, Deserialize)]
-struct ClientConfig {
-    url: String,
-    token: String,
-}
-
-/// Where the client config lives: `TEAMS_MCP_CONFIG` puts it elsewhere
-/// (a test copy of the app).
-fn client_config_path() -> std::path::PathBuf {
-    std::env::var_os("TEAMS_MCP_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|| crate::store::data_dir().join("mcp.json"))
-}
-
-/// The token to serve with: the one in the config file from the last
-/// launch, so a client's configuration keeps working across restarts, or
-/// a fresh one when there is none (or it is unreadable). Deleting the
-/// file rotates it.
-fn stable_token() -> String {
-    let kept = std::fs::read_to_string(client_config_path())
-        .ok()
-        .and_then(|text| serde_json::from_str::<ClientConfig>(&text).ok())
-        .map(|c| c.token)
-        .filter(|t| t.len() >= 32 && t.chars().all(|c| c.is_ascii_alphanumeric()));
-    kept.unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()))
-}
-
-fn write_client_config(port: u16, token: &str) -> Result<std::path::PathBuf> {
-    let path = client_config_path();
-    let body = serde_json::to_string_pretty(&ClientConfig { url: format!("http://127.0.0.1:{port}/mcp"), token: token.to_string() })?;
-    std::fs::write(&path, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(path)
-}
-
 fn plain(status: StatusCode, text: &'static str) -> Response<BoxBody<Bytes, Infallible>> {
     Response::builder().status(status).body(Full::new(Bytes::from_static(text.as_bytes())).boxed()).unwrap_or_else(|_| Response::new(Full::new(Bytes::new()).boxed()))
 }
 
-/// Start serving on the runtime: a listener on loopback, each connection
-/// checked for the token before the MCP service sees it. Logs and gives
-/// up when the port is taken (another copy of the app has it).
-pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>) {
+/// Start serving on the runtime: a listener on loopback, the sign-in
+/// routes open to all, `/mcp` to a signed-in agent. Logs and gives up
+/// when the port is taken (another copy of the app has it). The store
+/// comes back for Settings to list and revoke agents.
+pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>) -> Arc<Mutex<AuthStore>> {
     let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
-    let token: Arc<str> = stable_token().into();
+    let store = Arc::new(Mutex::new(AuthStore::load()));
+    let base: Arc<str> = format!("http://127.0.0.1:{port}").into();
     let service = Arc::new(StreamableHttpService::new(
         move || Ok(TeamsMcp { client: client.clone(), app: app.clone() }),
         LocalSessionManager::default().into(),
         StreamableHttpServerConfig::default(),
     ));
+    let served = store.clone();
     rt.spawn(async move {
         let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
             Ok(l) => l,
@@ -518,10 +488,7 @@ pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::U
                 return;
             }
         };
-        match write_client_config(port, &token) {
-            Ok(path) => log::info!("mcp: serving at http://127.0.0.1:{port}/mcp; client config at {}", path.display()),
-            Err(e) => log::warn!("mcp: serving at http://127.0.0.1:{port}/mcp, but the client config was not written: {e:#}"),
-        }
+        log::info!("mcp: serving at {base}/mcp");
         loop {
             let (stream, _) = match listener.accept().await {
                 Ok(s) => s,
@@ -530,17 +497,21 @@ pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::U
                     continue;
                 }
             };
-            let (service, token) = (service.clone(), token.clone());
+            let (service, store, base, approvals) = (service.clone(), served.clone(), base.clone(), approvals.clone());
             tokio::spawn(async move {
                 let handler = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
-                    let (service, token) = (service.clone(), token.clone());
+                    let (service, store, base, approvals) = (service.clone(), store.clone(), base.clone(), approvals.clone());
                     async move {
-                        let presented = req.headers().get(hyper::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
-                        if presented != Some(&*token) {
-                            return Ok::<_, Infallible>(plain(StatusCode::UNAUTHORIZED, "a bearer token from mcp.json is required"));
-                        }
                         if req.uri().path() != "/mcp" {
-                            return Ok(plain(StatusCode::NOT_FOUND, "the MCP endpoint is /mcp"));
+                            return Ok::<_, Infallible>(match auth::handle(req, &base, &store, &approvals).await {
+                                Some(resp) => resp,
+                                None => plain(StatusCode::NOT_FOUND, "the MCP endpoint is /mcp"),
+                            });
+                        }
+                        let presented = req.headers().get(hyper::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+                        let signed_in = presented.is_some_and(|t| store.lock().map(|s| s.token_ok(t)).unwrap_or(false));
+                        if !signed_in {
+                            return Ok(auth::unauthorized(&base));
                         }
                         Ok(service.handle(req).await)
                     }
@@ -551,6 +522,7 @@ pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::U
             });
         }
     });
+    store
 }
 
 #[cfg(test)]

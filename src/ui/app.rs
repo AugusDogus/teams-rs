@@ -1460,6 +1460,10 @@ pub struct AppRoot {
     prejoin: Option<PreJoin>,
     /// A call placed to us, ringing until answered or declined.
     incoming: Option<calls::IncomingRing>,
+    /// The MCP server's sign-in store, while it serves: the agents let in.
+    mcp_auth: Option<Arc<std::sync::Mutex<crate::mcp::AuthStore>>>,
+    /// Agents asking to be let in, the front one on a card.
+    mcp_approvals: std::collections::VecDeque<crate::mcp::ApprovalRequest>,
     /// True while a repaint tick is running for the call/pre-join surfaces
     /// (level meter, timer).
     call_tick_running: bool,
@@ -2446,6 +2450,8 @@ impl AppRoot {
             call_notes: None,
             call_chat_direct: None,
             incoming: None,
+            mcp_auth: None,
+            mcp_approvals: std::collections::VecDeque::new(),
             call_chat_unseen: 0,
             call_title: String::new(),
             prejoin: None,
@@ -3672,6 +3678,7 @@ impl AppRoot {
         // A ringing call's card, in the main window, above everything else.
         if home == Pane::Main {
             out.extend(self.render_incoming_call(cx));
+            out.extend(self.render_mcp_approval(cx));
         }
         // The thread pane is drawn inside the main window.
         let opened_in = match self.overlays_pane {
