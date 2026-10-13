@@ -760,20 +760,60 @@ impl AppRoot {
             .child(icon(if open { "chevron-up" } else { "chevron-down" }, 13., if danger { t.danger } else { t.text_secondary }))
     }
 
-    /// A header switch for a side panel: an icon, tinted while its panel is open.
-    fn header_button(id: &'static str, icon_name: &'static str, tip: &'static str, open: bool, enabled: bool, t: Theme) -> gpui::Stateful<gpui::Div> {
-        h_flex()
-            .id(id)
-            .gap(px(4.))
-            .items_center()
-            .px(px(6.))
-            .h(px(26.))
-            .rounded(px(6.))
-            .when(enabled, |d| d.cursor_pointer().hover(move |d| d.bg(t.overlay)))
-            .when(!enabled, |d| d.opacity(0.4))
-            .when(open, |d| d.bg(t.overlay))
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
-            .child(icon(icon_name, 15., if open { t.accent } else { t.text_tertiary }))
+    /// The side panels' switches, a pill at the bar's right end: people
+    /// (with the count), the notes (a meeting's), the chat (with what
+    /// arrived while it was closed); the open panel's is lit.
+    fn render_panel_switches(&self, count: usize, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let people_open = self.call_people_open;
+        let notes_open = self.call_notes_open;
+        let chat_open = self.call_chat_open;
+        let unseen = self.call_chat_unseen;
+        let has_chat = self.call_chat_conv().is_some();
+        Self::bar_pill(t)
+            .child(
+                Self::bar_button("call-people-count", "users", "People", false, people_open, t)
+                    .w_auto()
+                    .px(px(10.))
+                    .gap(px(5.))
+                    .child(div().text_size(px(13.)).text_color(if people_open { gpui::white() } else { t.text }).child(format!("{count}")))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx))),
+            )
+            .when(self.call_is_meeting, |row| {
+                row.child(
+                    Self::bar_button("call-notes", "notebook-pen", "Notes", false, notes_open, t)
+                        .when(!has_chat, |b| b.opacity(0.4))
+                        .when(has_chat, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_notes(cx)))),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        Self::bar_button("call-chat", "message-square", "Chat", false, chat_open, t)
+                            .when(!has_chat, |b| b.opacity(0.4))
+                            .when(has_chat, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_chat(cx)))),
+                    )
+                    .when(!chat_open && unseen > 0, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-3.))
+                                .right(px(-4.))
+                                .min_w(px(16.))
+                                .h(px(16.))
+                                .px(px(4.))
+                                .rounded_full()
+                                .bg(t.danger)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(10.))
+                                .text_color(gpui::white())
+                                .child(format!("{unseen}")),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
 
     /// The camera preview: the picture and the camera switch.
@@ -2133,60 +2173,7 @@ impl AppRoot {
                             }))
                             .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.call_title.clone()))
                             .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(status))
-                            .child(div().flex_1())
-                            // The side panels' switches, in the header as
-                            // Discord keeps its chat toggle: people (with the
-                            // count), the notes, the chat (with what arrived
-                            // while it was closed).
-                            .child({
-                                let people_open = self.call_people_open;
-                                let notes_open = self.call_notes_open;
-                                let chat_open = self.call_chat_open;
-                                let unseen = self.call_chat_unseen;
-                                let has_chat = self.call_chat_conv().is_some();
-                                h_flex()
-                                    .gap(px(2.))
-                                    .items_center()
-                                    .mr(px(8.))
-                                    .child(
-                                        Self::header_button("call-people-count", "users", "People", people_open, true, t)
-                                            .child(div().text_size(px(12.)).text_color(if people_open { t.accent } else { t.text_tertiary }).child(format!("{count}")))
-                                            .on_click(cx.listener(|this, _, _, cx| this.toggle_call_people(cx))),
-                                    )
-                                    .when(self.call_is_meeting, |row| {
-                                        row.child(
-                                            Self::header_button("call-notes", "notebook-pen", "Notes", notes_open, has_chat, t)
-                                                .when(has_chat, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_notes(cx)))),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .child(
-                                                Self::header_button("call-chat", "message-square", "Chat", chat_open, has_chat, t)
-                                                    .when(has_chat, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_call_chat(cx)))),
-                                            )
-                                            .when(!chat_open && unseen > 0, |d| {
-                                                d.child(
-                                                    div()
-                                                        .absolute()
-                                                        .top(px(-3.))
-                                                        .right(px(-4.))
-                                                        .min_w(px(16.))
-                                                        .h(px(16.))
-                                                        .px(px(4.))
-                                                        .rounded_full()
-                                                        .bg(t.danger)
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .text_size(px(10.))
-                                                        .text_color(gpui::white())
-                                                        .child(format!("{unseen}")),
-                                                )
-                                            }),
-                                    )
-                            }),
+                            .child(div().flex_1()),
                     )
                     .child(window_controls_with(
                         window,
@@ -2364,12 +2351,14 @@ impl AppRoot {
                 h_flex()
                     .h(px(72.))
                     .px(px(20.))
-                    .gap(px(12.))
                     .items_center()
-                    .justify_center()
                     .border_t_1()
                     .border_color(t.border)
                     .bg(t.canvas)
+                    // The controls sit centred between two equal halves; the
+                    // side panels' switches ride the right one.
+                    .child(div().flex_1())
+                    .child(h_flex().gap(px(12.)).items_center()
                     .child({
                         let mic_open = self.call_devices.is_some();
                         let cam_open = self.call_camera_menu;
@@ -2468,7 +2457,8 @@ impl AppRoot {
                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Leave").build(window, cx))
                             .child(icon("phone-off", 20., gpui::white()))
                             .on_click(cx.listener(|this, _, _, cx| this.end_call(cx))),
-                    ),
+                    ))
+                    .child(h_flex().flex_1().justify_end().child(self.render_panel_switches(count, t, cx))),
             )
             .into_any_element()
     }
