@@ -29,6 +29,22 @@ async fn main() -> Result<()> {
                 println!("{m:#?}");
             }
         }
+        "scopes" => {
+            // The scopes a resource's access token carries (its `scp` claim),
+            // for seeing what an audience lets us do before coding against it.
+            let resource = std::env::args().nth(2).context("scopes <resource>")?;
+            let token = client.tokens().token(&resource).await?;
+            let payload = token.split('.').nth(1).context("not a JWT")?;
+            let bytes = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, payload).context("decoding the claims")?;
+            let claims: serde_json::Value = serde_json::from_slice(&bytes)?;
+            println!("aud: {}", claims["aud"]);
+            println!("scp: {}", claims["scp"]);
+        }
+        "graph" => {
+            // A raw Graph GET, printed as it comes.
+            let path = std::env::args().nth(2).context("graph <path-and-query>")?;
+            println!("{}", client.graph_get_raw(&path).await?);
+        }
         "raw" => {
             let conv = std::env::args().nth(2).context("raw <conv> [count]")?;
             let count: u32 = std::env::args().nth(3).and_then(|n| n.parse().ok()).unwrap_or(20);
