@@ -1713,6 +1713,12 @@ impl Render for CallWindow {
                     .relative()
                     .child(app.pane_scope(Pane::Meeting, cx))
                     .capture_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| this.enter(Pane::Meeting)))
+                    // A picture pasted into the meeting's composer is staged there.
+                    .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, window, cx| {
+                        if this.paste_into_composer(window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     // Files dropped on the meeting window go to its chat.
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                         this.enter(Pane::Meeting);
@@ -3481,59 +3487,9 @@ impl Render for AppRoot {
             // Pasted images are staged on the composer; text falls through
             // to the input as usual.
             .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, window, cx| {
-                if chat!(this).selected.is_none() {
-                    return;
-                }
-                let Some(item) = cx.read_from_clipboard() else { return };
-                // A URL pasted over selected text makes that text a link.
-                let url = match item.entries() {
-                    [gpui::ClipboardEntry::String(s)] => Some(s.text().to_string()),
-                    _ => None,
-                };
-                if let Some(url) = url {
-                    if this.link_composer_selection(&url, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                }
-                // Text copied with its HTML (from a browser, a message here):
-                // the links and formatting come along, as markdown the box
-                // reads, rather than the plain text alone.
-                let markdown = item.entries().iter().find_map(|entry| match entry {
-                    gpui::ClipboardEntry::String(s) if item.entries().len() == 1 => {
-                        let html = s.metadata.as_deref()?;
-                        let has_markup = ["<a ", "<strong", "<b>", "<em", "<i>", "<code", "<li", "<blockquote", "<s>", "<del"].iter().any(|t| html.contains(t));
-                        has_markup.then(|| crate::util::html_to_markdown(html)).filter(|md| !md.trim().is_empty())
-                    }
-                    _ => None,
-                });
-                if let Some(markdown) = markdown {
-                    chat!(this).input.update(cx, |state, cx| state.insert(markdown, window, cx));
-                    cx.notify();
+                if this.paste_into_composer(window, cx) {
                     cx.stop_propagation();
-                    return;
                 }
-                let images: Vec<gpui::Image> = item
-                    .into_entries()
-                    .filter_map(|entry| match entry {
-                        gpui::ClipboardEntry::Image(image) => Some(image),
-                        _ => None,
-                    })
-                    .collect();
-                if images.is_empty() {
-                    return;
-                }
-                let first = chat!(this).pending_images.len();
-                for image in images {
-                    let dims = image_dimensions(&image.bytes);
-                    let name = format!("image.{}", image.format.extension());
-                    let anonymise = this.prefs.anonymise_file_names;
-                    chat!(this).pending_images.push(PendingImage::new(image.bytes, image.format, dims, name, anonymise));
-                }
-                // The picture goes where the caret is.
-                this.insert_image_tokens(first, window, cx);
-                cx.notify();
-                cx.stop_propagation();
             }))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;

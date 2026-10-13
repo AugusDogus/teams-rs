@@ -999,6 +999,68 @@ impl AppRoot {
             );
         gpui::deferred(zone).with_priority(1).into_any_element()
     }
+    /// Ctrl+V in a composer: a URL over selected text makes it a link,
+    /// copied HTML comes in as markdown, and pictures are staged beside
+    /// the box; plain text is left to the box. `true` when taken. The pane
+    /// is the one whose box has the keyboard, not the current one: a
+    /// keystroke bound to an action is dispatched as the action ahead of
+    /// every key listener, so the panes' key claims never see it, and the
+    /// current pane is whatever the last render left.
+    pub(super) fn paste_into_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = self.focused_pane(window, cx) else { return false };
+        self.enter(pane);
+        if chat!(self).selected.is_none() {
+            return false;
+        }
+        let Some(item) = cx.read_from_clipboard() else { return false };
+        // A URL pasted over selected text makes that text a link.
+        let url = match item.entries() {
+            [gpui::ClipboardEntry::String(s)] => Some(s.text().to_string()),
+            _ => None,
+        };
+        if let Some(url) = url {
+            if self.link_composer_selection(&url, window, cx) {
+                return true;
+            }
+        }
+        // Text copied with its HTML (from a browser, a message here):
+        // the links and formatting come along, as markdown the box
+        // reads, rather than the plain text alone.
+        let markdown = item.entries().iter().find_map(|entry| match entry {
+            gpui::ClipboardEntry::String(s) if item.entries().len() == 1 => {
+                let html = s.metadata.as_deref()?;
+                let has_markup = ["<a ", "<strong", "<b>", "<em", "<i>", "<code", "<li", "<blockquote", "<s>", "<del"].iter().any(|t| html.contains(t));
+                has_markup.then(|| crate::util::html_to_markdown(html)).filter(|md| !md.trim().is_empty())
+            }
+            _ => None,
+        });
+        if let Some(markdown) = markdown {
+            chat!(self).input.update(cx, |state, cx| state.insert(markdown, window, cx));
+            cx.notify();
+            return true;
+        }
+        let images: Vec<gpui::Image> = item
+            .into_entries()
+            .filter_map(|entry| match entry {
+                gpui::ClipboardEntry::Image(image) => Some(image),
+                _ => None,
+            })
+            .collect();
+        if images.is_empty() {
+            return false;
+        }
+        let first = chat!(self).pending_images.len();
+        for image in images {
+            let dims = image_dimensions(&image.bytes);
+            let name = format!("image.{}", image.format.extension());
+            let anonymise = self.prefs.anonymise_file_names;
+            chat!(self).pending_images.push(PendingImage::new(image.bytes, image.format, dims, name, anonymise));
+        }
+        // The picture goes where the caret is.
+        self.insert_image_tokens(first, window, cx);
+        cx.notify();
+        true
+    }
 
     /// Which chat a drag at `pos` in the main window is over: the call's
     /// chat when the call is drawn in this window with its chat panel open

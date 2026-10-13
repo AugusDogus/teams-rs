@@ -314,6 +314,11 @@ impl AppRoot {
         &self.panes[pane as usize]
     }
 
+    /// The pane whose composer has the keyboard, if one does.
+    pub(super) fn focused_pane(&self, window: &Window, cx: &App) -> Option<Pane> {
+        [Pane::Main, Pane::Meeting, Pane::Thread].into_iter().find(|p| self.chat_at(*p).input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     /// `value` back, with `pane` made current: for a request's callback,
     /// `match this.entered(pane, result) { .. }`.
     pub(super) fn entered<T>(&mut self, pane: Pane, value: T) -> T {
