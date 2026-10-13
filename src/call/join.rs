@@ -225,7 +225,10 @@ pub struct MeetingData {
 pub struct MeetingContext {
     pub group_chat: GroupChat,
     pub info: MeetingInfo,
-    pub data: MeetingData,
+    /// The code and passcode a scheduled meeting carries; a call started
+    /// in a plain group chat ("Meet now") has none, and its join (captured
+    /// 2026-10-13) sends `meetingInfo` and `groupChat` alone.
+    pub data: Option<MeetingData>,
 }
 
 impl MeetingContext {
@@ -245,10 +248,10 @@ impl MeetingContext {
                 organizer_id: s("/meetingInfo/organizerId")?,
                 tenant_id: s("/meetingInfo/tenantId").unwrap_or_default(),
             },
-            data: MeetingData {
-                meeting_code: s("/meetingData/meetingCode")?,
+            data: s("/meetingData/meetingCode").map(|meeting_code| MeetingData {
+                meeting_code,
                 passcode: s("/meetingData/passcode").unwrap_or_default(),
-            },
+            }),
         })
     }
 }
@@ -358,7 +361,7 @@ impl JoinRequest {
             },
             group_chat: params.meeting.as_ref().map(|m| m.group_chat.clone()).or(params.group_chat),
             meeting_info: params.meeting.as_ref().map(|m| m.info.clone()),
-            meeting_data: params.meeting.as_ref().map(|m| m.data.clone()),
+            meeting_data: params.meeting.as_ref().and_then(|m| m.data.clone()),
             meeting_preferences: params.meeting_preferences,
             endpoint_capabilities: 73463,
             client_endpoint_capabilities: 63928042,
@@ -461,7 +464,7 @@ mod meeting_context_tests {
         let meeting = MeetingContext {
             group_chat: GroupChat { thread_id: "19:meeting_ZjAw@thread.v2".into(), message_id: "0".into() },
             info: MeetingInfo { organizer_id: "org".into(), tenant_id: "ten".into() },
-            data: MeetingData { meeting_code: "10000000000020".into(), passcode: "Test0020".into() },
+            data: Some(MeetingData { meeting_code: "10000000000020".into(), passcode: "Test0020".into() }),
         };
         let built = JoinRequest::new(JoinParams {
             sdp_offer: "<<SDP>>".into(),
@@ -495,8 +498,41 @@ mod meeting_context_tests {
         assert_eq!(m.group_chat.thread_id, "19:meeting_ZjAw@thread.v2");
         assert_eq!(m.info.organizer_id, "a6a333f8-91b5-4a11-8a52-5cb29a269b7b");
         assert_eq!(m.info.tenant_id, "260954b1-221d-4084-8d22-48012f167824");
-        assert_eq!(m.data.meeting_code, "10000000000020");
-        assert_eq!(m.data.passcode, "Test0020");
+        let data = m.data.expect("a scheduled meeting's code");
+        assert_eq!(data.meeting_code, "10000000000020");
+        assert_eq!(data.passcode, "Test0020");
+    }
+
+    /// The attach's answer for a call started in a group chat (captured
+    /// 2026-10-13, the official client joining one): an organizer but no
+    /// meeting code, and the join into it carries no `meetingData`.
+    #[test]
+    fn a_group_chats_call_has_no_meeting_code() {
+        let resp = serde_json::json!({
+            "activeModalities": {"call": {"links": {}}, "groupChat": {"threadId": "19:9c2e4ccf22e470b0287882b00b763bcf@thread.v2", "messageId": "0"}},
+            "meetingInfo": {"organizerId": "a1bbdcf1-a2f8-4df5-bd46-e3707578a326", "tenantId": "260954b1-221d-4084-8d22-48012f167824"},
+            "meetingData": null
+        });
+        let m = MeetingContext::from_response(&resp, None).expect("a joinable call");
+        assert_eq!(m.group_chat.thread_id, "19:9c2e4ccf22e470b0287882b00b763bcf@thread.v2");
+        assert_eq!(m.info.organizer_id, "a1bbdcf1-a2f8-4df5-bd46-e3707578a326");
+        assert!(m.data.is_none());
+        let fixture: serde_json::Value = serde_json::from_str(super::tests::FIXTURE).unwrap();
+        let from: ParticipantFrom = serde_json::from_value(fixture["participants"]["from"].clone()).unwrap();
+        let built = JoinRequest::new(JoinParams {
+            sdp_offer: "<<SDP>>".into(),
+            media: Vec::new(),
+            modalities: vec!["Audio".into()],
+            from,
+            trouter_base: "https://t/callAgent/a/x".into(),
+            group_chat: None,
+            meeting: Some(m),
+            meeting_preferences: None,
+        });
+        let json = serde_json::to_value(&built).unwrap();
+        assert_eq!(json["meetingInfo"]["organizerId"], "a1bbdcf1-a2f8-4df5-bd46-e3707578a326");
+        assert_eq!(json["groupChat"]["threadId"], "19:9c2e4ccf22e470b0287882b00b763bcf@thread.v2");
+        assert!(json.get("meetingData").is_none(), "no meetingData on a group chat's call");
     }
 
     #[test]
