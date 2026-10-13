@@ -16,6 +16,7 @@ pub(super) use rich_composer::Wrap;
 mod reactions;
 use reactions::*;
 mod media;
+mod sheet_viewer;
 use media::*;
 mod search;
 mod recordings;
@@ -716,6 +717,8 @@ enum FilePreview {
     /// A video: its poster from OneDrive, when it has one. Playing is by
     /// the click.
     Video { poster: Option<Arc<gpui::Image>> },
+    /// A spreadsheet: its sheets' cells, for the card's grid and the viewer.
+    Sheet(Arc<crate::sheet::Workbook>),
     /// Nothing to show inline (too big, unreadable, not fetched).
     Unavailable(String),
 }
@@ -730,12 +733,15 @@ impl FilePreview {
         ];
         const IMAGE: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
         const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi"];
+        const SHEET: &[&str] = &["xlsx", "xlsm", "xlsb", "xls", "ods"];
         if TEXT.contains(&ext) {
             Some(PreviewKind::Text)
         } else if IMAGE.contains(&ext) {
             Some(PreviewKind::Image)
         } else if VIDEO.contains(&ext) {
             Some(PreviewKind::Video)
+        } else if SHEET.contains(&ext) {
+            Some(PreviewKind::Sheet)
         } else {
             None
         }
@@ -747,6 +753,7 @@ enum PreviewKind {
     Text,
     Image,
     Video,
+    Sheet,
 }
 
 /// A video open over the chat: fetched to the cache, then played.
@@ -780,6 +787,16 @@ struct TextViewer {
     lines: std::rc::Rc<Vec<SharedString>>,
     truncated: bool,
     url: String,
+}
+
+/// A spreadsheet open over the chat: its sheets, the one showing.
+#[derive(Clone)]
+struct SheetViewer {
+    title: String,
+    ext: String,
+    url: String,
+    workbook: Arc<crate::sheet::Workbook>,
+    sheet_ix: usize,
 }
 
 /// Any other file staged to send: it goes to OneDrive, then into the
@@ -1193,6 +1210,7 @@ pub struct AppRoot {
     link_thumbs: HashMap<String, Option<Arc<gpui::Image>>>,
     /// A text file open in full over the chat.
     text_viewer: Option<TextViewer>,
+    sheet_viewer: Option<SheetViewer>,
     /// A video playing, in its card or over the chat.
     video_player: Option<VideoPlayerView>,
     /// The player's picture as resolved for the frame being drawn.
@@ -2315,6 +2333,7 @@ impl AppRoot {
             file_previews: HashMap::new(),
             link_thumbs: HashMap::new(),
             text_viewer: None,
+            sheet_viewer: None,
             video_player: None,
             player_frame: None,
             presence_by_id: HashMap::new(),
@@ -3641,6 +3660,7 @@ impl Render for AppRoot {
             .when_some(self.new_event.clone(), |d, draft| d.child(self.render_new_event(draft, window, cx)))
             .when_some(self.recap.clone(), |d, view| d.child(self.render_recap(&view, cx)))
             .when_some(self.text_viewer.clone(), |d, view| d.child(self.render_text_viewer(&view, cx)))
+            .when_some(self.sheet_viewer.clone(), |d, view| d.child(self.render_sheet_viewer(&view, cx)))
             .when(self.video_player.as_ref().is_some_and(|v| !v.inline), |d| d.child(self.render_video_player(player_image.clone(), cx)))
             .when(self.call.is_some() && !self.call_in_own_window(), |d| d.child(self.render_call_overlay(window, cx)))
             .when(self.prejoin.is_some() && !self.call_in_own_window(), |d| d.child(self.render_prejoin(window, cx)));

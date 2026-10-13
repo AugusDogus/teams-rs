@@ -10,6 +10,7 @@ pub mod notify;
 pub mod openvsx;
 pub mod player;
 pub mod realtime;
+pub mod sheet;
 pub mod store;
 pub mod theme;
 pub mod ui;

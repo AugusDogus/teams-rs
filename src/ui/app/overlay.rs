@@ -206,6 +206,7 @@ impl Overlay {
 pub(in crate::ui) enum Layer {
     VideoPlayer,
     TextViewer,
+    SheetViewer,
     Recap,
     ImageMenu,
     Lightbox,
@@ -235,13 +236,14 @@ pub(in crate::ui) enum Layer {
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 27] = [
+    const STACK: [Layer; 28] = [
         Layer::MattingSetup,
         Layer::AddMemberDialog,
         Layer::LinkMenu,
         Layer::SnoozeMenu,
         Layer::VideoPlayer,
         Layer::TextViewer,
+        Layer::SheetViewer,
         Layer::Recap,
         Layer::ImageMenu,
         Layer::Lightbox,
@@ -271,6 +273,7 @@ impl AppRoot {
         match layer {
             Layer::VideoPlayer => self.video_player.as_ref().is_some_and(|v| !v.inline),
             Layer::TextViewer => self.text_viewer.is_some(),
+            Layer::SheetViewer => self.sheet_viewer.is_some(),
             Layer::Recap => self.recap.is_some(),
             Layer::ImageMenu => self.image_menu.is_some(),
             Layer::Lightbox => self.lightbox.is_some(),
@@ -311,6 +314,10 @@ impl AppRoot {
             Layer::VideoPlayer => self.video_player = None,
             Layer::TextViewer => {
                 self.text_viewer = None;
+                chat!(self).autoscroll = None;
+            }
+            Layer::SheetViewer => {
+                self.sheet_viewer = None;
                 chat!(self).autoscroll = None;
             }
             Layer::Recap => self.recap = None,

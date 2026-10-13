@@ -1,6 +1,9 @@
 use super::messages::CodeBlock;
 use super::*;
 
+/// The height of a text-like or spreadsheet file card's inline preview.
+pub(super) const TEXT_H: f32 = 214.;
+
 impl AppRoot {
     /// Fetch the full-resolution rendition of an image for the lightbox (the
     /// inline `imgo` view is downscaled). Cached on disk like the inline one.
@@ -196,6 +199,7 @@ impl AppRoot {
                     let cap: u64 = match kind {
                         PreviewKind::Text => 512 * 1024,
                         PreviewKind::Image => 20 * 1024 * 1024,
+                        PreviewKind::Sheet => 15 * 1024 * 1024,
                         PreviewKind::Video => u64::MAX,
                     };
                     if info.size > cap {
@@ -229,6 +233,10 @@ impl AppRoot {
                                 let format = guess_image_format(&bytes);
                                 FilePreview::Video { poster: Some(Arc::new(gpui::Image::from_bytes(format, bytes))) }
                             }
+                            PreviewKind::Sheet => match crate::sheet::Workbook::parse(bytes) {
+                                Ok(book) => FilePreview::Sheet(Arc::new(book)),
+                                Err(e) => FilePreview::Unavailable(format!("Couldn't read the spreadsheet: {e:#}")),
+                            },
                         },
                         Ok(None) => FilePreview::Unavailable("Too big to show here".into()),
                         Err(e) => FilePreview::Unavailable(format!("Couldn't fetch: {e:#}")),
@@ -1018,7 +1026,6 @@ impl AppRoot {
                         .child(label)
                         .into_any_element()
                 };
-                const TEXT_H: f32 = 214.;
                 const IMAGE_W: f32 = 360.;
                 const IMAGE_H: f32 = 240.;
                 let video_tile = |poster: Option<Arc<gpui::Image>>| {
@@ -1085,9 +1092,10 @@ impl AppRoot {
                         (Some(self.render_inline_video(view, t, cx)), true)
                     }
                     (Some(FilePreview::Video { poster }), _) => (Some(video_tile(poster.clone())), true),
-                    (Some(FilePreview::Unavailable(why)), Some(PreviewKind::Text)) => (Some(skeleton(None, TEXT_H, why.clone())), true),
+                    (Some(FilePreview::Sheet(book)), _) => (Some(self.render_sheet_card(book, t)), true),
+                    (Some(FilePreview::Unavailable(why)), Some(PreviewKind::Text) | Some(PreviewKind::Sheet)) => (Some(skeleton(None, TEXT_H, why.clone())), true),
                     (Some(FilePreview::Unavailable(why)), Some(PreviewKind::Image)) => (Some(skeleton(Some(IMAGE_W), IMAGE_H, why.clone())), true),
-                    (_, Some(PreviewKind::Text)) => (Some(skeleton(None, TEXT_H, "Loading preview…".into())), true),
+                    (_, Some(PreviewKind::Text) | Some(PreviewKind::Sheet)) => (Some(skeleton(None, TEXT_H, "Loading preview…".into())), true),
                     (_, Some(PreviewKind::Image)) => (Some(skeleton(Some(IMAGE_W), IMAGE_H, "Loading preview…".into())), true),
                     (_, Some(PreviewKind::Video)) if !pending => (Some(video_tile(None)), true),
                     _ => (None, false),
@@ -1107,6 +1115,10 @@ impl AppRoot {
                         truncated: *truncated,
                         url: file.url.clone(),
                     }),
+                    _ => None,
+                };
+                let sheet = match &preview {
+                    Some(FilePreview::Sheet(book)) => Some(SheetViewer { title: file.name.clone(), ext: file.ext.clone(), url: file.url.clone(), workbook: book.clone(), sheet_ix: 0 }),
                     _ => None,
                 };
                 let lightbox_key = matches!(preview, Some(FilePreview::Image(_))).then(|| format!("file:{}", file.url));
@@ -1189,6 +1201,8 @@ impl AppRoot {
                         if let Some(view) = &viewer {
                             this.text_viewer = Some(view.clone());
                             uniform_target(&this.viewer_scroll).set_offset(gpui::point(px(0.), px(0.)));
+                        } else if let Some(view) = &sheet {
+                            this.open_sheet_viewer(view.clone());
                         } else if let Some((card, poster)) = &video {
                             this.open_video(card.clone(), poster.clone(), true, cx);
                             return;
