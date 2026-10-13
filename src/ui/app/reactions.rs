@@ -566,16 +566,15 @@ impl AppRoot {
     /// catalog's categories; with one, whatever matches by name, shortcut
     /// or keyword. Before the catalog has loaded, the built-in set.
     pub(super) fn emoji_picker_rows(&self, mine: &[String], for_composer: bool) -> Vec<PickerRow> {
+        // The same art a badge draws the key with: the bundled picture
+        // for the built-in six, a custom emoji's, else the CDN's.
         let cell = |key: &str| PickerCell {
             key: key.to_string(),
             on: mine.iter().any(|k| k == key),
-            art: if key.contains(';') {
-                match self.reaction_images.get(key) {
-                    Some(img) => PickerArt::Image(img.clone()),
-                    None => PickerArt::Pending,
-                }
-            } else {
-                PickerArt::Cdn(emoticon_art_url(key))
+            art: match self.reaction_images.get(key) {
+                Some(img) => PickerArt::Image(img.clone()),
+                None if key.contains(';') => PickerArt::Pending,
+                None => PickerArt::Cdn(emoticon_art_url(key)),
             },
         };
         let q = self.emoji_query.trim().to_lowercase();
@@ -772,24 +771,35 @@ pub(super) fn reaction_fallback(key: &str) -> &'static str {
     REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| *g).unwrap_or("👍")
 }
 
-/// A reaction key drawn at `size`: its artwork, else (custom emoji, whose
-/// art is still on its way) an empty slot, else the catalog's Unicode.
+/// A reaction key drawn at `size`: the bundled picture for the built-in
+/// six, a custom emoji's picture (an empty slot while it is on its way),
+/// else the CDN's Fluent picture, the same art a message draws the emoji
+/// with. The system's emoji font is never used here: its thumbs up is not
+/// Teams', and a reaction must look like the message it is on.
 pub(super) fn reaction_face(
     images: &HashMap<String, Arc<gpui::Image>>,
-    unicode: &HashMap<String, String>,
+    _unicode: &HashMap<String, String>,
     key: &str,
     size: f32,
 ) -> AnyElement {
     match images.get(key) {
         Some(img) => gpui::img(img.clone()).size(px(size)).into_any_element(),
         None if key.contains(';') => div().size(px(size)).into_any_element(),
-        None => div().text_size(px(size - 2.)).child(glyph_for(unicode, key)).into_any_element(),
+        None => gpui::img(gpui::SharedUri::from(emoticon_art_url(key))).size(px(size)).into_any_element(),
     }
 }
 
-/// The CDN's static 40 px frame of a Fluent emoji.
+/// The CDN's static 40 px frame of a Fluent emoji. A reaction's `like` is
+/// drawn as the plain thumb (`yes`, what a message's thumbs up is): the
+/// CDN's `like` emoticon is a face giving a thumbs up, which is not what
+/// the official client shows for the reaction.
 pub(super) fn emoticon_art_url(key: &str) -> String {
-    super::html::emoticon_asset_url(key, "40_f")
+    let key = match super::html::split_tone(key) {
+        ("like", Some(n)) => format!("yes-tone{n}"),
+        ("like", None) => "yes".to_string(),
+        _ => key.to_string(),
+    };
+    super::html::emoticon_asset_url(&key, "40_f")
 }
 
 /// A key's Unicode from `unicode` (the catalog's), a toned key's from its
@@ -884,4 +894,16 @@ pub(super) fn emoji_strip_to_gif(strip: &[u8], matte: [u8; 3]) -> Result<Vec<u8>
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_like_reaction_draws_the_plain_thumb() {
+        assert!(emoticon_art_url("like").ends_with("/emoticons/yes/default/40_f.png"));
+        assert!(emoticon_art_url("like-tone3").ends_with("/emoticons/yes/default/40_f_s4.png"));
+        assert!(emoticon_art_url("heart").ends_with("/emoticons/heart/default/40_f.png"));
+    }
 }
