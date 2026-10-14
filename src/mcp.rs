@@ -202,6 +202,8 @@ struct MessageOut {
     /// `message`, or the event kind for a call, a membership change and
     /// the like.
     kind: String,
+    /// The body as markdown: code blocks as fences with their language,
+    /// marks as the usual markers, links as `[text](url)`, quotes as `> `.
     text: String,
     edited: bool,
     /// Ids of the pictures in the message, for get_image.
@@ -296,7 +298,7 @@ impl TeamsMcp {
         json_result(&teams)
     }
 
-    #[tool(description = "The latest messages of a chat or channel, newest first, as plain text with the ids of any pictures.")]
+    #[tool(description = "The latest messages of a chat or channel, newest first, as markdown (code blocks fenced, links as [text](url)) with the ids of any pictures.")]
     async fn read_messages(&self, Parameters(args): Parameters<ReadMessagesArgs>) -> Result<CallToolResult, McpError> {
         let limit = args.limit.unwrap_or(30).clamp(1, 100);
         let messages = self.client.get_messages(&args.conversation_id, limit).await.map_err(|e| failed("reading messages", e))?;
@@ -310,7 +312,7 @@ impl TeamsMcp {
                     Some(other) => other.to_string(),
                 };
                 // An event's body is the service's XML, no use to a reader.
-                let text = if kind == "message" { crate::util::html_to_text(&html) } else { String::new() };
+                let text = if kind == "message" { crate::util::html_to_markdown(&html) } else { String::new() };
                 MessageOut {
                     id: m.id,
                     sender: m.imdisplayname.unwrap_or_default(),
