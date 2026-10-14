@@ -170,6 +170,8 @@ enum Line<'a> {
     Item { level: usize, ordered: bool, text: &'a str },
     /// A `> ` line: part of a quote.
     Quote(&'a str),
+    /// A code block: already markup, kept as it is.
+    Block(&'a str),
     Text(&'a str),
 }
 
@@ -189,6 +191,9 @@ fn classify(line: &str) -> Line<'_> {
     // The body is escaped by now: a `>` reads `&gt;`.
     if let Some(text) = trimmed.strip_prefix("&gt; ").or_else(|| (trimmed == "&gt;").then_some("")) {
         return Line::Quote(text);
+    }
+    if line.starts_with(CODE_BLOCK_START) {
+        return Line::Block(line);
     }
     Line::Text(line)
 }
@@ -236,6 +241,12 @@ fn wrap_blocks(body: &str) -> String {
                 flush_paragraph(&mut out, &mut paragraph);
                 flush_list(&mut out, &mut items);
                 quote.push(text);
+            }
+            Line::Block(html) => {
+                flush_paragraph(&mut out, &mut paragraph);
+                flush_list(&mut out, &mut items);
+                flush_quote(&mut out, &mut quote);
+                out.push_str(html);
             }
             Line::Text(text) => {
                 flush_list(&mut out, &mut items);
@@ -566,9 +577,77 @@ pub fn compose_html_mentions(text: &str, mentions: &[Mention]) -> (String, Optio
     (html, property)
 }
 
-/// The formatted body of `text`: code spans, links and marks, line breaks
-/// still as newlines.
+/// The formatted body of `text`: fenced code blocks, then code spans,
+/// links and marks, line breaks still as newlines (a code block is one
+/// line of the body, its own breaks as `<br>`).
 fn compose_body(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, language, code, after)) = fenced_block(rest) {
+        out.push_str(&compose_inline(before));
+        out.push_str(&code_block_html(language, code));
+        if !after.is_empty() {
+            out.push('\n');
+        }
+        rest = after;
+    }
+    out.push_str(&compose_inline(rest));
+    out
+}
+
+/// The first fenced code block of `text`: the text before it, its
+/// language (the rest of the opening line, empty when none), its code and
+/// the text after it. A fence is three backticks starting a line, closed
+/// by three on a line of their own; an unclosed one is ordinary text.
+fn fenced_block(text: &str) -> Option<(&str, &str, &str, &str)> {
+    let mut from = 0;
+    loop {
+        let start = from + text[from..].find("```")?;
+        if start == 0 || text[..start].ends_with('\n') {
+            let line_end = text[start..].find('\n').map(|i| start + i);
+            let language = line_end.map(|end| text[start + 3..end].trim()).unwrap_or("");
+            if let Some(line_end) = line_end.filter(|_| !language.contains('`') && !language.contains(char::is_whitespace)) {
+                // The closing fence: a line of three backticks and
+                // nothing else.
+                let body = &text[line_end + 1..];
+                let mut at = 0;
+                loop {
+                    let eol = body[at..].find('\n').map_or(body.len(), |i| at + i);
+                    if body[at..eol].trim_end() == "```" {
+                        let code = body[..at].strip_suffix('\n').unwrap_or("");
+                        let after = body.get(eol + 1..).unwrap_or("");
+                        return Some((&text[..start], language, code, after));
+                    }
+                    if eol == body.len() {
+                        break;
+                    }
+                    at = eol + 1;
+                }
+            }
+        }
+        from = start + 3;
+    }
+}
+
+/// A code block as the official client sends one: its editor placeholder
+/// paragraph, then `<pre class="language-x">` with the code's spaces as
+/// `&nbsp;` and its line breaks as `<br>` (captured 2026-10-12).
+fn code_block_html(language: &str, code: &str) -> String {
+    let language = if language.is_empty() { "plaintext" } else { language };
+    let id = format!("codeBlockEditor-{}", uuid::Uuid::new_v4());
+    let code = escape(code).replace(' ', "&nbsp;").replace('\n', "<br>");
+    format!(
+        "<p itemtype=\"http://schema.skype.com/CodeBlockEditor\" id=\"{id}\">&nbsp;</p>\
+         <pre class=\"language-{language} skipProofing\" itemid=\"{id}\" spellcheck=\"false\"><code>{code}</code></pre>"
+    )
+}
+
+/// Marks the composer put on the start of a line that is a block of its
+/// own, not paragraph text.
+const CODE_BLOCK_START: &str = "<p itemtype=\"http://schema.skype.com/CodeBlockEditor\"";
+
+/// Code spans, links and marks of a stretch of text with no fenced block.
+fn compose_inline(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     // Code spans first: nothing inside them formats.
@@ -1353,6 +1432,33 @@ mod compose_tests {
     }
 
     #[test]
+    fn fenced_code_becomes_a_teams_code_block() {
+        use super::html_to_markdown;
+        let html = compose_html("send:\n```json\n{\n  \"a\": **1**\n}\n```\nthen *go*");
+        let (before, rest) = html.split_once("<p itemtype=\"http://schema.skype.com/CodeBlockEditor\" id=\"codeBlockEditor-").unwrap();
+        assert_eq!(before, "<p>send:</p>");
+        let (id, rest) = rest.split_once('"').unwrap();
+        assert_eq!(id.len(), 36);
+        assert_eq!(
+            rest,
+            format!(">&nbsp;</p><pre class=\"language-json skipProofing\" itemid=\"codeBlockEditor-{id}\" spellcheck=\"false\"><code>{{<br>&nbsp;&nbsp;\"a\":&nbsp;**1**<br>}}</code></pre><p>then <em>go</em></p>")
+        );
+        // No language: plaintext, as the official client names it. The
+        // block reads back as the fence it was typed as.
+        let html = compose_html("```\nx <y>\n```");
+        assert!(html.contains("<pre class=\"language-plaintext skipProofing\"") && html.contains("<code>x&nbsp;&lt;y&gt;</code>"), "{html}");
+        assert_eq!(html_to_markdown(&html), "```\nx <y>\n```");
+        assert_eq!(compose_html(&html_to_markdown(&compose_html("```rs\nlet a = 1;\n```"))).contains("language-rs"), true);
+    }
+
+    #[test]
+    fn an_unclosed_or_inline_fence_stays_literal() {
+        assert_eq!(compose_html("```json\n{}"), "<p>```json<br>{}</p>");
+        assert_eq!(compose_html("a ```b``` c"), "<p>a ```b``` c</p>");
+        assert_eq!(compose_html("```not a language\nx\n```"), "<p>```not a language<br>x<br>```</p>");
+    }
+
+    #[test]
     fn urls_link_and_never_reformat() {
         assert_eq!(compose_html("see https://x.dev/a_b?q=1&r=2."),
             "<p>see <a href=\"https://x.dev/a_b?q=1&amp;r=2\">https://x.dev/a_b?q=1&amp;r=2</a>.</p>");
@@ -1628,7 +1734,8 @@ fn markdown_lines(html: &str) -> Vec<String> {
             BodySegment::Code { language, code } => {
                 out.push('\n');
                 out.push_str("```");
-                out.push_str(language.as_deref().unwrap_or(""));
+                // Teams names a block with no language plaintext.
+                out.push_str(language.as_deref().filter(|l| *l != "plaintext").unwrap_or(""));
                 out.push('\n');
                 out.push_str(&code);
                 out.push_str("\n```\n");
