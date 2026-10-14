@@ -51,6 +51,10 @@ pub struct MailMessage {
     pub received_date_time: String,
     #[serde(default)]
     pub is_read: bool,
+    /// Not sent: a message still being written (in Drafts, or anywhere
+    /// a draft is kept).
+    #[serde(default)]
+    pub is_draft: bool,
     #[serde(default)]
     pub has_attachments: bool,
     #[serde(default)]
@@ -99,7 +103,7 @@ struct Page<T> {
     value: Vec<T>,
 }
 
-const LIST_FIELDS: &str = "id,subject,from,toRecipients,receivedDateTime,isRead,hasAttachments,bodyPreview,webLink";
+const LIST_FIELDS: &str = "id,subject,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,bodyPreview,webLink";
 
 fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -168,12 +172,13 @@ mod tests {
 
     #[test]
     fn a_graph_message_parses() {
-        let text = r#"{"value":[{"id":"AAMk","subject":"Hi","from":{"emailAddress":{"name":"Julian","address":"k@x"}},"toRecipients":[{"emailAddress":{"name":"Augie","address":"a@x"}}],"receivedDateTime":"2026-10-13T15:00:00Z","isRead":false,"hasAttachments":true,"bodyPreview":"Hello","webLink":"https://outlook/x"}]}"#;
+        let text = r#"{"value":[{"id":"AAMk","subject":"Hi","from":{"emailAddress":{"name":"Julian","address":"k@x"}},"toRecipients":[{"emailAddress":{"name":"Augie","address":"a@x"}}],"receivedDateTime":"2026-10-13T15:00:00Z","isRead":false,"isDraft":true,"hasAttachments":true,"bodyPreview":"Hello","webLink":"https://outlook/x"}]}"#;
         let page: Page<MailMessage> = serde_json::from_str(text).unwrap();
         let m = &page.value[0];
         assert_eq!(m.subject, "Hi");
         assert_eq!(m.from.as_ref().unwrap().email_address.address, "k@x");
         assert_eq!(m.to_recipients[0].email_address.name, "Augie");
+        assert!(m.is_draft);
         assert!(m.has_attachments && !m.is_read);
     }
 

@@ -141,6 +141,8 @@ struct MailOut {
     to: Vec<String>,
     received: String,
     read: bool,
+    /// Not sent: still being written, whatever folder it sits in.
+    draft: bool,
     has_attachments: bool,
     preview: String,
 }
@@ -155,6 +157,8 @@ struct MailFullOut {
     cc: Vec<String>,
     received: String,
     read: bool,
+    /// Not sent: still being written, whatever folder it sits in.
+    draft: bool,
     text: String,
     attachments: Vec<AttachmentOut>,
     web_link: String,
@@ -182,6 +186,7 @@ fn mail_out(m: crate::api::mail::MailMessage) -> MailOut {
         to: m.to_recipients.iter().map(address).collect(),
         received: m.received_date_time,
         read: m.is_read,
+        draft: m.is_draft,
         has_attachments: m.has_attachments,
         preview: m.body_preview,
     }
@@ -389,7 +394,7 @@ impl TeamsMcp {
         json_result(&out)
     }
 
-    #[tool(description = "Search the mailbox; hits come as mail_list lists them, best match first.")]
+    #[tool(description = "Search the mailbox, drafts included (a hit with draft true was never sent); hits come as mail_list lists them, best match first.")]
     async fn mail_search(&self, Parameters(args): Parameters<MailSearchArgs>) -> Result<CallToolResult, McpError> {
         let limit = args.limit.unwrap_or(25).clamp(1, 100);
         let messages = self.client.mail_search(&args.query, limit).await.map_err(|e| failed("searching mail", e))?;
@@ -418,6 +423,7 @@ impl TeamsMcp {
             cc: m.cc_recipients.iter().map(address).collect(),
             received: m.received_date_time,
             read: m.is_read,
+            draft: m.is_draft,
             text,
             attachments: attachments
                 .into_iter()
