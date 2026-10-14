@@ -149,6 +149,36 @@ pub struct LoopFile {
     pub share_link: String,
 }
 
+impl LoopFile {
+    /// The container a Loop sharing link names, read from the link itself
+    /// (captured 2026-10-07): its `nav` parameter, percent-encoded base64
+    /// of a query string, carries the drive (`d`) and item (`f`) the web
+    /// client opens the container with, so no share lookup is needed.
+    /// None when the link carries no such ids.
+    pub fn from_link(link: &str) -> Option<LoopFile> {
+        use base64::Engine as _;
+        let host = link.split('/').nth(2).filter(|h| !h.is_empty())?.to_string();
+        let query = link.split_once('?')?.1;
+        let nav = query.split('&').find_map(|p| p.strip_prefix("nav="))?;
+        let nav = crate::util::percent_decode(nav);
+        let nav = base64::engine::general_purpose::STANDARD_NO_PAD.decode(nav.trim_end_matches('=')).ok()?;
+        let nav = String::from_utf8(nav).ok()?;
+        let field = |name: &str| {
+            nav.split('&')
+                .find_map(|p| p.strip_prefix(name).and_then(|p| p.strip_prefix('=')))
+                .map(crate::util::percent_decode)
+                .filter(|v| !v.is_empty())
+        };
+        Some(LoopFile {
+            host,
+            drive_id: field("d")?,
+            item_id: field("f")?,
+            name: String::new(),
+            share_link: link.to_string(),
+        })
+    }
+}
+
 impl TeamsClient {
     pub fn new(tokens: Arc<TokenManager>) -> Self {
         Self {
@@ -2608,6 +2638,17 @@ impl TeamsClient {
         self.meeting_notes_link(thread_id, ical_uid, organizer_id, false).await
     }
 
+    /// The container a Loop sharing link names: from the link's own
+    /// `nav` ids when it carries them (what the web client does; Graph
+    /// refuses a notes link in a colleague's OneDrive with 403 accessDenied
+    /// though the container itself opens), else through Graph's shares.
+    pub async fn loop_file(&self, link: &str) -> Result<LoopFile> {
+        match LoopFile::from_link(link) {
+            Some(file) => Ok(file),
+            None => self.resolve_share(link).await,
+        }
+    }
+
     /// Resolve a sharing link to the drive item it points at, through
     /// Graph's shares (the link, base64url, as the share id).
     pub async fn resolve_share(&self, link: &str) -> Result<LoopFile> {
@@ -3101,5 +3142,23 @@ mod folder_request_tests {
         .unwrap();
         let actions = vec![serde_json::json!({ "action": "AddFolder", "itemId": "19:a@unq.gbl.spaces" })];
         assert_eq!(folder_request_body(1788284488066, actions, Some("Propmatic")), expected);
+    }
+
+    #[test]
+    fn a_loop_link_names_its_drive_and_item_in_nav() {
+        // nav: base64 of s=%2Fpersonal%2Fsomeone_example_com&d=b!drive&f=01ITEM&c=%2F&fluid=1
+        let link = "https://example-my.sharepoint.com/:fl:/g/personal/someone_example_com/IQAbc?nav=cz0lMkZwZXJzb25hbCUyRnNvbWVvbmVfZXhhbXBsZV9jb20mZD1iIWRyaXZlJmY9MDFJVEVNJmM9JTJGJmZsdWlkPTE%3D";
+        let file = LoopFile::from_link(link).expect("ids in the link");
+        assert_eq!(file.host, "example-my.sharepoint.com");
+        assert_eq!(file.drive_id, "b!drive");
+        assert_eq!(file.item_id, "01ITEM");
+        assert_eq!(file.share_link, link);
+    }
+
+    #[test]
+    fn a_link_without_nav_ids_needs_the_share_lookup() {
+        assert!(LoopFile::from_link("https://example-my.sharepoint.com/:fl:/g/personal/someone/IQAbc").is_none());
+        // nav without d and f
+        assert!(LoopFile::from_link("https://example-my.sharepoint.com/:fl:/g/personal/someone/IQAbc?nav=cz0lMkZwZXJzb25hbA").is_none());
     }
 }

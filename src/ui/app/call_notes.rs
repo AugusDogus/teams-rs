@@ -92,7 +92,7 @@ impl AppRoot {
                 let Some(link) = client.find_meeting_notes_link(&thread, &ical, &organizer).await? else {
                     return Ok(None);
                 };
-                let file = client.resolve_share(&link).await?;
+                let file = client.loop_file(&link).await?;
                 let snapshot = client.loop_snapshot(&file).await?;
                 let text = crate::notes::text_from_snapshot(&snapshot.bytes)?;
                 Ok(Some(NotesRead { file, text, epoch: snapshot.epoch }))

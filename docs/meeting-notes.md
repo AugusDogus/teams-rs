@@ -32,9 +32,17 @@ notes resource names both (`metadata.iCalUid` the master,
 
 ## Resolving the link
 
-Graph: `GET /v1.0/shares/u!<base64url(link)>?expand=driveitem(select=id,name,
-webDavUrl,parentReference)`. The drive item's id, `parentReference.driveId`
-and the host of `webDavUrl` locate the container.
+The link itself names the container (captured 2026-10-07, the web client
+opening a colleague's notes): its `nav` parameter is percent-encoded base64
+of a query string, `s=/personal/<user>&d=<drive id>&f=<item id>&c=/&fluid=1
+&a=Teams&p=@fluidx/loop-page-container`; `d` and `f` with the link's host
+are all the op-stream requests need (`LoopFile::from_link`). Graph's
+shares (`GET /v1.0/shares/u!<base64url(link)>?expand=driveitem(…)`) is
+the fallback for a link without them; asked for a notes page in a
+colleague's OneDrive it answers 403 `accessDenied` ("the sharing link no
+longer exists, or you do not have permission") though the container opens,
+which is why the panel had failed on every meeting whose notes someone
+else started.
 
 ## Reading the container
 

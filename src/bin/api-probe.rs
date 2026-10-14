@@ -75,7 +75,7 @@ async fn main() -> Result<()> {
             println!("iCalUid {ical}\norganizer {organizer}");
             let link = client.find_meeting_notes_link(&thread, ical, organizer).await?.context("the meeting has no notes")?;
             println!("notes link {link}");
-            let file = client.resolve_share(&link).await?;
+            let file = client.loop_file(&link).await?;
             println!("file {} on {} drive {} item {}", file.name, file.host, file.drive_id, file.item_id);
             let snapshot = client.loop_snapshot(&file).await?;
             println!("snapshot {} bytes, epoch {:?}", snapshot.bytes.len(), snapshot.epoch);
