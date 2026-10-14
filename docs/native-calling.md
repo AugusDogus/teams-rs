@@ -226,6 +226,26 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   web client), which silently ended all call notifications four minutes in;
   both Trouter connections now ping every 30 s.
 
+- [ ] **Several cameras at once** (built 2026-10-14, not yet seen live).
+  The offer had two video sections, one camera and the share, so only one
+  remote camera showed and the newest source took the slot from whoever
+  was on it. The official client offers a meeting eleven video sections
+  (mids 1 to 10 `main-video`, 1 to 6 sendrecv, the rest recvonly; mid 11
+  `applicationsharing-video`) and its join lists mids 1 to 6 and 11; a
+  direct call gets one camera section and the share. Ours now offers a
+  meeting six camera sections and the share (`media::VideoSlots`), a
+  direct call one of each, an answered offer whatever the caller sent;
+  the session subscribes each remote camera onto a camera slot of its own
+  (newest sources first when there are more cameras than slots, a slot
+  keeping its source while it stays wanted) and incoming video ssrcs are
+  mapped to their slot by the answered section's `x-ssrc-range` (the
+  SFU's ssrcs fall inside it: 1002 in 1001..1100) rather than by arrival
+  order. A remote share is keyed `REMOTE_SHARE` whatever slot carried it.
+  The first attempt at extra camera sections (before source requests went
+  over the control plane) came back rejected; a slot the answer names no
+  `x-source-streamid` for is left unused and the log says which slots the
+  answer kept, so a live test tells whether the SFU takes them now.
+
 - [x] **Meeting window + settings.** Preferences persist in
   `~/.cache/teams-client/prefs.json` (`ui::app::Prefs`: theme, "open meetings
   in a separate window", default on; theme System/Light/Dark) behind a

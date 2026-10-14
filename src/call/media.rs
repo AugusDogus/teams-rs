@@ -71,18 +71,67 @@ const RENDER_HOT_FRAMES: u32 = 50;
 const RENDER_HOT_ENERGY: f32 = 1e-5;
 /// How often the send side reports what the mic gate has been doing.
 const MIC_REPORT_EVERY: Duration = Duration::from_secs(10);
-/// Video channels we negotiate: Teams mid 1 is the `main-video` channel (our
-/// camera out, a remote camera in), mid 2 is `applicationsharing-video`
-/// (screen share). Teams accepted only the first main-video channel and the
-/// share channel when more were offered; multi-party video needs the extra
-/// channels unlocked (TODO: learn what the web client does to get 6).
-pub const VIDEO_SLOTS: usize = 2;
+/// Video channels we negotiate: a Teams slot is the 1-based mid of one of
+/// the offer's video sections, in its order. Mid 1 (label `main-video`)
+/// carries our camera out and a remote camera in, the sections after it
+/// more remote cameras, and the last (label `applicationsharing-video`)
+/// the screen share; how many there are is the call's [`VideoSlots`].
 pub const CAMERA_SLOT: usize = 1;
-pub const SHARE_SLOT: usize = 2;
 /// Local camera preview is published under this key in [`VideoState`].
 pub const LOCAL_PREVIEW: usize = 0;
+/// A remote screen share, decoded, under this key: whichever slot it came
+/// in on, so a viewer need not know the call's layout.
+pub const REMOTE_SHARE: usize = usize::MAX - 1;
 /// Our own screen share, as sent, under this key (so the sharer sees it too).
 pub const LOCAL_SHARE: usize = usize::MAX;
+
+/// How many video sections a call's offer has, as the official client
+/// sizes them (captured 2026-10-14): the cameras first, the share last. A
+/// meeting offers six camera sections and the share (its join lists mids
+/// 1 to 6 and 11; the four recvonly sections between we leave out), a
+/// direct call one of each. When more than one camera section was first
+/// offered (before source requests went over the control plane) Teams
+/// answered the extras rejected, so a slot the answer gives no
+/// `x-source-streamid` is simply never subscribed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoSlots {
+    pub cameras: usize,
+}
+
+impl VideoSlots {
+    pub const MEETING: VideoSlots = VideoSlots { cameras: 6 };
+    pub const DIRECT: VideoSlots = VideoSlots { cameras: 1 };
+
+    /// The layout of an offer with `sections` video sections (a caller's).
+    pub fn of_sections(sections: usize) -> VideoSlots {
+        VideoSlots { cameras: sections.saturating_sub(1) }
+    }
+
+    /// The share slot: the last section.
+    pub fn share(self) -> usize {
+        self.cameras + 1
+    }
+
+    pub fn count(self) -> usize {
+        self.cameras + 1
+    }
+
+    /// The camera slots, [`CAMERA_SLOT`] first.
+    pub fn cameras(self) -> std::ops::RangeInclusive<usize> {
+        1..=self.cameras
+    }
+
+    /// Every slot, cameras then the share.
+    pub fn all(self) -> std::ops::RangeInclusive<usize> {
+        1..=self.count()
+    }
+}
+
+impl Default for VideoSlots {
+    fn default() -> Self {
+        VideoSlots::MEETING
+    }
+}
 
 /// How to feed the send side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -195,6 +244,8 @@ pub struct MediaOptions {
     /// instead of making one: the session's mids and codecs are the
     /// offerer's, and `local_sdp` is our answer.
     pub remote_offer: Option<String>,
+    /// The video sections to offer (an answered offer brings its own).
+    pub slots: VideoSlots,
 }
 
 /// The audio mid and the video mids an offer names, in its order.
@@ -219,6 +270,8 @@ fn offered_mids(offer: &str) -> (Option<Mid>, Vec<Mid>) {
 /// A live media session. Drop to stop everything.
 pub struct RustMedia {
     offer: String,
+    /// The video sections as negotiated.
+    slots: VideoSlots,
     cmd_tx: mpsc::Sender<Cmd>,
     connected: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
@@ -297,7 +350,7 @@ impl RustMedia {
             None => log::warn!("ice: no server-reflexive address (STUN answered nothing); only the host candidate {local_addr} is offered"),
         }
         socket.set_read_timeout(Some(Duration::from_millis(20))).context("socket read timeout")?;
-        let (mid, video_mids, data_cid, offer_text, pending) = match &opts.remote_offer {
+        let (mid, video_mids, data_cid, offer_text, pending, slots) = match &opts.remote_offer {
             // Answering: the offer's sections are ours to mirror. Its audio
             // mid carries the call; its video mids are the slots in order;
             // its data channel is the caller's to open, not our control
@@ -309,7 +362,8 @@ impl RustMedia {
                 let audio = audio.context("the caller's offer has no audio")?;
                 let answer_text = answer.to_sdp_string();
                 log::info!("str0m answer: {} bytes, audio mid={audio}, {} video mids", answer_text.len(), videos.len());
-                (audio, videos, None, answer_text, None)
+                let slots = VideoSlots::of_sections(videos.len());
+                (audio, videos, None, answer_text, None, slots)
             }
             None => {
                 let mut change = rtc.sdp_api();
@@ -317,7 +371,7 @@ impl RustMedia {
                 // Video channels are offered sendrecv like the real client (its join
                 // still declares them recvonly in `mediaDescriptions`); that also gives
                 // each one an ssrc for the `x-ssrc-range` Teams wants.
-                let video_mids: Vec<Mid> = (0..VIDEO_SLOTS)
+                let video_mids: Vec<Mid> = (0..opts.slots.count())
                     .map(|_| change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None))
                     .collect();
                 // The media control plane: a data channel the SFU takes video source
@@ -326,7 +380,7 @@ impl RustMedia {
                 let (offer, pending) = change.apply().context("no SDP changes to offer")?;
                 let offer_text = offer.to_sdp_string();
                 log::info!("str0m offer: {} bytes, audio mid={mid}, {} video mids", offer_text.len(), video_mids.len());
-                (mid, video_mids, Some(data_cid), offer_text, Some(pending))
+                (mid, video_mids, Some(data_cid), offer_text, Some(pending), opts.slots)
             }
         };
         let (mcp_tx, mcp_rx) = tokio::sync::mpsc::unbounded_channel::<McpEvent>();
@@ -410,6 +464,7 @@ impl RustMedia {
 
         Ok(Self {
             offer: offer_text,
+            slots,
             cmd_tx,
             connected,
             muted,
@@ -433,12 +488,17 @@ impl RustMedia {
         })
     }
 
-    /// Make the encoder for `slot` ([`CAMERA_SLOT`] / [`SHARE_SLOT`]) emit a
+    /// The video sections as negotiated.
+    pub fn slots(&self) -> VideoSlots {
+        self.slots
+    }
+
+    /// Make the encoder for `slot` ([`CAMERA_SLOT`] or the share slot) emit a
     /// keyframe next. The SFU asks for one out of band (`controlVideoStreaming`
     /// "start") when it begins routing a source; for the share that's the only
     /// request it makes, and without a fresh IDR nothing is forwarded.
     pub fn request_keyframe(&self, slot: usize) {
-        if slot == SHARE_SLOT {
+        if slot == self.slots.share() {
             self.share_keyframe_wanted.store(true, Ordering::Relaxed);
         } else {
             self.keyframe_wanted.store(true, Ordering::Relaxed);
@@ -463,8 +523,8 @@ impl RustMedia {
         let _ = self.cmd_tx.send(Cmd::Mcp(p.frame_mcp(msgs)));
     }
 
-    /// Start (or stop) sharing the screen on [`SHARE_SLOT`]. Starting opens the
-    /// desktop portal's source picker.
+    /// Start (or stop) sharing the screen on the share slot. Starting opens
+    /// the desktop portal's source picker.
     pub fn set_screen_share(&self, on: bool) {
         self.screen_stop.store(true, Ordering::Relaxed);
         if !on {
@@ -479,13 +539,14 @@ impl RustMedia {
         let video_tx = self.video_tx.clone();
         let video = self.video.clone();
         let keyframe_wanted = self.share_keyframe_wanted.clone();
+        let slot = self.slots.share();
         let (frame_tx, frame_rx) = mpsc::sync_channel::<crate::call::screen::ScreenFrame>(2);
         {
             let stop = stop.clone();
             let _ = std::thread::Builder::new()
                 .name("teams-screen-encode".into())
                 .spawn(move || {
-                    if let Err(e) = screen_encode_loop(frame_rx, video_tx, video, keyframe_wanted, stop) {
+                    if let Err(e) = screen_encode_loop(frame_rx, slot, video_tx, video, keyframe_wanted, stop) {
                         log::warn!("screen encode loop ended: {e:#}");
                     }
                 });
@@ -745,13 +806,18 @@ fn net_loop(n: NetLoop) {
         share_keyframe_wanted,
         stop,
     } = n;
-    // Teams slot (1-based) for a video mid.
+    // Teams slot (1-based) for a video mid; the last section is the share.
     let slot_of = |m: Mid| video_mids.iter().position(|x| *x == m).map(|i| i + 1);
+    let share_slot = video_mids.len();
     let mut decoders: std::collections::HashMap<Mid, openh264::decoder::Decoder> = Default::default();
     let mut video_writes: u64 = 0;
     let mut video_rx_units: u64 = 0;
     let mut known_ssrcs: std::collections::HashSet<u32> = Default::default();
     let mut next_video_slot: usize = 0;
+    // Each answered section's `x-ssrc-range` (audio first, then the video
+    // slots): the SFU's actual ssrcs fall inside their section's range (1002
+    // in 1001..1100), which tells a camera slot's packets from another's.
+    let mut rx_ranges: Vec<(u32, u32)> = Vec::new();
     // Video SSRCs the SFU is currently sending on. Teams' SFU forwards video
     // at whatever downlink rate the receiver advertises via REMB (its packets
     // carry no transport-cc extension, so str0m can't feed back that way);
@@ -816,7 +882,7 @@ fn net_loop(n: NetLoop) {
                     }
                     Event::KeyframeRequest(k) => {
                         log::info!("keyframe requested by the SFU: {k:?}");
-                        if slot_of(k.mid) == Some(SHARE_SLOT) {
+                        if slot_of(k.mid) == Some(share_slot) {
                             share_keyframe_wanted.store(true, Ordering::Relaxed);
                         } else {
                             keyframe_wanted.store(true, Ordering::Relaxed);
@@ -836,6 +902,7 @@ fn net_loop(n: NetLoop) {
                     }
                     Event::MediaData(d) if d.params.spec().codec == Codec::H264 => {
                         let Some(slot) = slot_of(d.mid) else { continue };
+                        let key = if slot == share_slot { REMOTE_SHARE } else { slot };
                         video_rx_units += 1;
                         if video_rx_units % 60 == 1 {
                             log::info!("video rx: {video_rx_units} access units on slot {slot} ({} B)", d.data.len());
@@ -863,7 +930,7 @@ fn net_loop(n: NetLoop) {
                                 video_seq += 1;
                                 if let Ok(mut v) = video.lock() {
                                     v.frames.insert(
-                                        slot,
+                                        key,
                                         VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(rgba_buf.clone()), seq: video_seq },
                                     );
                                 }
@@ -1062,6 +1129,7 @@ fn net_loop(n: NetLoop) {
                     }
                     let _ = sec;
                     log::info!("rx ssrc ranges by section: {lo_hi:?}");
+                    rx_ranges = lo_hi;
                     // Belt and braces: also feed the relay candidates explicitly.
                     for line in text.lines().filter_map(|l| l.strip_prefix("a=")) {
                         if line.starts_with("candidate:") {
@@ -1134,8 +1202,9 @@ fn net_loop(n: NetLoop) {
                 // without the `mid` header extension, so str0m would drop the
                 // packets on the floor. Peek the cleartext RTP header and declare
                 // unknown SSRCs on the mid their payload type implies: Opus →
-                // audio; H264 → the next free video slot (main-video first, then
-                // screen share). RTX for a Teams stream is that SSRC + 50.
+                // audio; H264 → the video slot whose answered ssrc range holds
+                // it, else the next free one. RTX for a Teams stream is that
+                // SSRC + 50.
                 if n >= 12 && buf[0] >> 6 == 2 {
                     let pt = buf[1] & 0x7f;
                     let is_rtcp = (200..=207).contains(&buf[1]);
@@ -1155,8 +1224,13 @@ fn net_loop(n: NetLoop) {
                             let target = if !is_video {
                                 Some(mid)
                             } else {
-                                let slot = next_video_slot;
-                                next_video_slot += 1;
+                                let in_range = rx_ranges.iter().enumerate().skip(1).find(|(_, (lo, hi))| (*lo..=*hi).contains(&ssrc)).map(|(i, _)| i - 1);
+                                let slot = in_range.unwrap_or_else(|| {
+                                    let slot = next_video_slot;
+                                    next_video_slot += 1;
+                                    log::info!("incoming video ssrc {ssrc} is in no answered range; taking slot {}", slot + 1);
+                                    slot
+                                });
                                 video_mids.get(slot).copied()
                             };
                             if let Some(target) = target {
@@ -2078,7 +2152,7 @@ fn camera_loop(source: CameraSource, shared: CameraShared, stop: Arc<AtomicBool>
 }
 
 /// Encode captured screen frames (screen-content tuned H.264) and send them
-/// on [`SHARE_SLOT`].
+/// on the share slot.
 /// A moving synthetic "screen" (1280x720, 15 fps): text-like bands on a
 /// light background, so it's distinguishable from the camera pattern.
 fn synthetic_screen(frames: mpsc::SyncSender<crate::call::screen::ScreenFrame>, stop: &AtomicBool) -> Result<()> {
@@ -2113,6 +2187,7 @@ fn synthetic_screen(frames: mpsc::SyncSender<crate::call::screen::ScreenFrame>, 
 
 fn screen_encode_loop(
     frames: mpsc::Receiver<crate::call::screen::ScreenFrame>,
+    slot: usize,
     video_tx: mpsc::Sender<VideoOut>,
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
@@ -2175,7 +2250,7 @@ fn screen_encode_loop(
                 if n % 30 == 1 {
                     log::info!("screen share: frame {n}, {} B", data.len());
                 }
-                if !data.is_empty() && video_tx.send(VideoOut { slot: SHARE_SLOT, rtp_ts: ts, data }).is_err() {
+                if !data.is_empty() && video_tx.send(VideoOut { slot, rtp_ts: ts, data }).is_err() {
                     break;
                 }
             }

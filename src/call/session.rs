@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::auth::TokenManager;
 use crate::call::video_caps::VideoCaps;
-use crate::call::media::{CameraSource, McpEvent, MediaOptions, RustMedia, VideoState, CAMERA_SLOT, SHARE_SLOT, VIDEO_SLOTS};
+use crate::call::media::{CameraSource, McpEvent, MediaOptions, RustMedia, VideoSlots, VideoState, CAMERA_SLOT, REMOTE_SHARE};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext,
@@ -607,6 +607,9 @@ async fn run_call(
     // takes ~0.5s (settle + ICE gather) and depends on nothing else, so it should
     // overlap the auth/trouter/register/epconv round-trips rather than follow them.
     let start_muted = media.muted;
+    // A meeting's offer has the official client's camera slots, a direct
+    // call's one (an incoming call answers the caller's sections).
+    let media = MediaOptions { slots: if matches!(target, Target::Mri(_)) { VideoSlots::DIRECT } else { VideoSlots::MEETING }, ..media };
     // Kept for a renegotiation: the mixer's offer is answered by a fresh
     // media session made with the same devices.
     let media_opts = media.clone();
@@ -711,6 +714,7 @@ async fn run_call(
         (None, None) => bail!("the media offer was consumed twice"),
     };
     let mut mcp_rx = call.mcp_events();
+    let mut slots = call.slots();
     if let Ok(mut l) = local.lock() {
         *l = Some(LocalMic {
             speaking: call.speaking_flag(),
@@ -730,7 +734,8 @@ async fn run_call(
         .map(|thread_id| GroupChat { thread_id, message_id: "0".into() });
     let join = JoinRequest::new(JoinParams {
         sdp_offer: shaped,
-        media: (1..=VIDEO_SLOTS)
+        media: slots
+            .all()
             .map(|i| MediaDescription { mid: i.to_string(), direction: "recvonly".into() })
             .collect(),
         modalities: vec!["Audio".into(), "ScreenViewer".into()],
@@ -902,6 +907,7 @@ async fn run_call(
                                     fresh.set_camera(true, source, background);
                                 }
                                 call = fresh;
+                                slots = call.slots();
                                 mcp_rx = call.mcp_events();
                                 if let Ok(mut l) = local.lock() {
                                     *l = Some(LocalMic {
@@ -915,7 +921,7 @@ async fn run_call(
                                 // The slots are re-requested on the new
                                 // transport; their stream ids are the
                                 // sections', which the mixer's offer keeps.
-                                subs = Subscriptions { camera_msid: subs.camera_msid.take(), share_msid: subs.share_msid.take(), ..Subscriptions::default() };
+                                subs = Subscriptions { msids: std::mem::take(&mut subs.msids), ..Subscriptions::default() };
                                 roster_dirty = true;
                             }
                             Err(e) => log::warn!("renegotiation failed: {e:#}"),
@@ -930,13 +936,7 @@ async fn run_call(
                         // `x-source-streamid`s of our sections.
                         for VideoControl { control, source_id, caps } in controls {
                             let source = source_id.to_string();
-                            let slot = if Some(&source) == subs.camera_msid.as_ref() {
-                                Some(CAMERA_SLOT)
-                            } else if Some(&source) == subs.share_msid.as_ref() {
-                                Some(SHARE_SLOT)
-                            } else {
-                                None
-                            };
+                            let slot = subs.msids.iter().find(|(_, m)| **m == source).map(|(slot, _)| *slot);
                             log::info!("SFU video control {control} for source {source} (slot {slot:?}): {caps:?}");
                             if let (0, Some(slot)) = (control, slot) {
                                 // The SFU forwards only what fits its viewers'
@@ -1094,7 +1094,7 @@ async fn run_call(
                             // no signaling
                         } else if connected && media_links.is_some() {
                             md_request_id += 1;
-                            signal_video_state(&sig, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
+                            signal_video_state(&sig, media_links.as_ref(), slots, camera_on, call.is_sharing(), md_request_id).await;
                         } else {
                             video_signal_pending = true;
                         }
@@ -1105,7 +1105,7 @@ async fn run_call(
                         share_signaled = on;
                         if connected && media_links.is_some() {
                             md_request_id += 1;
-                            signal_video_state(&sig, media_links.as_ref(), camera_on, on, md_request_id).await;
+                            signal_video_state(&sig, media_links.as_ref(), slots, camera_on, on, md_request_id).await;
                         } else {
                             video_signal_pending = true;
                         }
@@ -1124,28 +1124,27 @@ async fn run_call(
                 if connected && video_signal_pending && media_links.is_some() {
                     video_signal_pending = false;
                     md_request_id += 1;
-                    signal_video_state(&sig, media_links.as_ref(), camera_on, call.is_sharing(), md_request_id).await;
+                    signal_video_state(&sig, media_links.as_ref(), slots, camera_on, call.is_sharing(), md_request_id).await;
                 }
                 if connected && subs.mcp {
                     let wanted: Vec<(usize, i64)> = subs
                         .video
-                        .as_ref()
-                        .map(|(_, s)| (CAMERA_SLOT, *s))
-                        .into_iter()
-                        .chain(subs.share.map(|s| (SHARE_SLOT, s)))
+                        .iter()
+                        .map(|(slot, (_, s))| (*slot, *s))
+                        .chain(subs.share.map(|s| (slots.share(), s)))
                         .collect();
+                    watch.retain(|slot, _| wanted.iter().any(|(s, _)| s == slot));
                     for (slot, source) in wanted {
-                        let seq = call.video_state().lock().ok().and_then(|v| v.frames.get(&slot).map(|f| f.seq));
+                        let seq = call.video_state().lock().ok().and_then(|v| v.frames.get(&frame_key(slots, slot)).map(|f| f.seq));
                         let entry = watch.entry(slot).or_insert((seq, std::time::Instant::now()));
                         if entry.0 != seq {
                             *entry = (seq, std::time::Instant::now());
                         } else if entry.1.elapsed() >= Duration::from_secs(6) {
                             entry.1 = std::time::Instant::now();
-                            let msid = if slot == SHARE_SLOT { subs.share_msid.clone() } else { subs.camera_msid.clone() };
-                            if let Some(msid) = msid {
+                            if let Some(msid) = subs.msids.get(&slot) {
                                 log::info!("no video on slot {slot} for 6s; re-requesting source {source}");
                                 subs.seq += 1;
-                                send_source_request(&call, slot, &msid, source, subs.seq);
+                                send_source_request(&call, slot, msid, source, subs.seq);
                             }
                         }
                     }
@@ -1155,7 +1154,7 @@ async fn run_call(
                     // closed): tell Teams the share slot is idle again.
                     share_signaled = false;
                     md_request_id += 1;
-                    signal_video_state(&sig, media_links.as_ref(), camera_on, false, md_request_id).await;
+                    signal_video_state(&sig, media_links.as_ref(), slots, camera_on, false, md_request_id).await;
                 }
                 None
             }
@@ -1168,8 +1167,8 @@ async fn run_call(
             match call.set_answer(&webrtc_answer) {
                 Ok(()) => {
                     answered = true;
-                    subs.camera_msid = sdp::source_stream_id(&answer, &CAMERA_SLOT.to_string());
-                    subs.share_msid = sdp::source_stream_id(&answer, &SHARE_SLOT.to_string());
+                    subs.msids = slots.all().filter_map(|slot| Some((slot, sdp::source_stream_id(&answer, &slot.to_string())?))).collect();
+                    log::info!("video slots the answer names: {:?} of {} offered ({} cameras)", subs.msids.keys().collect::<Vec<_>>(), slots.count(), slots.cameras);
                     roster_dirty = true;
                 }
                 Err(e) => log::warn!("set_answer failed: {e:#}"),
@@ -1177,7 +1176,7 @@ async fn run_call(
         }
         // Source requests only count once media is up (the web client
         // postpones them until its transport is connected).
-        if roster_dirty && connected && reconcile_subscriptions(&roster, &mut subs, &call, &from.id) {
+        if roster_dirty && connected && reconcile_subscriptions(&roster, &mut subs, &call, &from.id, slots) {
             publish_roster(&roster, &roster_tx, &subs);
         }
     }
@@ -1384,7 +1383,7 @@ fn publish_roster(
             .values()
             .map(|p| {
                 let mut p = p.clone();
-                p.video_slot = subs.video.as_ref().filter(|(id, _)| *id == p.id).map(|_| CAMERA_SLOT);
+                p.video_slot = subs.video.iter().find(|(_, (id, _))| *id == p.id).map(|(slot, _)| *slot);
                 p.dominant = subs.dominant.is_some() && subs.dominant == p.audio_source;
                 p
             })
@@ -1398,18 +1397,18 @@ const UNSUBSCRIBE: i64 = -1;
 /// Which remote sources we've asked the SFU to put on our receive slots.
 #[derive(Default)]
 struct Subscriptions {
-    /// (participant id, source id) on [`CAMERA_SLOT`].
-    video: Option<(String, i64)>,
-    /// Source id on [`SHARE_SLOT`].
+    /// (participant id, source id) by camera slot.
+    video: std::collections::BTreeMap<usize, (String, i64)>,
+    /// Source id on the share slot.
     share: Option<i64>,
     /// Shared counter for `controlVideoStreaming.sequenceNumber`.
     seq: u32,
     /// The media control plane handshake is done and the SFU takes source
     /// requests there (nothing is requested before that).
     mcp: bool,
-    /// Teams' `x-source-streamid` for our camera and share sections.
-    camera_msid: Option<String>,
-    share_msid: Option<String>,
+    /// Teams' `x-source-streamid` for each video section the answer kept,
+    /// by slot (our camera sends on [`CAMERA_SLOT`]'s).
+    msids: std::collections::BTreeMap<usize, String>,
     /// Audio source id of the current dominant speaker (MCP `dsh`).
     dominant: Option<i64>,
 }
@@ -1436,46 +1435,63 @@ fn send_source_request(call: &RustMedia, mid: usize, stream_msid: &str, source_i
         "fmtParams": [{"max-fs": max_fs, "max-mbps": max_fs * 30, "max-fps": 3000}]}}})]);
 }
 
-/// Line up our receive slots with who's sending: subscribe the first remote
-/// camera onto [`CAMERA_SLOT`] and the first remote share onto
-/// [`SHARE_SLOT`] (unless we're the one sharing), dropping stale frames when a
-/// source goes away. Returns `true` when the roster's slot mapping changed.
+/// Line up our receive slots with who's sending: each remote camera onto a
+/// camera slot of its own (the newest sources first when there are more
+/// cameras than slots, as the web client orders streams; a slot keeps its
+/// source while that source stays wanted) and the first remote share onto
+/// the share slot (unless we're the one sharing), dropping stale frames
+/// when a source goes away. Returns `true` when the roster's slot mapping
+/// changed.
 fn reconcile_subscriptions(
     roster: &std::collections::BTreeMap<String, CallParticipant>,
     subs: &mut Subscriptions,
     call: &RustMedia,
     me: &str,
+    slots: VideoSlots,
 ) -> bool {
     if !subs.mcp {
         return false;
     }
     let mut changed = false;
-    // Prefer other people's cameras (newest source first, as the web client
-    // orders streams); our own other endpoint only as a fallback.
-    // TEAMS_DEBUG_ANY_SOURCE=1: newest source regardless of whose (headless
-    // check against a second endpoint of our own sending a test pattern).
+    // Other people's cameras; our own other endpoint only when nobody
+    // else's is on. TEAMS_DEBUG_ANY_SOURCE=1: every source regardless of
+    // whose (headless check against a second endpoint of our own sending a
+    // test pattern).
     let any_source = std::env::var("TEAMS_DEBUG_ANY_SOURCE").is_ok();
-    let want_video = roster
+    let mut wanted: Vec<(String, i64)> = roster
         .values()
         .filter(|p| p.active && (any_source || p.id != me))
         .filter_map(|p| p.video_source.map(|s| (p.id.clone(), s)))
-        .max_by_key(|(_, s)| *s)
-        .or_else(|| roster.get(me).filter(|p| p.active).and_then(|p| p.video_source.map(|s| (p.id.clone(), s))));
-    if let (Some(msid), true) = (subs.camera_msid.as_deref(), want_video != subs.video) {
-        // Release the slot first: the SFU only tells a sender to start on a
-        // *new* subscription, so a source that stopped and came back (a
-        // camera toggled off/on) never restarts unless we unsubscribe in
-        // between, as the web client does (sourceId -1).
-        if subs.video.is_some() {
+        .collect();
+    if wanted.is_empty() {
+        wanted.extend(roster.get(me).filter(|p| p.active).and_then(|p| p.video_source.map(|s| (p.id.clone(), s))));
+    }
+    wanted.sort_by_key(|(_, s)| std::cmp::Reverse(*s));
+    wanted.truncate(slots.cameras);
+    // Release the slots whose source is gone or no longer wanted first: the
+    // SFU only tells a sender to start on a *new* subscription, so a source
+    // that stopped and came back (a camera toggled off/on) never restarts
+    // unless we unsubscribe in between, as the web client does (sourceId -1).
+    let stale: Vec<usize> = subs.video.iter().filter(|(_, v)| !wanted.contains(v)).map(|(slot, _)| *slot).collect();
+    for slot in stale {
+        if let Some(msid) = subs.msids.get(&slot) {
             subs.seq += 1;
-            send_source_request(call, CAMERA_SLOT, msid, UNSUBSCRIBE, subs.seq);
-            drop_frame(call, CAMERA_SLOT);
+            send_source_request(call, slot, msid, UNSUBSCRIBE, subs.seq);
         }
-        if let Some((_, source)) = &want_video {
-            subs.seq += 1;
-            send_source_request(call, CAMERA_SLOT, msid, *source, subs.seq);
+        drop_frame(call, frame_key(slots, slot));
+        subs.video.remove(&slot);
+        changed = true;
+    }
+    // Then the newcomers, each on the lowest free slot the answer kept.
+    for source in wanted {
+        if subs.video.values().any(|v| *v == source) {
+            continue;
         }
-        subs.video = want_video;
+        let free = slots.cameras().find(|slot| !subs.video.contains_key(slot) && subs.msids.contains_key(slot));
+        let Some(slot) = free else { break };
+        subs.seq += 1;
+        send_source_request(call, slot, &subs.msids[&slot], source.1, subs.seq);
+        subs.video.insert(slot, source);
         changed = true;
     }
     let want_share = if call.is_sharing() {
@@ -1483,41 +1499,52 @@ fn reconcile_subscriptions(
     } else {
         roster.values().filter(|p| p.active).find_map(|p| p.share_source)
     };
-    if let (Some(msid), true) = (subs.share_msid.as_deref(), want_share != subs.share) {
+    if let (Some(msid), true) = (subs.msids.get(&slots.share()), want_share != subs.share) {
         if subs.share.is_some() {
             subs.seq += 1;
-            send_source_request(call, SHARE_SLOT, msid, UNSUBSCRIBE, subs.seq);
-            drop_frame(call, SHARE_SLOT);
+            send_source_request(call, slots.share(), msid, UNSUBSCRIBE, subs.seq);
+            drop_frame(call, REMOTE_SHARE);
         }
         if let Some(source) = want_share {
             subs.seq += 1;
-            send_source_request(call, SHARE_SLOT, msid, source, subs.seq);
+            send_source_request(call, slots.share(), msid, source, subs.seq);
         }
         subs.share = want_share;
     }
     changed
 }
 
-fn drop_frame(call: &RustMedia, slot: usize) {
+/// The key `slot`'s decoded frames are under in the media's `VideoState`:
+/// a camera's its slot, the share's [`REMOTE_SHARE`].
+fn frame_key(slots: VideoSlots, slot: usize) -> usize {
+    if slot == slots.share() {
+        REMOTE_SHARE
+    } else {
+        slot
+    }
+}
+
+fn drop_frame(call: &RustMedia, key: usize) {
     if let Ok(mut v) = call.video_state().lock() {
-        v.frames.remove(&slot);
+        v.frames.remove(&key);
     }
 }
 
 /// Tell the media controller which of our video channels are sending
 /// (updateMediaDescriptions) and cap what we send (applyChannelParameters),
 /// mirroring the web client.
-async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, camera_on: bool, sharing: bool, request_id: u32) {
+async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, slots: VideoSlots, camera_on: bool, sharing: bool, request_id: u32) {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let Some(links) = links else {
         log::warn!("video toggled before the call was accepted; no media links yet");
         return;
     };
-    let descriptions: Vec<serde_json::Value> = (1..=VIDEO_SLOTS)
+    let descriptions: Vec<serde_json::Value> = slots
+        .all()
         .map(|i| {
             if i == CAMERA_SLOT && camera_on {
                 json!({"mid": i.to_string(), "direction": "sendrecv", "label": "main-video"})
-            } else if i == SHARE_SLOT && sharing {
+            } else if i == slots.share() && sharing {
                 // The web client marks the presenter by a *sendonly*
                 // applicationsharing-video stream (its roster check is
                 // `direction === "sendonly"`); sendrecv wasn't forwarded.
@@ -1540,7 +1567,7 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, ca
         mids.push(CAMERA_SLOT.to_string());
     }
     if sharing {
-        mids.push(SHARE_SLOT.to_string());
+        mids.push(slots.share().to_string());
     }
     if !mids.is_empty() {
         let (w, h, fps) = if sharing { (1920, 1920, 15) } else { (1280, 1280, 30) };

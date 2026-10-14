@@ -82,7 +82,7 @@ use crate::api::models::{
     CalendarEvent, Chat, EmojiCatalog, EmojiCategory, Emoticon, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
 };
 use crate::api::TeamsClient;
-use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource, VideoFrame, LOCAL_PREVIEW, LOCAL_SHARE, SHARE_SLOT};
+use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource, VideoFrame, LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE};
 use crate::call::{CallHandle, CallState, CallingSession};
 use crate::ui::icons::icon;
 use gpui::StyledImage as _;

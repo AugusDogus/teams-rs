@@ -146,7 +146,7 @@ impl AppRoot {
             mic_device: pre.mic_device.clone(),
             speaker_device: pre.speaker_device.clone(),
             muted: !pre.mic_on,
-            remote_offer: None,
+            ..MediaOptions::default()
         };
         let camera_source = pre.camera_source();
         drop(pre.preview);
@@ -258,7 +258,7 @@ impl AppRoot {
             mic_device: self.call_mic_device.clone(),
             speaker_device: self.call_speaker_device.clone(),
             muted: false,
-            remote_offer: None,
+            ..MediaOptions::default()
         };
         let handle = crate::call::join_call(
             self.rt.clone(),
@@ -1963,8 +1963,8 @@ impl AppRoot {
         let count = people.len() + usize::from(!in_roster);
         // With a shared screen on stage (someone else's, or our own as sent)
         // the tiles become one small strip.
-        let stage_slot = if video.contains_key(&SHARE_SLOT) {
-            Some(SHARE_SLOT)
+        let stage_slot = if video.contains_key(&REMOTE_SHARE) {
+            Some(REMOTE_SHARE)
         } else if video.contains_key(&LOCAL_SHARE) {
             Some(LOCAL_SHARE)
         } else {
