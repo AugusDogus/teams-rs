@@ -130,7 +130,7 @@ impl AppRoot {
         if !self.prefs.record_calls || std::env::var_os("TEAMS_NO_PERSIST").is_some() {
             return None;
         }
-        crate::call::record::start(crate::call::record::Request { dir: crate::call::record::dir_for(title), title: title.to_string(), thread })
+        crate::call::record::start(crate::call::record::Request { dir: crate::call::record::dir_for(title), title: title.to_string(), thread, me: self.my_name.clone() })
     }
 
     /// Join with the choices made on the pre-join screen.

@@ -238,10 +238,19 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   it, see the test); the dominant speaker changes as `speakers.jsonl`
   (`t_ms`, audio source id, name); `meta.json` with the title, thread,
   participants, start and end. One directory per call under the data
-  directory's `recordings`, stamped and titled. Not yet: a Recordings
-  view, transcription (Whisper on the GPU, after the call, into WebVTT with
-  speakers), MCP tools over the transcripts. Open question for speaker
-  attribution: the audio packets' contributing sources are now logged when
+  directory's `recordings`, stamped and titled, with `share.png` (the
+  first keyframe, refreshed every five minutes) for its card. The
+  Recordings view (sidebar, under Calendar) lists them; opening one shows
+  its transcript or makes it (`transcribe`: whisper.cpp through
+  `whisper-rs` with Vulkan, the ggml small.en model fetched once into the
+  data directory's `models`, speech found by energy first so silence is
+  never fed to the model, the others' cues given the dominant speaker of
+  the moment and ours our name, written as `transcript.vtt` with voice
+  tags, which `parse_vtt` reads). MCP: `list_recordings`,
+  `recording_transcript`, `recording_share_frame` (a PNG at a time, from
+  our own reader of `share.mkv`). Verified headlessly with synthesized
+  speech: one cue, every word right, the speaker named. Open question for
+  speaker attribution: the audio packets' contributing sources are now logged when
   they change (`rtp csrc`); if the mixer names the talkers there, the
   timeline can come from that instead of the coarser dominant-speaker
   history.

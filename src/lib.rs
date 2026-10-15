@@ -14,6 +14,7 @@ pub mod sheet;
 pub mod store;
 pub mod theme;
 pub mod ui;
+pub mod transcribe;
 pub mod util;
 
 /// Constants derived from the captured Teams web session.

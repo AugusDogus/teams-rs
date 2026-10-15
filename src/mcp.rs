@@ -93,6 +93,29 @@ pub struct ImageArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RecordingArgs {
+    /// A recording's id from list_recordings.
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RecordingFrameArgs {
+    /// A recording's id from list_recordings.
+    pub id: String,
+    /// Seconds into the recording.
+    pub seconds: f64,
+}
+
+/// One line of a recording's transcript, for an agent.
+#[derive(Debug, Serialize)]
+struct CueOut {
+    /// "h:mm:ss" from the start of the recording.
+    start: String,
+    speaker: Option<String>,
+    text: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CalendarArgs {
     /// Start of the range, RFC 3339 (default: now).
     pub start: Option<String>,
@@ -343,6 +366,39 @@ impl TeamsMcp {
         let mime = image_mime(&bytes);
         let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
         Ok(CallToolResult::success(vec![ContentBlock::image(data, mime)]))
+    }
+
+    #[tool(description = "The calls recorded on this computer, newest first: id, title, meeting thread, when, length in seconds, participants, whether the shared screen was saved and whether a transcript exists (recording_transcript reads it; recording_share_frame shows the screen at a time).")]
+    async fn list_recordings(&self) -> Result<CallToolResult, McpError> {
+        let entries = tokio::task::spawn_blocking(crate::call::record::entries).await.map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        json_result(&entries)
+    }
+
+    #[tool(description = "A recording's transcript, made on this computer: each line's start time, speaker (the one the meeting named as talking; the user's own lines under their name) and text. Empty when none has been made yet; the user makes one from the app's Recordings view.")]
+    async fn recording_transcript(&self, Parameters(args): Parameters<RecordingArgs>) -> Result<CallToolResult, McpError> {
+        let Some(dir) = crate::call::record::dir_of(&args.id) else {
+            return Err(McpError::invalid_params("no recording with that id", None));
+        };
+        let path = crate::transcribe::transcript_path(&dir);
+        let cues: Vec<CueOut> = match tokio::fs::read_to_string(&path).await {
+            Ok(text) => crate::util::parse_vtt(&text).into_iter().map(|c| CueOut { start: c.start, speaker: c.speaker, text: c.text }).collect(),
+            Err(_) => Vec::new(),
+        };
+        json_result(&cues)
+    }
+
+    #[tool(description = "The shared screen of a recording at a moment, as a picture: the frame at the given seconds into the recording, or an error when nothing was shared by then.")]
+    async fn recording_share_frame(&self, Parameters(args): Parameters<RecordingFrameArgs>) -> Result<CallToolResult, McpError> {
+        let Some(dir) = crate::call::record::dir_of(&args.id) else {
+            return Err(McpError::invalid_params("no recording with that id", None));
+        };
+        let t_ms = (args.seconds.max(0.0) * 1000.0) as u64;
+        let png = tokio::task::spawn_blocking(move || crate::call::record::share_frame(&dir, t_ms)).await.map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let Some(png) = png else {
+            return Err(McpError::invalid_params("nothing was shared by that time", None));
+        };
+        let data = base64::engine::general_purpose::STANDARD.encode(&png);
+        Ok(CallToolResult::success(vec![ContentBlock::image(data, "image/png")]))
     }
 
     #[tool(description = "My calendar's events in a time range (default: the coming week).")]

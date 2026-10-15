@@ -22,6 +22,8 @@ pub struct Request {
     pub title: String,
     /// The meeting chat's thread id, when known at the start.
     pub thread: Option<String>,
+    /// Our own name, for the transcript's cues of what we said.
+    pub me: String,
 }
 
 /// The directory a call starting now records into: the start stamped,
@@ -164,6 +166,8 @@ struct Writer {
     share: Option<Mkv>,
     speakers: Option<std::io::BufWriter<std::fs::File>>,
     participants: Vec<String>,
+    /// When the share's picture (`share.png`) was last taken.
+    thumb_at: Option<u64>,
 }
 
 impl Writer {
@@ -172,6 +176,7 @@ impl Writer {
         let meta = serde_json::json!({
             "title": request.title,
             "thread": request.thread,
+            "me": request.me,
             "started": chrono::Local::now().to_rfc3339(),
             "audio": {"others": "others.wav", "me": "me.wav", "sample_rate": SAMPLE_RATE},
             "share": "share.mkv",
@@ -183,6 +188,7 @@ impl Writer {
             share: None,
             speakers: std::fs::File::create(dir.join("speakers.jsonl")).ok().map(std::io::BufWriter::new),
             participants: Vec::new(),
+            thumb_at: None,
             dir,
             meta,
         };
@@ -214,6 +220,15 @@ impl Writer {
                 if let Some(mkv) = self.share.as_mut() {
                     mkv.frame(t_ms, &data);
                 }
+                // A picture of the share for its card: the first keyframe,
+                // then a fresh one every five minutes.
+                if is_keyframe(&data) && self.thumb_at.is_none_or(|t| t_ms.saturating_sub(t) >= 300_000) {
+                    if let Some(png) = decode_png(&data) {
+                        if std::fs::write(self.dir.join("share.png"), png).is_ok() {
+                            self.thumb_at = Some(t_ms);
+                        }
+                    }
+                }
             }
             Tap::Speaker { t_ms, source, name } => {
                 if let Some(f) = self.speakers.as_mut() {
@@ -243,6 +258,180 @@ impl Writer {
         }
         log::info!("recording finished in {}", self.dir.display());
     }
+}
+
+/// A keyframe decoded and encoded as PNG, for a thumbnail.
+fn decode_png(keyframe: &[u8]) -> Option<Vec<u8>> {
+    use openh264::formats::YUVSource as _;
+    let mut dec = openh264::decoder::Decoder::new().ok()?;
+    let yuv = dec.decode(keyframe).ok()??;
+    let (w, h) = yuv.dimensions();
+    let mut rgb = vec![0u8; w * h * 3];
+    yuv.write_rgb8(&mut rgb);
+    let img = image::RgbImage::from_raw(w as u32, h as u32, rgb)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// What a recording directory holds, for a card or an agent.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Entry {
+    /// The directory's name: the recording's id.
+    pub id: String,
+    #[serde(skip)]
+    pub dir: PathBuf,
+    pub title: String,
+    pub thread: Option<String>,
+    pub started: String,
+    pub ended: Option<String>,
+    pub participants: Vec<String>,
+    /// Length in seconds, from the longer audio track.
+    pub seconds: u64,
+    pub has_share: bool,
+    pub has_transcript: bool,
+}
+
+/// Every recording under the data directory, newest first.
+pub fn entries() -> Vec<Entry> {
+    let root = crate::store::data_dir().join("recordings");
+    let Ok(read) = std::fs::read_dir(&root) else { return Vec::new() };
+    let mut out: Vec<Entry> = read
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| entry(&e.path()))
+        .collect();
+    out.sort_by(|a, b| b.started.cmp(&a.started));
+    out
+}
+
+/// The recording in `dir`, when it has a `meta.json`.
+pub fn entry(dir: &Path) -> Option<Entry> {
+    let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).ok()?).ok()?;
+    let seconds = ["others.wav", "me.wav"]
+        .iter()
+        .filter_map(|f| hound::WavReader::open(dir.join(f)).ok())
+        .map(|r| u64::from(r.duration()) / u64::from(r.spec().sample_rate.max(1)))
+        .max()
+        .unwrap_or(0);
+    Some(Entry {
+        id: dir.file_name()?.to_string_lossy().to_string(),
+        dir: dir.to_path_buf(),
+        title: meta.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        thread: meta.get("thread").and_then(|v| v.as_str()).map(String::from),
+        started: meta.get("started").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        ended: meta.get("ended").and_then(|v| v.as_str()).map(String::from),
+        participants: meta.get("participants").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
+        seconds,
+        has_share: dir.join("share.mkv").is_file(),
+        has_transcript: dir.join("transcript.vtt").is_file(),
+    })
+}
+
+/// The directory of the recording with `id` (a name, never a path).
+pub fn dir_of(id: &str) -> Option<PathBuf> {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.starts_with('.') {
+        return None;
+    }
+    let dir = crate::store::data_dir().join("recordings").join(id);
+    dir.is_dir().then_some(dir)
+}
+
+/// The shared screen at `t_ms` into the recording, as PNG: the blocks of
+/// `share.mkv` from the keyframe before that time up to it, decoded in
+/// order. `None` when the share has nothing by then.
+pub fn share_frame(dir: &Path, t_ms: u64) -> Option<Vec<u8>> {
+    use openh264::formats::YUVSource as _;
+    let data = std::fs::read(dir.join("share.mkv")).ok()?;
+    let blocks = read_blocks(&data);
+    let last = blocks.iter().rposition(|(t, _, _)| *t <= t_ms)?;
+    let first = blocks[..=last].iter().rposition(|(_, key, _)| *key)?;
+    let mut dec = openh264::decoder::Decoder::new().ok()?;
+    let mut picture: Option<(usize, usize, Vec<u8>)> = None;
+    for (_, _, units) in &blocks[first..=last] {
+        // Back to Annex B for the decoder.
+        let mut annex = Vec::new();
+        for u in units {
+            annex.extend_from_slice(&[0, 0, 0, 1]);
+            annex.extend_from_slice(u);
+        }
+        if let Ok(Some(yuv)) = dec.decode(&annex) {
+            let (w, h) = yuv.dimensions();
+            let mut rgb = vec![0u8; w * h * 3];
+            yuv.write_rgb8(&mut rgb);
+            picture = Some((w, h, rgb));
+        }
+    }
+    let (w, h, rgb) = picture?;
+    let img = image::RgbImage::from_raw(w as u32, h as u32, rgb)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// The blocks of a file this module wrote: (time ms, keyframe, NAL
+/// units). Reads the shape `Mkv` writes (8-byte sizes, unknown-size
+/// segment and clusters), nothing more general.
+fn read_blocks(data: &[u8]) -> Vec<(u64, bool, Vec<Vec<u8>>)> {
+    fn vint(d: &[u8], at: usize) -> Option<(u64, usize)> {
+        let first = *d.get(at)?;
+        let len = first.leading_zeros() as usize + 1;
+        if len > 8 {
+            return None;
+        }
+        // An 8-byte vint keeps no bits of its first byte.
+        let mut v = u64::from(first) & (0xFFu64 >> len);
+        for i in 1..len {
+            v = (v << 8) | u64::from(*d.get(at + i)?);
+        }
+        Some((v, len))
+    }
+    fn id_len(d: &[u8], at: usize) -> Option<usize> {
+        let first = *d.get(at)?;
+        let len = first.leading_zeros() as usize + 1;
+        (len <= 4).then_some(len)
+    }
+    const UNKNOWN: u64 = 0x00FF_FFFF_FFFF_FFFF;
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    let mut cluster_t = 0u64;
+    while at < data.len() {
+        let Some(id_len) = id_len(data, at) else { break };
+        let id = data[at..at + id_len].iter().fold(0u32, |a, b| (a << 8) | u32::from(*b));
+        let Some((size, size_len)) = vint(data, at + id_len) else { break };
+        let body = at + id_len + size_len;
+        match id {
+            // Segment and Cluster: step into them.
+            0x18538067 | 0x1F43B675 => at = body,
+            0xE7 => {
+                cluster_t = data[body..body + size as usize].iter().fold(0u64, |a, b| (a << 8) | u64::from(*b));
+                at = body + size as usize;
+            }
+            0xA3 => {
+                let b = &data[body..body + size as usize];
+                if b.len() >= 4 {
+                    let rel = u16::from_be_bytes([b[1], b[2]]);
+                    let key = b[3] & 0x80 != 0;
+                    let mut units = Vec::new();
+                    let mut p = 4;
+                    while p + 4 <= b.len() {
+                        let n = u32::from_be_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]]) as usize;
+                        p += 4;
+                        if p + n > b.len() {
+                            break;
+                        }
+                        units.push(b[p..p + n].to_vec());
+                        p += n;
+                    }
+                    out.push((cluster_t + u64::from(rel), key, units));
+                }
+                at = body + size as usize;
+            }
+            _ if size == UNKNOWN => at = body,
+            _ => at = body + size as usize,
+        }
+    }
+    out
 }
 
 /// The NAL units of an Annex B access unit (start codes stripped).
@@ -467,6 +656,14 @@ mod tests {
             return;
         };
         let text = String::from_utf8_lossy(&probe.stdout).trim().to_string();
+        // Our own reader finds the same six blocks, the first a keyframe,
+        // and a frame at 200 ms decodes to the right size.
+        let blocks = read_blocks(&std::fs::read(&path).unwrap());
+        assert_eq!(blocks.iter().map(|(t, ..)| *t).collect::<Vec<_>>(), vec![0, 66, 132, 198, 264, 330]);
+        assert!(blocks[0].1);
+        let png = share_frame(&dir, 200).expect("a frame");
+        let img = image::load_from_memory(&png).unwrap();
+        assert_eq!((img.width(), img.height()), (64, 48));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(text, "h264,64,48,6", "{}", String::from_utf8_lossy(&probe.stderr));
     }

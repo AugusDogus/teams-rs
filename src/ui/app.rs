@@ -10,6 +10,7 @@ mod shell;
 mod sync;
 mod messages;
 mod threads;
+mod recorded;
 mod composer;
 mod rich_composer;
 pub(super) use rich_composer::Wrap;
@@ -131,6 +132,7 @@ pub(in crate::ui) enum AppView {
     Chat,
     Calendar,
     Activity,
+    Recordings,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -1113,6 +1115,8 @@ pub struct AppRoot {
     /// A recording's recap open over the chat: the video and its
     /// transcript side by side, as the official client's Recap tab.
     recap: Option<RecapView>,
+    /// The Recordings view (calls recorded on this computer).
+    recorded: recorded::Recorded,
     /// The recap's transcript search box.
     recap_search: Entity<InputState>,
     /// Downloads under way: their toast stays up until they end.
@@ -1956,6 +1960,7 @@ impl AppRoot {
                 mini_month: None,
                 activity_active: false,
                 activity_badge: false,
+                recordings_active: false,
                 activity_cards: Vec::new(),
                 search: sidebar_search.clone(),
                 highlight: None,
@@ -2297,6 +2302,7 @@ impl AppRoot {
             search_focus_pending: false,
             search_clear_pending: false,
             recap: None,
+            recorded: Default::default(),
             recap_search,
             transcripts: HashMap::new(),
             downloads_active: 0,
@@ -2767,6 +2773,7 @@ impl AppRoot {
             AppView::Chat => self.show_chat(cx),
             AppView::Activity => self.show_activity(cx),
             AppView::Calendar => self.show_calendar(cx),
+            AppView::Recordings => self.show_recordings(cx),
         }
     }
 
@@ -3329,6 +3336,7 @@ impl Render for AppRoot {
         let body = match self.view {
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
             AppView::Activity => self.render_activity(cx).into_any_element(),
+            AppView::Recordings => self.render_recordings(cx),
             AppView::Chat if chat!(self).channel_files.is_some() => self.render_files_panel(cx).into_any_element(),
             AppView::Chat => self.render_transcript(cx).into_any_element(),
         };

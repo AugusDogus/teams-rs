@@ -115,6 +115,7 @@ impl AppRoot {
             calendar_active: self.view == AppView::Calendar,
             mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
             activity_active: self.view == AppView::Activity,
+            recordings_active: self.view == AppView::Recordings,
             // The bell's dot: something a tab lists, or a meeting card in
             // the stack (a snoozed one is out of sight, so out of the dot).
             activity_badge: self.unread_badge_count() > 0 || self.meeting_alerts.iter().any(|a| a.snoozed_until.is_none()),
@@ -708,6 +709,7 @@ impl AppRoot {
         let title: AnyElement = match self.view {
             AppView::Calendar => self.cal_title().into_any_element(),
             AppView::Activity => "Activity".into_any_element(),
+            AppView::Recordings => "Recordings".into_any_element(),
             AppView::Chat => match chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
                 Some(chat) if chat.title == chat!(self).selected_title => self.chat_title_el(chat),
                 _ => chat!(self).selected_title.clone().into_any_element(),

@@ -43,6 +43,7 @@ pub struct SidebarData {
     /// Something is unread (what the launcher's badge counts): the bell
     /// carries a dot.
     pub activity_badge: bool,
+    pub recordings_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
     /// The search field's state (the app owns it; typing filters the rows).
@@ -1077,6 +1078,28 @@ impl Render for SidebarView {
                 ),
             )
             .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
+            // Recordings, under the calendar: the calls kept on this computer.
+            .child(
+                h_flex().px(px(10.)).pb(px(4.)).child(
+                    div()
+                        .id("act-recordings")
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(30.))
+                        .px(px(8.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .cursor_pointer()
+                        .when(self.data.recordings_active, |e| e.bg(t.sidebar_item_background))
+                        .hover(|e| e.bg(t.sidebar_item_background))
+                        .active(|e| e.opacity(0.7))
+                        .child(svg_icon("video", 15., t.text_secondary))
+                        .child(div().text_size(px(13.)).text_color(t.text_secondary).child("Recordings"))
+                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
+                ),
+            )
             // Virtualized chat / teams list.
             .child(
                 div()

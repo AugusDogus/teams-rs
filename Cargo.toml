@@ -22,6 +22,7 @@ frame-profiler = ["gpui/profiler", "dep:hdrhistogram"]
 
 [dependencies]
 hound = "3"
+whisper-rs = { version = "0.16", features = ["vulkan"] }
 gpui = { git = "https://github.com/zed-industries/zed" }
 reqwest_client = { git = "https://github.com/zed-industries/zed" }
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
