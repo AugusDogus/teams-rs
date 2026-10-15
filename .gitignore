@@ -6,3 +6,4 @@ secrets/
 vendor/zed/
 *.har
 vendor/gpui-component/
+.remote-build.env

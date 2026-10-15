@@ -21,6 +21,12 @@ cargo build            # nightly toolchain is pinned in rust-toolchain.toml
 cargo run              # opens the real window on your session
 ```
 
+- **Building elsewhere:** `scripts/remote-build.sh [--release] [--bin …]`
+  syncs the tree to a machine of yours over ssh, builds it in an Arch
+  container there (`scripts/remote-build.Dockerfile`) and fetches the result
+  into `target/<profile>/`. Name the machine in a git-ignored
+  `.remote-build.env` (`TEAMS_BUILD_HOST`, `TEAMS_BUILD_DIR`). Use it when
+  the desktop is in use: a build takes its CPU, memory and GPU.
 - **Nightly is required** (`rust-toolchain.toml` pins `nightly-2026-08-05`) —
   gpui uses unstable features. Don't "fix" this by downgrading.
 - `gpui` and `gpui-component` are git deps pinned via `Cargo.lock`. They must
