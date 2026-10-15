@@ -125,6 +125,14 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// A recorder for a call starting now, when Settings asks for one.
+    fn recorder_for(&self, title: &str, thread: Option<String>) -> Option<crate::call::record::Recorder> {
+        if !self.prefs.record_calls || std::env::var_os("TEAMS_NO_PERSIST").is_some() {
+            return None;
+        }
+        crate::call::record::start(crate::call::record::Request { dir: crate::call::record::dir_for(title), title: title.to_string(), thread })
+    }
+
     /// Join with the choices made on the pre-join screen.
     pub(super) fn join_from_prejoin(&mut self, cx: &mut Context<Self>) {
         let Some(pre) = self.prejoin.take() else { return };
@@ -146,6 +154,7 @@ impl AppRoot {
             mic_device: pre.mic_device.clone(),
             speaker_device: pre.speaker_device.clone(),
             muted: !pre.mic_on,
+            recorder: self.recorder_for(&pre.title, target.thread_id()),
             ..MediaOptions::default()
         };
         let camera_source = pre.camera_source();
@@ -258,6 +267,7 @@ impl AppRoot {
             mic_device: self.call_mic_device.clone(),
             speaker_device: self.call_speaker_device.clone(),
             muted: false,
+            recorder: self.recorder_for(&invite.caller_name, None),
             ..MediaOptions::default()
         };
         let handle = crate::call::join_call(

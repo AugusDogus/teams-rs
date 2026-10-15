@@ -226,6 +226,26 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   web client), which silently ended all call notifications four minutes in;
   both Trouter connections now ping every 30 s.
 
+- [x] **Recording a call** (built 2026-10-15, `call::record`; Settings >
+  Calls, off by default, nobody in the call is told). A writer thread
+  takes what the media threads already have: the mixer's decoded audio
+  (`others.wav`) and the mic as sent (`me.wav`, silence while muted), each
+  mono 48 kHz WAV kept on the recording's clock (a gap in packets is
+  written as silence, so the tracks and the video line up); the shared
+  screen's H.264 access units, theirs or ours, as `share.mkv` (a minimal
+  Matroska writer: unknown-size segment and clusters, avcC from the first
+  keyframe's parameter sets, length-prefixed SimpleBlocks; ffprobe reads
+  it, see the test); the dominant speaker changes as `speakers.jsonl`
+  (`t_ms`, audio source id, name); `meta.json` with the title, thread,
+  participants, start and end. One directory per call under the data
+  directory's `recordings`, stamped and titled. Not yet: a Recordings
+  view, transcription (Whisper on the GPU, after the call, into WebVTT with
+  speakers), MCP tools over the transcripts. Open question for speaker
+  attribution: the audio packets' contributing sources are now logged when
+  they change (`rtp csrc`); if the mixer names the talkers there, the
+  timeline can come from that instead of the coarser dominant-speaker
+  history.
+
 - [ ] **Several cameras at once** (built 2026-10-14, not yet seen live).
   The offer had two video sections, one camera and the share, so only one
   remote camera showed and the newest source took the slot from whoever

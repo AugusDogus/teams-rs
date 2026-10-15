@@ -246,6 +246,8 @@ pub struct MediaOptions {
     pub remote_offer: Option<String>,
     /// The video sections to offer (an answered offer brings its own).
     pub slots: VideoSlots,
+    /// Record the call through this (see `call::record`), when set.
+    pub recorder: Option<crate::call::record::Recorder>,
 }
 
 /// The audio mid and the video mids an offer names, in its order.
@@ -272,6 +274,7 @@ pub struct RustMedia {
     offer: String,
     /// The video sections as negotiated.
     slots: VideoSlots,
+    recorder: Option<crate::call::record::Recorder>,
     cmd_tx: mpsc::Sender<Cmd>,
     connected: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
@@ -313,6 +316,7 @@ impl RustMedia {
     /// Bind a socket, build the `Rtc`, create the SDP offer (with our host
     /// candidate inline), and start the network + audio threads.
     pub fn new(opts: MediaOptions) -> Result<Self> {
+        let recorder = opts.recorder.clone();
         let local_ip = local_ip()?;
         let socket = UdpSocket::bind(SocketAddr::new(local_ip, 0)).context("binding media socket")?;
         socket
@@ -415,6 +419,7 @@ impl RustMedia {
             let video = video.clone();
             let keyframe_wanted = keyframe_wanted.clone();
             let share_keyframe_wanted = share_keyframe_wanted.clone();
+            let recorder = recorder.clone();
             std::thread::Builder::new()
                 .name("teams-media-net".into())
                 .spawn(move || {
@@ -436,6 +441,7 @@ impl RustMedia {
                         keyframe_wanted,
                         share_keyframe_wanted,
                         stop,
+                        recorder,
                     })
                 })
                 .context("spawning net thread")?;
@@ -451,6 +457,7 @@ impl RustMedia {
                 level: level.clone(),
                 stop: stop.clone(),
                 rtp_ts: Arc::new(AtomicU32::new(rand::random())),
+                recorder: recorder.clone(),
             };
             std::thread::Builder::new()
                 .name("teams-media-audio".into())
@@ -465,6 +472,7 @@ impl RustMedia {
         Ok(Self {
             offer: offer_text,
             slots,
+            recorder,
             cmd_tx,
             connected,
             muted,
@@ -540,13 +548,14 @@ impl RustMedia {
         let video = self.video.clone();
         let keyframe_wanted = self.share_keyframe_wanted.clone();
         let slot = self.slots.share();
+        let recorder = self.recorder.clone();
         let (frame_tx, frame_rx) = mpsc::sync_channel::<crate::call::screen::ScreenFrame>(2);
         {
             let stop = stop.clone();
             let _ = std::thread::Builder::new()
                 .name("teams-screen-encode".into())
                 .spawn(move || {
-                    if let Err(e) = screen_encode_loop(frame_rx, slot, video_tx, video, keyframe_wanted, stop) {
+                    if let Err(e) = screen_encode_loop(frame_rx, slot, video_tx, video, keyframe_wanted, stop, recorder) {
                         log::warn!("screen encode loop ended: {e:#}");
                     }
                 });
@@ -784,6 +793,7 @@ struct NetLoop {
     keyframe_wanted: Arc<AtomicBool>,
     share_keyframe_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    recorder: Option<crate::call::record::Recorder>,
 }
 
 fn net_loop(n: NetLoop) {
@@ -805,6 +815,7 @@ fn net_loop(n: NetLoop) {
         keyframe_wanted,
         share_keyframe_wanted,
         stop,
+        recorder,
     } = n;
     // Teams slot (1-based) for a video mid; the last section is the share.
     let slot_of = |m: Mid| video_mids.iter().position(|x| *x == m).map(|i| i + 1);
@@ -818,6 +829,7 @@ fn net_loop(n: NetLoop) {
     // slots): the SFU's actual ssrcs fall inside their section's range (1002
     // in 1001..1100), which tells a camera slot's packets from another's.
     let mut rx_ranges: Vec<(u32, u32)> = Vec::new();
+    let mut last_csrcs: Vec<u32> = Vec::new();
     // Video SSRCs the SFU is currently sending on. Teams' SFU forwards video
     // at whatever downlink rate the receiver advertises via REMB (its packets
     // carry no transport-cc extension, so str0m can't feed back that way);
@@ -928,6 +940,9 @@ fn net_loop(n: NetLoop) {
                                     px.swap(0, 2);
                                 }
                                 video_seq += 1;
+                                if let (Some(r), true) = (&recorder, slot == share_slot) {
+                                    r.share(w as u32, h as u32, &d.data);
+                                }
                                 if let Ok(mut v) = video.lock() {
                                     v.frames.insert(
                                         key,
@@ -973,6 +988,9 @@ fn net_loop(n: NetLoop) {
                                 if t.elapsed() >= Duration::from_secs(2) {
                                     log::info!("rx: {} audio pkts, {} samples decoded", pk + 1, sm + n);
                                     rx_stats.set((Instant::now(), 0, 0));
+                                }
+                                if let Some(r) = &recorder {
+                                    r.audio(crate::call::record::Side::Others, &pcm[..n]);
                                 }
                                 let mut ring = playback.lock().unwrap();
                                 for s in &pcm[..n] {
@@ -1208,6 +1226,17 @@ fn net_loop(n: NetLoop) {
                 if n >= 12 && buf[0] >> 6 == 2 {
                     let pt = buf[1] & 0x7f;
                     let is_rtcp = (200..=207).contains(&buf[1]);
+                    // Contributing sources, when the mixer names them: who
+                    // is in this packet's audio. Logged when they change,
+                    // to learn whether they name the talkers (2026-10-15).
+                    let cc = usize::from(buf[0] & 0x0f);
+                    if !is_rtcp && cc > 0 && n >= 12 + 4 * cc {
+                        let csrcs: Vec<u32> = (0..cc).map(|i| u32::from_be_bytes([buf[12 + 4 * i], buf[13 + 4 * i], buf[14 + 4 * i], buf[15 + 4 * i]])).collect();
+                        if csrcs != last_csrcs {
+                            log::info!("rtp csrc (pt {pt}): {csrcs:?}");
+                            last_csrcs = csrcs;
+                        }
+                    }
                     // The payload type's codec as negotiated: the SFU
                     // answers our numbers, a caller's or the mixer's offer
                     // brings its own (Opus at 102 after an escalation).
@@ -1425,6 +1454,7 @@ struct AudioShared {
     level: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     rtp_ts: Arc<AtomicU32>,
+    recorder: Option<crate::call::record::Recorder>,
 }
 
 /// Open playback on `speaker` and, unless the mic source is silence, capture
@@ -1735,7 +1765,7 @@ mod gate_tests {
 
 /// Raw device samples → analyzer → Opus → frames to `net`.
 fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, shared: AudioShared, apm: Option<Arc<webrtc_audio_processing::Processor>>) -> Result<()> {
-    let AudioShared { frame_tx, muted, speaking, level, stop, rtp_ts: rtp_ts_shared, playback: _, render_hot } = shared;
+    let AudioShared { frame_tx, muted, speaking, level, stop, rtp_ts: rtp_ts_shared, playback: _, render_hot, recorder } = shared;
     let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level, render_hot)?;
     analyzer.aec = apm.map(|proc| Aec { proc });
     let mut encoder = audiopus::coder::Encoder::new(
@@ -1781,6 +1811,11 @@ fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, sha
             let ts = rtp_ts;
             rtp_ts = rtp_ts.wrapping_add(OPUS_FRAME as u32);
             rtp_ts_shared.store(rtp_ts, Ordering::Relaxed);
+            if let Some(r) = &recorder {
+                // What the others hear of us: silence while muted.
+                let silence = [0i16; OPUS_FRAME];
+                r.audio(crate::call::record::Side::Me, if is_muted { &silence } else { &frame });
+            }
             if is_muted {
                 continue; // muted: send nothing at all (like Electron)
             }
@@ -2192,6 +2227,7 @@ fn screen_encode_loop(
     video: Arc<Mutex<VideoState>>,
     keyframe_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    recorder: Option<crate::call::record::Recorder>,
 ) -> Result<()> {
     use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, Profile, RateControlMode, UsageType};
     use openh264::formats::{RgbSliceU8, YUVBuffer};
@@ -2249,6 +2285,9 @@ fn screen_encode_loop(
                 let data = bs.to_vec();
                 if n % 30 == 1 {
                     log::info!("screen share: frame {n}, {} B", data.len());
+                }
+                if let (Some(r), false) = (&recorder, data.is_empty()) {
+                    r.share(w as u32, h as u32, &data);
                 }
                 if !data.is_empty() && video_tx.send(VideoOut { slot, rtp_ts: ts, data }).is_err() {
                     break;

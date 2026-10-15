@@ -1563,6 +1563,10 @@ pub struct Prefs {
     /// The app serves MCP to agents on this machine while it runs.
     #[serde(default = "default_true")]
     pub mcp_server: bool,
+    /// Calls are recorded to disk (see `call::record`); off by default,
+    /// and nobody in the call is told.
+    #[serde(default)]
+    pub record_calls: bool,
     /// The video player's loudness, 0 to 1.
     #[serde(default = "default_volume")]
     pub video_volume: f32,
@@ -1658,6 +1662,7 @@ impl Default for Prefs {
             anonymise_file_names: true,
             composer_rich_text: true,
             mcp_server: true,
+            record_calls: false,
             video_volume: 1.0,
             shown_calendars: Vec::new(),
             notifications: true,
@@ -2931,6 +2936,12 @@ impl AppRoot {
         self.prefs.save();
         // The service hears the new answer now, not at the next heartbeat.
         self.report_activity(true);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_record_calls_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.record_calls = !self.prefs.record_calls;
+        self.prefs.save();
         cx.notify();
     }
 

@@ -23,8 +23,13 @@ if [ -z "$HOST" ] || [ -z "$DIR" ]; then
 fi
 JOBS="${TEAMS_BUILD_JOBS:-$(ssh "$HOST" nproc)}"
 IMAGE=teams-build
+# `scripts/remote-build.sh test <cargo test args>` runs the tests there
+# instead (the image has ffprobe for the ones that want it); nothing is
+# fetched back.
+CMD=build
+if [ "${1:-}" = test ]; then CMD=test; shift; fi
 ARGS=("$@")
-if [ ${#ARGS[@]} -eq 0 ]; then ARGS=(--release); fi
+if [ "$CMD" = build ] && [ ${#ARGS[@]} -eq 0 ]; then ARGS=(--release); fi
 PROFILE=debug
 for a in "${ARGS[@]}"; do [ "$a" = --release ] && PROFILE=release; done
 
@@ -39,12 +44,13 @@ rsync -az --delete --info=stats0 \
 echo "== image"
 ssh "$HOST" "cd '$DIR' && docker build -q -t $IMAGE -f scripts/remote-build.Dockerfile scripts >/dev/null && echo built $IMAGE"
 
-echo "== cargo ${ARGS[*]} (-j $JOBS)"
+echo "== cargo $CMD ${ARGS[*]} (-j $JOBS)"
 # Registry, git and the ONNX Runtime download cache persist in volumes.
 ssh "$HOST" "docker run --rm -v '$DIR':/work \
   -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
   -v teams-build-cache:/root/.cache \
-  -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; cargo build ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'"
+  -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; cargo $CMD ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'"
+if [ "$CMD" = test ]; then exit 0; fi
 
 echo "== fetch target/$PROFILE"
 mkdir -p "$ROOT/target/$PROFILE"

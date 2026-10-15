@@ -715,7 +715,22 @@ impl AppRoot {
                 setting_row(theme, "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", device_select(&self.speaker_select)),
             ],
         );
-        div().flex().flex_col().child(devices).into_any_element()
+        let record = self.prefs.record_calls;
+        let record_toggle = toggle_switch("record-calls-toggle", record, self.toggle_just_flipped("record-calls-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("record-calls-toggle");
+            this.toggle_record_calls_pref(cx)
+        });
+        let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        let recording = card(
+            theme,
+            vec![setting_row(
+                theme,
+                "Record calls on this computer",
+                "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Transcripts come later, from the recordings.",
+                record_toggle.into_any_element(),
+            )],
+        );
+        div().flex().flex_col().child(devices).child(label("Recording")).child(recording).into_any_element()
     }
 
     /// Agents: the MCP server this app runs for them, and who has been

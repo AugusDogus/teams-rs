@@ -1,0 +1,473 @@
+//! Recording a call to disk, for a transcript later: what everyone else
+//! said (the mixer's one stream) and what we said, each a mono WAV, the
+//! shared screen (theirs or ours, the H.264 as it went over the wire) a
+//! Matroska file, and who the SFU named dominant speaker when, a line
+//! each. One directory per call under the data directory's `recordings`.
+//!
+//! The media threads hand what they have to a writer thread over a
+//! channel and never wait on the disk; the writer ends when the last
+//! handle goes, which is the call's end. Nothing is announced to the
+//! call: this is the user's own OBS, made convenient, off by default.
+
+use crate::call::media::SAMPLE_RATE;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Instant;
+
+/// A recording to make: where, and what the call is.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub dir: PathBuf,
+    pub title: String,
+    /// The meeting chat's thread id, when known at the start.
+    pub thread: Option<String>,
+}
+
+/// The directory a call starting now records into: the start stamped,
+/// the title made safe for a path.
+pub fn dir_for(title: &str) -> PathBuf {
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H.%M");
+    let safe: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
+    let safe = safe.trim();
+    let name = if safe.is_empty() { stamp.to_string() } else { format!("{stamp} {safe}") };
+    crate::store::data_dir().join("recordings").join(name)
+}
+
+/// The sound of a call as its two sides, each mono 48 kHz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// Everyone else, mixed by the server.
+    Others,
+    /// Our microphone, as sent (silence while muted).
+    Me,
+}
+
+enum Tap {
+    Audio { side: Side, t_ms: u64, pcm: Vec<i16> },
+    /// One H.264 access unit of the shared screen (Annex B), decoded
+    /// size given.
+    Share { t_ms: u64, width: u32, height: u32, data: Vec<u8> },
+    Speaker { t_ms: u64, source: i64, name: String },
+    Participants(Vec<String>),
+}
+
+/// A handle the media threads record through. Cloned freely; the writer
+/// stops once every clone is gone.
+#[derive(Debug, Clone)]
+pub struct Recorder {
+    tx: mpsc::Sender<Tap>,
+    started: Instant,
+}
+
+impl Recorder {
+    fn t_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    pub fn audio(&self, side: Side, pcm: &[i16]) {
+        let _ = self.tx.send(Tap::Audio { side, t_ms: self.t_ms(), pcm: pcm.to_vec() });
+    }
+
+    pub fn share(&self, width: u32, height: u32, data: &[u8]) {
+        let _ = self.tx.send(Tap::Share { t_ms: self.t_ms(), width, height, data: data.to_vec() });
+    }
+
+    pub fn speaker(&self, source: i64, name: &str) {
+        let _ = self.tx.send(Tap::Speaker { t_ms: self.t_ms(), source, name: name.to_string() });
+    }
+
+    pub fn participants(&self, names: Vec<String>) {
+        let _ = self.tx.send(Tap::Participants(names));
+    }
+}
+
+/// Start recording as `request` says: the directory made, `meta.json`
+/// written, a writer thread waiting for the media. `None` when the
+/// directory cannot be made (logged).
+pub fn start(request: Request) -> Option<Recorder> {
+    if let Err(e) = std::fs::create_dir_all(&request.dir) {
+        log::warn!("recording: cannot make {}: {e}", request.dir.display());
+        return None;
+    }
+    let (tx, rx) = mpsc::channel();
+    let started = Instant::now();
+    let dir = request.dir.clone();
+    let spawned = std::thread::Builder::new().name("teams-record".into()).spawn(move || {
+        let mut writer = Writer::open(request);
+        for tap in rx {
+            writer.take(tap);
+        }
+        writer.finish();
+    });
+    if let Err(e) = spawned {
+        log::warn!("recording: cannot start the writer: {e}");
+        return None;
+    }
+    log::info!("recording to {}", dir.display());
+    Some(Recorder { tx, started })
+}
+
+/// One mono WAV track, kept on the recording's clock: a gap in what
+/// arrives (Opus sends nothing in silence) is written as silence, so the
+/// tracks line up with each other and the video.
+struct Track {
+    wav: Option<hound::WavWriter<std::io::BufWriter<std::fs::File>>>,
+    written: u64,
+}
+
+impl Track {
+    fn open(path: &Path) -> Track {
+        let spec = hound::WavSpec { channels: 1, sample_rate: SAMPLE_RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let wav = match hound::WavWriter::create(path, spec) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                log::warn!("recording: cannot write {}: {e}", path.display());
+                None
+            }
+        };
+        Track { wav, written: 0 }
+    }
+
+    /// Append `pcm`, which ended at `t_ms`, padding the silence before
+    /// it when it comes more than two frames after what was written.
+    fn write(&mut self, t_ms: u64, pcm: &[i16]) {
+        let Some(wav) = self.wav.as_mut() else { return };
+        let ends_at = t_ms * u64::from(SAMPLE_RATE) / 1000;
+        let starts_at = ends_at.saturating_sub(pcm.len() as u64);
+        if starts_at > self.written + 2 * 960 {
+            for _ in self.written..starts_at {
+                let _ = wav.write_sample(0i16);
+            }
+            self.written = starts_at;
+        }
+        for s in pcm {
+            let _ = wav.write_sample(*s);
+        }
+        self.written += pcm.len() as u64;
+    }
+
+    fn finish(self) {
+        if let Some(wav) = self.wav {
+            if let Err(e) = wav.finalize() {
+                log::warn!("recording: finishing a track: {e}");
+            }
+        }
+    }
+}
+
+struct Writer {
+    dir: PathBuf,
+    meta: serde_json::Value,
+    others: Track,
+    me: Track,
+    share: Option<Mkv>,
+    speakers: Option<std::io::BufWriter<std::fs::File>>,
+    participants: Vec<String>,
+}
+
+impl Writer {
+    fn open(request: Request) -> Writer {
+        let dir = request.dir;
+        let meta = serde_json::json!({
+            "title": request.title,
+            "thread": request.thread,
+            "started": chrono::Local::now().to_rfc3339(),
+            "audio": {"others": "others.wav", "me": "me.wav", "sample_rate": SAMPLE_RATE},
+            "share": "share.mkv",
+            "speakers": "speakers.jsonl",
+        });
+        let mut w = Writer {
+            others: Track::open(&dir.join("others.wav")),
+            me: Track::open(&dir.join("me.wav")),
+            share: None,
+            speakers: std::fs::File::create(dir.join("speakers.jsonl")).ok().map(std::io::BufWriter::new),
+            participants: Vec::new(),
+            dir,
+            meta,
+        };
+        w.write_meta();
+        w
+    }
+
+    fn write_meta(&mut self) {
+        let mut meta = self.meta.clone();
+        meta["participants"] = serde_json::json!(self.participants);
+        if let Err(e) = std::fs::write(self.dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap_or_default()) {
+            log::warn!("recording: meta.json: {e}");
+        }
+    }
+
+    fn take(&mut self, tap: Tap) {
+        match tap {
+            Tap::Audio { side: Side::Others, t_ms, pcm } => self.others.write(t_ms, &pcm),
+            Tap::Audio { side: Side::Me, t_ms, pcm } => self.me.write(t_ms, &pcm),
+            Tap::Share { t_ms, width, height, data } => {
+                if self.share.is_none() {
+                    // The file opens on a keyframe, which carries the
+                    // parameter sets the track header needs.
+                    if !is_keyframe(&data) {
+                        return;
+                    }
+                    self.share = Mkv::create(&self.dir.join("share.mkv"), width, height, &data);
+                }
+                if let Some(mkv) = self.share.as_mut() {
+                    mkv.frame(t_ms, &data);
+                }
+            }
+            Tap::Speaker { t_ms, source, name } => {
+                if let Some(f) = self.speakers.as_mut() {
+                    let _ = writeln!(f, "{}", serde_json::json!({"t_ms": t_ms, "source": source, "name": name}));
+                }
+            }
+            Tap::Participants(names) => {
+                for n in names {
+                    if !self.participants.contains(&n) {
+                        self.participants.push(n);
+                    }
+                }
+            }
+        }
+    }
+
+    fn finish(mut self) {
+        self.meta["ended"] = serde_json::json!(chrono::Local::now().to_rfc3339());
+        self.write_meta();
+        self.others.finish();
+        self.me.finish();
+        if let Some(mkv) = self.share.take() {
+            mkv.finish();
+        }
+        if let Some(mut f) = self.speakers.take() {
+            let _ = f.flush();
+        }
+        log::info!("recording finished in {}", self.dir.display());
+    }
+}
+
+/// The NAL units of an Annex B access unit (start codes stripped).
+fn nal_units(data: &[u8]) -> Vec<&[u8]> {
+    let mut starts: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i + 3 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
+            starts.push(i + 3);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for (k, &s) in starts.iter().enumerate() {
+        let mut end = starts.get(k + 1).map(|n| n - 3).unwrap_or(data.len());
+        // The start code may be four bytes: the zero before it belongs
+        // to the code, not the unit.
+        while end > s && data[end - 1] == 0 {
+            end -= 1;
+        }
+        if end > s {
+            out.push(&data[s..end]);
+        }
+    }
+    out
+}
+
+fn nal_type(nal: &[u8]) -> u8 {
+    nal.first().map(|b| b & 0x1f).unwrap_or(0)
+}
+
+fn is_keyframe(data: &[u8]) -> bool {
+    nal_units(data).iter().any(|n| nal_type(n) == 5)
+}
+
+/// A Matroska file with one H.264 track, written as it goes: the segment
+/// and its clusters are of unknown size (a live stream's shape, which
+/// players take), frames are SimpleBlocks in length-prefixed form, and a
+/// cluster starts on every keyframe and at least every 20 s.
+struct Mkv {
+    out: std::io::BufWriter<std::fs::File>,
+    cluster_t: Option<u64>,
+}
+
+const UNKNOWN_SIZE: [u8; 8] = [0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+
+fn ebml_id(id: u32) -> Vec<u8> {
+    let b = id.to_be_bytes();
+    let skip = b.iter().position(|x| *x != 0).unwrap_or(3);
+    b[skip..].to_vec()
+}
+
+/// An element with its size written as an 8-byte vint (legal for any
+/// size, and simplest).
+fn element(id: u32, body: &[u8]) -> Vec<u8> {
+    let mut v = ebml_id(id);
+    let size = body.len() as u64;
+    v.push(0x01);
+    v.extend_from_slice(&size.to_be_bytes()[1..]);
+    v.extend_from_slice(body);
+    v
+}
+
+fn uint(id: u32, n: u64) -> Vec<u8> {
+    let b = n.to_be_bytes();
+    let skip = b.iter().position(|x| *x != 0).unwrap_or(7);
+    element(id, &b[skip..])
+}
+
+fn string(id: u32, s: &str) -> Vec<u8> {
+    element(id, s.as_bytes())
+}
+
+/// The `avcC` record the track header carries, from the SPS and PPS of
+/// a keyframe.
+fn avcc(keyframe: &[u8]) -> Option<Vec<u8>> {
+    let units = nal_units(keyframe);
+    let sps = units.iter().find(|n| nal_type(n) == 7)?;
+    let pps = units.iter().find(|n| nal_type(n) == 8)?;
+    let mut v = vec![1, *sps.get(1)?, *sps.get(2)?, *sps.get(3)?, 0xFF, 0xE1];
+    v.extend_from_slice(&(sps.len() as u16).to_be_bytes());
+    v.extend_from_slice(sps);
+    v.push(1);
+    v.extend_from_slice(&(pps.len() as u16).to_be_bytes());
+    v.extend_from_slice(pps);
+    Some(v)
+}
+
+impl Mkv {
+    fn create(path: &Path, width: u32, height: u32, keyframe: &[u8]) -> Option<Mkv> {
+        let Some(avcc) = avcc(keyframe) else {
+            log::warn!("recording: the share's first keyframe has no parameter sets; not writing video");
+            return None;
+        };
+        let file = match std::fs::File::create(path) {
+            Ok(f) => f,
+            Err(e) => {
+                log::warn!("recording: cannot write {}: {e}", path.display());
+                return None;
+            }
+        };
+        let mut out = std::io::BufWriter::new(file);
+        let header = [
+            uint(0x4286, 1),
+            uint(0x42F7, 1),
+            uint(0x42F2, 4),
+            uint(0x42F3, 8),
+            string(0x4282, "matroska"),
+            uint(0x4287, 4),
+            uint(0x4285, 2),
+        ]
+        .concat();
+        let _ = out.write_all(&element(0x1A45DFA3, &header));
+        let mut segment = ebml_id(0x18538067);
+        segment.extend_from_slice(&UNKNOWN_SIZE);
+        let _ = out.write_all(&segment);
+        let info = [uint(0x2AD7B1, 1_000_000), string(0x4D80, "teams-client"), string(0x5741, "teams-client")].concat();
+        let _ = out.write_all(&element(0x1549A966, &info));
+        let video = [uint(0xB0, u64::from(width)), uint(0xBA, u64::from(height))].concat();
+        let track = [
+            uint(0xD7, 1),
+            uint(0x73C5, 1),
+            uint(0x83, 1),
+            string(0x86, "V_MPEG4/ISO/AVC"),
+            element(0x63A2, &avcc),
+            element(0xE0, &video),
+        ]
+        .concat();
+        let _ = out.write_all(&element(0x1654AE6B, &element(0xAE, &track)));
+        Some(Mkv { out, cluster_t: None })
+    }
+
+    fn frame(&mut self, t_ms: u64, data: &[u8]) {
+        let key = is_keyframe(data);
+        let new_cluster = match self.cluster_t {
+            None => true,
+            Some(t0) => key || t_ms.saturating_sub(t0) >= 20_000,
+        };
+        if new_cluster {
+            let mut cluster = ebml_id(0x1F43B675);
+            cluster.extend_from_slice(&UNKNOWN_SIZE);
+            cluster.extend_from_slice(&uint(0xE7, t_ms));
+            let _ = self.out.write_all(&cluster);
+            self.cluster_t = Some(t_ms);
+        }
+        let rel = (t_ms - self.cluster_t.unwrap_or(t_ms)) as u16;
+        let mut block = vec![0x81];
+        block.extend_from_slice(&rel.to_be_bytes());
+        block.push(if key { 0x80 } else { 0x00 });
+        for nal in nal_units(data) {
+            block.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+            block.extend_from_slice(nal);
+        }
+        let _ = self.out.write_all(&element(0xA3, &block));
+    }
+
+    fn finish(mut self) {
+        let _ = self.out.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn annex_b_units_are_split_on_either_start_code() {
+        let data = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9];
+        let units = nal_units(&data);
+        assert_eq!(units, vec![&[0x67, 1, 2][..], &[0x68, 3][..], &[0x65, 9, 9][..]]);
+        assert!(is_keyframe(&data));
+        assert!(!is_keyframe(&[0, 0, 1, 0x61, 5]));
+    }
+
+    #[test]
+    fn a_track_pads_the_silence_before_late_sound() {
+        let dir = std::env::temp_dir().join(format!("teams-record-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.wav");
+        let mut track = Track::open(&path);
+        track.write(20, &[1i16; 960]);
+        // Half a second later: the gap is written as silence first.
+        track.write(520, &[2i16; 960]);
+        track.finish();
+        let samples: Vec<i16> = hound::WavReader::open(&path).unwrap().samples::<i16>().map(|s| s.unwrap()).collect();
+        assert_eq!(samples.len(), 520 * 48);
+        assert_eq!(samples[0], 1);
+        assert_eq!(samples[960], 0);
+        assert_eq!(samples[519 * 48 + 10], 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A few encoded frames through the writer make a file ffprobe reads
+    /// as an H.264 video of the right size; skipped where there is no
+    /// ffprobe.
+    #[test]
+    fn the_share_file_is_a_matroska_video_ffprobe_reads() {
+        use openh264::encoder::{Encoder, EncoderConfig};
+        use openh264::formats::{RgbSliceU8, YUVBuffer};
+        let Ok(mut enc) = Encoder::with_api_config(openh264::OpenH264API::from_source(), EncoderConfig::new()) else { return };
+        let (w, h) = (64usize, 48usize);
+        let dir = std::env::temp_dir().join(format!("teams-mkv-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("share.mkv");
+        let mut mkv: Option<Mkv> = None;
+        for i in 0..6u8 {
+            let rgb = vec![i * 40; w * h * 3];
+            let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (w, h)));
+            let data = enc.encode(&yuv).unwrap().to_vec();
+            if mkv.is_none() {
+                assert!(is_keyframe(&data), "the first frame is an IDR");
+                mkv = Mkv::create(&path, w as u32, h as u32, &data);
+                assert!(mkv.is_some());
+            }
+            mkv.as_mut().unwrap().frame(u64::from(i) * 66, &data);
+        }
+        mkv.unwrap().finish();
+        let Ok(probe) = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_name,width,height,nb_read_frames", "-count_frames", "-of", "csv=p=0"]).arg(&path).output() else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        let text = String::from_utf8_lossy(&probe.stdout).trim().to_string();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(text, "h264,64,48,6", "{}", String::from_utf8_lossy(&probe.stderr));
+    }
+}

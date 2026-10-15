@@ -204,7 +204,7 @@ impl Target {
         }
     }
 
-    fn thread_id(&self) -> Option<String> {
+    pub fn thread_id(&self) -> Option<String> {
         match self {
             Target::Thread { id, .. } => Some(id.clone()),
             Target::Live { meeting, .. } => Some(meeting.group_chat.thread_id.clone()),
@@ -872,6 +872,10 @@ async fn run_call(
                                     let top = m.pointer("/history/0").and_then(|v| v.as_i64());
                                     if top != subs.dominant {
                                         subs.dominant = top;
+                                        if let (Some(r), Some(source)) = (&media_opts.recorder, top) {
+                                            let name = roster.values().find(|p| p.audio_source == Some(source)).map(|p| p.name.as_str()).unwrap_or("");
+                                            r.speaker(source, name);
+                                        }
                                         publish_roster(&roster, &roster_tx, &subs);
                                     }
                                 }
@@ -933,6 +937,7 @@ async fn run_call(
                     }
                     if let Some(parts) = roster_from_frame(&frame, &from.endpoint_id) {
                         merge_roster(&mut roster, parts, &roster_tx, &subs);
+                        record_participants(&roster, media_opts.recorder.as_ref());
                         roster_dirty = true;
                     }
                     if let Some(controls) = video_controls_from_frame(&frame) {
@@ -1374,6 +1379,13 @@ fn merge_roster(
         roster.insert(p.id.clone(), p);
     }
     publish_roster(roster, roster_tx, subs);
+}
+
+/// Tell the recording who is in the call, by name.
+fn record_participants(roster: &std::collections::BTreeMap<String, CallParticipant>, recorder: Option<&crate::call::record::Recorder>) {
+    if let Some(r) = recorder {
+        r.participants(roster.values().filter(|p| p.active && !p.name.is_empty()).map(|p| p.name.clone()).collect());
+    }
 }
 
 /// Publish the roster, marking which participant's camera we're receiving.
