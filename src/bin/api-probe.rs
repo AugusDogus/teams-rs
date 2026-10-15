@@ -16,6 +16,7 @@ async fn main() -> Result<()> {
     let what = std::env::args().nth(1).unwrap_or_else(|| "presence".into());
     let session = Session::load()?.context("no saved session")?;
     let me = format!("8:orgid:{}", session.user_id);
+    let my_name = session.display_name.clone().unwrap_or_default();
     let client = TeamsClient::new(Arc::new(TokenManager::new(session)));
     match what.as_str() {
         // The newest messages of a chat as the service holds them: type and
@@ -60,6 +61,73 @@ async fn main() -> Result<()> {
             }
         }
         // A meeting's notes page: found, resolved, read and printed as text.
+        // The roster of a meeting chat's running call, as its participants
+        // report their streams: who has a camera or a share on. Attaches a
+        // roster peek (not listed in the roster, so invisible to the call).
+        // Our media offer for a meeting, shaped as the join sends it, for a
+        // look beside the official client's (nothing is joined).
+        "offer" => {
+            let opts = teams_client::call::media::MediaOptions { mic: teams_client::call::media::MicSource::Silence, ..Default::default() };
+            let shaped = tokio::task::spawn_blocking(move || {
+                let call = teams_client::call::media::RustMedia::new(opts)?;
+                let raw = call.create_offer()?;
+                anyhow::Ok(teams_client::call::sdp::to_teams_offer(&raw))
+            })
+            .await??;
+            println!("{shaped}");
+        }
+        "peek" => {
+            let conv = std::env::args().nth(2).context("peek <meeting thread> [organizer oid]")?;
+            let organizer_id = std::env::args().nth(3);
+            let page = client.get_messages_page(&conv, 40).await?;
+            let between = |s: &str, open: &str, close: &str| -> Option<String> {
+                let a = s.find(open)? + open.len();
+                let b = s[a..].find(close)? + a;
+                Some(s[a..b].replace("&amp;", "&"))
+            };
+            let mut events: Vec<&teams_client::api::models::Message> =
+                page.messages.iter().filter(|m| m.messagetype.as_deref() == Some("Event/Call")).collect();
+            events.sort_by(|a, b| a.id.cmp(&b.id));
+            let mut live: Vec<(String, String)> = Vec::new();
+            for m in events {
+                let c = m.content.clone().unwrap_or_default();
+                let Some(call_id) = between(&c, "<callId>", "</callId>") else { continue };
+                if c.contains("<ended/>") || c.contains("callEnded") {
+                    live.retain(|(id, _)| *id != call_id);
+                } else if let Some(url) = between(&c, "<conversationUrl>", "</conversationUrl>") {
+                    live.push((call_id, url));
+                }
+            }
+            let (call_id, url) = live.into_iter().next().context("no running call in that thread")?;
+            println!("call {call_id}\n{url}");
+            let me_name = my_name.clone();
+            let my_id = me.clone();
+            let warm = teams_client::call::CallingSession::new();
+            let peek = teams_client::call::start_roster_peek(
+                &tokio::runtime::Handle::current(),
+                client.tokens().clone(),
+                warm,
+                my_id,
+                me_name,
+                teams_client::call::PeekTarget { conversation_url: url, thread_id: conv, organizer_id },
+            );
+            let mut roster = peek.roster_watch();
+            for _ in 0..6 {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let people = roster.borrow_and_update().clone();
+                if people.is_empty() {
+                    continue;
+                }
+                for p in &people {
+                    println!(
+                        "{:<28} active={} camera={:?} share={:?} audio={:?} muted={}",
+                        p.name, p.active, p.video_source, p.share_source, p.audio_source, p.muted
+                    );
+                }
+                break;
+            }
+            drop(peek);
+        }
         "notes" => {
             let thread = std::env::args().nth(2).context("notes <meeting thread id>")?;
             let chats = client.list_updates_raw().await?;

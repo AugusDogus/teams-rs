@@ -726,7 +726,9 @@ async fn run_call(
     }
     let shaped = sdp::to_teams_offer(&raw_offer);
     log::debug!("raw offer:\n{raw_offer}");
-    log::debug!("shaped offer:\n{shaped}");
+    // The offer and the answer whole, at info: what the SFU made of each
+    // video section is the first question when a slot comes back unnamed.
+    log::info!("shaped offer:\n{shaped}");
     log::debug!("offer ready in {:.1}s", started.elapsed().as_secs_f32());
 
     let group_chat = target
@@ -762,7 +764,9 @@ async fn run_call(
         .await
         .context("join POST")?;
         let body = resp.text().await.unwrap_or_default();
-        log::debug!("join response: {body}");
+        // At info: the controller's answer to each offered section is the
+        // other half of why a video slot came back unnamed.
+        log::info!("join response: {body}");
         if let Some(parts) = serde_json::from_str::<serde_json::Value>(&body)
             .ok()
             .and_then(|j| j.pointer("/roster/participants")?.as_object().cloned())
@@ -1162,7 +1166,7 @@ async fn run_call(
 
         if let (false, Some(answer)) = (answered, answer) {
             let webrtc_answer = sdp::from_teams_answer(&raw_offer, &answer);
-            log::debug!("teams answer:\n{answer}");
+            log::info!("teams answer:\n{answer}");
             log::debug!("templated answer:\n{webrtc_answer}");
             match call.set_answer(&webrtc_answer) {
                 Ok(()) => {
@@ -1488,7 +1492,13 @@ fn reconcile_subscriptions(
             continue;
         }
         let free = slots.cameras().find(|slot| !subs.video.contains_key(slot) && subs.msids.contains_key(slot));
-        let Some(slot) = free else { break };
+        let Some(slot) = free else {
+            log::warn!(
+                "no free camera slot for {}'s source {} (the answer named {:?}); their camera stays unshown",
+                source.0, source.1, subs.msids.keys().collect::<Vec<_>>()
+            );
+            break;
+        };
         subs.seq += 1;
         send_source_request(call, slot, &subs.msids[&slot], source.1, subs.seq);
         subs.video.insert(slot, source);
