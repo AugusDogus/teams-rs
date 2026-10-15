@@ -1483,7 +1483,8 @@ pub struct AppRoot {
     /// A call placed to us, ringing until answered or declined.
     incoming: Option<calls::IncomingRing>,
     /// The MCP server's sign-in store, while it serves: the agents let in.
-    mcp_auth: Option<Arc<std::sync::Mutex<crate::mcp::AuthStore>>>,
+    /// The MCP server, while it runs (Settings > Agents turns it off).
+    mcp: Option<crate::mcp::McpServer>,
     /// Agents asking to be let in, the front one on a card.
     mcp_approvals: std::collections::VecDeque<crate::mcp::ApprovalRequest>,
     /// True while a repaint tick is running for the call/pre-join surfaces
@@ -1559,6 +1560,9 @@ pub struct Prefs {
     /// text composer); off, markers stay literal characters.
     #[serde(default = "default_true")]
     pub composer_rich_text: bool,
+    /// The app serves MCP to agents on this machine while it runs.
+    #[serde(default = "default_true")]
+    pub mcp_server: bool,
     /// The video player's loudness, 0 to 1.
     #[serde(default = "default_volume")]
     pub video_volume: f32,
@@ -1653,6 +1657,7 @@ impl Default for Prefs {
             streamer_mode: false,
             anonymise_file_names: true,
             composer_rich_text: true,
+            mcp_server: true,
             video_volume: 1.0,
             shown_calendars: Vec::new(),
             notifications: true,
@@ -2475,7 +2480,7 @@ impl AppRoot {
             call_notes: None,
             call_chat_direct: None,
             incoming: None,
-            mcp_auth: None,
+            mcp: None,
             mcp_approvals: std::collections::VecDeque::new(),
             call_chat_unseen: 0,
             call_title: String::new(),

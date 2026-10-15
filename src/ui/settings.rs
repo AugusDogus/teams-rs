@@ -723,8 +723,15 @@ impl AppRoot {
     fn render_agents_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
         let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        let serving = self.prefs.mcp_server;
+        let server_toggle = toggle_switch("mcp-server-toggle", serving, self.toggle_just_flipped("mcp-server-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("mcp-server-toggle");
+            this.toggle_mcp_server_pref(cx)
+        });
         let agents = self.linked_agents();
-        let agent_rows: Vec<gpui::Div> = if !self.mcp_serving() {
+        let agent_rows: Vec<gpui::Div> = if !serving {
+            vec![note_row(theme, "The server is off. Turn it on above to let agents in again; the ones already let in keep their access.")]
+        } else if !self.mcp_serving() {
             vec![note_row(theme, "The MCP server is not running in this copy of the app.")]
         } else if agents.is_empty() {
             vec![note_row(theme, "None yet. Add http://127.0.0.1:7325/mcp to an agent (Claude Code, Codex, opencode) and sign in from there: a card here asks whether to let it in.")]
@@ -754,9 +761,11 @@ impl AppRoot {
         };
         let server = card(
             theme,
-            vec![note_row(
+            vec![setting_row(
                 theme,
-                "While this app runs it serves MCP at http://127.0.0.1:7325/mcp, read-only: chats, channels, the calendar and mail. An agent signs in once; a card in the app asks whether to let it in.",
+                "MCP server",
+                "While this app runs it serves MCP at http://127.0.0.1:7325/mcp, read-only: chats, channels, the calendar and mail. An agent signs in once; a card in the app asks whether to let it in. Off, nothing listens.",
+                server_toggle.into_any_element(),
             )],
         );
         div().flex().flex_col().child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()

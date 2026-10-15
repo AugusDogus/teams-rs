@@ -474,11 +474,24 @@ fn plain(status: StatusCode, text: &'static str) -> Response<BoxBody<Bytes, Infa
     Response::builder().status(status).body(Full::new(Bytes::from_static(text.as_bytes())).boxed()).unwrap_or_else(|_| Response::new(Full::new(Bytes::new()).boxed()))
 }
 
+/// A running server: its store, for Settings to list and revoke agents,
+/// and its task. Dropping it stops the server: the listener closes and
+/// every open connection with it, so the port is free again at once.
+pub struct McpServer {
+    pub store: Arc<Mutex<AuthStore>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for McpServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 /// Start serving on the runtime: a listener on loopback, the sign-in
 /// routes open to all, `/mcp` to a signed-in agent. Logs and gives up
-/// when the port is taken (another copy of the app has it). The store
-/// comes back for Settings to list and revoke agents.
-pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>) -> Arc<Mutex<AuthStore>> {
+/// when the port is taken (another copy of the app has it).
+pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>) -> McpServer {
     let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
     let store = Arc::new(Mutex::new(AuthStore::load()));
     let base: Arc<str> = format!("http://127.0.0.1:{port}").into();
@@ -488,7 +501,10 @@ pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::U
         StreamableHttpServerConfig::default(),
     ));
     let served = store.clone();
-    rt.spawn(async move {
+    let task = rt.spawn(async move {
+        // Connections live in a set the accept loop owns, so ending the
+        // loop ends them too.
+        let mut connections = tokio::task::JoinSet::new();
         let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
             Ok(l) => l,
             Err(e) => {
@@ -505,8 +521,9 @@ pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::U
                     continue;
                 }
             };
+            while connections.try_join_next().is_some() {}
             let (service, store, base, approvals) = (service.clone(), served.clone(), base.clone(), approvals.clone());
-            tokio::spawn(async move {
+            connections.spawn(async move {
                 let handler = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
                     let (service, store, base, approvals) = (service.clone(), store.clone(), base.clone(), approvals.clone());
                     async move {
@@ -530,7 +547,7 @@ pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::U
             });
         }
     });
-    store
+    McpServer { store, task }
 }
 
 #[cfg(test)]

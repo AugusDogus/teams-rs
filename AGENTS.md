@@ -157,7 +157,8 @@ OAuth server in `src/mcp/auth.rs` (dynamic registration, PKCE, a card in the
 app instead of a web page; the `/authorize` request is held until the user
 answers it); tokens never expire and their hashes live in
 `~/.local/share/teams-client/mcp-auth.json`, listed and revoked from
-Settings. A headless copy (`TEAMS_NO_PERSIST=1`) does not serve unless given
+Settings, where the server can also be turned off (a pref; stopping drops
+the listener and every connection). A headless copy (`TEAMS_NO_PERSIST=1`) does not serve unless given
 its own `TEAMS_MCP_PORT`, and `TEAMS_MCP_STORE` moves its store, so a test
 copy never takes the user's port or their agents. Questions about in-app
 state go to the UI thread over a channel (`src/ui/app/mcp.rs`); everything

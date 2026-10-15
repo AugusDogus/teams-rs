@@ -3,14 +3,15 @@
 //! on the UI thread, where the state lives.
 
 use super::*;
-use crate::mcp::{AppQuery, ApprovalRequest, AuthStore, ChatInfo, LinkedAgent, TeamInfo};
+use crate::mcp::{AppQuery, ApprovalRequest, ChatInfo, LinkedAgent, TeamInfo};
 
 impl AppRoot {
-    /// Start the MCP server for this app, unless this is a headless test
-    /// copy (`TEAMS_NO_PERSIST`), which must not take the port from the
-    /// user's own; one given a port of its own (`TEAMS_MCP_PORT`) serves.
+    /// Start the MCP server for this app, unless Settings has it off or
+    /// this is a headless test copy (`TEAMS_NO_PERSIST`), which must not
+    /// take the port from the user's own; one given a port of its own
+    /// (`TEAMS_MCP_PORT`) serves.
     pub(super) fn start_mcp(&mut self, cx: &mut Context<Self>) {
-        if std::env::var_os("TEAMS_NO_PERSIST").is_some() && std::env::var_os("TEAMS_MCP_PORT").is_none() {
+        if !self.prefs.mcp_server || self.mcp.is_some() || !Self::mcp_allowed_here() {
             return;
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AppQuery>();
@@ -31,7 +32,28 @@ impl AppRoot {
             }
         })
         .detach();
-        self.mcp_auth = Some(crate::mcp::serve(&self.rt, self.client.clone(), tx, approvals_tx));
+        self.mcp = Some(crate::mcp::serve(&self.rt, self.client.clone(), tx, approvals_tx));
+    }
+
+    /// Whether this copy of the app may serve at all (see `start_mcp`).
+    pub(in crate::ui) fn mcp_allowed_here() -> bool {
+        std::env::var_os("TEAMS_NO_PERSIST").is_none() || std::env::var_os("TEAMS_MCP_PORT").is_some()
+    }
+
+    /// Settings > Agents: serve, or stop serving. Stopping drops the
+    /// server, which closes the listener and every open connection; the
+    /// agents let in stay on file for the next start.
+    pub(in crate::ui) fn toggle_mcp_server_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.mcp_server = !self.prefs.mcp_server;
+        self.prefs.save();
+        if self.prefs.mcp_server {
+            self.start_mcp(cx);
+        } else {
+            self.mcp = None;
+            self.mcp_approvals.clear();
+            log::info!("mcp: stopped from Settings");
+        }
+        cx.notify();
     }
 
     /// A client wants in: queue the question and bring the window up so
@@ -52,17 +74,17 @@ impl AppRoot {
 
     /// The agents let in so far, for Settings.
     pub(in crate::ui) fn linked_agents(&self) -> Vec<LinkedAgent> {
-        self.mcp_auth.as_ref().and_then(|s| s.lock().ok()).map(|s| s.agents()).unwrap_or_default()
+        self.mcp.as_ref().and_then(|m| m.store.lock().ok()).map(|s| s.agents()).unwrap_or_default()
     }
 
     /// Whether the server is up at all (a headless copy may not serve).
     pub(in crate::ui) fn mcp_serving(&self) -> bool {
-        self.mcp_auth.is_some()
+        self.mcp.is_some()
     }
 
     /// Forget an agent: its token stops working at once.
     pub(in crate::ui) fn revoke_agent(&mut self, token_hash: &str, cx: &mut Context<Self>) {
-        if let Some(mut store) = self.mcp_auth.as_ref().and_then(|s: &Arc<std::sync::Mutex<AuthStore>>| s.lock().ok()) {
+        if let Some(mut store) = self.mcp.as_ref().and_then(|m| m.store.lock().ok()) {
             store.revoke(token_hash);
         }
         cx.notify();
