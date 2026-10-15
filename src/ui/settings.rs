@@ -33,14 +33,18 @@ const SETTINGS_CONTENT_MAX_WIDTH: f32 = 760.0;
 pub enum SettingsPage {
     General,
     Appearance,
+    Calls,
+    Agents,
 }
 
 impl SettingsPage {
     /// Pages in sidebar order, with the icon and the keywords the search
     /// field filters against.
-    const ALL: [(SettingsPage, &'static str, &'static str, &'static str); 2] = [
-        (SettingsPage::General, "General", "settings", "general meetings calls window"),
+    const ALL: [(SettingsPage, &'static str, &'static str, &'static str); 4] = [
+        (SettingsPage::General, "General", "settings", "general meetings window notifications receipts streamer"),
         (SettingsPage::Appearance, "Appearance", "appearance", "appearance theme dark light system"),
+        (SettingsPage::Calls, "Calls", "phone", "calls meetings microphone speaker devices"),
+        (SettingsPage::Agents, "Agents", "users", "agents mcp server claude codex opencode"),
     ];
 
     fn label(self) -> &'static str {
@@ -543,6 +547,8 @@ impl AppRoot {
         let body = match page {
             SettingsPage::General => self.render_general_settings(cx),
             SettingsPage::Appearance => self.render_appearance_settings(cx),
+            SettingsPage::Calls => self.render_calls_settings(cx),
+            SettingsPage::Agents => self.render_agents_settings(cx),
         };
         let inner = div()
             .w_full()
@@ -695,8 +701,13 @@ impl AppRoot {
                 ),
             ],
         );
+        div().flex().flex_col().child(general).into_any_element()
+    }
+
+    /// Calls: the devices a meeting or call starts on.
+    fn render_calls_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = Theme::current(cx);
         let device_select = |state: &Entity<SelectState<Vec<SharedString>>>| div().w(px(260.)).child(Select::new(state).menu_max_h(px(320.))).into_any_element();
-        let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
         let devices = card(
             theme,
             vec![
@@ -704,6 +715,14 @@ impl AppRoot {
                 setting_row(theme, "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", device_select(&self.speaker_select)),
             ],
         );
+        div().flex().flex_col().child(devices).into_any_element()
+    }
+
+    /// Agents: the MCP server this app runs for them, and who has been
+    /// let in.
+    fn render_agents_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = Theme::current(cx);
+        let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
         let agents = self.linked_agents();
         let agent_rows: Vec<gpui::Div> = if !self.mcp_serving() {
             vec![note_row(theme, "The MCP server is not running in this copy of the app.")]
@@ -733,8 +752,14 @@ impl AppRoot {
                 })
                 .collect()
         };
-        let agents_card = card(theme, agent_rows);
-        div().flex().flex_col().child(general).child(label("Calls")).child(devices).child(label("Connected agents")).child(agents_card).into_any_element()
+        let server = card(
+            theme,
+            vec![note_row(
+                theme,
+                "While this app runs it serves MCP at http://127.0.0.1:7325/mcp, read-only: chats, channels, the calendar and mail. An agent signs in once; a card in the app asks whether to let it in.",
+            )],
+        );
+        div().flex().flex_col().child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
     }
 
     /// Appearance, laid out as T3 Code's theme settings (adapted through
