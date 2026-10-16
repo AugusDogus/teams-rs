@@ -1067,11 +1067,7 @@ impl AppRoot {
     /// chat when the call is drawn in this window with its chat panel open
     /// and the pointer is over that panel's transcript, else the main one.
     pub(super) fn drop_pane(&self, pos: gpui::Point<Pixels>) -> Pane {
-        let over_call_chat = self.call.is_some()
-            && !self.call_in_own_window()
-            && self.call_chat_open
-            && self.chat_at(Pane::Meeting).transcript_zone.get().is_some_and(|b| b.contains(&pos));
-        if over_call_chat { Pane::Meeting } else { Pane::Main }
+        self.pane_under(pos)
     }
 
     /// Light `pane`'s drop zone, putting out any other's.

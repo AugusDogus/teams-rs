@@ -314,6 +314,28 @@ impl AppRoot {
         &self.panes[pane as usize]
     }
 
+    /// Whether `pane` is drawn in this window right now. A pane's zones
+    /// keep their last bounds after it closes, so anything that asks
+    /// "which pane is the pointer over" asks this first.
+    pub(in crate::ui) fn pane_shown(&self, pane: Pane) -> bool {
+        match pane {
+            Pane::Main => true,
+            Pane::Meeting => self.call.is_some() && !self.call_in_own_window() && self.call_chat_open,
+            Pane::Thread => self.chat_at(Pane::Main).open_thread.is_some(),
+        }
+    }
+
+    /// The pane whose transcript is under `pos`, the main one when none is
+    /// (a point off every transcript still belongs to the window's chat).
+    /// Every pane but the main is checked, so a new one joins by being
+    /// shown, not by being listed here.
+    pub(in crate::ui) fn pane_under(&self, pos: gpui::Point<Pixels>) -> Pane {
+        [Pane::Meeting, Pane::Thread]
+            .into_iter()
+            .find(|p| self.pane_shown(*p) && self.chat_at(*p).transcript_zone.get().is_some_and(|b| b.contains(&pos)))
+            .unwrap_or(Pane::Main)
+    }
+
     /// The pane whose composer has the keyboard, if one does.
     pub(super) fn focused_pane(&self, window: &Window, cx: &App) -> Option<Pane> {
         [Pane::Main, Pane::Meeting, Pane::Thread].into_iter().find(|p| self.chat_at(*p).input.read(cx).focus_handle(cx).is_focused(window))
