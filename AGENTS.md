@@ -119,6 +119,14 @@ src/
 Message HTML carries emoticons as `<span type="(key)" class="animated-emoticon-…">🙂</span>`;
 the `type` key doubles as the asset id on the Teams CDN
 (`…/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png`).
+A tenant's **custom emoji** (`customemoji/metadata`, id `<name>;<asyncgw
+document id>`) go into a message as `:name:` in the composer, which the send
+turns into the official `CustomEmoji` img tag; an incoming one draws from the
+picker's cached art over `file://`. The picker's `+` cell makes a new one
+(`create_custom_emoji`: asyncgw object readable by the tenant, the bytes, then
+the metadata post). That upload path was written from the 2026-10-16 capture
+and never exercised: don't test it, every test emoji is a real one for the
+whole organization.
 `process_message_html` rewrites those spans to `<img>` tags, which TextView
 renders inline via gpui's remote-image support (requires the HTTP client set in
 `main.rs` — and note the rustls ring-provider pin there). Reaction badges use

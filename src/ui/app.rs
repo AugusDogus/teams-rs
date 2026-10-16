@@ -1080,6 +1080,10 @@ pub struct AppRoot {
     sidebar_filter_clear_pending: bool,
     /// The reaction picker's search box and what's typed in it.
     emoji_search: Entity<InputState>,
+    /// The name field of the new custom emoji dialog.
+    custom_emoji_name: Entity<InputState>,
+    /// A custom emoji being made, while its dialog is up.
+    pub(in crate::ui) new_custom_emoji: Option<reactions::NewCustomEmoji>,
     /// The GIF picker: where it is open, its search, and what it found.
     gif_picker: Option<gpui::Point<Pixels>>,
     gif_search: Entity<InputState>,
@@ -2091,6 +2095,7 @@ impl AppRoot {
         })
         .detach();
         let emoji_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji"));
+        let custom_emoji_name = cx.new(|cx| InputState::new(window, cx).placeholder("name"));
         let gif_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search GIFs"));
         cx.subscribe(&gif_search, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -2283,6 +2288,8 @@ impl AppRoot {
             sidebar_filter_ix: 0,
             sidebar_filter_clear_pending: false,
             emoji_search,
+            custom_emoji_name,
+            new_custom_emoji: None,
             gif_picker: None,
             gif_search,
             gif_query: String::new(),
@@ -3327,7 +3334,8 @@ impl Render for AppRoot {
                     }
                 }))
                 .child(settings)
-                .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)));
+                .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)))
+                .children(self.render_new_custom_emoji_dialog(cx));
             let root = self.with_frame_hud(self.with_autoscroll(page, cx), window);
             self.note_render_time(render_started);
             return super::chrome::window_frame(root.into_any_element(), window, cx);
@@ -3687,6 +3695,7 @@ impl Render for AppRoot {
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
             .when(!self.call_in_own_window(), |d| d.when_some(self.matting_setup.clone(), |d, s| d.child(self.render_matting_setup(&s, cx))))
             .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)))
+            .children(self.render_new_custom_emoji_dialog(cx))
             .when_some(self.new_event.clone(), |d, draft| d.child(self.render_new_event(draft, window, cx)))
             .when_some(self.recap.clone(), |d, view| d.child(self.render_recap(&view, cx)))
             .when_some(self.text_viewer.clone(), |d, view| d.child(self.render_text_viewer(&view, cx)))

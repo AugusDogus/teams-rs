@@ -2312,6 +2312,85 @@ impl TeamsClient {
         serde_json::from_str(&text).context("parsing custom emoji metadata")
     }
 
+    /// Make a custom emoji for the tenant, as the official client does
+    /// (captured 2026-10-16): the picture goes up as an asyncgw object
+    /// readable by the whole tenant (`pish/image`, bearer auth), then its
+    /// metadata is posted with the name as its one shortcut. Returns the
+    /// emoji's id (`<name>;<document id>`), which messages and reactions
+    /// use. The name is letters, digits and underscores.
+    pub async fn create_custom_emoji(&self, name: &str, bytes: Vec<u8>) -> Result<String> {
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            bail!("a custom emoji's name is letters, digits and underscores");
+        }
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let tenant = self.tokens.tenant_id().await;
+        let body = json!({
+            "type": "pish/image",
+            "permissions": { format!("*:tid:{tenant}"): ["read"] },
+            "sharingMode": "Unknown",
+        });
+        let url = "https://us-prod.asyncgw.teams.microsoft.com/v1/objects/";
+        trace_request("POST", url);
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(&token)
+            .header("x-ms-client-version", "1415/26080200620")
+            .header(reqwest::header::USER_AGENT, BROWSER_UA)
+            .json(&body)
+            .send()
+            .await
+            .context("emoji object create request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading emoji object response")?;
+        if !status.is_success() {
+            bail!("emoji object create returned {status}: {}", truncate(&text));
+        }
+        let document_id = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("id")?.as_str().map(str::to_string))
+            .context("emoji object response carried no id")?;
+        let url = format!("https://us-prod.asyncgw.teams.microsoft.com/v1/objects/{document_id}/content/imgpsh");
+        trace_request("PUT", &url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(&token)
+            .header("x-ms-client-version", "1415/26080200620")
+            .header(reqwest::header::USER_AGENT, BROWSER_UA)
+            .header("Content-Type", "application/octet-stream")
+            .body(bytes)
+            .send()
+            .await
+            .context("emoji picture upload failed")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!("emoji picture upload returned {status}: {}", truncate(&text));
+        }
+        let csa = self.tokens.token(consts::RES_CSA).await?;
+        let url = format!("{}/api/csa/{}/api/v1/customemoji/metadata", consts::API_BASE, consts::REGION);
+        trace_request("POST", &url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(csa)
+            .json(&json!({ "shortcuts": [name], "documentId": document_id }))
+            .send()
+            .await
+            .context("custom emoji metadata request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading custom emoji metadata response")?;
+        if !status.is_success() {
+            bail!("custom emoji metadata returned {status}: {}", truncate(&text));
+        }
+        let id = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("id")?.as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("{name};{document_id}"));
+        Ok(id)
+    }
+
     /// A custom emoji's artwork (PNG, or GIF when animated): the
     /// `imgt2_anim` rendition of its document, as the web client draws.
     pub async fn fetch_custom_emoji_image(&self, document_id: &str) -> Result<Option<Vec<u8>>> {

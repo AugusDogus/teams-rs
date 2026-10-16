@@ -232,6 +232,7 @@ impl AppRoot {
         };
         // Emoji go out as the official clients' pictures.
         let body = emoji_to_teams_markup(&body);
+        let body = super::html::custom_emoji_to_teams_markup(&body, &self.custom_emoji);
         chat!(self).composer_mentions.borrow_mut().clear();
         chat!(self).mention_picker = None;
         chat!(self).pending_clear = true;

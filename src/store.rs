@@ -95,6 +95,12 @@ pub fn load_image(key: &str) -> Option<Vec<u8>> {
     std::fs::read(img_dir().join(conv_key(key))).ok()
 }
 
+/// Where `key`'s image is kept, when it is (see `save_image`).
+pub fn image_path(key: &str) -> Option<PathBuf> {
+    let path = img_dir().join(conv_key(key));
+    path.is_file().then_some(path)
+}
+
 /// Persist raw image bytes for `key`. Best-effort.
 pub fn save_image(key: &str, bytes: &[u8]) {
     let _ = std::fs::write(img_dir().join(conv_key(key)), bytes);

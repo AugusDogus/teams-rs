@@ -80,6 +80,41 @@ pub(super) fn emoji_to_fluent(html: &str) -> String {
     })
 }
 
+/// Outgoing: each `:name:` of a custom emoji in the text as the markup the
+/// official client sends (captured 2026-10-16), the picture 20px square
+/// from its asyncgw object. A `:name:` that is no custom emoji stays as
+/// typed.
+pub(super) fn custom_emoji_to_teams_markup(html: &str, custom: &[crate::api::models::Emoticon]) -> String {
+    if custom.is_empty() || !html.contains(':') {
+        return html.to_string();
+    }
+    map_text_nodes(html, |text, out| {
+        let mut rest = text;
+        while let Some(open) = rest.find(':') {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + 1..];
+            let name_len = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+            let found = (name_len > 0 && after[name_len..].starts_with(':'))
+                .then(|| &after[..name_len])
+                .and_then(|name| custom.iter().find(|e| e.shortcuts.iter().any(|s| s == name) || e.id.split(';').next() == Some(name)));
+            match found.and_then(|e| e.id.split_once(';').map(|(_, doc)| (e.id.clone(), doc.to_string()))) {
+                Some((id, doc)) => {
+                    let name = &after[..name_len];
+                    out.push_str(&format!(
+                        r#"<span contenteditable="false"><img alt="{name}" itemid="{id}" itemtype="http://schema.skype.com/CustomEmoji" src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/{doc}/views/imgt2_anim" style="width:20px;height:20px;"></span>"#
+                    ));
+                    rest = &after[name_len + 1..];
+                }
+                None => {
+                    out.push(':');
+                    rest = after;
+                }
+            }
+        }
+        out.push_str(rest);
+    })
+}
+
 /// Outgoing: each emoji in the text as the markup the official clients send
 /// (a Fluent picture carrying its key, title and Unicode), so they draw
 /// their artwork for ours as they do for their own.
@@ -132,7 +167,19 @@ pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
             continue;
         };
         let tag = &rest[start..start + end + 1];
-        if tag.contains("schema.skype.com/Emoji") {
+        if tag.contains("schema.skype.com/CustomEmoji") {
+            // A custom emoji draws from the art the picker cached, as a
+            // 20px picture; before it is cached, its name.
+            let key = attr(tag, "itemid").unwrap_or_default();
+            let name = key.split(';').next().unwrap_or("").to_string();
+            match crate::store::image_path(&format!("reaction-{key}")) {
+                Some(path) if !name.is_empty() => out.push_str(&format!(
+                    r#"<span><img src="file://{}" width="20" height="20" alt=":{name}:"></span>"#,
+                    path.display()
+                )),
+                _ => out.push_str(&format!(":{name}:")),
+            }
+        } else if tag.contains("schema.skype.com/Emoji") {
             let unicode = attr(tag, "alt").unwrap_or_else(|| "🙂".into());
             match attr(tag, "itemid").filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
                 Some(key) => out.push_str(&fluent_emoji_img(&key, &unicode)),
@@ -569,6 +616,13 @@ mod message_html_tests {
             format!("<p>ok {} {} <code>😁</code> <a href=\"x\" title=\"😁\">{}</a></p>", pic("grinningface", "😁"), pic("1f1fa_1f1f8_flagunitedstates", "🇺🇸"), pic("grinningface", "😁"))
         );
         // Outgoing: the official clients' form, title and all.
+        let custom = vec![crate::api::models::Emoticon { id: "maaaaan;0-eus-d11-abc".into(), shortcuts: vec!["maaaaan".into()], ..Default::default() }];
+        assert_eq!(
+            custom_emoji_to_teams_markup("<p>well :maaaaan: ok :nope: 1:2</p>", &custom),
+            r#"<p>well <span contenteditable="false"><img alt="maaaaan" itemid="maaaaan;0-eus-d11-abc" itemtype="http://schema.skype.com/CustomEmoji" src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-eus-d11-abc/views/imgt2_anim" style="width:20px;height:20px;"></span> ok :nope: 1:2</p>"#
+        );
+        let (html, _) = process_message_html(r#"<p><span contenteditable="false"><img alt="maaaaan" itemid="maaaaan;0-eus-d11-zzz" itemtype="http://schema.skype.com/CustomEmoji" src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-eus-d11-zzz/views/imgt2_anim" style="width:20px;height:20px;"></span></p>"#);
+        assert_eq!(html, "<p><span contenteditable=\"false\">:maaaaan:</span></p>");
         let out = emoji_to_teams_markup("<p>yes 😁</p>");
         assert_eq!(
             out,

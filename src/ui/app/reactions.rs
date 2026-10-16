@@ -143,6 +143,7 @@ impl AppRoot {
                                         gpui::img(gpui::SharedUri::from(url.clone())).size(px(24.)).into_any_element()
                                     }
                                     PickerArt::Pending => div().size(px(24.)).into_any_element(),
+                                    PickerArt::Add => icon("plus", 18., t.text_secondary).into_any_element(),
                                 };
                                 let (app, msg_id, key, on) = (app.clone(), msg_id.clone(), cell.key.clone(), cell.on);
                                 r = r.child(
@@ -159,7 +160,9 @@ impl AppRoot {
                                         .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                                             app.update(cx, |this, cx| {
                                                 this.close_layer(overlay::Layer::ReactionPicker, cx);
-                                                if msg_id == COMPOSER_PICKER {
+                                                if key == ADD_CUSTOM_EMOJI {
+                                                    this.pick_custom_emoji_picture(cx);
+                                                } else if msg_id == COMPOSER_PICKER {
                                                     this.insert_emoji_into_composer(&key, cx);
                                                 } else {
                                                     this.toggle_reaction(&msg_id, &key, !on, cx);
@@ -579,9 +582,10 @@ impl AppRoot {
         };
         let q = self.emoji_query.trim().to_lowercase();
         let mut sections: Vec<(String, Vec<PickerCell>)> = Vec::new();
-        // Custom emoji are pictures, not characters: they can react to a
-        // message but can't be typed into one.
-        let usable = |key: &str| !for_composer || !key.contains(';');
+        // Custom emoji go into a message as `:name:`, which the send turns
+        // into their picture (see `custom_emoji_to_teams_markup`).
+        let usable = |_key: &str| true;
+        let _ = for_composer;
         if q.is_empty() {
             let recent: Vec<PickerCell> = self
                 .distinct_reactions(self.recent_reactions.iter().map(String::as_str).filter(|k| usable(k)), PICKER_COLS * 2)
@@ -591,9 +595,10 @@ impl AppRoot {
             if !recent.is_empty() {
                 sections.push(("Recent".into(), recent));
             }
-            if !self.custom_emoji.is_empty() && !for_composer {
-                sections.push(("Custom emoji".into(), self.custom_emoji.iter().map(|e| cell(&e.id)).collect()));
-            }
+            // The tenant's custom emoji, then a cell that makes a new one.
+            let mut custom: Vec<PickerCell> = self.custom_emoji.iter().map(|e| cell(&e.id)).collect();
+            custom.push(PickerCell { key: ADD_CUSTOM_EMOJI.into(), on: false, art: PickerArt::Add });
+            sections.push(("Custom emoji".into(), custom));
             if self.emoji_catalog.is_empty() {
                 sections.push(("Reactions".into(), REACTION_SET.iter().map(|(k, _)| cell(k)).collect()));
             }
@@ -610,7 +615,6 @@ impl AppRoot {
             let found: Vec<PickerCell> = self
                 .custom_emoji
                 .iter()
-                .filter(|_| !for_composer)
                 .chain(self.emoji_catalog.iter().flat_map(|c| c.emoticons.iter()))
                 .filter(|e| matches(e))
                 .take(PICKER_COLS * 12)
@@ -669,9 +673,163 @@ impl AppRoot {
 
     /// Insert an emoji (by catalog key) into the composer at the cursor.
     pub(super) fn insert_emoji_into_composer(&mut self, key: &str, cx: &mut Context<Self>) {
-        let glyph = glyph_for(&self.emoji_unicode, key);
+        // A custom emoji is typed as its shortcode; the send makes it the picture.
+        let glyph = match key.split_once(';') {
+            Some((name, _)) => format!(":{name}:"),
+            None => glyph_for(&self.emoji_unicode, key),
+        };
         chat!(self).composer_insert_pending = Some(glyph);
         cx.notify();
+    }
+
+    /// Making a custom emoji: a picture is picked, then its name asked
+    /// for in a dialog, then both go to the service.
+    pub(in crate::ui) fn pick_custom_emoji_picture(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose".into()) });
+        let handle = self.window_handle;
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let Some(path) = paths.into_iter().next() else { return };
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        let stem: String = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                        let name: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+                        this.custom_emoji_name.update(cx, |state, cx| state.set_value(name, window, cx));
+                        this.new_custom_emoji = Some(NewCustomEmoji { path, busy: false, error: None });
+                        cx.notify();
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The dialog's Add: read the picture, send it up, refresh the list.
+    pub(in crate::ui) fn add_custom_emoji(&mut self, cx: &mut Context<Self>) {
+        let Some(new) = self.new_custom_emoji.as_mut() else { return };
+        if new.busy {
+            return;
+        }
+        let name = self.custom_emoji_name.read(cx).value().trim().to_string();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            new.error = Some("The name is letters, digits and underscores, nothing else.".into());
+            cx.notify();
+            return;
+        }
+        let bytes = match std::fs::read(&new.path) {
+            Ok(b) if b.len() <= 2 << 20 => b,
+            Ok(_) => {
+                new.error = Some("The picture is over 2 MB; Teams wants a smaller one.".into());
+                cx.notify();
+                return;
+            }
+            Err(e) => {
+                new.error = Some(format!("The picture could not be read: {e}"));
+                cx.notify();
+                return;
+            }
+        };
+        new.busy = true;
+        new.error = None;
+        cx.notify();
+        let client = self.client.clone();
+        let pane = self.pane;
+        self.spawn_api(
+            cx,
+            async move {
+                let id = client.create_custom_emoji(&name, bytes).await?;
+                let catalog = client.custom_emoji().await?;
+                Ok((id, catalog))
+            },
+            move |this, result, cx| match this.entered(pane, result) {
+                Ok((id, catalog)) => {
+                    this.new_custom_emoji = None;
+                    this.set_custom_emoji(catalog, cx);
+                    this.status = Some(format!("Added :{}:", id.split(';').next().unwrap_or(&id)));
+                    this.status_shown = None;
+                    cx.notify();
+                }
+                Err(e) => {
+                    if let Some(new) = this.new_custom_emoji.as_mut() {
+                        new.busy = false;
+                        new.error = Some(format!("{e:#}"));
+                    }
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// The dialog over the window while a custom emoji is being made.
+    pub(in crate::ui) fn render_new_custom_emoji_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let new = self.new_custom_emoji.as_ref()?;
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let button = |id: &'static str, text: String, filled: bool| {
+            div()
+                .id(id)
+                .h(px(30.))
+                .px(px(12.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .text_size(px(12.5))
+                .cursor_pointer()
+                .map(|d| if filled { d.bg(t.accent).text_color(gpui::white()).font_weight(FontWeight::SEMIBOLD) } else { d.border_1().border_color(t.border_strong).text_color(t.text).hover(move |d| d.bg(hover_bg)) })
+                .child(text)
+        };
+        let picture = gpui::img(new.path.clone()).size(px(64.)).object_fit(gpui::ObjectFit::Contain).rounded(px(8.));
+        let card = v_flex()
+            .w(px(360.))
+            .map(|d| t.glass(d))
+            .rounded(px(12.))
+            .p(px(18.))
+            .gap(px(12.))
+            .occlude()
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("New custom emoji"))
+            .child(
+                h_flex().gap(px(14.)).items_center().child(picture).child(
+                    v_flex()
+                        .flex_1()
+                        .gap(px(4.))
+                        .child(div().text_size(px(12.)).text_color(t.text_secondary).child("Name, typed as :name: in a message"))
+                        .child(div().px(px(8.)).py(px(4.)).rounded(px(6.)).border_1().border_color(t.border_strong).child(Input::new(&self.custom_emoji_name).appearance(false))),
+                ),
+            )
+            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Everyone in the organization gets it, in their picker and reactions."))
+            .children(new.error.clone().map(|e| div().text_size(px(12.5)).text_color(t.danger).child(e)))
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(button("new-emoji-cancel", "Cancel".into(), false).on_click(cx.listener(|this, _, _, cx| {
+                        this.new_custom_emoji = None;
+                        cx.notify();
+                    })))
+                    .child(
+                        button("new-emoji-add", if new.busy { "Adding…".into() } else { "Add".into() }, true)
+                            .when(new.busy, |d| d.opacity(0.6))
+                            .on_click(cx.listener(|this, _, _, cx| this.add_custom_emoji(cx))),
+                    ),
+            )
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::black().opacity(0.45))
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    if this.new_custom_emoji.as_ref().is_some_and(|n| !n.busy) {
+                        this.new_custom_emoji = None;
+                        cx.notify();
+                    }
+                }))
+                .child(card)
+                .into_any_element(),
+        )
     }
 }
 
@@ -824,6 +982,8 @@ pub(super) enum PickerArt {
     Image(Arc<gpui::Image>),
     Cdn(String),
     Pending,
+    /// The cell that makes a new custom emoji.
+    Add,
 }
 
 #[derive(Clone)]
@@ -831,6 +991,16 @@ pub(super) struct PickerCell {
     key: String,
     on: bool,
     art: PickerArt,
+}
+
+/// The picker cell that makes a new custom emoji.
+const ADD_CUSTOM_EMOJI: &str = "+custom";
+
+/// A custom emoji being made: the picture picked, and how the dialog is.
+pub(in crate::ui) struct NewCustomEmoji {
+    pub path: std::path::PathBuf,
+    pub busy: bool,
+    pub error: Option<String>,
 }
 
 pub(super) enum PickerRow {
