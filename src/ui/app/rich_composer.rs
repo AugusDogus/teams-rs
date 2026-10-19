@@ -48,8 +48,13 @@ pub(super) struct EmojiArt {
 }
 
 impl EmojiArt {
-    /// The catalog's glyphs, keyed for matching in text.
-    pub(super) fn set_catalog(&mut self, unicode: &HashMap<String, String>) {
+    /// The catalog's glyphs, keyed for matching in text, `unicode` in the
+    /// catalog's order: two emoticons can share one glyph (😅 is both
+    /// "sweatgrinning" and "whew", the wiping of a brow), and the first the
+    /// catalog lists is the one the glyph means, as the official client
+    /// and our own message rendering have it. A map had been walked, so
+    /// which of the two drew was a matter of hashing, different per launch.
+    pub(super) fn set_catalog(&mut self, unicode: &[(String, String)]) {
         let mut glyphs: HashMap<char, Vec<(String, String)>> = HashMap::new();
         for (key, glyph) in unicode {
             let mut forms = vec![glyph.clone()];
@@ -64,6 +69,8 @@ impl EmojiArt {
             }
         }
         for list in glyphs.values_mut() {
+            // Longest glyph first; among equals the catalog's order holds
+            // (the sort is stable).
             list.sort_by_key(|(glyph, _)| std::cmp::Reverse(glyph.len()));
         }
         self.glyphs = glyphs;
@@ -568,5 +575,18 @@ mod link_paste_tests {
         assert_eq!(link_over_selection("two\nlines", "https://x.dev"), None);
         assert_eq!(link_over_selection("a [b]", "https://x.dev"), None);
         assert_eq!(link_over_selection("docs", "https://x.dev/a)b"), None);
+    }
+
+    #[test]
+    fn a_glyph_two_emoticons_share_is_the_first_the_catalog_lists() {
+        use super::EmojiArt;
+        let mut art = EmojiArt::default();
+        let catalog = vec![("sweatgrinning".to_string(), "😅".to_string()), ("whew".to_string(), "😅".to_string()), ("grinningface".to_string(), "😁".to_string())];
+        art.set_catalog(&catalog);
+        assert_eq!(art.find("ok 😅 😁", 0..12).into_iter().map(|(_, k)| k).collect::<Vec<_>>(), vec!["sweatgrinning", "grinningface"]);
+        // The other order picks the other emoticon: the catalog decides.
+        let mut art = EmojiArt::default();
+        art.set_catalog(&[("whew".to_string(), "😅".to_string()), ("sweatgrinning".to_string(), "😅".to_string())]);
+        assert_eq!(art.find("😅", 0..4)[0].1, "whew");
     }
 }

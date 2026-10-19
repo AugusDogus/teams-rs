@@ -495,13 +495,14 @@ impl AppRoot {
     }
 
     pub(super) fn set_emoji_catalog(&mut self, catalog: EmojiCatalog) {
-        self.emoji_unicode = catalog
+        let ordered: Vec<(String, String)> = catalog
             .categories
             .iter()
             .flat_map(|c| c.emoticons.iter())
             .filter_map(|e| e.unicode.clone().map(|u| (e.id.clone(), u)))
             .collect();
-        self.emoji_art.borrow_mut().set_catalog(&self.emoji_unicode);
+        self.emoji_unicode = ordered.iter().cloned().collect();
+        self.emoji_art.borrow_mut().set_catalog(&ordered);
         set_emoji_table(
             catalog
                 .categories
