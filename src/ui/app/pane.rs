@@ -82,6 +82,10 @@ pub struct ChatPane {
     pub(super) composing_reply: Option<ReplyTo>,
     /// Images pasted into the composer, staged until Enter sends them.
     pub(super) pending_images: Vec<PendingImage>,
+    /// The pictures the message being edited already had, as their tags:
+    /// `[image N]` tokens 1 to their count in the box stand for them, and
+    /// a staged picture's token counts on from there.
+    pub(super) editing_images: Vec<String>,
     /// Other files staged to send, shown beside the images.
     pub(super) pending_files: Vec<PendingFile>,
     /// Files from outside are being dragged over the window: the transcript
@@ -229,6 +233,7 @@ impl ChatPane {
             loading_messages_since: None,
             composing_reply: None,
             pending_images: Vec::new(),
+            editing_images: Vec::new(),
             pending_files: Vec::new(),
             file_drag_over: pane == Pane::Main && std::env::var_os("TEAMS_DEBUG_DROPZONE").is_some(),
             upload_progress: HashMap::new(),
@@ -287,6 +292,7 @@ impl ChatPane {
         self.members_menu = None;
         self.composing_reply = None;
         self.editing_msg = None;
+        self.editing_images.clear();
         self.mention_picker = None;
         self.composer_mentions.borrow_mut().clear();
         self.pending_images.clear();

@@ -504,7 +504,7 @@ impl TeamsClient {
     }
 
     /// Edit one of our messages in place: PUT the new HTML over the old id.
-    pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str, mentions: Option<&str>) -> Result<()> {
+    pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str, mentions: Option<&str>, ams_ids: &[String]) -> Result<()> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
         let display_name = self.tokens.display_name().await.unwrap_or_default();
@@ -517,6 +517,10 @@ impl TeamsClient {
         });
         if let Some(mentions) = mentions {
             body["properties"] = serde_json::json!({ "mentions": mentions });
+        }
+        // The pictures the edited message shows, as a send names them.
+        if !ams_ids.is_empty() {
+            body["amsreferences"] = serde_json::json!(ams_ids);
         }
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}",

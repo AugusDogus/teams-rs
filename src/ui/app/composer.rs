@@ -7,13 +7,18 @@ impl AppRoot {
             return;
         }
         // The message as the markdown the composer sends: its quotes as
-        // `> ` lines, its marks and links as markers, every blank line kept.
-        let text = crate::util::message_markdown(&msg.html);
+        // `> ` lines, its marks and links as markers, every blank line
+        // kept, its pictures as `[image N]` tokens that go back as they
+        // were (or out, when the token is).
+        let (html, pictures) = super::html::lift_pictures(&msg.html, &msg.images);
+        let text = crate::util::message_markdown(&html);
         let id = msg.id.clone();
         chat!(self).msg_menu = None;
         let MsgLoc::Feed(_) = loc;
         chat!(self).composing_reply = None;
         chat!(self).editing_msg = Some(id);
+        chat!(self).editing_images = pictures;
+        chat!(self).pending_images.clear();
         chat!(self).pending_prefill = Some(text);
         cx.notify();
     }
@@ -195,6 +200,7 @@ impl AppRoot {
         if chat!(self).editing_msg.take().is_some() {
             chat!(self).pending_clear = true;
         }
+        chat!(self).editing_images.clear();
         chat!(self).composing_reply = None;
         chat!(self).pending_images.clear();
         chat!(self).pending_files.clear();
@@ -222,9 +228,10 @@ impl AppRoot {
         }
         // Sending ends this typing spell; the next keystroke tells again.
         chat!(self).typing_sent = None;
-        // A staged picture's token becomes a slot the upload fills in
-        // (an edit carries no pictures, so its tokens stay as typed).
-        let text = if chat!(self).editing_msg.is_some() { text } else { image_tokens_to_slots(&text, chat!(self).pending_images.len()) };
+        // A picture's token becomes a slot: an edit's kept pictures first,
+        // then the staged ones the upload fills in.
+        let kept = chat!(self).editing_images.len();
+        let text = image_tokens_to_slots(&text, kept + chat!(self).pending_images.len());
         let (body, mentions) = if text.is_empty() {
             (String::new(), None)
         } else {
@@ -241,9 +248,43 @@ impl AppRoot {
         let client = self.client.clone();
         if let Some(edit_id) = chat!(self).editing_msg.take() {
             let pane = self.pane;
+            let kept_tags = std::mem::take(&mut chat!(self).editing_images);
+            let staged: Vec<OutgoingImage> = std::mem::take(&mut chat!(self).pending_images)
+                .into_iter()
+                .map(|p| {
+                    let name = p.upload_name().to_string();
+                    (p.bytes, name, p.dims)
+                })
+                .collect();
             self.spawn_api(
                 cx,
-                async move { client.edit_message(&conv_id, &edit_id, &body, mentions.as_deref()).await },
+                async move {
+                    // The kept pictures go back in their slots as they were;
+                    // the staged ones are uploaded and take theirs, or follow
+                    // the text when their token was taken out.
+                    let mut html = body;
+                    let mut ids: Vec<String> = Vec::new();
+                    for (k, tag) in kept_tags.iter().enumerate() {
+                        let slot = image_slot(k);
+                        if html.contains(&slot) {
+                            html = html.replacen(&slot, tag, 1);
+                            ids.extend(super::html::attr(tag, "src").as_deref().and_then(super::html::ams_object_id));
+                        }
+                    }
+                    for (n, (bytes, name, dims)) in staged.into_iter().enumerate() {
+                        let ext = name.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
+                        let id = client.upload_image(&conv_id, &name, bytes).await?;
+                        let tag = super::html::ams_image_tag(&id, &ext, dims);
+                        let slot = image_slot(kept_tags.len() + n);
+                        if html.contains(&slot) {
+                            html = html.replacen(&slot, &tag, 1);
+                        } else {
+                            html.push_str(&format!("<p>{tag}</p>"));
+                        }
+                        ids.push(id);
+                    }
+                    client.edit_message(&conv_id, &edit_id, &html, mentions.as_deref(), &ids).await
+                },
                 move |this, result, cx| {
                     this.enter(pane);
                     chat!(this).sending = false;
@@ -446,12 +487,7 @@ impl AppRoot {
                 for (n, (bytes, name, dims)) in images.into_iter().enumerate() {
                     let ext = name.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
                     let id = client.upload_image(&conv_id, &name, bytes).await?;
-                    // Sized as the official client sends: 250 tall.
-                    let (w, h) = dims.unwrap_or((300., 200.));
-                    let (w, h) = if h > 250. { (w * 250. / h, 250.) } else { (w, h) };
-                    let tag = format!(
-                        "<img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\">"
-                    );
+                    let tag = super::html::ams_image_tag(&id, &ext, dims);
                     let slot = image_slot(n);
                     if html.contains(&slot) {
                         html = html.replacen(&slot, &tag, 1);
@@ -547,7 +583,9 @@ impl AppRoot {
         if first >= count {
             return;
         }
-        let tokens: Vec<String> = (first + 1..=count).map(crate::util::image_token).collect();
+        // An edit's kept pictures hold the first numbers.
+        let kept = chat!(self).editing_images.len();
+        let tokens: Vec<String> = (first + 1..=count).map(|n| crate::util::image_token(kept + n)).collect();
         let tokens = tokens.join("\n");
         chat!(self).input.update(cx, |state, cx| state.insert(tokens, window, cx));
     }
@@ -559,8 +597,9 @@ impl AppRoot {
             return;
         }
         chat!(self).pending_images.remove(ix);
+        let kept = chat!(self).editing_images.len();
         let text = chat!(self).input.read(cx).value().to_string();
-        let renumbered = crate::util::renumber_image_tokens(&text, ix + 1);
+        let renumbered = crate::util::renumber_image_tokens(&text, kept + ix + 1);
         if renumbered != text {
             chat!(self).input.update(cx, |state, cx| state.set_value(renumbered, window, cx));
         }
@@ -778,8 +817,18 @@ impl AppRoot {
                 true
             }
             Some(ChipBackspace::RemoveImage(range, n)) => {
-                if n >= 1 && n - 1 < chat!(self).pending_images.len() {
-                    self.remove_pending_image(n - 1, window, cx);
+                let kept = chat!(self).editing_images.len();
+                if n >= 1 && n <= kept {
+                    // One of the edited message's own pictures: out it goes.
+                    chat!(self).editing_images.remove(n - 1);
+                    let renumbered = crate::util::renumber_image_tokens(&text, n);
+                    chat!(self).input.update(cx, |state, cx| state.set_value(renumbered, window, cx));
+                    let now = chat!(self).input.read(cx).value().to_string();
+                    let at = text.bytes().zip(now.bytes()).take_while(|(a, b)| a == b).count().min(range.start).min(now.len());
+                    chat!(self).input.update(cx, |state, cx| state.set_selected_range(at..at, cx));
+                    cx.notify();
+                } else if n > kept && n - kept - 1 < chat!(self).pending_images.len() {
+                    self.remove_pending_image(n - kept - 1, window, cx);
                     // The caret stays where the token was (a space beside
                     // it may have gone with it).
                     let now = chat!(self).input.read(cx).value().to_string();

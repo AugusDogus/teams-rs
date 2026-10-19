@@ -439,6 +439,21 @@ mod picture_split_tests {
     use super::*;
 
     #[test]
+    fn a_messages_pictures_lift_out_as_tokens_and_back() {
+        let raw = r#"<p>see <img alt="image" src="https://us-api.asm.skype.com/v1/objects/0-a/views/imgo" itemtype="http://schema.skype.com/AMSImage" width="120" height="80" itemid="0-a"> and 😁</p><p><img src="https://x/objects/0-b/views/imgo"></p>"#;
+        let (html, images) = process_message_html(raw);
+        let (lifted, tags) = lift_pictures(&html, &images);
+        assert_eq!(crate::util::message_markdown(&lifted), "see [image 1] and 😁\n[image 2]");
+        assert_eq!(tags.len(), 2);
+        assert!(tags[0].contains("objects/0-a/") && tags[0].contains("width=\"120\"") && tags[0].contains("AMSImage"), "{}", tags[0]);
+        assert!(tags[1].contains("objects/0-b/"));
+        // An emoji picture is not a picture of the message's.
+        let (html, images) = process_message_html(r#"<p><img itemtype="http://schema.skype.com/Emoji" itemid="grinningface" src="https://statics/emoticons/grinningface/default/20_f.png" alt="😁"></p>"#);
+        let (same, none) = lift_pictures(&html, &images);
+        assert!(none.is_empty() && same.contains("grinningface"));
+    }
+
+    #[test]
     fn a_picture_between_paragraphs_leaves_the_paragraphs_whole() {
         let (html, images) = process_message_html(
             r#"<p>look</p><p><img src="https://x/objects/0-a/views/imgo" itemtype="http://schema.skype.com/AMSImage"></p><p>after</p>"#,
@@ -514,6 +529,54 @@ pub(super) fn toned_glyph(glyph: &str, n: u8) -> String {
         Some(modifier) => format!("{glyph}{modifier}"),
         None => glyph.to_string(),
     }
+}
+
+/// A message's pictures lifted out for editing: each picture mark the
+/// processed HTML carries (see [`process_message_html`]) replaced by the
+/// composer's `[image N]` token (N from 1, in order), and the tag each
+/// goes back out as, rebuilt from its record, so an edit keeps the
+/// pictures it does not take out.
+pub(super) fn lift_pictures(html: &str, images: &[MsgImage]) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(html.len());
+    let mut tags = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find(PICTURE_MARK) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + PICTURE_MARK.len()..];
+        let Some(im) = images.get(tags.len()) else { continue };
+        let tag = match &im.url {
+            Some(url) => format!("<img src=\"{url}\">"),
+            None => {
+                let size = match (im.w, im.h) {
+                    (Some(w), Some(h)) => format!(" width=\"{w}\" height=\"{h}\""),
+                    _ => String::new(),
+                };
+                format!("<img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\"{size} itemscope=\"png\" itemid=\"{id}\">", id = im.id)
+            }
+        };
+        tags.push(tag);
+        // The mark took the spaces around it; the token gets them back,
+        // so the words either side stay apart in the box.
+        if out.ends_with(|c: char| !c.is_whitespace() && c != '>') {
+            out.push(' ');
+        }
+        out.push_str(&crate::util::image_token(tags.len()));
+        if rest.starts_with(|c: char| !c.is_whitespace() && c != '<') {
+            out.push(' ');
+        }
+    }
+    out.push_str(rest);
+    (out, tags)
+}
+
+/// The tag a picture goes out as, the official client's AMSImage markup,
+/// sized as it sends: 250 tall at most.
+pub(super) fn ams_image_tag(id: &str, ext: &str, dims: Option<(f32, f32)>) -> String {
+    let (w, h) = dims.unwrap_or((300., 200.));
+    let (w, h) = if h > 250. { (w * 250. / h, 250.) } else { (w, h) };
+    format!(
+        "<img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\">"
+    )
 }
 
 /// Extract the AMS object id from an image src (`.../objects/<id>/views/...`).
