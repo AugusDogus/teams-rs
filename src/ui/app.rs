@@ -1333,8 +1333,10 @@ pub struct AppRoot {
     profile_hover: HoverIntent,
     /// The avatar under the pointer: who, their name, and where.
     profile_pending: Option<(String, String, gpui::Point<Pixels>)>,
-    /// Cards and org charts fetched this session, by object id.
+    /// Cards and org charts fetched this session, by object id, and when
+    /// each card was.
     people_cards: HashMap<String, crate::api::PeopleCard>,
+    people_cards_at: HashMap<String, std::time::Instant>,
     org_charts: HashMap<String, crate::api::OrgChart>,
     people_loading: HashSet<String>,
     /// Who is composing, per conversation, from typing pushes.
@@ -2418,6 +2420,7 @@ impl AppRoot {
             profile_hover: Self::profile_hover_intent(),
             profile_pending: None,
             people_cards: HashMap::new(),
+            people_cards_at: HashMap::new(),
             org_charts: HashMap::new(),
             people_loading: HashSet::new(),
             typing_by_conv: HashMap::new(),

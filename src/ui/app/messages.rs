@@ -191,7 +191,6 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let msg = self.msg_at(&loc);
-        let in_thread = self.pane == Pane::Thread;
         let from_me = msg.map(|m| m.from_me).unwrap_or(false);
         let msg_text = msg.map(|m| self.message_copy_text(m)).unwrap_or_default();
         let link = chat!(self)
@@ -296,16 +295,13 @@ impl AppRoot {
                 }),
             ));
         }
-        // A thread reply can't be forwarded on its own.
-        if !in_thread {
-            menu = menu.child(row("Forward").on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.close_layer(overlay::Layer::MsgMenu, cx);
-                    this.start_forward(l_forward.clone(), cx);
-                }),
-            ));
-        }
+        menu = menu.child(row("Forward").on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.close_layer(overlay::Layer::MsgMenu, cx);
+                this.start_forward(l_forward.clone(), cx);
+            }),
+        ));
         menu = menu.child(menu::separator(&t));
         menu = menu.child(row("Copy message").on_mouse_down(
             gpui::MouseButton::Left,
@@ -940,7 +936,6 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let msg_id = msg.id.clone();
         let from_me = msg.from_me;
-        let in_thread = self.pane == Pane::Thread;
         let key = loc.key();
         // The bar hangs off the bubble's right edge, like the official
         // client's, unless the bubble is narrower than the bar: an incoming
@@ -1030,15 +1025,13 @@ impl AppRoot {
                 cx.listener(move |this, _, _, cx| this.start_reply(loc.clone(), cx))
             },
         ));
-        if !in_thread {
-            bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
-                gpui::MouseButton::Left,
-                {
-                    let loc = loc.clone();
-                    cx.listener(move |this, _, _, cx| this.start_forward(loc.clone(), cx))
-                },
-            ));
-        }
+        bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
+            gpui::MouseButton::Left,
+            {
+                let loc = loc.clone();
+                cx.listener(move |this, _, _, cx| this.start_forward(loc.clone(), cx))
+            },
+        ));
         if from_me {
             bar = bar.child(btn("bar-3").child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,

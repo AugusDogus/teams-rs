@@ -90,8 +90,13 @@ impl AppRoot {
         }
     }
 
+    /// The official client asks the card service on every hover; ours asks
+    /// again once its answer is a minute old (presence and the calendar
+    /// move), the old card standing in until the new one is in.
     pub(super) fn ensure_people_card(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
-        if self.people_cards.contains_key(id) || !self.people_loading.insert(id.to_string()) {
+        const FRESH: Duration = Duration::from_secs(60);
+        let fresh = self.people_cards_at.get(id).is_some_and(|at| at.elapsed() < FRESH);
+        if fresh || !self.people_loading.insert(id.to_string()) {
             return;
         }
         let client = self.client.clone();
@@ -127,6 +132,7 @@ impl AppRoot {
                 this.people_loading.remove(&key);
                 match result {
                     Ok(card) => {
+                        this.people_cards_at.insert(key.clone(), std::time::Instant::now());
                         this.people_cards.insert(key, card);
                         cx.notify();
                     }
@@ -321,17 +327,7 @@ impl AppRoot {
                     m => format!("Last seen {} d ago", m / (60 * 24)),
                 }
             });
-        let status = match c.status_now.as_str() {
-            "" => None,
-            s => Some(if c.status_changes_at.starts_with("0001") {
-                s.to_string()
-            } else {
-                match chrono::NaiveDateTime::parse_from_str(&c.status_changes_at, "%Y-%m-%dT%H:%M:%S%.f") {
-                    Ok(until) => format!("{s} until {}", until.and_utc().with_timezone(&chrono::Local).format("%-I:%M %p")),
-                    Err(_) => s.to_string(),
-                }
-            }),
-        };
+        let status = c.next_availability(chrono::Utc::now(), *chrono::Local::now().offset());
         if c.out_of_office {
             lines.push("Out of office".into());
         }
