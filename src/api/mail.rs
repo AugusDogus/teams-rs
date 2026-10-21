@@ -92,6 +92,10 @@ pub struct MailAttachment {
     pub size: u64,
     #[serde(default)]
     pub is_inline: bool,
+    /// What the body's `cid:` picture references name, on a file
+    /// attachment (an inline picture's).
+    #[serde(default)]
+    pub content_id: String,
     /// Base64, on a file attachment fetched by id.
     #[serde(default)]
     pub content_bytes: Option<String>,
@@ -150,9 +154,12 @@ impl TeamsClient {
         serde_json::from_str(&text).context("parsing the message")
     }
 
-    /// A message's attachments, listed (no bytes).
+    /// A message's attachments, listed (no bytes). Asked for whatever the
+    /// message's `hasAttachments` says: Graph sets it false when the only
+    /// attachments are inline pictures. `contentId` is a file attachment's
+    /// own property, so the select names it by that type.
     pub async fn mail_attachments(&self, message_id: &str) -> Result<Vec<MailAttachment>> {
-        let path = format!("me/messages/{}/attachments?$select=id,name,contentType,size,isInline", urlencode(message_id));
+        let path = format!("me/messages/{}/attachments?$select=id,name,contentType,size,isInline,microsoft.graph.fileAttachment/contentId", urlencode(message_id));
         let text = self.graph_get_raw(&path).await?;
         let page: Page<MailAttachment> = serde_json::from_str(&text).context("parsing the attachments")?;
         Ok(page.value)
@@ -166,9 +173,38 @@ impl TeamsClient {
     }
 }
 
+/// The body with each inline picture named where it sits: an `<img>`
+/// whose `src` is `cid:<content id>` becomes `[image: <attachment name>]`
+/// (`[image]` when no attachment answers to the id), so a text rendering
+/// of the body says a picture is there and which attachment it is.
+pub fn name_inline_pictures(html: &str, attachments: &[MailAttachment]) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<img") {
+        let Some(len) = rest[start..].find('>') else { break };
+        let tag = &rest[start..start + len + 1];
+        out.push_str(&rest[..start]);
+        let cid = crate::util::attr_values(tag, "src").into_iter().find_map(|s| s.strip_prefix("cid:").map(str::to_string));
+        match cid.and_then(|cid| attachments.iter().find(|a| a.content_id == cid)) {
+            Some(a) if !a.name.is_empty() => out.push_str(&format!("[image: {}]", a.name)),
+            _ => out.push_str("[image]"),
+        }
+        rest = &rest[start + len + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_pictures_are_named_in_the_body() {
+        let html = r#"<p>See:</p><img width="1033" id="_x0000_i1026" src="cid:image002.png@01DD615E.E787A6F0" style="width:10.7in"><p>and</p><img src="cid:gone@x"><img src="https://x/y.png">"#;
+        let atts = vec![MailAttachment { name: "image002.png".into(), content_id: "image002.png@01DD615E.E787A6F0".into(), is_inline: true, ..Default::default() }];
+        assert_eq!(name_inline_pictures(html, &atts), "<p>See:</p>[image: image002.png]<p>and</p>[image][image]");
+    }
 
     #[test]
     fn a_graph_message_parses() {

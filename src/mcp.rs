@@ -166,6 +166,8 @@ struct MailOut {
     read: bool,
     /// Not sent: still being written, whatever folder it sits in.
     draft: bool,
+    /// Graph's own flag: false when the only attachments are the pictures
+    /// in the body, which mail_read lists all the same.
     has_attachments: bool,
     preview: String,
 }
@@ -460,16 +462,14 @@ impl TeamsMcp {
         json_result(&out)
     }
 
-    #[tool(description = "One mail message whole: its people, its body as plain text, and its attachments (fetch one with mail_attachment).")]
+    #[tool(description = "One mail message whole: its people, its body as plain text, and its attachments, the pictures in the body among them (an inline one is marked [image: name] where it sits in the text; fetch any attachment with mail_attachment by its id, not its name).")]
     async fn mail_read(&self, Parameters(args): Parameters<MailReadArgs>) -> Result<CallToolResult, McpError> {
         let m = self.client.mail_message(&args.message_id).await.map_err(|e| failed("reading the message", e))?;
-        let attachments = if m.has_attachments {
-            self.client.mail_attachments(&args.message_id).await.map_err(|e| failed("listing the attachments", e))?
-        } else {
-            Vec::new()
-        };
+        // Always listed: the message's flag is false when its only
+        // attachments are the pictures in its body.
+        let attachments = self.client.mail_attachments(&args.message_id).await.map_err(|e| failed("listing the attachments", e))?;
         let text = match m.body {
-            Some(b) if b.content_type.eq_ignore_ascii_case("html") => crate::util::html_to_text(&b.content),
+            Some(b) if b.content_type.eq_ignore_ascii_case("html") => crate::util::html_to_text(&crate::api::mail::name_inline_pictures(&b.content, &attachments)),
             Some(b) => b.content,
             None => m.body_preview,
         };

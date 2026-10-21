@@ -137,7 +137,7 @@ impl Preview {
 }
 
 /// Values of every `name="…"` attribute in `html`, in order.
-fn attr_values(html: &str, name: &str) -> Vec<String> {
+pub fn attr_values(html: &str, name: &str) -> Vec<String> {
     let needle = format!("{name}=\"");
     let mut out = Vec::new();
     let mut rest = html;
