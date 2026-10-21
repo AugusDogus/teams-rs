@@ -2696,6 +2696,11 @@ impl AppRoot {
                 let title = this.find_chat(&conv).map(|c| c.title.clone()).unwrap_or_else(|| "Chat".into());
                 this.view = AppView::Chat;
                 this.settings_page = None;
+                // The chat opens in the main pane, whichever pane the
+                // keyboard was last in (a thread's composer leaves the
+                // cursor on the thread pane, and the chat would open there
+                // in the panel's place).
+                this.enter(Pane::Main);
                 this.select_conversation(conv, title, cx);
             });
         });
