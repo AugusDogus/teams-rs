@@ -89,7 +89,12 @@ impl AppRoot {
     pub(in crate::ui) fn panel_resize_moved(&mut self, x: f32, cx: &mut Context<Self>) {
         let Some(r) = self.panel_resize else { return };
         let dx = x - r.x0;
-        let (lo, hi) = r.panel.bounds();
+        let (lo, mut hi) = r.panel.bounds();
+        // The thread panel stops short of taking the area from the
+        // transcript beside it (which only a narrowing window does).
+        if r.panel == SidePanel::Thread && self.chat_area_w > 0. {
+            hi = hi.min(self.chat_area_w - Self::MAIN_BESIDE_THREAD_MIN_W).max(lo);
+        }
         let w = (if r.panel.grows_leftward() { r.w0 - dx } else { r.w0 + dx }).clamp(lo, hi);
         if (w - self.panel_width(r.panel)).abs() > 0.5 {
             log::debug!("panel resize: {:?} at x={x} -> {w}", r.panel);

@@ -1262,7 +1262,10 @@ impl AppRoot {
         let sending = chat!(self).sending;
         let t = Theme::current(cx);
         // The thread panel slides open like the sidebar; frames keep coming
-        // through `frame_expected` while the tween is live.
+        // through `frame_expected` while the tween is live. In a window too
+        // narrow to hold it and a usable transcript beside it, the thread
+        // takes the whole area instead (its close brings the channel back),
+        // as the official client lays it out.
         let panel_w = self.prefs.thread_panel_w;
         let thread_w = match chat!(self).thread_slide.as_ref().and_then(|s| s.width_toward(panel_w)) {
             Some(w) => w,
@@ -1271,7 +1274,14 @@ impl AppRoot {
                 panel_w
             }
         };
-        let thread_panel = chat!(self).open_thread.clone().map(|root| self.render_thread_panel(&root, thread_w, cx));
+        if pane == Pane::Main && self.thread_takes_the_area() {
+            chat!(self).thread_slide = None;
+            if let Some(root) = chat!(self).open_thread.clone() {
+                let panel = self.render_thread_panel(&root, self.chat_area_w, true, cx);
+                return div().flex().flex_row().flex_1().min_w_0().h_full().child(panel);
+            }
+        }
+        let thread_panel = chat!(self).open_thread.clone().map(|root| self.render_thread_panel(&root, thread_w, false, cx));
 
         self.reconcile_transcript_list();
         self.fetch_reaction_art(cx);

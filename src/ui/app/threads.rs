@@ -124,10 +124,22 @@ impl AppRoot {
         Some(pill.into_any_element())
     }
 
+    /// The narrowest the main transcript is drawn beside the thread panel:
+    /// room for the composer's buttons and a line of text.
+    pub(super) const MAIN_BESIDE_THREAD_MIN_W: f32 = 400.;
+
+    /// Whether an open thread takes the whole chat area: the window is too
+    /// narrow for the panel and a usable transcript beside it.
+    pub(super) fn thread_takes_the_area(&self) -> bool {
+        self.chat_at(Pane::Main).open_thread.is_some() && self.chat_area_w > 0. && self.chat_area_w - self.prefs.thread_panel_w < Self::MAIN_BESIDE_THREAD_MIN_W
+    }
+
     /// The thread panel beside a channel: the chain's own conversation, on
     /// the thread pane, drawn by the transcript and composer like any chat,
     /// under a header with Follow and a close, and a handle to resize it.
-    pub(super) fn render_thread_panel(&mut self, root_id: &str, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// `whole` is the narrow window's layout: the panel is the whole chat
+    /// area, `width` wide, with no edge to drag.
+    pub(super) fn render_thread_panel(&mut self, root_id: &str, width: f32, whole: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let prev = self.pane;
@@ -136,16 +148,15 @@ impl AppRoot {
         self.enter(prev);
         // Clipped to the sliding width while opening; the content keeps its
         // resting width so nothing reflows mid-slide.
-        let resize_handle = self.resize_handle(resize::SidePanel::Thread, cx);
+        let resize_handle = (!whole).then(|| self.resize_handle(resize::SidePanel::Thread, cx));
         let following = self.thread_follow.get(root_id).is_some_and(|f| f.following());
         let root = root_id.to_string();
         let panel = v_flex()
-            .w(px(self.prefs.thread_panel_w))
+            .w(px(if whole { width } else { self.prefs.thread_panel_w }))
             .relative()
             .flex_none()
             .h_full()
-            .border_l_1()
-            .border_color(t.border)
+            .when(!whole, |d| d.border_l_1().border_color(t.border))
             .child(
                 h_flex()
                     .items_center()
@@ -185,6 +196,6 @@ impl AppRoot {
                     ),
             )
             .child(div().flex_1().min_h_0().min_w_0().child(body));
-        div().w(px(width)).flex_none().h_full().overflow_hidden().child(panel.child(resize_handle)).into_any_element()
+        div().w(px(width)).flex_none().h_full().overflow_hidden().child(panel.children(resize_handle)).into_any_element()
     }
 }

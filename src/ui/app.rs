@@ -1396,6 +1396,9 @@ pub struct AppRoot {
     sidebar_collapsed: bool,
     /// Live sidebar slide, if the panel is animating open or closed.
     sidebar_slide: Option<WidthTween>,
+    /// The width beside the sidebar on the last frame, where the chat and
+    /// its thread panel go (0 before the first).
+    pub(in crate::ui) chat_area_w: f32,
     sidebar_rendered_width: f32,
     /// Set on titlebar mouse-down; the window move starts on the next
     /// mouse-move, so an in-place double-click still delivers click events.
@@ -2452,6 +2455,7 @@ impl AppRoot {
             recent_shown: RECENT_PAGE,
             sidebar_collapsed: false,
             sidebar_slide: None,
+            chat_area_w: 0.,
             sidebar_rendered_width: super::sidebar::SIDEBAR_W,
             titlebar_move_armed: false,
             status: None,
@@ -3209,6 +3213,7 @@ impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.enter(Pane::Main);
         self.player_frame = self.player_frame_image(window);
+        self.chat_area_w = f32::from(window.viewport_size().width) - if self.sidebar_collapsed { 0. } else { self.prefs.sidebar_w };
         self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
         if !chat!(self).upload_progress.is_empty() {
