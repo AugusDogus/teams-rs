@@ -107,6 +107,10 @@ pub struct ChatPane {
     /// a chip and becomes a mention when the message goes out. The box's
     /// styler holds the same list.
     pub(super) composer_mentions: std::rc::Rc<std::cell::RefCell<Vec<crate::util::Mention>>>,
+    /// The emoticon each glyph picked into the composer stands for (see
+    /// [`super::html::EmojiPicks`]), kept with the picked people. The
+    /// box's styler holds the same map.
+    pub(super) composer_emoji: std::rc::Rc<std::cell::RefCell<super::html::EmojiPicks>>,
     /// The "new messages" line: drawn before the first message from someone
     /// else newer than this (the read position when the chat was opened
     /// unread), until the next chat is opened.
@@ -224,6 +228,7 @@ impl ChatPane {
             autoscroll: None,
             transcript_smooth: SmoothScroll::default(),
             composer_mentions: rich.styler.mentions.clone(),
+            composer_emoji: rich.styler.emoji_picks.clone(),
             rich,
             input,
             hovered_msg: None,
@@ -295,6 +300,7 @@ impl ChatPane {
         self.editing_images.clear();
         self.mention_picker = None;
         self.composer_mentions.borrow_mut().clear();
+        self.composer_emoji.borrow_mut().clear();
         self.pending_images.clear();
         self.pending_files.clear();
         self.channel_threads.clear();
@@ -424,8 +430,9 @@ impl AppRoot {
             images: std::mem::take(&mut chat!(self).pending_images),
             files: std::mem::take(&mut chat!(self).pending_files),
             mentions: std::mem::take(&mut *chat!(self).composer_mentions.borrow_mut()),
+            emoji: std::mem::take(&mut *chat!(self).composer_emoji.borrow_mut()),
         };
-        if staged.images.is_empty() && staged.files.is_empty() && staged.mentions.is_empty() {
+        if staged.images.is_empty() && staged.files.is_empty() && staged.mentions.is_empty() && staged.emoji.is_empty() {
             self.staged_drafts.remove(&conv);
         } else {
             self.staged_drafts.insert(conv, staged);
@@ -440,6 +447,7 @@ impl AppRoot {
         chat!(self).pending_images = staged.images;
         chat!(self).pending_files = staged.files;
         *chat!(self).composer_mentions.borrow_mut() = staged.mentions;
+        *chat!(self).composer_emoji.borrow_mut() = staged.emoji;
     }
 
     /// The current pane's conversation has nothing unsent (its message went).

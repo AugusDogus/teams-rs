@@ -677,7 +677,13 @@ impl AppRoot {
         // A custom emoji is typed as its shortcode; the send makes it the picture.
         let glyph = match key.split_once(';') {
             Some((name, _)) => format!(":{name}:"),
-            None => glyph_for(&self.emoji_unicode, key),
+            None => {
+                let glyph = glyph_for(&self.emoji_unicode, key);
+                // The glyph may be another emoticon's too: the box and the
+                // send keep the one picked.
+                chat!(self).composer_emoji.borrow_mut().insert(super::html::bare_glyph(&glyph), key.to_string());
+                glyph
+            }
         };
         chat!(self).composer_insert_pending = Some(glyph);
         cx.notify();
