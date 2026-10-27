@@ -221,8 +221,14 @@ pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
             }
         } else if tag.contains("schema.skype.com/Emoji") {
             let unicode = attr(tag, "alt").unwrap_or_else(|| "🙂".into());
+            // The official client sends a picture inside its animated
+            // emoticon span; a bare one (ours before 2026-10-27) it draws as
+            // a small inline picture even alone, so it is marked here as
+            // one that does not make a message emoji-only.
+            let in_span = rest[..start].rfind('<').is_some_and(|i| rest[i..start].starts_with("<span") && rest[i..start].contains("animated-emoticon"));
             match attr(tag, "itemid").filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
-                Some(key) => out.push_str(&fluent_emoji_img(&key, &unicode)),
+                Some(key) if in_span => out.push_str(&fluent_emoji_img(&key, &unicode)),
+                Some(key) => out.push_str(&fluent_emoji_img(&key, &unicode).replacen("<span>", BARE_PICTURE_SPAN, 1)),
                 None => out.push_str(&unicode),
             }
         } else if let Some(id) = attr(tag, "src").as_deref().and_then(ams_object_id) {
@@ -539,6 +545,10 @@ fn without_emoji_pictures(html: &str) -> String {
     out
 }
 
+/// The wrapper of a bare emoji picture's Fluent picture: not
+/// [`FLUENT_PICTURE_START`], so [`emoji_only`] reads it as text.
+const BARE_PICTURE_SPAN: &str = "<span data-bare=\"\">";
+
 const FLUENT_PICTURE_START: &str = "<span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/";
 
 /// An inline Fluent emoji picture for the HTML renderer, wrapped so it flows
@@ -719,7 +729,7 @@ mod message_html_tests {
         let (html, _) = process_message_html(
             r#"<p>hi <img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="smile" src="https://x/smile.png" title="Smile" alt="🙂" style="width:20px; height:20px"> there</p>"#,
         );
-        assert_eq!(html, format!("<p>hi {} there</p>", pic("smile", "🙂")));
+        assert_eq!(html, format!("<p>hi {} there</p>", pic("smile", "🙂").replacen("<span>", BARE_PICTURE_SPAN, 1)));
         // Bare text: the table names it, longest sequence first; a tag's
         // attributes and code are left alone.
         let (html, _) = process_message_html("<p>ok 😁 🇺🇸 <code>😁</code> <a href=\"x\" title=\"😁\">😁</a></p>");
@@ -757,5 +767,9 @@ mod message_html_tests {
         assert!(emoji_only(&html), "{html}");
         let (html, _) = process_message_html(&format!("<p>luck {hand}</p>"));
         assert!(!emoji_only(&html));
+        // A bare picture alone the official client draws small: not
+        // emoji-only, and left at its size.
+        let (html, _) = process_message_html(r#"<p><img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="crossedfingers" src="https://x/20_f.png" title="Crossed fingers" alt="🤞" style="width:20px; height:20px"></p>"#);
+        assert!(!emoji_only(&html) && html.contains(r#"width="20""#), "{html}");
     }
 }
