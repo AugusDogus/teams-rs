@@ -75,7 +75,7 @@ pub struct ScheduleView {
     pub view: String,
 }
 
-enum GraphBody {
+pub(crate) enum GraphBody {
     Json(serde_json::Value),
     Bytes(Vec<u8>),
     None,
@@ -1187,7 +1187,7 @@ impl TeamsClient {
     }
 
     /// A Graph request with a body: `method` on `path`, JSON or bytes.
-    async fn graph_send(&self, method: reqwest::Method, path: &str, body: GraphBody) -> Result<String> {
+    pub(crate) async fn graph_send(&self, method: reqwest::Method, path: &str, body: GraphBody) -> Result<String> {
         let token = self.tokens.token(consts::RES_GRAPH).await?;
         let url = format!("https://graph.microsoft.com/v1.0/{path}");
         trace_request(method.as_str(), &url);
@@ -1343,6 +1343,39 @@ impl TeamsClient {
         Ok((id, site))
     }
 
+    /// `bytes` into a Graph upload session at `upload_url` (pre-authorised:
+    /// no token goes with it), in pieces; `progress` follows the bytes
+    /// landed. The last piece's answer, which names what was made.
+    pub(crate) async fn put_upload_session(&self, upload_url: &str, bytes: &[u8], progress: Option<&std::sync::atomic::AtomicU64>) -> Result<String> {
+        let total = bytes.len();
+        // A multiple of 320 KiB, as OneDrive requires, and under the 4 MB
+        // a mail attachment's piece may be.
+        const PIECE: usize = 8 * 320 * 1024;
+        let mut last = String::new();
+        for start in (0..total).step_by(PIECE) {
+            let end = (start + PIECE).min(total);
+            trace_request("PUT", &format!("{}… ({start}-{end}/{total})", &upload_url[..upload_url.len().min(60)]));
+            let resp = self
+                .http
+                .put(upload_url)
+                .header("Content-Range", format!("bytes {start}-{}/{total}", end - 1))
+                .header("Content-Type", "application/octet-stream")
+                .body(bytes[start..end].to_vec())
+                .send()
+                .await
+                .context("upload piece failed")?;
+            let status = resp.status();
+            last = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                bail!("upload piece {start}-{end} returned {status}: {}", truncate(&last));
+            }
+            if let Some(p) = progress {
+                p.store(end as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        Ok(last)
+    }
+
     /// Put `bytes` in my OneDrive's "Microsoft Teams Chat Files" folder as
     /// `name` (renamed if taken), as the official client keeps chat
     /// uploads. Up to 4 MB goes in one request; larger files go through
@@ -1371,30 +1404,7 @@ impl TeamsClient {
                 .await?;
             let session: serde_json::Value = serde_json::from_str(&session).context("parsing upload session")?;
             let upload_url = session.get("uploadUrl").and_then(|u| u.as_str()).context("upload session has no url")?.to_string();
-            let total = bytes.len();
-            // A multiple of 320 KiB, as Graph requires.
-            const PIECE: usize = 8 * 320 * 1024;
-            let mut last = String::new();
-            for start in (0..total).step_by(PIECE) {
-                let end = (start + PIECE).min(total);
-                trace_request("PUT", &format!("{}… ({start}-{end}/{total})", &upload_url[..upload_url.len().min(60)]));
-                let resp = self
-                    .http
-                    .put(&upload_url)
-                    .header("Content-Range", format!("bytes {start}-{}/{total}", end - 1))
-                    .body(bytes[start..end].to_vec())
-                    .send()
-                    .await
-                    .context("upload piece failed")?;
-                let status = resp.status();
-                last = resp.text().await.unwrap_or_default();
-                if !status.is_success() {
-                    bail!("upload piece {start}-{end} returned {status}: {}", truncate(&last));
-                }
-                if let Some(p) = &progress {
-                    p.store(end as u64, Ordering::Relaxed);
-                }
-            }
+            let last = self.put_upload_session(&upload_url, &bytes, progress.as_deref()).await?;
             // The last piece answers with the item, minus some fields.
             let v: serde_json::Value = serde_json::from_str(&last).context("parsing uploaded item")?;
             let id = v.get("id").and_then(|i| i.as_str()).context("uploaded item has no id")?;

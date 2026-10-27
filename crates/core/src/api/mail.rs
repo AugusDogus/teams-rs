@@ -1,12 +1,15 @@
-//! Mail, read through Graph: the listing of a folder, one message whole,
-//! a search, and an attachment's bytes. Reads only: the Graph token
-//! carries Mail.Read and Mail.ReadWrite but no Mail.Send, and sending
-//! was left out on purpose (2026-10-13).
+//! Mail through Graph: the listing of a folder, one message whole, a
+//! search, an attachment's bytes, and drafts. A draft is saved to the
+//! Drafts folder and never sent: nothing here sends (the Graph token
+//! carries Mail.ReadWrite but no Mail.Send, and sending was left out on
+//! purpose, 2026-10-13); the user sends it from Outlook.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use super::client::TeamsClient;
+use super::client::{GraphBody, TeamsClient};
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,23 +81,33 @@ pub struct MailFolder {
     pub total_item_count: u64,
 }
 
+/// A field Graph may send as `null` as well as leave out, read as its
+/// default either way (`#[serde(default)]` covers only the leaving out).
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 /// An attachment's listing (`content_bytes` only on a single fetch).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailAttachment {
     #[serde(default)]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub content_type: String,
     #[serde(default)]
     pub size: u64,
     #[serde(default)]
     pub is_inline: bool,
     /// What the body's `cid:` picture references name, on a file
-    /// attachment (an inline picture's).
-    #[serde(default)]
+    /// attachment (an inline picture's); null on a file that isn't inline.
+    #[serde(default, deserialize_with = "null_as_default")]
     pub content_id: String,
     /// Base64, on a file attachment fetched by id.
     #[serde(default)]
@@ -120,7 +133,176 @@ fn urlencode(s: &str) -> String {
     out
 }
 
+/// What a draft is: a new message, or an answer to one already in the
+/// mailbox (threaded with it, its original quoted below, as Outlook makes
+/// a reply).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftKind {
+    New,
+    /// To the message's sender.
+    Reply { message_id: String },
+    /// To its sender and everyone else on it.
+    ReplyAll { message_id: String },
+}
+
+/// A draft's body, as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftBody {
+    Html(String),
+    Text(String),
+}
+
+impl DraftBody {
+    /// The body as HTML: text escaped, its lines kept.
+    fn html(&self) -> String {
+        match self {
+            DraftBody::Html(h) => h.clone(),
+            DraftBody::Text(t) => {
+                let escaped = t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                format!("<div>{}</div>", escaped.replace("\r\n", "\n").replace('\n', "<br>"))
+            }
+        }
+    }
+}
+
+/// A file to attach: its name, type and bytes.
+#[derive(Debug, Clone)]
+pub struct DraftFile {
+    pub name: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Everything a draft is made of. On a reply, an empty `to` or `cc` and
+/// no `subject` keep what the reply was given (the sender, or everyone
+/// for reply-all, and "RE: " and the subject).
+#[derive(Debug, Clone)]
+pub struct DraftRequest {
+    pub kind: DraftKind,
+    pub to: Vec<MailAddress>,
+    pub cc: Vec<MailAddress>,
+    pub subject: Option<String>,
+    pub body: DraftBody,
+    pub files: Vec<DraftFile>,
+}
+
+/// A saved draft: its id, and its Outlook on the web link to open,
+/// review and send it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDraft {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub web_link: String,
+}
+
+/// An address as a person writes one: `Name <address>` or the bare
+/// address. `None` when it is no address.
+pub fn parse_address(s: &str) -> Option<MailAddress> {
+    let s = s.trim();
+    let (name, address) = match (s.rfind('<'), s.ends_with('>')) {
+        (Some(open), true) => (s[..open].trim().trim_matches('"').trim(), s[open + 1..s.len() - 1].trim()),
+        _ => ("", s),
+    };
+    let valid = address.split_once('@').is_some_and(|(local, domain)| !local.is_empty() && domain.contains('.') && !address.contains(char::is_whitespace));
+    valid.then(|| MailAddress { name: name.to_string(), address: address.to_string() })
+}
+
+/// `body` above what a reply's draft already holds (the quoted original,
+/// as Graph wrote it): just inside its `<body>`, else at its start.
+fn above_the_quote(draft_html: &str, body: &str) -> String {
+    let lower = draft_html.to_ascii_lowercase();
+    let at = lower.find("<body").and_then(|i| lower[i..].find('>').map(|j| i + j + 1)).unwrap_or(0);
+    format!("{}{body}{}", &draft_html[..at], &draft_html[at..])
+}
+
+fn recipients(addresses: &[MailAddress]) -> serde_json::Value {
+    json!(addresses.iter().map(|a| json!({ "emailAddress": { "name": a.name, "address": a.address } })).collect::<Vec<_>>())
+}
+
+/// A file attachment up to this size goes in one request; past it, an
+/// upload session (Graph's limit for the one request is 3 MB).
+const ONE_REQUEST_MAX: usize = 3 * 1024 * 1024;
+
 impl TeamsClient {
+    /// Save a draft to the Drafts folder, never sending it: a new message,
+    /// or a reply or reply-all threaded with the original and quoting it,
+    /// the body written above the quote; then each file attached. When a
+    /// file fails to attach the draft is already saved, and the error
+    /// names it.
+    pub async fn mail_create_draft(&self, req: &DraftRequest) -> Result<SavedDraft> {
+        let html = req.body.html();
+        let draft: SavedDraft = match &req.kind {
+            DraftKind::New => {
+                let mut message = json!({
+                    "subject": req.subject.clone().unwrap_or_default(),
+                    "body": { "contentType": "HTML", "content": html },
+                    "toRecipients": recipients(&req.to),
+                });
+                if !req.cc.is_empty() {
+                    message["ccRecipients"] = recipients(&req.cc);
+                }
+                let text = self.graph_send(reqwest::Method::POST, "me/messages", GraphBody::Json(message)).await.context("saving the draft")?;
+                serde_json::from_str(&text).context("parsing the saved draft")?
+            }
+            DraftKind::Reply { message_id } | DraftKind::ReplyAll { message_id } => {
+                let action = if matches!(req.kind, DraftKind::ReplyAll { .. }) { "createReplyAll" } else { "createReply" };
+                let text = self
+                    .graph_send(reqwest::Method::POST, &format!("me/messages/{}/{action}", urlencode(message_id)), GraphBody::Json(json!({})))
+                    .await
+                    .with_context(|| format!("making the reply to message {message_id}"))?;
+                let reply: MailMessage = serde_json::from_str(&text).context("parsing the reply draft")?;
+                let quoted = reply.body.map(|b| b.content).unwrap_or_default();
+                let mut changes = json!({ "body": { "contentType": "HTML", "content": above_the_quote(&quoted, &html) } });
+                if !req.to.is_empty() {
+                    changes["toRecipients"] = recipients(&req.to);
+                }
+                if !req.cc.is_empty() {
+                    changes["ccRecipients"] = recipients(&req.cc);
+                }
+                if let Some(subject) = &req.subject {
+                    changes["subject"] = json!(subject);
+                }
+                let text = self
+                    .graph_send(reqwest::Method::PATCH, &format!("me/messages/{}", urlencode(&reply.id)), GraphBody::Json(changes))
+                    .await
+                    .with_context(|| format!("writing the reply draft {} (saved in Drafts with the quote alone, {})", reply.id, reply.web_link))?;
+                serde_json::from_str(&text).context("parsing the reply draft")?
+            }
+        };
+        for file in &req.files {
+            self.attach_to_draft(&draft.id, file)
+                .await
+                .with_context(|| format!("attaching {} (the draft is saved in Drafts without it: id {}, {})", file.name, draft.id, draft.web_link))?;
+        }
+        Ok(draft)
+    }
+
+    /// One file onto a draft: in one request when small, else through an
+    /// upload session.
+    async fn attach_to_draft(&self, draft_id: &str, file: &DraftFile) -> Result<()> {
+        let path = format!("me/messages/{}/attachments", urlencode(draft_id));
+        if file.bytes.len() <= ONE_REQUEST_MAX {
+            let attachment = json!({
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": file.name,
+                "contentType": file.content_type,
+                "contentBytes": base64::engine::general_purpose::STANDARD.encode(&file.bytes),
+            });
+            self.graph_send(reqwest::Method::POST, &path, GraphBody::Json(attachment)).await?;
+            return Ok(());
+        }
+        let session = json!({ "AttachmentItem": { "attachmentType": "file", "name": file.name, "size": file.bytes.len(), "contentType": file.content_type } });
+        let text = self.graph_send(reqwest::Method::POST, &format!("{path}/createUploadSession"), GraphBody::Json(session)).await?;
+        let session: serde_json::Value = serde_json::from_str(&text).context("parsing the upload session")?;
+        let Some(url) = session.get("uploadUrl").and_then(|u| u.as_str()) else {
+            bail!("the upload session came without an upload url");
+        };
+        self.put_upload_session(url, &file.bytes, None).await?;
+        Ok(())
+    }
+
     /// The mailbox's folders, top level.
     pub async fn mail_folders(&self) -> Result<Vec<MailFolder>> {
         let text = self.graph_get_raw("me/mailFolders?$top=100&$select=id,displayName,unreadItemCount,totalItemCount").await?;
@@ -216,6 +398,44 @@ mod tests {
         assert_eq!(m.to_recipients[0].email_address.name, "Augie");
         assert!(m.is_draft);
         assert!(m.has_attachments && !m.is_read);
+    }
+
+    #[test]
+    fn a_file_attachment_without_a_content_id_parses() {
+        // A PDF attached to a sent message (seen 2026-10-27): Graph gives
+        // `contentId` as null, not absent, on a file that isn't inline.
+        let text = r##"{"value":[{"@odata.type":"#microsoft.graph.fileAttachment","@odata.mediaContentType":"application/pdf","id":"AAMk1","name":"Invoice-ZQZ3Q0LZ-0003.pdf","contentType":"application/pdf","size":32103,"isInline":false,"contentId":null}]}"##;
+        let page: Page<MailAttachment> = serde_json::from_str(text).unwrap();
+        let a = &page.value[0];
+        assert_eq!(a.name, "Invoice-ZQZ3Q0LZ-0003.pdf");
+        assert_eq!(a.content_id, "");
+        assert!(!a.is_inline);
+    }
+
+    #[test]
+    fn addresses_are_read_as_people_write_them() {
+        assert_eq!(parse_address("jason@example.com").map(|a| (a.name, a.address)), Some((String::new(), "jason@example.com".into())));
+        assert_eq!(parse_address(" Miles Carrington <jason@example.com> ").map(|a| (a.name, a.address)), Some(("Miles Carrington".into(), "jason@example.com".into())));
+        assert_eq!(parse_address("\"Carrington, Miles\" <jason@example.com>").map(|a| a.name), Some("Carrington, Miles".into()));
+        for bad in ["", "jason", "@example.com", "jason@localhost", "Miles <>", "a b@example.com"] {
+            assert!(parse_address(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_reply_body_goes_above_the_quote() {
+        let draft = "<html><head><meta charset=\"utf-8\"></head><BODY dir=\"ltr\"><hr><b>From:</b> Miles</BODY></html>";
+        assert_eq!(
+            above_the_quote(draft, "<div>Attached.</div>"),
+            "<html><head><meta charset=\"utf-8\"></head><BODY dir=\"ltr\"><div>Attached.</div><hr><b>From:</b> Miles</BODY></html>"
+        );
+        assert_eq!(above_the_quote("<hr>quote", "<p>Hi</p>"), "<p>Hi</p><hr>quote");
+    }
+
+    #[test]
+    fn a_text_body_is_escaped_and_keeps_its_lines() {
+        assert_eq!(DraftBody::Text("Hi Miles,\r\n\nA & B <both>".into()).html(), "<div>Hi Miles,<br><br>A &amp; B &lt;both&gt;</div>");
+        assert_eq!(DraftBody::Html("<p>as is</p>".into()).html(), "<p>as is</p>");
     }
 
     #[test]

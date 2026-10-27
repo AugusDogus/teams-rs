@@ -166,11 +166,14 @@ HAR) — no need to reverse the Teams JS bundle; use it for a future emoji picke
 ## The MCP server
 
 The running app serves MCP (Streamable HTTP) on `127.0.0.1:7325/mcp` from
-`src/mcp.rs`, reads only (Teams, the calendar, mail through Graph in
+`src/mcp.rs`. It reads (Teams, the calendar, mail through Graph in
 `crates/core/src/api/mail.rs`, and the calls recorded on this computer with
 their transcripts, `crates/call/src/call/record.rs` and
-`crates/call/src/transcribe.rs`; no sending, by
-Augie's decision). Sign-in is the app's own
+`crates/call/src/transcribe.rs`), and its one write is `mail_create_draft`,
+an email saved to Drafts (new, or a reply quoting the original, with local
+files attached) for Augie to review and send. Nothing is ever sent,
+by Augie's decision: no tool posts to Teams or sends mail (the Graph token
+has no Mail.Send). Sign-in is the app's own
 OAuth server in `src/mcp/auth.rs` (dynamic registration, PKCE, a card in the
 app instead of a web page; the `/authorize` request is held until the user
 answers it); tokens never expire and their hashes live in

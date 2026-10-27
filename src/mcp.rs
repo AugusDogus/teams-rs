@@ -5,9 +5,11 @@
 //! in once through the app's own OAuth server (`auth`): the app asks the
 //! user to let it in, and the token it gets then outlives restarts.
 //!
-//! Reads only so far: the chats and teams the sidebar holds, a chat's
-//! messages, message search, an inline picture, the calendar, and mail
-//! (folders, a folder's messages, a search, one message, an attachment).
+//! Reads, and one write that sends nothing: the chats and teams the
+//! sidebar holds, a chat's messages, message search, an inline picture,
+//! the calendar, and mail (folders, a folder's messages, a search, one
+//! message, an attachment), plus a mail draft saved to Drafts for the
+//! user to send.
 
 use std::{
     convert::Infallible,
@@ -153,6 +155,119 @@ pub struct MailAttachmentArgs {
     pub message_id: String,
     /// The attachment's id from mail_read.
     pub attachment_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MailDraftArgs {
+    /// Make the draft a reply to this message (an id from mail_list or mail_search): threaded with it and quoting it below the body, as Outlook replies. Leave out for a new message.
+    pub reply_to: Option<String>,
+    /// With reply_to: reply to everyone on the message, not only its sender.
+    pub reply_all: Option<bool>,
+    /// Recipients, each "Name <address>" or a bare address. Required for a new message; on a reply, given ones replace the reply's own (its sender, or everyone for reply_all).
+    pub to: Option<Vec<String>>,
+    /// Cc recipients, written as for to; on a reply, given ones replace the reply's own.
+    pub cc: Option<Vec<String>>,
+    /// The subject. Required for a new message; a reply keeps "RE: " and the original's unless this is given.
+    pub subject: Option<String>,
+    /// The message's text, written above the quoted original on a reply.
+    pub body: String,
+    /// What body is: "text" (the default; lines kept) or "html".
+    pub body_format: Option<BodyFormat>,
+    /// Files to attach, as absolute paths on this computer (a PDF, say).
+    pub attachments: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum BodyFormat {
+    Text,
+    Html,
+}
+
+/// The largest file a draft takes (Outlook's own limit for an attachment
+/// uploaded to a message).
+const ATTACHMENT_MAX: u64 = 150 * 1024 * 1024;
+
+/// A file's type from its extension, for the attachment's content type.
+fn content_type_of(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The draft the arguments describe, checked: its kind, people, subject
+/// and body, and every file read, all before anything is saved.
+async fn draft_request(args: MailDraftArgs) -> Result<crate::api::mail::DraftRequest, McpError> {
+    use crate::api::mail::{parse_address, DraftBody, DraftFile, DraftKind, DraftRequest};
+    let invalid = |m: String| McpError::invalid_params(m, None);
+    let kind = match (args.reply_to.filter(|id| !id.trim().is_empty()), args.reply_all.unwrap_or(false)) {
+        (None, true) => return Err(invalid("reply_all needs reply_to, the message being answered".into())),
+        (None, false) => DraftKind::New,
+        (Some(message_id), false) => DraftKind::Reply { message_id },
+        (Some(message_id), true) => DraftKind::ReplyAll { message_id },
+    };
+    let people = |field: &str, list: Option<Vec<String>>| {
+        list.unwrap_or_default()
+            .iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| parse_address(s).ok_or_else(|| invalid(format!("{field}: {s:?} is not an email address (write \"Name <address>\" or the address); no draft was saved"))))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let to = people("to", args.to)?;
+    let cc = people("cc", args.cc)?;
+    let subject = args.subject.filter(|s| !s.trim().is_empty());
+    if kind == DraftKind::New {
+        if to.is_empty() {
+            return Err(invalid("a new message needs at least one recipient in to (or give reply_to to answer a message); no draft was saved".into()));
+        }
+        if subject.is_none() {
+            return Err(invalid("a new message needs a subject; no draft was saved".into()));
+        }
+    }
+    let body = match args.body_format.unwrap_or(BodyFormat::Text) {
+        BodyFormat::Text => DraftBody::Text(args.body),
+        BodyFormat::Html => DraftBody::Html(args.body),
+    };
+    let mut files = Vec::new();
+    for path in args.attachments.unwrap_or_default() {
+        let p = std::path::Path::new(&path);
+        if !p.is_absolute() {
+            return Err(invalid(format!("attachment {path:?} is not an absolute path; no draft was saved")));
+        }
+        let meta = tokio::fs::metadata(p).await.map_err(|e| invalid(format!("attachment {path}: {e}; no draft was saved")))?;
+        if !meta.is_file() {
+            return Err(invalid(format!("attachment {path} is not a file; no draft was saved")));
+        }
+        if meta.len() > ATTACHMENT_MAX {
+            return Err(invalid(format!("attachment {path} is {} MB, over the 150 MB Outlook takes; no draft was saved", meta.len() / (1024 * 1024))));
+        }
+        let bytes = tokio::fs::read(p).await.map_err(|e| invalid(format!("reading attachment {path}: {e}; no draft was saved")))?;
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+        files.push(DraftFile { content_type: content_type_of(&name).to_string(), name, bytes });
+    }
+    Ok(DraftRequest { kind, to, cc, subject, body, files })
+}
+
+/// A saved draft as the tool reports it.
+#[derive(Debug, Serialize)]
+struct DraftOut {
+    id: String,
+    /// Opens the draft in Outlook on the web, to review and send.
+    web_link: String,
+    /// Always false: the draft waits in Drafts for the user to send it.
+    sent: bool,
 }
 
 /// A mail message as the tools list it.
@@ -492,6 +607,13 @@ impl TeamsMcp {
         json_result(&out)
     }
 
+    #[tool(description = "Save an email to the Drafts folder for the user to review and send themselves; it is never sent. A new message (to and subject required), or with reply_to a reply (reply_all for everyone) threaded with that message and quoting it below the body, as Outlook replies. Files attach from absolute local paths. Returns the draft's id and its Outlook on the web link.")]
+    async fn mail_create_draft(&self, Parameters(args): Parameters<MailDraftArgs>) -> Result<CallToolResult, McpError> {
+        let request = draft_request(args).await?;
+        let draft = self.client.mail_create_draft(&request).await.map_err(|e| failed("saving the draft", e))?;
+        json_result(&DraftOut { id: draft.id, web_link: draft.web_link, sent: false })
+    }
+
     #[tool(description = "A mail attachment: a picture comes as an image, anything else as its text when it is text, else its name, type and size.")]
     async fn mail_attachment(&self, Parameters(args): Parameters<MailAttachmentArgs>) -> Result<CallToolResult, McpError> {
         let a = self.client.mail_attachment(&args.message_id, &args.attachment_id).await.map_err(|e| failed("fetching the attachment", e))?;
@@ -521,7 +643,9 @@ impl ServerHandler for TeamsMcp {
              Start with list_chats or list_teams for conversation ids, read_messages for a conversation's text, \
              search_messages to find something across all of them, get_image for a picture a message holds, \
              calendar_view for upcoming events, and mail_folders, mail_list, mail_search, mail_read and \
-             mail_attachment for the mailbox. Everything is read-only.",
+             mail_attachment for the mailbox. Everything is read-only except mail_create_draft, which saves an \
+             email (new, or a reply quoting the original, with attachments) to the Drafts folder for the user \
+             to review and send; nothing is ever sent.",
         )
     }
 }
@@ -629,5 +753,49 @@ mod tests {
         assert_eq!(image_mime(b"\xff\xd8\xff"), "image/jpeg");
         assert_eq!(image_mime(b"RIFF\0\0\0\0WEBPVP8 "), "image/webp");
         assert_eq!(image_mime(b"nope"), "application/octet-stream");
+    }
+
+    #[test]
+    fn the_draft_tool_is_served_with_its_inputs() {
+        let tools = TeamsMcp::mail_router().list_all();
+        let tool = tools.iter().find(|t| t.name == "mail_create_draft").expect("mail_create_draft is listed");
+        assert!(tool.description.as_deref().unwrap_or_default().contains("never sent"));
+        let schema = serde_json::to_string(&tool.input_schema).expect("schema");
+        for field in ["reply_to", "reply_all", "to", "cc", "subject", "body", "body_format", "attachments"] {
+            assert!(schema.contains(&format!("\"{field}\"")), "{field} missing from {schema}");
+        }
+    }
+
+    fn draft_args(json: serde_json::Value) -> MailDraftArgs {
+        serde_json::from_value(json).expect("draft arguments")
+    }
+
+    #[tokio::test]
+    async fn a_draft_is_checked_before_anything_is_saved() {
+        use crate::api::mail::{DraftBody, DraftKind};
+        let err = |v| async move { draft_request(draft_args(v)).await.expect_err("should be refused").message.to_string() };
+        assert!(err(serde_json::json!({ "body": "hi", "reply_all": true })).await.contains("reply_all needs reply_to"));
+        assert!(err(serde_json::json!({ "body": "hi", "subject": "S" })).await.contains("at least one recipient"));
+        assert!(err(serde_json::json!({ "body": "hi", "to": ["a@example.com"] })).await.contains("needs a subject"));
+        assert!(err(serde_json::json!({ "body": "hi", "reply_to": "AAMk", "to": ["not an address"] })).await.contains("is not an email address"));
+        assert!(err(serde_json::json!({ "body": "hi", "reply_to": "AAMk", "attachments": ["receipt.pdf"] })).await.contains("not an absolute path"));
+        assert!(err(serde_json::json!({ "body": "hi", "reply_to": "AAMk", "attachments": ["/nonexistent/receipt.pdf"] })).await.contains("no draft was saved"));
+
+        // A reply needs only its body; a file is read, typed by its name.
+        let dir = std::env::temp_dir().join(format!("draft-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let pdf = dir.join("Receipt-1.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 test").expect("temp file");
+        let req = draft_request(draft_args(serde_json::json!({
+            "body": "<p>Attached.</p>", "body_format": "html", "reply_to": "AAMk", "reply_all": true,
+            "attachments": [pdf.to_string_lossy()],
+        })))
+        .await
+        .expect("a reply-all draft");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(req.kind, DraftKind::ReplyAll { message_id: "AAMk".into() });
+        assert!(req.to.is_empty() && req.subject.is_none());
+        assert_eq!(req.body, DraftBody::Html("<p>Attached.</p>".into()));
+        assert_eq!((req.files[0].name.as_str(), req.files[0].content_type.as_str(), req.files[0].bytes.len()), ("Receipt-1.pdf", "application/pdf", 13));
     }
 }

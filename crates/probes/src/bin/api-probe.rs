@@ -41,6 +41,39 @@ async fn main() -> Result<()> {
             println!("aud: {}", claims["aud"]);
             println!("scp: {}", claims["scp"]);
         }
+        "mail-draft" => {
+            // Save a draft through the client as the MCP tool does (never
+            // sent): `mail-draft new <to> <subject> <body> [file...]` or
+            // `mail-draft reply|reply-all <message id> <body> [file...]`;
+            // prints the draft's id and web link.
+            use teams_core::api::mail::{parse_address, DraftBody, DraftFile, DraftKind, DraftRequest};
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            let usage = "mail-draft new <to> <subject> <body> [file...] | mail-draft reply|reply-all <message id> <body> [file...]";
+            let (kind, to, subject, rest) = match args.first().map(String::as_str) {
+                Some("new") if args.len() >= 4 => (DraftKind::New, vec![parse_address(&args[1]).context("not an address")?], Some(args[2].clone()), &args[3..]),
+                Some("reply") if args.len() >= 3 => (DraftKind::Reply { message_id: args[1].clone() }, vec![], None, &args[2..]),
+                Some("reply-all") if args.len() >= 3 => (DraftKind::ReplyAll { message_id: args[1].clone() }, vec![], None, &args[2..]),
+                _ => anyhow::bail!("{usage}"),
+            };
+            let mut files = Vec::new();
+            for path in &rest[1..] {
+                let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+                files.push(DraftFile { name, content_type: "application/pdf".into(), bytes: std::fs::read(path)? });
+            }
+            let draft = client.mail_create_draft(&DraftRequest { kind, to, cc: vec![], subject, body: DraftBody::Text(rest[0].clone()), files }).await?;
+            println!("id: {}\nweb link: {}", draft.id, draft.web_link);
+        }
+        "mail-delete-draft" => {
+            // Delete a draft this probe made (Graph moves it to Deleted
+            // Items); refuses anything that is not a draft.
+            let id = std::env::args().nth(2).context("mail-delete-draft <id>")?;
+            let m = client.mail_message(&id).await?;
+            anyhow::ensure!(m.is_draft, "{id} is not a draft; left alone");
+            let token = client.tokens().token(teams_core::consts::RES_GRAPH).await?;
+            let url = format!("https://graph.microsoft.com/v1.0/me/messages/{}", url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>());
+            let status = reqwest::Client::new().delete(&url).bearer_auth(token).send().await?.status();
+            println!("delete: {status}");
+        }
         "graph" => {
             // A raw Graph GET, printed as it comes.
             let path = std::env::args().nth(2).context("graph <path-and-query>")?;
