@@ -280,9 +280,10 @@ pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
         }
     }
     let mut html = emoji_to_fluent(&rewrite_emoticon_spans(&out));
-    // Emoji-only messages render large, like Teams does.
-    if html.contains("/emoticons/") && html_to_text(&without_emoji_pictures(&html)).trim().is_empty() {
-        html = html.replace(r#"width="20" height="20""#, r#"width="40" height="40""#);
+    // Emoji-only messages render large, like Teams does, from the 40px
+    // art (the 20px stretched to 40 is blurred).
+    if emoji_only(&html) {
+        html = html.replace(r#"width="20" height="20""#, r#"width="40" height="40""#).replace("/default/20_f", "/default/40_f");
     }
     (html, images)
 }
@@ -517,6 +518,12 @@ mod picture_split_tests {
     }
 }
 
+/// Whether processed message `html` is nothing but emoji pictures. The text
+/// alone cannot tell: `html_to_text` reads a picture as its character.
+pub(super) fn emoji_only(html: &str) -> bool {
+    html.contains("/emoticons/") && html_to_text(&without_emoji_pictures(html)).trim().is_empty()
+}
+
 /// `html` with its inline Fluent pictures taken out: what text is left.
 fn without_emoji_pictures(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
@@ -741,8 +748,14 @@ mod message_html_tests {
         assert_eq!(emoji_to_teams_markup("<p>🤞</p>", &picks), format!("<p>{hand}</p>"));
         let (html, _) = process_message_html(&format!("<p>luck {hand}</p>"));
         assert_eq!(emoji_picks_in(&html), picks);
-        // An emoji-only message is drawn large.
+        // An emoji-only message is drawn large, from the large art; text
+        // beside the emoji is not emoji-only.
         let (html, _) = process_message_html("<p>😁</p>");
-        assert!(html.contains("width=\"40\""), "{html}");
+        assert!(html.contains("width=\"40\"") && html.contains("/default/40_f.png"), "{html}");
+        assert!(emoji_only(&html));
+        let (html, _) = process_message_html(&format!("<p>{hand}</p>"));
+        assert!(emoji_only(&html), "{html}");
+        let (html, _) = process_message_html(&format!("<p>luck {hand}</p>"));
+        assert!(!emoji_only(&html));
     }
 }

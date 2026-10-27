@@ -515,7 +515,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
             let (reactions, reaction_users) = normalized_reactions(&m, my_id);
-            let standalone_emoji = if images.is_empty() && html_to_text(&html).trim().is_empty() {
+            let standalone_emoji = if images.is_empty() && super::html::emoji_only(&html) {
                 let mut hits = html.match_indices("/emoticons/");
                 match (hits.next(), hits.next()) {
                     (Some((i, pat)), None) => {
