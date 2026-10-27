@@ -1,3 +1,7 @@
+# Per-package rustflags in the profiles below (nightly, which the toolchain
+# pin is).
+cargo-features = ["profile-rustflags"]
+
 [package]
 name = "teams-client"
 version = "0.1.0"
@@ -113,6 +117,26 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+# The dependencies' debug info made a 1.6 GB binary, slow to link and to
+# bring back from the build machine; ours keeps its line tables.
+debug = false
+
+# A change rebuilds only this crate, and most of that time is LLVM's (the
+# front end is a few seconds), so this crate alone is built for quick
+# rebuilds; the dependencies, where the heavy work runs, are untouched.
+# Release: incremental in many units, without the ThinLTO across them that
+# rustc otherwise runs on every build (it had been about 20 s of each); a
+# one-line change went from about 48 s to 14 s (measured 2026-10-27).
+[profile.release.package.teams-client]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+# Debug (the headless test builds): unoptimised, line tables only; a
+# one-line change went from about 28 s to 9 s.
+[profile.dev.package.teams-client]
+opt-level = 0
+debug = "line-tables-only"
 
 # zed-rev: f66ed399cdde86092af8af3dc7b418abf45f37f8
 # gpui with local patches (see scripts/vendor-zed.sh and patches/). The
