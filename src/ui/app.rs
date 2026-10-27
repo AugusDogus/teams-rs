@@ -2819,8 +2819,18 @@ impl AppRoot {
         }
         let opened_at = std::time::Instant::now();
         // The composer's text stays with the chat it was written in, and
-        // so do its pictures, files and picked people.
+        // so do its pictures, files and picked people. An edit or a reply
+        // is to a message in the chat being left, so it ends there, an
+        // edit's text, pictures and people with it: they are the
+        // message's, and the chat keeps its draft from before the edit.
         self.note_draft(cx);
+        chat!(self).composing_reply = None;
+        chat!(self).editing_images.clear();
+        if chat!(self).editing_msg.take().is_some() {
+            chat!(self).pending_images.clear();
+            chat!(self).pending_files.clear();
+            chat!(self).composer_mentions.borrow_mut().clear();
+        }
         self.stash_staged();
         self.persist_drafts();
         let draft = self.drafts.get(&id).cloned().unwrap_or_default();

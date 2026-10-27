@@ -399,6 +399,11 @@ impl AppRoot {
     /// (and forgotten once it is empty).
     pub(super) fn note_draft(&mut self, cx: &mut Context<Self>) {
         let Some(conv) = chat!(self).selected.clone() else { return };
+        // A message being edited is not a draft: the chat's draft from
+        // before the edit is the one kept.
+        if chat!(self).editing_msg.is_some() {
+            return;
+        }
         let text = self.composer_markdown(cx);
         let changed = if text.trim().is_empty() {
             self.drafts.remove(&conv).is_some()
