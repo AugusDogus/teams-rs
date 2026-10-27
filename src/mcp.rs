@@ -8,8 +8,8 @@
 //! Reads, and one write that sends nothing: the chats and teams the
 //! sidebar holds, a chat's messages, message search, an inline picture,
 //! the calendar, and mail (folders, a folder's messages, a search, one
-//! message, an attachment), plus a mail draft saved to Drafts for the
-//! user to send.
+//! message, an attachment), plus mail drafts made and edited in Drafts
+//! for the user to send.
 
 use std::{
     convert::Infallible,
@@ -180,6 +180,28 @@ pub struct MailDraftArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MailUpdateDraftArgs {
+    /// The draft to change: its id from mail_create_draft, or from mail_list or mail_search where draft is true. Sent and received mail is refused.
+    pub draft_id: String,
+    /// Replaces the draft's recipients, each "Name <address>" or a bare address; [] clears them. Left out, they stay.
+    pub to: Option<Vec<String>>,
+    /// Replaces the draft's cc recipients, written as for to; [] clears them. Left out, they stay.
+    pub cc: Option<Vec<String>>,
+    /// Replaces the subject. Left out, it stays.
+    pub subject: Option<String>,
+    /// Replaces the message's text; on a reply, only the text above the quoted original, which stays. Left out, the body stays. A new body must still show the draft's pictures (their content_id is in mail_read) unless they are taken off.
+    pub body: Option<String>,
+    /// What body is: "text" (the default; lines kept) or "html".
+    pub body_format: Option<BodyFormat>,
+    /// Files to attach, as absolute paths on this computer.
+    pub attachments: Option<Vec<String>>,
+    /// Pictures to add to the body, as for mail_create_draft: each shown by <img src="cid:CONTENT_ID"> in the body (the one given, else the draft's own). A body given with them needs body_format "html".
+    pub inline_images: Option<Vec<InlineImageArg>>,
+    /// Attachments to take off, by their id from mail_read (the pictures in the body among them; one the body still shows can't be taken off unless an inline image with its content_id replaces it).
+    pub remove_attachments: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct InlineImageArg {
     /// The image, as an absolute path on this computer (PNG, JPEG, GIF or WebP).
     pub path: String,
@@ -221,7 +243,7 @@ fn content_type_of(name: &str) -> &'static str {
 /// The draft the arguments describe, checked: its kind, people, subject
 /// and body, and every file read, all before anything is saved.
 async fn draft_request(args: MailDraftArgs) -> Result<crate::api::mail::DraftRequest, McpError> {
-    use crate::api::mail::{cid_references, parse_address, DraftBody, DraftFile, DraftKind, DraftRequest, Placement};
+    use crate::api::mail::{cid_references, DraftBody, DraftKind, DraftRequest};
     let invalid = |m: String| McpError::invalid_params(m, None);
     let kind = match (args.reply_to.filter(|id| !id.trim().is_empty()), args.reply_all.unwrap_or(false)) {
         (None, true) => return Err(invalid("reply_all needs reply_to, the message being answered".into())),
@@ -229,15 +251,8 @@ async fn draft_request(args: MailDraftArgs) -> Result<crate::api::mail::DraftReq
         (Some(message_id), false) => DraftKind::Reply { message_id },
         (Some(message_id), true) => DraftKind::ReplyAll { message_id },
     };
-    let people = |field: &str, list: Option<Vec<String>>| {
-        list.unwrap_or_default()
-            .iter()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| parse_address(s).ok_or_else(|| invalid(format!("{field}: {s:?} is not an email address (write \"Name <address>\" or the address); no draft was saved"))))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let to = people("to", args.to)?;
-    let cc = people("cc", args.cc)?;
+    let to = addresses("to", args.to.unwrap_or_default(), NOT_SAVED)?;
+    let cc = addresses("cc", args.cc.unwrap_or_default(), NOT_SAVED)?;
     let subject = args.subject.filter(|s| !s.trim().is_empty());
     if kind == DraftKind::New {
         if to.is_empty() {
@@ -253,8 +268,7 @@ async fn draft_request(args: MailDraftArgs) -> Result<crate::api::mail::DraftReq
     };
     let mut files = Vec::new();
     for path in args.attachments.unwrap_or_default() {
-        let (name, bytes) = read_draft_file(&path).await?;
-        files.push(DraftFile { content_type: content_type_of(&name).to_string(), name, bytes, placement: Placement::Attached });
+        files.push(attached_file(&path, NOT_SAVED).await?);
     }
     let inline = args.inline_images.unwrap_or_default();
     if !inline.is_empty() || matches!(&body, DraftBody::Html(h) if !cid_references(h).is_empty()) {
@@ -265,9 +279,7 @@ async fn draft_request(args: MailDraftArgs) -> Result<crate::api::mail::DraftReq
         let mut given: Vec<&str> = Vec::new();
         for image in &inline {
             let id = image.content_id.as_str();
-            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@')) {
-                return Err(invalid(format!("content_id {id:?} may hold only letters, digits and . _ - @; no draft was saved")));
-            }
+            check_content_id(id, NOT_SAVED)?;
             if given.contains(&id) {
                 return Err(invalid(format!("content_id {id:?} is given twice; no draft was saved")));
             }
@@ -281,33 +293,100 @@ async fn draft_request(args: MailDraftArgs) -> Result<crate::api::mail::DraftReq
             return Err(invalid(format!("the body shows cid:{missing}, but no inline image has that content_id; no draft was saved")));
         }
         for image in inline {
-            let (name, bytes) = read_draft_file(&image.path).await?;
-            let content_type = content_type_of(&name);
-            if !content_type.starts_with("image/") {
-                return Err(invalid(format!("inline image {} is not a PNG, JPEG, GIF or WebP picture; attach it with attachments instead; no draft was saved", image.path)));
-            }
-            files.push(DraftFile { content_type: content_type.to_string(), name, bytes, placement: Placement::Inline { content_id: image.content_id } });
+            files.push(inline_file(image, NOT_SAVED).await?);
         }
     }
     Ok(DraftRequest { kind, to, cc, subject, body, files })
 }
 
+/// The edit the arguments describe, its own parts checked and every file
+/// read; what it changes is checked against the draft afterwards.
+async fn draft_edit(args: MailUpdateDraftArgs) -> Result<(String, crate::api::mail::DraftEdit), McpError> {
+    use crate::api::mail::{DraftBody, DraftEdit};
+    let invalid = |m: String| McpError::invalid_params(m, None);
+    let draft_id = args.draft_id.trim().to_string();
+    if draft_id.is_empty() {
+        return Err(invalid(format!("draft_id is empty; {NOT_CHANGED}")));
+    }
+    let to = args.to.map(|l| addresses("to", l, NOT_CHANGED)).transpose()?;
+    let cc = args.cc.map(|l| addresses("cc", l, NOT_CHANGED)).transpose()?;
+    let body = args.body.map(|b| match args.body_format.unwrap_or(BodyFormat::Text) {
+        BodyFormat::Text => DraftBody::Text(b),
+        BodyFormat::Html => DraftBody::Html(b),
+    });
+    let inline = args.inline_images.unwrap_or_default();
+    if !inline.is_empty() && matches!(body, Some(DraftBody::Text(_))) {
+        return Err(invalid(format!("inline_images with a body need body_format \"html\", whose <img src=\"cid:...\"> shows them; {NOT_CHANGED}")));
+    }
+    let mut add = Vec::new();
+    for path in args.attachments.unwrap_or_default() {
+        add.push(attached_file(&path, NOT_CHANGED).await?);
+    }
+    for image in inline {
+        check_content_id(&image.content_id, NOT_CHANGED)?;
+        add.push(inline_file(image, NOT_CHANGED).await?);
+    }
+    let remove = args.remove_attachments.unwrap_or_default().into_iter().map(|id| id.trim().to_string()).filter(|id| !id.is_empty()).collect();
+    Ok((draft_id, DraftEdit { to, cc, subject: args.subject, body, remove, add }))
+}
+
+/// What a refused draft tool call says it left: a new draft unsaved, or
+/// an existing one unchanged.
+const NOT_SAVED: &str = "no draft was saved";
+const NOT_CHANGED: &str = "nothing was changed";
+
+/// People as an agent writes them, each checked.
+fn addresses(field: &str, list: Vec<String>, outcome: &str) -> Result<Vec<crate::api::mail::MailAddress>, McpError> {
+    list.iter()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            crate::api::mail::parse_address(s)
+                .ok_or_else(|| McpError::invalid_params(format!("{field}: {s:?} is not an email address (write \"Name <address>\" or the address); {outcome}"), None))
+        })
+        .collect()
+}
+
+/// A content id plain enough for a `cid:` reference.
+fn check_content_id(id: &str, outcome: &str) -> Result<(), McpError> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@')) {
+        return Err(McpError::invalid_params(format!("content_id {id:?} may hold only letters, digits and . _ - @; {outcome}"), None));
+    }
+    Ok(())
+}
+
+/// A local file for the attachment list, read and typed by its name.
+async fn attached_file(path: &str, outcome: &str) -> Result<crate::api::mail::DraftFile, McpError> {
+    let (name, bytes) = read_draft_file(path, outcome).await?;
+    Ok(crate::api::mail::DraftFile { content_type: content_type_of(&name).to_string(), name, bytes, placement: crate::api::mail::Placement::Attached })
+}
+
+/// A local picture for the body, read; anything not a picture refused.
+async fn inline_file(image: InlineImageArg, outcome: &str) -> Result<crate::api::mail::DraftFile, McpError> {
+    let (name, bytes) = read_draft_file(&image.path, outcome).await?;
+    let content_type = content_type_of(&name);
+    if !content_type.starts_with("image/") {
+        return Err(McpError::invalid_params(format!("inline image {} is not a PNG, JPEG, GIF or WebP picture; attach it with attachments instead; {outcome}", image.path), None));
+    }
+    let placement = crate::api::mail::Placement::Inline { content_id: image.content_id };
+    Ok(crate::api::mail::DraftFile { content_type: content_type.to_string(), name, bytes, placement })
+}
+
 /// A local file for a draft, checked (an absolute path to a file Outlook
 /// takes) and read: its name and bytes.
-async fn read_draft_file(path: &str) -> Result<(String, Vec<u8>), McpError> {
+async fn read_draft_file(path: &str, outcome: &str) -> Result<(String, Vec<u8>), McpError> {
     let invalid = |m: String| McpError::invalid_params(m, None);
     let p = std::path::Path::new(path);
     if !p.is_absolute() {
-        return Err(invalid(format!("{path:?} is not an absolute path; no draft was saved")));
+        return Err(invalid(format!("{path:?} is not an absolute path; {outcome}")));
     }
-    let meta = tokio::fs::metadata(p).await.map_err(|e| invalid(format!("{path}: {e}; no draft was saved")))?;
+    let meta = tokio::fs::metadata(p).await.map_err(|e| invalid(format!("{path}: {e}; {outcome}")))?;
     if !meta.is_file() {
-        return Err(invalid(format!("{path} is not a file; no draft was saved")));
+        return Err(invalid(format!("{path} is not a file; {outcome}")));
     }
     if meta.len() > ATTACHMENT_MAX {
-        return Err(invalid(format!("{path} is {} MB, over the 150 MB Outlook takes; no draft was saved", meta.len() / (1024 * 1024))));
+        return Err(invalid(format!("{path} is {} MB, over the 150 MB Outlook takes; {outcome}", meta.len() / (1024 * 1024))));
     }
-    let bytes = tokio::fs::read(p).await.map_err(|e| invalid(format!("reading {path}: {e}; no draft was saved")))?;
+    let bytes = tokio::fs::read(p).await.map_err(|e| invalid(format!("reading {path}: {e}; {outcome}")))?;
     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
     Ok((name, bytes))
 }
@@ -363,6 +442,10 @@ struct AttachmentOut {
     content_type: String,
     size: u64,
     inline: bool,
+    /// An inline picture's id, which the body shows it by as
+    /// <img src="cid:...">.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    content_id: String,
 }
 
 fn address(r: &crate::api::mail::MailRecipient) -> String {
@@ -652,7 +735,7 @@ impl TeamsMcp {
             text,
             attachments: attachments
                 .into_iter()
-                .map(|a| AttachmentOut { id: a.id, name: a.name, content_type: a.content_type, size: a.size, inline: a.is_inline })
+                .map(|a| AttachmentOut { id: a.id, name: a.name, content_type: a.content_type, size: a.size, inline: a.is_inline, content_id: if a.is_inline { a.content_id } else { String::new() } })
                 .collect(),
             web_link: m.web_link,
         };
@@ -663,6 +746,16 @@ impl TeamsMcp {
     async fn mail_create_draft(&self, Parameters(args): Parameters<MailDraftArgs>) -> Result<CallToolResult, McpError> {
         let request = draft_request(args).await?;
         let draft = self.client.mail_create_draft(&request).await.map_err(|e| failed("saving the draft", e))?;
+        json_result(&DraftOut { id: draft.id, web_link: draft.web_link, sent: false })
+    }
+
+    #[tool(description = "Change a draft in place, as Graph updates one; it is never sent. Fields given replace the draft's (to, cc, subject, and body, which on a reply replaces only the text above the quoted original); attachments and inline_images are added; remove_attachments takes attachments off by their mail_read ids. Anything that isn't a draft is refused. Returns the draft's id and its Outlook on the web link.")]
+    async fn mail_update_draft(&self, Parameters(args): Parameters<MailUpdateDraftArgs>) -> Result<CallToolResult, McpError> {
+        let (draft_id, edit) = draft_edit(args).await?;
+        let current = self.client.mail_message(&draft_id).await.map_err(|e| failed("reading the draft", e))?;
+        let attachments = self.client.mail_attachments(&draft_id).await.map_err(|e| failed("listing the draft's attachments", e))?;
+        let update = edit.check(&current, &attachments).map_err(|m| McpError::invalid_params(m, None))?;
+        let draft = self.client.mail_update_draft(&update).await.map_err(|e| failed("updating the draft", e))?;
         json_result(&DraftOut { id: draft.id, web_link: draft.web_link, sent: false })
     }
 
@@ -695,9 +788,9 @@ impl ServerHandler for TeamsMcp {
              Start with list_chats or list_teams for conversation ids, read_messages for a conversation's text, \
              search_messages to find something across all of them, get_image for a picture a message holds, \
              calendar_view for upcoming events, and mail_folders, mail_list, mail_search, mail_read and \
-             mail_attachment for the mailbox. Everything is read-only except mail_create_draft, which saves an \
+             mail_attachment for the mailbox. Everything is read-only except the drafts: mail_create_draft saves an \
              email (new, or a reply quoting the original, with attachments) to the Drafts folder for the user \
-             to review and send; nothing is ever sent.",
+             to review and send, and mail_update_draft changes a draft in place; nothing is ever sent.",
         )
     }
 }
@@ -816,6 +909,32 @@ mod tests {
         for field in ["reply_to", "reply_all", "to", "cc", "subject", "body", "body_format", "attachments", "inline_images", "content_id"] {
             assert!(schema.contains(&format!("\"{field}\"")), "{field} missing from {schema}");
         }
+    }
+
+    #[test]
+    fn the_update_tool_is_served_with_its_inputs() {
+        let tools = TeamsMcp::mail_router().list_all();
+        let tool = tools.iter().find(|t| t.name == "mail_update_draft").expect("mail_update_draft is listed");
+        assert!(tool.description.as_deref().unwrap_or_default().contains("never sent"));
+        let schema = serde_json::to_string(&tool.input_schema).expect("schema");
+        for field in ["draft_id", "to", "cc", "subject", "body", "body_format", "attachments", "inline_images", "remove_attachments"] {
+            assert!(schema.contains(&format!("\"{field}\"")), "{field} missing from {schema}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_keeps_what_it_is_not_given() {
+        let edit = |v| async move { draft_edit(serde_json::from_value(v).expect("update arguments")).await };
+        let refused = |v| async move { edit(v).await.expect_err("should be refused").message.to_string() };
+        assert!(refused(serde_json::json!({ "draft_id": " " })).await.contains("draft_id is empty"));
+        assert!(refused(serde_json::json!({ "draft_id": "AAMk", "cc": ["nobody"] })).await.contains("nothing was changed"));
+        let shot = serde_json::json!([{ "path": "/tmp/x.png", "content_id": "s" }]);
+        assert!(refused(serde_json::json!({ "draft_id": "AAMk", "body": "hi", "inline_images": shot })).await.contains("need body_format"));
+
+        let (id, e) = edit(serde_json::json!({ "draft_id": "AAMk", "cc": [], "remove_attachments": ["att-1"] })).await.expect("an edit");
+        assert_eq!(id, "AAMk");
+        assert!(e.to.is_none() && e.subject.is_none() && e.body.is_none() && e.add.is_empty());
+        assert_eq!((e.cc.map(|c| c.len()), e.remove), (Some(0), vec!["att-1".to_string()]));
     }
 
     fn draft_args(json: serde_json::Value) -> MailDraftArgs {

@@ -70,6 +70,36 @@ async fn main() -> Result<()> {
             let draft = client.mail_create_draft(&DraftRequest { kind, to, cc: vec![], subject, body, files }).await?;
             println!("id: {}\nweb link: {}", draft.id, draft.web_link);
         }
+        "mail-update-draft" => {
+            // Edit a draft through the client as the MCP tool does (never
+            // sent): `mail-update-draft <draft id> <body or -> [arg...]`,
+            // `-` keeping the body; an arg is a file to attach, `cid=<id>:<path>`
+            // a PNG for the body, `rm=<attachment id>` one to take off.
+            use teams_core::api::mail::{DraftBody, DraftEdit, DraftFile, Placement};
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            anyhow::ensure!(args.len() >= 2, "mail-update-draft <draft id> <body or -> [file | cid=<id>:<path> | rm=<attachment id>]...");
+            let mut edit = DraftEdit::default();
+            if args[1] != "-" {
+                edit.body = Some(if args[1].starts_with('<') { DraftBody::Html(args[1].clone()) } else { DraftBody::Text(args[1].clone()) });
+            }
+            for arg in &args[2..] {
+                if let Some(id) = arg.strip_prefix("rm=") {
+                    edit.remove.push(id.to_string());
+                    continue;
+                }
+                let (placement, path, content_type) = match arg.strip_prefix("cid=").and_then(|r| r.split_once(':')) {
+                    Some((id, path)) => (Placement::Inline { content_id: id.to_string() }, path, "image/png"),
+                    None => (Placement::Attached, arg.as_str(), "application/pdf"),
+                };
+                let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
+                edit.add.push(DraftFile { name, content_type: content_type.into(), bytes: std::fs::read(path)?, placement });
+            }
+            let current = client.mail_message(&args[0]).await?;
+            let attachments = client.mail_attachments(&args[0]).await?;
+            let update = edit.check(&current, &attachments).map_err(anyhow::Error::msg)?;
+            let draft = client.mail_update_draft(&update).await?;
+            println!("id: {}\nweb link: {}", draft.id, draft.web_link);
+        }
         "mail-delete-draft" => {
             // Delete a draft this probe made (Graph moves it to Deleted
             // Items); refuses anything that is not a draft.

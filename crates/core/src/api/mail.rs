@@ -1,6 +1,6 @@
 //! Mail through Graph: the listing of a folder, one message whole, a
-//! search, an attachment's bytes, and drafts. A draft is saved to the
-//! Drafts folder and never sent: nothing here sends (the Graph token
+//! search, an attachment's bytes, and drafts, made and edited. A draft is
+//! saved to the Drafts folder and never sent: nothing here sends (the Graph token
 //! carries Mail.ReadWrite but no Mail.Send, and sending was left out on
 //! purpose, 2026-10-13); the user sends it from Outlook.
 
@@ -237,16 +237,148 @@ pub fn parse_address(s: &str) -> Option<MailAddress> {
     valid.then(|| MailAddress { name: name.to_string(), address: address.to_string() })
 }
 
+/// Where an HTML document's content starts (just inside its `<body>`, else
+/// at its start), given it lowercased.
+fn body_start(lower: &str) -> usize {
+    lower.find("<body").and_then(|i| lower[i..].find('>').map(|j| i + j + 1)).unwrap_or(0)
+}
+
 /// `body` above what a reply's draft already holds (the quoted original,
 /// as Graph wrote it): just inside its `<body>`, else at its start.
 fn above_the_quote(draft_html: &str, body: &str) -> String {
-    let lower = draft_html.to_ascii_lowercase();
-    let at = lower.find("<body").and_then(|i| lower[i..].find('>').map(|j| i + j + 1)).unwrap_or(0);
+    let at = body_start(&draft_html.to_ascii_lowercase());
     format!("{}{body}{}", &draft_html[..at], &draft_html[at..])
+}
+
+/// `body` in place of what a draft holds above its quoted original,
+/// keeping the quote: Outlook and Graph start a quote with a rule and a
+/// `divRplyFwdMsg` header (the first one is this draft's own; a quote
+/// holds the older ones). A draft that quotes nothing gets `body` whole.
+fn replace_above_the_quote(draft_html: &str, body: &str) -> String {
+    let lower = draft_html.to_ascii_lowercase();
+    let Some(header) = lower.find("divrplyfwdmsg") else {
+        return body.to_string();
+    };
+    let start = body_start(&lower).min(header);
+    let header_div = lower[start..header].rfind("<div").map_or(header, |i| start + i);
+    let rule = lower[start..header_div].rfind("<hr").map_or(header_div, |i| start + i);
+    // Outlook on the web marks where it appends on send just above the rule.
+    let cut = lower[start..rule].rfind("<div id=\"appendonsend\"").map_or(rule, |i| start + i);
+    format!("{}{body}{}", &draft_html[..start], &draft_html[cut..])
 }
 
 fn recipients(addresses: &[MailAddress]) -> serde_json::Value {
     json!(addresses.iter().map(|a| json!({ "emailAddress": { "name": a.name, "address": a.address } })).collect::<Vec<_>>())
+}
+
+/// Changes to make to a draft; a field left `None` keeps what it has, and
+/// a list given replaces the draft's (an empty one clears it).
+#[derive(Debug, Clone, Default)]
+pub struct DraftEdit {
+    pub to: Option<Vec<MailAddress>>,
+    pub cc: Option<Vec<MailAddress>>,
+    pub subject: Option<String>,
+    /// On a reply, replaces the text above the quoted original only.
+    pub body: Option<DraftBody>,
+    /// Ids of attachments on the draft to take off.
+    pub remove: Vec<String>,
+    pub add: Vec<DraftFile>,
+}
+
+/// An edit checked against the draft as it stands, ready to make; only
+/// [`DraftEdit::check`] makes one.
+#[derive(Debug)]
+pub struct DraftUpdate {
+    draft_id: String,
+    web_link: String,
+    /// What the PATCH sets.
+    fields: serde_json::Map<String, serde_json::Value>,
+    remove: Vec<String>,
+    add: Vec<DraftFile>,
+}
+
+impl DraftEdit {
+    /// The edit checked against the draft (`current`, read with its body,
+    /// and its attachments): that it is a draft, that something changes,
+    /// that each attachment to take off is on it, and that its pictures
+    /// and its body agree afterwards (each picture added shown in the
+    /// body, each `cid:` the new body shows given a picture, none taken
+    /// off that the body still shows). An error says what to fix; nothing
+    /// was changed.
+    pub fn check(self, current: &MailMessage, attachments: &[MailAttachment]) -> std::result::Result<DraftUpdate, String> {
+        if !current.is_draft {
+            return Err(format!("message {} is not a draft (sent and received mail is never changed); nothing was changed", current.id));
+        }
+        let DraftEdit { to, cc, subject, body, remove, add } = self;
+        if to.is_none() && cc.is_none() && subject.is_none() && body.is_none() && remove.is_empty() && add.is_empty() {
+            return Err("no change was given (a field, a file to attach or an attachment to take off); nothing was changed".into());
+        }
+        let mut removed: Vec<&MailAttachment> = Vec::new();
+        for id in &remove {
+            let Some(a) = attachments.iter().find(|a| &a.id == id) else {
+                let on = if attachments.is_empty() { "none".to_string() } else { attachments.iter().map(|a| format!("{} ({})", a.id, a.name)).collect::<Vec<_>>().join(", ") };
+                return Err(format!("attachment {id} is not on the draft, whose attachments are: {on}; nothing was changed"));
+            };
+            if !removed.iter().any(|r| r.id == a.id) {
+                removed.push(a);
+            }
+        }
+        let current_html = current.body.as_ref().map_or("", |b| b.content.as_str());
+        let written = body.map(|b| b.html());
+        let final_html = match &written {
+            Some(w) => replace_above_the_quote(current_html, w),
+            None => current_html.to_string(),
+        };
+        let shown = cid_references(&final_html);
+        let kept: Vec<&str> =
+            attachments.iter().filter(|a| a.is_inline && !a.content_id.is_empty() && !removed.iter().any(|r| r.id == a.id)).map(|a| a.content_id.as_str()).collect();
+        let mut added: Vec<&str> = Vec::new();
+        for file in &add {
+            let Placement::Inline { content_id } = &file.placement else { continue };
+            let id = content_id.as_str();
+            if kept.contains(&id) {
+                return Err(format!("the draft already has a picture with content_id {id:?}; take that one off by its attachment id to replace it, or pick another id; nothing was changed"));
+            }
+            if added.contains(&id) {
+                return Err(format!("content_id {id:?} is given twice; nothing was changed"));
+            }
+            if !shown.iter().any(|s| s == id) {
+                let body_shows = if shown.is_empty() { "no cid: pictures".to_string() } else { shown.iter().map(|s| format!("cid:{s}")).collect::<Vec<_>>().join(", ") };
+                return Err(format!("inline image {} (content_id {id:?}) is not shown in the body, which shows {body_shows}; add <img src=\"cid:{id}\"> where it goes; nothing was changed", file.name));
+            }
+            added.push(id);
+        }
+        if let Some(w) = &written {
+            if let Some(missing) = cid_references(w).into_iter().find(|id| !kept.contains(&id.as_str()) && !added.contains(&id.as_str())) {
+                return Err(format!("the body shows cid:{missing}, but neither the draft nor the inline images given have a picture with that content_id; nothing was changed"));
+            }
+            if let Some(lost) = kept.iter().find(|id| !shown.iter().any(|s| s == *id)) {
+                return Err(format!(
+                    "the new body no longer shows the draft's picture cid:{lost}: show it with <img src=\"cid:{lost}\"> or take it off by its attachment id; nothing was changed"
+                ));
+            }
+        }
+        if let Some(r) = removed.iter().find(|r| r.is_inline && shown.contains(&r.content_id) && !added.contains(&r.content_id.as_str())) {
+            return Err(format!(
+                "the body still shows {} (cid:{}), so it can't be taken off: give a body without it, or an inline image with that content_id to replace it; nothing was changed",
+                r.name, r.content_id
+            ));
+        }
+        let mut fields = serde_json::Map::new();
+        if let Some(to) = to {
+            fields.insert("toRecipients".into(), recipients(&to));
+        }
+        if let Some(cc) = cc {
+            fields.insert("ccRecipients".into(), recipients(&cc));
+        }
+        if let Some(subject) = subject {
+            fields.insert("subject".into(), json!(subject));
+        }
+        if written.is_some() {
+            fields.insert("body".into(), json!({ "contentType": "HTML", "content": final_html }));
+        }
+        Ok(DraftUpdate { draft_id: current.id.clone(), web_link: current.web_link.clone(), fields, remove: removed.iter().map(|r| r.id.clone()).collect(), add })
+    }
 }
 
 /// A file attachment up to this size goes in one request; past it, an
@@ -303,6 +435,35 @@ impl TeamsClient {
             self.attach_to_draft(&draft.id, file)
                 .await
                 .with_context(|| format!("attaching {} (the draft is saved in Drafts without it: id {}, {})", file.name, draft.id, draft.web_link))?;
+        }
+        Ok(draft)
+    }
+
+    /// Make a checked edit to a draft as Graph edits one, never sending
+    /// it: its fields in one PATCH, then each attachment taken off and
+    /// each file attached. When a step fails the ones before it are made,
+    /// and the error says which.
+    pub async fn mail_update_draft(&self, update: &DraftUpdate) -> Result<SavedDraft> {
+        let id = &update.draft_id;
+        let path = format!("me/messages/{}", urlencode(id));
+        let mut draft = SavedDraft { id: id.clone(), web_link: update.web_link.clone() };
+        let mut done: Vec<String> = Vec::new();
+        let so_far = |done: &[String]| if done.is_empty() { "nothing was changed".to_string() } else { format!("already done: {}", done.join(", ")) };
+        if !update.fields.is_empty() {
+            let changes = serde_json::Value::Object(update.fields.clone());
+            let text = self.graph_send(reqwest::Method::PATCH, &path, GraphBody::Json(changes)).await.with_context(|| format!("updating draft {id} ({})", so_far(&done)))?;
+            draft = serde_json::from_str(&text).context("parsing the updated draft")?;
+            done.push(format!("{} set", update.fields.keys().cloned().collect::<Vec<_>>().join(", ")));
+        }
+        for attachment in &update.remove {
+            self.graph_send(reqwest::Method::DELETE, &format!("{path}/attachments/{}", urlencode(attachment)), GraphBody::None)
+                .await
+                .with_context(|| format!("taking attachment {attachment} off draft {id}, {} ({})", draft.web_link, so_far(&done)))?;
+            done.push(format!("attachment {attachment} taken off"));
+        }
+        for file in &update.add {
+            self.attach_to_draft(id, file).await.with_context(|| format!("attaching {} to draft {id}, {} ({})", file.name, draft.web_link, so_far(&done)))?;
+            done.push(format!("{} attached", file.name));
         }
         Ok(draft)
     }
@@ -470,6 +631,67 @@ mod tests {
             "<html><head><meta charset=\"utf-8\"></head><BODY dir=\"ltr\"><div>Attached.</div><hr><b>From:</b> Miles</BODY></html>"
         );
         assert_eq!(above_the_quote("<hr>quote", "<p>Hi</p>"), "<p>Hi</p><hr>quote");
+    }
+
+    /// A reply draft as Graph stores it (seen 2026-10-27), shortened.
+    const REPLY: &str = r#"<html><head><style></style></head><body dir="ltr"><p>Old text</p><p><img src="cid:shot-1"></p><hr tabindex="-1" style="display:inline-block; width:98%"><div id="divRplyFwdMsg" dir="ltr"><b>From:</b> Augie</div><div>Please see attached.</div></body></html>"#;
+
+    #[test]
+    fn an_edited_reply_keeps_its_quote() {
+        assert_eq!(
+            replace_above_the_quote(REPLY, "<p>New</p>"),
+            r#"<html><head><style></style></head><body dir="ltr"><p>New</p><hr tabindex="-1" style="display:inline-block; width:98%"><div id="divRplyFwdMsg" dir="ltr"><b>From:</b> Augie</div><div>Please see attached.</div></body></html>"#
+        );
+        // Outlook on the web's marker above the rule stays with the quote.
+        let owa = r#"<body><p>Old</p><div id="appendonsend"></div><hr><div id="divRplyFwdMsg">From</div></body>"#;
+        assert_eq!(replace_above_the_quote(owa, "<p>New</p>"), r#"<body><p>New</p><div id="appendonsend"></div><hr><div id="divRplyFwdMsg">From</div></body>"#);
+        // Nothing quoted: the body is replaced whole.
+        assert_eq!(replace_above_the_quote("<html><body><p>Old</p></body></html>", "<p>New</p>"), "<p>New</p>");
+    }
+
+    fn draft(html: &str) -> MailMessage {
+        MailMessage { id: "AAMkD".into(), is_draft: true, web_link: "https://outlook/d".into(), body: Some(MailBody { content_type: "html".into(), content: html.into() }), ..Default::default() }
+    }
+
+    fn picture(id: &str, content_id: &str) -> MailAttachment {
+        MailAttachment { id: id.into(), name: format!("{content_id}.png"), is_inline: true, content_id: content_id.into(), ..Default::default() }
+    }
+
+    fn png(content_id: &str) -> DraftFile {
+        DraftFile { name: format!("{content_id}.png"), content_type: "image/png".into(), bytes: vec![1], placement: Placement::Inline { content_id: content_id.into() } }
+    }
+
+    #[test]
+    fn a_draft_edit_is_checked_against_the_draft() {
+        let atts = vec![picture("att-1", "shot-1"), MailAttachment { id: "att-2".into(), name: "Receipt.pdf".into(), ..Default::default() }];
+        let refused = |edit: DraftEdit, current: &MailMessage| edit.check(current, &atts).expect_err("should be refused");
+        let html = |s: &str| Some(DraftBody::Html(s.into()));
+
+        let sent = MailMessage { is_draft: false, ..draft(REPLY) };
+        assert!(refused(DraftEdit { subject: Some("S".into()), ..Default::default() }, &sent).contains("is not a draft"));
+        assert!(refused(DraftEdit::default(), &draft(REPLY)).contains("no change was given"));
+        assert!(refused(DraftEdit { remove: vec!["att-9".into()], ..Default::default() }, &draft(REPLY)).contains("att-1 (shot-1.png), att-2 (Receipt.pdf)"));
+        // A picture added must be shown, and not take an id the draft has.
+        assert!(refused(DraftEdit { add: vec![png("shot-2")], ..Default::default() }, &draft(REPLY)).contains("which shows cid:shot-1"));
+        assert!(refused(DraftEdit { body: html(r#"<img src="cid:shot-1">"#), add: vec![png("shot-1")], ..Default::default() }, &draft(REPLY)).contains("already has a picture"));
+        // A new body's pictures must be on the draft or given.
+        assert!(refused(DraftEdit { body: html(r#"<img src="cid:shot-3">"#), ..Default::default() }, &draft(REPLY)).contains("cid:shot-3"));
+        // Nor may a new body drop one the draft keeps.
+        assert!(refused(DraftEdit { body: html("<p>No picture</p>"), ..Default::default() }, &draft(REPLY)).contains("no longer shows the draft's picture cid:shot-1"));
+        // A picture the body still shows can't be taken off.
+        assert!(refused(DraftEdit { remove: vec!["att-1".into()], ..Default::default() }, &draft(REPLY)).contains("still shows shot-1.png"));
+
+        // Replacing the picture under its id, and the text above the quote.
+        let update = DraftEdit { body: html(r#"<p>New</p><img src="cid:shot-1">"#), remove: vec!["att-1".into()], add: vec![png("shot-1")], ..Default::default() }
+            .check(&draft(REPLY), &atts)
+            .expect("an edit");
+        assert_eq!(update.remove, vec!["att-1"]);
+        let body = update.fields["body"]["content"].as_str().unwrap_or_default();
+        assert!(body.contains(r#"<p>New</p><img src="cid:shot-1"><hr"#) && body.contains("Please see attached.") && !body.contains("Old text"), "{body}");
+
+        // Fields given are set (an empty cc clears it); the rest are left out.
+        let update = DraftEdit { cc: Some(vec![]), subject: Some("RE: x".into()), remove: vec!["att-2".into()], ..Default::default() }.check(&draft(REPLY), &atts).expect("an edit");
+        assert_eq!(serde_json::Value::Object(update.fields), json!({ "ccRecipients": [], "subject": "RE: x" }));
     }
 
     #[test]
