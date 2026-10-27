@@ -466,7 +466,25 @@ impl AppRoot {
                     }
                     None => conv_id,
                 };
-                let mut properties = serde_json::Map::new();
+                // The official client's properties for every message (the
+                // 2026-10-27 capture), the mentions, files and link preview
+                // filled in below.
+                use serde_json::Value::{Null, String as Str};
+                let mut properties: serde_json::Map<String, serde_json::Value> = [
+                    ("importance", Str(String::new())),
+                    ("subject", Str(String::new())),
+                    ("title", Str(String::new())),
+                    ("cards", Str("[]".into())),
+                    ("links", Str("[]".into())),
+                    ("mentions", Str("[]".into())),
+                    ("onbehalfof", Null),
+                    ("files", Str("[]".into())),
+                    ("policyViolation", Null),
+                    ("formatVariant", Str("TEAMS".into())),
+                ]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
                 if let Some(m) = mentions {
                     properties.insert("mentions".into(), serde_json::Value::String(m));
                 }

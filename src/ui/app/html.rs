@@ -147,7 +147,8 @@ pub(super) fn emoji_picks_in(html: &str) -> EmojiPicks {
 }
 
 /// Outgoing: each emoji in the text as the markup the official clients send
-/// (a Fluent picture carrying its key, title and Unicode), so they draw
+/// (a Fluent picture carrying its key, title and Unicode in the animated
+/// emoticon span, as captured 2026-10-27), so they draw
 /// their artwork for ours as they do for their own; a glyph picked as one
 /// of the emoticons sharing it goes as that one.
 pub(super) fn emoji_to_teams_markup(html: &str, picks: &EmojiPicks) -> String {
@@ -164,10 +165,13 @@ pub(super) fn emoji_to_teams_markup(html: &str, picks: &EmojiPicks) -> String {
                         Some(picked) => (picked, table.iter().find(|(_, k, _)| k == picked).map_or(title, |(_, _, t)| t)),
                         None => (key, title),
                     };
+                    // The span is what makes an emoji-only message the official
+                    // client's large animated emoji: a bare picture it draws
+                    // small, in a bubble (seen 2026-10-27).
                     out.push_str(&format!(
-                        r#"<img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="{key}" src="{}" title="{}" alt="{unicode}" style="width:20px; height:20px">"#,
+                        r#"<span contenteditable="false" title="{title}" type="({key})" class="animated-emoticon-20-{key}" itemscope><img itemscope itemtype="http://schema.skype.com/Emoji" itemid="{key}" src="{}" title="{title}" alt="{unicode}" style="width:20px;height:20px;"></span>"#,
                         emoticon_asset_url(key, "20_f"),
-                        escape_text(title)
+                        title = escape_text(title)
                     ));
                     rest = &rest[unicode.len()..];
                 }
@@ -727,11 +731,11 @@ mod message_html_tests {
         let out = emoji_to_teams_markup("<p>yes 😁</p>", &EmojiPicks::new());
         assert_eq!(
             out,
-            r#"<p>yes <img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="grinningface" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/grinningface/default/20_f.png" title="Grinning face" alt="😁" style="width:20px; height:20px"></p>"#
+            r#"<p>yes <span contenteditable="false" title="Grinning face" type="(grinningface)" class="animated-emoticon-20-grinningface" itemscope><img itemscope itemtype="http://schema.skype.com/Emoji" itemid="grinningface" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/grinningface/default/20_f.png" title="Grinning face" alt="😁" style="width:20px;height:20px;"></span></p>"#
         );
         // A glyph two emoticons share goes as the catalog's first, unless
         // the other was picked; an edit's pictures come back as picks.
-        let hand = r#"<img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="crossedfingers" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/crossedfingers/default/20_f.png" title="Crossed fingers" alt="🤞" style="width:20px; height:20px">"#;
+        let hand = r#"<span contenteditable="false" title="Crossed fingers" type="(crossedfingers)" class="animated-emoticon-20-crossedfingers" itemscope><img itemscope itemtype="http://schema.skype.com/Emoji" itemid="crossedfingers" src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/crossedfingers/default/20_f.png" title="Crossed fingers" alt="🤞" style="width:20px;height:20px;"></span>"#;
         assert!(emoji_to_teams_markup("<p>🤞</p>", &EmojiPicks::new()).contains(r#"itemid="fingerscrossed""#));
         let picks = EmojiPicks::from([("🤞".to_string(), "crossedfingers".to_string())]);
         assert_eq!(emoji_to_teams_markup("<p>🤞</p>", &picks), format!("<p>{hand}</p>"));
