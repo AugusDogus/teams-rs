@@ -104,6 +104,10 @@ pub(super) const MAX_W: f32 = 900.;
 /// The air at the composer's sides: what the transcript's padding leaves
 /// above the box and the hint's line leaves below.
 pub(super) const SIDE_PAD: f32 = 20.;
+/// The composer box's corner radius, and how far down its column the box
+/// starts: what a bar attached to its top lines up with.
+pub(super) const BOX_RADIUS: f32 = 22.;
+pub(super) const BOX_TOP_GAP: f32 = 4.;
 
 /// The composer's column: centred, capped at its width, padded at the
 /// sides like the box. What sits above the box (a reply or edit card, the
@@ -181,7 +185,7 @@ impl Render for ComposerView {
                     .w_full()
                     .max_w(px(MAX_W))
                     .when_some(picker, |col, picker| col.child(picker))
-                    .pt(px(4.))
+                    .pt(px(BOX_TOP_GAP))
                     .pb(px(12.))
                     .child(
                         v_flex()
@@ -190,7 +194,7 @@ impl Render for ComposerView {
                             // stay with it rather than reaching the messages
                             // scrolled under it.
                             .occlude()
-                            .rounded(px(22.))
+                            .rounded(px(BOX_RADIUS))
                             .border_1()
                             .border_color(glass.outline)
                             .bg(glass.surface)

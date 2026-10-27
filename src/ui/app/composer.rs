@@ -150,47 +150,66 @@ impl AppRoot {
                 let preview: String = r.preview.chars().take(80).collect();
                 h_flex()
                     .min_w_0()
-                    .gap(px(10.))
-                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(self.name_el(&r.author)))
-                    .child(div().min_w_0().truncate().text_color(t.text_tertiary).child(preview))
+                    .gap(px(4.))
+                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(self.name_el(&r.author)))
+                    .child(div().min_w_0().truncate().child(preview))
                     .into_any_element()
             })
         } else {
             return None;
         };
+        // T3 Code's attached composer banner (ComposerBanner.Attachment and
+        // Surface, placement "attached"): inset from each side by the box's
+        // corner radius, so its sides come down where the box's top edge is
+        // straight; its top corners 16px; the same glass and outline as the
+        // box; and it runs into the box, which is drawn over it. T3 slides it
+        // 17px under the box and masks all but the first row of that away,
+        // as the box is glass; here it simply stops 1px inside the box's top
+        // edge (the box sits 4px down its own column), with no bottom border.
+        let glass = t.glass_surface();
+        let hover_bg = t.overlay;
         Some(
             crate::ui::composer::composer_column(
                 h_flex()
-                // A little inside the box, so its rounded top corners frame
-                // the bar's square bottom ones.
-                .mx(px(6.))
-                .mb(px(-6.))
-                .px(px(12.))
-                .py(px(6.))
-                .gap(px(6.))
-                .items_center()
-                .rounded_t(px(8.))
-                .bg(t.raised)
-                .border_1()
-                .border_color(t.border)
-                .text_size(px(12.5))
-                .text_color(t.text_secondary)
-                .child(label.to_string())
-                .child(div().flex_1().min_w_0().child(detail))
-                .child(
-                    div()
-                        .id("compose-ctx-cancel")
-                        .size(px(20.))
-                        .rounded(px(5.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|d| d.bg(t.overlay))
-                        .child(icon("x", 12., t.text_tertiary))
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_compose_context(cx))),
-                )
-                .into_any_element(),
+                    .mx(px(crate::ui::composer::BOX_RADIUS))
+                    .mb(px(-(crate::ui::composer::BOX_TOP_GAP + 1.)))
+                    // Root, density "comfortable": 4px across, 5px above and
+                    // below the row (the 1px inside the box added under).
+                    .px(px(4.))
+                    .pt(px(5.))
+                    .pb(px(6.))
+                    .rounded_t(px(16.))
+                    .border_1()
+                    .border_b_0()
+                    .border_color(glass.outline)
+                    .bg(glass.surface)
+                    .backdrop_blur(px(glass.blur))
+                    .backdrop_matrix(crate::theme::saturate(glass.saturation))
+                    // Row: 24px tall; Content without an icon starts 6px in,
+                    // the title medium weight, the detail muted beside it.
+                    .min_h(px(24.))
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .child(div().flex_none().pl(px(6.)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(label.to_string()))
+                    .child(div().flex_1().min_w_0().text_color(t.text_secondary).child(detail))
+                    // Dismiss: a ghost icon-xs button, 24px, the x 14px.
+                    .child(
+                        div()
+                            .id("compose-ctx-cancel")
+                            .flex_none()
+                            .size(px(24.))
+                            .rounded(px(8.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(icon("x", 14., t.text_secondary))
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_compose_context(cx))),
+                    )
+                    .into_any_element(),
             )
             .into_any_element(),
         )
