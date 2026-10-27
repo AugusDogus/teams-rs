@@ -175,6 +175,16 @@ pub struct MailDraftArgs {
     pub body_format: Option<BodyFormat>,
     /// Files to attach, as absolute paths on this computer (a PDF, say).
     pub attachments: Option<Vec<String>>,
+    /// Pictures shown in the body rather than listed as attachments (a screenshot, say): each a local image and the content id the HTML body shows it by, as <img src="cid:CONTENT_ID">. Needs body_format "html"; every one must be shown in the body, and every cid: in the body must be one of these.
+    pub inline_images: Option<Vec<InlineImageArg>>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InlineImageArg {
+    /// The image, as an absolute path on this computer (PNG, JPEG, GIF or WebP).
+    pub path: String,
+    /// The id the body's <img src="cid:..."> names it by: letters, digits and . _ - @ only, e.g. "screenshot-1".
+    pub content_id: String,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
@@ -196,6 +206,7 @@ fn content_type_of(name: &str) -> &'static str {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
+        "webp" => "image/webp",
         "txt" => "text/plain",
         "csv" => "text/csv",
         "html" | "htm" => "text/html",
@@ -210,7 +221,7 @@ fn content_type_of(name: &str) -> &'static str {
 /// The draft the arguments describe, checked: its kind, people, subject
 /// and body, and every file read, all before anything is saved.
 async fn draft_request(args: MailDraftArgs) -> Result<crate::api::mail::DraftRequest, McpError> {
-    use crate::api::mail::{parse_address, DraftBody, DraftFile, DraftKind, DraftRequest};
+    use crate::api::mail::{cid_references, parse_address, DraftBody, DraftFile, DraftKind, DraftRequest, Placement};
     let invalid = |m: String| McpError::invalid_params(m, None);
     let kind = match (args.reply_to.filter(|id| !id.trim().is_empty()), args.reply_all.unwrap_or(false)) {
         (None, true) => return Err(invalid("reply_all needs reply_to, the message being answered".into())),
@@ -242,22 +253,63 @@ async fn draft_request(args: MailDraftArgs) -> Result<crate::api::mail::DraftReq
     };
     let mut files = Vec::new();
     for path in args.attachments.unwrap_or_default() {
-        let p = std::path::Path::new(&path);
-        if !p.is_absolute() {
-            return Err(invalid(format!("attachment {path:?} is not an absolute path; no draft was saved")));
+        let (name, bytes) = read_draft_file(&path).await?;
+        files.push(DraftFile { content_type: content_type_of(&name).to_string(), name, bytes, placement: Placement::Attached });
+    }
+    let inline = args.inline_images.unwrap_or_default();
+    if !inline.is_empty() || matches!(&body, DraftBody::Html(h) if !cid_references(h).is_empty()) {
+        let DraftBody::Html(html) = &body else {
+            return Err(invalid("inline_images need body_format \"html\", whose <img src=\"cid:...\"> shows them; no draft was saved".into()));
+        };
+        let shown = cid_references(html);
+        let mut given: Vec<&str> = Vec::new();
+        for image in &inline {
+            let id = image.content_id.as_str();
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@')) {
+                return Err(invalid(format!("content_id {id:?} may hold only letters, digits and . _ - @; no draft was saved")));
+            }
+            if given.contains(&id) {
+                return Err(invalid(format!("content_id {id:?} is given twice; no draft was saved")));
+            }
+            if !shown.iter().any(|s| s == id) {
+                let body_shows = if shown.is_empty() { "no cid: pictures".to_string() } else { shown.iter().map(|s| format!("cid:{s}")).collect::<Vec<_>>().join(", ") };
+                return Err(invalid(format!("inline image {} (content_id {id:?}) is not shown in the body, which shows {body_shows}; add <img src=\"cid:{id}\"> where it goes; no draft was saved", image.path)));
+            }
+            given.push(id);
         }
-        let meta = tokio::fs::metadata(p).await.map_err(|e| invalid(format!("attachment {path}: {e}; no draft was saved")))?;
-        if !meta.is_file() {
-            return Err(invalid(format!("attachment {path} is not a file; no draft was saved")));
+        if let Some(missing) = shown.iter().find(|s| !given.contains(&s.as_str())) {
+            return Err(invalid(format!("the body shows cid:{missing}, but no inline image has that content_id; no draft was saved")));
         }
-        if meta.len() > ATTACHMENT_MAX {
-            return Err(invalid(format!("attachment {path} is {} MB, over the 150 MB Outlook takes; no draft was saved", meta.len() / (1024 * 1024))));
+        for image in inline {
+            let (name, bytes) = read_draft_file(&image.path).await?;
+            let content_type = content_type_of(&name);
+            if !content_type.starts_with("image/") {
+                return Err(invalid(format!("inline image {} is not a PNG, JPEG, GIF or WebP picture; attach it with attachments instead; no draft was saved", image.path)));
+            }
+            files.push(DraftFile { content_type: content_type.to_string(), name, bytes, placement: Placement::Inline { content_id: image.content_id } });
         }
-        let bytes = tokio::fs::read(p).await.map_err(|e| invalid(format!("reading attachment {path}: {e}; no draft was saved")))?;
-        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
-        files.push(DraftFile { content_type: content_type_of(&name).to_string(), name, bytes });
     }
     Ok(DraftRequest { kind, to, cc, subject, body, files })
+}
+
+/// A local file for a draft, checked (an absolute path to a file Outlook
+/// takes) and read: its name and bytes.
+async fn read_draft_file(path: &str) -> Result<(String, Vec<u8>), McpError> {
+    let invalid = |m: String| McpError::invalid_params(m, None);
+    let p = std::path::Path::new(path);
+    if !p.is_absolute() {
+        return Err(invalid(format!("{path:?} is not an absolute path; no draft was saved")));
+    }
+    let meta = tokio::fs::metadata(p).await.map_err(|e| invalid(format!("{path}: {e}; no draft was saved")))?;
+    if !meta.is_file() {
+        return Err(invalid(format!("{path} is not a file; no draft was saved")));
+    }
+    if meta.len() > ATTACHMENT_MAX {
+        return Err(invalid(format!("{path} is {} MB, over the 150 MB Outlook takes; no draft was saved", meta.len() / (1024 * 1024))));
+    }
+    let bytes = tokio::fs::read(p).await.map_err(|e| invalid(format!("reading {path}: {e}; no draft was saved")))?;
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
+    Ok((name, bytes))
 }
 
 /// A saved draft as the tool reports it.
@@ -607,7 +659,7 @@ impl TeamsMcp {
         json_result(&out)
     }
 
-    #[tool(description = "Save an email to the Drafts folder for the user to review and send themselves; it is never sent. A new message (to and subject required), or with reply_to a reply (reply_all for everyone) threaded with that message and quoting it below the body, as Outlook replies. Files attach from absolute local paths. Returns the draft's id and its Outlook on the web link.")]
+    #[tool(description = "Save an email to the Drafts folder for the user to review and send themselves; it is never sent. A new message (to and subject required), or with reply_to a reply (reply_all for everyone) threaded with that message and quoting it below the body, as Outlook replies. Files attach from absolute local paths; inline_images put pictures in the body instead, shown where an HTML body has <img src=\"cid:CONTENT_ID\">. Returns the draft's id and its Outlook on the web link.")]
     async fn mail_create_draft(&self, Parameters(args): Parameters<MailDraftArgs>) -> Result<CallToolResult, McpError> {
         let request = draft_request(args).await?;
         let draft = self.client.mail_create_draft(&request).await.map_err(|e| failed("saving the draft", e))?;
@@ -761,7 +813,7 @@ mod tests {
         let tool = tools.iter().find(|t| t.name == "mail_create_draft").expect("mail_create_draft is listed");
         assert!(tool.description.as_deref().unwrap_or_default().contains("never sent"));
         let schema = serde_json::to_string(&tool.input_schema).expect("schema");
-        for field in ["reply_to", "reply_all", "to", "cc", "subject", "body", "body_format", "attachments"] {
+        for field in ["reply_to", "reply_all", "to", "cc", "subject", "body", "body_format", "attachments", "inline_images", "content_id"] {
             assert!(schema.contains(&format!("\"{field}\"")), "{field} missing from {schema}");
         }
     }
@@ -797,5 +849,34 @@ mod tests {
         assert!(req.to.is_empty() && req.subject.is_none());
         assert_eq!(req.body, DraftBody::Html("<p>Attached.</p>".into()));
         assert_eq!((req.files[0].name.as_str(), req.files[0].content_type.as_str(), req.files[0].bytes.len()), ("Receipt-1.pdf", "application/pdf", 13));
+    }
+
+    #[tokio::test]
+    async fn inline_images_are_checked_against_the_body() {
+        use crate::api::mail::Placement;
+        let dir = std::env::temp_dir().join(format!("inline-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let (png, pdf) = (dir.join("shot.png"), dir.join("Receipt.pdf"));
+        std::fs::write(&png, b"\x89PNG fake").expect("temp file");
+        std::fs::write(&pdf, b"%PDF-1.4").expect("temp file");
+        let (png, pdf) = (png.to_string_lossy().to_string(), pdf.to_string_lossy().to_string());
+        let reply = |body: &str, format: &str, inline: serde_json::Value| {
+            draft_args(serde_json::json!({ "reply_to": "AAMk", "body": body, "body_format": format, "inline_images": inline, "attachments": [pdf.clone()] }))
+        };
+        let refused = |args| async move { draft_request(args).await.expect_err("should be refused").message.to_string() };
+        let one = serde_json::json!([{ "path": png, "content_id": "shot-1" }]);
+        assert!(refused(reply("see below", "text", one.clone())).await.contains("need body_format"));
+        assert!(refused(reply("<p>no picture</p>", "html", one.clone())).await.contains("not shown in the body"));
+        assert!(refused(reply(r#"<img src="cid:shot-2">"#, "html", one.clone())).await.contains("not shown in the body, which shows cid:shot-2"));
+        assert!(refused(reply(r#"<img src="cid:shot-2">"#, "html", serde_json::json!([]))).await.contains("no inline image has that content_id"));
+        assert!(refused(reply(r#"<img src="cid:a b">"#, "html", serde_json::json!([{ "path": png, "content_id": "a b" }]))).await.contains("may hold only"));
+        assert!(refused(reply(r#"<img src="cid:r">"#, "html", serde_json::json!([{ "path": pdf, "content_id": "r" }]))).await.contains("not a PNG"));
+        assert!(refused(reply(r#"<img src="cid:s">"#, "html", serde_json::json!([{ "path": png, "content_id": "s" }, { "path": png, "content_id": "s" }]))).await.contains("given twice"));
+
+        // Shown where the body says, and the PDF still an attachment.
+        let req = draft_request(reply(r#"<p>Here:</p><img src="cid:shot-1" width="600">"#, "html", one)).await.expect("a draft with a picture in it");
+        let _ = std::fs::remove_dir_all(&dir);
+        let placed: Vec<_> = req.files.iter().map(|f| (f.name.as_str(), f.content_type.as_str(), &f.placement)).collect();
+        assert_eq!(placed, vec![("Receipt.pdf", "application/pdf", &Placement::Attached), ("shot.png", "image/png", &Placement::Inline { content_id: "shot-1".into() })]);
     }
 }

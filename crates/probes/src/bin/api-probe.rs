@@ -46,7 +46,7 @@ async fn main() -> Result<()> {
             // sent): `mail-draft new <to> <subject> <body> [file...]` or
             // `mail-draft reply|reply-all <message id> <body> [file...]`;
             // prints the draft's id and web link.
-            use teams_core::api::mail::{parse_address, DraftBody, DraftFile, DraftKind, DraftRequest};
+            use teams_core::api::mail::{parse_address, DraftBody, DraftFile, DraftKind, DraftRequest, Placement};
             let args: Vec<String> = std::env::args().skip(2).collect();
             let usage = "mail-draft new <to> <subject> <body> [file...] | mail-draft reply|reply-all <message id> <body> [file...]";
             let (kind, to, subject, rest) = match args.first().map(String::as_str) {
@@ -56,11 +56,18 @@ async fn main() -> Result<()> {
                 _ => anyhow::bail!("{usage}"),
             };
             let mut files = Vec::new();
-            for path in &rest[1..] {
-                let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
-                files.push(DraftFile { name, content_type: "application/pdf".into(), bytes: std::fs::read(path)? });
+            // A file is attached; `cid=<id>:<path>` puts a PNG in the body
+            // instead, where an HTML body (one starting with `<`) shows it.
+            for arg in &rest[1..] {
+                let (placement, path, content_type) = match arg.strip_prefix("cid=").and_then(|r| r.split_once(':')) {
+                    Some((id, path)) => (Placement::Inline { content_id: id.to_string() }, path, "image/png"),
+                    None => (Placement::Attached, arg.as_str(), "application/pdf"),
+                };
+                let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
+                files.push(DraftFile { name, content_type: content_type.into(), bytes: std::fs::read(path)?, placement });
             }
-            let draft = client.mail_create_draft(&DraftRequest { kind, to, cc: vec![], subject, body: DraftBody::Text(rest[0].clone()), files }).await?;
+            let body = if rest[0].starts_with('<') { DraftBody::Html(rest[0].clone()) } else { DraftBody::Text(rest[0].clone()) };
+            let draft = client.mail_create_draft(&DraftRequest { kind, to, cc: vec![], subject, body, files }).await?;
             println!("id: {}\nweb link: {}", draft.id, draft.web_link);
         }
         "mail-delete-draft" => {

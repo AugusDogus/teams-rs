@@ -165,12 +165,40 @@ impl DraftBody {
     }
 }
 
-/// A file to attach: its name, type and bytes.
+/// A file to attach: its name, type, bytes, and where it shows.
 #[derive(Debug, Clone)]
 pub struct DraftFile {
     pub name: String,
     pub content_type: String,
     pub bytes: Vec<u8>,
+    pub placement: Placement,
+}
+
+/// Where an attached file shows in the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placement {
+    /// In the attachment list.
+    Attached,
+    /// In the body, where an `<img src="cid:<content_id>">` names it (an
+    /// inline picture, as Outlook embeds a pasted one).
+    Inline { content_id: String },
+}
+
+/// The content ids an HTML body's `cid:` references name, in order,
+/// whatever quotes their attribute is written with.
+pub fn cid_references(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let lower = html.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("cid:") {
+        let start = from + i + 4;
+        let id: String = html[start..].chars().take_while(|c| !matches!(c, '"' | '\'' | '>' | ')') && !c.is_whitespace()).collect();
+        from = start + id.len();
+        if !id.is_empty() && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 /// Everything a draft is made of. On a reply, an empty `to` or `cc` and
@@ -283,17 +311,29 @@ impl TeamsClient {
     /// upload session.
     async fn attach_to_draft(&self, draft_id: &str, file: &DraftFile) -> Result<()> {
         let path = format!("me/messages/{}/attachments", urlencode(draft_id));
+        let (is_inline, content_id) = match &file.placement {
+            Placement::Attached => (false, None),
+            Placement::Inline { content_id } => (true, Some(content_id.as_str())),
+        };
         if file.bytes.len() <= ONE_REQUEST_MAX {
-            let attachment = json!({
+            let mut attachment = json!({
                 "@odata.type": "#microsoft.graph.fileAttachment",
                 "name": file.name,
                 "contentType": file.content_type,
+                "isInline": is_inline,
                 "contentBytes": base64::engine::general_purpose::STANDARD.encode(&file.bytes),
             });
+            if let Some(id) = content_id {
+                attachment["contentId"] = json!(id);
+            }
             self.graph_send(reqwest::Method::POST, &path, GraphBody::Json(attachment)).await?;
             return Ok(());
         }
-        let session = json!({ "AttachmentItem": { "attachmentType": "file", "name": file.name, "size": file.bytes.len(), "contentType": file.content_type } });
+        let mut item = json!({ "attachmentType": "file", "name": file.name, "size": file.bytes.len(), "contentType": file.content_type, "isInline": is_inline });
+        if let Some(id) = content_id {
+            item["contentId"] = json!(id);
+        }
+        let session = json!({ "AttachmentItem": item });
         let text = self.graph_send(reqwest::Method::POST, &format!("{path}/createUploadSession"), GraphBody::Json(session)).await?;
         let session: serde_json::Value = serde_json::from_str(&text).context("parsing the upload session")?;
         let Some(url) = session.get("uploadUrl").and_then(|u| u.as_str()) else {
@@ -430,6 +470,14 @@ mod tests {
             "<html><head><meta charset=\"utf-8\"></head><BODY dir=\"ltr\"><div>Attached.</div><hr><b>From:</b> Miles</BODY></html>"
         );
         assert_eq!(above_the_quote("<hr>quote", "<p>Hi</p>"), "<p>Hi</p><hr>quote");
+    }
+
+    #[test]
+    fn cid_references_are_found_whatever_the_quotes() {
+        let html = r#"<p>See</p><img src="cid:shot-1" width="600"><img src='CID:shot.2@x'><img src=cid:bare>"#;
+        assert_eq!(cid_references(html), vec!["shot-1", "shot.2@x", "bare"]);
+        assert_eq!(cid_references(r#"<img src="cid:a"><img src="cid:a">"#), vec!["a"]);
+        assert!(cid_references("<p>no pictures</p>").is_empty());
     }
 
     #[test]

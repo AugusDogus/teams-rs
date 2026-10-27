@@ -171,7 +171,8 @@ The running app serves MCP (Streamable HTTP) on `127.0.0.1:7325/mcp` from
 their transcripts, `crates/call/src/call/record.rs` and
 `crates/call/src/transcribe.rs`), and its one write is `mail_create_draft`,
 an email saved to Drafts (new, or a reply quoting the original, with local
-files attached) for Augie to review and send. Nothing is ever sent,
+files attached, and pictures shown in an HTML body by `cid:` as inline
+attachments) for Augie to review and send. Nothing is ever sent,
 by Augie's decision: no tool posts to Teams or sends mail (the Graph token
 has no Mail.Send). Sign-in is the app's own
 OAuth server in `src/mcp/auth.rs` (dynamic registration, PKCE, a card in the
