@@ -8847,33 +8847,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "teams-client"
+name = "teams-call"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "ashpd",
  "audiopus",
  "base64 0.22.1",
- "calamine",
  "chrono",
- "cosmic-text",
  "cpal",
- "directories",
- "env_logger",
  "flate2",
  "futures",
- "futures-util",
- "glib",
- "gpui",
- "gpui-base",
- "gpui-component",
- "gpui-component-assets",
- "gpui_platform",
- "gtk",
- "hdrhistogram",
- "http-body-util",
- "hyper",
- "hyper-util",
+ "hound",
  "image",
  "log",
  "nnnoiseless",
@@ -8881,27 +8866,87 @@ dependencies = [
  "openh264",
  "ort",
  "pipewire",
- "quick-xml",
  "rand 0.8.8",
  "reqwest",
- "reqwest_client",
- "rmcp",
- "rustls",
  "rusty_h264-decoder",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "str0m",
  "symphonia",
+ "teams-core",
  "teams-matting",
+ "tokio",
+ "tokio-tungstenite",
+ "uuid",
+ "webrtc-audio-processing",
+ "whisper-rs",
+]
+
+[[package]]
+name = "teams-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "calamine",
+ "chrono",
+ "cosmic-text",
+ "cpal",
+ "futures",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "gpui-component-assets",
+ "gpui_platform",
+ "hdrhistogram",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "image",
+ "log",
+ "quick-xml",
+ "rand 0.8.8",
+ "reqwest_client",
+ "rmcp",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "symphonia",
+ "teams-call",
+ "teams-core",
+ "tokio",
+ "url",
+ "uuid",
+ "zbus",
+ "zip 2.4.2",
+]
+
+[[package]]
+name = "teams-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "directories",
+ "env_logger",
+ "futures",
+ "futures-util",
+ "glib",
+ "gtk",
+ "log",
+ "rand 0.8.8",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tokio-tungstenite",
  "url",
  "uuid",
  "webkit2gtk",
- "webrtc-audio-processing",
- "zbus",
- "zip 2.4.2",
 ]
 
 [[package]]
@@ -8927,6 +8972,28 @@ dependencies = [
  "log",
  "ort",
  "teams-matting",
+]
+
+[[package]]
+name = "teams-probes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "cpal",
+ "env_logger",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "log",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "teams-call",
+ "teams-core",
+ "tokio",
 ]
 
 [[package]]
@@ -10412,6 +10479,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f3ef584124b911bcc3875c2f1472e80f24361ceb789bd1c62b3e9a3df9ff43c"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "whisper-rs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2088172d00f936c348d6a72f488dc2660ab3f507263a195df308a3c2383229f6"
+dependencies = [
+ "libc",
+ "whisper-rs-sys",
+]
+
+[[package]]
+name = "whisper-rs-sys"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6986c0fe081241d391f09b9a071fbcbb59720c3563628c3c829057cf69f2a56f"
+dependencies = [
+ "bindgen 0.72.1",
+ "cfg-if 1.0.4",
+ "cmake",
+ "fs_extra",
+ "semver",
 ]
 
 [[package]]

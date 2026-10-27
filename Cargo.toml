@@ -25,14 +25,68 @@ osx_minimum_system_version = "14.0"
 frame-profiler = ["gpui/profiler", "dep:hdrhistogram"]
 
 [dependencies]
-hound = "3"
-whisper-rs = { version = "0.16", features = ["vulkan"] }
-gpui = { git = "https://github.com/zed-industries/zed" }
-reqwest_client = { git = "https://github.com/zed-industries/zed" }
+teams-core = { path = "crates/core" }
+teams-call = { path = "crates/call" }
+gpui.workspace = true
+reqwest_client.workspace = true
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
 gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
 
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true
+rustls.workspace = true
+image.workspace = true
+cosmic-text.workspace = true
+hdrhistogram = { workspace = true, optional = true }
+tokio.workspace = true
+# The in-app MCP server: Streamable HTTP on loopback, served with hyper.
+rmcp.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+# Spreadsheets shared in a chat, read for an in-app look at the cells.
+calamine.workspace = true
+# The parts of an xlsx calamine leaves out (column widths), read from its XML.
+quick-xml.workspace = true
+base64.workspace = true
+futures.workspace = true
+url.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+log.workspace = true
+sha2.workspace = true
+rand.workspace = true
+# The notification sound (Teams' own mp3 from its CDN), decoded in Rust.
+cpal.workspace = true
+symphonia.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["x11", "wayland"] }
+# The launcher icon's unread badge (a LauncherEntry signal on the session bus).
+zbus.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
+
+[workspace]
+# The root package is a member without being named (named as ".", every
+# path under the root counts as one, the vendor trees included).
+members = ["crates/core", "crates/call", "crates/probes", "crates/matting", "crates/matting-nv"]
+# The app and what it is built from; the NVIDIA matting helper is built on
+# its own (see crates/matting-nv).
+default-members = [".", "crates/core", "crates/call", "crates/probes"]
+# The vendored zed and gpui-component trees are their own workspaces; path
+# dependencies under our root would otherwise be pulled in as members.
+exclude = ["vendor"]
+
+# Every crate's dependencies, named once here.
+[workspace.dependencies]
+gpui = { git = "https://github.com/zed-industries/zed" }
+gpui_platform = { git = "https://github.com/zed-industries/zed" }
+reqwest_client = { git = "https://github.com/zed-industries/zed" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -40,22 +94,17 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg"] }
-# Camera background effects: SAM2Matting on ONNX Runtime's WebGPU provider
-# (crates/matting; the NVIDIA helper in crates/matting-nv is built apart).
 teams-matting = { path = "crates/matting" }
 ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-native", "webgpu"] }
 cosmic-text = "0.19"
-hdrhistogram = { version = "7", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+hdrhistogram = "7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
-# The in-app MCP server: Streamable HTTP on loopback, served with hyper.
 rmcp = { version = "3.5", features = ["server", "transport-streamable-http-server"] }
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-# Spreadsheets shared in a chat, read for an in-app look at the cells.
 calamine = { version = "0.36", features = ["dates"] }
-# The parts of an xlsx calamine leaves out (column widths), read from its XML.
 quick-xml = "0.41"
 base64 = "0.22"
 futures = "0.3"
@@ -66,51 +115,26 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 log = "0.4"
 env_logger = "0.11"
-
 sha2 = "0.10"
 rand = "0.8"
-# Media plane: WebRTC transport, audio I/O, Opus (libopus built in-crate),
-# RNNoise denoise. Everything compiles inside the cargo build.
-# OpenSSL-backed DTLS (built in-crate via `vendored`): Teams' media servers use
-# RSA certificates and negotiate ECDHE_RSA, which the pure-Rust DTLS lacks.
 str0m = { version = "0.23", default-features = false, features = ["openssl", "vendored"] }
 cpal = "0.18"
-# The notification sound (Teams' own mp3 from its CDN), decoded in Rust.
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "isomp4", "aac"] }
-# Video playback of shared files, pure Rust: symphonia demuxes the MP4 and
-# decodes the AAC, rusty_h264-decoder the H.264 (its optional assembly
-# kernels left off).
 rusty_h264-decoder = { version = "0.14", default-features = false, features = ["std", "global-alloc"] }
 audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
 openh264 = "0.9"
-# Acoustic echo cancellation: WebRTC's AudioProcessing (AEC3), built in-crate
-# from the bundled source (meson + ninja; abseil comes in as a meson wrap).
 webrtc-audio-processing = { version = "2.1", features = ["bundled"] }
 flate2 = "1.1.9"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["x11", "wayland"] }
+hound = "3"
+whisper-rs = { version = "0.16", features = ["vulkan"] }
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
 gtk = "0.18"
 glib = "0.18"
-cpal = { version = "0.18", features = ["pipewire"] }
-nokhwa = { version = "0.10", features = ["input-v4l"] }
+nokhwa = "0.10"
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"] }
-# The launcher icon's unread badge (a LauncherEntry signal on the session bus).
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 pipewire = "0.10"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-tokio = { version = "1", features = ["process", "io-util"] }
-gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "runtime_shaders"] }
-nokhwa = { version = "0.10", features = ["input-avfoundation"] }
-
-[workspace]
-members = ["crates/matting", "crates/matting-nv"]
-# The vendored zed and gpui-component trees are their own workspaces; path
-# dependencies under our root would otherwise be pulled in as members.
-exclude = ["vendor"]
 
 [profile.dev]
 opt-level = 1
@@ -121,20 +145,39 @@ opt-level = 2
 # bring back from the build machine; ours keeps its line tables.
 debug = false
 
-# A change rebuilds only this crate, and most of that time is LLVM's (the
-# front end is a few seconds), so this crate alone is built for quick
-# rebuilds; the dependencies, where the heavy work runs, are untouched.
+# A change rebuilds only our crates, and most of that time is LLVM's (the
+# front end is a few seconds), so they alone are built for quick rebuilds;
+# the dependencies, where the heavy work runs, are untouched.
 # Release: incremental in many units, without the ThinLTO across them that
-# rustc otherwise runs on every build (it had been about 20 s of each); a
-# one-line change went from about 48 s to 14 s (measured 2026-10-27).
+# rustc otherwise runs on every build (it had been about 20 s of each). A
+# one-line change in the app went from about 48 s to 14 s, and to 11 s once
+# the backend and calls were crates of their own (measured 2026-10-27).
 [profile.release.package.teams-client]
 incremental = true
 codegen-units = 256
 rustflags = ["-Clto=off"]
 
+[profile.release.package.teams-core]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+[profile.release.package.teams-call]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
 # Debug (the headless test builds): unoptimised, line tables only; a
-# one-line change went from about 28 s to 9 s.
+# one-line change in the app went from about 28 s to 9 s, then 5 s.
 [profile.dev.package.teams-client]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-core]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-call]
 opt-level = 0
 debug = "line-tables-only"
 
@@ -182,4 +225,4 @@ ztracing_macro = { path = "vendor/zed/crates/ztracing_macro" }
 
 [dev-dependencies]
 # gpui's headless test window, for driving the scroll helpers against a real list.
-gpui = { git = "https://github.com/zed-industries/zed", features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }

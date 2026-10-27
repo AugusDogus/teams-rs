@@ -5,18 +5,31 @@ use gpui::{
     px, size, AppContext as _, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use gpui_component::Root;
-use teams_client::ui::icons::AppAssets;
-use teams_client::ui::streamer::SmudgeHttp;
+mod badge;
+mod idle;
+mod mcp;
+mod notify;
+mod sheet;
+mod theme;
+mod ui;
 
-use teams_client::api::TeamsClient;
-use teams_client::auth::{interactive_login, Session, TokenManager};
-use teams_client::ui::AppRoot;
+// The backend's and the calls' modules under the names the app's code has
+// always used (`crate::api`, `crate::call`, ...).
+use teams_call::{call, player, transcribe};
+use teams_core::{api, auth, logging, notes, openvsx, realtime, store, util};
+
+use crate::ui::icons::AppAssets;
+use crate::ui::streamer::SmudgeHttp;
+
+use crate::api::TeamsClient;
+use crate::auth::{interactive_login, Session, TokenManager};
+use crate::ui::AppRoot;
 
 #[cfg(target_os = "macos")]
 gpui::actions!(teams_client, [Quit]);
 
 fn main() -> Result<()> {
-    teams_client::logging::init();
+    crate::logging::init();
 
     // Two rustls crypto providers are in the dependency graph (our reqwest and
     // zed's reqwest_client), so rustls can't pick one automatically — pin ring.
@@ -31,7 +44,7 @@ fn main() -> Result<()> {
     let session = match Session::load()? {
         Some(session) => session,
         None => {
-            let session = match boot_rt.block_on(teams_client::auth::bootstrap_session()) {
+            let session = match boot_rt.block_on(crate::auth::bootstrap_session()) {
                 Ok(session) => session,
                 Err(e) => {
                     log::info!("no session from saved cookies ({e:#}); signing in");
@@ -62,7 +75,7 @@ fn main() -> Result<()> {
     ensure_desktop_entry();
     app.run(move |cx| {
         gpui_component::init(cx);
-        teams_client::ui::bind_composer_keys(cx);
+        crate::ui::bind_composer_keys(cx);
         #[cfg(target_os = "macos")]
         {
             cx.on_action(|_: &Quit, cx| cx.quit());
@@ -74,7 +87,7 @@ fn main() -> Result<()> {
         // desktop-entry hint, so the shell can attribute them (and their
         // clicks) to us.
         cx.set_app_identity("teams-client", "Microsoft Teams");
-        teams_client::theme::init(cx);
+        crate::theme::init(cx);
         // Remote images (inline Fluent emoji from the Teams CDN) render through
         // gpui's image element, which needs an HTTP client to fetch URIs.
         match reqwest_client::ReqwestClient::user_agent("teams-client") {
@@ -146,7 +159,7 @@ fn main() -> Result<()> {
         .detach();
     });
     // The model thread must not be mid-inference when the process exits.
-    teams_client::call::background::Matting::shutdown();
+    crate::call::background::Matting::shutdown();
 
     Ok(())
 }
@@ -180,7 +193,7 @@ fn ensure_desktop_entry() {
             log::warn!("couldn't install the desktop entry at {}: {e}", path.display());
         }
     }
-    let Some(icon) = teams_client::notify::installed_icon_path() else { return };
+    let Some(icon) = crate::store::installed_icon_path() else { return };
     if !icon.exists() {
         if let Err(e) = icon
             .parent()

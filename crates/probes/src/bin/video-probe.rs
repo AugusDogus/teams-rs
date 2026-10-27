@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let path = std::env::args().nth(1).unwrap_or_else(|| "/tmp/probe-video.mp4".into());
-    let mut player = teams_client::player::Player::open(std::path::Path::new(&path)).expect("open");
+    let mut player = teams_call::player::Player::open(std::path::Path::new(&path)).expect("open");
     // Quiet: this is a check of the pictures, not a listen.
     player.set_muted(true);
     let started = Instant::now();

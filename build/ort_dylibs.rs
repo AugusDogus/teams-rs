@@ -1,9 +1,9 @@
-//! Shared by the app's and the NVIDIA helper's build scripts: the shared
-//! objects ONNX Runtime's prebuilt bundle keeps beside its static library
-//! (Dawn for WebGPU, the provider libraries for TensorRT for RTX) copied
-//! next to the binary being built, which is where the runtime looks for
-//! them, and an rpath of the binary's own directory so `dlopen` by name
-//! finds them there too.
+//! Shared by the app's, the probes' and the NVIDIA helper's build scripts:
+//! the shared objects ONNX Runtime's prebuilt bundle keeps beside its
+//! static library (Dawn for WebGPU, the provider libraries for TensorRT for
+//! RTX) copied next to the binary being built, which is where the runtime
+//! looks for them, and an rpath of the binary's own directory so `dlopen`
+//! by name finds them there too.
 //!
 //! `ort-sys` unpacks its bundles under `~/.cache/ort.pyke.io/dfbin/<target>/`;
 //! `TEAMS_ORT_LIBS` names a directory to take them from instead (a

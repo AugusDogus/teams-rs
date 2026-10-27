@@ -1,6 +1,6 @@
 //! Where the app's log goes. A launcher swallows stderr, so every line also
 //! lands in `~/.local/share/teams-client/teams.log` (rotated once at 5 MB
-//! on launch), and with no `RUST_LOG` the app's own crate logs at info:
+//! on launch), and with no `RUST_LOG` the app's own crates log at info:
 //! enough to see each push arrive and why it did or didn't become a
 //! notification.
 
@@ -41,7 +41,7 @@ pub fn init() {
         let _ = std::fs::rename(&path, path.with_extension("log.1"));
     }
     let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_client=info"))
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_client=info,teams_core=info,teams_call=info"))
         .target(env_logger::Target::Pipe(Box::new(Tee { file })))
         .init();
     log::info!("teams-client starting; log at {}", path.display());

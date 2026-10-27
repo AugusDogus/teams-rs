@@ -614,20 +614,16 @@ pub struct Theme {
     pub sidebar: Hsla,
     /// A chosen item in a list (T3 Code's `sidebar-accent`).
     pub sidebar_item_background: Hsla,
-    /// The sidebar's rows, as T3 Code tells them apart: under the pointer,
-    /// the open one, and one picked but not open.
+    /// The sidebar's rows, as T3 Code tells them apart: under the pointer
+    /// and the open one.
     pub sidebar_row_hover: Hsla,
     pub sidebar_row_active: Hsla,
-    pub sidebar_row_selected: Hsla,
-    /// The sidebar's own text tones and its control surface (the search
-    /// field), which a palette can set apart from the canvas's.
+    /// The sidebar's own text tones, which a palette can set apart from the
+    /// canvas's.
     pub sidebar_text: Hsla,
     pub sidebar_text_muted: Hsla,
-    pub sidebar_control: Hsla,
     /// Cards and incoming bubbles (T3 Code's `card`).
     pub raised: Hsla,
-    /// Menus, pickers and cards that float (T3 Code's `popover`).
-    pub popover: Hsla,
     /// Our own bubbles and their text (T3 Code's message surface).
     pub message: Hsla,
     pub message_text: Hsla,
@@ -878,12 +874,9 @@ impl Theme {
             sidebar_item_background: hsla(0.0, 0.0, 0.941, 0.06),
             sidebar_row_hover: hsla(0.0, 0.0, 0.941, 0.06),
             sidebar_row_active: hsla(0.0, 0.0, 0.941, 0.06),
-            sidebar_row_selected: hsla(0.0, 0.0, 0.941, 0.06),
             sidebar_text: rgb(0xE2E2E2).into(),
             sidebar_text_muted: rgb(0x7D7D7D).into(),
-            sidebar_control: rgb(0x151515).into(),
             raised: rgb(0x232323).into(),
-            popover: rgb(0x232323).into(),
             message: rgb(0x232323).into(),
             message_text: rgb(0xE2E2E2).into(),
             action: rgb(0x7F85F5).into(),
@@ -932,12 +925,9 @@ impl Theme {
             sidebar_item_background: hsla(0.0, 0.0, 0.078, 0.06),
             sidebar_row_hover: hsla(0.0, 0.0, 0.078, 0.06),
             sidebar_row_active: hsla(0.0, 0.0, 0.078, 0.06),
-            sidebar_row_selected: hsla(0.0, 0.0, 0.078, 0.06),
             sidebar_text: rgb(0x242424).into(),
             sidebar_text_muted: rgb(0x858585).into(),
-            sidebar_control: rgb(0xE6E6E6).into(),
             raised: rgb(0xECECEC).into(),
-            popover: rgb(0xFFFFFF).into(),
             message: rgb(0xECECEC).into(),
             message_text: rgb(0x242424).into(),
             action: rgb(0x5B5FC7).into(),
@@ -1002,12 +992,9 @@ impl Theme {
             sidebar_item_background: sidebar_accent,
             sidebar_row_hover: color("sidebar-row-hover", sidebar_accent),
             sidebar_row_active: color("sidebar-row-active", sidebar_accent),
-            sidebar_row_selected: color("sidebar-row-selected", sidebar_accent),
             sidebar_text: color("sidebar-foreground", foreground),
             sidebar_text_muted: color("sidebar-muted-foreground", text_tertiary),
-            sidebar_control: color("sidebar-control-surface", color("secondary", base.inset)),
             raised: card,
-            popover: color("popover", card),
             message: color("message-surface", card),
             message_text: color("message-foreground", foreground),
             action: color("message-action", primary),

@@ -35,9 +35,9 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
 
 ## Progress
 
-- [x] Join-call JSON envelope, typed + verified (`src/call/join.rs`).
+- [x] Join-call JSON envelope, typed + verified (`crates/call/src/call/join.rs`).
 - [x] SDP transform webrtc⇄Teams, verified against the captured offer
-  (`src/call/sdp.rs`).
+  (`crates/call/src/call/sdp.rs`).
 - [x] Skype token + calling endpoints (`TeamsClient::authorize_calling`).
 - [x] `webrtc-rs` offer spike (`src/call/webrtc.rs`) — signaling validation only.
 - [x] Calling Trouter connection (SkypeSpaces UA) + registrar POST.

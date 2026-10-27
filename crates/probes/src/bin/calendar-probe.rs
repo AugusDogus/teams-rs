@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use teams_client::api::TeamsClient;
-use teams_client::auth::{Session, TokenManager};
+use teams_core::api::TeamsClient;
+use teams_core::auth::{Session, TokenManager};
 
 #[tokio::main]
 async fn main() -> Result<()> {

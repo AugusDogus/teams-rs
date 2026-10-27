@@ -1,20 +1,14 @@
+//! The Teams client's backend: sign-in and tokens, the middle-tier and
+//! Graph APIs, the realtime push channel, meeting notes, and the on-disk
+//! store. Nothing here draws; the app and the call crate build on it.
+
 pub mod api;
 pub mod auth;
-pub mod call;
 pub mod logging;
-pub mod mcp;
-pub mod badge;
-pub mod idle;
 pub mod notes;
-pub mod notify;
 pub mod openvsx;
-pub mod player;
 pub mod realtime;
-pub mod sheet;
 pub mod store;
-pub mod theme;
-pub mod ui;
-pub mod transcribe;
 pub mod util;
 
 /// Constants derived from the captured Teams web session.
@@ -58,4 +52,4 @@ pub mod consts {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) mod macos;
+pub mod macos;

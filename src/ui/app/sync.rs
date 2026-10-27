@@ -375,7 +375,7 @@ impl AppRoot {
             .strip_prefix("8:orgid:")
             .and_then(|uid| store::load_image(&format!("avatar-{uid}")))
             .and_then(|bytes| crate::notify::notification_avatar(&bytes))
-            .or_else(|| crate::notify::installed_icon_path().filter(|p| p.exists()).map(gpui::SystemNotificationImage::Path));
+            .or_else(|| crate::store::installed_icon_path().filter(|p| p.exists()).map(gpui::SystemNotificationImage::Path));
         log::info!("notification shown for {conv_id}: {title}");
         cx.show_system_notification(gpui::SystemNotification {
             tag: SharedString::from(conv_id.to_string()),

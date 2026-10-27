@@ -1,0 +1,29 @@
+[package]
+name = "teams-probes"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Headless checks of the Teams client's APIs, calls and devices, and testbeds apart from the app"
+
+[dependencies]
+teams-core = { path = "../core" }
+teams-call = { path = "../call" }
+anyhow.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+image.workspace = true
+tokio.workspace = true
+base64.workspace = true
+futures.workspace = true
+chrono.workspace = true
+log.workspace = true
+env_logger.workspace = true
+cpal.workspace = true
+gpui.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }

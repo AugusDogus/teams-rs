@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use teams_client::api::TeamsClient;
-use teams_client::auth::{Session, TokenManager};
+use teams_core::api::TeamsClient;
+use teams_core::auth::{Session, TokenManager};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -67,11 +67,11 @@ async fn main() -> Result<()> {
         // Our media offer for a meeting, shaped as the join sends it, for a
         // look beside the official client's (nothing is joined).
         "offer" => {
-            let opts = teams_client::call::media::MediaOptions { mic: teams_client::call::media::MicSource::Silence, ..Default::default() };
+            let opts = teams_call::call::media::MediaOptions { mic: teams_call::call::media::MicSource::Silence, ..Default::default() };
             let shaped = tokio::task::spawn_blocking(move || {
-                let call = teams_client::call::media::RustMedia::new(opts)?;
+                let call = teams_call::call::media::RustMedia::new(opts)?;
                 let raw = call.create_offer()?;
-                anyhow::Ok(teams_client::call::sdp::to_teams_offer(&raw))
+                anyhow::Ok(teams_call::call::sdp::to_teams_offer(&raw))
             })
             .await??;
             println!("{shaped}");
@@ -85,7 +85,7 @@ async fn main() -> Result<()> {
                 let b = s[a..].find(close)? + a;
                 Some(s[a..b].replace("&amp;", "&"))
             };
-            let mut events: Vec<&teams_client::api::models::Message> =
+            let mut events: Vec<&teams_core::api::models::Message> =
                 page.messages.iter().filter(|m| m.messagetype.as_deref() == Some("Event/Call")).collect();
             events.sort_by(|a, b| a.id.cmp(&b.id));
             let mut live: Vec<(String, String)> = Vec::new();
@@ -102,14 +102,14 @@ async fn main() -> Result<()> {
             println!("call {call_id}\n{url}");
             let me_name = my_name.clone();
             let my_id = me.clone();
-            let warm = teams_client::call::CallingSession::new();
-            let peek = teams_client::call::start_roster_peek(
+            let warm = teams_call::call::CallingSession::new();
+            let peek = teams_call::call::start_roster_peek(
                 &tokio::runtime::Handle::current(),
                 client.tokens().clone(),
                 warm,
                 my_id,
                 me_name,
-                teams_client::call::PeekTarget { conversation_url: url, thread_id: conv, organizer_id },
+                teams_call::call::PeekTarget { conversation_url: url, thread_id: conv, organizer_id },
             );
             let mut roster = peek.roster_watch();
             for _ in 0..6 {
@@ -147,13 +147,13 @@ async fn main() -> Result<()> {
             println!("file {} on {} drive {} item {}", file.name, file.host, file.drive_id, file.item_id);
             let snapshot = client.loop_snapshot(&file).await?;
             println!("snapshot {} bytes, epoch {:?}", snapshot.bytes.len(), snapshot.epoch);
-            let mut text = teams_client::notes::text_from_snapshot(&snapshot.bytes)?;
+            let mut text = teams_core::notes::text_from_snapshot(&snapshot.bytes)?;
             println!("store {} at sequence {}", text.store, text.sequence);
             match client.loop_ops(&file, text.sequence).await {
                 Ok(ops) => {
                     println!("{} ops after the snapshot", ops.len());
                     for op in &ops {
-                        teams_client::notes::apply_message(&mut text, op);
+                        teams_core::notes::apply_message(&mut text, op);
                     }
                 }
                 Err(e) => println!("ops not read: {e:#}"),
@@ -166,14 +166,14 @@ async fn main() -> Result<()> {
                 let (tx, mut rx) = futures::channel::mpsc::unbounded();
                 let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
                 let (_out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
-                tokio::spawn(teams_client::notes::socket::run(session, tx, out_rx, stop_rx));
+                tokio::spawn(teams_core::notes::socket::run(session, tx, out_rx, stop_rx));
                 let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
                 loop {
                     use futures::StreamExt as _;
                     tokio::select! {
                         ev = rx.next() => match ev {
-                            Some(teams_client::notes::socket::NotesEvent::Ops(msgs)) => {
-                                for m in &msgs { teams_client::notes::apply_message(&mut text, m); }
+                            Some(teams_core::notes::socket::NotesEvent::Ops(msgs)) => {
+                                for m in &msgs { teams_core::notes::apply_message(&mut text, m); }
                                 println!("{} op(s), sequence now {}", msgs.len(), text.sequence);
                             }
                             Some(ev) => println!("{ev:?}"),
@@ -187,8 +187,8 @@ async fn main() -> Result<()> {
             for p in text.doc.paragraphs() {
                 let indent = p.list_level.map(|l| "  ".repeat(l as usize + 1) + "• ").unwrap_or_default();
                 let style = match p.style {
-                    teams_client::notes::Style::Heading(n) => format!("[H{n}] "),
-                    teams_client::notes::Style::Body => String::new(),
+                    teams_core::notes::Style::Heading(n) => format!("[H{n}] "),
+                    teams_core::notes::Style::Body => String::new(),
                 };
                 println!("{indent}{style}{}", p.text);
             }
@@ -214,7 +214,7 @@ async fn main() -> Result<()> {
         // them: what the sidebar's dots on channels and teams come from.
         "channels" => {
             let text = client.list_updates_raw().await?;
-            let updates: teams_client::api::models::UpdatesResponse = serde_json::from_str(&text)?;
+            let updates: teams_core::api::models::UpdatesResponse = serde_json::from_str(&text)?;
             for t in &updates.teams {
                 println!("{}", t.display_name.as_deref().unwrap_or("Team"));
                 for c in t.channels.iter().chain(t.available_channels.iter()) {
@@ -257,7 +257,7 @@ async fn main() -> Result<()> {
             // Our address as the internet sees it, from the media socket's
             // STUN binding (the Teams relay gateway, else a public server).
             let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
-            println!("local {} -> reflexive {:?}", socket.local_addr()?, teams_client::call::media::stun_reflexive(&socket));
+            println!("local {} -> reflexive {:?}", socket.local_addr()?, teams_call::call::media::stun_reflexive(&socket));
         }
         "unread-state" => {
             // What the service calls unread right now: chats and channels
@@ -477,11 +477,11 @@ async fn main() -> Result<()> {
             let id = std::env::args().nth(2).context("need <object id>")?;
             let name = std::env::args().nth(3).unwrap_or_default();
             let email = std::env::args().nth(4);
-            let card = client.people_card(teams_client::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await?;
+            let card = client.people_card(teams_core::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await?;
             println!("{card:#?}");
             let mri = format!("8:orgid:{id}");
             println!("profile lookup: {:?}", client.fetch_profile_details(std::slice::from_ref(&mri)).await?.remove(&mri));
-            match client.org_chart(teams_client::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await {
+            match client.org_chart(teams_core::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await {
                 Ok(org) => println!("org: chain={:?} directs={} works_with={}", org.chain.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), org.directs.len(), org.works_with.len()),
                 Err(e) => println!("org chart: {e:#}"),
             }
@@ -646,7 +646,7 @@ async fn main() -> Result<()> {
             // A private hour on our own calendar tomorrow at 3 PM local, to
             // try the calendar's editing on; remove it with event-delete.
             let start = (chrono::Local::now() + chrono::Duration::days(1)).date_naive().and_hms_opt(15, 0, 0).unwrap();
-            let ev = teams_client::api::client::NewEvent {
+            let ev = teams_core::api::client::NewEvent {
                 subject: "teams-client test (delete me)".into(),
                 start,
                 end: start + chrono::Duration::hours(1),
@@ -704,7 +704,7 @@ async fn main() -> Result<()> {
             for c in client.graph_calendars().await? {
                 for e in client.graph_calendar_view(&c.id, &from, &to).await? {
                     if !e.subject.to_lowercase().contains(&word) { continue; }
-                    let at = |t: &Option<teams_client::api::models::GraphDateTime>| t.as_ref().map(|d| format!("{} {}", d.date_time, d.time_zone)).unwrap_or_default();
+                    let at = |t: &Option<teams_core::api::models::GraphDateTime>| t.as_ref().map(|d| format!("{} {}", d.date_time, d.time_zone)).unwrap_or_default();
                     println!("{} | {} | start={} end={} | {}", c.name, e.subject, at(&e.start), at(&e.end), e.id);
                 }
             }
@@ -750,7 +750,7 @@ async fn main() -> Result<()> {
             // A private event of ours starting in three minutes, reminding
             // one minute before: for watching a reminder fire.
             let start = chrono::Local::now().naive_local() + chrono::Duration::minutes(3);
-            let ev = teams_client::api::client::NewEvent {
+            let ev = teams_core::api::client::NewEvent {
                 subject: "teams-client reminder test (delete me)".into(),
                 start,
                 end: start + chrono::Duration::minutes(15),
@@ -779,7 +779,7 @@ async fn main() -> Result<()> {
             // taken away again: proves the create works without leaving a
             // trace or inviting anyone.
             let start = (chrono::Local::now() + chrono::Duration::days(3)).date_naive().and_hms_opt(3, 0, 0).unwrap();
-            let ev = teams_client::api::client::NewEvent {
+            let ev = teams_core::api::client::NewEvent {
                 subject: "teams-client test (delete me)".into(),
                 start,
                 end: start + chrono::Duration::minutes(15),
@@ -843,7 +843,7 @@ async fn main() -> Result<()> {
                 .iter()
                 .find(|m| m.properties.as_ref().and_then(|p| p.get("files")).and_then(|f| f.as_str()).is_some_and(|f| f.contains(&needle)))
                 .context("no message with such a file")?;
-            for (n, card) in teams_client::util::parse_file_cards(msg.properties.as_ref()).iter().enumerate() {
+            for (n, card) in teams_core::util::parse_file_cards(msg.properties.as_ref()).iter().enumerate() {
                 println!("file {}: {} ({}) {}", n, card.name, card.ext, card.url);
                 let (drive, item, info) = client.share_link_item(&card.url).await?;
                 println!("   drive {drive} item {item} size {} download url {}…", info.size, &info.download_url[..info.download_url.len().min(70)]);

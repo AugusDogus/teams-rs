@@ -105,3 +105,12 @@ pub fn image_path(key: &str) -> Option<PathBuf> {
 pub fn save_image(key: &str, bytes: &[u8]) {
     let _ = std::fs::write(img_dir().join(conv_key(key)), bytes);
 }
+
+/// Where the app's icon is installed for the desktop (`ensure_desktop_entry`
+/// puts it there): the XDG data dir's hicolor theme.
+pub fn installed_icon_path() -> Option<std::path::PathBuf> {
+    let share = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share")))?;
+    Some(share.join("icons/hicolor/scalable/apps/teams-client.svg"))
+}

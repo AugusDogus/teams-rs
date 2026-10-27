@@ -5,7 +5,7 @@ mod ort_dylibs;
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        build_macos_helper();
+        link_macos_privacy_info();
     }
     // The camera matting's WebGPU provider loads Dawn as a shared object.
     // Any rerun-if directive replaces cargo's default of rerunning on every
@@ -34,26 +34,11 @@ fn main() {
     println!("cargo:rustc-env=BUILD_STAMP={rev}@{secs}");
 }
 
-fn build_macos_helper() {
-    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo OUT_DIR"));
-    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-        Ok("aarch64") => "arm64",
-        Ok("x86_64") => "x86_64",
-        _ => panic!("unsupported macOS architecture"),
-    };
-    let helper = out.join("teams-macos");
-    let status = std::process::Command::new("xcrun")
-        .args(["swiftc", "-O", "-target", &format!("{arch}-apple-macos14.0")])
-        .args(["macos/main.swift", "macos/Login.swift", "macos/LoginVerification.swift", "macos/ScreenCapture.swift", "macos/ParentLifetime.swift"])
-        .arg("-o")
-        .arg(&helper)
-        .status()
-        .expect("macOS builds require Xcode and its Swift compiler");
-    assert!(status.success(), "compiling the macOS helper failed");
-    println!("cargo:rustc-env=TEAMS_MACOS_HELPER={}", helper.display());
-    // Privacy descriptions are also required when launching with cargo run.
-    // Keep the bundle identifier out of command-line binaries. GPUI uses its
-    // presence to decide whether UNUserNotificationCenter is safe to call.
+/// The app's privacy descriptions, also required when launching with cargo
+/// run (the helper itself is built by crates/core, which runs it). Keep the
+/// bundle identifier out of command-line binaries: GPUI uses its presence
+/// to decide whether UNUserNotificationCenter is safe to call.
+fn link_macos_privacy_info() {
     let plist = std::path::Path::new("macos/PrivacyInfo.plist")
         .canonicalize()
         .expect("macOS privacy metadata");

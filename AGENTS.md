@@ -94,26 +94,33 @@ live refresh token — treat as a secret). Delete it to force re-login.
 
 ## Architecture
 
+A cargo workspace; a change rebuilds only the crate it is in and those
+built on it, so the backend is kept apart from the UI:
+
 ```
-src/
-  main.rs          entry: load session or run login, start tokio + GPUI
-  lib.rs           crate root + shared constants (client id, resources, region)
-  theme.rs         vendored Waku palette (Theme::current(cx) for colors)
-  auth/
-    login.rs       embedded WebKitGTK sign-in; reads MSAL refresh token
-    tokens.rs      TokenManager: refresh_token -> per-resource access tokens
-    session.rs     persisted session
-  api/
-    client.rs      TeamsClient: updates (sidebar), messages, send, profiles, calendar
-    models.rs      serde models (CSA=camelCase, chatsvc=lowercase — mind the casing)
-  realtime/
-    trouter.rs     WebSocket push (socket.io 0.9); refreshes open chat on new message
+src/                 teams-client: the app (a binary; builds on the two below)
+  main.rs            entry: load session or run login, start tokio + GPUI
+  theme.rs           vendored Waku palette (Theme::current(cx) for colors)
   ui/
-    app.rs         the whole GPUI UI (sidebar, transcript, composer, calendar)
-  util.rs          HTML->text + timestamp helpers
-  bin/probe.rs     headless auth/API check
+    app.rs           the GPUI UI (sidebar, transcript, composer, calendar)
+  mcp.rs             the in-app MCP server
+crates/core/         teams-core: the backend, nothing that draws
+  src/lib.rs         crate root + shared constants (client id, resources, region)
+  src/auth/          sign-in (embedded WebKitGTK), TokenManager, persisted session
+  src/api/           TeamsClient (client.rs) and serde models (models.rs:
+                     CSA=camelCase, chatsvc=lowercase, mind the casing), mail
+  src/realtime/      Trouter WebSocket push (socket.io 0.9)
+  src/notes/         meeting notes (Loop pages)
+  src/util.rs        HTML->text + timestamp helpers
+  src/store.rs       the on-disk cache and data dirs
+crates/call/         teams-call: calls and media, recordings, transcripts
+crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
+crates/matting*/     the camera's person matting (and its NVIDIA helper)
 ```
 
+The app and the call crate name the backend's modules as they always
+have (`crate::api`, `crate::store`): their crate roots bring them in with
+`use teams_core::{api, ...}`.
 ### Emoji
 
 Message HTML carries emoticons as `<span type="(key)" class="animated-emoticon-…">🙂</span>`;
@@ -160,8 +167,9 @@ HAR) — no need to reverse the Teams JS bundle; use it for a future emoji picke
 
 The running app serves MCP (Streamable HTTP) on `127.0.0.1:7325/mcp` from
 `src/mcp.rs`, reads only (Teams, the calendar, mail through Graph in
-`src/api/mail.rs`, and the calls recorded on this computer with their
-transcripts, `src/call/record.rs` and `src/transcribe.rs`; no sending, by
+`crates/core/src/api/mail.rs`, and the calls recorded on this computer with
+their transcripts, `crates/call/src/call/record.rs` and
+`crates/call/src/transcribe.rs`; no sending, by
 Augie's decision). Sign-in is the app's own
 OAuth server in `src/mcp/auth.rs` (dynamic registration, PKCE, a card in the
 app instead of a web page; the `/authorize` request is held until the user

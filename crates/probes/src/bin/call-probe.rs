@@ -1,4 +1,4 @@
-//! End-to-end native-call probe: a thin CLI over [`teams_client::call::session`].
+//! End-to-end native-call probe: a thin CLI over [`teams_call::call::session`].
 //! Joins a meeting, prints state + roster changes, holds the call, then leaves.
 //!
 //! Usage: call-probe <meeting-link | thread-id | callee-mri>
@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use teams_client::auth::{Session, TokenManager};
-use teams_client::call::media::{MediaOptions, MicSource};
-use teams_client::call::session::{join_call, CallState, Target};
+use teams_core::auth::{Session, TokenManager};
+use teams_call::call::media::{MediaOptions, MicSource};
+use teams_call::call::session::{join_call, CallState, Target};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -47,7 +47,7 @@ async fn main() -> Result<()> {
 
     // PROBE_WARM=1: prewarm the calling session first, then time the join
     // alone (what the app does after startup).
-    let warm = teams_client::call::CallingSession::new();
+    let warm = teams_call::call::CallingSession::new();
     if std::env::var("PROBE_WARM").is_ok() {
         let t0 = std::time::Instant::now();
         warm.get(&tokens).await?;
@@ -66,11 +66,11 @@ async fn main() -> Result<()> {
 
     // PROBE_CAMERA=<index>: turn the camera on once connected (video send test).
     // `test` = synthetic pattern, otherwise a V4L2 index.
-    let camera: Option<teams_client::call::media::CameraSource> = std::env::var("PROBE_CAMERA").ok().map(|v| {
+    let camera: Option<teams_call::call::media::CameraSource> = std::env::var("PROBE_CAMERA").ok().map(|v| {
         if v == "test" {
-            teams_client::call::media::CameraSource::TestPattern
+            teams_call::call::media::CameraSource::TestPattern
         } else {
-            teams_client::call::media::CameraSource::Device(v.parse().unwrap_or(0))
+            teams_call::call::media::CameraSource::Device(v.parse().unwrap_or(0))
         }
     });
     let mut camera_started = false;
@@ -133,7 +133,7 @@ async fn main() -> Result<()> {
             _ = toggle.tick(), if toggle_secs.is_some() && camera_started => {
                 camera_on = !camera_on;
                 println!("camera toggle -> {}", if camera_on { "on" } else { "off" });
-                call.set_camera(camera_on.then(|| (camera.clone().unwrap_or(teams_client::call::media::CameraSource::TestPattern), Default::default())));
+                call.set_camera(camera_on.then(|| (camera.clone().unwrap_or(teams_call::call::media::CameraSource::TestPattern), Default::default())));
             }
             _ = tokio::time::sleep_until(deadline) => {
                 println!("hold elapsed — leaving");

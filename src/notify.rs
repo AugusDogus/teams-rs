@@ -151,15 +151,6 @@ mod tests {
     }
 }
 
-/// Where the app's icon is installed for the desktop (`ensure_desktop_entry`
-/// puts it there): the XDG data dir's hicolor theme.
-pub fn installed_icon_path() -> Option<std::path::PathBuf> {
-    let share = std::env::var_os("XDG_DATA_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share")))?;
-    Some(share.join("icons/hicolor/scalable/apps/teams-client.svg"))
-}
-
 /// The size the avatar goes out at: the shell draws it around 48 px.
 const AVATAR_PX: u32 = 96;
 

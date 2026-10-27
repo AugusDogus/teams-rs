@@ -10,7 +10,7 @@
 //! WebGPU); the packs must be in the app's data directory.
 use std::time::{Duration, Instant};
 
-use teams_client::call::background::{Background, BackgroundEffect, Matting};
+use teams_call::call::background::{Background, BackgroundEffect, Matting};
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();

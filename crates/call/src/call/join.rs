@@ -381,7 +381,7 @@ impl JoinRequest {
 mod tests {
     use super::*;
 
-    pub(super) const FIXTURE: &str = include_str!("../../tests/fixtures/join_request.json");
+    pub(super) const FIXTURE: &str = include_str!("../../../../tests/fixtures/join_request.json");
 
     #[test]
     fn fixture_deserializes_into_our_model() {

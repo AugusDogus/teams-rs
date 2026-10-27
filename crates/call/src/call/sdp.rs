@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(source_stream_id(sdp, "7"), None);
     }
 
-    const CAPTURED_OFFER: &str = include_str!("../../tests/fixtures/offer.sdp");
+    const CAPTURED_OFFER: &str = include_str!("../../../../tests/fixtures/offer.sdp");
 
     #[test]
     fn captured_teams_offer_uses_the_savp_profile() {

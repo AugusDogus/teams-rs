@@ -1,0 +1,58 @@
+[package]
+name = "teams-call"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "The Teams client's calls and media: signalling, WebRTC media, camera, screen and audio, recordings and their transcripts"
+
+[dependencies]
+teams-core = { path = "../core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+image.workspace = true
+# Camera background effects: SAM2Matting on ONNX Runtime's WebGPU provider
+# (crates/matting; the NVIDIA helper in crates/matting-nv is built apart).
+teams-matting.workspace = true
+ort.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+base64.workspace = true
+futures.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+log.workspace = true
+sha2.workspace = true
+rand.workspace = true
+# Media plane: WebRTC transport, audio I/O, Opus (libopus built in-crate),
+# RNNoise denoise. Everything compiles inside the cargo build.
+# OpenSSL-backed DTLS (built in-crate via `vendored`): Teams' media servers use
+# RSA certificates and negotiate ECDHE_RSA, which the pure-Rust DTLS lacks.
+str0m.workspace = true
+cpal.workspace = true
+# Video playback of shared files, pure Rust: symphonia demuxes the MP4 and
+# decodes the AAC, rusty_h264-decoder the H.264 (its optional assembly
+# kernels left off).
+symphonia.workspace = true
+rusty_h264-decoder.workspace = true
+audiopus.workspace = true
+nnnoiseless.workspace = true
+openh264.workspace = true
+# Acoustic echo cancellation: WebRTC's AudioProcessing (AEC3), built in-crate
+# from the bundled source (meson + ninja; abseil comes in as a meson wrap).
+webrtc-audio-processing.workspace = true
+flate2.workspace = true
+# Local recordings' audio and their Whisper transcripts.
+hound.workspace = true
+whisper-rs.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { workspace = true, features = ["pipewire"] }
+nokhwa = { workspace = true, features = ["input-v4l"] }
+ashpd.workspace = true
+pipewire.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tokio = { workspace = true, features = ["process"] }
+nokhwa = { workspace = true, features = ["input-avfoundation"] }
