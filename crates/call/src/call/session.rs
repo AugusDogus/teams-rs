@@ -1258,12 +1258,8 @@ pub(crate) fn participants_from(parts: &serde_json::Map<String, serde_json::Valu
         .iter()
         .map(|(id, p)| CallParticipant {
             id: id.clone(),
-            name: p
-                .pointer("/details/displayName")
-                .and_then(|n| n.as_str())
-                .unwrap_or("")
-                .to_string(),
-            active: p.get("state").and_then(|s| s.as_str()) == Some("active"),
+            name: if is_hidden(p) { String::new() } else { participant_name(id, p) },
+            active: p.get("state").and_then(|s| s.as_str()) == Some("active") && !is_hidden(p),
             video_source: sending_source(p, my_endpoint, "main-video"),
             share_source: sending_source(p, my_endpoint, "applicationsharing-video"),
             video_slot: None,
@@ -1272,6 +1268,46 @@ pub(crate) fn participants_from(parts: &serde_json::Map<String, serde_json::Valu
             muted: is_muted(p, my_endpoint),
         })
         .collect()
+}
+
+/// Whether the service asks clients not to show a participant: Teams'
+/// own bots (the recorder, live transcription) join with no name and
+/// every endpoint marked `__platform.ui.hidden`, and the official client
+/// leaves them out.
+fn is_hidden(p: &serde_json::Value) -> bool {
+    if p.pointer("/details/hidden").and_then(|h| h.as_bool()) == Some(true) {
+        return true;
+    }
+    let Some(endpoints) = p.get("endpoints").and_then(|e| e.as_object()).filter(|e| !e.is_empty()) else { return false };
+    endpoints.values().all(|ep| ep.pointer("/endpointMetadata/__platform/ui/hidden").and_then(|h| h.as_bool()) == Some(true))
+}
+
+/// A participant's name: the roster's, or for someone who dialled in
+/// (`4:` and their number, with no name given) the number.
+fn participant_name(id: &str, p: &serde_json::Value) -> String {
+    if let Some(name) = p.pointer("/details/displayName").and_then(|n| n.as_str()).filter(|n| !n.trim().is_empty()) {
+        return name.to_string();
+    }
+    if let Some(number) = id.strip_prefix("4:") {
+        return phone_label(number);
+    }
+    // Not yet seen in a capture: what kind it is, to name it next time.
+    log::info!(
+        "roster: a participant with no name: {} (participantType {:?}, role {:?})",
+        id.split(':').next().unwrap_or(""),
+        p.pointer("/details/participantType").and_then(|v| v.as_str()),
+        p.get("role").and_then(|v| v.as_str())
+    );
+    String::new()
+}
+
+/// A dialled-in number as people write it: +1 and ten digits grouped
+/// the North American way, anything else as it came.
+fn phone_label(number: &str) -> String {
+    match number.strip_prefix("+1") {
+        Some(rest) if rest.len() == 10 && rest.bytes().all(|b| b.is_ascii_digit()) => format!("+1 {}-{}-{}", &rest[..3], &rest[3..6], &rest[6..]),
+        _ => number.to_string(),
+    }
 }
 
 /// Whether a participant's microphone is off, from their endpoints other
@@ -2561,6 +2597,24 @@ fn urlencoding(s: &str) -> String {
 #[cfg(test)]
 mod roster_mute_tests {
     use super::participants_from;
+
+    #[test]
+    fn a_dialled_in_caller_is_named_by_number_and_teams_bots_are_not_shown() {
+        let parts = serde_json::json!({
+            "4:+18005550123": { "state": "active", "details": { "id": "4:+18005550123", "displayName": null, "participantType": "none" } },
+            "4:+442071234567": { "state": "active", "details": { "displayName": null } },
+            "28:bot": { "state": "active", "details": { "displayName": "Recorder", "hidden": true } },
+            "28:recorder": { "state": "active", "details": { "displayName": null, "hidden": false },
+                "endpoints": { "e1": { "endpointMetadata": { "__platform": { "ui": { "hidden": true } } } } } },
+        });
+        let parts = participants_from(parts.as_object().unwrap(), "mine");
+        let by_id = |id: &str| parts.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(by_id("4:+18005550123").name, "+1 800-555-0123");
+        assert_eq!(by_id("4:+442071234567").name, "+442071234567");
+        assert!(by_id("4:+18005550123").active);
+        assert!(!by_id("28:bot").active);
+        assert!(!by_id("28:recorder").active);
+    }
     use serde_json::json;
 
     fn roster(endpoints: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {

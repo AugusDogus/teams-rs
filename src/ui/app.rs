@@ -2586,7 +2586,8 @@ impl AppRoot {
         // TEAMS_DEBUG_CALL=<chat id>: show the call surface over a stand-in
         // call whose chat is that conversation, without joining anything.
         if let Ok(conv) = std::env::var("TEAMS_DEBUG_CALL") {
-            // Two stand-ins in the roster, one muted, for the participants pane.
+            // Stand-ins in the roster for the participants pane: one muted,
+            // one dialled in by phone.
             let person = |id: &str, name: &str, muted: bool| crate::call::CallParticipant {
                 id: id.into(),
                 name: name.into(),
@@ -2598,7 +2599,7 @@ impl AppRoot {
                 dominant: false,
                 muted,
             };
-            let roster = vec![person("8:orgid:stand-in-1", "Dana Whitfield", true), person("8:orgid:stand-in-2", "Marcus Bell", false)];
+            let roster = vec![person("8:orgid:stand-in-1", "Dana Whitfield", true), person("8:orgid:stand-in-2", "Marcus Bell", false), person("4:+18005550123", "+1 800-555-0123", false)];
             // A meeting's thread makes it a meeting (the Notes button shows).
             this.call_is_meeting = conv.starts_with("19:meeting_");
             this.call = Some(crate::call::stub_call(Some(conv), roster));
@@ -2754,6 +2755,12 @@ impl AppRoot {
 
     /// See [`Look::avatar_el`].
     fn avatar_el(&self, name: &str, color_key: &str, user_id: Option<&str>, size: f32, _cx: &mut Context<Self>) -> AnyElement {
+        // Someone who dialled in (`4:` and the number) has no picture, and
+        // a number makes no initials: a phone stands in.
+        if color_key.starts_with("4:") {
+            let (bg, fg) = avatar_colors(color_key);
+            return div().size(px(size)).flex_none().rounded_full().bg(bg).flex().items_center().justify_center().child(icon("phone", size * 0.45, fg)).into_any_element();
+        }
         self.look().avatar_el(name, color_key, user_id, size)
     }
 
