@@ -957,11 +957,13 @@ pub(super) fn reaction_face(
 /// The CDN's static 40 px frame of a Fluent emoji. A reaction's `like` is
 /// drawn as the plain thumb (`yes`, what a message's thumbs up is): the
 /// CDN's `like` emoticon is a face giving a thumbs up, which is not what
-/// the official client shows for the reaction.
+/// the official client shows for the reaction. A call's `applause` is a
+/// shortcut, not an emoticon: its art is `clappinghands`'s.
 pub(super) fn emoticon_art_url(key: &str) -> String {
     let key = match super::html::split_tone(key) {
         ("like", Some(n)) => format!("yes-tone{n}"),
         ("like", None) => "yes".to_string(),
+        ("applause", tone) => format!("clappinghands{}", tone.map(|n| format!("-tone{n}")).unwrap_or_default()),
         _ => key.to_string(),
     };
     super::html::emoticon_asset_url(&key, "40_f")
@@ -1082,5 +1084,11 @@ mod tests {
         assert!(emoticon_art_url("like").ends_with("/emoticons/yes/default/40_f.png"));
         assert!(emoticon_art_url("like-tone3").ends_with("/emoticons/yes/default/40_f_s4.png"));
         assert!(emoticon_art_url("heart").ends_with("/emoticons/heart/default/40_f.png"));
+    }
+
+    #[test]
+    fn a_call_applause_draws_the_clapping_hands() {
+        // The CDN has no `applause` (404, checked 2026-10-28).
+        assert!(emoticon_art_url("applause").ends_with("/emoticons/clappinghands/default/40_f.png"));
     }
 }
