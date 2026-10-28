@@ -1505,7 +1505,7 @@ impl AppRoot {
                     return;
                 }
                 if is_meeting_link(url) {
-                    entity.update(cx, |this, cx| this.start_call(url, cx));
+                    entity.update(cx, |this, cx| this.start_call(url, None, cx));
                 } else {
                     cx.open_url(url);
                 }

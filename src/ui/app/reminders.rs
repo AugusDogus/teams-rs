@@ -243,7 +243,7 @@ impl AppRoot {
             let Ok(event) = result else { return };
             let vm = build_event_from_graph(event, None);
             match vm.join_url.clone().filter(|_| join) {
-                Some(url) => this.start_call(&url, cx),
+                Some(url) => this.start_call(&url, Some(vm.subject.clone()), cx),
                 None => {
                     this.settings_page = None;
                     this.show_calendar(cx);

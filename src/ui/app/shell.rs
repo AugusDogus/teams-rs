@@ -321,7 +321,7 @@ impl AppRoot {
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.start_call(&mri, cx);
+                                this.start_call(&mri, None, cx);
                             })),
                     )
                     // Add people: a group of the two of us and whoever is

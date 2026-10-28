@@ -2568,7 +2568,7 @@ impl AppRoot {
         // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
         // at startup so the call UI can be iterated on without clicking around.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {
-            this.start_call(&url, cx);
+            this.start_call(&url, None, cx);
             // TEAMS_DEBUG_PREJOIN_PICKER=mic|speaker|camera|background: open a list too.
             if let (Some(p), Ok(which)) = (&mut this.prejoin, std::env::var("TEAMS_DEBUG_PREJOIN_PICKER")) {
                 p.picker = match which.as_str() {
@@ -2641,7 +2641,7 @@ impl AppRoot {
             .detach();
         }
         if let Ok(url) = std::env::var("TEAMS_DEBUG_JOIN") {
-            this.start_call(&url, cx);
+            this.start_call(&url, None, cx);
             this.join_from_prejoin(cx);
             if std::env::var("TEAMS_DEBUG_CAMERA").as_deref() == Ok("test") {
                 cx.spawn(async move |this, cx| {

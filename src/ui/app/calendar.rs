@@ -718,8 +718,7 @@ impl AppRoot {
                                     .child("Join")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.close_layer(overlay::Layer::EventFlyout, cx);
-                                        let _ = &e_join;
-                                        this.start_call(&url, cx);
+                                        this.start_call(&url, Some(e_join.subject.clone()), cx);
                                     })),
                             )
                         })
@@ -942,8 +941,7 @@ impl AppRoot {
                     .child("Join")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.close_layer(overlay::Layer::EventModal, cx);
-                        let _ = &e_join;
-                        this.start_call(&url, cx);
+                        this.start_call(&url, Some(e_join.subject.clone()), cx);
                     })),
             );
         }
@@ -1031,6 +1029,7 @@ impl AppRoot {
         if e.online {
             body = body.child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Microsoft Teams"));
             if let Some(url) = join_url.clone() {
+                let subject = e.subject.clone();
                 body = body.child(
                     div()
                         .id("ev-dlg-join-link")
@@ -1040,7 +1039,7 @@ impl AppRoot {
                         .child("Join the meeting now")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.close_layer(overlay::Layer::EventModal, cx);
-                            this.start_call(&url, cx);
+                            this.start_call(&url, Some(subject.clone()), cx);
                         })),
                 );
             }

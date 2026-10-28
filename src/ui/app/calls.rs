@@ -32,9 +32,10 @@ pub(super) struct IncomingRing {
 impl AppRoot {
     /// A meeting link was activated: open the pre-join screen (devices, mute)
     /// rather than joining blind. The actual join is [`Self::join_from_prejoin`].
-    pub(super) fn start_call(&mut self, url: &str, cx: &mut Context<Self>) {
+    /// `name` is the meeting's, when the caller has its event.
+    pub(super) fn start_call(&mut self, url: &str, name: Option<String>, cx: &mut Context<Self>) {
         match crate::call::Target::parse(url) {
-            Ok(target) => self.open_prejoin(url, target, cx),
+            Ok(target) => self.open_prejoin(url, target, name, cx),
             Err(e) => {
                 log::warn!("not a joinable meeting link ({e}): {url}");
                 self.status = Some("Can't join: this meeting link isn't in a form the app understands yet.".into());
@@ -53,7 +54,7 @@ impl AppRoot {
     /// call at all, the link is joined the ordinary way.
     pub(super) fn start_live_call(&mut self, url: &str, cx: &mut Context<Self>) {
         let Some(live) = self.live_meeting() else {
-            return self.start_call(url, cx);
+            return self.start_call(url, None, cx);
         };
         let attached = chat!(self)
             .meeting_peek
@@ -62,7 +63,7 @@ impl AppRoot {
             .and_then(|(_, peek)| peek.meeting());
         match (live.conversation_url, attached) {
             (Some(conversation_url), Some(meeting)) => {
-                self.open_prejoin(url, crate::call::Target::Live { conversation_url, meeting }, cx)
+                self.open_prejoin(url, crate::call::Target::Live { conversation_url, meeting }, None, cx)
             }
             _ => {
                 log::warn!("not joining {url} yet: the running call's meeting context hasn't arrived");
@@ -72,11 +73,15 @@ impl AppRoot {
         }
     }
 
-    fn open_prejoin(&mut self, url: &str, target: crate::call::Target, cx: &mut Context<Self>) {
+    fn open_prejoin(&mut self, url: &str, target: crate::call::Target, name: Option<String>, cx: &mut Context<Self>) {
         if self.call.is_some() {
             return; // already in a call
         }
+        let name = name.filter(|n| !n.trim().is_empty()).or_else(|| self.call_name(url, &target));
         let mut pre = PreJoin::new(url, target, cx);
+        if let Some(name) = name {
+            pre.title = name;
+        }
         // The preferred devices, when they are here; the picker still
         // offers the others for this one call.
         pre.mic_device = self.prefs.mic_device.as_ref().filter(|d| pre.inputs.iter().any(|i| i.id == d.id)).map(|d| d.id.clone());
@@ -95,6 +100,19 @@ impl AppRoot {
         self.open_call_window(cx);
         self.start_call_tick(cx);
         cx.notify();
+    }
+
+    /// What a call is called, as the official client names it: the
+    /// calendar event the link is from, else the chat the call is in, else
+    /// the person called. `None` when none of them is known here.
+    fn call_name(&self, url: &str, target: &crate::call::Target) -> Option<String> {
+        let event = self.events.iter().find(|e| e.join_url.as_deref() == Some(url)).map(|e| e.subject.clone());
+        let chat = target.thread_id().and_then(|id| self.find_chat(&id)).map(|c| c.title.clone());
+        let person = match target {
+            crate::call::Target::Mri(mri) => self.names.get(mri.trim_start_matches("8:orgid:")).cloned(),
+            _ => None,
+        };
+        [event, chat, person].into_iter().flatten().find(|n| !n.trim().is_empty())
     }
 
     /// Repaint ~20×/s while the pre-join or call surface is up, so the level
