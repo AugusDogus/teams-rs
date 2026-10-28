@@ -198,7 +198,16 @@ impl AppRoot {
         };
         let thumb = e.dir.join("share.png");
         let picture: AnyElement = if thumb.is_file() {
-            gpui::img(thumb).w_full().h(px(140.)).object_fit(gpui::ObjectFit::Cover).rounded_t(px(10.)).into_any_element()
+            // The box holds the height: an img alone grows to its picture's
+            // aspect (a 1280x820 share overflowed the card).
+            div()
+                .w_full()
+                .h(px(140.))
+                .flex_none()
+                .overflow_hidden()
+                .rounded_t(px(10.))
+                .child(gpui::img(thumb).size_full().object_fit(gpui::ObjectFit::Cover))
+                .into_any_element()
         } else {
             div()
                 .w_full()
