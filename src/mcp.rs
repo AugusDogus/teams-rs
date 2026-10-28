@@ -626,7 +626,7 @@ impl TeamsMcp {
         json_result(&entries)
     }
 
-    #[tool(description = "A recording's transcript, made on this computer: each line's start time, speaker (the one the meeting named as talking; the user's own lines under their name) and text. Empty when none has been made yet; the user makes one from the app's Recordings view.")]
+    #[tool(description = "A recording's transcript, made on this computer: each line's start time, speaker (the one the meeting named as talking; the user's own lines under their name) and text. Empty until it has been made: each recording is transcribed on its own after its call ends, which takes a few minutes.")]
     async fn recording_transcript(&self, Parameters(args): Parameters<RecordingArgs>) -> Result<CallToolResult, McpError> {
         let Some(dir) = crate::call::record::dir_of(&args.id) else {
             return Err(McpError::invalid_params("no recording with that id", None));

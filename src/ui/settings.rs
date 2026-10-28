@@ -726,7 +726,7 @@ impl AppRoot {
             vec![setting_row(
                 theme,
                 "Record calls on this computer",
-                "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Transcripts come later, from the recordings.",
+                "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Each call is transcribed on this computer when it ends; the speech model (487 MB) is fetched once, as soon as this is on.",
                 record_toggle.into_any_element(),
             )],
         );

@@ -6,30 +6,54 @@
 //! time order as `transcript.vtt` with `<v Name>` voice tags, the form
 //! Teams' own transcripts take, so the app reads it like one of those.
 //!
-//! The model (whisper.cpp's ggml small.en, 487 MB) is fetched once into
-//! the data directory. The work runs on a thread of its own and reports
-//! through [`Progress`]; the GPU is used through Vulkan where there is
-//! one.
+//! Each recording is transcribed when its call ends, one at a time (they
+//! share the GPU) on a worker thread of their own; a card reads where
+//! one is through [`progress`]. The model (whisper.cpp's ggml small.en,
+//! 487 MB) is fetched once into the data directory, in the background
+//! as soon as recording is turned on, so a call's end never waits on it.
+//! The GPU is used through Vulkan where there is one.
 
 use anyhow::{Context as _, Result};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Mutex, MutexGuard};
 
 const MODEL_NAME: &str = "ggml-small.en.bin";
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin";
 const MODEL_SHA256: &str = "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d";
 const MODEL_BYTES: u64 = 487_614_201;
 
-/// Where the work is, for a card to show.
+/// Where a recording's transcript is, for a card to show.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Progress {
-    Starting,
-    /// Bytes of the model fetched so far, of the whole.
+    /// Waiting for the one before it.
+    Queued,
+    /// Waiting for the model: bytes of it fetched so far, of the whole.
     Downloading(u64, u64),
     /// Percent of the audio done.
     Transcribing(u8),
-    Done,
     Failed(String),
+}
+
+enum Job {
+    Model,
+    Transcribe(PathBuf),
+}
+
+/// The work asked for, and where each recording in it is. A recording
+/// leaves `status` when its transcript is written.
+struct Queue {
+    jobs: VecDeque<Job>,
+    status: BTreeMap<PathBuf, Progress>,
+    /// The model's download under way: bytes so far, of the whole.
+    fetching: Option<(u64, u64)>,
+    worker: bool,
+}
+
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { jobs: VecDeque::new(), status: BTreeMap::new(), fetching: None, worker: false });
+
+fn queue() -> MutexGuard<'static, Queue> {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The transcript file a recording directory gets.
@@ -41,44 +65,124 @@ fn model_path() -> PathBuf {
     crate::store::data_dir().join("models").join(MODEL_NAME)
 }
 
-/// Transcribe the recording in `dir` on a thread of its own, reporting
-/// into `progress`; `rt` fetches the model when it is not here yet.
-pub fn start(dir: PathBuf, rt: tokio::runtime::Handle, progress: Arc<Mutex<Progress>>) {
-    let set = {
-        let progress = progress.clone();
-        move |p: Progress| {
-            if let Ok(mut g) = progress.lock() {
-                *g = p;
-            }
+fn have_model() -> bool {
+    model_path().metadata().map(|m| m.len()).unwrap_or(0) == MODEL_BYTES
+}
+
+/// Fetch the model in the background, unless it is here or on its way.
+pub fn fetch_model() {
+    if have_model() || queue().jobs.iter().any(|j| matches!(j, Job::Model)) {
+        return;
+    }
+    push(Job::Model);
+}
+
+/// Transcribe the recording in `dir` (again, if it has a transcript)
+/// once the ones before it are done. Asking for one already waiting or
+/// under way does nothing.
+pub fn transcribe(dir: PathBuf) {
+    {
+        let mut q = queue();
+        if matches!(q.status.get(&dir), Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_))) {
+            return;
         }
-    };
-    let spawned = std::thread::Builder::new().name("teams-transcribe".into()).spawn(move || {
-        set(Progress::Starting);
-        let result = (|| -> Result<()> {
-            let model = rt.block_on(ensure_model(&set))?;
-            run(&dir, &model, &set)
-        })();
-        match result {
-            Ok(()) => set(Progress::Done),
-            Err(e) => {
-                log::warn!("transcribing {}: {e:#}", dir.display());
-                set(Progress::Failed(format!("{e:#}")));
-            }
+        q.status.insert(dir.clone(), Progress::Queued);
+    }
+    push(Job::Transcribe(dir));
+}
+
+/// At start: fetch the model, and transcribe every recording left
+/// without a transcript (the app closed before one was made).
+pub fn catch_up() {
+    fetch_model();
+    for entry in crate::call::record::entries() {
+        if !entry.has_transcript && entry.seconds > 0 {
+            transcribe(entry.dir);
         }
-    });
-    if let Err(e) = spawned {
-        if let Ok(mut g) = progress.lock() {
-            *g = Progress::Failed(format!("cannot start: {e}"));
+    }
+}
+
+/// Where the recording in `dir` is, when it is waiting, under way or
+/// failed; `None` once its transcript is written (or never asked for).
+pub fn progress(dir: &Path) -> Option<Progress> {
+    let q = queue();
+    match (q.status.get(dir)?, q.fetching) {
+        (Progress::Queued, Some((got, all))) => Some(Progress::Downloading(got, all)),
+        (p, _) => Some(p.clone()),
+    }
+}
+
+/// Every recording's [`progress`], for noticing a change.
+pub fn snapshot() -> Vec<(PathBuf, Progress)> {
+    queue().status.iter().map(|(d, p)| (d.clone(), p.clone())).collect()
+}
+
+fn push(job: Job) {
+    let mut q = queue();
+    q.jobs.push_back(job);
+    if q.worker {
+        return;
+    }
+    q.worker = true;
+    drop(q);
+    // A worker that cannot start leaves the jobs queued for the next ask.
+    if let Err(e) = std::thread::Builder::new().name("teams-transcribe".into()).spawn(work) {
+        log::warn!("transcribe: cannot start the worker: {e}");
+        queue().worker = false;
+    }
+}
+
+fn set(dir: &Path, p: Progress) {
+    queue().status.insert(dir.to_path_buf(), p);
+}
+
+fn work() {
+    loop {
+        let job = {
+            let mut q = queue();
+            match q.jobs.pop_front() {
+                Some(job) => job,
+                None => {
+                    q.worker = false;
+                    return;
+                }
+            }
+        };
+        match job {
+            Job::Model => {
+                if let Err(e) = ensure_model() {
+                    log::warn!("transcribe: fetching the model: {e:#}");
+                }
+            }
+            Job::Transcribe(dir) => match ensure_model().and_then(|model| run(&dir, &model)) {
+                Ok(()) => {
+                    queue().status.remove(&dir);
+                }
+                Err(e) => {
+                    log::warn!("transcribing {}: {e:#}", dir.display());
+                    set(&dir, Progress::Failed(format!("{e:#}")));
+                }
+            },
         }
     }
 }
 
 /// The model file, fetched and checked if it is not here already.
-async fn ensure_model(set: &(impl Fn(Progress) + Sync)) -> Result<PathBuf> {
+fn ensure_model() -> Result<PathBuf> {
     let path = model_path();
-    if path.metadata().map(|m| m.len()).unwrap_or(0) == MODEL_BYTES {
+    if have_model() {
         return Ok(path);
     }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().context("a runtime for the download")?;
+    queue().fetching = Some((0, MODEL_BYTES));
+    let fetched = rt.block_on(download(&path));
+    queue().fetching = None;
+    fetched?;
+    log::info!("transcribe: model at {}", path.display());
+    Ok(path)
+}
+
+async fn download(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -92,12 +196,11 @@ async fn ensure_model(set: &(impl Fn(Progress) + Sync)) -> Result<PathBuf> {
     let mut file = tokio::fs::File::create(&part).await?;
     let mut hasher = sha2::Sha256::new();
     let mut got = 0u64;
-    set(Progress::Downloading(0, MODEL_BYTES));
     while let Some(chunk) = resp.chunk().await.context("reading the model download")? {
         file.write_all(&chunk).await?;
         hasher.update(&chunk);
         got += chunk.len() as u64;
-        set(Progress::Downloading(got, MODEL_BYTES));
+        queue().fetching = Some((got, MODEL_BYTES));
     }
     file.flush().await?;
     drop(file);
@@ -106,9 +209,8 @@ async fn ensure_model(set: &(impl Fn(Progress) + Sync)) -> Result<PathBuf> {
         let _ = tokio::fs::remove_file(&part).await;
         anyhow::bail!("the model download did not match its checksum; try again");
     }
-    tokio::fs::rename(&part, &path).await?;
-    log::info!("transcribe: model at {}", path.display());
-    Ok(path)
+    tokio::fs::rename(&part, path).await?;
+    Ok(())
 }
 
 /// A spoken stretch of a track and who spoke it.
@@ -119,7 +221,8 @@ struct Cue {
     text: String,
 }
 
-fn run(dir: &Path, model: &Path, set: &(impl Fn(Progress) + Sync)) -> Result<()> {
+fn run(dir: &Path, model: &Path) -> Result<()> {
+    set(dir, Progress::Transcribing(0));
     let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).context("meta.json")?)?;
     let me = meta.get("me").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("Me").to_string();
     let speakers = read_speakers(&dir.join("speakers.jsonl"));
@@ -145,7 +248,7 @@ fn run(dir: &Path, model: &Path, set: &(impl Fn(Progress) + Sync)) -> Result<()>
                 cues.push(Cue { start_ms, end_ms, speaker, text });
             }
             done_ms += (to - from) as u64 * 1000 / 16_000;
-            set(Progress::Transcribing((done_ms * 100 / total_ms.max(1)).min(99) as u8));
+            set(dir, Progress::Transcribing((done_ms * 100 / total_ms.max(1)).min(99) as u8));
         }
     }
     cues.sort_by_key(|c| c.start_ms);

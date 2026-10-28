@@ -6,7 +6,8 @@
 //!
 //! The media threads hand what they have to a writer thread over a
 //! channel and never wait on the disk; the writer ends when the last
-//! handle goes, which is the call's end. Nothing is announced to the
+//! handle goes, which is the call's end, and the transcript is made
+//! from what it wrote (`transcribe`). Nothing is announced to the
 //! call: this is the user's own OBS, made convenient, off by default.
 
 use crate::call::media::SAMPLE_RATE;
@@ -96,11 +97,13 @@ pub fn start(request: Request) -> Option<Recorder> {
     let started = Instant::now();
     let dir = request.dir.clone();
     let spawned = std::thread::Builder::new().name("teams-record".into()).spawn(move || {
+        let dir = request.dir.clone();
         let mut writer = Writer::open(request);
         for tap in rx {
             writer.take(tap);
         }
         writer.finish();
+        crate::transcribe::transcribe(dir);
     });
     if let Err(e) = spawned {
         log::warn!("recording: cannot start the writer: {e}");
@@ -372,7 +375,7 @@ pub fn share_frame(dir: &Path, t_ms: u64) -> Option<Vec<u8>> {
 /// The blocks of a file this module wrote: (time ms, keyframe, NAL
 /// units). Reads the shape `Mkv` writes (8-byte sizes, unknown-size
 /// segment and clusters), nothing more general.
-fn read_blocks(data: &[u8]) -> Vec<(u64, bool, Vec<Vec<u8>>)> {
+pub(crate) fn read_blocks(data: &[u8]) -> Vec<(u64, bool, Vec<Vec<u8>>)> {
     fn vint(d: &[u8], at: usize) -> Option<(u64, usize)> {
         let first = *d.get(at)?;
         let len = first.leading_zeros() as usize + 1;

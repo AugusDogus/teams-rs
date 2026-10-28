@@ -1,13 +1,14 @@
 //! The Recordings view: the calls recorded on this computer (see
 //! `call::record`) as a grid of cards, each with the share's picture,
-//! the title, when and how long, and whether it has a transcript yet;
-//! opening one shows its transcript, or makes it (`transcribe`) with the
-//! progress on the card.
+//! the title, when and how long, and where its transcript is (each is
+//! made by `transcribe` when its call ends); opening one plays it, the
+//! shared screen beside the transcript, whose line being spoken is lit
+//! and kept in view, and whose times seek there.
 
 use super::*;
 use crate::call::record::Entry;
 use crate::transcribe::Progress;
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
 
 /// What the view keeps.
 #[derive(Default)]
@@ -15,11 +16,28 @@ pub(in crate::ui) struct Recorded {
     pub entries: Vec<Entry>,
     /// The recording open over the grid, by id.
     pub open: Option<String>,
-    /// Transcriptions under way (or just finished), by id.
-    pub jobs: HashMap<String, Arc<Mutex<Progress>>>,
+    /// The transcription queue as last drawn, to notice a change.
+    pub seen: Vec<(PathBuf, Progress)>,
     /// Transcripts read from disk, by id.
     pub transcripts: HashMap<String, Vec<crate::util::VttCue>>,
     pub tick_running: bool,
+    /// The open transcript's scroll, and its bar.
+    pub scroll: gpui::ScrollHandle,
+    pub bar: std::rc::Rc<ScrollbarState>,
+    /// The line last brought into view as it played.
+    pub followed: Option<usize>,
+    /// A recording that would not open in the player, by id: the error.
+    pub player_error: Option<(String, String)>,
+}
+
+/// The player's key for a recording, so the view knows its own.
+fn player_key(id: &str) -> String {
+    format!("recording:{id}")
+}
+
+/// A transcript line's start ("h:mm:ss") in ms.
+fn cue_ms(start: &str) -> Option<u64> {
+    start.split(':').try_fold(0u64, |acc, part| Some(acc * 60 + part.parse::<u64>().ok()?)).map(|s| s * 1000)
 }
 
 impl AppRoot {
@@ -29,12 +47,62 @@ impl AppRoot {
         self.view = AppView::Recordings;
         chat!(self).composer_focus_pending = true;
         self.recorded.entries = crate::call::record::entries();
+        self.recorded.seen = crate::transcribe::snapshot();
+        self.start_recorded_tick(cx);
         cx.notify();
     }
 
     fn open_recording(&mut self, id: &str, cx: &mut Context<Self>) {
         self.recorded.open = Some(id.to_string());
+        self.recorded.scroll = gpui::ScrollHandle::new();
+        self.recorded.followed = None;
+        self.recorded.player_error = None;
         self.load_local_transcript(id);
+        cx.notify();
+    }
+
+    /// Put the open recording in the player, paused at its start, unless
+    /// it is there already or would not open.
+    fn ensure_recording_player(&mut self, e: &Entry) {
+        let key = player_key(&e.id);
+        if self.video_player.as_ref().is_some_and(|v| v.url == key) || self.recorded.player_error.as_ref().is_some_and(|(id, _)| *id == e.id) {
+            return;
+        }
+        match crate::player::Player::open_recording(&e.dir) {
+            Ok(player) => {
+                player.set_volume(self.prefs.video_volume);
+                if std::env::var_os("TEAMS_MUTE_VIDEO").is_some() {
+                    player.set_muted(true);
+                }
+                self.video_player = Some(VideoPlayerView {
+                    title: e.title.clone(),
+                    url: key,
+                    poster: None,
+                    player: Some(player),
+                    loading: false,
+                    error: None,
+                    scrub_bounds: Default::default(),
+                    volume_bounds: Default::default(),
+                    inline: true,
+                });
+            }
+            Err(err) => self.recorded.player_error = Some((e.id.clone(), format!("{err:#}"))),
+        }
+    }
+
+    /// Stop a recording playing, when one is.
+    fn close_recording_player(&mut self) {
+        if self.video_player.as_ref().is_some_and(|v| v.url.starts_with("recording:")) {
+            self.video_player = None;
+        }
+    }
+
+    /// Play from a transcript line.
+    fn play_recording_from(&mut self, ms: u64, cx: &mut Context<Self>) {
+        if let Some(p) = self.video_player.as_mut().filter(|v| v.url.starts_with("recording:")).and_then(|v| v.player.as_mut()) {
+            p.seek(Duration::from_millis(ms));
+            p.play();
+        }
         cx.notify();
     }
 
@@ -45,19 +113,16 @@ impl AppRoot {
         }
     }
 
-    /// Start (or restart) the transcript of a recording.
+    /// Make the transcript of a recording again (or after a failure);
+    /// the one there stays up until the new one is written.
     fn transcribe_recording(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(dir) = crate::call::record::dir_of(id) else { return };
-        let progress = Arc::new(Mutex::new(Progress::Starting));
-        self.recorded.jobs.insert(id.to_string(), progress.clone());
-        self.recorded.transcripts.remove(id);
-        crate::transcribe::start(dir, self.rt.clone(), progress);
-        self.start_recorded_tick(cx);
+        crate::transcribe::transcribe(dir);
         cx.notify();
     }
 
-    /// Follow the jobs under way: the cards redraw with their progress,
-    /// and a finished one gets its transcript read.
+    /// While the view is up, follow the transcription queue: the cards
+    /// redraw when it moves, and a finished transcript is read.
     fn start_recorded_tick(&mut self, cx: &mut Context<Self>) {
         if self.recorded.tick_running {
             return;
@@ -66,25 +131,22 @@ impl AppRoot {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(400)).await;
             let keep = this.update(cx, |this, cx| {
-                let mut finished: Vec<String> = Vec::new();
-                let mut running = false;
-                for (id, p) in &this.recorded.jobs {
-                    match p.lock().map(|g| g.clone()).unwrap_or(Progress::Starting) {
-                        Progress::Done => finished.push(id.clone()),
-                        Progress::Failed(_) => {}
-                        _ => running = true,
-                    }
-                }
-                for id in finished {
-                    this.recorded.jobs.remove(&id);
-                    this.load_local_transcript(&id);
-                    this.recorded.entries = crate::call::record::entries();
-                }
-                cx.notify();
-                if !running {
+                if this.view != AppView::Recordings {
                     this.recorded.tick_running = false;
+                    this.close_recording_player();
+                    cx.notify();
+                    return false;
                 }
-                running
+                let now = crate::transcribe::snapshot();
+                if now != this.recorded.seen {
+                    this.recorded.seen = now;
+                    this.recorded.entries = crate::call::record::entries();
+                    if let Some(id) = this.recorded.open.clone() {
+                        this.load_local_transcript(&id);
+                    }
+                    cx.notify();
+                }
+                true
             });
             if !matches!(keep, Ok(true)) {
                 break;
@@ -97,6 +159,8 @@ impl AppRoot {
         let t = Theme::current(cx);
         if let Some(id) = self.recorded.open.clone() {
             if let Some(entry) = self.recorded.entries.iter().find(|e| e.id == id).cloned() {
+                self.ensure_recording_player(&entry);
+                self.follow_recording_cue(&entry);
                 return self.render_recording(&entry, &t, cx);
             }
             self.recorded.open = None;
@@ -106,7 +170,7 @@ impl AppRoot {
         if entries.is_empty() {
             let on = self.prefs.record_calls;
             return v_flex()
-                .flex_1()
+                .size_full()
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
@@ -121,18 +185,15 @@ impl AppRoot {
         for e in entries {
             grid = grid.child(self.recording_card(&e, &t, cx));
         }
-        div().id("recordings-grid").flex_1().min_h_0().overflow_y_scroll().child(grid).into_any_element()
+        div().id("recordings-grid").size_full().overflow_y_scroll().child(grid).into_any_element()
     }
 
     fn recording_card(&self, e: &Entry, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let id = e.id.clone();
-        let progress = self.recorded.jobs.get(&e.id).and_then(|p| p.lock().ok().map(|g| g.clone()));
+        let progress = crate::transcribe::progress(&e.dir);
         let status: String = match (&progress, e.has_transcript) {
-            (Some(Progress::Starting), _) => "Starting…".into(),
-            (Some(Progress::Downloading(got, all)), _) => format!("Fetching the model, {} of {} MB", got >> 20, all >> 20),
-            (Some(Progress::Transcribing(pct)), _) => format!("Transcribing, {pct}%"),
-            (Some(Progress::Failed(e)), _) => format!("Failed: {e}"),
-            (Some(Progress::Done), _) | (None, true) => "Transcript ready".into(),
+            (Some(p), _) => progress_label(p),
+            (None, true) => "Transcript ready".into(),
             (None, false) => "No transcript yet".into(),
         };
         let thumb = e.dir.join("share.png");
@@ -177,8 +238,8 @@ impl AppRoot {
 
     fn render_recording(&self, e: &Entry, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let id = e.id.clone();
-        let progress = self.recorded.jobs.get(&e.id).and_then(|p| p.lock().ok().map(|g| g.clone()));
-        let running = matches!(progress, Some(Progress::Starting | Progress::Downloading(..) | Progress::Transcribing(_)));
+        let progress = crate::transcribe::progress(&e.dir);
+        let running = matches!(progress, Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_)));
         let cues = self.recorded.transcripts.get(&e.id);
         let button = |id: &'static str, label: String, filled: bool| {
             div()
@@ -195,9 +256,8 @@ impl AppRoot {
                 .child(label)
         };
         let action_label = match &progress {
-            Some(Progress::Starting) => "Starting…".to_string(),
-            Some(Progress::Downloading(got, all)) => format!("Fetching the model, {} of {} MB", got >> 20, all >> 20),
-            Some(Progress::Transcribing(pct)) => format!("Transcribing, {pct}%"),
+            Some(p @ (Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_))) => progress_label(p),
+            Some(Progress::Failed(_)) => "Try again".to_string(),
             _ if cues.is_some() => "Transcribe again".to_string(),
             _ => "Transcribe".to_string(),
         };
@@ -211,6 +271,7 @@ impl AppRoot {
             .border_color(t.border)
             .child(button("rec-back", "Back".into(), false).on_click(cx.listener(|this, _, _, cx| {
                 this.recorded.open = None;
+                this.close_recording_player();
                 cx.notify();
             })))
             .child(div().flex_none().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).whitespace_nowrap().child(e.title.clone()))
@@ -220,7 +281,8 @@ impl AppRoot {
         } else {
             header = header.child(div().text_size(px(12.5)).text_color(t.text_secondary).child(action_label.clone()));
         }
-        let mut list = v_flex().id("rec-transcript").flex_1().min_h_0().overflow_y_scroll().px(px(18.)).py(px(12.)).gap(px(12.));
+        let current = self.recording_cue(e);
+        let mut list = v_flex().id("rec-transcript").size_full().overflow_y_scroll().track_scroll(&self.recorded.scroll).px(px(18.)).py(px(12.)).gap(px(4.));
         match (cues, &progress) {
             (_, Some(Progress::Failed(err))) => {
                 list = list.child(div().text_size(px(13.)).text_color(t.danger).child(err.clone()));
@@ -232,23 +294,33 @@ impl AppRoot {
                 for (n, cue) in cues.iter().enumerate() {
                     let name = cue.speaker.clone().unwrap_or_else(|| "Unknown".into());
                     let uid = self.names.iter().find(|(_, v)| **v == name).map(|(k, _)| k.clone());
+                    let ms = cue_ms(&cue.start);
+                    // The name and time play from this line; the words stay
+                    // selectable.
+                    let seek = div()
+                        .id(SharedString::from(format!("rec-cue-{n}")))
+                        .flex()
+                        .gap(px(8.))
+                        .items_baseline()
+                        .cursor_pointer()
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&name)))
+                        .child(div().text_size(px(11.)).text_color(if current == Some(n) { t.accent } else { t.text_ghost }).hover(|d| d.text_color(t.accent)).child(cue.start.clone()))
+                        .when_some(ms, |d, ms| d.on_click(cx.listener(move |this, _, _, cx| this.play_recording_from(ms, cx))));
                     list = list.child(
                         h_flex()
                             .items_start()
                             .gap(px(10.))
+                            .px(px(8.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .when(current == Some(n), |d| d.bg(t.overlay))
                             .child(div().pt(px(1.)).child(self.look().avatar_el(&self.shown_name(&name), &name, uid.as_deref(), 26.)))
                             .child(
                                 v_flex()
                                     .min_w_0()
                                     .flex_1()
                                     .gap(px(2.))
-                                    .child(
-                                        h_flex()
-                                            .gap(px(8.))
-                                            .items_baseline()
-                                            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&name)))
-                                            .child(div().text_size(px(11.)).text_color(t.text_ghost).child(cue.start.clone())),
-                                    )
+                                    .child(seek)
                                     .child(div().text_size(px(13.)).text_color(t.text_secondary).child(
                                         TextView::html(SharedString::from(format!("rec-vtt-{}-{n}", e.id.len())), super::html::escape_text(&cue.text)).selectable(true),
                                     )),
@@ -257,12 +329,83 @@ impl AppRoot {
                 }
             }
             (None, Some(_)) => {
-                list = list.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("Working on it…"));
+                list = list.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("The transcript shows here when it is made."));
             }
             (None, None) => {
-                list = list.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("No transcript yet. Transcribe makes one on this computer; the first time fetches the model (487 MB)."));
+                list = list.child(div().text_size(px(13.)).text_color(t.text_tertiary).child("No transcript yet. Transcribe makes one on this computer."));
             }
         }
-        v_flex().flex_1().min_h_0().child(header).child(list).into_any_element()
+        let target = crate::ui::scroll_target::ScrollTarget::from(&self.recorded.scroll);
+        let transcript = div().relative().flex_1().min_h_0().child(list).child(crate::ui::scrollbar::vertical(&target, &self.recorded.bar));
+        let key = player_key(&e.id);
+        let view = self.video_player.as_ref().filter(|v| v.url == key);
+        let controls = match (view, &self.recorded.player_error) {
+            (Some(view), _) => self.render_video_controls(view, false, cx),
+            (None, Some((_, err))) => div().px(px(18.)).py(px(12.)).text_size(px(12.5)).text_color(t.danger).child(format!("Cannot play this recording: {err}")).into_any_element(),
+            (None, None) => div().into_any_element(),
+        };
+        let body = if e.has_share {
+            // The shared screen with the controls under it, the transcript
+            // beside.
+            let mut picture = div().id("rec-picture").relative().flex_1().min_h_0().bg(gpui::black()).flex().items_center().justify_center();
+            picture = match self.player_frame.clone().filter(|_| view.is_some()) {
+                Some(img) => picture.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
+                None => picture.child(div().text_size(px(13.)).text_color(gpui::white().opacity(0.6)).child("Nothing was being shared at this point.")),
+            };
+            let picture = picture.on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.video_focus, cx);
+                    if let Some(p) = this.video_player.as_mut().filter(|v| v.url.starts_with("recording:")).and_then(|v| v.player.as_mut()) {
+                        p.toggle();
+                    }
+                    cx.notify();
+                }),
+            );
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .items_stretch()
+                .child(v_flex().flex_1().min_w_0().child(picture).child(controls).track_focus(&self.video_focus))
+                .child(v_flex().w(gpui::relative(0.4)).min_w(px(320.)).max_w(px(620.)).flex_none().border_l_1().border_color(t.border).child(transcript))
+                .into_any_element()
+        } else {
+            v_flex().flex_1().min_h_0().child(div().border_b_1().border_color(t.border).child(controls).track_focus(&self.video_focus)).child(transcript).into_any_element()
+        };
+        v_flex().size_full().child(header).child(body).into_any_element()
+    }
+
+    /// The transcript line being spoken where the recording is playing:
+    /// the last to start by then, once playback has begun.
+    fn recording_cue(&self, e: &Entry) -> Option<usize> {
+        let player = self.video_player.as_ref().filter(|v| v.url == player_key(&e.id))?.player.as_ref()?;
+        let at = player.position().as_millis() as u64;
+        if at == 0 && !player.is_playing() {
+            return None;
+        }
+        let cues = self.recorded.transcripts.get(&e.id)?;
+        cues.iter().rposition(|c| cue_ms(&c.start).is_some_and(|ms| ms <= at))
+    }
+
+    /// While it plays, bring each line to the top as it is reached.
+    fn follow_recording_cue(&mut self, e: &Entry) {
+        let playing = self.video_player.as_ref().filter(|v| v.url == player_key(&e.id)).and_then(|v| v.player.as_ref()).is_some_and(|p| p.is_playing());
+        // A line passed while paused (a seek) is brought up when play starts.
+        let current = self.recording_cue(e);
+        if let (true, Some(n)) = (playing, current) {
+            if current != self.recorded.followed {
+                self.recorded.scroll.scroll_to_top_of_item(n);
+                self.recorded.followed = current;
+            }
+        }
+    }
+}
+
+fn progress_label(p: &Progress) -> String {
+    match p {
+        Progress::Queued => "Waiting to transcribe".into(),
+        Progress::Downloading(got, all) => format!("Fetching the speech model, {} of {} MB", got >> 20, all >> 20),
+        Progress::Transcribing(pct) => format!("Transcribing, {pct}%"),
+        Progress::Failed(e) => format!("Failed: {e}"),
     }
 }

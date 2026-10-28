@@ -1918,6 +1918,10 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Self {
         let prefs = Prefs::load();
+        // A copy that doesn't persist leaves the recordings to the user's own.
+        if prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none() {
+            cx.background_spawn(async { crate::transcribe::catch_up() }).detach();
+        }
         let dark = prefers_dark(prefs.theme, cx);
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         Self::tint_links(cx);
@@ -2983,6 +2987,10 @@ impl AppRoot {
     pub(super) fn toggle_record_calls_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.record_calls = !self.prefs.record_calls;
         self.prefs.save();
+        // The speech model is fetched now, not when the first call ends.
+        if self.prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none() {
+            crate::transcribe::fetch_model();
+        }
         cx.notify();
     }
 
