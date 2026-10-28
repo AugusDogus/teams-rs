@@ -1430,6 +1430,8 @@ pub struct AppRoot {
     /// floated over the stage for a moment.
     call_reactions_open: bool,
     call_reaction_sent: Option<(String, std::time::Instant)>,
+    /// The call reactions' animations by `name@strip`; `None` while one loads.
+    call_reaction_anims: HashMap<String, Option<Arc<gpui::RenderImage>>>,
     /// User preferences (theme, meeting window).
     pub(super) prefs: Prefs,
     /// The settings page, when it's showing instead of the app.
@@ -2473,6 +2475,7 @@ impl AppRoot {
             call_camera_menu: false,
             call_reactions_open: false,
             call_reaction_sent: None,
+            call_reaction_anims: HashMap::new(),
             prefs,
             settings_page: None,
             settings_search,

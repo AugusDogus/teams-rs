@@ -1,5 +1,9 @@
 use super::*;
 
+/// How large a call reaction is drawn in the picker and over the stage.
+const PICKER_FACE: f32 = 24.;
+const FLOAT_FACE: f32 = 56.;
+
 /// The private preview's frames are cached under this key (apart from the
 /// call's own local preview, whose frames come from the send side).
 const PANEL_PREVIEW: usize = usize::MAX - 1;
@@ -912,6 +916,7 @@ impl AppRoot {
     pub(super) fn toggle_call_reactions(&mut self, cx: &mut Context<Self>) {
         self.call_reactions_open = !self.call_reactions_open;
         if self.call_reactions_open {
+            self.fetch_call_reaction_anims(cx);
             self.call_devices = None;
             self.call_video_panel = None;
             self.call_camera_menu = false;
@@ -927,6 +932,64 @@ impl AppRoot {
         self.call_reaction_sent = Some((name.to_string(), std::time::Instant::now()));
         self.call_reactions_open = false;
         cx.notify();
+    }
+
+    /// The CDN strip a call reaction is drawn from at `size`: its 50 px
+    /// frames in the picker, its 100 px ones floated over the stage, sharp
+    /// at twice the scale.
+    fn call_reaction_strip(size: f32) -> &'static str {
+        if size <= 25. { "50_anim_f" } else { "100_anim_f" }
+    }
+
+    /// A call reaction's face, animated as the official client's are once
+    /// its strip is in, the still picture until then.
+    fn call_reaction_face(&self, name: &str, size: f32) -> AnyElement {
+        let key = format!("{name}@{}", Self::call_reaction_strip(size));
+        match self.call_reaction_anims.get(&key) {
+            // gpui steps an image's frames only when the element has an id.
+            Some(Some(anim)) => gpui::img(gpui::ImageSource::Render(anim.clone())).id(SharedString::from(format!("call-reaction-{key}"))).size(px(size)).into_any_element(),
+            _ => self.reaction_face(name, size),
+        }
+    }
+
+    /// Load the call reactions' animations, for the picker and the float,
+    /// once each: the strip from the disk cache, else from the CDN.
+    fn fetch_call_reaction_anims(&mut self, cx: &mut Context<Self>) {
+        for strip in [Self::call_reaction_strip(PICKER_FACE), Self::call_reaction_strip(FLOAT_FACE)] {
+            for name in Self::CALL_REACTIONS {
+                let key = format!("{name}@{strip}");
+                if self.call_reaction_anims.contains_key(&key) {
+                    continue;
+                }
+                self.call_reaction_anims.insert(key.clone(), None);
+                let url = super::html::emoticon_asset_url(&reaction_art_key(name), strip);
+                let cache_key = format!("callreact-{key}");
+                let client = self.client.clone();
+                self.spawn_api(
+                    cx,
+                    async move {
+                        if let Some(cached) = store::load_image(&cache_key) {
+                            return emoji_strip_to_frames(&cached);
+                        }
+                        let fetched = client.fetch_public(&url).await?;
+                        let anim = emoji_strip_to_frames(&fetched)?;
+                        store::save_image(&cache_key, &fetched);
+                        Ok(anim)
+                    },
+                    move |this, result, cx| match result {
+                        Ok(anim) => {
+                            this.call_reaction_anims.insert(key, Some(anim));
+                            cx.notify();
+                        }
+                        Err(e) => {
+                            // Tried again the next time the picker opens.
+                            log::warn!("call reaction animation {key}: {e:#}");
+                            this.call_reaction_anims.remove(&key);
+                        }
+                    },
+                );
+            }
+        }
     }
 
     /// The reactions picker: the faces in a row over the button.
@@ -945,7 +1008,7 @@ impl AppRoot {
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover_bg))
                     .active(|d| d.opacity(0.65))
-                    .child(self.reaction_face(name, 24.))
+                    .child(self.call_reaction_face(name, PICKER_FACE))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -2346,7 +2409,7 @@ impl AppRoot {
                                 .absolute()
                                 .bottom(px(24.))
                                 .left(px(24.))
-                                .child(crate::ui::motion::pop_in("call-reaction-float", div().child(self.reaction_face(&name, 56.)), 0., 12.)),
+                                .child(crate::ui::motion::pop_in("call-reaction-float", div().child(self.call_reaction_face(&name, FLOAT_FACE)), 0., 12.)),
                         )
                     },
                 )

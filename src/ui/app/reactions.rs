@@ -960,13 +960,18 @@ pub(super) fn reaction_face(
 /// the official client shows for the reaction. A call's `applause` is a
 /// shortcut, not an emoticon: its art is `clappinghands`'s.
 pub(super) fn emoticon_art_url(key: &str) -> String {
-    let key = match super::html::split_tone(key) {
+    super::html::emoticon_asset_url(&reaction_art_key(key), "40_f")
+}
+
+/// The emoticon whose pictures a reaction is drawn with (see
+/// [`emoticon_art_url`]).
+pub(super) fn reaction_art_key(key: &str) -> String {
+    match super::html::split_tone(key) {
         ("like", Some(n)) => format!("yes-tone{n}"),
         ("like", None) => "yes".to_string(),
         ("applause", tone) => format!("clappinghands{}", tone.map(|n| format!("-tone{n}")).unwrap_or_default()),
         _ => key.to_string(),
-    };
-    super::html::emoticon_asset_url(&key, "40_f")
+    }
 }
 
 /// A key's Unicode from `unicode` (the catalog's), a toned key's from its
@@ -1075,9 +1080,43 @@ pub(super) fn emoji_strip_to_gif(strip: &[u8], matte: [u8; 3]) -> Result<Vec<u8>
     Ok(out)
 }
 
+/// A Teams emoticon sprite strip as an animation gpui plays with its
+/// alpha kept (a GIF's is 1-bit, so the GIFs above are matted onto the
+/// canvas): one frame per square, at the GIFs' pace.
+pub(super) fn emoji_strip_to_frames(strip: &[u8]) -> Result<Arc<gpui::RenderImage>> {
+    let img = image::load_from_memory(strip)?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h < w {
+        anyhow::bail!("emoji strip has unexpected dimensions {w}x{h}");
+    }
+    let frames: Vec<image::Frame> = (0..h / w)
+        .map(|i| {
+            let mut frame = image::imageops::crop_imm(&img, 0, i * w, w, w).to_image();
+            // gpui draws BGRA.
+            for pixel in frame.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            image::Frame::from_parts(frame, 0, 0, image::Delay::from_numer_denom_ms(40, 1))
+        })
+        .collect();
+    Ok(Arc::new(gpui::RenderImage::new(frames)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_strip_becomes_one_frame_per_square() {
+        let mut strip = image::RgbaImage::new(4, 12);
+        strip.put_pixel(0, 4, image::Rgba([10, 20, 30, 128]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(strip).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).expect("png");
+        let anim = emoji_strip_to_frames(&png).expect("frames");
+        assert_eq!(anim.frame_count(), 3);
+        // The second frame's corner, blue first and its alpha kept.
+        assert_eq!(anim.as_bytes(1).map(|b| b[..4].to_vec()), Some(vec![30, 20, 10, 128]));
+    }
 
     #[test]
     fn a_like_reaction_draws_the_plain_thumb() {
