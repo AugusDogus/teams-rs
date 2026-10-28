@@ -209,7 +209,7 @@ impl AppRoot {
         let mut roster = handle.roster_watch();
         self.call = Some(handle);
         self.call_muted = muted;
-        self.video_images.clear();
+        self.forget_video_images();
         self.call_connected_at = None;
         self.call_title = title;
         self.start_call_tick(cx);
@@ -627,7 +627,7 @@ impl AppRoot {
         self.enter(prev);
         self.panes[Pane::Meeting as usize].close();
         self.share_view.reset();
-        self.video_images.clear();
+        self.forget_video_images();
         self.close_call_window(cx);
         cx.notify();
     }
@@ -648,14 +648,14 @@ impl AppRoot {
             call.set_camera(self.call_camera.then(|| (self.call_camera_source.clone(), self.prefs.camera_background.clone())));
         }
         if !self.call_camera {
-            self.video_images.remove(&LOCAL_PREVIEW);
+            self.forget_video_image(LOCAL_PREVIEW);
         }
         cx.notify();
     }
 
     /// A private preview of the call's camera, under the chosen background.
     fn start_panel_preview(&mut self) -> VideoPanel {
-        self.video_images.remove(&PANEL_PREVIEW);
+        self.forget_video_image(PANEL_PREVIEW);
         VideoPanel::Preview(crate::call::media::CameraPreview::start(self.call_camera_source.clone(), self.prefs.camera_background.clone()))
     }
 
@@ -1264,8 +1264,29 @@ impl AppRoot {
         )
         .unwrap_or_else(|| image::ImageBuffer::new(1, 1));
         let img = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buf)]));
-        self.video_images.insert(slot, (frame.seq, img.clone()));
+        if let Some((_, old)) = self.video_images.insert(slot, (frame.seq, img.clone())) {
+            self.retired_images.push(old);
+        }
         img
+    }
+
+    /// Forget a slot's frame (its video went), and take it off the GPU.
+    fn forget_video_image(&mut self, slot: usize) {
+        if let Some((_, old)) = self.video_images.remove(&slot) {
+            self.retired_images.push(old);
+        }
+    }
+
+    /// Forget every slot's frame, as a call starts or ends.
+    fn forget_video_images(&mut self) {
+        self.retired_images.extend(self.video_images.drain().map(|(_, (_, img))| img));
+    }
+
+    /// Take the frames no longer shown out of every window's atlas.
+    pub(super) fn drop_retired_images(&mut self, window: &mut Window, cx: &mut App) {
+        for img in std::mem::take(&mut self.retired_images) {
+            cx.drop_image(img, Some(&mut *window));
+        }
     }
 
     /// Toggle mute on the active call.

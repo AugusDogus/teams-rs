@@ -1477,6 +1477,11 @@ pub struct AppRoot {
     /// GPU-ready images for the latest video frame per slot (keyed by slot,
     /// cached by frame seq so a repaint doesn't re-upload).
     video_images: HashMap<usize, (u64, Arc<gpui::RenderImage>)>,
+    /// Frames replaced in `video_images`, to take out of the windows'
+    /// texture atlases at the next render: gpui keeps every image it has
+    /// drawn until told to drop it, so a call's frames otherwise pile up
+    /// on the GPU (13 MiB a second for a played recording's share).
+    retired_images: Vec<Arc<gpui::RenderImage>>,
     /// When media came up, for the call timer.
     call_connected_at: Option<std::time::Instant>,
     /// The meeting chat beside the call: whether its panel is open, its
@@ -1752,7 +1757,7 @@ impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let app = self.app.clone();
         let content = app.update(cx, |app, cx| {
-            if app.prejoin.is_some() {
+            let content = if app.prejoin.is_some() {
                 let prejoin = app.render_prejoin(window, cx);
                 div().size_full().relative().child(prejoin).when_some(app.matting_setup.clone(), |d, s| d.child(app.render_matting_setup(&s, cx))).into_any_element()
             } else if app.call.is_some() {
@@ -1787,7 +1792,9 @@ impl Render for CallWindow {
                     .into_any_element()
             } else {
                 div().into_any_element()
-            }
+            };
+            app.drop_retired_images(window, cx);
+            content
         });
         super::chrome::window_frame(content, window, cx)
     }
@@ -2506,6 +2513,7 @@ impl AppRoot {
             call_sharing: false,
             call_share_requested: None,
             video_images: HashMap::new(),
+            retired_images: Vec::new(),
             call_connected_at: None,
             call_chat_open: false,
             call_people_open: false,
@@ -3243,6 +3251,7 @@ impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.enter(Pane::Main);
         self.player_frame = self.player_frame_image(window);
+        self.drop_retired_images(window, cx);
         self.chat_area_w = f32::from(window.viewport_size().width) - if self.sidebar_collapsed { 0. } else { self.prefs.sidebar_w };
         self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
