@@ -1,5 +1,6 @@
 pub mod client;
 pub mod mail;
+pub mod mail_filing;
 pub mod mail_rules;
 pub mod models;
 

@@ -169,17 +169,22 @@ The running app serves MCP (Streamable HTTP) on `127.0.0.1:7325/mcp` from
 `src/mcp.rs`. It reads (Teams, the calendar, mail through Graph in
 `crates/core/src/api/mail.rs`, and the calls recorded on this computer with
 their transcripts, `crates/call/src/call/record.rs` and
-`crates/call/src/transcribe.rs`), and its writes are drafts and inbox
-rules. `mail_create_draft` saves an email to Drafts (new, or a reply quoting the
+`crates/call/src/transcribe.rs`), and its writes are drafts, filing and
+inbox rules. `mail_create_draft` saves an email to Drafts (new, or a reply quoting the
 original, with local files attached, and pictures shown in an HTML body by
 `cid:` as inline attachments) for Augie to review and send, and
 `mail_update_draft` changes one in place as Graph's PATCH does (on a reply,
 a new body replaces only the text above the quote; anything that isn't a
-draft is refused). `mail_rules`, `mail_create_rule`, `mail_update_rule` and
+draft is refused). `mail_move` moves messages to a folder (`archive` among
+them), `mail_delete` moves them to Deleted Items (nothing is deleted for
+good) and `mail_mark_read` marks them, up to 100 a call, four requests at a
+time, each failure reported beside the rest (`src/mcp/filing.rs` over
+`crates/core/src/api/mail_filing.rs`; `api-probe mail-filing-roundtrip`
+checks them live on a draft of its own). `mail_rules`, `mail_create_rule`, `mail_update_rule` and
 `mail_delete_rule` manage Outlook's inbox rules (Graph `messageRules`, under
 `MailboxSettings.ReadWrite`; `src/mcp/rules.rs` over
 `crates/core/src/api/mail_rules.rs`), and `mail_create_folder` makes a folder
-for a rule to file into; `api-probe mail-rule-roundtrip` checks them live on
+for mail to be filed into; `api-probe mail-rule-roundtrip` checks them live on
 one disabled rule of its own. Nothing is ever sent,
 by Augie's decision: no tool posts to Teams or sends mail (the Graph token
 has no Mail.Send). Sign-in is the app's own

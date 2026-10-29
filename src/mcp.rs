@@ -9,8 +9,9 @@
 //! holds, a chat's messages, message search, an inline picture, the
 //! calendar, and mail (folders, a folder's messages, a search, one
 //! message, an attachment); mail drafts made and edited in Drafts for the
-//! user to send; and the inbox rules that file arriving mail, with the
-//! folders they file into (`rules`).
+//! user to send; mail already in the mailbox moved, archived, deleted to
+//! Deleted Items and marked read (`filing`); and the inbox rules that file
+//! arriving mail, with the folders they file into (`rules`).
 
 use std::{
     convert::Infallible,
@@ -34,6 +35,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::api::client::TeamsClient;
 
 pub mod auth;
+mod filing;
 mod rules;
 pub use auth::{ApprovalRequest, AuthStore, LinkedAgent};
 
@@ -508,9 +510,9 @@ struct TeamsMcp {
 }
 
 impl TeamsMcp {
-    /// Every tool: the Teams ones, the mail ones and the rule ones, one router.
+    /// Every tool: the Teams ones, the mail ones, the filing ones and the rule ones, one router.
     fn routers(&self) -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::tool_router() + Self::mail_router() + Self::rules_router()
+        Self::tool_router() + Self::mail_router() + Self::filing_router() + Self::rules_router()
     }
 }
 
@@ -792,10 +794,12 @@ impl ServerHandler for TeamsMcp {
              calendar_view for upcoming events, and mail_folders, mail_list, mail_search, mail_read and \
              mail_attachment for the mailbox. Most tools only read. The writes: mail_create_draft saves an \
              email (new, or a reply quoting the original, with attachments) to the Drafts folder for the user \
-             to review and send, and mail_update_draft changes a draft in place; mail_rules lists the inbox rules, \
+             to review and send, and mail_update_draft changes a draft in place; mail_move moves messages to a \
+             folder (archive among them), mail_delete moves them to Deleted Items (nothing is deleted for good), \
+             and mail_mark_read marks them read or unread; mail_rules lists the inbox rules, \
              mail_create_rule, mail_update_rule and mail_delete_rule make, change (including switching on or off) \
-             and delete them, and mail_create_folder makes a folder for a rule to move mail into. A rule acts on \
-             mail as it arrives, not on mail already in a folder. No tool sends mail or posts to Teams.",
+             and delete them, and mail_create_folder makes a folder for mail to be moved into. A rule acts on \
+             mail as it arrives; mail already in a folder is filed with mail_move. No tool sends mail or posts to Teams.",
         )
     }
 }

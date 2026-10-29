@@ -312,7 +312,7 @@ impl TeamsMcp {
         json_result(&serde_json::json!({ "deleted": id }))
     }
 
-    #[tool(description = "Make a mail folder, at the top level or inside parent, for a rule to move mail into. Returns its id and name. A folder of that name already under the same parent is refused.")]
+    #[tool(description = "Make a mail folder, at the top level or inside parent, for a rule or mail_move to file mail into. Returns its id and name. A folder of that name already under the same parent is refused.")]
     async fn mail_create_folder(&self, Parameters(args): Parameters<MailCreateFolderArgs>) -> Result<CallToolResult, McpError> {
         let folder_name = name(&args.name, "no folder was made")?;
         let parent = args.parent.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());

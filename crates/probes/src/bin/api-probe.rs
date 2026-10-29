@@ -168,6 +168,62 @@ async fn main() -> Result<()> {
             println!("deleted; {} rules after, the others unchanged", after.len());
             result?;
         }
+        "mail-filing-roundtrip" => {
+            // A draft of our own, marked unread and read (beside an id that
+            // doesn't exist, which must fail alone), archived, deleted to
+            // Deleted Items through the client's filing calls, then removed
+            // for good. No other message is named.
+            use teams_core::api::mail::{DraftBody, DraftKind, DraftRequest};
+            const NAME: &str = "zz-agent-test (safe to delete)";
+            struct Place {
+                parent_folder_id: String,
+                is_read: bool,
+                is_draft: bool,
+                subject: String,
+            }
+            let place = |id: String| {
+                let client = &client;
+                async move {
+                    let text = client.graph_get_raw(&format!("me/messages/{}?$select=parentFolderId,isRead,isDraft,subject", url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>())).await?;
+                    let v: serde_json::Value = serde_json::from_str(&text)?;
+                    let text_of = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+                    anyhow::Ok(Place { parent_folder_id: text_of("parentFolderId"), is_read: v["isRead"] == true, is_draft: v["isDraft"] == true, subject: text_of("subject") })
+                }
+            };
+            let draft = client
+                .mail_create_draft(&DraftRequest { kind: DraftKind::New, to: vec![], cc: vec![], subject: Some(NAME.into()), body: DraftBody::Text("A test of the filing tools.".into()), files: vec![] })
+                .await?;
+            println!("made draft {}", draft.id);
+            let mut id = draft.id.clone();
+            let result: Result<()> = async {
+                let missing = "AAMk-zz-agent-test-no-such-message".to_string();
+                let marked = client.mail_mark_read(&[id.clone(), missing.clone()], false).await;
+                anyhow::ensure!(marked.done == vec![id.clone()] && marked.failed.len() == 1 && marked.failed[0].id == missing, "unread batch wrong: {marked:?}");
+                println!("the missing id failed alone: {}", marked.failed[0].error.chars().take(80).collect::<String>());
+                anyhow::ensure!(!place(id.clone()).await?.is_read, "not marked unread");
+                let marked = client.mail_mark_read(std::slice::from_ref(&id), true).await;
+                anyhow::ensure!(marked.failed.is_empty() && place(id.clone()).await?.is_read, "not marked read: {marked:?}");
+                println!("marked unread, then read");
+                for folder in ["archive", "deleteditems"] {
+                    let folder_id = client.mail_folder_id(folder).await?;
+                    let moved = client.mail_move(std::slice::from_ref(&id), &folder_id).await;
+                    anyhow::ensure!(moved.failed.is_empty() && moved.done.len() == 1, "move to {folder} failed: {moved:?}");
+                    id = moved.done[0].new_id.clone();
+                    let at = place(id.clone()).await?;
+                    anyhow::ensure!(at.parent_folder_id == folder_id, "not in {folder} after the move");
+                    println!("moved to {folder} (new id {})", if id == moved.done[0].id { "the same" } else { "given" });
+                }
+                Ok(())
+            }
+            .await;
+            let at = place(id.clone()).await?;
+            anyhow::ensure!(at.is_draft && at.subject == NAME, "{id} is not the test draft; left alone");
+            let token = client.tokens().token(teams_core::consts::RES_GRAPH).await?;
+            let url = format!("https://graph.microsoft.com/v1.0/me/messages/{}", url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>());
+            let status = reqwest::Client::new().delete(&url).bearer_auth(token).send().await?.status();
+            println!("test draft removed: {status}");
+            result?;
+        }
         "graph" => {
             // A raw Graph GET, printed as it comes.
             let path = std::env::args().nth(2).context("graph <path-and-query>")?;
