@@ -111,6 +111,82 @@ async fn main() -> Result<()> {
             let status = reqwest::Client::new().delete(&url).bearer_auth(token).send().await?.status();
             println!("delete: {status}");
         }
+        "mail-rules" => {
+            // The inbox rules in run order, as the client reads them.
+            println!("{}", serde_json::to_string_pretty(&client.mail_rules().await?)?);
+        }
+        "mail-create-folder" => {
+            let name = std::env::args().nth(2).context("mail-create-folder <name> [parent]")?;
+            let parent = std::env::args().nth(3);
+            println!("{}", serde_json::to_string_pretty(&client.mail_create_folder(&name, parent.as_deref()).await?)?);
+        }
+        "mail-create-rule" => {
+            // One rule from a JSON spec: {"name", "enabled"?, "from"?, "sender"?,
+            // "subject"?, "body"?, "body_or_subject"?, "header"?, the same
+            // keys under "except"?, "move_to"? | "delete"?, "mark_read"?, "stop"?}.
+            use teams_core::api::mail::MailAddress;
+            use teams_core::api::mail_rules::{NewRule, RuleActions, RuleDisposition, RulePredicates};
+            let usage = "mail-create-rule <json spec>";
+            let spec: serde_json::Value = serde_json::from_str(&std::env::args().nth(2).context(usage)?).context(usage)?;
+            let words = |v: &serde_json::Value, k: &str| -> Vec<String> { v[k].as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(String::from)).collect()).unwrap_or_default() };
+            let predicates = |v: &serde_json::Value| RulePredicates {
+                from_addresses: words(v, "from").into_iter().map(|address| MailAddress { name: String::new(), address }).collect(),
+                sender_contains: words(v, "sender"),
+                subject_contains: words(v, "subject"),
+                body_contains: words(v, "body"),
+                body_or_subject_contains: words(v, "body_or_subject"),
+                header_contains: words(v, "header"),
+            };
+            let disposition = match (spec["move_to"].as_str(), spec["delete"] == true) {
+                (Some(folder), false) => RuleDisposition::MoveTo(folder.into()),
+                (None, true) => RuleDisposition::Delete,
+                (None, false) => RuleDisposition::Stay,
+                (Some(_), true) => anyhow::bail!("a rule either moves or deletes, not both"),
+            };
+            let rule = NewRule {
+                name: spec["name"].as_str().context("the spec needs a name")?.into(),
+                sequence: None,
+                enabled: spec["enabled"] != false,
+                conditions: predicates(&spec),
+                exceptions: predicates(&spec["except"]),
+                actions: RuleActions { disposition, mark_as_read: spec["mark_read"] == true, stop_processing_rules: spec["stop"] == true },
+            };
+            println!("{}", serde_json::to_string_pretty(&client.mail_create_rule(&rule).await?)?);
+        }
+        "graph-pages" => {
+            // A Graph GET followed through every @odata.nextLink: each item of
+            // each page's `value`, one JSON object per line.
+            let mut path = std::env::args().nth(2).context("graph-pages <path-and-query>")?;
+            loop {
+                let page: serde_json::Value = serde_json::from_str(&client.graph_get_raw(&path).await?)?;
+                for item in page["value"].as_array().into_iter().flatten() {
+                    println!("{item}");
+                }
+                match page["@odata.nextLink"].as_str() {
+                    Some(next) => path = next.trim_start_matches("https://graph.microsoft.com/v1.0/").to_string(),
+                    None => break,
+                }
+            }
+        }
+        "mail-move" | "mail-mark-read" => {
+            // Message ids, one per line on stdin: moved to a folder (an id, a
+            // well-known name or a top-level folder's name), or marked read.
+            use std::io::BufRead;
+            let ids: Vec<String> = std::io::stdin().lock().lines().map_while(Result::ok).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            let failed = if what == "mail-move" {
+                let folder = std::env::args().nth(2).context("mail-move <folder> < ids")?;
+                let filed = client.mail_move(&ids, &client.mail_folder_id(&folder).await?).await;
+                println!("moved {}", filed.done.len());
+                filed.failed
+            } else {
+                let filed = client.mail_mark_read(&ids, true).await;
+                println!("marked read {}", filed.done.len());
+                filed.failed
+            };
+            for miss in &failed {
+                println!("failed {}: {}", miss.id, miss.error);
+            }
+        }
         "mail-rule-roundtrip" => {
             // One disabled rule of our own, made, read back, changed and
             // deleted through the client's rule calls; every other rule is

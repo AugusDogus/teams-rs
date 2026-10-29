@@ -8994,6 +8994,7 @@ dependencies = [
  "teams-call",
  "teams-core",
  "tokio",
+ "url",
 ]
 
 [[package]]
