@@ -128,6 +128,13 @@ pub(super) fn build_sidebar(
                 let gb = b.preview == "general";
                 gb.cmp(&ga).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
             });
+            // A stub channel comes without its team's group: it is every
+            // channel's, so a sibling's serves.
+            if let Some(group) = channels.iter().find_map(|c| c.group_id.clone()) {
+                for c in channels.iter_mut().filter(|c| c.group_id.is_none()) {
+                    c.group_id = Some(group.clone());
+                }
+            }
             TeamVm {
                 id: t.id.clone(),
                 name: t.display_name.clone().unwrap_or_else(|| "Team".into()),
@@ -660,6 +667,40 @@ pub(super) fn thread_from_meetup_link(url: &str) -> Option<String> {
     decoded.starts_with("19:").then_some(decoded)
 }
 
+/// A channel's link, as the official client's "Copy link" makes it.
+pub(super) fn channel_link(channel_id: &str, name: &str, group_id: &str, tenant_id: &str) -> String {
+    let enc = |s: &str| {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect::<String>()
+    };
+    format!(
+        "https://teams.cloud.microsoft/l/channel/{}/{}?groupId={}&tenantId={}&ngc=true",
+        enc(channel_id),
+        enc(name),
+        enc(group_id),
+        enc(tenant_id)
+    )
+}
+
+/// The channel id inside a `/l/channel/<id>/<name>` link, from either of
+/// Teams' hosts.
+pub(super) fn channel_from_link(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    if !matches!(u.host_str(), Some("teams.cloud.microsoft" | "teams.microsoft.com")) {
+        return None;
+    }
+    let mut path = u.path_segments()?;
+    let (Some("l"), Some("channel"), Some(id)) = (path.next(), path.next(), path.next()) else {
+        return None;
+    };
+    let id = id.replace("%3a", ":").replace("%3A", ":").replace("%40", "@");
+    id.starts_with("19:").then_some(id)
+}
+
 /// How Graph words an RSVP, for grouping attendees.
 pub(super) fn response_group(response: &str) -> &'static str {
     match response {
@@ -814,6 +855,27 @@ mod delta_tests {
         let merged = merge_message_delta(existing, delta);
         assert_eq!(merged.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["100", "200", "300"]);
         assert_eq!(merged[0].html, "a-edited");
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn a_channel_link_is_the_official_clients_and_reads_back() {
+        let id = "19:YE4GrjM66xPsydTCdEEQH4g6Mc1dZXOxn4BFvFdM9EvB@thread.tacv2";
+        let link = channel_link(id, "Previews", "bba6bfe7-34a7-45f6-b262-6b7861e15d3f", "260954b1-221d-4084-8d22-48012f167824");
+        assert_eq!(
+            link,
+            "https://teams.cloud.microsoft/l/channel/19%3AYE4GrjM66xPsydTCdEEQH4g6Mc1dZXOxn4BFvFdM9EvB%40thread.tacv2/Previews?groupId=bba6bfe7-34a7-45f6-b262-6b7861e15d3f&tenantId=260954b1-221d-4084-8d22-48012f167824&ngc=true"
+        );
+        assert_eq!(channel_from_link(&link).as_deref(), Some(id));
+        assert_eq!(channel_link(id, "Q&A 2", "g", "t").split('/').nth(6), Some("Q%26A%202?groupId=g&tenantId=t&ngc=true"));
+        let classic = "https://teams.microsoft.com/l/channel/19%3aabc%40thread.skype/General?groupId=g&tenantId=t&ngc=true";
+        assert_eq!(channel_from_link(classic).as_deref(), Some("19:abc@thread.skype"));
+        assert_eq!(channel_from_link("https://example.com/l/channel/19%3Aabc%40thread.tacv2/x"), None);
+        assert_eq!(channel_from_link("https://teams.cloud.microsoft/l/meetup-join/19%3Aabc%40thread.v2/0"), None);
     }
 }
 

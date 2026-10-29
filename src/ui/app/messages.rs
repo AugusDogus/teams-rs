@@ -1506,8 +1506,14 @@ impl AppRoot {
                 }
                 if is_meeting_link(url) {
                     entity.update(cx, |this, cx| this.start_call(url, None, cx));
-                } else {
-                    cx.open_url(url);
+                    return;
+                }
+                // A channel we're in opens here; one we aren't, in the
+                // browser.
+                let channel = channel_from_link(url).and_then(|id| entity.read(cx).find_chat(&id).map(|c| (id, c.title.clone())));
+                match channel {
+                    Some((id, title)) => entity.update(cx, |this, cx| this.select_conversation(id, title, cx)),
+                    None => cx.open_url(url),
                 }
         };
         // Code blocks are drawn apart from the prose: the HTML renderer would

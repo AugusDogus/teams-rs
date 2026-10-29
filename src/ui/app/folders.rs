@@ -535,6 +535,20 @@ impl AppRoot {
                         .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(summary)),
                 );
                 menu = menu.child(sub_row(SubMenu::Notify, notify_row));
+                let link = self
+                    .find_chat(&m.id)
+                    .filter(|_| m.target == MenuTarget::Channel)
+                    .and_then(|c| Some(channel_link(&c.id, &c.title, c.group_id.as_deref()?, &self.tenant_id)));
+                if let Some(link) = link {
+                    menu = menu.child(menu::separator(&t));
+                    menu = menu.child(row("sidebar-menu-copy-link", "Copy link").on_hover(close_subs()).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.close_layer(overlay::Layer::SidebarMenu, cx);
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+                        }),
+                    ));
+                }
             }
         }
         let panel = |menu: gpui::Div| menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()));

@@ -935,6 +935,8 @@ pub struct AppRoot {
     rt: tokio::runtime::Handle,
     my_id: String,
     my_name: String,
+    /// The signed-in directory, for the links the app makes.
+    tenant_id: String,
     focus_handle: FocusHandle,
     /// The video player's focus, in its card or over the chat: Space
     /// toggles playback while it has it.
@@ -1921,6 +1923,7 @@ impl AppRoot {
         rt: tokio::runtime::Handle,
         my_id: String,
         my_name: String,
+        tenant_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -2228,6 +2231,7 @@ impl AppRoot {
             rt,
             my_id,
             my_name,
+            tenant_id,
             focus_handle: cx.focus_handle(),
             video_focus: cx.focus_handle(),
             video_focus_pending: false,

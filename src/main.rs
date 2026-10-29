@@ -57,6 +57,7 @@ fn main() -> Result<()> {
     };
     let my_id = session.user_id.clone();
     let my_name = session.display_name.clone().unwrap_or_default();
+    let tenant_id = session.tenant_id.clone();
 
     // 2. A tokio runtime drives all network I/O; GPUI awaits results via channels.
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -135,6 +136,7 @@ fn main() -> Result<()> {
                         handle.clone(),
                         my_id.clone(),
                         my_name.clone(),
+                        tenant_id.clone(),
                         window,
                         cx,
                     )
