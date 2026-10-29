@@ -54,6 +54,6 @@ if [ "$CMD" = test ]; then exit 0; fi
 
 echo "== fetch target/$PROFILE"
 mkdir -p "$ROOT/target/$PROFILE"
-rsync -az --info=stats0 --include='teams-client' --include='api-probe' --include='call-probe' --include='probe' --include='*.so' --exclude='*' \
+rsync -az --info=stats0 --include='teams-client' --include='api-probe' --include='call-probe' --include='video-probe' --include='probe' --include='*.so' --exclude='*' \
   "$HOST:$DIR/target/$PROFILE/" "$ROOT/target/$PROFILE/"
 ls -l --time-style=+%H:%M "$ROOT/target/$PROFILE/teams-client" | awk '{print $5, $6, $7}'

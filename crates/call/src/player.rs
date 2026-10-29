@@ -291,6 +291,20 @@ impl Resampler {
         self.pos -= consumed as f64;
     }
 
+    /// Take the sound as the decoder gives it, `channels` at `rate`, to
+    /// the device's `out_rate`. A track's header can leave its channels out
+    /// (a mono AAC track then reads as stereo, its samples taken in pairs,
+    /// so the sound and the clock on it ran at half speed); what comes out
+    /// of the decoder is the truth.
+    fn take_input(&mut self, rate: u32, channels: usize, out_rate: u32) {
+        let step = rate as f64 / out_rate as f64;
+        if channels.max(1) != self.in_channels || step != self.step {
+            self.in_channels = channels.max(1);
+            self.step = step;
+            self.clear();
+        }
+    }
+
     fn clear(&mut self) {
         self.pending.clear();
         self.pos = 0.0;
@@ -511,14 +525,20 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
         // Pictures go out as their time comes.
         if let Some((pts, _)) = decoding.ready.front() {
             let now = clock_ms(base_ms, &decoding.out, &wall_start, wall_elapsed_ms);
-            if *pts > now + 2 {
+            // The sound's clock stands still once its sound runs out, so a
+            // picture not yet due must not keep the file from being read
+            // then: it would wait for sound never decoded.
+            let starved = !at_eof && decoding.out.as_ref().is_some_and(|(a, _, _)| a.ring.lock().map(|r| r.len()).unwrap_or(0) / a.channels.max(1) < a.rate as usize / 10);
+            if *pts > now + 2 && !starved {
                 std::thread::sleep(Duration::from_millis((*pts - now).min(15)));
                 continue;
             }
-            let (pts, frame) = decoding.ready.pop_front().unwrap();
-            *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame);
-            shared.position_ms.store(pts, Ordering::Relaxed);
-            continue;
+            if *pts <= now + 2 {
+                let (pts, frame) = decoding.ready.pop_front().unwrap();
+                *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame);
+                shared.position_ms.store(pts, Ordering::Relaxed);
+                continue;
+            }
         }
 
         // Sound buffered well ahead: let it drain before decoding on.
@@ -573,7 +593,9 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
             match dec.decode(&packet) {
                 Ok(decoded) => {
                     let sb = sample_buf.get_or_insert_with(|| SampleBuffer::new(decoded.capacity() as u64, *decoded.spec()));
+                    let spec = *decoded.spec();
                     sb.copy_interleaved_ref(decoded);
+                    resampler.take_input(spec.rate, spec.channels.count(), audio_out.rate);
                     resampled.clear();
                     resampler.push(sb.samples(), &mut resampled);
                     if let Ok(mut ring) = audio_out.ring.lock() {
@@ -949,6 +971,20 @@ mod tests {
         r.push(&[0.0, 1.0, 2.0, 3.0, 4.0], &mut out);
         assert_eq!(out, vec![0.0, 0.0, 2.0, 2.0]);
         assert_eq!(r.pending, vec![4.0]);
+    }
+
+    #[test]
+    fn mono_sound_is_taken_as_the_decoder_gives_it() {
+        // Set up from a header that said nothing of channels: stereo.
+        let mut r = Resampler { step: 1.0, pos: 0.0, in_channels: 2, out_channels: 2, pending: Vec::new() };
+        let mono: Vec<f32> = (0..1024).map(|i| i as f32).collect();
+        let mut out = Vec::new();
+        r.take_input(48_000, 1, 48_000);
+        r.push(&mono, &mut out);
+        // Every mono sample is a frame on both channels: the sound keeps
+        // its length (it was half, taken in pairs).
+        assert_eq!(out.len(), 1023 * 2);
+        assert_eq!(&out[..4], &[0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]
