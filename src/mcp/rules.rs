@@ -6,7 +6,7 @@ use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, schemars
 use serde::{Deserialize, Serialize};
 
 use super::{failed, json_result, TeamsMcp};
-use crate::api::mail_rules::{MessageRule, NewRule, RuleActions, RuleDisposition, RuleEdit, RulePredicates};
+use crate::api::mail_rules::{MessageRule, NewRule, RuleActions, RuleDisposition, RuleEdit, RulePredicates, RuleProblem};
 
 /// What a message is matched by. A message matches when it meets every
 /// field given, and a field when any one of its entries does.
@@ -169,59 +169,38 @@ fn invalid(m: String) -> McpError {
     McpError::invalid_params(m, None)
 }
 
-/// A field's words, each trimmed; an empty one is refused (it would match
-/// every message).
-fn words(field: &str, list: Option<Vec<String>>, outcome: &str) -> Result<Vec<String>, McpError> {
-    let list = list.unwrap_or_default();
-    let mut out = Vec::with_capacity(list.len());
-    for w in list {
-        let w = w.trim();
-        if w.is_empty() {
-            return Err(invalid(format!("{field} has an empty entry, which would match every message; {outcome}")));
-        }
-        out.push(w.to_string());
-    }
-    Ok(out)
+/// A field's words, each trimmed (an empty one is refused by the rule's
+/// check).
+fn words(list: Option<Vec<String>>) -> Vec<String> {
+    list.unwrap_or_default().iter().map(|w| w.trim().to_string()).collect()
 }
 
-/// Conditions or exceptions as an agent writes them, each part checked.
+/// Conditions or exceptions as an agent writes them, senders read from
+/// "Name <address>".
 fn predicates(which: &str, arg: RulePredicatesArg, outcome: &str) -> Result<RulePredicates, McpError> {
-    let from_addresses = words(&format!("{which}.from_addresses"), arg.from_addresses, outcome)?
+    let from_addresses = words(arg.from_addresses)
         .iter()
         .map(|s| crate::api::mail::parse_address(s).ok_or_else(|| invalid(format!("{which}.from_addresses: \"{s}\" is not an email address; {outcome}"))))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(RulePredicates {
         from_addresses,
-        sender_contains: words(&format!("{which}.sender_contains"), arg.sender_contains, outcome)?,
-        subject_contains: words(&format!("{which}.subject_contains"), arg.subject_contains, outcome)?,
-        body_contains: words(&format!("{which}.body_contains"), arg.body_contains, outcome)?,
-        body_or_subject_contains: words(&format!("{which}.body_or_subject_contains"), arg.body_or_subject_contains, outcome)?,
-        header_contains: words(&format!("{which}.header_contains"), arg.header_contains, outcome)?,
+        sender_contains: words(arg.sender_contains),
+        subject_contains: words(arg.subject_contains),
+        body_contains: words(arg.body_contains),
+        body_or_subject_contains: words(arg.body_or_subject_contains),
+        header_contains: words(arg.header_contains),
     })
-}
-
-fn conditions(arg: RulePredicatesArg, outcome: &str) -> Result<RulePredicates, McpError> {
-    let p = predicates("conditions", arg, outcome)?;
-    if p.is_empty() {
-        return Err(invalid(format!("conditions name nothing to match, and a rule without conditions would act on every message; {outcome}")));
-    }
-    Ok(p)
 }
 
 fn actions(arg: RuleActionsArg, outcome: &str) -> Result<RuleActions, McpError> {
     let folder = arg.move_to_folder.map(|f| f.trim().to_string());
     let disposition = match (folder, arg.delete.unwrap_or(false)) {
-        (Some(f), _) if f.is_empty() => return Err(invalid(format!("actions.move_to_folder is empty; {outcome}"))),
         (Some(_), true) => return Err(invalid(format!("actions has both move_to_folder and delete; a message goes one place; {outcome}"))),
         (Some(f), false) => RuleDisposition::MoveTo(f),
         (None, true) => RuleDisposition::Delete,
         (None, false) => RuleDisposition::Stay,
     };
-    let actions = RuleActions { disposition, mark_as_read: arg.mark_as_read.unwrap_or(false), stop_processing_rules: arg.stop_processing_rules.unwrap_or(false) };
-    if !actions.does_something() {
-        return Err(invalid(format!("actions do nothing to a message: give move_to_folder, delete or mark_as_read; {outcome}")));
-    }
-    Ok(actions)
+    Ok(RuleActions { disposition, mark_as_read: arg.mark_as_read.unwrap_or(false), stop_processing_rules: arg.stop_processing_rules.unwrap_or(false) })
 }
 
 fn name(name: &str, outcome: &str) -> Result<String, McpError> {
@@ -232,16 +211,23 @@ fn name(name: &str, outcome: &str) -> Result<String, McpError> {
     Ok(name.to_string())
 }
 
-/// The rule the arguments describe, checked.
+fn refused(problem: RuleProblem, outcome: &str) -> McpError {
+    invalid(format!("{problem}; {outcome}"))
+}
+
+/// The rule the arguments describe, checked as teams-core checks every
+/// rule before it is made.
 fn new_rule(args: MailCreateRuleArgs) -> Result<NewRule, McpError> {
-    Ok(NewRule {
-        name: name(&args.name, NOT_MADE)?,
+    let rule = NewRule {
+        name: args.name.trim().to_string(),
         sequence: args.sequence,
         enabled: args.enabled.unwrap_or(true),
-        conditions: conditions(args.conditions, NOT_MADE)?,
+        conditions: predicates("conditions", args.conditions, NOT_MADE)?,
         exceptions: args.exceptions.map(|e| predicates("exceptions", e, NOT_MADE)).transpose()?.unwrap_or_default(),
         actions: actions(args.actions, NOT_MADE)?,
-    })
+    };
+    rule.check().map_err(|p| refused(p, NOT_MADE))?;
+    Ok(rule)
 }
 
 /// The change the arguments describe, checked, with the rule's id.
@@ -251,16 +237,14 @@ fn rule_edit(args: MailUpdateRuleArgs) -> Result<(String, RuleEdit), McpError> {
         return Err(invalid(format!("rule_id is empty; {NOT_CHANGED}")));
     }
     let edit = RuleEdit {
-        name: args.name.map(|n| name(&n, NOT_CHANGED)).transpose()?,
+        name: args.name.map(|n| n.trim().to_string()),
         sequence: args.sequence,
         enabled: args.enabled,
-        conditions: args.conditions.map(|c| conditions(c, NOT_CHANGED)).transpose()?,
+        conditions: args.conditions.map(|c| predicates("conditions", c, NOT_CHANGED)).transpose()?,
         exceptions: args.exceptions.map(|e| predicates("exceptions", e, NOT_CHANGED)).transpose()?,
         actions: args.actions.map(|a| actions(a, NOT_CHANGED)).transpose()?,
     };
-    if edit.is_empty() {
-        return Err(invalid(format!("no change given (name, sequence, enabled, conditions, exceptions or actions); {NOT_CHANGED}")));
-    }
+    edit.check().map_err(|p| refused(p, NOT_CHANGED))?;
     Ok((id, edit))
 }
 

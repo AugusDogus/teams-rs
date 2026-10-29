@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
-use super::mail::{MailAddress, MailFolder};
+use super::mail::{parse_address, MailAddress, MailFolder};
 
 const RULES: &str = "me/mailFolders/inbox/messageRules";
 
@@ -63,6 +63,36 @@ impl RulePredicates {
             && self.header_contains.is_empty()
     }
 
+    /// Every entry is something to match: no word empty (it would match
+    /// every message) and every sender an email address. `which` names
+    /// them in a refusal: "conditions" or "exceptions".
+    pub fn check(&self, which: &'static str) -> Result<(), RuleProblem> {
+        if let Some(a) = self.from_addresses.iter().find(|a| parse_address(&a.address).is_none()) {
+            return Err(RuleProblem::NotAnAddress { which, address: a.address.clone() });
+        }
+        for (field, words) in [
+            ("sender_contains", &self.sender_contains),
+            ("subject_contains", &self.subject_contains),
+            ("body_contains", &self.body_contains),
+            ("body_or_subject_contains", &self.body_or_subject_contains),
+            ("header_contains", &self.header_contains),
+        ] {
+            if words.iter().any(|w| w.trim().is_empty()) {
+                return Err(RuleProblem::EmptyWord { which, field });
+            }
+        }
+        Ok(())
+    }
+
+    /// Conditions as a rule needs them: checked, and at least one.
+    fn check_conditions(&self) -> Result<(), RuleProblem> {
+        self.check("conditions")?;
+        if self.is_empty() {
+            return Err(RuleProblem::NoConditions);
+        }
+        Ok(())
+    }
+
     /// Graph's `messageRulePredicates`, the kinds given only.
     pub fn to_graph(&self) -> serde_json::Value {
         let mut out = serde_json::Map::new();
@@ -110,6 +140,17 @@ impl RuleActions {
         self.disposition != RuleDisposition::Stay || self.mark_as_read
     }
 
+    /// Actions that do something, any folder named.
+    pub fn check(&self) -> Result<(), RuleProblem> {
+        if matches!(&self.disposition, RuleDisposition::MoveTo(f) if f.trim().is_empty()) {
+            return Err(RuleProblem::EmptyFolder);
+        }
+        if !self.does_something() {
+            return Err(RuleProblem::DoesNothing);
+        }
+        Ok(())
+    }
+
     /// Graph's `messageRuleActions`, with the folder's id.
     fn to_graph(&self, folder_id: Option<&str>) -> serde_json::Value {
         let mut out = serde_json::Map::new();
@@ -127,6 +168,47 @@ impl RuleActions {
         }
         serde_json::Value::Object(out)
     }
+}
+
+/// Why a rule, or a change to one, is refused before anything is made or
+/// changed. Each reads as the part of the rule at fault and what is wrong
+/// with it, in the field names the MCP tools take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuleProblem {
+    EmptyName,
+    /// A rule without conditions would act on every message.
+    NoConditions,
+    /// An empty word matches every message.
+    EmptyWord { which: &'static str, field: &'static str },
+    NotAnAddress { which: &'static str, address: String },
+    EmptyFolder,
+    /// Neither moves, deletes nor marks read.
+    DoesNothing,
+    /// A change that names nothing to change.
+    NoChange,
+}
+
+impl std::fmt::Display for RuleProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RuleProblem::EmptyName => write!(f, "name is empty"),
+            RuleProblem::NoConditions => write!(f, "conditions name nothing to match, and a rule without conditions would act on every message"),
+            RuleProblem::EmptyWord { which, field } => write!(f, "{which}.{field} has an empty entry, which would match every message"),
+            RuleProblem::NotAnAddress { which, address } => write!(f, "{which}.from_addresses: \"{address}\" is not an email address"),
+            RuleProblem::EmptyFolder => write!(f, "actions.move_to_folder is empty"),
+            RuleProblem::DoesNothing => write!(f, "actions do nothing to a message: give move_to_folder, delete or mark_as_read"),
+            RuleProblem::NoChange => write!(f, "no change given (name, sequence, enabled, conditions, exceptions or actions)"),
+        }
+    }
+}
+
+impl std::error::Error for RuleProblem {}
+
+fn check_name(name: &str) -> Result<(), RuleProblem> {
+    if name.trim().is_empty() {
+        return Err(RuleProblem::EmptyName);
+    }
+    Ok(())
 }
 
 /// A rule to make. `sequence` left out puts it after every other rule.
@@ -152,9 +234,41 @@ pub struct RuleEdit {
     pub actions: Option<RuleActions>,
 }
 
+impl NewRule {
+    /// A rule Outlook can be given: named, matching something (and
+    /// nothing by an empty word or a bad address), doing something.
+    pub fn check(&self) -> Result<(), RuleProblem> {
+        check_name(&self.name)?;
+        self.conditions.check_conditions()?;
+        self.exceptions.check("exceptions")?;
+        self.actions.check()
+    }
+}
+
 impl RuleEdit {
     pub fn is_empty(&self) -> bool {
         *self == RuleEdit::default()
+    }
+
+    /// A change that changes something, each part it gives checked as a
+    /// new rule's is ({} exceptions, taking them all off, among them).
+    pub fn check(&self) -> Result<(), RuleProblem> {
+        if self.is_empty() {
+            return Err(RuleProblem::NoChange);
+        }
+        if let Some(name) = &self.name {
+            check_name(name)?;
+        }
+        if let Some(conditions) = &self.conditions {
+            conditions.check_conditions()?;
+        }
+        if let Some(exceptions) = &self.exceptions {
+            exceptions.check("exceptions")?;
+        }
+        if let Some(actions) = &self.actions {
+            actions.check()?;
+        }
+        Ok(())
     }
 }
 
@@ -174,8 +288,10 @@ impl TeamsClient {
         serde_json::from_str(&text).context("parsing the rule")
     }
 
-    /// Make a rule; it runs on mail arriving from now on.
+    /// Make a rule; it runs on mail arriving from now on. One that
+    /// [`NewRule::check`] refuses is never sent.
     pub async fn mail_create_rule(&self, rule: &NewRule) -> Result<MessageRule> {
+        rule.check().map_err(|p| anyhow::anyhow!("{p}; no rule was made"))?;
         let sequence = match rule.sequence {
             Some(s) => s,
             None => self.mail_rules().await.context("listing the rules to put the new one last")?.iter().map(|r| r.sequence).max().unwrap_or(0) + 1,
@@ -196,7 +312,9 @@ impl TeamsClient {
     }
 
     /// Change a rule as Graph's PATCH does: the parts given, each whole.
+    /// A change that [`RuleEdit::check`] refuses is never sent.
     pub async fn mail_update_rule(&self, id: &str, edit: &RuleEdit) -> Result<MessageRule> {
+        edit.check().map_err(|p| anyhow::anyhow!("{p}; rule {id} was not changed"))?;
         let mut body = serde_json::Map::new();
         if let Some(name) = &edit.name {
             body.insert("displayName".into(), json!(name));
@@ -308,6 +426,47 @@ mod tests {
         assert_eq!(binned.to_graph(None), json!({ "delete": true }));
         assert!(binned.does_something());
         assert!(!RuleActions { stop_processing_rules: true, ..Default::default() }.does_something());
+    }
+
+    fn rule() -> NewRule {
+        NewRule {
+            name: "zz-agent-test".into(),
+            sequence: None,
+            enabled: false,
+            conditions: RulePredicates { subject_contains: vec!["pricing-dev".into()], ..Default::default() },
+            exceptions: RulePredicates::default(),
+            actions: RuleActions { mark_as_read: true, ..Default::default() },
+        }
+    }
+
+    #[test]
+    fn a_rule_that_would_match_everything_or_do_nothing_is_refused() {
+        assert_eq!(rule().check(), Ok(()));
+        let refused = |change: fn(&mut NewRule)| {
+            let mut r = rule();
+            change(&mut r);
+            r.check().expect_err("refused")
+        };
+        assert_eq!(refused(|r| r.name = " ".into()), RuleProblem::EmptyName);
+        assert_eq!(refused(|r| r.conditions = RulePredicates::default()), RuleProblem::NoConditions);
+        assert_eq!(refused(|r| r.conditions.subject_contains = vec![" ".into()]), RuleProblem::EmptyWord { which: "conditions", field: "subject_contains" });
+        assert_eq!(refused(|r| r.exceptions.header_contains = vec![String::new()]), RuleProblem::EmptyWord { which: "exceptions", field: "header_contains" });
+        assert_eq!(
+            refused(|r| r.conditions.from_addresses = vec![MailAddress { name: String::new(), address: "nobody".into() }]),
+            RuleProblem::NotAnAddress { which: "conditions", address: "nobody".into() }
+        );
+        assert_eq!(refused(|r| r.actions = RuleActions { disposition: RuleDisposition::MoveTo(" ".into()), ..Default::default() }), RuleProblem::EmptyFolder);
+        assert_eq!(refused(|r| r.actions = RuleActions { stop_processing_rules: true, ..Default::default() }), RuleProblem::DoesNothing);
+    }
+
+    #[test]
+    fn a_change_is_checked_part_by_part() {
+        assert_eq!(RuleEdit::default().check(), Err(RuleProblem::NoChange));
+        assert_eq!(RuleEdit { enabled: Some(false), ..Default::default() }.check(), Ok(()));
+        assert_eq!(RuleEdit { exceptions: Some(RulePredicates::default()), ..Default::default() }.check(), Ok(()));
+        assert_eq!(RuleEdit { conditions: Some(RulePredicates::default()), ..Default::default() }.check(), Err(RuleProblem::NoConditions));
+        assert_eq!(RuleEdit { name: Some(String::new()), ..Default::default() }.check(), Err(RuleProblem::EmptyName));
+        assert_eq!(RuleEdit { actions: Some(RuleActions::default()), ..Default::default() }.check(), Err(RuleProblem::DoesNothing));
     }
 
     #[test]
