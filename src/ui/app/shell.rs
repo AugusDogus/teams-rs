@@ -1,4 +1,5 @@
 use super::*;
+use teams_model::sidebar::SidebarTree;
 
 impl AppRoot {
     /// See [`Look::name_clip`].
@@ -14,10 +15,6 @@ impl AppRoot {
     /// See [`Look::chat_title_el`].
     pub(super) fn chat_title_el(&self, chat: &ChatVm) -> AnyElement {
         self.look().chat_title_el(chat)
-    }
-
-    pub(super) fn is_expanded(&self, key: &str) -> bool {
-        self.expanded.get(key).copied().unwrap_or(true)
     }
 
     pub(super) fn expanded_or(&self, key: &str, default: bool) -> bool {
@@ -165,21 +162,7 @@ impl AppRoot {
     /// Chats and channels whose title has the sidebar field's text, chats
     /// first, for the list while filtering and for the keyboard.
     pub(super) fn sidebar_matches(&self) -> Vec<ChatVm> {
-        let q = self.sidebar_filter.trim().to_lowercase();
-        if q.is_empty() {
-            return Vec::new();
-        }
-        let mut seen: HashSet<String> = HashSet::new();
-        self.folders
-            .iter()
-            .flat_map(|f| f.chats.iter())
-            .chain(self.recent.iter())
-            .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
-            .filter(|c| c.title.to_lowercase().contains(&q))
-            .filter(|c| seen.insert(c.id.clone()))
-            .take(40)
-            .cloned()
-            .collect()
+        self.sidebar_tree().matches()
     }
 
     fn sidebar_filter_active(&self) -> bool {
@@ -207,76 +190,20 @@ impl AppRoot {
         self.select_conversation(id, title, cx);
     }
 
-    /// A channel's row with a mute set here (its own or its team's) shown
-    /// as the service's would be.
-    fn with_local_mute(&self, mut c: ChatVm) -> ChatVm {
-        c.muted = c.muted || self.locally_muted(&c.id);
-        c
+    /// The sidebar's chat tree, for [`SidebarTree`]'s rows and matches.
+    fn sidebar_tree(&self) -> SidebarTree<'_> {
+        SidebarTree {
+            folders: &self.folders,
+            recent: &self.recent,
+            teams: &self.teams,
+            expanded: &self.expanded,
+            recent_shown: self.recent_shown,
+            filter: &self.sidebar_filter,
+        }
     }
 
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
-        if self.sidebar_filter_active() {
-            // Filtering: just the matches, channels marked as such.
-            return self
-                .sidebar_matches()
-                .into_iter()
-                .map(|c| if sync::is_channel(&c.id) { SideRow::Channel(self.with_local_mute(c)) } else { SideRow::Conv(c) })
-                .collect();
-        }
-        let mut rows = Vec::new();
-
-        for f in &self.folders {
-            rows.push(SideRow::Section {
-                key: f.id.clone(),
-                label: f.name.clone(),
-                expanded: self.is_expanded(&f.id),
-            });
-            if self.is_expanded(&f.id) {
-                rows.extend(f.chats.iter().cloned().map(SideRow::Conv));
-            }
-        }
-        rows.push(SideRow::Section {
-            key: "__recent".into(),
-            label: "Recent".into(),
-            expanded: self.is_expanded("__recent"),
-        });
-        if self.is_expanded("__recent") {
-            rows.extend(
-                self.recent
-                    .iter()
-                    .take(self.recent_shown)
-                    .cloned()
-                    .map(SideRow::Conv),
-            );
-            let remaining = self.recent.len().saturating_sub(self.recent_shown);
-            if remaining > 0 {
-                rows.push(SideRow::ShowMore { remaining });
-            }
-        }
-
-        if !self.teams.is_empty() {
-            rows.push(SideRow::Section {
-                key: "__teams".into(),
-                label: "Teams and channels".into(),
-                expanded: self.expanded_or("__teams", true),
-            });
-            if self.expanded_or("__teams", true) {
-                for t in &self.teams {
-                    let channels: Vec<ChatVm> = t.channels.iter().cloned().map(|c| self.with_local_mute(c)).collect();
-                    rows.push(SideRow::Team {
-                        id: t.id.clone(),
-                        name: t.name.clone(),
-                        expanded: self.expanded_or(&t.id, false),
-                        unread: channels.iter().any(|c| c.unread && !c.muted),
-                        muted: self.team_muted(&t.id),
-                    });
-                    if self.expanded_or(&t.id, false) {
-                        rows.extend(channels.into_iter().map(SideRow::Channel));
-                    }
-                }
-            }
-        }
-        rows
+        self.sidebar_tree().rows(&|id| self.locally_muted(id), &|id| self.team_muted(id))
     }
 
     /// Beside the chat's title: a person's presence, or a group's member

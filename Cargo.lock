@@ -8974,6 +8974,7 @@ dependencies = [
  "symphonia",
  "teams-call",
  "teams-core",
+ "teams-model",
  "tokio",
  "url",
  "uuid",
@@ -9030,6 +9031,17 @@ dependencies = [
  "log",
  "ort",
  "teams-matting",
+]
+
+[[package]]
+name = "teams-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "teams-core",
+ "url",
 ]
 
 [[package]]

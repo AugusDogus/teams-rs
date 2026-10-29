@@ -1,0 +1,15 @@
+[package]
+name = "teams-model"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "The Teams client's UI model: the sidebar, chats, messages and events as the app shows them, built from the API's payloads. Nothing here draws"
+
+[dependencies]
+teams-core = { path = "../core" }
+serde.workspace = true
+chrono.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

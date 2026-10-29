@@ -1,4 +1,11 @@
-use super::*;
+//! Message HTML: Teams' markup made ready for the renderer (emoji as
+//! Fluent pictures, mentions as links, pictures lifted out), and ours made
+//! into the markup the official clients send.
+
+use std::collections::HashMap;
+
+use crate::types::MsgImage;
+use crate::util::html_to_text;
 
 /// Render reaction badges (Fluent emoji image + count) as a small row.
 /// Clicking a badge toggles your own reaction of that kind; yours is tinted.
@@ -8,7 +15,7 @@ use super::*;
 /// HTML is made in many places.
 static EMOJI: std::sync::RwLock<Vec<(String, String, String)>> = std::sync::RwLock::new(Vec::new());
 
-pub(super) fn set_emoji_table(mut table: Vec<(String, String, String)>) {
+pub fn set_emoji_table(mut table: Vec<(String, String, String)>) {
     table.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
     *EMOJI.write().unwrap_or_else(|e| e.into_inner()) = table;
 }
@@ -57,7 +64,7 @@ fn known_emoji<'a>(table: &'a [(String, String, String)], text: &str) -> Option<
 
 /// Bare Unicode emoji in the text (ours, and other clients' plain text)
 /// drawn as the Fluent pictures the markup ones get.
-pub(super) fn emoji_to_fluent(html: &str) -> String {
+pub fn emoji_to_fluent(html: &str) -> String {
     let table = EMOJI.read().unwrap_or_else(|e| e.into_inner());
     if table.is_empty() {
         return html.to_string();
@@ -84,7 +91,7 @@ pub(super) fn emoji_to_fluent(html: &str) -> String {
 /// official client sends (captured 2026-10-16), the picture 20px square
 /// from its asyncgw object. A `:name:` that is no custom emoji stays as
 /// typed.
-pub(super) fn custom_emoji_to_teams_markup(html: &str, custom: &[crate::api::models::Emoticon]) -> String {
+pub fn custom_emoji_to_teams_markup(html: &str, custom: &[crate::api::models::Emoticon]) -> String {
     if custom.is_empty() || !html.contains(':') {
         return html.to_string();
     }
@@ -121,17 +128,17 @@ pub(super) fn custom_emoji_to_teams_markup(html: &str, custom: &[crate::api::mod
 /// face and the "crossedfingers" hand), and a glyph alone means the first;
 /// the one picked is kept here, as the web client's box keeps it in its
 /// picture.
-pub(super) type EmojiPicks = HashMap<String, String>;
+pub type EmojiPicks = HashMap<String, String>;
 
 /// `glyph` without the emoji variation selector, so a glyph matched with
 /// or without it finds its pick.
-pub(super) fn bare_glyph(glyph: &str) -> String {
+pub fn bare_glyph(glyph: &str) -> String {
     glyph.chars().filter(|c| *c != '\u{FE0F}').collect()
 }
 
 /// The emoticons drawn in a message's (processed) HTML, as picks: each
 /// picture's glyph and the key its artwork is filed under.
-pub(super) fn emoji_picks_in(html: &str) -> EmojiPicks {
+pub fn emoji_picks_in(html: &str) -> EmojiPicks {
     let mut picks = EmojiPicks::new();
     let mut rest = html;
     while let Some(start) = rest.find("<img") {
@@ -151,7 +158,7 @@ pub(super) fn emoji_picks_in(html: &str) -> EmojiPicks {
 /// emoticon span, as captured 2026-10-27), so they draw
 /// their artwork for ours as they do for their own; a glyph picked as one
 /// of the emoticons sharing it goes as that one.
-pub(super) fn emoji_to_teams_markup(html: &str, picks: &EmojiPicks) -> String {
+pub fn emoji_to_teams_markup(html: &str, picks: &EmojiPicks) -> String {
     let table = EMOJI.read().unwrap_or_else(|e| e.into_inner());
     if table.is_empty() {
         return html.to_string();
@@ -190,7 +197,7 @@ pub(super) fn emoji_to_teams_markup(html: &str, picks: &EmojiPicks) -> String {
 /// `alt` when the key is unusable); AMS/asyncgw images are removed from the
 /// text (their object id is returned so they can be fetched and rendered as
 /// real images).
-pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
+pub fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
     // Mentions become links the renderer colours (their href is inert), and
     // the composer's spacing spans are unwrapped: a lone space inside its
     // own span is dropped by the renderer, which glued "Adrian Pierce"
@@ -300,7 +307,7 @@ pub(super) fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
 /// render as the real Teams artwork instead of relying on an emoji font. The
 /// span's `type` key doubles as the CDN asset id; the Unicode inner text is
 /// kept as `alt`, which is also the fallback when the key can't be parsed.
-pub(super) fn rewrite_emoticon_spans(html: &str) -> String {
+pub fn rewrite_emoticon_spans(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(start) = rest.find("<span") {
@@ -350,7 +357,7 @@ pub(super) fn rewrite_emoticon_spans(html: &str) -> String {
 /// `<span itemtype="http://schema.skype.com/Mention" itemid="N">Name</span>`
 /// becomes `<a href="mention:N">Name</a>`: the renderer colours links, and
 /// the href is intercepted so it never opens.
-pub(super) fn mentions_to_links(html: &str) -> String {
+pub fn mentions_to_links(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(start) = rest.find("<span") {
@@ -376,7 +383,7 @@ pub(super) fn mentions_to_links(html: &str) -> String {
 
 /// Unwrap `<span style="font-size:inherit">…</span>` (the composer's
 /// wrapper around plain runs), when it holds no further span.
-pub(super) fn unwrap_spacing_spans(html: &str) -> String {
+pub fn unwrap_spacing_spans(html: &str) -> String {
     const OPEN: &str = r#"<span style="font-size:inherit">"#;
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
@@ -417,14 +424,14 @@ fn keep_nbsp_after_breaks(html: &str) -> String {
 }
 
 /// Where a picture was pulled out of the text, until its padding is dealt with.
-pub(super) const PICTURE_MARK: &str = "<!--picture-->";
+pub const PICTURE_MARK: &str = "<!--picture-->";
 /// The composer's blank line.
-pub(super) const BLANK_LINE: &str = "<p>&nbsp;</p>";
+pub const BLANK_LINE: &str = "<p>&nbsp;</p>";
 
 /// Remove the blank paragraphs directly before and after each picture
 /// mark; the marks stay, for the transcript to draw each picture where it
 /// was (`split_pictures`).
-pub(super) fn strip_picture_padding(html: &str) -> String {
+pub fn strip_picture_padding(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(at) = rest.find(PICTURE_MARK) {
@@ -463,7 +470,7 @@ pub(super) fn strip_picture_padding(html: &str) -> String {
 /// picture sat in by itself leaves nothing behind (its opening tag would
 /// end the piece before, its closing tag begin the piece after); a
 /// picture inside a line of text leaves the text's two halves.
-pub(super) fn split_pictures(html: &str) -> Vec<String> {
+pub fn split_pictures(html: &str) -> Vec<String> {
     html.split(PICTURE_MARK)
         .map(|piece| {
             let mut p = piece.trim();
@@ -526,7 +533,7 @@ mod picture_split_tests {
 
 /// Whether processed message `html` is nothing but emoji pictures. The text
 /// alone cannot tell: `html_to_text` reads a picture as its character.
-pub(super) fn emoji_only(html: &str) -> bool {
+pub fn emoji_only(html: &str) -> bool {
     html.contains("/emoticons/") && html_to_text(&without_emoji_pictures(html)).trim().is_empty()
 }
 
@@ -553,14 +560,14 @@ const FLUENT_PICTURE_START: &str = "<span><img src=\"https://statics.teams.cdn.o
 
 /// An inline Fluent emoji picture for the HTML renderer, wrapped so it flows
 /// with the text around it; `alt` is the Unicode fallback.
-pub(super) fn fluent_emoji_img(key: &str, unicode: &str) -> String {
+pub fn fluent_emoji_img(key: &str, unicode: &str) -> String {
     format!(r#"<span><img src="{}" width="20" height="20" alt="{unicode}"></span>"#, emoticon_asset_url(key, "20_f"))
 }
 
 /// An emoticon key split from its skin tone: `yes-tone1` is `yes` at tone
 /// 1 (the lightest of five), as the web client names a toned emoji or
 /// reaction.
-pub(super) fn split_tone(key: &str) -> (&str, Option<u8>) {
+pub fn split_tone(key: &str) -> (&str, Option<u8>) {
     match key.rsplit_once("-tone") {
         Some((base, tone)) if !base.is_empty() => match tone.parse::<u8>() {
             Ok(n) if (1..=5).contains(&n) => (base, Some(n)),
@@ -574,14 +581,14 @@ pub(super) fn split_tone(key: &str) -> (&str, Option<u8>) {
 /// `40_anim_f`. A toned key's picture is the base's at that tone, which
 /// the CDN files as `_s2` to `_s6` (checked 2026-09-28: `_s1` does not
 /// exist, `_s2` is the lightest).
-pub(super) fn emoticon_asset_url(key: &str, frame: &str) -> String {
+pub fn emoticon_asset_url(key: &str, frame: &str) -> String {
     let (base, tone) = split_tone(key);
     let suffix = tone.map(|n| format!("_s{}", n + 1)).unwrap_or_default();
     format!("https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{base}/default/{frame}{suffix}.png")
 }
 
 /// `glyph` at skin tone `n` (1 to 5): the Unicode modifier appended.
-pub(super) fn toned_glyph(glyph: &str, n: u8) -> String {
+pub fn toned_glyph(glyph: &str, n: u8) -> String {
     match char::from_u32(0x1F3FA + u32::from(n)) {
         Some(modifier) => format!("{glyph}{modifier}"),
         None => glyph.to_string(),
@@ -593,7 +600,7 @@ pub(super) fn toned_glyph(glyph: &str, n: u8) -> String {
 /// composer's `[image N]` token (N from 1, in order), and the tag each
 /// goes back out as, rebuilt from its record, so an edit keeps the
 /// pictures it does not take out.
-pub(super) fn lift_pictures(html: &str, images: &[MsgImage]) -> (String, Vec<String>) {
+pub fn lift_pictures(html: &str, images: &[MsgImage]) -> (String, Vec<String>) {
     let mut out = String::with_capacity(html.len());
     let mut tags = Vec::new();
     let mut rest = html;
@@ -628,7 +635,7 @@ pub(super) fn lift_pictures(html: &str, images: &[MsgImage]) -> (String, Vec<Str
 
 /// The tag a picture goes out as, the official client's AMSImage markup,
 /// sized as it sends: 250 tall at most.
-pub(super) fn ams_image_tag(id: &str, ext: &str, dims: Option<(f32, f32)>) -> String {
+pub fn ams_image_tag(id: &str, ext: &str, dims: Option<(f32, f32)>) -> String {
     let (w, h) = dims.unwrap_or((300., 200.));
     let (w, h) = if h > 250. { (w * 250. / h, 250.) } else { (w, h) };
     format!(
@@ -637,14 +644,14 @@ pub(super) fn ams_image_tag(id: &str, ext: &str, dims: Option<(f32, f32)>) -> St
 }
 
 /// Extract the AMS object id from an image src (`.../objects/<id>/views/...`).
-pub(super) fn ams_object_id(src: &str) -> Option<String> {
+pub fn ams_object_id(src: &str) -> Option<String> {
     let after = src.split("/objects/").nth(1)?;
     let id = after.split('/').next()?;
     (!id.is_empty()).then(|| id.to_string())
 }
 
 /// Extract an HTML attribute value (double-quoted) from a tag string.
-pub(super) fn attr(tag: &str, name: &str) -> Option<String> {
+pub fn attr(tag: &str, name: &str) -> Option<String> {
     let key = format!("{name}=\"");
     let start = tag.find(&key)? + key.len();
     let end = tag[start..].find('"')? + start;
@@ -654,7 +661,7 @@ pub(super) fn attr(tag: &str, name: &str) -> Option<String> {
 /// Unicode fallback for a reaction key (used if the bundled image is missing).
 /// An invisible layer that notes its (its parent's) painted bounds.
 /// Escape text embedded into message HTML (a reply quote's author/preview).
-pub(super) fn escape_text(s: &str) -> String {
+pub fn escape_text(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 

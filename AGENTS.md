@@ -98,7 +98,7 @@ A cargo workspace; a change rebuilds only the crate it is in and those
 built on it, so the backend is kept apart from the UI:
 
 ```
-src/                 teams-client: the app (a binary; builds on the two below)
+src/                 teams-client: the app (a binary; builds on core, model and call)
   main.rs            entry: load session or run login, start tokio + GPUI
   theme.rs           vendored Waku palette (Theme::current(cx) for colors)
   ui/
@@ -113,13 +113,15 @@ crates/core/         teams-core: the backend, nothing that draws
   src/notes/         meeting notes (Loop pages)
   src/util.rs        HTML->text + timestamp helpers
   src/store.rs       the on-disk cache and data dirs
+crates/model/        teams-model: the UI model, nothing that draws (view models,
+                     message HTML, sidebar rows); the app re-exports it by old names
 crates/call/         teams-call: calls and media, recordings, transcripts
 crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
 crates/matting*/     the camera's person matting (and its NVIDIA helper)
 ```
 
-The app and the call crate name the backend's modules as they always
-have (`crate::api`, `crate::store`): their crate roots bring them in with
+The app, the model and the call crate name the backend's modules as
+they always have (`crate::api`, `crate::store`): their crate roots bring them in with
 `use teams_core::{api, ...}`.
 ### Emoji
 

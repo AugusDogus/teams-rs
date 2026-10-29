@@ -2,10 +2,13 @@
 mod pane;
 pub(in crate::ui) use pane::{ChatPane, Pane};
 pub(in crate::ui) mod overlay;
-mod vm;
-pub(super) use vm::*;
-mod html;
-use html::*;
+use teams_model::vm;
+pub(super) use teams_model::vm::*;
+use teams_model::html;
+use teams_model::html::*;
+pub(in crate::ui) use teams_model::AppView;
+pub(super) use teams_model::{initials, ChatDrop, ChatVm, MemberEvent, SideRow};
+use teams_model::{pending_created_ms, CallEvent, EventVm, FolderVm, MessageVm, MsgImage, SidebarSnapshot, TeamVm, PENDING_ID};
 mod shell;
 mod sync;
 mod messages;
@@ -80,7 +83,7 @@ use gpui_component::{
 };
 
 use crate::api::models::{
-    CalendarEvent, Chat, EmojiCatalog, EmojiCategory, Emoticon, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
+    EmojiCatalog, EmojiCategory, Emoticon, ForwardContext, Message, MessageHit, Person, UpdatesResponse,
 };
 use crate::api::TeamsClient;
 use crate::call::media::{list_devices, AudioDevice, MediaOptions, MicPreview, MicSource, VideoFrame, LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE};
@@ -127,93 +130,6 @@ impl WidthTween {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::ui) enum AppView {
-    Chat,
-    Calendar,
-    Activity,
-    Recordings,
-}
-
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct ChatVm {
-    pub(super) id: String,
-    pub(super) title: String,
-    pub(super) preview: String,
-    /// Drawn before the preview's text when the last message was media.
-    #[serde(default)]
-    pub(super) preview_icon: Option<PreviewIcon>,
-    pub(super) unread: bool,
-    /// Where I'd read up to, per the service (message arrival time in
-    /// ms): the "new messages" divider goes after it.
-    #[serde(default)]
-    pub(super) read_until: Option<i64>,
-    /// The person's AAD object id for 1:1 chats (used for avatar + stable color).
-    pub(super) user_id: Option<String>,
-    /// Other members' object ids, for naming/avataring unnamed group chats.
-    pub(super) member_ids: Vec<String>,
-    /// The title came from the server (a named group, channel or 1:1)
-    /// rather than being made up from the members: never re-titled.
-    #[serde(default)]
-    pub(super) titled: bool,
-    /// The members' names joined ("A, B, C +2"), as resolved so far; a
-    /// group's title when it has no name of its own, and where the
-    /// overlapped avatars' initials come from either way.
-    #[serde(default)]
-    pub(super) members_label: String,
-    /// ISO timestamp of the last message, for the relative-age label.
-    #[serde(default)]
-    pub(super) last_time: Option<String>,
-    /// Id of the last message, for marking the chat read.
-    #[serde(default)]
-    pub(super) last_id: Option<String>,
-    /// Notifications off for this chat.
-    #[serde(default)]
-    pub(super) muted: bool,
-    /// A private (locked) or shared channel, drawn with a lock.
-    #[serde(default)]
-    pub(super) private_channel: bool,
-    /// A channel's team as Graph names it (the AAD group).
-    #[serde(default)]
-    pub(super) group_id: Option<String>,
-    /// A meeting chat's join link.
-    #[serde(default)]
-    pub(super) meeting_join_url: Option<String>,
-    /// The meeting organizer's object id.
-    #[serde(default)]
-    pub(super) meeting_organizer_id: Option<String>,
-    /// The meeting's calendar uid, which its notes are keyed by.
-    #[serde(default)]
-    pub(super) meeting_ical_uid: Option<String>,
-}
-
-impl ChatVm {
-    /// The chat of a meeting (its id says so).
-    pub(super) fn is_meeting(&self) -> bool {
-        self.id.starts_with("19:meeting_")
-    }
-
-    /// A group chat: not a 1:1 (or the notes chat), not a meeting's. It
-    /// can be named and its members changed.
-    pub(super) fn is_group(&self) -> bool {
-        self.user_id.is_none() && !self.is_meeting()
-    }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct FolderVm {
-    id: String,
-    name: String,
-    chats: Vec<ChatVm>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct TeamVm {
-    id: String,
-    name: String,
-    channels: Vec<ChatVm>,
-}
-
 #[derive(Clone, PartialEq, Eq)]
 enum SearchMode {
     /// Chats, people, and messages.
@@ -253,36 +169,6 @@ impl HistoryShare {
     }
 }
 
-#[derive(Clone)]
-struct EventVm {
-    /// The service's object id (unique per occurrence).
-    id: String,
-    subject: String,
-    location: String,
-    organizer: String,
-    online: bool,
-    start: Option<chrono::DateTime<chrono::Local>>,
-    end: Option<chrono::DateTime<chrono::Local>>,
-    all_day: bool,
-    /// Called off by its organizer.
-    cancelled: bool,
-    /// Teams meeting join link, when the event is an online meeting.
-    join_url: Option<String>,
-    /// Part of a recurring series.
-    series: bool,
-    /// Our RSVP as the service words it ("Accepted", "Declined", …).
-    response: Option<String>,
-    /// The meeting chat's conversation id, for the Chat button.
-    chat_id: Option<String>,
-    /// The invite body as plain text (meeting id, passcode, dial-in…).
-    body_preview: String,
-    /// Which calendar it came from when not the user's own default one (a
-    /// shared department calendar, a colleague's): its name, and its id,
-    /// which its changes are addressed through.
-    calendar: Option<String>,
-    calendar_id: Option<String>,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CalView {
     Day,
@@ -296,20 +182,6 @@ enum CalView {
 const HOUR_H: f32 = 64.0;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
-
-/// An inline (AMS) image attached to a message. `w`/`h` are the display size
-/// declared in the message HTML; they let us reserve layout space before the
-/// bytes arrive so the transcript doesn't shift when images load.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct MsgImage {
-    id: String,
-    w: Option<f32>,
-    h: Option<f32>,
-    /// A picture hosted elsewhere (a Giphy GIF, say): drawn straight from
-    /// its URL, with `id` being that URL; not an AMS object.
-    #[serde(default)]
-    url: Option<String>,
-}
 
 /// Where a message lives: in the transcript, or among a thread's replies
 /// in the thread panel. The hover bar, its menu and their actions work on
@@ -406,122 +278,12 @@ const JUMP_CONTEXT: Pixels = px(48.);
 /// How long a jumped-to message stays highlighted.
 const FLASH: Duration = Duration::from_millis(1600);
 
-#[derive(Serialize, Deserialize, PartialEq)]
-struct MessageVm {
-    id: String,
-    sender: String,
-    sender_id: Option<String>,
-    html: String,
-    time: String,
-    from_me: bool,
-    /// `(emoji, count, mine)` reaction badges.
-    reactions: Vec<(String, usize, bool)>,
-    /// Who reacted, by reaction key (object ids).
-    #[serde(default)]
-    reaction_users: HashMap<String, Vec<String>>,
-    /// AMS object ids of inline images in this message.
-    images: Vec<MsgImage>,
-    /// Present if this message was forwarded from elsewhere.
-    forwarded: Option<ForwardContext>,
-    /// A meeting/call recording, drawn as a playable tile.
-    #[serde(default)]
-    recording: Option<RecordingCard>,
-    /// The compose time as sent (RFC 3339), for the day separators.
-    #[serde(default)]
-    iso: String,
-    /// Channels: the id of the thread (root post) this message belongs to;
-    /// the root's own id on the root itself.
-    #[serde(default)]
-    thread_root: Option<String>,
-    /// The emoticon key when the message is a single emoji and nothing else;
-    /// rendered large and animated, like Teams.
-    #[serde(default)]
-    standalone_emoji: Option<String>,
-    /// The quoted message this one replies to, drawn as a card above the body.
-    #[serde(default)]
-    reply: Option<ReplyContext>,
-    /// A meeting's call starting or ending (an `Event/Call` message), drawn
-    /// as a line of its own rather than a bubble.
-    #[serde(default)]
-    call_event: Option<CallEvent>,
-    /// Someone added to or removed from the chat, drawn as a line of its
-    /// own, as the official client tells it.
-    #[serde(default)]
-    member_event: Option<MemberEvent>,
-    /// A channel post's title.
-    #[serde(default)]
-    subject: Option<String>,
-    /// Files shared with the message (OneDrive), drawn as cards.
-    #[serde(default)]
-    files: Vec<crate::util::FileCard>,
-    /// The message's link previews, drawn as cards under the text.
-    #[serde(default)]
-    links: Vec<crate::util::LinkPreview>,
-    /// The `links` property as the service holds it, for turning a preview
-    /// off (the whole list goes back with that link's preview disabled).
-    #[serde(default)]
-    links_raw: Option<String>,
-    /// Ours, shown the moment it was sent, until the service's copy lands
-    /// (or the send fails). Its id is `pending-<ms>`.
-    #[serde(default)]
-    pending: bool,
-}
-
-/// The prefix of a not-yet-confirmed message's id, followed by the send
-/// time in ms.
-const PENDING_ID: &str = "pending-";
-
-fn pending_created_ms(id: &str) -> Option<i64> {
-    id.strip_prefix(PENDING_ID)?.parse().ok()
-}
-
 /// The open chat's call that has started and not ended.
 struct LiveMeeting {
     call_id: String,
     /// The "call started" event's time.
     started_ms: i64,
     conversation_url: Option<String>,
-}
-
-/// A call in a meeting chat starting or ending.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct CallEvent {
-    call_id: String,
-    ended: bool,
-    /// How long the call ran, once ended.
-    duration_secs: Option<u64>,
-    /// The call's signaling URL, where its roster can be read.
-    #[serde(default)]
-    conversation_url: Option<String>,
-}
-
-/// Read an `Event/Call` message's XML-ish body.
-/// A membership change posted into a chat (see `vm::parse_member_event`).
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub(super) struct MemberEvent {
-    /// Added (else removed).
-    pub(super) added: bool,
-    /// Who did it (an object id), when the service said.
-    pub(super) initiator: Option<String>,
-    /// Who it was done to (object ids).
-    pub(super) targets: Vec<String>,
-    /// For an addition, the `shareHistoryTime` given: 0 for none, -1 for
-    /// all, else the epoch ms history is shared from.
-    pub(super) history: Option<i64>,
-}
-
-fn parse_call_event(content: &str) -> CallEvent {
-    let between = |open: &str, close: &str| {
-        let start = content.find(open)? + open.len();
-        let end = content[start..].find(close)? + start;
-        Some(content[start..end].to_string())
-    };
-    CallEvent {
-        call_id: between("<callId>", "</callId>").unwrap_or_default(),
-        ended: content.contains("<ended/>") || content.contains("callEnded"),
-        duration_secs: between("<duration>", "</duration>").and_then(|d| d.trim().parse().ok()),
-        conversation_url: between("<conversationUrl>", "</conversationUrl>").map(|u| u.replace("&amp;", "&")),
-    }
 }
 
 /// "23m 56s", "1h 2m", "45s".
@@ -868,54 +630,6 @@ struct ReplyTo {
     author: String,
     mri: String,
     preview: String,
-}
-
-/// One rendered row of the (virtualized) sidebar list.
-#[derive(Clone, PartialEq)]
-pub(super) enum SideRow {
-    /// Small-caps section divider (PINNED, Larkspur, RECENT, TEAMS AND CHANNELS…).
-    Section { key: String, label: String, expanded: bool },
-    /// A chat or direct message.
-    Conv(ChatVm),
-    /// An expandable team row; `unread` when one of its channels is (and
-    /// not muted), so a collapsed team says where the bell's dot comes from.
-    Team { id: String, name: String, expanded: bool, unread: bool, muted: bool },
-    /// A channel nested under a team.
-    Channel(ChatVm),
-    /// A "Show more" affordance for the Recent list.
-    ShowMore { remaining: usize },
-}
-
-/// Where a chat dragged in the sidebar was let go.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum ChatDrop {
-    /// On another chat in a section: before it, or after it when the chat
-    /// was dragged down the list onto it.
-    OnChat { section: String, chat: String, after: bool },
-    /// On a section's header: the top of that section.
-    SectionTop(String),
-    /// On Recent: out of its section.
-    OutOfSections,
-}
-
-/// On-disk snapshot of the sidebar and last session state, persisted to the
-/// local cache so startup is instant instead of blank.
-#[derive(Serialize, Deserialize, Default)]
-struct SidebarSnapshot {
-    #[serde(default)]
-    folders: Vec<FolderVm>,
-    #[serde(default)]
-    recent: Vec<ChatVm>,
-    #[serde(default)]
-    teams: Vec<TeamVm>,
-    #[serde(default)]
-    names: HashMap<String, String>,
-    #[serde(default)]
-    expanded: HashMap<String, bool>,
-    #[serde(default)]
-    selected: Option<String>,
-    #[serde(default)]
-    selected_title: String,
 }
 
 pub struct AppRoot {
@@ -3854,28 +3568,10 @@ impl AppRoot {
 
 // ---- view-model builders ----
 
-pub(super) fn initials(title: &str) -> String {
-    let mut out = String::new();
-    for word in title.split_whitespace().take(2) {
-        if let Some(c) = word.chars().next() {
-            out.push(c.to_ascii_uppercase());
-        }
-    }
-    if out.is_empty() {
-        out.push('#');
-    }
-    out
-}
-
 /// A stable (background, foreground) color pair derived from a key (a user id
 /// where available, so two people with the same initials still differ).
 pub(super) fn avatar_colors(seed: &str) -> (Hsla, Hsla) {
-    // FNV-1a for a good spread across the hue circle.
-    let hash = seed
-        .bytes()
-        .fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
-    let hue = (hash % 360) as f32 / 360.0;
-    (hsla(hue, 0.5, 0.45, 1.0), hsla(0.0, 0.0, 1.0, 1.0))
+    (hsla(teams_model::avatar_hue(seed), 0.5, 0.45, 1.0), hsla(0.0, 0.0, 1.0, 1.0))
 }
 
 fn overlay_section_label(label: &'static str, t: Theme) -> impl IntoElement {

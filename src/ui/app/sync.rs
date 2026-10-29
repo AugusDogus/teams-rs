@@ -7,10 +7,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a channel's fetched notification settings are trusted.
 const CHANNEL_NOTIFY_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// A channel's conversation id (a team's or a channel's thread).
-pub(super) fn is_channel(conv_id: &str) -> bool {
-    conv_id.ends_with("@thread.tacv2") || conv_id.ends_with("@thread.skype")
-}
+pub(super) use teams_model::is_channel;
 
 impl AppRoot {
     /// Tell the realtime connection whether the user is at this client

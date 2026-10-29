@@ -26,6 +26,7 @@ frame-profiler = ["gpui/profiler", "dep:hdrhistogram"]
 
 [dependencies]
 teams-core = { path = "crates/core" }
+teams-model = { path = "crates/model" }
 teams-call = { path = "crates/call" }
 gpui.workspace = true
 reqwest_client.workspace = true
@@ -78,10 +79,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 [workspace]
 # The root package is a member without being named (named as ".", every
 # path under the root counts as one, the vendor trees included).
-members = ["crates/core", "crates/call", "crates/probes", "crates/matting", "crates/matting-nv"]
+members = ["crates/core", "crates/model", "crates/call", "crates/probes", "crates/matting", "crates/matting-nv"]
 # The app and what it is built from; the NVIDIA matting helper is built on
 # its own (see crates/matting-nv).
-default-members = [".", "crates/core", "crates/call", "crates/probes"]
+default-members = [".", "crates/core", "crates/model", "crates/call", "crates/probes"]
 # The vendored zed and gpui-component trees are their own workspaces; path
 # dependencies under our root would otherwise be pulled in as members.
 exclude = ["vendor"]
@@ -173,6 +174,11 @@ incremental = true
 codegen-units = 256
 rustflags = ["-Clto=off"]
 
+[profile.release.package.teams-model]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
 # Debug (the headless test builds): unoptimised, line tables only; a
 # one-line change in the app went from about 28 s to 9 s, then 5 s.
 [profile.dev.package.teams-client]
@@ -184,6 +190,10 @@ opt-level = 0
 debug = "line-tables-only"
 
 [profile.dev.package.teams-call]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-model]
 opt-level = 0
 debug = "line-tables-only"
 

@@ -1,4 +1,5 @@
 use super::*;
+pub(super) use teams_model::reactions::{reaction_fallback, reaction_key, REACTION_SET};
 
 impl AppRoot {
     /// Fetch (and transcode) animated artwork for any standalone-emoji messages
@@ -854,20 +855,6 @@ pub(super) fn standalone_emoji_el(msg_id: &str, key: &str, anim: Option<Arc<gpui
     div().w(px(40.)).h(px(40.)).flex_none().child(inner).into_any_element()
 }
 
-/// Normalize a Teams reaction key to one we have a bundled image for.
-pub(super) fn reaction_key(key: &str) -> String {
-    match key {
-        "love" => "heart",
-        "yes" => "like",
-        other => other,
-    }
-    .to_string()
-}
-
-/// Reaction keys the picker offers (Teams emoticon keys) with the glyphs we
-/// draw them as (the six classic ones have bundled artwork that wins in
-/// badges). The service accepts any key; official clients render the ones
-/// from their emoticon catalog.
 /// The first `n` keys whose pictures differ: a key with no known picture
 /// stands for itself.
 fn distinct_by_glyph<'a>(keys: impl Iterator<Item = &'a str>, glyph: impl Fn(&str) -> Option<String>, n: usize) -> Vec<String> {
@@ -902,38 +889,6 @@ mod distinct_tests {
         assert_eq!(distinct_by_glyph(keys.into_iter(), glyph, 3), vec!["heart", "like", "custom;1"]);
         assert_eq!(distinct_by_glyph(keys.into_iter(), glyph, 10), vec!["heart", "like", "custom;1", "laugh"]);
     }
-}
-
-pub(super) const REACTION_SET: &[(&str, &str)] = &[
-    ("like", "👍"),
-    ("heart", "❤️"),
-    ("laugh", "😆"),
-    ("surprised", "😮"),
-    ("sad", "😢"),
-    ("angry", "😠"),
-    ("party", "🎉"),
-    ("cool", "😎"),
-    ("wink", "😉"),
-    ("cry", "😭"),
-    ("clap", "👏"),
-    ("applause", "👏"),
-    ("fire", "🔥"),
-    ("smile", "🙂"),
-    ("kiss", "😘"),
-    ("tongueout", "😛"),
-    ("smirk", "😏"),
-    ("speechless", "😶"),
-    ("shocked", "😱"),
-    ("facepalm", "🤦"),
-    ("eyeroll", "🙄"),
-    ("praying", "🙏"),
-    ("muscle", "💪"),
-    ("dance", "💃"),
-    ("hearteyes", "😍"),
-];
-
-pub(super) fn reaction_fallback(key: &str) -> &'static str {
-    REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| *g).unwrap_or("👍")
 }
 
 /// A reaction key drawn at `size`: the bundled picture for the built-in

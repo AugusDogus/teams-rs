@@ -1,6 +1,16 @@
-use super::*;
+//! The view models built from the API's payloads: the sidebar from
+//! `/updates`, a transcript from a page of messages, a channel's threads,
+//! the calendar's events; and the small rules they are kept by.
 
-pub(super) fn build_sidebar(
+use std::collections::HashMap;
+
+use crate::api::models::{CalendarEvent, Chat, Message, UpdatesResponse};
+use crate::html::process_message_html;
+use crate::reactions::reaction_key;
+use crate::types::{parse_call_event, ChatVm, EventVm, FolderVm, MemberEvent, MessageVm, TeamVm};
+use crate::util::{html_to_text, short_time, split_reply, Preview};
+
+pub fn build_sidebar(
     my_id: &str,
     my_name: &str,
     names: &HashMap<String, String>,
@@ -153,12 +163,12 @@ pub(super) fn build_sidebar(
 /// One row per chat: the service can list a chat twice in one payload (it
 /// did after a member was added, on 2026-09-29), and a row that stays is
 /// the first, the newest.
-pub(super) fn dedup_chats(chats: &mut Vec<ChatVm>) {
+pub fn dedup_chats(chats: &mut Vec<ChatVm>) {
     let mut seen = std::collections::HashSet::new();
     chats.retain(|c| seen.insert(c.id.clone()));
 }
 
-pub(super) fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: ChatVm, hidden: bool) {
+pub fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm>, fresh: ChatVm, hidden: bool) {
     let mut found = false;
     for existing in folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(recent.iter_mut()) {
         if existing.id != fresh.id {
@@ -204,7 +214,7 @@ pub(super) fn merge_chat_delta(folders: &mut [FolderVm], recent: &mut Vec<ChatVm
 /// dropped: a delta page can reach further back than our window, and
 /// prepending content above the viewport shifts what the user is looking at
 /// to older messages (the "scroll jumped way up" bug).
-pub(super) fn merge_message_delta(mut existing: Vec<MessageVm>, delta: Vec<MessageVm>) -> Vec<MessageVm> {
+pub fn merge_message_delta(mut existing: Vec<MessageVm>, delta: Vec<MessageVm>) -> Vec<MessageVm> {
     let floor = existing.first().and_then(|m| m.id.parse::<i64>().ok());
     for m in delta {
         let id = m.id.parse::<i64>().ok();
@@ -223,7 +233,7 @@ pub(super) fn merge_message_delta(mut existing: Vec<MessageVm>, delta: Vec<Messa
 }
 
 /// Build a placeholder chat for a folder item with no entry in the chat list.
-pub(super) fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
+pub fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> ChatVm {
     let is_self = conv_id == "48:notes" || conv_id.starts_with("48:");
     let title = if is_self {
         if my_name.is_empty() {
@@ -258,7 +268,7 @@ pub(super) fn synthesize_chat(conv_id: &str, my_id: &str, my_name: &str) -> Chat
 
 /// "A, B, C +2": the first three members' names as resolved so far, with a
 /// count of the rest; `None` until any is known.
-pub(super) fn members_label(member_ids: &[String], names: &HashMap<String, String>) -> Option<String> {
+pub fn members_label(member_ids: &[String], names: &HashMap<String, String>) -> Option<String> {
     let resolved: Vec<&str> = member_ids
         .iter()
         .filter_map(|id| names.get(id).map(|s| s.as_str()))
@@ -274,7 +284,7 @@ pub(super) fn members_label(member_ids: &[String], names: &HashMap<String, Strin
     Some(label)
 }
 
-pub(super) fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, String>) -> ChatVm {
+pub fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashMap<String, String>) -> ChatVm {
     // The notes/self chat: ours, titled like the official client.
     if c.id.starts_with("48:") {
         let mut vm = synthesize_chat(&c.id, my_mri.strip_prefix("8:orgid:").unwrap_or(""), my_name);
@@ -377,7 +387,7 @@ pub(super) fn build_chat_vm(my_mri: &str, my_name: &str, c: &Chat, names: &HashM
 
 /// True for links that should open the embedded meeting window instead of the
 /// system browser.
-pub(super) fn is_meeting_link(url: &str) -> bool {
+pub fn is_meeting_link(url: &str) -> bool {
     url.contains("teams.microsoft.com/l/meetup-join")
         || url.contains("teams.microsoft.com/meet/")
         || url.contains("teams.live.com/meet")
@@ -386,7 +396,7 @@ pub(super) fn is_meeting_link(url: &str) -> bool {
 /// The day a message was sent, as the transcript's separators label it:
 /// "Today", "Yesterday", else "Mon, Sep 1" (with the year once it's not
 /// this one).
-pub(super) fn day_label(iso: &str) -> Option<String> {
+pub fn day_label(iso: &str) -> Option<String> {
     let sent = chrono::DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&chrono::Local).date_naive();
     let today = chrono::Local::now().date_naive();
     Some(if sent == today {
@@ -401,7 +411,7 @@ pub(super) fn day_label(iso: &str) -> Option<String> {
 }
 
 /// Compact relative age like Waku's sidebar: "now", "5m", "2h", "3d", "4w".
-pub(in crate::ui) fn rel_time(iso: &str) -> Option<String> {
+pub fn rel_time(iso: &str) -> Option<String> {
     let then = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
     let secs = (chrono::Utc::now() - then.with_timezone(&chrono::Utc)).num_seconds();
     Some(match secs {
@@ -414,13 +424,13 @@ pub(in crate::ui) fn rel_time(iso: &str) -> Option<String> {
 }
 
 /// A channel's roots, its replies by root, and what each thread is followed as.
-pub(super) type ThreadView = (Vec<MessageVm>, HashMap<String, Vec<MessageVm>>, HashMap<String, ThreadFollow>);
+pub type ThreadView = (Vec<MessageVm>, HashMap<String, Vec<MessageVm>>, HashMap<String, ThreadFollow>);
 
 /// A channel's posts as the threads view shows them: the feed holds only
 /// the roots, in the order they were posted (ids are timestamps; replies
 /// bump the pill's time, not the post); replies live in a map for the
 /// thread panel. Every message carries its root.
-pub(super) fn build_thread_view(my_id: &str, mut posts: Vec<crate::api::models::ChannelPost>) -> ThreadView {
+pub fn build_thread_view(my_id: &str, mut posts: Vec<crate::api::models::ChannelPost>) -> ThreadView {
     posts.sort_by_key(|p| p.id.parse::<i64>().unwrap_or(i64::MAX));
     let mut roots = Vec::new();
     let mut threads = HashMap::new();
@@ -448,15 +458,15 @@ pub(super) fn build_thread_view(my_id: &str, mut posts: Vec<crate::api::models::
 
 /// Our relation to a channel thread, from its rcMetadata.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub(super) struct ThreadFollow {
+pub struct ThreadFollow {
     /// "none", "implicitFollow" or "explicitFollow".
-    pub(super) state: String,
+    pub state: String,
     /// The id of the last reply we have read.
-    pub(super) read_until: i64,
+    pub read_until: i64,
 }
 
 impl ThreadFollow {
-    pub(super) fn following(&self) -> bool {
+    pub fn following(&self) -> bool {
         self.state.ends_with("Follow")
     }
 }
@@ -488,7 +498,7 @@ fn normalized_reactions(m: &Message, my_id: &str) -> (ReactionBadges, ReactionPe
     (badges, users)
 }
 
-pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
+pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
     let mut vms: Vec<MessageVm> = msgs.into_iter()
         .filter(|m| {
             matches!(m.messagetype.as_deref(), Some("Event/Call"))
@@ -574,7 +584,7 @@ pub(super) fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<Message
     vms
 }
 
-pub(super) fn build_event(e: CalendarEvent) -> EventVm {
+pub fn build_event(e: CalendarEvent) -> EventVm {
     let all_day_event = e.is_all_day_event;
     let fmt = |iso: &Option<String>| {
         let dt = chrono::DateTime::parse_from_rfc3339(iso.as_deref()?).ok()?;
@@ -615,7 +625,7 @@ pub(super) fn build_event(e: CalendarEvent) -> EventVm {
 }
 
 /// A Graph event (from a shared calendar) in the calendar's terms.
-pub(super) fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar: Option<&crate::api::models::GraphCalendar>) -> EventVm {
+pub fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar: Option<&crate::api::models::GraphCalendar>) -> EventVm {
     let all_day = e.is_all_day;
     let parse = |dt: &Option<crate::api::models::GraphDateTime>| {
         let dt = dt.as_ref()?;
@@ -662,7 +672,7 @@ pub(super) fn build_event_from_graph(e: crate::api::models::GraphEvent, calendar
 }
 
 /// The meeting thread id inside a classic `/l/meetup-join/<thread>/…` link.
-pub(super) fn thread_from_meetup_link(url: &str) -> Option<String> {
+pub fn thread_from_meetup_link(url: &str) -> Option<String> {
     let rest = url.split("/l/meetup-join/").nth(1)?;
     let segment = rest.split(['/', '?']).next()?;
     let decoded = segment.replace("%3a", ":").replace("%3A", ":").replace("%40", "@");
@@ -670,7 +680,7 @@ pub(super) fn thread_from_meetup_link(url: &str) -> Option<String> {
 }
 
 /// A channel's link, as the official client's "Copy link" makes it.
-pub(super) fn channel_link(channel_id: &str, name: &str, group_id: &str, tenant_id: &str) -> String {
+pub fn channel_link(channel_id: &str, name: &str, group_id: &str, tenant_id: &str) -> String {
     let enc = |s: &str| {
         s.bytes()
             .map(|b| match b {
@@ -690,7 +700,7 @@ pub(super) fn channel_link(channel_id: &str, name: &str, group_id: &str, tenant_
 
 /// The channel id inside a `/l/channel/<id>/<name>` link, from either of
 /// Teams' hosts.
-pub(super) fn channel_from_link(url: &str) -> Option<String> {
+pub fn channel_from_link(url: &str) -> Option<String> {
     let u = url::Url::parse(url).ok()?;
     if !matches!(u.host_str(), Some("teams.cloud.microsoft" | "teams.microsoft.com")) {
         return None;
@@ -704,7 +714,7 @@ pub(super) fn channel_from_link(url: &str) -> Option<String> {
 }
 
 /// How Graph words an RSVP, for grouping attendees.
-pub(super) fn response_group(response: &str) -> &'static str {
+pub fn response_group(response: &str) -> &'static str {
     match response {
         "accepted" | "organizer" => "Accepted",
         "tentativelyAccepted" => "Tentative",
@@ -714,7 +724,7 @@ pub(super) fn response_group(response: &str) -> &'static str {
 }
 
 /// How an RSVP reads in the UI.
-pub(super) fn response_label(response: Option<&str>) -> (&'static str, bool) {
+pub fn response_label(response: Option<&str>) -> (&'static str, bool) {
     match response {
         Some("Accepted") => ("Accepted", true),
         Some("TentativelyAccepted") => ("Tentative", true),
@@ -725,7 +735,7 @@ pub(super) fn response_label(response: Option<&str>) -> (&'static str, bool) {
 }
 
 /// The deterministic 1:1 thread id for two users (their org ids, sorted).
-pub(super) fn one_on_one_thread_id(a: &str, b: &str) -> String {
+pub fn one_on_one_thread_id(a: &str, b: &str) -> String {
     let (x, y) = if a <= b { (a, b) } else { (b, a) };
     format!("19:{x}_{y}@unq.gbl.spaces")
 }
@@ -906,7 +916,7 @@ mod reaction_tests {
 /// A membership change the service posted into the chat (a
 /// `ThreadActivity/AddMember` or `DeleteMember` message): who did it, to
 /// whom, and how much history the added were given.
-pub(super) fn parse_member_event(m: &Message) -> Option<MemberEvent> {
+pub fn parse_member_event(m: &Message) -> Option<MemberEvent> {
     let added = match m.messagetype.as_deref() {
         Some("ThreadActivity/AddMember") => true,
         Some("ThreadActivity/DeleteMember") => false,
