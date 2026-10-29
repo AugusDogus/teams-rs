@@ -169,13 +169,18 @@ The running app serves MCP (Streamable HTTP) on `127.0.0.1:7325/mcp` from
 `src/mcp.rs`. It reads (Teams, the calendar, mail through Graph in
 `crates/core/src/api/mail.rs`, and the calls recorded on this computer with
 their transcripts, `crates/call/src/call/record.rs` and
-`crates/call/src/transcribe.rs`), and its only writes are drafts:
-`mail_create_draft` saves an email to Drafts (new, or a reply quoting the
+`crates/call/src/transcribe.rs`), and its writes are drafts and inbox
+rules. `mail_create_draft` saves an email to Drafts (new, or a reply quoting the
 original, with local files attached, and pictures shown in an HTML body by
 `cid:` as inline attachments) for Augie to review and send, and
 `mail_update_draft` changes one in place as Graph's PATCH does (on a reply,
 a new body replaces only the text above the quote; anything that isn't a
-draft is refused). Nothing is ever sent,
+draft is refused). `mail_rules`, `mail_create_rule`, `mail_update_rule` and
+`mail_delete_rule` manage Outlook's inbox rules (Graph `messageRules`, under
+`MailboxSettings.ReadWrite`; `src/mcp/rules.rs` over
+`crates/core/src/api/mail_rules.rs`), and `mail_create_folder` makes a folder
+for a rule to file into; `api-probe mail-rule-roundtrip` checks them live on
+one disabled rule of its own. Nothing is ever sent,
 by Augie's decision: no tool posts to Teams or sends mail (the Graph token
 has no Mail.Send). Sign-in is the app's own
 OAuth server in `src/mcp/auth.rs` (dynamic registration, PKCE, a card in the

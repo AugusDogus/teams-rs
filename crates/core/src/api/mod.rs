@@ -1,5 +1,6 @@
 pub mod client;
 pub mod mail;
+pub mod mail_rules;
 pub mod models;
 
 pub use client::{OrgChart, OrgPerson, PeopleCard, PersonRef, TeamsClient};

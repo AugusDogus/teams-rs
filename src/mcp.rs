@@ -5,11 +5,12 @@
 //! in once through the app's own OAuth server (`auth`): the app asks the
 //! user to let it in, and the token it gets then outlives restarts.
 //!
-//! Reads, and one write that sends nothing: the chats and teams the
-//! sidebar holds, a chat's messages, message search, an inline picture,
-//! the calendar, and mail (folders, a folder's messages, a search, one
-//! message, an attachment), plus mail drafts made and edited in Drafts
-//! for the user to send.
+//! Reads, and writes that send nothing: the chats and teams the sidebar
+//! holds, a chat's messages, message search, an inline picture, the
+//! calendar, and mail (folders, a folder's messages, a search, one
+//! message, an attachment); mail drafts made and edited in Drafts for the
+//! user to send; and the inbox rules that file arriving mail, with the
+//! folders they file into (`rules`).
 
 use std::{
     convert::Infallible,
@@ -33,6 +34,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::api::client::TeamsClient;
 
 pub mod auth;
+mod rules;
 pub use auth::{ApprovalRequest, AuthStore, LinkedAgent};
 
 /// The port the server listens on, unless `TEAMS_MCP_PORT` says otherwise.
@@ -506,9 +508,9 @@ struct TeamsMcp {
 }
 
 impl TeamsMcp {
-    /// Every tool: the Teams ones and the mail ones, one router.
+    /// Every tool: the Teams ones, the mail ones and the rule ones, one router.
     fn routers(&self) -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::tool_router() + Self::mail_router()
+        Self::tool_router() + Self::mail_router() + Self::rules_router()
     }
 }
 
@@ -788,9 +790,12 @@ impl ServerHandler for TeamsMcp {
              Start with list_chats or list_teams for conversation ids, read_messages for a conversation's text, \
              search_messages to find something across all of them, get_image for a picture a message holds, \
              calendar_view for upcoming events, and mail_folders, mail_list, mail_search, mail_read and \
-             mail_attachment for the mailbox. Everything is read-only except the drafts: mail_create_draft saves an \
+             mail_attachment for the mailbox. Most tools only read. The writes: mail_create_draft saves an \
              email (new, or a reply quoting the original, with attachments) to the Drafts folder for the user \
-             to review and send, and mail_update_draft changes a draft in place; nothing is ever sent.",
+             to review and send, and mail_update_draft changes a draft in place; mail_rules lists the inbox rules, \
+             mail_create_rule, mail_update_rule and mail_delete_rule make, change (including switching on or off) \
+             and delete them, and mail_create_folder makes a folder for a rule to move mail into. A rule acts on \
+             mail as it arrives, not on mail already in a folder. No tool sends mail or posts to Teams.",
         )
     }
 }

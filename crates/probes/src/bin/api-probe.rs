@@ -111,6 +111,63 @@ async fn main() -> Result<()> {
             let status = reqwest::Client::new().delete(&url).bearer_auth(token).send().await?.status();
             println!("delete: {status}");
         }
+        "mail-rule-roundtrip" => {
+            // One disabled rule of our own, made, read back, changed and
+            // deleted through the client's rule calls; every other rule is
+            // compared before and after and must be untouched.
+            use teams_core::api::mail::MailAddress;
+            use teams_core::api::mail_rules::{NewRule, RuleActions, RuleDisposition, RuleEdit, RulePredicates};
+            const NAME: &str = "zz-agent-test (safe to delete)";
+            let snapshot = |rules: &[teams_core::api::mail_rules::MessageRule]| -> Vec<String> {
+                rules.iter().filter(|r| r.display_name != NAME).map(|r| serde_json::to_string(r).unwrap_or_default()).collect()
+            };
+            let before = client.mail_rules().await?;
+            anyhow::ensure!(before.iter().all(|r| r.display_name != NAME), "a rule named {NAME:?} already exists; left alone");
+            let others = snapshot(&before);
+            println!("{} rules before", before.len());
+            let rule = NewRule {
+                name: NAME.into(),
+                sequence: None,
+                enabled: false,
+                conditions: RulePredicates {
+                    from_addresses: vec![MailAddress { name: String::new(), address: "zz-agent-test@example.invalid".into() }],
+                    subject_contains: vec!["zz-agent-test-never-matches".into()],
+                    ..Default::default()
+                },
+                exceptions: RulePredicates { body_contains: vec!["zz-agent-test-exception".into()], ..Default::default() },
+                actions: RuleActions { disposition: RuleDisposition::MoveTo("archive".into()), mark_as_read: true, stop_processing_rules: false },
+            };
+            let made = client.mail_create_rule(&rule).await?;
+            println!("made {} at sequence {} enabled={} conditions={} exceptions={} actions={}", made.id, made.sequence, made.is_enabled, made.conditions, made.exceptions, made.actions);
+            let result: Result<()> = async {
+                anyhow::ensure!(!made.is_enabled, "the rule came back enabled");
+                let read = client.mail_rule(&made.id).await?;
+                anyhow::ensure!(read.display_name == NAME && !read.is_enabled, "read back wrong: {read:?}");
+                anyhow::ensure!(read.actions.get("moveToFolder").is_some() && read.actions["markAsRead"] == serde_json::json!(true), "actions read back wrong: {}", read.actions);
+                println!("read back: sequence {} after the {} others", read.sequence, before.len());
+                let edit = RuleEdit {
+                    conditions: Some(RulePredicates { subject_contains: vec!["zz-agent-test-changed".into()], ..Default::default() }),
+                    exceptions: Some(RulePredicates::default()),
+                    actions: Some(RuleActions { disposition: RuleDisposition::Stay, mark_as_read: true, stop_processing_rules: true }),
+                    ..Default::default()
+                };
+                let changed = client.mail_update_rule(&made.id, &edit).await?;
+                println!("updated: enabled={} conditions={} exceptions={} actions={}", changed.is_enabled, changed.conditions, changed.exceptions, changed.actions);
+                let read = client.mail_rule(&made.id).await?;
+                anyhow::ensure!(!read.is_enabled, "the update switched it on");
+                anyhow::ensure!(read.conditions.get("fromAddresses").is_none() && read.conditions["subjectContains"] == serde_json::json!(["zz-agent-test-changed"]), "conditions not replaced: {}", read.conditions);
+                anyhow::ensure!(read.actions.get("moveToFolder").is_none() && read.actions["stopProcessingRules"] == serde_json::json!(true), "actions not replaced: {}", read.actions);
+                println!("exceptions after {{}}: {}", read.exceptions);
+                Ok(())
+            }
+            .await;
+            client.mail_delete_rule(&made.id).await?;
+            let after = client.mail_rules().await?;
+            anyhow::ensure!(after.iter().all(|r| r.id != made.id), "the test rule is still there");
+            anyhow::ensure!(snapshot(&after) == others, "another rule changed");
+            println!("deleted; {} rules after, the others unchanged", after.len());
+            result?;
+        }
         "graph" => {
             // A raw Graph GET, printed as it comes.
             let path = std::env::args().nth(2).context("graph <path-and-query>")?;

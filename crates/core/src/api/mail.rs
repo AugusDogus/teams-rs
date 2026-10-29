@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailAddress {
     #[serde(default)]
@@ -115,14 +115,14 @@ pub struct MailAttachment {
 }
 
 #[derive(Deserialize)]
-struct Page<T> {
+pub(crate) struct Page<T> {
     #[serde(default)]
-    value: Vec<T>,
+    pub(crate) value: Vec<T>,
 }
 
 const LIST_FIELDS: &str = "id,subject,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,bodyPreview,webLink";
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
