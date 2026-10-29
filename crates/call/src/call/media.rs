@@ -388,9 +388,10 @@ impl RustMedia {
                 let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
                 // Video channels are offered sendrecv like the real client (its join
                 // still declares them recvonly in `mediaDescriptions`); that also gives
-                // each one an ssrc for the `x-ssrc-range` Teams wants.
+                // each one an ssrc for the `x-ssrc-range` Teams wants. Their stream is
+                // "-", none, as the real client's are (see `sdp::to_teams_offer`).
                 let video_mids: Vec<Mid> = (0..opts.slots.count())
-                    .map(|_| change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None))
+                    .map(|_| change.add_media(MediaKind::Video, Direction::SendRecv, Some("-".into()), None, None))
                     .collect();
                 // The media control plane: a data channel the SFU takes video source
                 // requests on (the web client's "main-channel").

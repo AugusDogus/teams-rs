@@ -53,7 +53,38 @@ fn line_sep(sdp: &str) -> &'static str {
 /// (`x-signaling-fb`, `x-ssrc-range`, `label`, per-payload `rrtr` feedback) the
 /// media controller expects.
 pub fn to_teams_offer(webrtc_sdp: &str) -> String {
-    shape(webrtc_sdp, None)
+    as_one_endpoint(&shape(webrtc_sdp, None))
+}
+
+/// The camera sections under one CNAME, the first's, as the web client
+/// offers them: one endpoint (str0m names each section's after its track).
+/// The meeting server granted only the first of our six camera sections
+/// while each had its own CNAME and stream (2026-10-14 to 10-29), and all
+/// ten of the web client's, which share one. Only the first camera section
+/// ever sends, so no RTCP report contradicts the others.
+fn as_one_endpoint(teams_sdp: &str) -> String {
+    let sep = line_sep(teams_sdp);
+    let labels = section_labels(teams_sdp);
+    let mut section: Option<usize> = None;
+    let mut camera_cname: Option<String> = None;
+    let mut out: Vec<String> = Vec::new();
+    for line in teams_sdp.split(sep) {
+        if line.starts_with("m=") {
+            section = Some(section.map_or(0, |i| i + 1));
+        }
+        if line.starts_with("a=msid-semantic:") {
+            out.push("a=msid-semantic: WMS *".to_string());
+            continue;
+        }
+        let camera = section.and_then(|i| labels.get(i)).is_some_and(|l| l == "main-video");
+        if let (true, Some((head, cname))) = (camera, line.strip_prefix("a=ssrc:").and_then(|l| l.split_once(" cname:"))) {
+            let cname = camera_cname.get_or_insert_with(|| cname.to_string());
+            out.push(format!("a=ssrc:{head} cname:{cname}"));
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    out.join(sep)
 }
 
 /// The `a=label:` of each m-section of a Teams-dialect SDP, in order (an
@@ -596,6 +627,39 @@ pub fn source_stream_id(teams_sdp: &str, mid: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_sections_are_offered_as_one_endpoint() {
+        let shaped = [
+            "v=0",
+            "a=msid-semantic: WMS aud - -",
+            "m=audio 1 RTP/SAVP 111",
+            "a=label:main-audio",
+            "a=ssrc:1 cname:aud",
+            "m=video 1 RTP/SAVP 107 99",
+            "a=label:main-video",
+            "a=ssrc:2 cname:cam1",
+            "a=ssrc:3 cname:cam1",
+            "a=ssrc-group:FID 2 3",
+            "m=video 1 RTP/SAVP 107 99",
+            "a=label:main-video",
+            "a=ssrc:4 cname:cam2",
+            "a=ssrc:4 msid:- cam2",
+            "m=video 1 RTP/SAVP 107 99",
+            "a=label:applicationsharing-video",
+            "a=ssrc:6 cname:share",
+            "",
+        ]
+        .join("\r\n");
+        let out = as_one_endpoint(&shaped);
+        assert!(out.contains("a=msid-semantic: WMS *\r\n"));
+        assert!(out.contains("a=ssrc:1 cname:aud\r\n"), "audio keeps its own");
+        assert!(out.contains("a=ssrc:4 cname:cam1\r\n"), "the second camera section takes the first's");
+        assert!(out.contains("a=ssrc:4 msid:- cam2\r\n"), "only the cname changes");
+        assert!(out.contains("a=ssrc:6 cname:share\r\n"), "the share sends under its own");
+        assert_eq!(out.matches("cname:cam2").count(), 0);
+        assert!(out.ends_with("\r\n"));
+    }
 
     #[test]
     fn a_fingerprint_is_read_whatever_its_case() {
