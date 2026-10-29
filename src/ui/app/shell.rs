@@ -505,7 +505,7 @@ impl AppRoot {
         // A group (not a 1:1, not a meeting chat) can be changed here; a
         // 1:1 with someone else can have people added, which makes a group
         // of everyone (see `add_member`).
-        let group = chat.filter(|c| c.user_id.is_none() && !c.is_meeting()).map(|c| c.id.clone());
+        let group = chat.filter(|c| c.is_group()).map(|c| c.id.clone());
         let direct = chat.filter(|c| c.user_id.as_deref().is_some_and(|u| u != self.my_id)).map(|c| c.id.clone());
         let hover_bg = t.overlay;
         let mut rows = v_flex().id("members-list").gap(px(1.)).overflow_y_scroll().max_h(px(370.));

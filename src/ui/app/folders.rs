@@ -407,7 +407,7 @@ impl AppRoot {
     }
 
     /// The sidebar row's right-click menu, themed like the message menus.
-    /// A chat's: its section, read state, mute and hiding. A channel's and
+    /// A chat's: its section, read state, mute, a group's name and hiding. A channel's and
     /// a team's: Discord's, a mute for a while or for good and a
     /// notification level, each behind a submenu that opens beside the
     /// row on hover and closes when another row is hovered.
@@ -499,6 +499,16 @@ impl AppRoot {
                             }),
                         ),
                 );
+                if self.find_chat(&m.id).is_some_and(|c| c.is_group()) {
+                    let id = m.id.clone();
+                    menu = menu.child(row("sidebar-menu-rename", "Rename").on_hover(close_subs()).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.close_layer(overlay::Layer::SidebarMenu, cx);
+                            this.open_rename_dialog(id.clone(), window, cx);
+                        }),
+                    ));
+                }
                 menu = menu.child(menu::separator(&t));
                 let id = m.id.clone();
                 menu = menu.child(row("sidebar-menu-hide", "Hide").on_hover(close_subs()).on_mouse_down(

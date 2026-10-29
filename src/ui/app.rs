@@ -192,6 +192,12 @@ impl ChatVm {
     pub(super) fn is_meeting(&self) -> bool {
         self.id.starts_with("19:meeting_")
     }
+
+    /// A group chat: not a 1:1 (or the notes chat), not a meeting's. It
+    /// can be named and its members changed.
+    pub(super) fn is_group(&self) -> bool {
+        self.user_id.is_none() && !self.is_meeting()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
