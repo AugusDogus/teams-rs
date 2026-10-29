@@ -570,6 +570,15 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
     out.join(sep)
 }
 
+/// The DTLS certificate fingerprint an SDP names (its first; Teams repeats
+/// the one in every section), uppercased: the same peer re-offering keeps
+/// it, a new peer (the conference server taking a call over) brings its own.
+pub fn fingerprint(sdp: &str) -> Option<String> {
+    sdp.lines()
+        .find_map(|l| l.trim().strip_prefix("a=fingerprint:"))
+        .map(|f| f.trim().to_ascii_uppercase())
+}
+
 /// The `a=x-source-streamid` Teams assigns to one of our m-sections in its
 /// answer: the `streamMsid` a video source request must name.
 pub fn source_stream_id(teams_sdp: &str, mid: &str) -> Option<String> {
@@ -587,6 +596,15 @@ pub fn source_stream_id(teams_sdp: &str, mid: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fingerprint_is_read_whatever_its_case() {
+        let a = "v=0\r\nm=audio 1 RTP/SAVP 102\r\na=fingerprint:sha-256 72:9b:33\r\na=setup:active\r\n";
+        let b = "v=0\nm=audio 1 RTP/SAVP 102\na=fingerprint:sha-256 72:9B:33\nm=video 1 RTP/SAVP 107\na=fingerprint:sha-256 72:9B:33\n";
+        assert_eq!(fingerprint(a).as_deref(), Some("SHA-256 72:9B:33"));
+        assert_eq!(fingerprint(a), fingerprint(b));
+        assert_eq!(fingerprint("v=0\nm=audio 1 RTP/SAVP 102\n"), None);
+    }
 
     #[test]
     fn data_channel_section_becomes_teams_x_data() {

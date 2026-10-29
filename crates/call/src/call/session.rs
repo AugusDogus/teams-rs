@@ -905,16 +905,17 @@ async fn run_call(
                         _ => {}
                     }
                     if let Some(negotiation) = negotiation_from_frame(&frame) {
-                        // A new offer mid-call (the mixer's, after someone was
-                        // added): answered by a fresh media session, which
-                        // takes the running one's place. The transport is a
-                        // new peer, so a new session is the honest way.
-                        match renegotiate(&sig, &negotiation, media_opts.clone(), muted).await {
-                            Ok(fresh) => {
-                                if let Some((source, background)) = camera_device.clone() {
-                                    fresh.set_camera(true, source, background);
-                                }
+                        // A new offer mid-call: see `renegotiate` for which
+                        // session answers it.
+                        match renegotiate(&sig, &negotiation, &call, media_opts.clone(), muted).await {
+                            Ok(None) => {}
+                            Ok(Some(fresh)) => {
+                                // The old session lets the camera go as it is
+                                // dropped, then the new one opens it.
                                 call = fresh;
+                                if let Some((source, background)) = camera_device.clone() {
+                                    call.set_camera(true, source, background);
+                                }
                                 slots = call.slots();
                                 mcp_rx = call.mcp_events();
                                 if let Ok(mut l) = local.lock() {
@@ -2077,20 +2078,33 @@ fn negotiation_from_frame(frame: &str) -> Option<Negotiation> {
     })
 }
 
-/// Answer a mid-call offer with a fresh media session and post the answer
-/// where the offer said.
-async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, media: MediaOptions, muted: bool) -> Result<RustMedia> {
+/// Answer a mid-call offer and post the answer where the offer said. The
+/// peer the call is talking to re-offering (a caller's client settling its
+/// description, adding its data channel, restarting ICE: it sends several
+/// in the first seconds of a call) is answered by the running session, as
+/// a browser would; a session of its own would bring new keys the peer's
+/// DTLS association doesn't know, and the call goes silent and ends (the
+/// calls Augie answered from Julian, 2026-09-30 to 2026-10-29). A new peer
+/// (the conference server, after someone was added) gets a fresh session,
+/// returned to take the running one's place: str0m can't change its DTLS
+/// peer mid-session.
+async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, call: &RustMedia, media: MediaOptions, muted: bool) -> Result<Option<RustMedia>> {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let standard = sdp::from_teams_offer(&negotiation.offer);
     log::info!("renegotiation offer, as received:\n{}\n--- as converted ---\n{standard}", negotiation.offer);
-    let options = MediaOptions { remote_offer: Some(standard), muted, ..media };
-    let (call, answer) = tokio::task::spawn_blocking(move || {
-        let call = RustMedia::new(options)?;
-        let answer = call.create_offer()?;
-        anyhow::Ok((call, answer))
-    })
-    .await
-    .context("media answer task")??;
+    let (fresh, answer) = if call.is_peer_of(&standard) {
+        (None, call.answer_in_place(standard).await?)
+    } else {
+        let options = MediaOptions { remote_offer: Some(standard), muted, ..media };
+        let (fresh, answer) = tokio::task::spawn_blocking(move || {
+            let call = RustMedia::new(options)?;
+            let answer = call.create_offer()?;
+            anyhow::Ok((call, answer))
+        })
+        .await
+        .context("media answer task")??;
+        (Some(fresh), answer)
+    };
     let shaped = sdp::to_teams_answer(&answer, &negotiation.offer);
     log::info!("renegotiation answer, shaped:\n{shaped}");
     let base = sig.trouter_base.trim_end_matches('/');
@@ -2129,8 +2143,11 @@ async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, media: Med
         let text = resp.text().await.unwrap_or_default();
         bail!("media answer returned {status}: {}", &text[..text.len().min(300)]);
     }
-    log::info!("renegotiated: a new media session answers the service's offer");
-    Ok(call)
+    match fresh {
+        Some(_) => log::info!("renegotiated: a new peer, answered by a new media session"),
+        None => log::info!("renegotiated: the same peer, answered by the running session"),
+    }
+    Ok(fresh)
 }
 
 /// What attaching to an incoming call returned: where to say we are

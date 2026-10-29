@@ -151,6 +151,9 @@ pub enum MicSource {
 
 enum Cmd {
     Answer(String),
+    /// A new offer from the peer the session is talking to, answered in
+    /// place: the transport and its keys stay.
+    Offer(String, tokio::sync::oneshot::Sender<Result<String>>),
     /// A framed message for the media control plane data channel.
     Mcp(Vec<u8>),
     Stop,
@@ -282,6 +285,9 @@ pub struct RustMedia {
     slots: VideoSlots,
     recorder: Option<crate::call::record::Recorder>,
     cmd_tx: mpsc::Sender<Cmd>,
+    /// The DTLS fingerprint of the peer (see [`crate::call::sdp::fingerprint`]),
+    /// once its offer or answer is in.
+    peer: Mutex<Option<String>>,
     connected: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -318,6 +324,17 @@ pub struct RustMedia {
     mcp_packetizer: Mutex<crate::call::mcp::Packetizer>,
 }
 
+/// The WebRTC engine a session runs on. Codecs: Opus, plus a single H.264
+/// entry on the payload types Teams' SFU actually uses (it answers with PT
+/// 107 = H264 constrained baseline, packetization-mode 1, and PT 99 = its
+/// RTX) rather than echoing ours. Offering exactly that pair means the
+/// answer maps 1:1 onto our config.
+fn new_rtc() -> Rtc {
+    let mut cfg = Rtc::builder().clear_codecs().enable_opus(true).set_ice_lite(false);
+    cfg.codec_config().add_h264(Pt::from(H264_PT), Some(Pt::from(99u8)), true, 0x42e01f);
+    cfg.build(Instant::now())
+}
+
 impl RustMedia {
     /// Bind a socket, build the `Rtc`, create the SDP offer (with our host
     /// candidate inline), and start the network + audio threads.
@@ -330,16 +347,7 @@ impl RustMedia {
             .context("socket read timeout")?;
         let local_addr = socket.local_addr().context("socket local addr")?;
 
-        // Codecs: Opus, plus a single H.264 entry on the payload types Teams'
-        // SFU actually uses (it answers with PT 107 = H264 constrained baseline,
-        // packetization-mode 1, and PT 99 = its RTX) rather than echoing ours.
-        // Offering exactly that pair means the answer maps 1:1 onto our config.
-        let mut cfg = Rtc::builder()
-            .clear_codecs()
-            .enable_opus(true)
-            .set_ice_lite(false);
-        cfg.codec_config().add_h264(Pt::from(H264_PT), Some(Pt::from(99u8)), true, 0x42e01f);
-        let mut rtc = cfg.build(Instant::now());
+        let mut rtc = new_rtc();
         let cand = Candidate::host(local_addr, "udp").context("host candidate")?;
         rtc.add_local_candidate(cand);
         // Our address as the internet sees it, as a server-reflexive
@@ -393,6 +401,7 @@ impl RustMedia {
                 (mid, video_mids, Some(data_cid), offer_text, Some(pending), opts.slots)
             }
         };
+        let peer = Mutex::new(opts.remote_offer.as_deref().and_then(crate::call::sdp::fingerprint));
         let (mcp_tx, mcp_rx) = tokio::sync::mpsc::unbounded_channel::<McpEvent>();
         let (devices_tx, devices_rx) = mpsc::channel::<(Option<String>, Option<String>)>();
 
@@ -480,6 +489,7 @@ impl RustMedia {
             slots,
             recorder,
             cmd_tx,
+            peer,
             connected,
             muted,
             stop,
@@ -690,9 +700,28 @@ impl RustMedia {
 
     /// Apply the (templated) answer.
     pub fn set_answer(&self, answer_sdp: &str) -> Result<()> {
+        if let Ok(mut peer) = self.peer.lock() {
+            *peer = crate::call::sdp::fingerprint(answer_sdp);
+        }
         self.cmd_tx
             .send(Cmd::Answer(answer_sdp.to_string()))
             .map_err(|_| anyhow::anyhow!("media engine is gone"))
+    }
+
+    /// Whether an offer comes from the peer this session talks to (the
+    /// same DTLS certificate), so the session can answer it in place.
+    pub fn is_peer_of(&self, offer: &str) -> bool {
+        let theirs = crate::call::sdp::fingerprint(offer);
+        theirs.is_some() && self.peer.lock().is_ok_and(|p| *p == theirs)
+    }
+
+    /// Answer the peer's new offer (standard SDP) on the running session:
+    /// what changed is taken up (a section added, the codecs narrowed, an
+    /// ICE restart) and the DTLS association carries on.
+    pub async fn answer_in_place(&self, offer: String) -> Result<String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx.send(Cmd::Offer(offer, tx)).map_err(|_| anyhow::anyhow!("media engine is gone"))?;
+        rx.await.context("the media engine stopped before answering")?
     }
 
     pub fn is_connected(&self) -> bool {
@@ -708,6 +737,12 @@ impl Drop for RustMedia {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         let _ = self.cmd_tx.send(Cmd::Stop);
+        // The camera goes with the session, and is let go before a
+        // session taking this one's place opens it (else: busy).
+        if let Some((stop, thread)) = self.camera_stop.lock().ok().and_then(|mut s| s.take()) {
+            stop.store(true, Ordering::Relaxed);
+            let _ = thread.join();
+        }
     }
 }
 
@@ -1086,6 +1121,15 @@ fn net_loop(n: NetLoop) {
                     } else {
                         mcp_queue.borrow_mut().push(bytes);
                     }
+                }
+                Cmd::Offer(text, reply) => {
+                    let answered = SdpOffer::from_sdp_string(&text)
+                        .context("the peer's new offer")
+                        .and_then(|offer| rtc.sdp_api().accept_offer(offer).context("answering the peer's new offer"))
+                        .map(|answer| answer.to_sdp_string());
+                    // An offer of ours still out is void now.
+                    pending = None;
+                    let _ = reply.send(answered);
                 }
                 Cmd::Answer(text) => {
                     let answer = match SdpAnswer::from_sdp_string(&text) {
@@ -2448,5 +2492,55 @@ fn pick_config(dev: &cpal::Device, input: bool) -> Result<cpal::SupportedStreamC
         } else {
             dev.default_output_config().context("output config")
         },
+    }
+}
+
+#[cfg(test)]
+mod renegotiation_tests {
+    use super::*;
+
+    const FIXTURES: [&str; 5] = [
+        include_str!("../../../../tests/fixtures/renegotiation/caller-offer.sdp"),
+        include_str!("../../../../tests/fixtures/renegotiation/reoffer-data.sdp"),
+        include_str!("../../../../tests/fixtures/renegotiation/reoffer-selected.sdp"),
+        include_str!("../../../../tests/fixtures/renegotiation/reoffer-ice-restart.sdp"),
+        include_str!("../../../../tests/fixtures/renegotiation/reoffer-ice-restart-selected.sdp"),
+    ];
+
+    fn ufrag(sdp: &str) -> Option<&str> {
+        sdp.lines().find_map(|l| l.strip_prefix("a=ice-ufrag:"))
+    }
+
+    /// The offers a caller's client sent in the first 20 s of an incoming
+    /// call (2026-10-29, as `sdp::from_teams_offer` converts them, addresses
+    /// replaced): its data channel added, the selected pair named, ICE
+    /// restarted and named again. Each is from the same peer and answered by
+    /// the one engine, which keeps its key throughout and its ICE
+    /// credentials until the caller restarts ICE.
+    #[test]
+    fn a_callers_reoffers_are_answered_by_the_running_engine() {
+        let [first, reoffers @ ..] = FIXTURES;
+        let mut rtc = new_rtc();
+        let host = Candidate::host("192.168.1.2:40000".parse().expect("address"), "udp").expect("candidate");
+        rtc.add_local_candidate(host);
+        let answer = |rtc: &mut Rtc, offer: &str| {
+            let offer = SdpOffer::from_sdp_string(offer).expect("offer parses");
+            rtc.sdp_api().accept_offer(offer).expect("offer answered").to_sdp_string()
+        };
+        let a0 = answer(&mut rtc, first);
+        let key = crate::call::sdp::fingerprint(&a0);
+        assert!(key.is_some());
+        let mut answers = Vec::new();
+        for offer in reoffers {
+            assert_eq!(crate::call::sdp::fingerprint(offer), crate::call::sdp::fingerprint(first), "the same peer");
+            let a = answer(&mut rtc, offer);
+            assert_eq!(crate::call::sdp::fingerprint(&a), key, "our key stays");
+            answers.push(a);
+        }
+        assert!(answers[0].contains("m=application"), "the data channel is answered");
+        assert_eq!(ufrag(&answers[0]), ufrag(&a0));
+        assert_eq!(ufrag(&answers[1]), ufrag(&a0));
+        assert_ne!(ufrag(&answers[2]), ufrag(&a0), "the caller restarted ICE");
+        assert_eq!(ufrag(&answers[3]), ufrag(&answers[2]));
     }
 }
