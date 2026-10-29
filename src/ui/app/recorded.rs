@@ -1,12 +1,15 @@
 //! The Recordings view: the calls recorded on this computer (see
 //! `call::record`) as a grid of cards, each with the share's picture,
 //! the title, when and how long, and where its transcript is (each is
-//! made by `transcribe` when its call ends); opening one plays it, the
-//! shared screen beside the transcript, whose line being spoken is lit
-//! and kept in view, and whose times seek there.
+//! made by `transcribe` when its call ends); opening one plays it as the
+//! call looked: the shared screen over everyone's tiles, a tile lit while
+//! they talk (from the recorded dominant speaker and sound, as the call
+//! lit it), beside the transcript, whose line being spoken is lit and
+//! kept in view, and whose times seek there.
 
 use super::*;
-use crate::call::record::Entry;
+use super::calls::{tile_grid, Tile, TileLayout};
+use crate::call::record::{Entry, Talk};
 use crate::transcribe::Progress;
 use std::path::PathBuf;
 
@@ -28,6 +31,8 @@ pub(in crate::ui) struct Recorded {
     pub followed: Option<usize>,
     /// A recording that would not open in the player, by id: the error.
     pub player_error: Option<(String, String)>,
+    /// Who talked when, by id, read as a recording is opened.
+    pub talk: HashMap<String, Talk>,
 }
 
 /// The player's key for a recording, so the view knows its own.
@@ -58,7 +63,55 @@ impl AppRoot {
         self.recorded.followed = None;
         self.recorded.player_error = None;
         self.load_local_transcript(id);
+        if let (false, Some(dir)) = (self.recorded.talk.contains_key(id), crate::call::record::dir_of(id)) {
+            let id = id.to_string();
+            cx.spawn(async move |this, cx| {
+                let talk = cx.background_spawn(async move { Talk::read(&dir) }).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.recorded.talk.insert(id, talk);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    /// A person's user id, from the names we know.
+    fn user_id_for_name(&self, name: &str) -> Option<String> {
+        self.names.iter().find(|(_, v)| *v == name).map(|(k, _)| k.clone())
+    }
+
+    /// Everyone in a recorded call as the call's tiles, us first, lit as
+    /// the call lit them at `at`: us while our sound was active; another
+    /// while they were the dominant speaker and the meeting's sound was
+    /// active (with no dominant speaker named yet, the one other person).
+    fn recording_tiles(&self, e: &Entry, at: u64) -> Vec<Tile> {
+        let talk = self.recorded.talk.get(&e.id);
+        let dominant = talk.and_then(|t| t.dominant_at(at));
+        let sounding = talk.is_some_and(|t| t.others_at(at));
+        let others: Vec<&String> = e.participants.iter().filter(|n| **n != e.me).collect();
+        let me = (!e.me.is_empty()).then(|| Tile {
+            name: e.me.clone(),
+            id: e.me.clone(),
+            user_id: Some(self.my_id.clone()),
+            is_me: true,
+            muted: false,
+            ring: talk.is_some_and(|t| t.me_at(at)),
+            video: None,
+        });
+        let lone = others.len() == 1;
+        me.into_iter()
+            .chain(others.into_iter().map(|name| Tile {
+                name: name.clone(),
+                id: name.clone(),
+                user_id: self.user_id_for_name(name),
+                is_me: false,
+                muted: false,
+                ring: sounding && dominant.map_or(lone, |d| d == name),
+                video: None,
+            }))
+            .collect()
     }
 
     /// Put the open recording in the player, paused at its start, unless
@@ -302,7 +355,7 @@ impl AppRoot {
             (Some(cues), _) => {
                 for (n, cue) in cues.iter().enumerate() {
                     let name = cue.speaker.clone().unwrap_or_else(|| "Unknown".into());
-                    let uid = self.names.iter().find(|(_, v)| **v == name).map(|(k, _)| k.clone());
+                    let uid = self.user_id_for_name(&name);
                     let ms = cue_ms(&cue.start);
                     // The name and time play from this line; the words stay
                     // selectable.
@@ -353,15 +406,29 @@ impl AppRoot {
             (None, Some((_, err))) => div().px(px(18.)).py(px(12.)).text_size(px(12.5)).text_color(t.danger).child(format!("Cannot play this recording: {err}")).into_any_element(),
             (None, None) => div().into_any_element(),
         };
-        let body = if e.has_share {
-            // The shared screen with the controls under it, the transcript
-            // beside.
-            let mut picture = div().id("rec-picture").relative().flex_1().min_h_0().bg(gpui::black()).flex().items_center().justify_center();
-            picture = match self.player_frame.clone().filter(|_| view.is_some()) {
-                Some(img) => picture.child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain)),
-                None => picture.child(div().text_size(px(13.)).text_color(gpui::white().opacity(0.6)).child("Nothing was being shared at this point.")),
-            };
-            let picture = picture.on_mouse_down(
+        // The stage, as the call's: the shared screen when there was one
+        // by now, over the tiles (a strip under it, a grid without).
+        let at = view.and_then(|v| v.player.as_ref()).map_or(0, |p| p.position().as_millis() as u64);
+        let share = self.player_frame.clone().filter(|_| view.is_some());
+        let transcript_w = (self.chat_area_w * 0.4).clamp(320., 620.);
+        let people = self.recording_tiles(e, at);
+        let layout = TileLayout::new(people.len(), share.is_some(), Some(self.chat_area_w - transcript_w - 48.));
+        let tiles = people.into_iter().map(|p| self.call_tile(p, &layout, t, cx)).collect();
+        let stage = div()
+            .id("rec-stage")
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(t.canvas)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(16.))
+            .p(px(24.))
+            .when_some(share, |d, img| d.child(div().flex_1().min_h_0().w_full().child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Contain))))
+            .child(tile_grid(tiles, layout.cols))
+            .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     window.focus(&this.video_focus, cx);
@@ -371,16 +438,13 @@ impl AppRoot {
                     cx.notify();
                 }),
             );
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .items_stretch()
-                .child(v_flex().flex_1().min_w_0().child(picture).child(controls).track_focus(&self.video_focus))
-                .child(v_flex().w(gpui::relative(0.4)).min_w(px(320.)).max_w(px(620.)).flex_none().border_l_1().border_color(t.border).child(transcript))
-                .into_any_element()
-        } else {
-            v_flex().flex_1().min_h_0().child(div().border_b_1().border_color(t.border).child(controls).track_focus(&self.video_focus)).child(transcript).into_any_element()
-        };
+        // The stage with the controls under it, the transcript beside.
+        let body = h_flex()
+            .flex_1()
+            .min_h_0()
+            .items_stretch()
+            .child(v_flex().flex_1().min_w_0().child(stage).child(controls).track_focus(&self.video_focus))
+            .child(v_flex().w(px(transcript_w)).flex_none().border_l_1().border_color(t.border).child(transcript));
         v_flex().size_full().child(header).child(body).into_any_element()
     }
 

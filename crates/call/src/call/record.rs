@@ -10,7 +10,7 @@
 //! from what it wrote (`transcribe`). Nothing is announced to the
 //! call: this is the user's own OBS, made convenient, off by default.
 
-use crate::call::media::SAMPLE_RATE;
+use crate::call::media::{SAMPLE_RATE, SPEECH_DB, SPEECH_HOLD_FRAMES};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -286,6 +286,8 @@ pub struct Entry {
     pub dir: PathBuf,
     pub title: String,
     pub thread: Option<String>,
+    /// Our own name in the call.
+    pub me: String,
     pub started: String,
     pub ended: Option<String>,
     pub participants: Vec<String>,
@@ -322,6 +324,7 @@ pub fn entry(dir: &Path) -> Option<Entry> {
         dir: dir.to_path_buf(),
         title: meta.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         thread: meta.get("thread").and_then(|v| v.as_str()).map(String::from),
+        me: meta.get("me").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         started: meta.get("started").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         ended: meta.get("ended").and_then(|v| v.as_str()).map(String::from),
         participants: meta.get("participants").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
@@ -329,6 +332,69 @@ pub fn entry(dir: &Path) -> Option<Entry> {
         has_share: dir.join("share.mkv").is_file(),
         has_transcript: dir.join("transcript.vtt").is_file(),
     })
+}
+
+/// Who was talking when, as the call showed it: the dominant speaker the
+/// SFU named, as it changed, and whether each side's sound was active, one
+/// flag per 20 ms frame by the call's own rule.
+#[derive(Debug, Default)]
+pub struct Talk {
+    dominant: Vec<(u64, String)>,
+    others: Vec<bool>,
+    me: Vec<bool>,
+}
+
+const TALK_FRAME_MS: u64 = 20;
+
+impl Talk {
+    /// Read from a recording's directory: whatever is missing reads as
+    /// nobody talking.
+    pub fn read(dir: &Path) -> Talk {
+        let dominant = std::fs::read_to_string(dir.join("speakers.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter_map(|v| Some((v.get("t_ms")?.as_u64()?, v.get("name")?.as_str()?.to_string())))
+            .collect();
+        Talk { dominant, others: activity(&dir.join("others.wav")), me: activity(&dir.join("me.wav")) }
+    }
+
+    /// The last dominant speaker named by `ms`.
+    pub fn dominant_at(&self, ms: u64) -> Option<&str> {
+        let n = self.dominant.partition_point(|(t, _)| *t <= ms);
+        n.checked_sub(1).map(|i| self.dominant[i].1.as_str())
+    }
+
+    /// Whether anyone else's sound was active at `ms`.
+    pub fn others_at(&self, ms: u64) -> bool {
+        self.others.get((ms / TALK_FRAME_MS) as usize).copied().unwrap_or(false)
+    }
+
+    /// Whether our own sound was active at `ms` (silence while muted).
+    pub fn me_at(&self, ms: u64) -> bool {
+        self.me.get((ms / TALK_FRAME_MS) as usize).copied().unwrap_or(false)
+    }
+}
+
+/// A track's activity, a flag per 20 ms frame.
+fn activity(path: &Path) -> Vec<bool> {
+    let Ok(mut reader) = hound::WavReader::open(path) else { return Vec::new() };
+    let frame = (reader.spec().sample_rate as u64 * TALK_FRAME_MS / 1000).max(1) as usize;
+    let mut out = Vec::with_capacity(reader.duration() as usize / frame + 1);
+    let (mut sumsq, mut n, mut hold) = (0f32, 0usize, 0u8);
+    for sample in reader.samples::<i16>() {
+        let Ok(sample) = sample else { break };
+        let x = f32::from(sample) / 32768.0;
+        sumsq += x * x;
+        n += 1;
+        if n == frame {
+            let db = 10.0 * (sumsq / n as f32).max(1e-12).log10();
+            hold = if db > SPEECH_DB { SPEECH_HOLD_FRAMES } else { hold.saturating_sub(1) };
+            out.push(hold > 0);
+            (sumsq, n) = (0.0, 0);
+        }
+    }
+    out
 }
 
 /// The directory of the recording with `id` (a name, never a path).
@@ -601,6 +667,31 @@ impl Mkv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn talk_lights_a_side_while_it_sounds_and_names_the_dominant_speaker() {
+        let dir = std::env::temp_dir().join(format!("teams-talk-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spec = hound::WavSpec { channels: 1, sample_rate: SAMPLE_RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        // Others: a second of silence, a second of sound, a second of silence.
+        let mut w = hound::WavWriter::create(dir.join("others.wav"), spec).unwrap();
+        for i in 0..SAMPLE_RATE * 3 {
+            let loud = (SAMPLE_RATE..SAMPLE_RATE * 2).contains(&i);
+            w.write_sample(if loud { if i % 2 == 0 { 8000i16 } else { -8000 } } else { 0 }).unwrap();
+        }
+        w.finalize().unwrap();
+        std::fs::write(dir.join("speakers.jsonl"), "{\"t_ms\":900,\"source\":1,\"name\":\"Ada\"}\n{\"t_ms\":2500,\"source\":2,\"name\":\"Bo\"}\n").unwrap();
+        let talk = Talk::read(&dir);
+        assert!(!talk.others_at(500));
+        assert!(talk.others_at(1500));
+        assert!(talk.others_at(2200), "held 300 ms after the sound stops");
+        assert!(!talk.others_at(2400));
+        assert!(!talk.me_at(1500), "no track of ours reads as silent");
+        assert_eq!(talk.dominant_at(800), None);
+        assert_eq!(talk.dominant_at(1500), Some("Ada"));
+        assert_eq!(talk.dominant_at(2600), Some("Bo"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn annex_b_units_are_split_on_either_start_code() {

@@ -2087,96 +2087,20 @@ impl AppRoot {
             self.share_view.reset();
         }
         let has_stage = stage_slot.is_some();
-        let cols = if has_stage {
-            count.max(1)
-        } else {
-            match count {
-                0..=1 => 1,
-                2 => 2,
-                3..=4 => 2,
-                _ => 3,
-            }
-        };
-        let tile_w = if has_stage {
-            160.
-        } else {
-            match cols {
-                1 => 420.,
-                2 => 340.,
-                _ => 280.,
-            }
-        };
-        let avatar_size = if has_stage { 36. } else { 64. };
+        let layout = TileLayout::new(count, has_stage, None);
+        let tile_w = layout.w;
         let tile = |name: String, id: String, user_id: Option<String>, is_me: bool, show_mute: bool, ring: bool, video: Option<Arc<gpui::RenderImage>>, cx: &mut Context<Self>| {
-            let label = h_flex()
-                .gap(px(6.))
-                .items_center()
-                .child(
-                    // A row, not a block: as block children the name and
-                    // "(You)" stacked on two lines with the second one
-                    // hanging left.
-                    h_flex()
-                        .gap(px(4.))
-                        .items_center()
-                        .min_w_0()
-                        .text_size(px(if has_stage { 11. } else { 13. }))
-                        .text_color(t.text)
-                        .child(div().min_w_0().map(|d| self.name_clip(d)).child(self.name_el(&name)))
-                        .when(is_me, |d| d.child(div().flex_none().text_color(t.text_secondary).child("(You)"))),
-                )
-                .when(show_mute, |d| d.child(icon("mic-off", 13., t.danger)));
-            let base = div()
-                .w(px(tile_w))
-                .h(px(tile_w * 0.62))
-                .rounded(px(12.))
-                .bg(t.canvas)
-                .border_2()
-                .border_color(if ring { t.accent } else { t.border })
-                .relative()
-                .overflow_hidden();
-            match video {
-                // `overflow_hidden` clips to the rectangle, not the rounded
-                // border; the image has to carry the (inner) radius itself.
-                Some(img) => base
-                    .child(gpui::img(img).size_full().rounded(px(10.)).object_fit(gpui::ObjectFit::Cover))
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(8.))
-                            .left(px(10.))
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded(px(6.))
-                            .bg(gpui::black().opacity(0.55))
-                            .child(label),
-                    ),
-                None => {
-                    let avatar = self.avatar_el(&self.shown_name(&name), &id, user_id.as_deref(), avatar_size, cx);
-                    base.flex().flex_col().items_center().justify_center().gap(px(if has_stage { 4. } else { 10. })).child(avatar).child(label)
-                }
-            }
+            self.call_tile(Tile { name, id, user_id, is_me, muted: show_mute, ring, video }, &layout, &t, cx)
         };
-        let mut grid = v_flex().gap(px(12.)).items_center();
-        let mut row = h_flex().gap(px(12.));
-        let mut in_row = 0;
-        let push = |el: gpui::Div, grid: &mut gpui::Div, row: &mut gpui::Div, in_row: &mut usize| {
-            let r = std::mem::replace(row, h_flex().gap(px(12.)));
-            *row = r.child(el);
-            *in_row += 1;
-            if *in_row == cols {
-                let full = std::mem::replace(row, h_flex().gap(px(12.)));
-                let g = std::mem::replace(grid, v_flex().gap(px(12.)).items_center());
-                *grid = g.child(full);
-                *in_row = 0;
-            }
-        };
+        let cols = layout.cols;
+        let mut tiles: Vec<gpui::Div> = Vec::new();
         if !in_roster {
             let el = tile(self.my_name.clone(), self.my_id.clone(), Some(self.my_id.clone()), true, muted, speaking, video.get(&LOCAL_PREVIEW).cloned(), cx);
             let el = match self.background_status_pill(&self.prefs.camera_background, t) {
                 Some(pill) if self.call_camera => div().relative().child(el).child(pill),
                 _ => el,
             };
-            push(el, &mut grid, &mut row, &mut in_row);
+            tiles.push(el);
         }
         // Incoming audio is one mix; the SFU names the dominant speaker on
         // its control channel. Until it has, with exactly one other
@@ -2204,11 +2128,9 @@ impl AppRoot {
             };
             // Our mute is what we set; theirs is what the roster reports.
             let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, if is_me { muted } else { p.muted }, ring, vid, cx);
-            push(el, &mut grid, &mut row, &mut in_row);
+            tiles.push(el);
         }
-        if in_row > 0 {
-            grid = grid.child(row);
-        }
+        let grid = tile_grid(tiles, cols);
 
         div()
             .id("call-surface")
@@ -2628,5 +2550,125 @@ mod live_call_tests {
     fn back_to_back_calls_report_the_running_one() {
         let events = [("1", ev("x", false)), ("2", ev("x", true)), ("3", ev("y", false))];
         assert_eq!(live_call(events.iter().map(|(id, e)| (*id, e))).map(|l| l.call_id).as_deref(), Some("y"));
+    }
+}
+
+/// One person on a call's stage: as the call draws them, and as a
+/// recording's playback does.
+pub(super) struct Tile {
+    pub name: String,
+    /// Their participant id (or a stand-in), for the avatar's colour.
+    pub id: String,
+    /// Their user object id, for the avatar's picture.
+    pub user_id: Option<String>,
+    pub is_me: bool,
+    pub muted: bool,
+    /// Lit: they are talking.
+    pub ring: bool,
+    pub video: Option<Arc<gpui::RenderImage>>,
+}
+
+/// How a stage's tiles are laid out: a grid of large ones, or one small
+/// strip under a shared screen.
+pub(super) struct TileLayout {
+    pub cols: usize,
+    pub w: f32,
+    small: bool,
+    avatar: f32,
+}
+
+impl TileLayout {
+    /// For `count` tiles, `small` under a share; narrowed to fit `fit_w`
+    /// when given (the call's window is wide enough for the defaults).
+    pub fn new(count: usize, small: bool, fit_w: Option<f32>) -> Self {
+        let cols = if small {
+            count.max(1)
+        } else {
+            match count {
+                0..=1 => 1,
+                2..=4 => 2,
+                _ => 3,
+            }
+        };
+        let mut w: f32 = if small {
+            160.
+        } else {
+            match cols {
+                1 => 420.,
+                2 => 340.,
+                _ => 280.,
+            }
+        };
+        if let Some(fit) = fit_w {
+            w = w.min((fit - 12. * (cols as f32 - 1.)) / cols as f32).max(72.);
+        }
+        let avatar = (if small { 36. } else { 64. } as f32).min(w * 0.62 * 0.45);
+        TileLayout { cols, w, small, avatar }
+    }
+}
+
+/// Tiles in rows of the layout's columns, centred.
+pub(super) fn tile_grid(tiles: Vec<gpui::Div>, cols: usize) -> gpui::Div {
+    let mut grid = v_flex().gap(px(12.)).items_center();
+    let mut tiles = tiles.into_iter().peekable();
+    while tiles.peek().is_some() {
+        grid = grid.child(h_flex().gap(px(12.)).children(tiles.by_ref().take(cols.max(1))));
+    }
+    grid
+}
+
+impl AppRoot {
+    pub(super) fn call_tile(&self, tile: Tile, layout: &TileLayout, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let Tile { name, id, user_id, is_me, muted, ring, video } = tile;
+        // Kept inside the tile: a long name is cut short, "(You)" stays.
+        let label = h_flex()
+            .max_w_full()
+            .px(px(6.))
+            .gap(px(6.))
+            .items_center()
+            .child(
+                // A row, not a block: as block children the name and
+                // "(You)" stacked on two lines with the second one
+                // hanging left.
+                h_flex()
+                    .gap(px(4.))
+                    .items_center()
+                    .min_w_0()
+                    .text_size(px(if layout.small { 11. } else { 13. }))
+                    .text_color(t.text)
+                    .child(div().min_w_0().map(|d| self.name_clip(d)).child(self.name_el(&name)))
+                    .when(is_me, |d| d.child(div().flex_none().text_color(t.text_secondary).child("(You)"))),
+            )
+            .when(muted, |d| d.child(icon("mic-off", 13., t.danger)));
+        let base = div()
+            .w(px(layout.w))
+            .h(px(layout.w * 0.62))
+            .rounded(px(12.))
+            .bg(t.canvas)
+            .border_2()
+            .border_color(if ring { t.accent } else { t.border })
+            .relative()
+            .overflow_hidden();
+        match video {
+            // `overflow_hidden` clips to the rectangle, not the rounded
+            // border; the image has to carry the (inner) radius itself.
+            Some(img) => base
+                .child(gpui::img(img).size_full().rounded(px(10.)).object_fit(gpui::ObjectFit::Cover))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(8.))
+                        .left(px(10.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .bg(gpui::black().opacity(0.55))
+                        .child(label),
+                ),
+            None => {
+                let avatar = self.avatar_el(&self.shown_name(&name), &id, user_id.as_deref(), layout.avatar, cx);
+                base.flex().flex_col().items_center().justify_center().gap(px(if layout.small { 4. } else { 10. })).child(avatar).child(label)
+            }
+        }
     }
 }

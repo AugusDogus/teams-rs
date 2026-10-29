@@ -41,6 +41,12 @@ use crate::call::video_caps::VideoCaps;
 
 /// Everything runs at 48 kHz mono internally (Opus' native rate).
 pub const SAMPLE_RATE: u32 = 48_000;
+
+/// Others are talking while their sound is louder than this (dBFS, over a
+/// 20 ms frame), held for `SPEECH_HOLD_FRAMES` frames after so the call's
+/// indicator doesn't flicker; a recording's playback lights it the same way.
+pub(crate) const SPEECH_DB: f32 = -45.0;
+pub(crate) const SPEECH_HOLD_FRAMES: u8 = 15;
 /// RNNoise frame: 10 ms.
 const DENOISE_FRAME: usize = 480;
 /// Opus frame: 20 ms.
@@ -865,7 +871,7 @@ fn net_loop(n: NetLoop) {
     let mcp_open = std::cell::Cell::new(false);
     let mcp_queue: std::cell::RefCell<Vec<Vec<u8>>> = Default::default();
     let mut mcp_depack = crate::call::mcp::Depacketizer::default();
-    let mut remote_hang: u32 = 0;
+    let mut remote_hang: u8 = 0;
 
     // Drain helper: run poll_output until Timeout, honouring the single-mutation
     // invariant. Returns the next deadline.
@@ -977,8 +983,8 @@ fn net_loop(n: NetLoop) {
                                 // with a hangover so the indicator doesn't flicker.
                                 let sumsq: f32 = pcm[..n].iter().map(|s| { let x = *s as f32 / 32768.0; x * x }).sum();
                                 let rms_db = 10.0 * (sumsq / n.max(1) as f32).max(1e-12).log10();
-                                if rms_db > -45.0 {
-                                    remote_hang = 15; // ~300 ms of 20 ms frames
+                                if rms_db > SPEECH_DB {
+                                    remote_hang = SPEECH_HOLD_FRAMES;
                                 } else {
                                     remote_hang = remote_hang.saturating_sub(1);
                                 }
