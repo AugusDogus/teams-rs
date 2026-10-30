@@ -29,13 +29,24 @@ struct Inner {
     cache: HashMap<String, CachedToken>,
 }
 
+/// What becomes of a rotated refresh token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rotation {
+    /// Written back to `session.json`, so the next launch resumes.
+    Persisted,
+    /// Kept in memory only, `session.json` left as it is.
+    InMemory,
+}
+
 /// Mints and caches per-resource access tokens from a single MSAL refresh token.
 ///
 /// The refresh token rotates on every redemption; the newest value is persisted
-/// back to the [`Session`] file so a restart can resume without re-login.
+/// back to the [`Session`] file so a restart can resume without re-login
+/// (unless the manager is [`TokenManager::ephemeral`]).
 pub struct TokenManager {
     http: reqwest::Client,
     inner: Mutex<Inner>,
+    rotation: Rotation,
 }
 
 impl TokenManager {
@@ -45,13 +56,32 @@ impl TokenManager {
     }
 
     pub fn new(session: Session) -> Self {
+        Self::with_rotation(session, Rotation::Persisted)
+    }
+
+    /// A manager that keeps each rotated refresh token in memory and never
+    /// writes `session.json`: for a second copy of the app beside the one
+    /// the user runs (an observer), which reads the session that app
+    /// signed in with and must not write its own over it. The session it
+    /// started from stays valid for the app that saved it.
+    pub fn ephemeral(session: Session) -> Self {
+        Self::with_rotation(session, Rotation::InMemory)
+    }
+
+    fn with_rotation(session: Session, rotation: Rotation) -> Self {
         Self {
             http: reqwest::Client::new(),
             inner: Mutex::new(Inner {
                 session,
                 cache: HashMap::new(),
             }),
+            rotation,
         }
+    }
+
+    /// Whether a rotated refresh token is written back to `session.json`.
+    pub fn persists_rotation(&self) -> bool {
+        self.rotation == Rotation::Persisted
     }
 
     /// The signed-in user's AAD object id.
@@ -119,11 +149,17 @@ impl TokenManager {
             .context("token response missing access_token")?;
         let expires_in = body.expires_in.unwrap_or(3600);
 
-        // Persist the rotated refresh token so the next launch can resume.
+        // Persist the rotated refresh token so the next launch can resume
+        // (an ephemeral manager keeps it in memory).
         if let Some(new_rt) = body.refresh_token {
             inner.session.refresh_token = new_rt;
-            if let Err(e) = inner.session.save() {
-                log::warn!("failed to persist rotated refresh token: {e:#}");
+            match self.rotation {
+                Rotation::Persisted => {
+                    if let Err(e) = inner.session.save() {
+                        log::warn!("failed to persist rotated refresh token: {e:#}");
+                    }
+                }
+                Rotation::InMemory => log::debug!("rotated refresh token kept in memory; session.json is left as it was"),
             }
         }
 
@@ -354,4 +390,19 @@ fn urldecode(s: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session { refresh_token: "rt".into(), tenant_id: "t".into(), user_id: "u".into(), display_name: None }
+    }
+
+    #[test]
+    fn only_an_ephemeral_manager_keeps_rotated_tokens_to_itself() {
+        assert!(TokenManager::new(session()).persists_rotation());
+        assert!(!TokenManager::ephemeral(session()).persists_rotation());
+    }
 }

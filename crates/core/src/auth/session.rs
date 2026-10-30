@@ -1,6 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 /// Persisted login state. The refresh token is the master credential: with it we
@@ -76,8 +76,13 @@ impl Session {
     }
 
     /// Forget the saved session and login cookies (sign out); the next start
-    /// shows the login window again.
+    /// shows the login window again. Refused in a read-only process
+    /// (`store::set_read_only`), which shares them with the app the user
+    /// runs.
     pub fn delete() -> Result<()> {
+        if crate::store::read_only() {
+            bail!("not signing out: this copy is read-only beside the app you run, which shares the session with it; session.json and the login cookies are untouched (sign out from that app)");
+        }
         for path in [Self::path()?].into_iter().chain(Self::cookie_path()) {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
@@ -96,15 +101,57 @@ impl Session {
         Ok(())
     }
 
-    /// Persist the session, creating the config directory if needed.
+    /// Persist the session, creating the config directory if needed: whole
+    /// or not at all (`store::write_atomic`), so a crash or a reader at the
+    /// wrong moment never finds a torn file, which `load` would refuse.
+    /// Refused in a read-only process (`store::set_read_only`), which
+    /// would write its copy over the session of the app the user runs.
     pub fn save(&self) -> Result<()> {
-        let path = Self::path()?;
+        if crate::store::read_only() {
+            bail!("not saving the session: this copy is read-only beside the app you run, so session.json is left as that app wrote it");
+        }
+        self.save_to(&Self::path()?)
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating config dir {}", parent.display()))?;
         }
         let json = serde_json::to_vec_pretty(self)?;
-        std::fs::write(&path, json).with_context(|| format!("writing {}", path.display()))?;
+        crate::store::write_atomic(path, &json).with_context(|| format!("writing {}", path.display()))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_session_reads_back_whole_with_nothing_beside_it() {
+        let dir = std::env::temp_dir().join(format!("teams-core-session-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config").join("session.json");
+        let session = |rt: &str| Session { refresh_token: rt.into(), tenant_id: "t".into(), user_id: "u".into(), display_name: Some("N".into()) };
+        session("first").save_to(&path).expect("first save");
+        session("rotated").save_to(&path).expect("second save");
+        let back: Session = serde_json::from_slice(&std::fs::read(&path).expect("read back")).expect("parses");
+        assert_eq!(back.refresh_token, "rotated");
+        let names: Vec<String> = std::fs::read_dir(path.parent().expect("parent")).expect("list").filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["session.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_only_process_neither_saves_nor_deletes_the_session() {
+        let _serial = crate::store::READ_ONLY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::store::set_read_only(true);
+        let session = Session { refresh_token: "rt".into(), tenant_id: "t".into(), user_id: "u".into(), display_name: None };
+        let saved = session.save();
+        let deleted = Session::delete();
+        crate::store::set_read_only(false);
+        assert!(saved.is_err_and(|e| e.to_string().contains("read-only")));
+        assert!(deleted.is_err_and(|e| e.to_string().contains("read-only")));
     }
 }

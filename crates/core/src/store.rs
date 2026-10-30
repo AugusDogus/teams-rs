@@ -21,6 +21,11 @@ pub fn set_read_only(on: bool) {
     READ_ONLY.store(on, Ordering::SeqCst);
 }
 
+/// Held by each test that turns [`set_read_only`] on, so tests running
+/// at once don't see each other's.
+#[cfg(test)]
+pub(crate) static READ_ONLY_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Whether [`set_read_only`] is on.
 pub fn read_only() -> bool {
     READ_ONLY.load(Ordering::SeqCst)
@@ -236,6 +241,7 @@ mod tests {
 
     #[test]
     fn a_read_only_process_does_not_persist() {
+        let _serial = READ_ONLY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         set_read_only(true);
         assert!(read_only());
         assert!(!persists());
