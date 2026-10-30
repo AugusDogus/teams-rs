@@ -5,9 +5,12 @@
 //! lists who did; the emoji picker searches as typed, picks its first
 //! match on Enter, closes on Escape or a press off it, and hands the
 //! composer what it picks; the GIF picker searches once typing pauses,
-//! drops a stale answer, and sends only where this copy may.
+//! drops a stale answer, and sends only where this copy may; a "smile"
+//! from the service is the smiling face, not a heart.
 
 use rune::{Key, Mods, Runtime};
+use serde_json::json;
+use teams_core::api::models::MessagesPage;
 use teams_model::emoji::PickerRow;
 use teams_rune::testing::{self, art, element, fixture_gifs, notes, press, reacted, settle, showcase, tap};
 use teams_rune::composer::Context;
@@ -265,4 +268,35 @@ fn elsewhere_a_gif_isnt_sent_and_the_toast_says_why() {
     tap(&mut rt, "gif-0");
     assert_eq!(rt.state.ui.layers.top(), None);
     assert!(rt.state.notice_text().is_some_and(|t| t.starts_with("GIF not sent") && t.contains("Nothing was sent")), "{:?}", rt.state.notice_text());
+}
+
+#[test]
+fn a_smile_reaction_is_the_smiling_face_not_a_heart() {
+    // Teams' emoticon catalog's "smile", as the phone app sends it (the
+    // GPUI app's ef79d74), on a message newer than the fixtures'.
+    const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
+    const SMILED: &str = "1793300000000";
+    let mut state = testing::fixtures();
+    state.m.write().me = testing::fixture_me();
+    let mut rt = shown(state);
+    tap(&mut rt, &format!("c-{MIRA}"));
+    settle(&mut rt);
+    let message = json!({
+        "id": SMILED, "type": "Message", "messagetype": "RichText/Html",
+        "from": "https://x/v1/users/ME/contacts/8:orgid:fx-mira", "imdisplayname": "Mira Okafor",
+        "content": "<p>Shipped</p>", "composetime": "2026-10-29T10:00:00.000Z",
+        "properties": {"emotions": [{"key": "smile", "users": [{"mri": "8:orgid:fx-me", "time": 1, "value": "1"}]}]}
+    });
+    let messages = serde_json::from_value(json!([message])).unwrap_or_else(|e| panic!("a message: {e}"));
+    let page = MessagesPage { messages, sync_state: None, backward_link: None };
+    rt.update_if(|s, _| s.on_page(Pane::Main, MIRA, false, Ok(page)));
+    settle(&mut rt);
+    assert_eq!(reactions(&rt, SMILED), vec![("smile".to_owned(), 1, true)]);
+    let chip = format!("rx-{SMILED}-smile");
+    assert!(rt.find(&chip).is_some(), "its chip");
+    assert!(rt.find(&format!("rx-{SMILED}-heart")).is_none(), "not a heart's");
+    let path = element(&rt, &chip).path;
+    let faces: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect();
+    assert!(faces.iter().any(|f| f == "🙂"), "the smiling face until its art comes: {faces:?}");
+    assert!(rt.state.m.read().media.holds(&Pic::Reaction("smile".to_owned())), "its own art wanted from Teams' catalog");
 }
