@@ -165,7 +165,15 @@ pub fn view(s: &Teams, pane: Pane) -> El {
     };
     let typing = s.m.read().typing.line(&conv.id, s.ui.clock.now());
     let composer = crate::composer::view(s, pane, typing, &t).pin(Some(0.0), None, Some(0.0), Some(0.0));
-    column.child(body).child(composer).children(crate::composer::toast(s, pane, composer_h + 12.0, &t))
+    // Files dropped on the pane stage on its composer; while they are
+    // dragged over it, its drop zone over everything.
+    column
+        .child(body)
+        .child(composer)
+        .children(crate::composer::toast(s, pane, composer_h + 12.0, &t))
+        .children(crate::composer::drop_zone(s, pane, &t))
+        .on_drop_files(move |s: &mut Teams, files, _| s.drop_files(pane, files))
+        .on_drop_hover(move |s: &mut Teams, over, _| s.light_drop_zone(pane, over))
 }
 
 /// The round button back to the newest message, centred over the list's

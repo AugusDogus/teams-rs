@@ -1,0 +1,287 @@
+//! The composer as the GPUI app draws and drives it, where review found
+//! the rune window's apart: the reply bar joins the box's top as one
+//! shape; the box has only the theme's own shadow and the dark's hairline,
+//! where the toast and the mention picker float on the whole glass; the
+//! box takes no typing while a send goes out and has
+//! the keyboard back when it lands; the call's chat panel has no send
+//! hint; files dragged onto the window light a drop zone and stage on the
+//! pane they land on; a file going up shows how far it has got; Tab
+//! indents; the attachment masks say what they do; a channel's roster is
+//! asked for as it opens. All offline, the client's answers fed in by
+//! hand.
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+
+use rune::{ElementInfo, Key, Mods, Runtime};
+use teams_rune::testing::{self, DESIGN_REVIEW, art, element, fixture_me, fixtures, press, settle, tap};
+use teams_rune::{Pane, Teams};
+
+const BUILDS: &str = "19:fx-eng-builds@thread.tacv2";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+/// The scene `name`'s window, settled, on a dark system.
+fn scene(name: &str) -> Runtime<Teams> {
+    scene_on(name, true)
+}
+
+fn scene_on(name: &str, system_dark: bool) -> Runtime<Teams> {
+    let make = testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or_else(|| panic!("no scene {name}"));
+    let mut s = fixtures();
+    make(&mut s);
+    s.m.media.wait_decoding();
+    s.take_decoded_pictures();
+    let mut rt = testing::runtime_with(s, system_dark);
+    settle(&mut rt);
+    rt
+}
+
+/// The fixtures judged as the live copy, the design review open and its
+/// box focused.
+fn composing() -> Runtime<Teams> {
+    let mut s = fixtures();
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    s.m.me = fixture_me();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    shown(s)
+}
+
+fn typed(rt: &mut Runtime<Teams>, text: &str) {
+    for c in text.chars() {
+        press(rt, Key::Text(c.to_string()), Mods::default());
+    }
+}
+
+fn text(rt: &Runtime<Teams>) -> String {
+    rt.state.composer(Pane::Main).edit.text.clone()
+}
+
+/// The texts drawn inside the element keyed `key`.
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let at = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{at}/"))).filter_map(|e| e.text).collect()
+}
+
+/// The element keyed `key` inside the pane keyed `pane`.
+fn in_pane(rt: &Runtime<Teams>, pane: &str, key: &str) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && e.path.contains(pane))
+}
+
+fn shadows(rt: &Runtime<Teams>, key: &str) -> Vec<rune::Shadow> {
+    rt.presented_pose(key).map(|p| p.shadows().to_vec()).unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+/// A file of the test's own, under the system's temporary directory.
+fn file(name: &str, bytes: &[u8]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("teams-rune-p2-{}", std::process::id()));
+    let made = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(name), bytes));
+    assert!(made.is_ok(), "{made:?}");
+    dir.join(name)
+}
+
+#[test]
+fn the_reply_bar_joins_the_top_of_the_box_as_one_shape() {
+    let rt = scene("composer");
+    let (bar, edge, box_) = (element(&rt, "compose-context"), element(&rt, "compose-context-edge"), element(&rt, "composer-box"));
+    assert_eq!(bar.radius, 16.0, "its top corners");
+    // It runs 1 pt under the box, which is drawn over it.
+    assert!((bar.rect[1] + bar.rect[3] - (box_.rect[1] + 1.0)).abs() < 0.5, "bar {:?} box {:?}", bar.rect, box_.rect);
+    // Its outline is a ring reaching past its foot, which its clip cuts
+    // off: a top and two sides, no bottom edge.
+    assert!((edge.rect[1] + edge.rect[3]) - (bar.rect[1] + bar.rect[3]) >= 1.0, "edge {:?} bar {:?}", edge.rect, bar.rect);
+    assert!(edge.visible[1] + edge.visible[3] <= bar.rect[1] + bar.rect[3] + 0.01, "the ring's foot is clipped: {:?}", edge.visible);
+    // Inset by the box's corner radius each side.
+    assert!((bar.rect[0] - box_.rect[0] - 22.0).abs() < 0.5 && (box_.rect[0] + box_.rect[2] - bar.rect[0] - bar.rect[2] - 22.0).abs() < 0.5);
+}
+
+#[test]
+fn the_box_has_the_themes_shadow_alone_and_the_toast_and_picker_the_whole_glass() {
+    // The dark theme names no shadow for the box: none, and the hairline
+    // of light 16 pt in from each side inside its top.
+    let rt = scene("composer");
+    assert!(shadows(&rt, "composer-box").is_empty(), "{:?}", shadows(&rt, "composer-box"));
+    let (light, box_) = (element(&rt, "composer-highlight"), element(&rt, "composer-box"));
+    assert_eq!(light.rect[3], 1.0);
+    assert!((light.rect[0] - box_.rect[0] - 16.0).abs() < 0.5 && (box_.rect[0] + box_.rect[2] - light.rect[0] - light.rect[2] - 16.0).abs() < 0.5);
+    // The light theme's own shadow, and no hairline.
+    let rt = scene_on("composer", false);
+    let box_shadows = shadows(&rt, "composer-box");
+    assert_eq!(box_shadows.len(), 1, "{box_shadows:?}");
+    assert_eq!((box_shadows[0].y, box_shadows[0].blur, box_shadows[0].spread, box_shadows[0].inset), (12.0, 28.0, -18.0, false));
+    assert!(rt.find("composer-highlight").is_none());
+
+    // The mention picker floats on the menus' glass: its drop shadow and,
+    // in the dark, its hairline.
+    let rt = scene("composer-picker");
+    let picker = shadows(&rt, "composer-picker");
+    assert_eq!(picker.len(), 2, "{picker:?}");
+    assert!(!picker[0].inset && picker[1].inset);
+    assert_eq!((picker[0].y, picker[0].blur, picker[0].spread), (12.0, 32.0, -14.0));
+    // So does the toast.
+    let rt = scene("composer-failed");
+    assert_eq!(shadows(&rt, "toast"), picker);
+}
+
+#[test]
+fn the_box_takes_no_typing_while_its_send_goes_and_has_the_keyboard_back_when_it_lands() {
+    let mut rt = composing();
+    typed(&mut rt, "first");
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    let field = element(&rt, "composer-input");
+    assert!(field.inert, "inert while it goes");
+    let look = teams_rune::look::Look::current();
+    assert_eq!(field.text_color, Some(look.secondary), "dimmed");
+    typed(&mut rt, "x");
+    assert_eq!(text(&rt), "", "no typing reaches it");
+    let id = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_default();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &id, Ok(DESIGN_REVIEW.to_owned())));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).edit.focused, "the keyboard is back");
+    let field = element(&rt, "composer-input");
+    assert!(!field.inert && field.text_color == Some(look.text));
+    typed(&mut rt, "second");
+    assert_eq!(text(&rt), "second");
+}
+
+#[test]
+fn the_calls_chat_panel_has_no_send_hint() {
+    let mut rt = scene("call-chat");
+    rt.update(|s, _| s.composer_mut(Pane::Meeting).set_text("hello there"));
+    settle(&mut rt);
+    let hint = in_pane(&rt, "pane-meeting", "composer-hint").unwrap_or_else(|| panic!("no hint line in the call's chat"));
+    assert!(!hint.text.unwrap_or_default().contains("Enter to send"), "none beside its buttons");
+    // The main pane's box says it once there is text.
+    let mut rt = composing();
+    typed(&mut rt, "hi");
+    let hint = element(&rt, "composer-hint");
+    assert!(hint.text.unwrap_or_default().starts_with("Enter to send") && hint.text_color.is_some_and(|c| c.a > 0.0));
+}
+
+#[test]
+fn files_dragged_onto_a_pane_light_its_drop_zone_and_stage_where_they_land() {
+    let mut rt = composing();
+    let picture = file("shot.png", &art::landscape("fx-drop", 40, 20));
+    let notes = file("notes.txt", b"some notes");
+    assert!(rt.find("drop-zone").is_none());
+    let (x, y) = rt.find("transcript").unwrap_or_default();
+    rt.drag_files(vec![picture.clone(), notes.clone()], Some((x, y)));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("drop-zone").is_some(), "lit over the pane");
+    let words = texts_in(&rt, "drop-zone");
+    assert!(words.contains(&"Drop to attach".to_owned()) && words.contains(&"Staged on the message to ".to_owned()), "{words:?}");
+    let zone = element(&rt, "drop-zone");
+    let pane = element(&rt, "pane-main");
+    assert!((zone.rect[0] - pane.rect[0] - 10.0).abs() < 0.5 && (zone.rect[1] - pane.rect[1] - 10.0).abs() < 0.5, "10 pt in: {:?} {:?}", zone.rect, pane.rect);
+    rt.drop_files(vec![picture.clone(), notes], Some((x, y)));
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    assert!(rt.find("drop-zone").is_none(), "out once dropped");
+    let c = rt.state.composer(Pane::Main);
+    assert_eq!((c.staged.images.len(), c.staged.files.len()), (1, 1));
+    assert_eq!(c.staged.files[0].name.own, "notes.txt");
+    assert_eq!(text(&rt), "[image 1]", "the picture's token at the caret");
+
+    // Off every pane (over the sidebar) the main chat's zone lights, and
+    // what drops there stages on it.
+    let (sx, sy) = rt.find("sidebar-slot").unwrap_or_default();
+    rt.drag_files(vec![picture.clone()], Some((sx, sy)));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("drop-zone").is_some(), "the main chat's, from the sidebar");
+    rt.drag_files_leave();
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("drop-zone").is_none(), "out once the drag leaves");
+    rt.drop_files(vec![picture], Some((sx, sy)));
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 2);
+}
+
+#[test]
+fn a_file_going_up_shows_how_far_then_that_it_is_being_shared() {
+    let mut rt = scene("upload");
+    let id = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_default();
+    let label = format!("upload-{id}-0");
+    assert_eq!(element(&rt, &label).text.as_deref(), Some("Uploading… 40%"));
+    let card = element(&rt, &format!("file-{id}-0")).rect;
+    let bar = element(&rt, &format!("upload-bar-{id}-0")).rect;
+    let track = card[2] - 20.0;
+    assert!((bar[2] - track * 0.4).abs() < 1.0, "the accent bar 40% of the way: {} of {track}", bar[2]);
+    // The upload moves on its own thread: the window looks again.
+    let (done, total) = rt.state.composer(Pane::Main).uploads.values().next().map(|(d, t)| (d.clone(), *t)).unwrap_or_else(|| panic!("no upload"));
+    done.store(total, Ordering::Relaxed);
+    rt.frame(0.2);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(element(&rt, &label).text.as_deref(), Some("Uploaded, sharing…"));
+    assert!(rt.find(&format!("file-dl-{id}-0")).is_none(), "nothing to save yet");
+    let sent = id.clone();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &sent, Ok(DESIGN_REVIEW.to_owned())));
+    assert!(rt.state.composer(Pane::Main).uploads.is_empty(), "its counters go with the send");
+}
+
+#[test]
+fn tab_indents_at_the_caret_and_keeps_the_keyboard_unless_the_picker_is_up() {
+    let mut rt = composing();
+    typed(&mut rt, "a");
+    press(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(text(&rt), "a  ", "two spaces, as the GPUI app's textarea");
+    assert!(rt.state.composer(Pane::Main).edit.focused, "the box keeps the keyboard");
+    assert!(element(&rt, "composer-input").focused);
+    typed(&mut rt, "b");
+    assert_eq!(text(&rt), "a  b");
+    // With the picker up, Tab puts the chosen person in.
+    rt.update(|s, _| {
+        s.m.sidebar.names.insert("fx-sam".to_owned(), "Sam Adeyemi".to_owned());
+        s.composer_mut(Pane::Main).set_text("");
+    });
+    typed(&mut rt, "@sa");
+    assert!(rt.state.composer(Pane::Main).picker.is_some(), "the picker is up");
+    press(&mut rt, Key::Tab, Mods::default());
+    assert!(text(&rt).starts_with("@Sam Adeyemi"), "{}", text(&rt));
+}
+
+#[test]
+fn a_staged_attachments_mask_says_which_name_it_goes_under() {
+    let mut rt = scene("composer");
+    let mask = || "anon-img-0";
+    let help = |rt: &Runtime<Teams>| element(rt, mask()).help.unwrap_or_default();
+    let anonymised = rt.state.composer(Pane::Main).staged.images[0].name.anonymise;
+    let (real, made_up) = ("Sent under its real name; click to make one up", "Sent under a made-up name; click to send its real name");
+    assert_eq!(help(&rt), if anonymised { made_up } else { real });
+    tap(&mut rt, mask());
+    settle(&mut rt);
+    assert_eq!(help(&rt), if anonymised { real } else { made_up });
+}
+
+#[test]
+fn a_channels_roster_is_asked_for_as_it_opens() {
+    let mut s = fixtures();
+    s.m.me = fixture_me();
+    s.open(Pane::Main, BUILDS, None);
+    assert!(s.m.compose.members_asked.contains(BUILDS), "asked before any @ is typed");
+    // A chat has its members already: nothing to ask.
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    assert!(!s.m.compose.members_asked.contains(DESIGN_REVIEW));
+}
+
+#[test]
+fn a_file_that_cant_be_staged_is_a_passing_toast() {
+    let mut rt = composing();
+    rt.update(|s, _| s.stage_files(Pane::Main, &[PathBuf::from("/nonexistent/teams-rune-p2/minutes.txt")]));
+    settle(&mut rt);
+    let toast = rt.state.composer(Pane::Main).toast.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+    assert!(toast.starts_with("Couldn't stage minutes.txt"), "{toast}");
+    assert!(rt.state.composer(Pane::Main).note.is_none(), "nothing standing under the box");
+    rt.frame(8.5);
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).toast.is_none(), "gone after its time");
+}

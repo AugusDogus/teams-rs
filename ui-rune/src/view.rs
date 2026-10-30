@@ -94,7 +94,12 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(slot)
         .child(main)
         .children((!shell.collapsed && !under).then(|| resize_handle(shell.sidebar_w)))
-        .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))));
+        .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+        // Files dropped off every pane (the sidebar, a pane's margin) stage
+        // on the main chat, whose drop zone shows meanwhile (the GPUI
+        // app's root `on_drop` and `on_drag_move`).
+        .on_drop_files(|s: &mut Teams, files, _| s.drop_files(Pane::Main, files))
+        .on_drop_hover(|s: &mut Teams, over, _| s.light_drop_zone(Pane::Main, over));
     // An observer says so along the bottom; offline (scenes, snaps) there
     // is no bar.
     let whole = match status::view(&s.m.read().status) {

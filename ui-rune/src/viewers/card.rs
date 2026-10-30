@@ -90,6 +90,50 @@ pub fn card(s: &Teams, file: &FileCard, n: usize, msg: &str, t: &Look) -> El {
         .on_press_tx(move |s: &mut Teams, tx| s.open_file_card(&opened, tx))
 }
 
+/// A file of a message on its way, the `n`th of its files (the GPUI
+/// app's pending card): its name over how its upload stands, "Uploading…
+/// N%" over a bar in the accent while it goes up (`progress`, 0 to 1),
+/// "Uploaded, sharing…" once it is up and its link is being made, plain
+/// "Uploading…" before its upload counts. Nothing to press or save yet.
+pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, t: &Look) -> El {
+    let label = match progress {
+        Some(f) if f >= 1.0 => "Uploaded, sharing…".to_owned(),
+        Some(f) => format!("Uploading… {}%", (f * 100.0) as u32),
+        None => "Uploading…".to_owned(),
+    };
+    let header = row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(icon(&icons::FILE, 22.0).color(t.accent))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .child(text(&file.name).font(NAME).color(t.text).truncate())
+                .child(text(label).key(format!("upload-{msg}-{n}")).font(KIND).color(t.tertiary).truncate()),
+        );
+    let bar = progress.map(|f| {
+        let fill = el().key(format!("upload-bar-{msg}-{n}")).h_full().w_frac(f).radius(2.0).fill(t.accent);
+        row().w_full().h(4.0).radius(2.0).fill(t.overlay).child(fill)
+    });
+    col()
+        .key(format!("file-{msg}-{n}"))
+        .mt(6.0)
+        .w(300.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(8.0)
+        .px(10.0)
+        .py(8.0)
+        .radius(8.0)
+        .fill(t.raised)
+        .border(1.0, t.border)
+        .child(header)
+        .children(bar)
+}
+
 /// A picture's box.
 fn picture_box(t: &Look) -> El {
     col().size(PICTURE_W, PICTURE_H).radius(6.0).clip_rounded(6.0).fill(t.inset)

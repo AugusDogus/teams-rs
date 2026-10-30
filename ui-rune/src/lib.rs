@@ -289,6 +289,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     if main {
         changed |= s.recordings_poll(tx);
     }
+    changed |= s.uploads_poll(tx);
     changed |= s.breathe(tx);
     s.after_poll(changed, tx);
     s.ui.timers.wake(now, tx);

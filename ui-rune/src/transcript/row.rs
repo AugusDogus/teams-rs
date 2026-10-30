@@ -119,6 +119,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             known.len(),
             crate::viewers::card::version(&model.previews, &m.files),
             m.files.iter().filter(|f| crate::video::is_video(&f.ext)).map(|f| (s.video_card_state(f), model.prefs.video_volume.to_bits())).collect::<Vec<_>>(),
+            // A file going up: its upload's progress, as its card shows it.
+            m.files.iter().filter(|_| m.pending).map(|f| s.upload_progress(pane, &m.id, &f.name).map(|p| (p * 100.0) as u32)).collect::<Vec<_>>(),
         ),
     );
     memo(key, version, || {
@@ -298,9 +300,11 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
     };
     // A video plays in its card; any other file has a card (a text
     // file's, a workbook's or a picture's showing it); one still going up
-    // (no link yet) is a chip.
+    // has its upload's progress, and one with no link otherwise is a chip.
     for (n, file) in m.files.iter().enumerate() {
-        b = b.child(if file.url.is_empty() {
+        b = b.child(if m.pending && file.url.is_empty() {
+            crate::viewers::card::uploading(file, s.upload_progress(pane, &m.id, &file.name), n, &m.id, t)
+        } else if file.url.is_empty() {
             parts::file_chip(file, t)
         } else if crate::video::is_video(&file.ext) {
             crate::video::card(s, pane, &m.id, n, file, t)

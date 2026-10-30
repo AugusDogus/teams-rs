@@ -1,4 +1,25 @@
+/// Whether `TEAMS_RUNE_X11` (its value given) asks for the window on X11:
+/// set to `1`.
+fn x11_asked(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
+}
+
 fn main() {
+    // `TEAMS_RUNE_X11=1` opens the window on X11 (XWayland on a Wayland
+    // desktop), where winit 0.30 delivers files dragged onto it, rather
+    // than on Wayland, where it delivers none (plan §1.1, blocker B3).
+    // winit takes Wayland whenever WAYLAND_DISPLAY or WAYLAND_SOCKET is
+    // set and not empty (its `EventLoop::new`), and rune builds its event
+    // loop with winit's defaults, so the two go before anything starts.
+    if x11_asked(std::env::var_os("TEAMS_RUNE_X11").as_deref()) {
+        // SAFETY: the first thing `main` does, before any other thread
+        // (the log's, tokio's, the event loop's) exists to read the
+        // environment as it changes.
+        unsafe {
+            std::env::remove_var("WAYLAND_DISPLAY");
+            std::env::remove_var("WAYLAND_SOCKET");
+        }
+    }
     // First, before anything else runs: this copy shares the GPUI app's
     // cache, drafts and session, and writes none of them unless it becomes
     // the live copy (`mode::decide`, holding the live lock).
@@ -19,5 +40,18 @@ fn main() {
         log::error!("teams-rune: {error}");
         eprintln!("teams-rune: {error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    #[test]
+    fn only_teams_rune_x11_set_to_one_asks_for_x11() {
+        assert!(super::x11_asked(Some(OsStr::new("1"))));
+        for no in [None, Some(OsStr::new("")), Some(OsStr::new("0")), Some(OsStr::new("yes"))] {
+            assert!(!super::x11_asked(no), "{no:?}");
+        }
     }
 }

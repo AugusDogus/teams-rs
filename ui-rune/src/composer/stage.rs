@@ -1,7 +1,9 @@
 //! What goes with the next message besides its text, as the GPUI app's
 //! composer stages it: pictures and files pasted, attached through the
 //! file picker (one per pick: the desktop's portal picks one) or, where
-//! the clipboard holds a file list, pasted as files. A picture puts its
+//! the clipboard holds a file list, pasted as files, or dropped on the
+//! window (a pane takes what is dropped on it, the window the rest for
+//! the main pane, as the GPUI app's `drop_pane`). A picture puts its
 //! `[image N]` token in the text at the caret, where it goes in the
 //! message; each staged thing goes out under a made-up name while its
 //! mask is lit (the GPUI app's `anonymise_file_names` for new ones).
@@ -14,7 +16,6 @@ use rune::{ClipboardContent, FileDialogOptions, FileDialogResult, Tx};
 use teams_core::util::{anonymised_file_name, image_token, renumber_image_tokens};
 use teams_model::composer::{html_has_markup, link_over_selection};
 
-use super::Note;
 use crate::media::{Pic, Region};
 use crate::state::{Pane, Teams};
 
@@ -97,7 +98,7 @@ impl Teams {
 
     /// Stage the files at `paths`: pictures (by their extension) and other
     /// files each to their strip. Those that can't be read, or are over
-    /// 250 MB, are named in the line under the box.
+    /// 250 MB, are named in a passing toast (the GPUI app's status).
     pub fn stage_files(&mut self, pane: Pane, paths: &[PathBuf]) {
         let first = self.composer(pane).staged.images.len();
         let mut skipped: Vec<String> = Vec::new();
@@ -116,13 +117,29 @@ impl Teams {
             }
         }
         if !skipped.is_empty() {
-            self.composer_mut(pane).note = Some(Note::Problem(format!(
-                "Couldn't stage {}: unreadable, or over 250 MB (the limit here for now). Nothing else changed.",
-                skipped.join(", ")
-            )));
+            self.show_toast(pane, format!("Couldn't stage {}: unreadable, or over 250 MB (the limit here for now). Nothing else changed.", skipped.join(", ")));
         }
         self.insert_image_tokens(pane, first);
         self.show_staged(pane);
+    }
+
+    /// A file drag came over (`over`), or left, one of the window's drop
+    /// targets staging on `pane`: the pane's drop zone shows while the
+    /// drag is over any (the GPUI app's `light_drop_zone`).
+    pub fn light_drop_zone(&mut self, pane: Pane, over: bool) {
+        let c = self.composer_mut(pane);
+        c.drop_over = if over { c.drop_over.saturating_add(1) } else { c.drop_over.saturating_sub(1) };
+    }
+
+    /// Files dropped on the window, for `pane`: staged on its composer
+    /// like pasted ones, the pictures' tokens at the caret (the GPUI app's
+    /// `drop_files`); with no chat open there, nothing.
+    pub fn drop_files(&mut self, pane: Pane, files: &[PathBuf]) {
+        log::info!("{} files dropped on the {pane:?} pane", files.len());
+        self.composer_mut(pane).drop_over = 0;
+        if self.open_id(pane).is_some() {
+            self.stage_files(pane, files);
+        }
     }
 
     /// Put the tokens of the pictures staged from `first` on into the text
@@ -245,7 +262,7 @@ impl Teams {
             Ok(None) => {}
             Err(e) => {
                 log::warn!("attach: the file picker didn't open: {e}");
-                self.composer_mut(pane).note = Some(Note::Problem(format!("The file picker didn't open ({e}); nothing was staged. A file can be pasted instead.")));
+                self.show_toast(pane, format!("The file picker didn't open ({e}); nothing was staged. A file can be pasted instead."));
             }
         }
     }

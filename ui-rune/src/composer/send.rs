@@ -14,6 +14,9 @@
 //! an edit emptied out and sent. Forward is the service's own forward
 //! call, from the palette's chats.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use rune::Tx;
 use teams_core::api::{Change, Refused};
 use teams_core::util::{compose_html_mentions, message_markdown};
@@ -42,6 +45,11 @@ pub const WAIT_FOR_FAILED: &str = "Your last message wasn't sent: retry it or cl
 
 /// The notice while a forward is on its way.
 const FORWARDING: &str = "Forwarding…";
+
+/// A file's upload's key: its pending message's id and its name.
+fn upload_key(pending: &str, name: &str) -> String {
+    format!("{pending}/{name}")
+}
 
 /// What the line under the box says when this copy may not send here.
 pub fn read_only_note() -> String {
@@ -140,6 +148,7 @@ impl Teams {
         c.emoji.clear();
         c.picker = None;
         c.note = None;
+        c.refocus = c.edit.focused;
         c.set_text("");
         let images: Vec<OutgoingImage> = std::mem::take(&mut c.staged.images).iter().map(|i| (i.bytes.to_vec(), i.name.upload().to_owned(), i.dims)).collect();
         let html = match std::mem::take(&mut c.context) {
@@ -174,7 +183,16 @@ impl Teams {
         let my_id = self.m.read().me.id.clone();
         let pending = outgoing.pending_id.clone();
         let Outgoing { conv_id, html, images, files, mentions, .. } = outgoing;
-        let files = files.into_iter().map(|(bytes, name)| (bytes, name, None)).collect();
+        // Each file's upload counts what it has sent, for its card's bar.
+        let uploads = &mut self.composer_mut(pane).uploads;
+        let files = files
+            .into_iter()
+            .map(|(bytes, name)| {
+                let done = Arc::new(AtomicU64::new(0));
+                uploads.insert(upload_key(&pending, &name), (done.clone(), bytes.len() as u64));
+                (bytes, name, Some(done))
+            })
+            .collect();
         self.svc.spawn(
             move |client| async move { deliver(&client, &my_id, conv_id, html, images, files, mentions).await },
             move |s: &mut Teams, result, _| s.on_sent(pane, &pending, result),
@@ -212,6 +230,9 @@ impl Teams {
         let Some(Sending::Message { outgoing, unsent }) = c.sending.take_if(|s| matches!(s, Sending::Message { outgoing, .. } if outgoing.pending_id == pending)) else {
             return false;
         };
+        let prefix = upload_key(pending, "");
+        c.uploads.retain(|key, _| !key.starts_with(&prefix));
+        self.sending_landed(pane);
         match result {
             // A send that failed before stays offered for Retry: this one
             // isn't it (a retry takes it), so it is still unsent.
@@ -243,6 +264,36 @@ impl Teams {
             }
         }
         true
+    }
+
+    /// How far file `name` of the pending message `pending` in `pane` has
+    /// gone up, from 0 to 1, while it goes (the GPUI app's card's bar).
+    pub fn upload_progress(&self, pane: Pane, pending: &str, name: &str) -> Option<f32> {
+        let (done, total) = self.composer(pane).uploads.get(&upload_key(pending, name))?;
+        let done = done.load(Ordering::Relaxed);
+        Some(if *total == 0 { 1.0 } else { (done as f32 / *total as f32).clamp(0.0, 1.0) })
+    }
+
+    /// At each frame's start: while a file goes up, the window looks again
+    /// a tenth of a second on, and its card's bar is drawn afresh (the
+    /// GPUI app draws every frame meanwhile). Whether any is going up.
+    pub fn uploads_poll(&mut self, tx: &mut Tx) -> bool {
+        let going = self.ui.composer.iter().any(|c| !c.uploads.is_empty());
+        if going {
+            tx.wake_after(std::time::Duration::from_millis(100));
+        }
+        going
+    }
+
+    /// `pane`'s send or edit landed: its box takes typing again, and the
+    /// keyboard when it had it as the send went, unless the palette has
+    /// taken it since.
+    fn sending_landed(&mut self, pane: Pane) {
+        let palette = self.ui.palette.open;
+        let c = self.composer_mut(pane);
+        if std::mem::take(&mut c.refocus) && !palette {
+            c.edit.focused = true;
+        }
     }
 
     /// The toast's Retry: the failed send goes again, as it was.
@@ -281,7 +332,7 @@ impl Teams {
     }
 
     /// Show `text` in `pane`'s toast for a while.
-    fn show_toast(&mut self, pane: Pane, text: String) {
+    pub(super) fn show_toast(&mut self, pane: Pane, text: String) {
         let now = self.ui.clock.now();
         self.composer_mut(pane).toast = Some(Toast { text, at: now });
         self.ui.timers.arm(now + TOAST_FOR + 0.05, Timer::ToastOver(pane));
@@ -336,6 +387,7 @@ impl Teams {
     pub fn on_edited(&mut self, pane: Pane, id: &str, result: anyhow::Result<()>) -> bool {
         let c = self.composer_mut(pane);
         let Some(Sending::Edit { conv, unsent, .. }) = c.sending.take_if(|s| matches!(s, Sending::Edit { id: sent, .. } if sent == id)) else { return false };
+        self.sending_landed(pane);
         match result {
             Ok(()) => self.load_messages(pane, true),
             Err(e) => {

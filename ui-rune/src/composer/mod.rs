@@ -26,6 +26,8 @@ mod stage;
 mod view;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use rune::{Mark, MarkRange, TextEdit};
 use teams_core::util::{Mention, image_tokens, mention_spans};
@@ -37,8 +39,8 @@ use teams_model::send::Outgoing;
 pub use emoji::EmojiTable;
 pub use picker::{Picker, PickerItem};
 pub use send::{Sending, read_only_note};
-pub use stage::{Staged, StagedFile, StagedImage};
-pub use view::{key_path, toast, view};
+pub use stage::{Staged, StagedFile, StagedImage, StagedName};
+pub use view::{drop_zone, key_path, toast, view};
 
 use crate::state::{Pane, Teams};
 
@@ -60,6 +62,9 @@ pub struct Composer {
     pub picker: Option<Picker>,
     /// A send or an edit on its way.
     pub sending: Option<Sending>,
+    /// The box had the keyboard when its send went (the box takes no
+    /// typing meanwhile): it has it back when the send lands.
+    pub refocus: bool,
     /// The last send that failed (not one refused), kept for Retry.
     pub failed: Option<Outgoing>,
     /// What the line under the box says instead of its hint.
@@ -71,6 +76,14 @@ pub struct Composer {
     pub toast: Option<Toast>,
     /// Counts the pictures staged, for their thumbnails' keys.
     pub staged_seq: u64,
+    /// Each file of a send going up, by `<pending id>/<name>`: the bytes
+    /// its upload has sent (which the upload counts as it goes) and its
+    /// size, for its card's progress (the GPUI app's `upload_progress`).
+    pub uploads: HashMap<String, (Arc<AtomicU64>, u64)>,
+    /// How many of the window's drop targets that stage on this pane a
+    /// file drag is over (the pane's, the window's): its drop zone shows
+    /// while any is.
+    pub drop_over: u8,
 }
 
 /// What the composer is doing besides writing a new message.
@@ -296,6 +309,7 @@ impl Teams {
         c.typing_sent = None;
         self.restyle_composer(pane);
         self.show_staged(pane);
+        self.channel_opened(pane);
     }
 
     /// The drafts to disk when any changed, merged over what the file

@@ -153,6 +153,21 @@ pub fn composer() -> Teams {
     s
 }
 
+/// [`compose`] with a message and its file on their way, the file 40%
+/// up.
+pub fn upload(s: &mut Teams) {
+    *s = compose();
+    let name = crate::composer::StagedName { own: "deck.pdf".to_owned(), anon: "file.pdf".to_owned(), anonymise: false };
+    let c = s.composer_mut(Pane::Main);
+    c.staged.files.push(crate::composer::StagedFile { bytes: vec![0; 1000].into(), name });
+    c.set_text("The deck from this morning");
+    s.focus_composer(Pane::Main);
+    s.send_now(Pane::Main);
+    for (done, total) in s.composer(Pane::Main).uploads.values() {
+        done.store(total * 2 / 5, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// [`fixtures`] signed in, with the notes chat open.
 pub fn notes() -> Teams {
     let mut s = signed_in();
@@ -330,6 +345,14 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
             s.on_sent(Pane::Main, &id, Err(anyhow::anyhow!("message send returned 503")));
         }
     }),
+    // Files dragged over the main pane: its drop zone over it.
+    ("drop-zone", |s| {
+        *s = compose();
+        s.composer_mut(Pane::Main).drop_over = 1;
+    }),
+    // A message with a file going up, 40% of the way, its box taking no
+    // typing until the send lands.
+    ("upload", upload),
     // The notes chat: a reacted message with a link preview, a GIF from
     // elsewhere playing, a lone emoji's strip, a plain message.
     ("notes", |s| *s = notes_shown()),

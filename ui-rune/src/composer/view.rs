@@ -34,6 +34,8 @@ const ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 const LABEL: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 const GIF: TextStyle = TextStyle::new(11.0, 700.0).lh(14.0);
 const TOAST: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
+const DROP_TITLE: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
+const DROP_NOTE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 /// The key of `pane`'s composer, whose height the transcript keeps clear
 /// below its last message.
@@ -86,10 +88,14 @@ fn composer_column(inner: El) -> El {
 fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let glass = t.theme.glass_surface();
     let rich = s.composer_rich();
+    // While a send or an edit goes out the box takes no typing, its text
+    // dimmed (the GPUI app's `Textarea::disabled(sending)`, drawn in the
+    // muted colour); the field has the keyboard back once it lands.
+    let sending = c.sending.is_some();
     let mut field = text_input(&c.edit, FIELD)
         .key("composer-input")
         .w_full()
-        .color(t.text)
+        .color(if sending { t.secondary } else { t.text })
         .placeholder("Type a message, press Enter", t.tertiary)
         .caret(t.text, t.selection)
         .on_edit(move |s: &mut Teams| &mut s.ui.composer[pane.ix()].edit)
@@ -116,6 +122,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         }
     }
     let text_area = col().w_full().min_h(70.0).child(auto_grow(field, 1, 8));
+    let text_area = if sending { text_area.inert() } else { text_area };
     let can_send = c.sending.is_none() && c.has_content();
     let send = col()
         .key("composer-send")
@@ -132,6 +139,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .radius(7.0)
         .center()
         .hover(t.overlay)
+        .press(t.overlay_strong)
         .cursor(Cursor::Pointer)
         .child(text("GIF").font(GIF).color(t.secondary))
         .on_press(move |s: &mut Teams| s.open_gif_picker(pane, "composer-gif".to_owned()));
@@ -151,15 +159,21 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .pb(8.0)
         .child(text_area)
         .child(controls);
-    for sh in glass.shadows() {
+    // The theme's own shadow only (none in the dark), not the deep one
+    // floating panels fall back on, and in the dark a hair of light along
+    // the top edge inside, 16 pt in from each side, as the GPUI app's box.
+    if let Some(sh) = glass.shadow {
         b = b.box_shadow(rune::Shadow { x: sh.x, y: sh.y, blur: sh.blur, spread: sh.spread, color: color(sh.color), inset: sh.inset });
+    }
+    if let Some(light) = glass.highlight {
+        b = b.child(el().key("composer-highlight").pin(Some(16.0), Some(1.0), Some(16.0), None).h(1.0).fill(color(light)));
     }
     row().w_full().px(SIDE_PAD).justify_center().child(col().w_full().max_w(MAX_W).pt(BOX_TOP_GAP).pb(12.0).child(b))
 }
 
 /// A 28 pt tool button.
 fn tool(key: &str, glyph: &'static rune::Icon, t: &Look) -> El {
-    col().key(key).size(28.0, 28.0).radius(7.0).center().hover(t.overlay).cursor(Cursor::Pointer).child(icon(glyph, 16.0).color(t.secondary))
+    col().key(key).size(28.0, 28.0).radius(7.0).center().hover(t.overlay).press(t.overlay_strong).cursor(Cursor::Pointer).child(icon(glyph, 16.0).color(t.secondary))
 }
 
 /// The line beside the tools: what went wrong, else that this copy may not
@@ -168,6 +182,9 @@ fn hint(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let (line, tint, shown) = match &c.note {
         Some(Note::Refused(why)) => (why.clone(), t.warning, true),
         Some(Note::Problem(why)) => (why.clone(), t.danger, true),
+        // The call's chat panel has no room for a line beside the buttons
+        // (the GPUI app's `narrow`): neither the hint nor the observer's.
+        None if pane == Pane::Meeting => (String::new(), t.ghost, false),
         None if s.svc.online() && !s.can_send_here(pane) => ("Read-only copy: only your notes chat takes messages from it".to_owned(), t.tertiary, true),
         None => ("Enter to send · Shift+Enter for a new line".to_owned(), t.ghost, !c.edit.text.trim().is_empty()),
     };
@@ -212,8 +229,15 @@ fn decorations(text: &str, t: &Look) -> (Vec<Span>, Vec<(usize, usize)>) {
 
 /// The bar attached over the box: an edit, or a reply (who and what).
 fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
+    // T3 Code's attached banner, as the GPUI app's: inset by the box's
+    // corner radius, its top corners 16 pt, the box's glass and outline,
+    // and running 1 pt into the box (drawn over it) with no bottom edge.
+    // rune's border is a whole ring, so the outline is a ring on a child
+    // reaching past the bar's foot, which the bar's clip cuts off.
+    const TOP: [f32; 4] = [16.0, 16.0, 0.0, 0.0];
     let bar = |title: &str, detail: Option<El>| {
         let glass = t.theme.glass_surface();
+        let outline = el().key("compose-context-edge").pin(Some(0.0), Some(0.0), Some(0.0), Some(-1.0)).corners(TOP).border(1.0, color(glass.outline)).inert();
         row()
             .key("compose-context")
             .mx(BOX_RADIUS)
@@ -224,10 +248,11 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
             .min_h(24.0)
             .gap(4.0)
             .items_center()
-            .radius(16.0)
-            .border(1.0, color(glass.outline))
+            .corners(TOP)
+            .clip_corners(TOP)
             .fill(color(glass.surface))
             .backdrop_blur(glass.blur)
+            .child(outline)
             .child(text(title).font(BAR_TITLE).color(t.text).pl(6.0))
             .child(col().grow(1.0).min_w(0.0).children(detail))
     };
@@ -280,7 +305,7 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         let buttons = row()
             .pin(None, Some(3.0), Some(3.0), None)
             .gap(3.0)
-            .child(corner(format!("anon-img-{ix}"), &icons::VENETIAN_MASK, im.name.anonymise).on_press(move |s: &mut Teams| s.toggle_anonymise(pane, false, ix)))
+            .child(corner(format!("anon-img-{ix}"), &icons::VENETIAN_MASK, im.name.anonymise).help(mask_help(im.name.anonymise)).on_press(move |s: &mut Teams| s.toggle_anonymise(pane, false, ix)))
             .child(corner(format!("rm-img-{ix}"), &icons::X, false).on_press(move |s: &mut Teams| s.remove_staged_image(pane, ix)));
         strip = strip.child(card(format!("staged-img-{ix}"), frame.child(buttons), im.name.upload(), im.name.anonymise));
     }
@@ -289,7 +314,7 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         let buttons = row()
             .pin(None, Some(3.0), Some(3.0), None)
             .gap(3.0)
-            .child(corner(format!("anon-file-{ix}"), &icons::VENETIAN_MASK, f.name.anonymise).on_press(move |s: &mut Teams| s.toggle_anonymise(pane, true, ix)))
+            .child(corner(format!("anon-file-{ix}"), &icons::VENETIAN_MASK, f.name.anonymise).help(mask_help(f.name.anonymise)).on_press(move |s: &mut Teams| s.toggle_anonymise(pane, true, ix)))
             .child(corner(format!("rm-file-{ix}"), &icons::X, false).on_press(move |s: &mut Teams| s.remove_staged_file(pane, ix)));
         let frame = col()
             .h(80.0)
@@ -307,21 +332,19 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     strip
 }
 
+/// A staged attachment's mask's tooltip: which name it goes out under,
+/// and what a press does (the GPUI app's).
+fn mask_help(anonymised: bool) -> &'static str {
+    if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }
+}
+
 /// The picker over the box's left edge: the people matching what is
 /// typed, the chosen one lit; a press puts one in.
 fn picker(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> Option<El> {
     let picker = c.picker.as_ref()?;
-    let glass = t.theme.glass_surface();
-    let mut list = col()
-        .key("composer-picker")
-        .w(280.0)
-        .padding(4.0)
-        .gap(1.0)
-        .radius(8.0)
-        .fill(color(glass.surface))
-        .border(1.0, color(glass.outline))
-        .backdrop_blur(glass.blur)
-        .shadow(8.0, 24.0, Color::BLACK.alpha(0.35));
+    // The menus' panel and glass, shadows and all (the GPUI app's
+    // `menu::panel`).
+    let mut list = crate::menu::glass(t, col().key("composer-picker").w(280.0).padding(4.0).gap(1.0).radius(8.0));
     for (ix, item) in picker.items.iter().enumerate() {
         let mut r = row().key(format!("pick-{ix}")).gap(8.0).items_center().px(10.0).py(5.0).radius(6.0).hover(t.overlay).cursor(Cursor::Pointer);
         if ix == picker.selected {
@@ -338,22 +361,45 @@ fn picker(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> Option<El> {
     Some(col().pl(16.0).anchored("composer-box", Side::Top, Align::Start, 6.0).child(list))
 }
 
+/// `pane`'s drop zone while files are dragged over it (the GPUI app's
+/// `render_drop_zone`): a dashed frame in the accent over the transcript
+/// and the box, 10 pt in, with what dropping does. It takes nothing: the
+/// pane under it takes the drop.
+pub fn drop_zone(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
+    let title = s.m.panes[pane.ix()].conv.as_ref().filter(|_| s.composer(pane).drop_over > 0)?.title.as_str();
+    let card = col()
+        .key("drop-zone-card")
+        .items_center()
+        .gap(8.0)
+        .px(24.0)
+        .py(18.0)
+        .radius(12.0)
+        .fill(t.raised)
+        .border(1.0, t.border_strong)
+        .child(icon(&icons::PAPERCLIP, 28.0).color(t.accent))
+        .child(text("Drop to attach").font(DROP_TITLE).color(t.text))
+        .child(row().child(text("Staged on the message to ").font(DROP_NOTE).color(t.tertiary)).child(t.name(title).font(DROP_NOTE).color(t.tertiary)));
+    Some(
+        col()
+            .key("drop-zone")
+            .pin(Some(10.0), Some(10.0), Some(10.0), Some(10.0))
+            .radius(12.0)
+            .border(2.0, t.accent)
+            .border_dash(6.0, 4.0)
+            .fill(t.accent.alpha(0.08))
+            .center()
+            .inert()
+            .child(card),
+    )
+}
+
 /// The toast over the foot of the transcript, above the box: its line,
 /// Retry while it is about a send that failed, and its close.
 pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
     let c = s.composer(pane);
     let toast = c.toast.as_ref()?;
-    let glass = t.theme.glass_surface();
-    let mut body = row()
-        .key("toast")
-        .gap(10.0)
-        .items_center()
-        .px(12.0)
-        .py(7.0)
-        .radius(9.0)
-        .fill(color(glass.surface))
-        .border(1.0, color(glass.outline))
-        .backdrop_blur(glass.blur)
+    // On the glass, shadows and all (the GPUI app's `t.glass`).
+    let mut body = crate::menu::glass(t, row().key("toast").gap(10.0).items_center().px(12.0).py(7.0).radius(9.0))
         .child(text(&toast.text).key("toast-text").font(TOAST).color(t.text).wrap().max_w(520.0));
     if c.failed.is_some() {
         body = body.child(
@@ -363,6 +409,7 @@ pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
                 .py(2.0)
                 .radius(6.0)
                 .hover(t.overlay)
+                .press(t.overlay_strong)
                 .cursor(Cursor::Pointer)
                 .child(text("Retry").font(TOAST).color(t.accent))
                 .on_press(move |s: &mut Teams| s.retry_failed_send(pane)),

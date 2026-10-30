@@ -37,8 +37,7 @@ impl Teams {
     pub fn mention_candidates(&mut self, pane: Pane) -> Vec<(String, String)> {
         let Some(id) = self.open_id(pane) else { return Vec::new() };
         let me = (self.m.read().me.id.clone(), self.m.read().me.name.clone());
-        let channel = id.split(";messageid=").next().unwrap_or(&id).to_owned();
-        if self.m.read().sidebar.team_of(&channel).is_some() {
+        if let Some(channel) = self.open_channel(pane) {
             self.ensure_channel_members(&channel);
             let mut people: Vec<(String, String)> =
                 self.m.read().compose.channel_members.get(&channel).map(|p| p.iter().filter(|(id, _)| *id != me.0).cloned().collect()).unwrap_or_default();
@@ -53,6 +52,22 @@ impl Teams {
             _ => names.keys().filter(|k| **k != me.0).cloned().collect(),
         };
         named_people(ids, names, (&me.0, &me.1))
+    }
+
+    /// The channel open in `pane` (a thread's too), when it is one.
+    fn open_channel(&self, pane: Pane) -> Option<String> {
+        let id = self.open_id(pane)?;
+        let channel = id.split(";messageid=").next().unwrap_or(id);
+        self.m.sidebar.team_of(channel).is_some().then(|| channel.to_owned())
+    }
+
+    /// A conversation opened in `pane`: a channel's roster is asked for
+    /// now (the GPUI app's `select_conversation`), so its first `@` has
+    /// the people to offer.
+    pub(super) fn channel_opened(&mut self, pane: Pane) {
+        if let Some(channel) = self.open_channel(pane) {
+            self.ensure_channel_members(&channel);
+        }
     }
 
     /// Ask for `channel`'s members once, for its picker, as the web

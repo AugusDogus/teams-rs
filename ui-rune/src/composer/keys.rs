@@ -8,8 +8,9 @@
 //! keyboard as the GPUI app's does; Up in an empty box edits our last
 //! message; Backspace right after a chip edits the chip; Ctrl+B, Ctrl+I,
 //! Ctrl+U and Ctrl+Shift+S wrap the selection in markdown markers; Alt+Up and
-//! Alt+Down walk the sidebar as anywhere else. Enter sends through the
-//! field's submit, Shift+Enter breaks the line.
+//! Alt+Down walk the sidebar as anywhere else; Tab indents as the GPUI
+//! app's textarea does (its `IndentInline`), keeping the keyboard. Enter
+//! sends through the field's submit, Shift+Enter breaks the line.
 
 use rune::{Key, KeyEvent, Tx};
 use teams_model::AppView;
@@ -45,6 +46,7 @@ impl Teams {
             }
             Key::Up if plain(ev, false) => self.edit_last(pane),
             Key::Backspace if plain(ev, false) => self.backspace_chip(pane),
+            Key::Tab if plain(ev, false) => self.indent_composer(pane),
             Key::Command('b') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Bold),
             Key::Command('i') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Italic),
             Key::Command('u') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Underline),
@@ -128,6 +130,25 @@ impl Teams {
         true
     }
 
+    /// Tab in the box, as gpui-component's `IndentInline` (two spaces, its
+    /// default tab): at the caret with nothing selected; else at the start
+    /// of each line the selection touches, the selection growing to take
+    /// them in. Never focus traversal: the box keeps the keyboard.
+    fn indent_composer(&mut self, pane: Pane) -> bool {
+        const INDENT: &str = "  ";
+        let c = self.composer_mut(pane);
+        let (a, b) = c.edit.range();
+        if a == b {
+            c.edit.insert(INDENT);
+        } else {
+            let (text, (start, end)) = indent_lines(&c.edit.text, a, b, INDENT);
+            c.set_text(&text);
+            c.edit.set_selection(start, end);
+        }
+        self.composer_changed(pane);
+        true
+    }
+
     /// Wrap the selection in `wrap`'s markers, the same text selected
     /// inside them; with nothing selected a pair goes in, the caret between.
     fn wrap_selection(&mut self, pane: Pane, wrap: Wrap) -> bool {
@@ -140,5 +161,39 @@ impl Teams {
         c.edit.set_selection(inner.start, inner.end);
         self.composer_changed(pane);
         true
+    }
+}
+
+/// `text` with `indent` at the start of each line that `a..b` touches,
+/// and the selection that takes in those lines, from the first one's
+/// start (gpui-component's `indent` with a selection).
+fn indent_lines(text: &str, a: usize, b: usize, indent: &str) -> (String, (usize, usize)) {
+    let start = text[..a].rfind('\n').map_or(0, |i| i + 1);
+    let mut out = String::with_capacity(text.len() + indent.len());
+    out.push_str(&text[..start]);
+    let mut added = 0;
+    for (n, line) in text[start..b].split('\n').enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        out.push_str(indent);
+        out.push_str(line);
+        added += indent.len();
+    }
+    out.push_str(&text[b..]);
+    (out, (start, b + added))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::indent_lines;
+
+    #[test]
+    fn a_selection_indents_every_line_it_touches_from_the_first_ones_start() {
+        let (text, sel) = indent_lines("one\ntwo\nthree", 5, 10, "  ");
+        assert_eq!(text, "one\n  two\n  three");
+        assert_eq!(sel, (4, 14));
+        let (text, sel) = indent_lines("solo", 1, 3, "  ");
+        assert_eq!((text.as_str(), sel), ("  solo", (0, 5)));
     }
 }
