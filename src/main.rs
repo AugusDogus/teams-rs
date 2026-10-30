@@ -28,8 +28,29 @@ use crate::ui::AppRoot;
 #[cfg(target_os = "macos")]
 gpui::actions!(teams_client, [Quit]);
 
+/// One live copy of the app at a time: it writes the cache, drafts and
+/// session it shares with any other copy. The wait covers a sign-out,
+/// which starts the next copy before this one has quit. A test copy
+/// (`TEAMS_NO_PERSIST=1`) writes none of them and takes no lock.
+fn take_live_lock() -> Result<Option<store::LiveLock>> {
+    if std::env::var_os("TEAMS_NO_PERSIST").is_some() {
+        return Ok(None);
+    }
+    let message = match store::live_lock(std::time::Duration::from_secs(10)) {
+        Ok(lock) => return Ok(Some(lock)),
+        Err(e @ store::LiveLockError::Held { .. }) => format!(
+            "not starting: {e}. Only one live copy of Teams may run, since two would write the same cache, drafts and session under each other; nothing was changed. Quit the other copy (or let it finish quitting) and start this one again; a copy for testing beside it runs with TEAMS_NO_PERSIST=1"
+        ),
+        Err(e) => format!("not starting: {e}. Without the live lock this copy can't know it is the only one writing the cache, drafts and session; nothing was changed. Check that the cache directory is writable, then start again"),
+    };
+    log::error!("{message}");
+    anyhow::bail!(message)
+}
+
 fn main() -> Result<()> {
     crate::logging::init();
+    // Held until the process ends.
+    let _live = take_live_lock()?;
 
     // Two rustls crypto providers are in the dependency graph (our reqwest and
     // zed's reqwest_client), so rustls can't pick one automatically — pin ring.
