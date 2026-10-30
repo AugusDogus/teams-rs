@@ -8,6 +8,10 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "The Teams client's UI on rune, beside the GPUI one until it takes over"
+# The integration tests are one binary (tests/app/main.rs), each file a
+# module of it: a change to the library links one test binary, not one
+# per file.
+autotests = false
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "8ea2c077f9760c0674a736c986bd02a8d8a75582", features = ["native-file-dialog"] }
@@ -44,6 +48,10 @@ uuid = { version = "1", features = ["v4"] }
 # whisper or the media stack: about 66 MB against 162 MB, with no Dawn
 # (libwebgpu_dawn.so, 12 MB) beside it to ship.
 teams-call = { path = "../crates/call", optional = true }
+
+[[test]]
+name = "app"
+path = "tests/app/main.rs"
 
 [features]
 default = ["calls"]

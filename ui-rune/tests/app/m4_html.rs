@@ -16,7 +16,7 @@ fn marked(text: &str, marks: Vec<(std::ops::Range<usize>, Mark)>) -> Inline {
 
 #[test]
 fn a_table_has_its_header_row_first_and_drops_empty_cells() {
-    let blocks = parse(include_str!("fixtures/html/table.html"));
+    let blocks = parse(include_str!("../fixtures/html/table.html"));
     assert_eq!(
         blocks,
         vec![
@@ -32,7 +32,7 @@ fn a_table_has_its_header_row_first_and_drops_empty_cells() {
 
 #[test]
 fn headings_keep_their_levels() {
-    let blocks = parse(include_str!("fixtures/html/headings.html"));
+    let blocks = parse(include_str!("../fixtures/html/headings.html"));
     let levels: Vec<(u8, &str)> = blocks
         .iter()
         .filter_map(|b| match b {
@@ -46,7 +46,7 @@ fn headings_keep_their_levels() {
 
 #[test]
 fn mark_takes_its_colour_from_its_attribute_or_style() {
-    let blocks = parse(include_str!("fixtures/html/mark.html"));
+    let blocks = parse(include_str!("../fixtures/html/mark.html"));
     assert_eq!(
         blocks,
         vec![Block::Para(marked(
@@ -58,7 +58,7 @@ fn mark_takes_its_colour_from_its_attribute_or_style() {
 
 #[test]
 fn ordered_lists_nest_with_their_items() {
-    let blocks = parse(include_str!("fixtures/html/ol.html"));
+    let blocks = parse(include_str!("../fixtures/html/ol.html"));
     let nested = Block::List { ordered: true, items: vec![vec![para("Two A")], vec![para("Two B")]] };
     assert_eq!(
         blocks,
@@ -71,7 +71,7 @@ fn ordered_lists_nest_with_their_items() {
 
 #[test]
 fn code_keeps_its_whitespace_and_inline_code_is_marked() {
-    let blocks = parse(include_str!("fixtures/html/code.html"));
+    let blocks = parse(include_str!("../fixtures/html/code.html"));
     assert_eq!(
         blocks,
         vec![
@@ -84,7 +84,7 @@ fn code_keeps_its_whitespace_and_inline_code_is_marked() {
 
 #[test]
 fn a_quote_holds_its_paragraphs_and_a_rule_stands_alone() {
-    let blocks = parse(include_str!("fixtures/html/quote.html"));
+    let blocks = parse(include_str!("../fixtures/html/quote.html"));
     assert_eq!(
         blocks,
         vec![
@@ -97,7 +97,7 @@ fn a_quote_holds_its_paragraphs_and_a_rule_stands_alone() {
 
 #[test]
 fn inline_marks_links_and_mentions() {
-    let blocks = parse(include_str!("fixtures/html/inline.html"));
+    let blocks = parse(include_str!("../fixtures/html/inline.html"));
     let text = "plain bold italic under struck a link Ana Fixture";
     assert_eq!(
         blocks,
@@ -117,24 +117,24 @@ fn inline_marks_links_and_mentions() {
 
 #[test]
 fn breaks_and_blank_lines_close_as_in_a_browser() {
-    let blocks = parse(include_str!("fixtures/html/breaks.html"));
+    let blocks = parse(include_str!("../fixtures/html/breaks.html"));
     assert_eq!(blocks, vec![para("one\ntwo"), para(" "), para("\u{a0}"), para("three four"), para("five\n\u{a0}")]);
 }
 
 #[test]
 fn an_emoji_picture_reads_as_its_character() {
-    assert_eq!(parse(include_str!("fixtures/html/emoji.html")), vec![para("hi 🙂 and :custom:")]);
+    assert_eq!(parse(include_str!("../fixtures/html/emoji.html")), vec![para("hi 🙂 and :custom:")]);
 }
 
 /// A window with one chat whose messages are the fixtures, open in the
 /// main pane, at its first message.
 fn fixtures_drawn() -> rune::Runtime<teams_rune::Teams> {
     let files = [
-        include_str!("fixtures/html/table.html"),
-        include_str!("fixtures/html/headings.html"),
-        include_str!("fixtures/html/ol.html"),
-        include_str!("fixtures/html/code.html"),
-        include_str!("fixtures/html/quote.html"),
+        include_str!("../fixtures/html/table.html"),
+        include_str!("../fixtures/html/headings.html"),
+        include_str!("../fixtures/html/ol.html"),
+        include_str!("../fixtures/html/code.html"),
+        include_str!("../fixtures/html/quote.html"),
     ];
     let messages: Vec<serde_json::Value> = files
         .iter()

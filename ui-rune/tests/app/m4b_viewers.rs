@@ -144,7 +144,7 @@ fn a_tab_shows_another_sheet_from_its_start() {
 #[test]
 fn a_workbook_as_it_comes_is_read_and_drawn() {
     let mut s = shared();
-    let bytes = include_bytes!("../../assets/test/mini.xlsx").to_vec();
+    let bytes = include_bytes!("../../../assets/test/mini.xlsx").to_vec();
     let book = Workbook::parse(bytes).unwrap_or_else(|e| panic!("{e:#}"));
     s.on_file_preview(SHEET_URL, Ok(Some(Fetched::Sheet(book))));
     let mut rt = runtime(s);
