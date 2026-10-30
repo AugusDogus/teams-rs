@@ -50,6 +50,9 @@ ssh "$HOST" "docker run --rm -v '$DIR':/work \
   -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
   -v teams-build-cache:/root/.cache \
   -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; cargo $CMD ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'"
+# Cargo resolves new dependencies into the lockfile over there; bring it
+# back, or the next sync puts the stale one in its place.
+rsync -az --info=stats0 "$HOST:$DIR/Cargo.lock" "$ROOT/Cargo.lock"
 if [ "$CMD" = test ]; then exit 0; fi
 
 echo "== fetch target/$PROFILE"
