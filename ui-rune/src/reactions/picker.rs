@@ -211,7 +211,7 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .child(header)
         .child(el().w_full().h(1.0).fill(k.c.border_muted))
         .child(col().padding(6.0).child(grid));
-    let panel = crate::chrome::raised_in(k, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
+    let panel = popup::raised_at(&t, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
     let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel);
     // Opened at a point: the point it hangs from, drawn before it.
     match s.ui.reacts.picker.at.filter(|_| open.anchor == AT_POINT) {

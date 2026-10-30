@@ -31,6 +31,26 @@ pub fn entrance(t: &Look, e: El, origin: Vec2, instant: bool) -> El {
     if instant { e.transition(chrome::instant()) } else { e.transition(Transition::scale_anchor(0.96, origin)).motion(t.kit.motion.overlay) }
 }
 
+/// `content` beside the element keyed `anchor` (drawn before it), on
+/// `side`, `gap` points off, with the kit's overlay entrance from the
+/// anchor's side, as `chrome::raised_in` but at its own height: a picker's
+/// grid is as tall as the GPUI app's, and flips to the other side rather
+/// than being cut to the room on one (`El::anchored`, not `anchored_fit`).
+pub fn raised_at(t: &Look, content: El, anchor: &str, side: Side, align: Align, gap: f32) -> El {
+    let along = match align {
+        Align::Start => 0.0,
+        Align::Center => 0.5,
+        Align::End => 1.0,
+    };
+    let origin = match side {
+        Side::Top => Vec2::new(along, 1.0),
+        Side::Bottom => Vec2::new(along, 0.0),
+        Side::Left => Vec2::new(1.0, along),
+        Side::Right => Vec2::new(0.0, along),
+    };
+    content.anchored(anchor, side, align, gap).transition(Transition::scale_anchor(0.96, origin)).motion(t.kit.motion.overlay)
+}
+
 /// A picker `panel` (anchored, with its entrance) over a transparent
 /// backdrop keyed `key` the size of the window: a press off the panel,
 /// either button, closes `layer` on the press itself (the GPUI app's
