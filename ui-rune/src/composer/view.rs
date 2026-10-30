@@ -11,7 +11,7 @@
 //! hook or strike-through (`docs/app.md`, gap G8).
 
 use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, TextStyle, Tx, auto_grow, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, PopupItem, PopupList};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, PopupItem, PopupList};
 use teams_core::util::{MarkupStyle, markup_spans};
 
 use super::{Composer, Context, Note, PickerItem};
@@ -152,6 +152,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .variant(IconButtonVariant::Submit)
         .control_size(ControlSize::ExtraLarge)
         .label("Send")
+        .help("Send")
         .disabled(!can_send)
         .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
         .build(k);
@@ -218,18 +219,26 @@ fn tool(glyph: &'static rune::Icon, label: &str, open: bool) -> IconButton {
 }
 
 /// The line beside the tools: what went wrong, else that this copy may not
-/// send here, else the GPUI app's hint once there is text.
+/// send here, else the GPUI app's hint once there is text, its keys kit
+/// `Keybind`s as the palette's foot has them.
 fn hint(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
-    let (line, tint, shown) = match &c.note {
-        Some(Note::Refused(why)) => (why.clone(), t.warning, true),
-        Some(Note::Problem(why)) => (why.clone(), t.danger, true),
+    let k = &t.kit;
+    let (line, tint) = match &c.note {
+        Some(Note::Refused(why)) => (why.clone(), t.warning),
+        Some(Note::Problem(why)) => (why.clone(), t.danger),
         // The call's chat panel has no room for a line beside the buttons
         // (the GPUI app's `narrow`): neither the hint nor the observer's.
-        None if pane == Pane::Meeting => (String::new(), t.ghost, false),
-        None if s.svc.online() && !s.can_send_here(pane) => ("Read-only copy: only your notes chat takes messages from it".to_owned(), t.tertiary, true),
-        None => ("Enter to send · Shift+Enter for a new line".to_owned(), t.ghost, !c.edit.text.trim().is_empty()),
+        None if pane == Pane::Meeting => (String::new(), t.ghost),
+        None if s.svc.online() && !s.can_send_here(pane) => ("Read-only copy: only your notes chat takes messages from it".to_owned(), t.tertiary),
+        None => {
+            let kbd = |keys: &[&str], what: &str| row().gap(4.0).items_center().child(Keybind::new(keys).build(k)).child(text(what.to_owned()).font(k.ty.small).color(t.ghost));
+            let shown = !c.edit.text.trim().is_empty();
+            let keys = shown.then(|| [kbd(&["Enter"], "to send"), kbd(&["Shift", "Enter"], "for a new line")]);
+            let line = row().key("composer-hint").h(14.0).gap(10.0).items_center().children(keys.into_iter().flatten());
+            return col().ml(10.0).grow(1.0).min_w(0.0).child(line);
+        }
     };
-    let label = text(line).key("composer-hint").font(t.kit.ty.small).color(if shown { tint } else { Color::TRANSPARENT }).truncate();
+    let label = text(line).key("composer-hint").font(k.ty.small).color(tint).truncate();
     col().ml(10.0).grow(1.0).min_w(0.0).child(label)
 }
 
@@ -320,6 +329,7 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(cancel)
+        .help(cancel)
         .on_press(move |s: &mut Teams| s.cancel_compose_context(pane))
         .build(k);
     Some(detail.child(chrome::keeps_focus(cancel.key("compose-ctx-cancel"))))
@@ -475,7 +485,7 @@ pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
         let retry = Button::new("Retry").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.retry_failed_send(pane)).build(k);
         body = body.child(chrome::keeps_focus(retry.key("toast-retry")));
     }
-    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label("Dismiss").on_press(move |s: &mut Teams| s.close_toast(pane)).build(k);
+    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label("Dismiss").help("Dismiss").on_press(move |s: &mut Teams| s.close_toast(pane)).build(k);
     body = body.child(chrome::keeps_focus(close.key("toast-close")));
     // The pill rides its row in (a child mounted with its parent does), so
     // the row carries the pill's rise.

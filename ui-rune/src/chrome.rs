@@ -194,7 +194,7 @@ impl Dialog {
     pub fn build(self, t: &Look) -> El {
         let k = &t.kit;
         let close = self.close;
-        let dismiss = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").on_press(close).build(k);
+        let dismiss = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(close).build(k);
         let dismiss = dismiss.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0);
         let title_font = if self.description.is_some() { rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0) } else { k.ty.ui_medium.lh(16.0) };
         let mut title = col().grow(1.0).gap(4.0).child(text(self.title.clone()).key("dialog-title").font(title_font).color(k.c.text_base));

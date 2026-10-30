@@ -258,6 +258,7 @@ fn chips(s: &Teams, draft: &NewEventDraft<String>, people: &[Person], optional: 
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .label("Remove")
+            .help("Remove")
             .on_press(move |s: &mut Teams| s.remove_event_attendee(&id))
             .build(k)
             .key(format!("ev-att-x-{}", p.object_id));
@@ -292,6 +293,7 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Regular)
             .label(label)
+            .help(label)
             .on_press(move |s: &mut Teams| {
                 let Some(start) = s.new_event_draft().map(|d| d.start + Duration::days(if forward { 1 } else { -1 })) else { return };
                 s.move_event_start(start);

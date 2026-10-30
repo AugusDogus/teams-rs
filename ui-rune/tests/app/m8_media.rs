@@ -296,6 +296,10 @@ fn a_link_preview_is_a_card_and_ours_loses_it_by_its_cross_in_the_notes_chat_onl
     // the list's: brought into view, its cross is pressed.
     rt.update(|_, tx| tx.scroll_into_view(format!("m-{LINK_ROW}")));
     settle(&mut rt);
+    // The kit's icon button, saying what it does, out of the Tab order.
+    let cross = testing::element(&rt, "link-x-0");
+    assert_eq!((cross.role, cross.label.as_deref(), cross.help.as_deref()), ("button", Some("Remove preview"), Some("Remove preview")));
+    assert!(!cross.focusable, "a press on it leaves the box typing");
     tap(&mut rt, "link-x-0");
     settle(&mut rt);
     let m = |rt: &Runtime<Teams>| rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == LINK_ROW).cloned());

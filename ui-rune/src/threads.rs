@@ -334,6 +334,7 @@ fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look, floa
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Regular)
         .label("Close the thread")
+        .help("Close the thread")
         .on_press(|s: &mut Teams| s.close_thread())
         .build(k);
     let (follow, close) = (chrome::keeps_focus(follow.key("thread-follow")).mr(4.0), chrome::keeps_focus(close.key("thread-close")));

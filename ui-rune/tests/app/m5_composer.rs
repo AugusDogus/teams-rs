@@ -78,7 +78,8 @@ fn enter_sends_shift_enter_breaks_the_line_and_the_send_shows_a_pending_row() {
     press(&mut rt, Key::Enter, SHIFT);
     typed(&mut rt, "second");
     assert_eq!(text(&rt), "first\nsecond", "Shift+Enter breaks the line");
-    assert!(element(&rt, "composer-hint").text_color.is_some_and(|c| c.a > 0.0), "the hint shows once there is text");
+    let hint = element(&rt, "composer-hint").path;
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{hint}/")) && e.role == "group" && e.label.as_deref() == Some("Enter")), "the hint shows once there is text");
     let before = messages(&rt).len();
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);

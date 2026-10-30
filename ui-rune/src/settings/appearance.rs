@@ -188,6 +188,7 @@ fn imported_tile(t: &Look, theme: &model::ImportedTheme, on: bool) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(format!("Remove {}", theme.name))
+        .help(format!("Remove {}", theme.name))
         .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.remove_imported_theme(&remove);

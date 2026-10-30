@@ -79,6 +79,7 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .label(label)
+            .help(label)
             .disabled(!has)
             .on_press(move |s: &mut Teams| s.step_suggestion(forward))
             .build(k)
@@ -191,6 +192,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
                     .variant(IconButtonVariant::GhostMuted)
                     .control_size(ControlSize::Regular)
                     .label("Remove")
+                    .help("Remove")
                     .on_press(move |s: &mut Teams| s.remove_event_attendee(&rid))
                     .build(&t.kit)
                     .key(format!("ev-srm-{id}")),

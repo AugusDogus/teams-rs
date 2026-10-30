@@ -125,3 +125,19 @@ fn sections_come_from_the_folder_tree_once_it_has_come_and_a_move_is_held_offlin
     rt.update(|s, _| s.move_to_section(DESIGN_REVIEW, Some("fx-later".to_owned())));
     assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Moving a chat to a section").as_str()));
 }
+
+#[test]
+fn a_folder_being_listed_shows_the_kits_loader() {
+    let mut rt = shown(files());
+    rt.update(|s, _| {
+        if let Some(p) = s.ui.files.as_mut() {
+            p.listing = Listing::Loading;
+            p.entries.clear();
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let loading = element(&rt, "files-loading");
+    assert_eq!((loading.role, loading.label.as_deref()), ("progressbar", Some("Loading")), "the kit's Loader, as every other loading spot");
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{}/", loading.path)) && e.loop_phase.is_some()), "its arc turns");
+}

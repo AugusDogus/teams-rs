@@ -321,7 +321,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     // recording's, the names in it drawn as names (blurred in streamer
     // mode, as the card's), where `chrome::Dialog` takes only words.
     let title_font = TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0);
-    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").on_press(Teams::dismiss_top_layer).build(k);
+    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(Teams::dismiss_top_layer).build(k);
     let header = row()
         .key("header")
         .w_full()

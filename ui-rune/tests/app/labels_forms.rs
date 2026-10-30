@@ -21,6 +21,11 @@ fn the_calendars_toolbar_says_what_each_control_does() {
     for label in ["Today", "Previous", "Next", "New", "Calendars", "Previous month", "Next month"] {
         assert!(has(&rt, "button", label), "a button saying {label}");
     }
+    // The icon-only ones show their label as a tooltip, as the Calendars
+    // button beside them does.
+    for label in ["Previous", "Next", "Calendars", "Previous month", "Next month"] {
+        assert_eq!(find_label(&rt, "button", label).and_then(|e| e.help).as_deref(), Some(label), "{label}'s tooltip");
+    }
     for view in ["Day", "Work week", "Week", "Month"] {
         assert!(has(&rt, "radio", view), "the {view} segment");
     }
@@ -36,6 +41,9 @@ fn the_new_event_forms_controls_say_what_they_do() {
     // The icon-only menu buttons by name; the others by what they show,
     // Send with someone invited (as the fixture's form has), else Save.
     let primary = if rt.state.new_event_draft().is_some_and(|d| d.invites()) { "Send" } else { "Save" };
+    for label in ["Previous day", "Next day", "Close"] {
+        assert_eq!(find_label(&rt, "button", label).and_then(|e| e.help).as_deref(), Some(label), "{label}'s tooltip");
+    }
     for label in ["Reminder", "Category", "Sensitivity", "Attendance options", "Previous day", "Next day", "Scheduler", primary, "Close"] {
         assert!(has(&rt, "button", label), "a button saying {label}");
     }

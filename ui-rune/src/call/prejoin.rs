@@ -298,7 +298,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
     // call's is a name, scrambled in streamer mode as kit text is), the
     // line under it, Close.
     let title_font = rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0);
-    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").on_press(|s: &mut Teams| s.cancel_prejoin()).build(k);
+    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(|s: &mut Teams| s.cancel_prejoin()).build(k);
     let header = row()
         .key("header")
         .w_full()

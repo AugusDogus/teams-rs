@@ -16,9 +16,9 @@ use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
 
-/// One of the date arrows: a kit icon button.
+/// One of the date arrows: a kit icon button, its label its tooltip.
 fn arrow(glyph: &'static rune::Icon, label: &str, size: ControlSize) -> IconButton {
-    IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(size).label(label)
+    IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(size).label(label).help(label)
 }
 
 /// The date controls ahead of the calendar's title, as the GPUI app's

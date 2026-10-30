@@ -7,7 +7,8 @@
 //! with that link's `previewenabled` false. That changes the service, so
 //! an observer does it only in the notes chat.
 
-use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col, icon};
+use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::util::LinkPreview;
 use teams_model::MessageVm;
 
@@ -54,20 +55,20 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
     c = c.child(words.child(rune::text(link.site()).font(SITE).color(t.ghost)));
     if m.from_me && !m.pending {
         let (msg, url) = (m.id.clone(), link.url.clone());
-        let cross = col()
-            .key(format!("link-x-{n}"))
-            .size(22.0, 22.0)
-            .radius(11.0)
-            .center()
-            .pin(None, Some(6.0), Some(6.0), None)
-            .fill(t.raised.alpha(0.85))
-            .hover(t.raised)
-            .child(icon(&crate::icons::X, 12.0).color(t.secondary))
-            .on_press_tx(move |s: &mut Teams, tx| {
+        // The kit's neutral icon button (filled, so it reads over the
+        // page's picture), kept from the keyboard as the transcript's
+        // other buttons are: a press leaves the box typing.
+        let cross = IconButton::new(t.kit.glyph.close)
+            .variant(IconButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .label("Remove preview")
+            .help("Remove preview")
+            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
                 s.remove_link_preview(pane, &msg, &url);
-            });
-        c = c.child(cross);
+            })
+            .build(&t.kit);
+        c = c.child(crate::chrome::keeps_focus(cross.key(format!("link-x-{n}")).pin(None, Some(6.0), Some(6.0), None)));
     }
     c
 }
