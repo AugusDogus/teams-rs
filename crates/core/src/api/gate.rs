@@ -157,14 +157,16 @@ mod tests {
         Some(name[..end].to_string())
     }
 
-    fn functions() -> Vec<Function> {
+    /// The functions of `sources`, their comments left out of their
+    /// bodies ([`code_of`]).
+    fn functions(sources: &[(&'static str, &str)]) -> Vec<Function> {
         let mut out: Vec<Function> = Vec::new();
-        for (source, text) in SOURCES {
-            for line in text.lines() {
+        for &(source, text) in sources {
+            for line in code_of(text).lines() {
                 match declared(line) {
                     Some(name) => out.push(Function { name, source, body: String::new() }),
                     None => {
-                        if let Some(f) = out.last_mut().filter(|f| f.source == *source) {
+                        if let Some(f) = out.last_mut().filter(|f| f.source == source) {
                             f.body.push_str(line);
                             f.body.push('\n');
                         }
@@ -175,20 +177,117 @@ mod tests {
         out
     }
 
+    /// `text` with its comments blanked (`//` to the end of the line, and
+    /// `/* */` but for its line breaks), its strings, raw strings and
+    /// character literals kept as they are: a comment that names the
+    /// guard or a request is neither.
+    fn code_of(text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let at = |i: usize| chars.get(i).copied();
+        let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while let Some(c) = at(i) {
+            let start = i;
+            match (c, at(i + 1)) {
+                ('/', Some('/')) => {
+                    while at(i).is_some_and(|c| c != '\n') {
+                        i += 1;
+                    }
+                    continue;
+                }
+                ('/', Some('*')) => {
+                    i += 2;
+                    while at(i).is_some() && !(at(i) == Some('*') && at(i + 1) == Some('/')) {
+                        if at(i) == Some('\n') {
+                            out.push('\n');
+                        }
+                        i += 1;
+                    }
+                    i += 2;
+                    continue;
+                }
+                // A raw string (`r"`, `r#"`, `br"`): to the quote followed
+                // by as many hashes.
+                ('r', Some('"' | '#')) if !ident(start.checked_sub(1).and_then(at)) || (start.checked_sub(1).and_then(at) == Some('b') && !ident(start.checked_sub(2).and_then(at))) => {
+                    let mut hashes = 0;
+                    i += 1;
+                    while at(i) == Some('#') {
+                        hashes += 1;
+                        i += 1;
+                    }
+                    if at(i) == Some('"') {
+                        i += 1;
+                        while at(i).is_some() && !(at(i) == Some('"') && (1..=hashes).all(|h| at(i + h) == Some('#'))) {
+                            i += 1;
+                        }
+                        i += 1 + hashes;
+                    }
+                }
+                ('"', _) => {
+                    i += 1;
+                    while let Some(c) = at(i) {
+                        i += if c == '\\' { 2 } else { 1 };
+                        if c == '"' {
+                            break;
+                        }
+                    }
+                }
+                // A character literal (`'"'`, `'\''`); otherwise a lifetime
+                // or a label, which is only its quote.
+                ('\'', Some('\\')) => {
+                    i += 3;
+                    while at(i).is_some_and(|c| c != '\'') {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                ('\'', Some(_)) if at(i + 2) == Some('\'') => i += 3,
+                _ => i += 1,
+            }
+            out.extend(&chars[start..i.min(chars.len())]);
+        }
+        out
+    }
+
+    /// Where `body` calls the guard and returns its refusal: the statement
+    /// `self.write_guard(..)?;`, or `if let Err(..) = self.write_guard(..) {`
+    /// with a `return` first in its block. A call whose refusal is dropped
+    /// (`let _ = self.write_guard(..);`) isn't one.
+    fn guarded_at(body: &str) -> Option<usize> {
+        let lines: Vec<&str> = body.split_inclusive('\n').collect();
+        let mut offset = 0;
+        for (i, line) in lines.iter().enumerate() {
+            let code = line.trim();
+            let returned = || lines.get(i + 1).is_some_and(|next| next.trim().starts_with("return "));
+            let propagated = (code.starts_with("self.write_guard(") && code.ends_with(")?;"))
+                || (code.starts_with("if let Err(") && code.contains(" = self.write_guard(") && code.ends_with('{') && returned());
+            if let Some(col) = line.find("write_guard(").filter(|_| propagated) {
+                return Some(offset + col);
+            }
+            offset += line.len();
+        }
+        None
+    }
+
     fn first(body: &str, needles: &[String]) -> Option<usize> {
         needles.iter().filter_map(|n| body.find(n.as_str())).min()
     }
 
-    #[test]
-    fn every_request_that_changes_the_service_is_gated() {
+    /// What the write gate finds wrong with the functions of `sources`.
+    fn gate_problems(sources: &[(&'static str, &str)]) -> Vec<String> {
         let markers = markers();
         let mut problems = Vec::new();
-        for f in functions() {
+        for f in functions(sources) {
             let Some(request) = first(&f.body, &markers) else { continue };
-            let guard = f.body.find("write_guard(");
+            let mentioned = f.body.contains("write_guard(");
             let listed = READ_POSTS.contains(&f.name.as_str()) || DISPATCHERS.contains(&f.name.as_str());
-            match (guard, listed) {
-                (Some(_), true) => problems.push(format!("{}: {} is listed as a read or a dispatcher but calls write_guard", f.source, f.name)),
+            match (guarded_at(&f.body), listed) {
+                _ if mentioned && listed => problems.push(format!("{}: {} is listed as a read or a dispatcher but calls write_guard", f.source, f.name)),
+                (None, false) if mentioned => problems.push(format!(
+                    "{}: {} calls write_guard but doesn't return its refusal; write `self.write_guard(..)?;`, or `if let Err(..) = self.write_guard(..) {{` returning it",
+                    f.source, f.name
+                )),
                 (None, false) => problems.push(format!("{}: {} sends a non-GET request without write_guard and isn't in READ_POSTS", f.source, f.name)),
                 (Some(g), false) => {
                     // Before the first request and before anything awaited,
@@ -198,16 +297,67 @@ mod tests {
                         problems.push(format!("{}: {} calls write_guard after it has started on requests", f.source, f.name));
                     }
                 }
-                (None, true) => {}
+                (_, true) => {}
             }
         }
+        problems
+    }
+
+    #[test]
+    fn every_request_that_changes_the_service_is_gated() {
+        let problems = gate_problems(SOURCES);
         assert!(problems.is_empty(), "write gate:\n{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn a_guard_in_a_comment_or_dropped_is_no_guard() {
+        let source = r##"
+    async fn commented(&self) -> Result<()> {
+        // The callers have passed write_guard(), so this only sends.
+        self.graph_send(reqwest::Method::PATCH, "me/x", GraphBody::Empty).await
+    }
+    async fn block_commented(&self) -> Result<()> {
+        /* self.write_guard("hiding a chat", Change::Other)?; */
+        self.graph_send(reqwest::Method::PATCH, "me/x", GraphBody::Empty).await
+    }
+    async fn dropped(&self) -> Result<()> {
+        let _ = self.write_guard("hiding a chat", Change::Other);
+        self.graph_send(reqwest::Method::PATCH, "me/x", GraphBody::Empty).await
+    }
+    async fn after_a_url(&self) -> Result<()> {
+        let url = "https://x/y"; self.http.post(url).send().await?;
+        Ok(())
+    }
+    async fn after_a_quote(&self) -> Result<()> {
+        let q = '"'; let s: &'static str = r#"// "a" "#; self.http.post(s).send().await?;
+        Ok(())
+    }
+    async fn propagated(&self) -> Result<()> {
+        self.write_guard("hiding a chat", Change::Other)?;
+        self.graph_send(reqwest::Method::PATCH, "me/x", GraphBody::Empty).await
+    }
+    async fn returned(&self, id: &str) -> (String, Result<()>) {
+        if let Err(refused) = self.write_guard("moving mail", Change::Other) {
+            return (id.to_string(), Err(refused));
+        }
+        (id.to_string(), self.graph_send(reqwest::Method::POST, "me/x", GraphBody::Empty).await)
+    }
+"##;
+        let problems = gate_problems(&[("synthetic.rs", source)]);
+        let named = |name: &str| problems.iter().any(|p| p.contains(&format!(" {name} ")));
+        for name in ["commented", "block_commented", "dropped", "after_a_url", "after_a_quote"] {
+            assert!(named(name), "{name} passed as gated: {problems:?}");
+        }
+        assert!(problems.iter().any(|p| p.contains(" dropped ") && p.contains("doesn't return its refusal")), "{problems:?}");
+        for name in ["propagated", "returned"] {
+            assert!(!named(name), "{name} refused: {problems:?}");
+        }
     }
 
     #[test]
     fn every_listed_read_is_a_function_that_makes_a_request() {
         let markers = markers();
-        let functions = functions();
+        let functions = functions(SOURCES);
         for name in READ_POSTS.iter().chain(DISPATCHERS) {
             let found = functions.iter().filter(|f| f.name == *name).collect::<Vec<_>>();
             assert_eq!(found.len(), 1, "{name}: listed, but defined {} times in the api sources", found.len());
