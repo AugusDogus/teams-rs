@@ -8,7 +8,8 @@
 //! ([`Shared::write`], which takes the handle mutably). Inside one window
 //! the borrow checker keeps the two apart, as for a field; the windows
 //! take turns on the UI thread, so neither ever finds the other's borrow
-//! open. Each handle counts its window's writes; a window that changed the
+//! open. Each handle counts its window's writes (but those to what only
+//! its window draws, [`Shared::write_here`]); a window that changed the
 //! model announces it, and the other draws again (`windows.rs`).
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
@@ -71,6 +72,13 @@ impl Shared {
     pub fn write(&mut self) -> RefMut<'_, Model> {
         let writes = &self.inner.writes[self.win.ix()];
         writes.set(writes.get() + 1);
+        self.inner.model.borrow_mut()
+    }
+
+    /// The model, to change what the other window doesn't draw (the call's
+    /// surface while it is drawn here, a picture's frame clock): not
+    /// counted, so that window isn't woken to draw itself again for it.
+    pub fn write_here(&mut self) -> RefMut<'_, Model> {
         self.inner.model.borrow_mut()
     }
 

@@ -304,9 +304,10 @@ impl Teams {
     }
 
     /// A drag of the side panel's edge `dx` points from where it began,
-    /// when it was `w0` wide.
+    /// when it was `w0` wide: drawn only where the call is, so the other
+    /// window isn't told until the width is kept as a setting.
     pub fn drag_call_side(&mut self, w0: f32, dx: f32) {
-        self.m.write().call.ui.panel_w = SidePanel::CallSide.dragged(w0, dx, None);
+        self.m.write_here().call.ui.panel_w = SidePanel::CallSide.dragged(w0, dx, None);
     }
 
     /// The drag ended: the width is kept as a setting is.
@@ -341,12 +342,12 @@ impl Teams {
     /// The wheel over the shared screen, the pointer at `at` in the stage
     /// at `origin` `size` big (the stage's own points): zoom about it.
     pub fn share_wheel(&mut self, dy: f32, at: (f32, f32), origin: (f32, f32), size: (f32, f32)) {
-        self.m.write().call.ui.share_view.wheel(dy, at, origin, size);
+        self.m.write_here().call.ui.share_view.wheel(dy, at, origin, size);
     }
 
     pub fn share_pinch(&mut self, delta: f32, at: (f32, f32), origin: (f32, f32), size: (f32, f32)) {
         let zoom = self.m.read().call.ui.share_view.zoom * (1.0 + delta);
-        self.m.write().call.ui.share_view.set_zoom(zoom, Some(at), origin, size);
+        self.m.write_here().call.ui.share_view.set_zoom(zoom, Some(at), origin, size);
     }
 }
 

@@ -331,7 +331,9 @@ impl Teams {
                 // A reply found in a channel: its thread opens beside the
                 // post too, as the GPUI app's `set_open_thread(root)`.
                 if let Some(root) = thread {
+                    let was_open = self.thread_open();
                     self.open_thread(&root);
+                    self.thread_slides_open(was_open, tx);
                 }
             }
             Action::OpenPerson(person) => {

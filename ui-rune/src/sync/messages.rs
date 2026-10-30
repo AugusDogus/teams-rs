@@ -230,7 +230,7 @@ impl Teams {
         let mut g = self.m.write();
         let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let again = conv.net.fetch.landed();
-        let waited = conv.net.loading_since.take().is_some();
+        conv.net.loading_since = None;
         let changed = match result {
             Ok(page) => {
                 conv.net.failed = None;
@@ -257,9 +257,10 @@ impl Teams {
                 log::warn!("posts of {conv_id} not loaded: {e:#}");
                 conv.net.failed = Some(crate::status::short(&e));
                 drop(g);
-                if waited {
-                    self.notify(format!("Couldn't load posts: {}", crate::status::short(&e)));
-                }
+                // Said on every failure, a silent refresh's too, as the
+                // GPUI app's posts say it (a chat's messages only when
+                // waited on).
+                self.notify(format!("Couldn't load posts: {}", crate::status::short(&e)));
                 true
             }
         };

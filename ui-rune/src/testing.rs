@@ -126,6 +126,30 @@ pub fn settle(rt: &mut Runtime<Teams>) {
     panic!("never settled");
 }
 
+/// Frames for `secs` of the clock only as the window asks for them, as
+/// the event loop runs a window at rest: while something moves or input
+/// waits, and at the wakes it asked for; none at all once it asks for
+/// nothing before then.
+pub fn at_rest(rt: &mut Runtime<Teams>, secs: f64) {
+    let end = rt.clock + secs;
+    for _ in 0..10_000 {
+        if rt.clock >= end {
+            return;
+        }
+        if rt.animating || rt.has_pending_input() {
+            rt.frame(1.0 / 60.0);
+            continue;
+        }
+        match rt.wake_deadline() {
+            Some(at) if at <= end => {
+                rt.frame((at - rt.clock).max(0.0));
+            }
+            _ => return,
+        }
+    }
+    panic!("never at rest");
+}
+
 /// The element keyed `key`, which must be built.
 pub fn element(rt: &Runtime<Teams>, key: &str) -> ElementInfo {
     rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element keyed {key}"))

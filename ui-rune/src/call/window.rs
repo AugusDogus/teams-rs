@@ -104,8 +104,10 @@ impl Teams {
 
     /// The poll's part: the window a call is drawn in takes it up (its
     /// tick armed here, its video waking this window, the meeting chat's
-    /// draft in this window's box); a window it left lets it go. Whether
-    /// that changed what this window draws.
+    /// draft in this window's box); a window it left lets it go, and one
+    /// whose call was left from the other window closes its chat (its
+    /// text and staged files to the chat's draft). Whether that changed
+    /// what this window draws.
     pub fn sync_call_home(&mut self) -> bool {
         let here = self.call_drawn_here();
         if here == self.ui.call_here.taken {
@@ -121,6 +123,8 @@ impl Teams {
             }
             self.call_took_keyboard();
             self.start_call_tick();
+        } else if !self.call_shown() {
+            self.close_call_chat();
         }
         true
     }

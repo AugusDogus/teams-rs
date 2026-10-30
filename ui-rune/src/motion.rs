@@ -18,8 +18,10 @@ use teams_model::motion::{MODAL, POPOVER};
 
 use crate::state::Teams;
 
-/// A dialog's panel rises this far into place (the GPUI app's 16 px).
-pub const MODAL_RISE: f32 = 16.0;
+/// A dialog's panel rises this far into place: the GPUI app's `modal_in`
+/// shrinks the padding over its centred panel from 16 px to none, which
+/// moves the panel half that.
+pub const MODAL_RISE: f32 = 8.0;
 /// A popover's travel toward its trigger (the GPUI app's 4 px).
 pub const POP_TRAVEL: f32 = 4.0;
 /// How long the reduced-motion spinner takes to breathe out and in (the

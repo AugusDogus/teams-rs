@@ -179,7 +179,7 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
         })
         .on_double_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             let at = s.m.read().call.ui.share_pressed_at;
-            s.m.write().call.ui.share_view.toggle(at, origin, boxed);
+            s.m.write_here().call.ui.share_view.toggle(at, origin, boxed);
             tx.instant();
         })
         .on_wheel(move |s: &mut Teams, e, tx| {
@@ -198,9 +198,10 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
 
 impl Teams {
     /// A drag on the shared screen's stage: it pans while zoomed; a press
-    /// notes where it landed in the stage, for a double click.
+    /// notes where it landed in the stage, for a double click. The stage
+    /// is drawn only where the call is, so the other window isn't told.
     fn share_drag(&mut self, d: &Drag) {
-        let mut g = self.m.write();
+        let mut g = self.m.write_here();
         let ui = &mut g.call.ui;
         let view = &mut ui.share_view;
         match d.phase {

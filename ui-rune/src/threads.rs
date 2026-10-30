@@ -116,12 +116,14 @@ impl Teams {
     /// false): it slides open as the sidebar does, the channel narrowing
     /// beside it, over Settings' Panel animations (the GPUI app's
     /// `thread_slide`; another thread taking an open panel's place
-    /// doesn't slide).
+    /// doesn't slide). The spinner's timer for the thread's load is asked
+    /// for, as the slide may be over at once.
     pub fn thread_slides_open(&self, was_open: bool, tx: &mut Tx) {
         if !was_open && self.thread_open() {
             tx.animated();
             crate::shell::slide(tx, self.m.read().prefs.panel_animation_ms);
         }
+        self.wake_for_timers(tx);
     }
 
     /// Close the thread panel (the GPUI app's `set_open_thread(None)`): its

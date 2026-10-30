@@ -318,7 +318,10 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
         let (ask, ask_name) = (uid.clone(), line.title.clone());
         let anchor = avatar
             .key(under.clone())
-            .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside));
+            .on_hover_change(move |s: &mut Teams, inside, tx| {
+                s.note_avatar_hover(&who, &name, &under, inside);
+                s.wake_for_timers(tx);
+            });
         avatar = el().child(anchor).on_hover_change(move |s: &mut Teams, inside, _| {
             if inside && ask != s.m.read().me.id {
                 s.ensure_people_card(&ask, &ask_name);

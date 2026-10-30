@@ -258,7 +258,9 @@ fn meeting_spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
 pub const MEETING_TITLE: &str = "Teams meeting";
 
 /// The start of every frame of either window, with rune's clock `t`: what
-/// the other window changed is drawn here; the timers due fire, the
+/// the other window changed is drawn here, and what this one changed
+/// since its last frame outside a handler (a network result, a push, a
+/// closure the other window sent) goes to it; the timers due fire, the
 /// pictures decoded since are taken, copied pictures go on the clipboard
 /// and the animations in view play (a transcript's only while it is
 /// drawn), jumps to a message take their next step, a call drawn here is
@@ -269,6 +271,9 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     s.ui.clock.polled(t);
     let now = s.ui.clock.now();
     let heard = s.heard_sibling();
+    // Before the poll's own steps, which `after_poll` keeps to this window
+    // when they change nothing drawn.
+    s.tell_sibling();
     let notice = s.ui.menus.notice.is_some();
     let mut changed = s.fire_timers(now);
     // The notice's time ran out: it goes at once, as exits do.

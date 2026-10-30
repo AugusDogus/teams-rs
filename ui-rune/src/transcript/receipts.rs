@@ -264,13 +264,19 @@ pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &L
     let rest = if shown.instant { Duration::ZERO } else { OPEN_AFTER };
     label = label
         .cursor(rune::Cursor::Pointer)
-        .on_hover_change(move |s: &mut Teams, inside, _| s.note_seen_label(pane, &id, inside))
+        .on_hover_change(move |s: &mut Teams, inside, tx| {
+            s.note_seen_label(pane, &id, inside);
+            s.wake_for_timers(tx);
+        })
         .hover_delays(rest, GRACE);
     if shown.open {
         let entrance = if shown.instant { rune::Transition::identity() } else { crate::motion::pop_in(0.0, 4.0) };
         let list = list(&shown.seen_by, media, t)
             .transition(entrance)
-            .on_hover_change(move |s: &mut Teams, inside, _| s.note_seen_list(pane, inside))
+            .on_hover_change(move |s: &mut Teams, inside, tx| {
+                s.note_seen_list(pane, inside);
+                s.wake_for_timers(tx);
+            })
             .hover_delays(Duration::ZERO, GRACE);
         label = label.child(list);
     }

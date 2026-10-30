@@ -371,6 +371,8 @@ impl Teams {
             self.refresh_sidebar();
         }
         self.load_messages(pane, false);
+        // The spinner's timer, should the page be slow to come.
+        self.wake_for_timers(tx);
         // The live copy's sidebar.json names the chat open.
         self.persist_sidebar();
         tx.settle();

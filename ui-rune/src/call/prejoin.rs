@@ -354,12 +354,14 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look) -> El {
             }
         });
     let list = pre.picker.map(|which| picker_list(pre, which, &bg_entries, t));
-    // Over the main window, a dim scrim; a press on it closes a list, else
-    // the screen. Escape is the modal's.
+    // Over the main window, a dim scrim; in the meeting's own window, the
+    // app's canvas (the GPUI app's). A press on it closes a list, else the
+    // screen. Escape is the modal's.
+    let ground = if s.m.win() == crate::host::Win::Meeting { t.canvas } else { Color::BLACK.alpha(0.55) };
     col()
         .key("prejoin-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(Color::BLACK.alpha(0.55))
+        .fill(ground)
         .center()
         .modal(false, |s: &mut Teams| s.prejoin_escape())
         .on_press(|s: &mut Teams| s.prejoin_escape())

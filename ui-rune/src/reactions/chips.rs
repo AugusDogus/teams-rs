@@ -90,7 +90,12 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
         // Nothing to learn from a list of just us.
         if m.reaction_users.get(key).is_some_and(|ids| ids.iter().any(|id| id != me)) {
             let (msg, k) = (m.id.clone(), key.clone());
-            chip = chip.on_hover_change(move |s: &mut Teams, inside, _| s.note_chip_hover(pane, &msg, &k, inside)).hover_delays(rest, GRACE);
+            chip = chip
+                .on_hover_change(move |s: &mut Teams, inside, tx| {
+                    s.note_chip_hover(pane, &msg, &k, inside);
+                    s.wake_for_timers(tx);
+                })
+                .hover_delays(rest, GRACE);
         }
         r = r.child(chip);
     }
@@ -185,7 +190,10 @@ pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         .key("reaction-people")
         .anchored(chip_key(&h.msg, &h.key), Side::Top, Align::Start, 2.0)
         .transition(entrance)
-        .on_hover_change(|s: &mut Teams, inside, _| s.note_people_list_hover(inside))
+        .on_hover_change(|s: &mut Teams, inside, tx| {
+            s.note_people_list_hover(inside);
+            s.wake_for_timers(tx);
+        })
         .hover_delays(Duration::ZERO, GRACE);
     Some(panel)
 }

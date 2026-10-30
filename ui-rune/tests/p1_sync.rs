@@ -84,6 +84,19 @@ fn a_chat_load_the_reader_waits_on_shows_the_top_bars_spinner_past_the_delay() {
 }
 
 #[test]
+fn a_chat_opened_in_a_window_at_rest_shows_its_spinner_when_slow() {
+    // Nothing moves as the chat opens (its transcript lands at once), so
+    // the window must wake for the spinner's delay.
+    let (s, _net) = online(open(MIRA), Role::Observer { live_refused: None });
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    testing::tap(&mut rt, &format!("c-{TOMAS}"));
+    testing::at_rest(&mut rt, 1.0);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(TOMAS));
+    assert!(rt.find("header-loading").is_some(), "shown past the delay");
+}
+
+#[test]
 fn a_failed_load_the_reader_waits_on_says_so_and_a_silent_one_doesnt() {
     let (s, _net) = online(open(MIRA), Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
@@ -119,6 +132,13 @@ fn a_failed_load_the_reader_waits_on_says_so_and_a_silent_one_doesnt() {
     rt.update(|s, _| s.load_messages(Pane::Main, false));
     rt.update_if(|s, _| s.on_channel_posts(Pane::Main, INCIDENTS, Err(anyhow::anyhow!("the service answered 500"))));
     assert_eq!(notice(&rt).as_deref(), Some("Couldn't load posts: the service answered 500"));
+    // The posts' silent refresh says so too, as the GPUI app's does.
+    rt.update(|s, _| {
+        s.ui.menus.notice = None;
+        s.load_messages(Pane::Main, true);
+    });
+    rt.update_if(|s, _| s.on_channel_posts(Pane::Main, INCIDENTS, Err(anyhow::anyhow!("timed out"))));
+    assert_eq!(notice(&rt).as_deref(), Some("Couldn't load posts: timed out"));
 }
 
 #[test]

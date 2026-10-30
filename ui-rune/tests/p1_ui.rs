@@ -158,14 +158,16 @@ fn a_dialog_rises_into_place_under_its_fading_scrim() {
     let scrim = element(&rt, "new-section-dialog-backdrop");
     assert!(scrim.opacity < 1.0 && panel.moving, "the scrim fades in as the panel rises");
     assert!(panel.rect[1] > panel.target[1] + 0.1, "from below its rest: {:?} {:?}", panel.rect, panel.target);
+    assert!(panel.rect[1] <= panel.target[1] + 8.0 + 0.01, "8 points at most, as the GPUI app's: {:?} {:?}", panel.rect, panel.target);
     settle(&mut rt);
     let (panel, scrim) = (element(&rt, "new-section-dialog"), element(&rt, "new-section-dialog-backdrop"));
     assert!(!panel.moving && (scrim.opacity - 1.0).abs() < 0.01, "at rest: moving {} opacity {}", panel.moving, scrim.opacity);
-    // At rest the scrim covers the window from its top, and centres the
-    // panel as before.
+    // At rest the scrim covers the window from its top, and the panel
+    // sits 12 points above the window's middle, as the GPUI app's does
+    // (its scrim padded 24 but at the top).
     assert!(scrim.rect[1] <= 0.0 && scrim.rect[1] + scrim.rect[3] >= 759.0, "{:?}", scrim.rect);
     let middle = panel.rect[1] + panel.rect[3] / 2.0;
-    assert!((middle - 380.0).abs() < 2.0, "centred: {:?}", panel.rect);
+    assert!((middle - 368.0).abs() < 2.0, "12 above the middle: {:?}", panel.rect);
     // The empty field says what goes in it.
     assert!(glyphs_in(&rt, "section-field") > 0, "its placeholder");
     tap(&mut rt, "section-cancel");
@@ -224,12 +226,18 @@ fn the_start_hooks_open_a_view_and_reduce_motion() {
 
 #[test]
 fn a_found_channel_reply_opens_its_post_and_its_thread() {
-    let mut rt = shown(testing::channel());
+    let mut s = testing::channel();
+    // A second long, so the thread's slide shows plain.
+    s.m.write().prefs.panel_animation_ms = 1000;
+    let mut rt = shown(s);
     let action = teams_rune::palette::Action::OpenMessage { conv: INCIDENTS.to_owned(), msg_id: "1761741000000".to_owned(), root: Some(INCIDENT_POST.to_owned()), title: "Incidents".to_owned() };
     rt.update(move |s, tx| {
         s.open_search();
         s.run_palette_action(action.clone(), tx);
     });
+    wait(&mut rt, 0.05);
+    let (slot, full) = (element(&rt, "thread-slot").rect[2], rt.state.ui.thread_w);
+    assert!(slot > 0.0 && slot < full, "sliding open, as the GPUI app's: {slot} of {full}");
     settle(&mut rt);
     assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST), "its thread beside the post");
     assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS));

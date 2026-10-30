@@ -86,6 +86,11 @@ impl Worker {
         }
     }
 
+    /// Whether a job is done and waits to be taken.
+    pub fn has_done(&self) -> bool {
+        !lock(&self.shared.done).is_empty()
+    }
+
     /// What the thread finished since last asked, in the order it did.
     pub fn take_done(&self) -> Vec<Done> {
         std::mem::take(&mut *lock(&self.shared.done))

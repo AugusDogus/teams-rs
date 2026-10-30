@@ -343,9 +343,12 @@ impl Teams {
                     self.jump_to_message(Pane::Main, &id);
                     self.advance_jumps(tx);
                 }
-                // A reply inside a channel post's thread: that thread too.
+                // A reply inside a channel post's thread: that thread too,
+                // sliding open.
                 if let Some(root) = thread {
+                    let was_open = self.thread_open();
                     self.open_thread(&root);
+                    self.thread_slides_open(was_open, tx);
                 }
             }
         }
@@ -419,7 +422,9 @@ impl Teams {
         self.show_chat_titled(&f.channel_id, Some(f.channel_name.clone()), tx);
         self.jump_to_message(Pane::Main, &f.root_id);
         self.advance_jumps(tx);
+        let was_open = self.thread_open();
         self.open_thread(&f.root_id);
+        self.thread_slides_open(was_open, tx);
     }
 
     /// The unread chats the bell's dot counts, newest first: what the

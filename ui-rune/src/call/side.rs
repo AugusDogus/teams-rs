@@ -123,7 +123,7 @@ fn resize_handle() -> El {
         .on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| match d.phase {
             Phase::Down => d.data = s.m.read().call.ui.panel_w,
             Phase::Move => s.drag_call_side(d.data, d.dx),
-            Phase::Up if d.cancelled() => s.m.write().call.ui.panel_w = d.data,
+            Phase::Up if d.cancelled() => s.m.write_here().call.ui.panel_w = d.data,
             Phase::Up => s.call_side_drag_ended(),
         })
 }

@@ -145,6 +145,14 @@ impl Timers {
 }
 
 impl Teams {
+    /// From a handler that may have armed a timer: ask rune to poll when
+    /// the next one is due. The poll asks at its end, but rune runs it
+    /// ahead of the frame's handlers, so a timer a handler arms would
+    /// otherwise wait for a frame that a window at rest never runs.
+    pub fn wake_for_timers(&self, tx: &mut Tx) {
+        self.ui.timers.wake(self.ui.clock.now(), tx);
+    }
+
     /// Fire the timers due at `now`: whether the view changed.
     pub fn fire_timers(&mut self, now: f64) -> bool {
         let mut changed = false;

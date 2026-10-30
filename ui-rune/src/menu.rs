@@ -209,16 +209,17 @@ pub fn submenu(key: &str, row: &str, panel: El) -> El {
 /// panel rises into place (`motion::modal_in`); both go at once.
 pub fn modal(key: &str, panel: El, keep: bool) -> El {
     let t = Look::current();
-    // The panel rides its scrim in, so the scrim carries the rise too: it
-    // reaches `MODAL_RISE` above the window, padded as much more at the
-    // top, so it covers the window all the way as it rises and centres
-    // the panel where it did.
+    // The GPUI app's scrim: padded 24 px but at the top, where its
+    // entrance leaves no padding, so the panel rests 12 above the
+    // window's middle. The panel rides its scrim in, so the scrim carries
+    // the rise too: it reaches `MODAL_RISE` above the window, padded as
+    // much at the top, so it covers the window all the way as it rises.
     let rise = crate::motion::MODAL_RISE;
     let backdrop = col()
         .key(format!("{key}-backdrop"))
         .pin(Some(0.0), Some(-rise), Some(0.0), Some(0.0))
         .padding(24.0)
-        .pt(24.0 + rise)
+        .pt(rise)
         .center()
         .fill(look::color(t.theme.backdrop()))
         .backdrop_blur(teams_model::theme::BACKDROP_BLUR)

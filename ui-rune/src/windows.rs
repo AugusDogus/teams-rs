@@ -1,17 +1,17 @@
 //! The app's two windows: the main one, and the meeting's own (the GPUI
 //! app's `CallWindow`), which rune runs beside it with a state of its own
 //! over the same model (`host.rs`). `run` adds the meeting window to the
-//! app, made when a call first opens in it; each window's poll draws what
-//! the other changed, told by a wake (`Teams::heard_sibling`,
-//! `Teams::tell_sibling`).
+//! app, its state made as the app starts and its window when a call first
+//! opens in it; each window's poll draws what the other changed, told by a
+//! wake (`Teams::heard_sibling`, `Teams::tell_sibling`).
 //!
 //! Closing the main window while a call is up keeps the app running, its
 //! window hidden, until the call ends, as the GPUI app's main window stays
 //! for its call: a call drawn in the main window moves to the meeting's.
-//! Closing the meeting window takes the call back to the main window,
-//! brought back if it was closed. The notifier, the push channel and the
-//! launcher badge are the main window's: the meeting window asks it
-//! (`Teams::in_main`).
+//! Closing the meeting window leaves the call (or cancels its pre-join
+//! screen), as the GPUI app's close button on it does. The notifier, the
+//! push channel and the launcher badge are the main window's: the meeting
+//! window asks it (`Teams::in_main`).
 
 use std::cell::{Cell, RefCell};
 
@@ -42,8 +42,9 @@ pub struct WindowLink {
     pub handle: Option<AppHandle<Teams>>,
     /// Whether it was asked to show (and not hidden or closed since).
     pub shown: bool,
-    /// Whether its state was handed to it: it is made the first time it
-    /// shows, and keeps its state after.
+    /// Whether it was opened once: its window is made the first time it
+    /// shows (its state was handed to it as the app started), and it is
+    /// woken from then on.
     pub made: bool,
 }
 
@@ -68,14 +69,16 @@ pub struct Sibling {
 }
 
 /// What `run` made, between it and the windows' states: rune builds each
-/// window's state itself, on the UI thread.
+/// window's state itself, on the UI thread, every window's as the event
+/// loop starts (the meeting window's too, hidden until a call opens it),
+/// the main window's first.
 #[derive(Default)]
 struct Made {
     /// The main window's handle and the meeting window's, for the main
     /// window's state (whatever a scene put there) to take as it sets up.
     handles: Option<(AppHandle<Teams>, AppHandle<Teams>)>,
-    /// The meeting window's state, handed over as the main window first
-    /// shows it, for that window's init.
+    /// The meeting window's state, handed over as the main window sets up,
+    /// for that window's init, which rune runs straight after.
     handoff: Option<Teams>,
 }
 
@@ -88,9 +91,10 @@ pub fn made(main: AppHandle<Teams>, meeting: AppHandle<Teams>) {
     MADE.with(|made| made.borrow_mut().handles = Some((main, meeting)));
 }
 
-/// The meeting window's first state, as the main window handed it over;
-/// a window of its own over an empty model when nothing was (a headless
-/// run of the meeting window alone, whose scene puts what it draws).
+/// The meeting window's first state, as the main window handed it over
+/// (`Teams::take_windows`); a window of its own over an empty model when
+/// nothing was (a headless run of the meeting window alone, whose scene
+/// puts what it draws).
 pub fn first_meeting_state() -> Teams {
     MADE.with(|made| made.borrow_mut().handoff.take()).unwrap_or_else(|| crate::scenes::no_cache().into_meeting_window())
 }
@@ -113,9 +117,13 @@ impl Teams {
     }
 
     /// The main window sets up: it takes the windows `run` made into its
-    /// state. A call a scene put in the meeting window opens it.
+    /// state, and hands the meeting window its state over the same model,
+    /// for rune builds that one as the app starts, not as it first shows.
+    /// A call a scene put in the meeting window opens it.
     pub fn take_windows(&mut self) {
         let Some((main, meeting)) = MADE.with(|made| made.borrow().handles.clone()) else { return };
+        let state = self.meeting_sibling(meeting.clone());
+        MADE.with(|made| made.borrow_mut().handoff = Some(state));
         {
             let mut m = self.m.write();
             m.windows.main = Some(main);
@@ -152,13 +160,8 @@ impl Teams {
         sibling
     }
 
-    /// Show the meeting window, its state handed over the first time.
+    /// Show the meeting window.
     pub(crate) fn show_meeting_window(&mut self) {
-        let first = self.m.read().windows.meeting.as_ref().and_then(|l| l.handle.clone().filter(|_| !l.made));
-        if let Some(app) = first {
-            let state = self.meeting_sibling(app);
-            MADE.with(|made| made.borrow_mut().handoff = Some(state));
-        }
         let mut m = self.m.write();
         let Some(link) = m.windows.meeting.as_mut() else { return };
         link.shown = true;
@@ -169,8 +172,9 @@ impl Teams {
     }
 
     /// The main window's poll: a meeting window that couldn't be made (no
-    /// display, no GPU for it) leaves the call in the main window, as the
-    /// GPUI app's `open_call_window` falls back. Whether it did.
+    /// display, no GPU for it) leaves the call in the main window, brought
+    /// back if it was closed, as the GPUI app's `open_call_window` falls
+    /// back to a window the user sees. Whether it did.
     pub fn meeting_window_failed(&mut self) -> bool {
         if self.m.win() != Win::Main || !self.call_shown() || self.m.read().call.home != Win::Meeting {
             return false;
@@ -178,11 +182,18 @@ impl Teams {
         let error = self.m.read().windows.meeting.as_ref().filter(|l| l.made).and_then(|l| l.handle.as_ref()).and_then(|h| h.window_error());
         let Some(error) = error else { return false };
         log::warn!("meeting window: {error}; showing the call in the main window");
-        let mut m = self.m.write();
-        if let Some(link) = m.windows.meeting.as_mut() {
-            link.shown = false;
+        let reopen = {
+            let mut m = self.m.write();
+            if let Some(link) = m.windows.meeting.as_mut() {
+                link.shown = false;
+            }
+            m.call.home = Win::Main;
+            // Closed during the call, the main window comes back to show it.
+            std::mem::take(&mut m.windows.main_closed).then(|| m.windows.main.clone()).flatten()
+        };
+        if let Some(main) = reopen {
+            main.open();
         }
-        m.call.home = Win::Main;
         true
     }
 
@@ -214,8 +225,10 @@ impl Teams {
 
     /// This window changed the model (in a handler, an update, a poll that
     /// changed what it draws): the other window is told, and woken to draw
-    /// it. Called from the poll and the view, so a handler's change goes
-    /// out with the frame that draws it.
+    /// it. Called from the view, so a handler's change goes out with the
+    /// frame that draws it, and from the poll, at its start for the
+    /// updates run since (rune runs them before the frame, whose poll
+    /// comes ahead of the view) and at its end for its own changes.
     pub fn tell_sibling(&self) {
         let me = self.m.win();
         let mine = self.m.writes_by(me);
@@ -259,13 +272,20 @@ pub fn main_closed(s: &mut Teams, tx: &mut Tx) {
     }
 }
 
-/// The meeting window's close button: the call it shows goes back to the
-/// main window, brought back if it was closed.
+/// The meeting window's close button, as the GPUI app's on the window it
+/// gives a call (`CloseAction::EndCall`, `CancelPrejoin`): the call drawn
+/// there is left, or its pre-join screen cancelled, and the window hides
+/// with it (`call_left_window`).
 pub fn meeting_closed(s: &mut Teams, _tx: &mut Tx) {
     if let Some(link) = s.m.write().windows.meeting.as_mut() {
         link.shown = false;
     }
-    if s.call_shown() && s.m.read().call.home == Win::Meeting {
-        s.move_call(Win::Main);
+    if !s.call_drawn_here() {
+        return;
+    }
+    if s.m.read().call.call.is_some() {
+        s.end_call();
+    } else {
+        s.cancel_prejoin();
     }
 }

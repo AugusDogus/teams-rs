@@ -432,6 +432,13 @@ impl Media {
         }
     }
 
+    /// Whether [`Media::take_decoded`] has anything to take: a picture
+    /// decoded, or the worker's work done.
+    pub fn has_decoded(&self) -> bool {
+        self.worker.has_done()
+            || self.decoding.iter().any(|pic| matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Decoding { image, .. }) if image.is_ready()))
+    }
+
     /// Take what the decoder finished: whether what is drawn changed, and
     /// the pictures to fetch now (a cached copy that didn't decode, or one
     /// past its age, drawn meanwhile).
@@ -552,6 +559,11 @@ impl Media {
             }
         }
         changed
+    }
+
+    /// Whether a PNG made for Copy image waits to be taken.
+    pub fn has_copies(&self) -> bool {
+        !self.copies.is_empty()
     }
 
     /// The PNGs made for Copy image since last asked.

@@ -3,18 +3,24 @@
 //! its own over one model, as the app runs them. A call opens there with
 //! the setting on and stays in the main window with it off; it is ticked,
 //! drawn and controlled there while the main window stays as it was, each
-//! window drawing what the other changed; closing the meeting window
-//! takes the call back to the main window, the chat's unsent text with
-//! it; closing the main window during a call keeps the app until the call
-//! ends; the call ending hides the meeting window.
+//! window drawing what the other changed (a handler's change, and one
+//! from the network); closing the meeting window leaves the call, the
+//! chat's unsent text kept with the chat, as hanging up from the main
+//! window keeps it; closing the main window during a call keeps the app
+//! until the call ends; the call ending hides the meeting window. The
+//! meeting window's state is made as the app starts, over the main
+//! window's model.
 
-use rune::{Runtime, Shell};
+use rune::{Key, Mods, Runtime, Shell};
+use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
 use teams_rune::call::controls::CallSide;
 use teams_rune::call::link::{Asked, CallStatus};
 use teams_rune::host::Win;
 use teams_rune::testing::calls::{self, MEETING_URL};
 use teams_rune::testing::{self, settle, tap};
 use teams_rune::{Pane, Teams, windows};
+
+const CTRL_SHIFT: Mods = Mods { shift: true, cmd: true, alt: false, ctrl: true, logo: false };
 
 fn main_shown(s: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(s);
@@ -121,7 +127,9 @@ fn each_window_draws_what_the_other_changed() {
 }
 
 #[test]
-fn closing_the_meeting_window_takes_the_call_and_its_chat_back_to_the_main_window() {
+fn closing_the_meeting_window_leaves_the_call_and_keeps_its_chats_text() {
+    // As the GPUI app's close button on the call's window: the call is
+    // left, the chat's unsent text staying with the chat.
     let (main, meeting, call) = calls::call_apart(3);
     call.with(|c| c.thread = Some(testing::DESIGN_REVIEW.to_owned()));
     let mut rt = main_shown(main);
@@ -133,14 +141,55 @@ fn closing_the_meeting_window_takes_the_call_and_its_chat_back_to_the_main_windo
     // The window's close button.
     mt.update(|s, tx| windows::meeting_closed(s, tx));
     run_both(&mut rt, &mut mt, 0.2);
+    assert_eq!(call.asked().last(), Some(&Asked::Leave), "left: {:?}", call.asked());
+    assert!(rt.state.m.read().call.call.is_none());
     assert_eq!(home(&rt), Win::Main);
     assert!(!meeting_shown_flag(&rt));
-    assert!(mt.find("call-surface").is_none(), "the meeting window draws nothing now");
-    assert!(rt.find("call-surface").is_some(), "the call covers the main window, as with the setting off");
-    assert!(rt.find(&teams_rune::composer::key_path(Pane::Meeting)).is_some(), "its chat panel too");
-    assert_eq!(rt.state.composer(Pane::Meeting).edit.text, "half a thought", "the unsent text came with it");
-    assert!(rt.state.ui.call_here.ticking && !mt.state.ui.call_here.taken, "the main window ticks it now");
-    assert!(mt.state.m.read().call.call.is_some(), "the call goes on");
+    assert!(mt.find("call-surface").is_none() && rt.find("call-surface").is_none(), "drawn nowhere");
+    assert_eq!(rt.state.m.read().compose.drafts.get(testing::DESIGN_REVIEW), Some("half a thought"), "the unsent text kept with the chat");
+
+    // Its pre-join screen there is cancelled, nothing joined.
+    let (main, meeting, dialer) = calls::prejoin_apart();
+    let mut rt = main_shown(main);
+    let mut mt = meeting_shown(meeting);
+    mt.update(|s, tx| windows::meeting_closed(s, tx));
+    run_both(&mut rt, &mut mt, 0.2);
+    assert!(rt.state.m.read().call.prejoin.is_none() && dialer.calls().is_empty(), "cancelled");
+    assert_eq!(home(&rt), Win::Main);
+    assert!(!meeting_shown_flag(&rt));
+    assert!(rt.find("prejoin-join").is_none() && mt.find("prejoin-join").is_none());
+}
+
+#[test]
+fn hanging_up_from_the_main_window_keeps_the_meeting_chats_text_and_files() {
+    // The GPUI app's Ctrl+Shift+H hangs up in either window; the chat's
+    // box is the meeting window's, which keeps what it held as the chat's
+    // draft.
+    let (main, meeting, call) = calls::call_apart(3);
+    call.with(|c| c.thread = Some(testing::DESIGN_REVIEW.to_owned()));
+    let mut rt = main_shown(main);
+    let mut mt = meeting_shown(meeting);
+    mt.update(|s, _| s.toggle_call_side(CallSide::Chat));
+    run_both(&mut rt, &mut mt, 0.2);
+    let dir = std::env::temp_dir().join(format!("teams-rune-m13-{}", std::process::id()));
+    let notes = dir.join("notes.txt");
+    let made = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&notes, b"some notes"));
+    assert!(made.is_ok(), "{made:?}");
+    let (x, y) = mt.find("call-stage").unwrap_or_else(|| panic!("no stage"));
+    mt.drop_files(vec![notes], Some((x, y)));
+    mt.frame(1.0 / 60.0);
+    settle(&mut mt);
+    mt.update(|s, _| s.composer_mut(Pane::Meeting).set_text("half a thought"));
+    run_both(&mut rt, &mut mt, 0.1);
+    testing::press(&mut rt, Key::Command('h'), CTRL_SHIFT);
+    run_both(&mut rt, &mut mt, 0.2);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(call.asked().last(), Some(&Asked::Leave), "hung up: {:?}", call.asked());
+    let m = rt.state.m.read();
+    assert_eq!(m.compose.drafts.get(testing::DESIGN_REVIEW), Some("half a thought"), "the text kept with the chat");
+    assert_eq!(m.compose.stashed.get(testing::DESIGN_REVIEW).map(|s| s.staged.files.len()), Some(1), "the file too");
+    drop(m);
+    assert!(mt.state.open_id(Pane::Meeting).is_none() && mt.state.composer(Pane::Meeting).edit.text.is_empty(), "the chat closed in its window");
 }
 
 #[test]
@@ -178,14 +227,13 @@ fn closing_the_main_window_during_a_call_keeps_the_app_until_the_call_ends() {
     assert_eq!(home(&rt), Win::Meeting);
     assert!(meeting_shown_flag(&rt));
     assert!(rt.find("call-surface").is_none());
-    // Closing the meeting window then brings the main window back with it.
+    // Closing the meeting window then leaves the call, and the app quits.
     let meeting = rt.state.meeting_sibling(windows::unattached());
     let mut mt = meeting_shown(meeting);
     mt.update(|s, tx| windows::meeting_closed(s, tx));
     run_both(&mut rt, &mut mt, 0.2);
-    assert_eq!(home(&rt), Win::Main);
-    assert!(!rt.state.m.read().windows.main_closed, "the main window is back");
-    assert!(rt.find("call-surface").is_some());
+    assert!(rt.state.m.read().call.call.is_none(), "left");
+    assert!(rt.shell_request == Some(Shell::Quit) || mt.shell_request == Some(Shell::Quit), "quit once the call was left");
 }
 
 #[test]
@@ -240,4 +288,91 @@ fn the_meeting_window_makes_the_sidebar_as_the_main_window_lists_it() {
     assert!(filtered < all, "the filter leaves rows out ({filtered} of {all})");
     mt.update(|s, _| s.refresh_sidebar());
     assert_eq!(mt.state.m.read().sidebar.rows.len(), filtered);
+}
+
+#[test]
+fn the_meeting_windows_state_made_as_the_app_starts_is_over_the_main_windows_model() {
+    // rune makes every window's state as its event loop starts, the
+    // meeting window's straight after the main window's setup, long
+    // before a call opens it: it takes what that setup handed over.
+    let (mut s, _dialer) = calls::calling(3);
+    windows::made(windows::unattached(), windows::unattached());
+    s.take_windows();
+    let meeting = windows::first_meeting_state();
+    assert!(meeting.m.same_model(&s.m) && meeting.m.win() == Win::Meeting, "the main window's model, as the meeting window's");
+    // A call opened later is drawn there.
+    let mut rt = main_shown(s);
+    let mut mt = meeting_shown(meeting);
+    rt.update(|s, _| s.start_call(MEETING_URL, None));
+    run_both(&mut rt, &mut mt, 0.2);
+    assert_eq!(home(&rt), Win::Meeting);
+    assert!(mt.find("prejoin-join").is_some() && rt.find("prejoin-join").is_none(), "drawn in the meeting window");
+}
+
+#[test]
+fn a_message_the_main_window_is_pushed_for_the_meetings_chat_is_drawn_in_the_meeting_window() {
+    // The push channel is the main window's; what it brings goes into the
+    // model through an update there, and the meeting window is told.
+    let (main, meeting, call) = calls::call_apart(3);
+    call.with(|c| c.thread = Some(testing::DESIGN_REVIEW.to_owned()));
+    let mut rt = main_shown(main);
+    let mut mt = meeting_shown(meeting);
+    mt.update(|s, _| s.toggle_call_side(CallSide::Chat));
+    run_both(&mut rt, &mut mt, 0.3);
+    let id = "1793300000000";
+    let sent = PushMessage {
+        id: id.into(),
+        sender_name: "Mira Okafor".into(),
+        sender_mri: "8:orgid:fx-mira".into(),
+        content: "<p>one more thing</p>".into(),
+        message_type: "RichText/Html".into(),
+        mentions: Vec::new(),
+        reply_to: None,
+    };
+    rt.update_if(|s, _| s.on_pushes(vec![TrouterEvent { conversation_id: testing::DESIGN_REVIEW.to_owned(), kind: PushKind::Message(sent) }]));
+    run_both(&mut rt, &mut mt, 0.2);
+    assert!(mt.find(&format!("m-{id}")).is_some(), "drawn in the meeting window's chat");
+}
+
+#[test]
+fn the_meeting_windows_own_surface_wakes_the_main_window_for_nothing() {
+    // Dragging the side panel's edge over there is drawn over there alone:
+    // the main window is told only of the width kept as a setting.
+    let (main, meeting, _call) = calls::call_apart(3);
+    let mut rt = main_shown(main);
+    let mut mt = meeting_shown(meeting);
+    mt.update(|s, _| s.toggle_call_side(CallSide::People));
+    run_both(&mut rt, &mut mt, 0.3);
+    let (x, y) = mt.find("call-side-resize").unwrap_or_else(|| panic!("no side panel edge"));
+    mt.pointer_move(x, y);
+    run_both(&mut rt, &mut mt, 0.1);
+    let told = mt.state.m.changes_by(Win::Meeting);
+    mt.pointer_down(x, y);
+    for step in 1..=10 {
+        mt.pointer_move(x - 4.0 * step as f32, y);
+        run_both(&mut rt, &mut mt, 1.0 / 60.0);
+    }
+    assert_eq!(mt.state.m.changes_by(Win::Meeting), told, "nothing told while it drags");
+    assert!(mt.state.m.read().call.ui.panel_w > 380.0, "it widened");
+    mt.pointer_up(x - 40.0, y);
+    run_both(&mut rt, &mut mt, 0.1);
+    assert!(mt.state.m.changes_by(Win::Meeting) > told, "the width kept as a setting is told");
+    // Nor do the call's ticks, idle, tell it anything.
+    let told = mt.state.m.changes_by(Win::Meeting);
+    run_both(&mut rt, &mut mt, 1.0);
+    assert_eq!(mt.state.m.changes_by(Win::Meeting), told);
+}
+
+#[test]
+fn the_pre_join_screen_sits_on_the_canvas_in_the_meeting_window_and_under_a_scrim_in_the_main_one() {
+    // The GPUI app's: the app's canvas as a window of its own, a dim
+    // scrim over the main window.
+    let (_main, meeting, _dialer) = calls::prejoin_apart();
+    let mt = meeting_shown(meeting);
+    let (ground, canvas) = (testing::element(&mt, "prejoin-backdrop").fill, testing::element(&mt, "meeting-root").fill);
+    assert_eq!((ground.r, ground.g, ground.b, ground.a), (canvas.r, canvas.g, canvas.b, canvas.a), "the window's canvas");
+    let (s, _dialer) = calls::prejoin();
+    let rt = main_shown(s);
+    let scrim = testing::element(&rt, "prejoin-backdrop").fill;
+    assert!(scrim.r == 0.0 && scrim.g == 0.0 && scrim.b == 0.0 && (scrim.a - 0.55).abs() < 0.01, "a dim scrim: {scrim:?}");
 }

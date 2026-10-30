@@ -465,10 +465,16 @@ impl Teams {
     }
 
     /// The call went (left here, or ended there): what lived with it goes.
+    /// The meeting chat's box is the window's the call is drawn in: a call
+    /// left from the other window (its hang-up keys) leaves the chat to
+    /// that one, which closes it as it lets the call go, its unsent text
+    /// and staged files kept with the chat (`sync_call_home`).
     fn call_closed(&mut self) {
         self.m.write().call.ui = Default::default();
         self.m.write().media.show_animations(crate::media::Region::CallReactions, Vec::new());
-        self.close_call_chat();
+        if self.m.read().call.home == self.m.win() {
+            self.close_call_chat();
+        }
         self.call_left_window();
         self.return_keyboard();
     }
@@ -578,13 +584,14 @@ impl Teams {
 
     /// The call's tick: its state and roster (whether the view changes),
     /// who is talking, the meter, a share that never started, the video's
-    /// sources.
+    /// sources. What it reads into the call is the surface's, which only
+    /// the window the call is drawn in (whose tick this is) draws.
     pub fn tick_call(&mut self) -> bool {
         let now = self.ui.clock.now();
         let mut changed = false;
         let mut faces: Vec<String> = Vec::new();
         let mut faces_changed = false;
-        if let Some(pre) = self.m.write().call.prejoin.as_mut() {
+        if let Some(pre) = self.m.write_here().call.prejoin.as_mut() {
             pre.tick();
         }
         let background = self.m.read().call.dialer.as_ref().map(|d| d.background_status()).unwrap_or_default();
@@ -593,7 +600,7 @@ impl Teams {
             changed = true;
         }
         changed |= self.tick_ring();
-        let mut g = self.m.write();
+        let mut g = self.m.write_here();
         let m = &mut *g;
         if let Some(call) = m.call.call.as_mut() {
             let status = call.link.status();
@@ -706,9 +713,9 @@ impl Teams {
         }
         // The next share starts fitted.
         if stage::stage_slot(&board).is_none() {
-            self.m.write().call.ui.share_view.reset();
+            self.m.write_here().call.ui.share_view.reset();
         }
-        self.m.write().call.ui.video = board;
+        self.m.write_here().call.ui.video = board;
         true
     }
 

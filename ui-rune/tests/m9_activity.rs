@@ -109,6 +109,25 @@ fn opening_a_reply_in_a_thread_lands_on_its_post_with_the_thread_open() {
 }
 
 #[test]
+fn a_thread_opened_from_the_feed_or_the_followed_list_slides_open() {
+    // As the GPUI app's `set_open_thread`, which slides whenever no thread
+    // was open, over Settings' Panel animations: a second long, so the
+    // slide is plain against the view's own change.
+    for row in [format!("activity-{TOMAS_REPLY}"), format!("followed-{INCIDENT_POST}")] {
+        let mut s = activity();
+        s.m.write().prefs.panel_animation_ms = 1000;
+        let mut rt = shown(s);
+        tap(&mut rt, &row);
+        for _ in 0..27 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST), "{row}: its thread");
+        let (slot, full) = (element(&rt, "thread-slot").rect[2], rt.state.ui.thread_w);
+        assert!(slot > 0.0 && slot < full - 0.5, "{row}: still sliding open at half its length: {slot} of {full}");
+    }
+}
+
+#[test]
 fn opening_a_mention_jumps_to_its_message_and_the_live_copy_marks_it_read() {
     let mut s = activity();
     s.svc.offline_mode = Mode::Live;

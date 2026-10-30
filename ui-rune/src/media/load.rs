@@ -54,8 +54,13 @@ impl Teams {
     }
 
     /// The poll's part: take the pictures the decoder finished, and fetch
-    /// those it says to. Whether the view changed.
+    /// those it says to. Whether the view changed. The model is lent to
+    /// change only when there is something to take, so a poll's own
+    /// change isn't the other window's to draw.
     pub fn take_decoded_pictures(&mut self) -> bool {
+        if !self.m.read().media.has_decoded() {
+            return false;
+        }
         let now = self.ui.clock.now();
         let (changed, fetch) = self.m.write().media.take_decoded(now);
         for pic in fetch {
@@ -70,15 +75,16 @@ impl Teams {
     /// has the keyboard focus and motion isn't reduced do they move, as
     /// gpui's.
     pub fn play_media(&mut self, tx: &mut rune::Tx) {
-        let copies = self.m.write().media.take_copies();
+        let copies = if self.m.read().media.has_copies() { self.m.write().media.take_copies() } else { Vec::new() };
         for copied in copies {
             log::info!("copy of picture {} made", copied.oid);
             self.on_png_for_copy(copied.full, copied.result, tx);
         }
         let now = self.ui.clock.now();
         let playing = self.any_window_focused() && !self.m.read().media.reduced_motion();
+        // Their frames go to their pixels, which no view reads again.
         let due = {
-            let mut m = self.m.write();
+            let mut m = self.m.write_here();
             m.media.anims.advance(now, playing).filter(|due| m.media.anims.arm(*due, now))
         };
         if let Some(due) = due {

@@ -132,6 +132,27 @@ fn a_card_opens_at_once_just_after_another_closed_and_follows_the_pointer_betwee
 }
 
 #[test]
+fn a_window_at_rest_is_woken_to_open_and_close_a_card() {
+    // The pointer comes onto an avatar from inside its row, so nothing
+    // moves: the window still wakes when the wait is over, and again when
+    // the grace is.
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    let open = |rt: &Runtime<Teams>| rt.state.ui.layers.profile_card.as_ref().map(|c| c.user_id.clone());
+    let (x, y) = rt.find("person-anchor-fx-mira").unwrap_or_else(|| panic!("Mira's row's avatar"));
+    rt.pointer_move(x + 120.0, y);
+    settle(&mut rt);
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    testing::at_rest(&mut rt, 1.0);
+    assert_eq!(open(&rt).as_deref(), Some("fx-mira"), "opened once the pointer rested");
+    settle(&mut rt);
+    rt.pointer_move(x + 120.0, y);
+    rt.frame(1.0 / 60.0);
+    testing::at_rest(&mut rt, 1.0);
+    assert_eq!(open(&rt), None, "closed once the grace was over");
+}
+
+#[test]
 fn a_one_to_one_headers_add_people_says_what_it_does() {
     let rt = shown(chat(MIRA));
     assert_eq!(element(&rt, "dm-add-people-btn").help.as_deref(), Some("Add people"));
