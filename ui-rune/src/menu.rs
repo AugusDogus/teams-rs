@@ -11,7 +11,7 @@
 //! [`Teams::dismiss_top_layer`]: Escape and a press off the panel close the
 //! topmost layer, as the GPUI app's backdrop and root key handler do.
 
-use rune::{Align, Color, Cursor, El, Icon, Shadow, Side, TextStyle, col, el, icon, row, text};
+use rune::{Align, Color, Cursor, El, Icon, Shadow, Side, TextStyle, Tx, col, el, icon, row, text};
 use teams_model::theme::Glass;
 
 use crate::look::{self, Look};
@@ -119,14 +119,19 @@ pub fn heading(t: &Look, label: impl Into<String>) -> El {
 /// A popover: `panel` (keyed `key`) placed by `place`, and `extra` (its
 /// open submenu, anchored to a row inside it) after it, over a
 /// transparent backdrop that takes Escape and closes the topmost layer on
-/// a press of either button off them.
+/// a press of either button off them. It arrives from its trigger's side
+/// (`motion::pop_in`); it goes at once.
 pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>) -> El {
+    // The panel rides its backdrop in (a child mounted with its parent
+    // does, in rune), so the backdrop, transparent, carries the entrance.
+    let (dx, dy) = travel(place_side(&place));
     let mut backdrop = col()
         .key(format!("{key}-backdrop"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .transition(crate::motion::pop_in(dx, dy))
         .modal(false, Teams::dismiss_top_layer)
-        .on_press(|s: &mut Teams| s.dismiss_top_layer())
-        .on_secondary_press(|s: &mut Teams, _, _| s.dismiss_top_layer());
+        .on_press_tx(|s: &mut Teams, tx: &mut Tx| dismiss_now(s, tx))
+        .on_secondary_press(|s: &mut Teams, _, tx| dismiss_now(s, tx));
     let (anchor, side, align, gap) = match place {
         Place::At(x, y) => {
             let point = format!("{key}-point");
@@ -136,29 +141,68 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>) -> El {
         Place::By { key, side, align, gap } => (key, side, align, gap),
     };
     // A press on the panel itself (its padding) is its own.
-    backdrop.child(panel.key(key).on_press(|_: &mut Teams| {}).anchored_fit(anchor, side, align, gap)).children(extra)
+    let panel = panel.key(key).on_press(|_: &mut Teams| {}).anchored_fit(anchor, side, align, gap);
+    backdrop.child(panel).children(extra)
+}
+
+/// The side of its trigger a popover placed by `place` opens toward.
+fn place_side(place: &Place) -> Side {
+    match place {
+        Place::At(..) => Side::Bottom,
+        Place::By { side, .. } => *side,
+    }
+}
+
+/// Where a popover opening toward `side` of its trigger starts, back
+/// toward the trigger (the GPUI app's `pop`: a menu under its trigger
+/// comes down 4 points).
+fn travel(side: Side) -> (f32, f32) {
+    let d = crate::motion::POP_TRAVEL;
+    match side {
+        Side::Bottom => (0.0, -d),
+        Side::Top => (0.0, d),
+        Side::Right => (-d, 0.0),
+        Side::Left => (d, 0.0),
+    }
+}
+
+/// The topmost layer closed from a press off it, at once: exits are
+/// instant.
+fn dismiss_now(s: &mut Teams, tx: &mut Tx) {
+    tx.instant();
+    s.dismiss_top_layer();
 }
 
 /// A submenu `panel` (keyed `key`) beside the row keyed `row`, as the GPUI
-/// app hangs one off its row's right edge.
+/// app hangs one off its row's right edge, arriving from it.
 pub fn submenu(key: &str, row: &str, panel: El) -> El {
-    panel.key(key).anchored(row, Side::Right, Align::Start, -2.0)
+    let (dx, dy) = travel(Side::Right);
+    panel.key(key).transition(crate::motion::pop_in(dx, dy)).anchored(row, Side::Right, Align::Start, -2.0)
 }
+
 
 /// A dialog: `panel` centred over the dimmed backdrop, which takes Escape
 /// and closes the topmost layer when pressed (unless `keep` asks it to
-/// close only by the dialog's own buttons).
+/// close only by the dialog's own buttons). The scrim fades in as the
+/// panel rises into place (`motion::modal_in`); both go at once.
 pub fn modal(key: &str, panel: El, keep: bool) -> El {
     let t = Look::current();
+    // The panel rides its scrim in, so the scrim carries the rise too: it
+    // reaches `MODAL_RISE` above the window, padded as much more at the
+    // top, so it covers the window all the way as it rises and centres
+    // the panel where it did.
+    let rise = crate::motion::MODAL_RISE;
     let backdrop = col()
         .key(format!("{key}-backdrop"))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pin(Some(0.0), Some(-rise), Some(0.0), Some(0.0))
         .padding(24.0)
+        .pt(24.0 + rise)
         .center()
         .fill(look::color(t.theme.backdrop()))
         .backdrop_blur(teams_model::theme::BACKDROP_BLUR)
+        .transition(crate::motion::modal_in())
         .modal(false, Teams::dismiss_top_layer);
-    let backdrop = if keep { backdrop.on_press(|_: &mut Teams| {}) } else { backdrop.on_press(|s: &mut Teams| s.dismiss_top_layer()) };
+    let backdrop = if keep { backdrop.on_press(|_: &mut Teams| {}) } else { backdrop.on_press_tx(|s: &mut Teams, tx: &mut Tx| dismiss_now(s, tx)) };
     backdrop.child(panel.key(key).on_press(|_: &mut Teams| {}))
 }
 

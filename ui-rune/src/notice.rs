@@ -166,11 +166,17 @@ pub fn view(s: &Teams, bottom: f32) -> Option<El> {
         .hover(t.overlay)
         .cursor(Cursor::Pointer)
         .child(icon(&crate::icons::X, 12.0).color(t.tertiary))
-        .on_press(|s: &mut Teams| s.ui.menus.notice = None);
+        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+            // Exits are instant.
+            tx.instant();
+            s.ui.menus.notice = None;
+        });
     let toast = crate::menu::glass(&t, row().key("notice").gap(10.0).items_center().px(12.0).py(7.0).radius(9.0).max_w(560.0))
         .child(text(&notice.text).key("notice-text").font(LINE).color(t.text).wrap().shrink())
         .child(close);
-    Some(row().pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().child(toast))
+    // It pops in from below, 6 points (the GPUI app's toast): the row it
+    // rides in on carries the entrance.
+    Some(row().key("notice-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().transition(crate::motion::pop_in(0.0, 6.0)).child(toast))
 }
 
 #[cfg(test)]

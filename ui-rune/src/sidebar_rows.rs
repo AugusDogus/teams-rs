@@ -108,6 +108,7 @@ fn build_row(s: &Teams, i: usize) -> El {
             let (id, expanded, unread, muted) = (id.clone(), *expanded, *unread, *muted);
             memo(key, (name, expanded, unread, muted, t.rev), || {
                 let label = t.name(name).font(if unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0);
+                let menu_id = id.clone();
                 let team = row()
                     .w_full()
                     .h(36.0)
@@ -116,20 +117,19 @@ fn build_row(s: &Teams, i: usize) -> El {
                     .items_center()
                     .radius(7.0)
                     .hover(t.sidebar_item)
+                    .press(t.overlay_strong)
                     .cursor(Cursor::Pointer)
                     .child(chevron(&t, expanded))
                     .child(avatar::team_square(name, &id))
                     .child(label)
                     .children(muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
-                    .children(unread.then(|| dot(&t)));
-                // Teams are closed unless opened.
-                let menu_id = id.clone();
-                slot(38.0, team)
+                    .children(unread.then(|| dot(&t)))
+                    // Teams are closed unless opened.
                     .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                         s.toggle(&id, false);
                         tx.instant();
-                    })
-                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Team, unread, p, tx))
+                    });
+                slot(38.0, team).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Team, unread, p, tx))
             })
         }
         SideRow::Conv(chat) => {
@@ -159,9 +159,8 @@ fn build_row(s: &Teams, i: usize) -> El {
             let line = ConvLine::of(s, chat, t.rev);
             let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
             memo(key, &line, || {
-                slot(32.0, channel_row(&t, &line))
-                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
-                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
+                let channel = channel_row(&t, &line).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
+                slot(32.0, channel).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
             })
         }
         SideRow::ShowMore { remaining } => {
@@ -175,22 +174,24 @@ fn build_row(s: &Teams, i: usize) -> El {
                     .items_center()
                     .radius(7.0)
                     .hover(t.sidebar_item)
+                    .press(t.overlay_strong)
                     .cursor(Cursor::Pointer)
-                    .child(text(format!("Show {next} more")).font(look::LABEL).color(t.accent));
-                slot(34.0, more).on_press_tx(|s: &mut Teams, tx: &mut Tx| {
-                    s.show_more_recent();
-                    tx.instant();
-                })
+                    .child(text(format!("Show {next} more")).font(look::LABEL).color(t.accent))
+                    .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+                        s.show_more_recent();
+                        tx.instant();
+                    });
+                slot(34.0, more)
             })
         }
     }
 }
 
-/// A secondary press on a row at `p`: its menu (`menus::sidebar`), at
-/// once.
-fn row_menu(s: &mut Teams, id: &str, target: MenuTarget, unread: bool, p: PointerPress, tx: &mut Tx) {
+/// A secondary press on a row at `p`: its menu (`menus::sidebar`),
+/// popping in from the press as the GPUI app's popovers do (nothing else
+/// changes, so nothing else moves).
+fn row_menu(s: &mut Teams, id: &str, target: MenuTarget, unread: bool, p: PointerPress, _tx: &mut Tx) {
     s.open_sidebar_menu(id, target, unread, (p.x, p.y));
-    tx.instant();
 }
 
 /// What a chat or channel row draws, all of it: the row's memo version.
@@ -338,6 +339,7 @@ fn channel_row(t: &Look, line: &ConvLine) -> El {
         .gap(6.0)
         .items_center()
         .radius(7.0)
+        .press(t.overlay_strong)
         .cursor(Cursor::Pointer)
         .child(mark)
         .child(name)

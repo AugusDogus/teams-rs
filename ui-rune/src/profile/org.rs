@@ -137,7 +137,8 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let name = card.map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| uname.clone());
     let availability = card.map(|c| c.availability.as_str()).filter(|a| !a.is_empty()).or_else(|| model.people.of(&uid));
     let subtitle = card.map(|c| [c.title.as_str(), c.department.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" • ")).filter(|x| !x.is_empty());
-    let glyph_button = |key: &str, glyph: &'static rune::Icon| col().key(key).padding(7.0).radius(7.0).hover(t.overlay).cursor(Cursor::Pointer).child(icon(glyph, 17.0).color(t.secondary));
+    let glyph_button =
+        |key: &str, glyph: &'static rune::Icon| col().key(key).padding(7.0).radius(7.0).hover(t.overlay).press(t.overlay_strong).cursor(Cursor::Pointer).child(icon(glyph, 17.0).color(t.secondary));
     let (chat_id, chat_name) = (uid.clone(), uname.clone());
     let header = row()
         .w_full()
@@ -178,7 +179,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let body = match (m.tab, card) {
         (OrgTab::Organization, _) => chart(s, m, &t),
         (OrgTab::Overview, Some(c)) => col().px(14.0).py(10.0).child(super::card_body(s, c, &t)),
-        (OrgTab::Overview, None) => loading(model.cards.loading.contains(&uid), "Looking them up…", "Their card didn't load.", &t),
+        (OrgTab::Overview, None) => loading(s, model.cards.loading.contains(&uid), "Looking them up…", "Their card didn't load.", &t),
     };
     let body = col().key("org-modal-body").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
     let panel = menu::dialog_glass(&t, col().role("dialog").label("Organization").w(780.0).max_w(780.0).max_h(height - 48.0).radius(12.0))
@@ -199,10 +200,10 @@ fn set_tab(s: &mut Teams, tab: OrgTab) {
 /// What shows where the chart or card will be: the GPUI app's spinner
 /// while it is on its way; once nothing is (offline, or it failed, which
 /// the log has), that it didn't load.
-fn loading(waiting: bool, note: &str, failed: &str, t: &Look) -> El {
+fn loading(s: &Teams, waiting: bool, note: &str, failed: &str, t: &Look) -> El {
     let r = row().key("org-loading").px(28.0).py(28.0).gap(8.0).items_center();
     if waiting {
-        r.child(icon(&crate::icons::LOADER_CIRCLE, 13.0).color(t.tertiary).looping(rune::LoopSpec::rotation(1.0))).child(text(note).font(LINE).color(t.tertiary))
+        r.child(crate::motion::spinner(s, "org-spinner", 13.0, t.tertiary)).child(text(note).font(LINE).color(t.tertiary))
     } else {
         r.child(text(failed).font(LINE).color(t.tertiary))
     }
@@ -232,7 +233,7 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
     let nav_row = row().px(28.0).py(10.0).gap(4.0).child(home).child(back).child(forward);
     let Some(org) = model.cards.orgs.get(&m.person.0) else {
         let waiting = model.cards.loading.contains(&format!("org:{}", m.person.0));
-        return col().w_full().child(nav_row).child(loading(waiting, "Loading the org chart…", "The org chart didn't load.", t));
+        return col().w_full().child(nav_row).child(loading(s, waiting, "Loading the org chart…", "The org chart didn't load.", t));
     };
     let connector = || el().w(1.0).h(16.0).fill(t.border_strong);
     let mut column = col().w_full().items_center().px(28.0).pb(8.0);

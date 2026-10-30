@@ -17,7 +17,11 @@ use crate::{grain, sidebar, status, topbar};
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = Look::install(&s.m.read().prefs, cx.system_dark());
-    // Animations stand still while motion is reduced.
+    // Motion reduced on request (`TEAMS_REDUCED_MOTION`), as the desktop
+    // can ask; animations stand still while it is.
+    if s.ui.shell.reduced_motion {
+        cx.reduced_motion(true);
+    }
     s.m.read().media.note_reduced_motion(cx.is_reduced_motion());
     let shell = &s.ui.shell;
     // The window's size, for how many tiles of grain each surface takes.

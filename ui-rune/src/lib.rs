@@ -40,6 +40,7 @@ pub mod mcp;
 mod menu;
 pub mod menus;
 pub mod mode;
+pub mod motion;
 pub mod new_event;
 mod notice;
 mod overlay_scenes;
@@ -227,7 +228,12 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     s.ui.clock.polled(t);
     let now = s.ui.clock.now();
     let heard = s.heard_sibling();
+    let notice = s.ui.menus.notice.is_some();
     let mut changed = s.fire_timers(now);
+    // The notice's time ran out: it goes at once, as exits do.
+    if notice && s.ui.menus.notice.is_none() {
+        tx.instant();
+    }
     changed |= s.take_decoded_pictures();
     changed |= s.sync_transcript_animations();
     s.play_media(tx);
@@ -245,6 +251,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     if main {
         changed |= s.recordings_poll(tx);
     }
+    changed |= s.breathe(tx);
     s.after_poll(changed, tx);
     s.ui.timers.wake(now, tx);
     changed || heard

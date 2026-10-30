@@ -4,7 +4,7 @@
 //! by group (the highlighted one lit, the words searched for standing out
 //! in a row's second line), and the keys along its foot.
 
-use rune::{Cursor, El, LoopSpec, ScrollSpec, Span, TextStyle, col, el, icon, rich, row, text, text_input};
+use rune::{Cursor, El, ScrollSpec, Span, TextStyle, col, el, icon, rich, row, text, text_input};
 
 use super::{Item, Leading, SearchMode};
 use crate::look::{self, Look};
@@ -51,7 +51,7 @@ pub fn view(s: &Teams) -> Option<El> {
     }
     let people_mode = matches!(p.mode, SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup);
     if total == 0 && p.in_flight > 0 {
-        rows = rows.child(row().key("palette-searching").padding(16.0).gap(8.0).items_center().child(spinner(13.0, &t)).child(text("Searching…").font(menu::ROW).color(t.tertiary)));
+        rows = rows.child(row().key("palette-searching").padding(16.0).gap(8.0).items_center().child(crate::motion::spinner(s, "palette-searching-spinner", 13.0, t.tertiary)).child(text("Searching…").font(menu::ROW).color(t.tertiary)));
     } else if total == 0 {
         let note = match (people_mode, query.is_empty()) {
             (true, true) => "Type a name to find someone",
@@ -87,7 +87,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .child(icon(&crate::icons::component::SEARCH, 16.0).color(t.tertiary))
         .children(crumb)
         .child(field)
-        .children((p.in_flight > 0).then(|| spinner(14.0, &t)));
+        .children((p.in_flight > 0).then(|| crate::motion::spinner(s, "palette-spinner", 14.0, t.tertiary)));
 
     // The people picked for the new group, each with a way out.
     let draft = (p.mode == SearchMode::NewGroup && !p.group_draft.is_empty()).then(|| {
@@ -216,10 +216,4 @@ fn leading(s: &Teams, lead: &Leading, t: &Look) -> El {
 
 fn hairline(t: &Look) -> El {
     el().w_full().h(1.0).fill(t.border)
-}
-
-/// The GPUI app's quiet spinner: a three-quarter ring turning once a
-/// second.
-fn spinner(size: f32, t: &Look) -> El {
-    icon(&crate::icons::LOADER_CIRCLE, size).color(t.tertiary).looping(LoopSpec::rotation(1.0))
 }

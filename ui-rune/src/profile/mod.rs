@@ -279,6 +279,7 @@ fn action(t: &Look, key: &str, glyph: &'static rune::Icon, label: &str) -> El {
         .items_center()
         .radius(7.0)
         .hover(t.overlay)
+        .press(t.overlay_strong)
         .cursor(Cursor::Pointer)
         .child(icon(glyph, 16.0).color(t.secondary))
         .child(text(label).font(SMALL).color(t.tertiary))

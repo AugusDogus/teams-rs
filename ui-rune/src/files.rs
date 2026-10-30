@@ -189,7 +189,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     match &panel.listing {
         Listing::Failed(why) => list = list.child(note(why, t.danger)),
         Listing::Loading if panel.entries.is_empty() => {
-            let spinner = icon(&icons::LOADER_CIRCLE, 13.0).key("files-loading").color(t.tertiary).looping(rune::LoopSpec::rotation(1.0));
+            let spinner = crate::motion::spinner(s, "files-loading", 13.0, t.tertiary);
             list = list.child(row().px(10.0).py(12.0).gap(8.0).items_center().child(spinner).child(text("Listing files…").font(NOTE).color(t.tertiary)));
         }
         Listing::Listed if panel.entries.is_empty() => list = list.child(note("This folder is empty.", t.tertiary)),

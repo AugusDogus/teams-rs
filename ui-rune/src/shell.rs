@@ -34,12 +34,25 @@ pub struct Shell {
     pub filter: TextEdit,
     /// The match the keyboard is on while filtering.
     pub filter_ix: usize,
+    /// Motion reduced whatever the desktop says (`TEAMS_REDUCED_MOTION`).
+    pub reduced_motion: bool,
+    /// Whether a spinner breathed in the last view (`motion::spinner`).
+    pub breathing: crate::motion::Breathing,
 }
 
 impl Shell {
     pub fn new(prefs: &Prefs) -> Shell {
         let (lo, hi) = SidePanel::Sidebar.bounds();
-        Shell { view: AppView::Chat, prev_view: AppView::Chat, sidebar_w: prefs.sidebar_w.clamp(lo, hi), collapsed: false, filter: TextEdit::new(""), filter_ix: 0 }
+        Shell {
+            view: AppView::Chat,
+            prev_view: AppView::Chat,
+            sidebar_w: prefs.sidebar_w.clamp(lo, hi),
+            collapsed: false,
+            filter: TextEdit::new(""),
+            filter_ix: 0,
+            reduced_motion: false,
+            breathing: Default::default(),
+        }
     }
 
     /// The filter's text, as the rows are filtered by it.

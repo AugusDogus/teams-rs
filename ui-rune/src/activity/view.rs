@@ -122,6 +122,7 @@ fn activity_row(s: &Teams, i: usize) -> El {
             .items_center()
             .radius(8.0)
             .hover(t.overlay)
+            .press(t.overlay_strong)
             .cursor(Cursor::Pointer)
             .child(dot(!a.read, &t))
             .child(avatar::person(&a.actor, &actor_id, picture.as_ref(), 36.0))
@@ -213,6 +214,7 @@ fn unread_row(s: &Teams, chat: &ChatVm, t: &Look) -> El {
         .items_center()
         .radius(8.0)
         .hover(t.overlay)
+        .press(t.overlay_strong)
         .cursor(Cursor::Pointer)
         .child(dot(true, t))
         .child(Face::of(chat, &s.m.read().media).el(36.0))
@@ -222,10 +224,12 @@ fn unread_row(s: &Teams, chat: &ChatVm, t: &Look) -> El {
 }
 
 /// The top bar's tabs on the Activity view, each with its count, and Mark
-/// all as read while the feed shows unread rows.
-pub fn tabs(s: &Teams, t: &Look) -> Option<El> {
+/// all as read while the feed shows unread rows, at the bar's right end
+/// (the GPUI app's: the tabs mid-bar after the title, a second spacer
+/// before Mark all as read, whose words light up under the pointer).
+pub fn tabs(s: &Teams, t: &Look) -> Vec<El> {
     if s.ui.shell.view != teams_model::AppView::Activity {
-        return None;
+        return Vec::new();
     }
     let count = |n: usize, label: &str| if n > 0 { format!("{label} · {n}") } else { label.to_owned() };
     let tab = |key: &str, label: String, which: ActivityTab| {
@@ -249,19 +253,24 @@ pub fn tabs(s: &Teams, t: &Look) -> Option<El> {
         .child(tab("activity-tab-feed", count(s.activity_unread(), "Activity"), ActivityTab::Feed))
         .child(tab("activity-tab-unread", count(s.unread_chats().len(), "Unread"), ActivityTab::Unread))
         .child(tab("activity-tab-alerts", count(s.ringing_alert_count(), "Alerts"), ActivityTab::Alerts));
-    let mark_all = (s.ui.activity.tab == ActivityTab::Feed && s.activity_unread() > 0).then(|| {
-        row()
+    let mut bar = vec![tabs];
+    if s.ui.activity.tab == ActivityTab::Feed && s.activity_unread() > 0 {
+        let mark_all = row()
             .key("activity-mark-read")
             .px(10.0)
             .h(26.0)
             .radius(7.0)
             .items_center()
             .hover(t.overlay)
+            .hover_group()
+            .press(t.overlay_strong)
             .cursor(Cursor::Pointer)
-            .child(text("Mark all as read").font(MARK_ALL).color(t.secondary))
-            .on_press(|s: &mut Teams| s.mark_all_activity_read())
-    });
-    Some(row().items_center().child(tabs).children(mark_all.map(|m| row().ml(12.0).child(m))))
+            .child(text("Mark all as read").font(MARK_ALL).color(t.secondary).group_color(t.text))
+            .on_press(|s: &mut Teams| s.mark_all_activity_read());
+        bar.push(el().key("activity-bar-spacer").grow(1.0));
+        bar.push(mark_all);
+    }
+    bar
 }
 
 impl Teams {

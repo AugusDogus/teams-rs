@@ -6,7 +6,8 @@
 //! ([`crate::sidebar_rows`]), the stack of meetings due and unread
 //! activity (`crate::activity::stack`), and the footer (Settings and my
 //! avatar, which opens my presence's menu). New chat opens the palette on
-//! people; Settings opens the settings page (`crate::settings`).
+//! people; Settings opens the settings page (`crate::settings`). Its
+//! buttons and rows darken while pressed, as the GPUI app's dim.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text, text_input};
 use teams_model::AppView;
@@ -34,7 +35,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
                 .window_drag()
                 .child(text("Teams").font(look::TITLE).color(t.text))
                 // The GPUI app's 13 pt spinner while the chat list loads.
-                .children(s.updates_loading().then(|| spinner(t))),
+                .children(s.updates_loading().then(|| crate::motion::spinner(s, "sidebar-loading", 13.0, t.tertiary).ml(8.0))),
         );
     let body = if s.m.read().sidebar.is_empty() {
         col().key("sidebar-note").w_full().grow(1.0).px(18.0).py(12.0).child(
@@ -66,12 +67,6 @@ pub fn view(s: &Teams, t: &Look) -> El {
     // app's border is.
     // Its surface and grain are the slot's around it (`view::root`).
     row().key("sidebar-pane").w(s.ui.shell.sidebar_w).h_full().child(content).child(el().w(1.0).h_full().fill(t.sidebar_border))
-}
-
-/// A small, quiet activity glyph: a three-quarter ring turning once a
-/// second (the GPUI app's `motion::spinner`).
-fn spinner(t: &Look) -> El {
-    icon(&icons::LOADER_CIRCLE, 13.0).key("sidebar-loading").ml(8.0).color(t.tertiary).looping(rune::LoopSpec::rotation(1.0))
 }
 
 /// The filter field, its clear button while it filters, and New chat.
@@ -155,6 +150,7 @@ fn nav_item(key: &str, glyph: &'static rune::Icon, label: &str, on: bool, t: &Lo
         .items_center()
         .radius(7.0)
         .hover(t.sidebar_item)
+        .press(t.overlay_strong)
         .cursor(Cursor::Pointer)
         .child(icon(glyph, 15.0).color(t.secondary))
         .child(text(label).font(look::LABEL).color(t.secondary));
@@ -169,6 +165,7 @@ pub fn glyph_button(key: &str, glyph: &'static rune::Icon, size: f32, tint: rune
         .radius(6.0)
         .center()
         .hover(t.overlay)
+        .press(t.overlay_strong)
         .cursor(Cursor::Pointer)
         .child(icon(glyph, size).color(tint));
     if on { button.fill(t.sidebar_item) } else { button }
