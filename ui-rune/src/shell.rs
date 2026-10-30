@@ -47,11 +47,14 @@ impl Shell {
     }
 }
 
-/// The panel slide: the GPUI app's `motion::panel()` at its default, on
-/// its ease-out.
-fn slide(tx: &mut Tx) {
+/// The panel slide: the GPUI app's `motion::panel()`, `ms` long (Settings >
+/// Appearance > Panel animations; 0 is at once), on its ease-out.
+fn slide(tx: &mut Tx, ms: u16) {
+    if ms == 0 {
+        return tx.instant();
+    }
     let [x1, y1, x2, y2] = teams_model::motion::EASE_OUT.map(|v| v as f32);
-    tx.motion_curve(Curve::tween(f32::from(teams_model::motion::PANEL_MS) / 1000.0, Easing::cubic(x1, y1, x2, y2)));
+    tx.motion_curve(Curve::tween(f32::from(ms) / 1000.0, Easing::cubic(x1, y1, x2, y2)));
 }
 
 impl Teams {
@@ -60,6 +63,8 @@ impl Teams {
     /// opened from. Opening a view other than the chat's notes where it
     /// was opened from.
     pub fn view_button(&mut self, view: AppView) {
+        // A settings page over the view closes first, as in the GPUI app.
+        self.leave_settings();
         let shell = &mut self.ui.shell;
         let target = if shell.view == view { shell.prev_view } else { view };
         if target != AppView::Chat && shell.view != target {
@@ -73,6 +78,7 @@ impl Teams {
     /// `show_calendar`: a shortcut, the palette), noting the view it was
     /// opened from for its sidebar button.
     pub fn show_view(&mut self, view: AppView) {
+        self.leave_settings();
         let shell = &mut self.ui.shell;
         if view != AppView::Chat && shell.view != view {
             shell.prev_view = shell.view;
@@ -106,7 +112,7 @@ impl Teams {
     /// Fold the sidebar away, or bring it back, sliding.
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool, tx: &mut Tx) {
         self.ui.shell.collapsed = collapsed;
-        slide(tx);
+        slide(tx, self.m.prefs.panel_animation_ms);
     }
 
     /// A drag of the sidebar's edge `dx` points from where it began, when
@@ -228,6 +234,10 @@ fn adjacent_key(ev: &KeyEvent) -> Option<bool> {
 /// calendar, Ctrl+, settings; Alt+Up/Down walk the sidebar's
 /// conversations, Escape closes one thing (`escape.rs`).
 pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // The settings page takes none of them, as the GPUI app's.
+    if s.settings_open() {
+        return s.settings_key(ev);
+    }
     if !ev.mods.shift && !ev.mods.alt {
         let shortcut = ['e', 'k', 'n', '1', '2', '4', ','].into_iter().find(|&c| ev.is_command(c));
         if let Some(c) = shortcut {

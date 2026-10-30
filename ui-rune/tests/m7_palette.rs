@@ -247,7 +247,11 @@ fn the_shortcuts_show_their_views() {
     ctrl(&mut rt, '2');
     assert!(rt.state.ui.shell.view == AppView::Chat);
     ctrl(&mut rt, ',');
-    assert!(rt.state.ui.shell.view == AppView::Chat, "settings are M11's, and change no view");
+    assert!(rt.state.settings_open() && rt.state.ui.shell.view == AppView::Chat, "settings show over the view, changing none");
+    // The page takes no shortcuts (as the GPUI app's); back from it, they work.
+    ctrl(&mut rt, 'e');
+    assert!(!rt.state.ui.shell.filter.focused);
+    rt.update(|s, _| s.close_settings());
     ctrl(&mut rt, 'e');
     assert!(rt.state.ui.shell.filter.focused);
 }

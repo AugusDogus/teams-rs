@@ -8,9 +8,11 @@
 //! asked for: the notice says what didn't happen and why, once (the same
 //! notice again keeps the one showing), so a menu pressed twice is one
 //! notice and no request, never a refusal per press. A setting the GPUI app
-//! keeps in prefs.json (a local mute, a notification level, the theme) and
-//! signing out are held the same way: an observer never writes the files
-//! it shares, and this copy doesn't write them yet.
+//! keeps in prefs.json that a menu changes (a local mute, a notification
+//! level) and signing out are held the same way: an observer never writes
+//! the files it shares, and this copy doesn't change those yet. Settings'
+//! own controls apply in the window and are kept as `Teams::prefs_keep`
+//! says.
 
 use std::future::Future;
 use std::sync::Arc;

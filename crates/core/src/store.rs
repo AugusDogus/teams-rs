@@ -135,8 +135,9 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
-/// Where [`data_dir`] is, without creating it.
-pub(crate) fn data_root() -> PathBuf {
+/// Where [`data_dir`] is, without creating it: for a reader that writes
+/// nothing, such as the rune app reading which agents the MCP server let in.
+pub fn data_root() -> PathBuf {
     if let Some(dirs) = DIRS.get() {
         return dirs.data.clone();
     }

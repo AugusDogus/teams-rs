@@ -1,0 +1,503 @@
+//! Settings, as the GPUI app's page (`src/ui/settings.rs`): the window's
+//! content gives way to a sidebar (search, the pages, Back) and a column
+//! of cards, on four pages: General, Appearance, Calls and Agents. Each
+//! control changes the preference the GPUI app's does, with the effect it
+//! has there where this copy has it; a theme changes at once (the look's
+//! rev moves, and every row is drawn again in it).
+//!
+//! The live copy saves each change to prefs.json, as the GPUI app does,
+//! the fields it doesn't know written back as they were read. An
+//! observer's or an offline window's changes last as long as the window,
+//! and the page says so; so do a live copy's over a prefs.json it couldn't
+//! read, which is never written over.
+//!
+//! Like the GPUI app's page, it takes none of the window's shortcuts while
+//! it shows: Back leaves it.
+
+mod add_theme;
+mod agents;
+mod appearance;
+pub mod scenes;
+mod view;
+
+use rune::{Curve, Easing, KeyEvent, TextEdit, Tx};
+use rune_kit::ComboboxState;
+use teams_core::api::Mode;
+use teams_model::AppView;
+use teams_model::theme::ThemePreference;
+
+pub use add_theme::{AddThemeDialog, ThemeSearch, view as add_theme_view};
+pub use agents::{Agent, Agents};
+pub use view::window;
+
+use crate::prefs::{Prefs, PrefsFile};
+use crate::services::{Backend, Role};
+use crate::state::{Pane, Teams};
+
+/// A page of the settings' sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsPage {
+    General,
+    Appearance,
+    Calls,
+    Agents,
+}
+
+impl SettingsPage {
+    /// The pages in the sidebar's order, with the words the search field
+    /// matches (the GPUI app's).
+    const ALL: [(SettingsPage, &'static str, &'static str); 4] = [
+        (SettingsPage::General, "General", "general meetings window notifications receipts streamer"),
+        (SettingsPage::Appearance, "Appearance", "appearance theme dark light system"),
+        (SettingsPage::Calls, "Calls", "calls meetings microphone speaker devices"),
+        (SettingsPage::Agents, "Agents", "agents mcp server claude codex opencode"),
+    ];
+
+    pub fn label(self) -> &'static str {
+        Self::ALL.iter().find(|(p, ..)| *p == self).map_or("", |(_, label, _)| label)
+    }
+
+    fn icon(self) -> &'static rune::Icon {
+        match self {
+            SettingsPage::General => &crate::icons::SETTINGS,
+            SettingsPage::Appearance => &crate::icons::APPEARANCE,
+            SettingsPage::Calls => &crate::icons::PHONE,
+            SettingsPage::Agents => &crate::icons::USERS,
+        }
+    }
+}
+
+/// The pages the search field's `query` (lowercase, trimmed) leaves in the
+/// sidebar, in order.
+pub fn visible_pages(query: &str) -> impl Iterator<Item = (SettingsPage, &'static str)> + '_ {
+    SettingsPage::ALL.into_iter().filter(move |(_, _, words)| query.is_empty() || words.contains(query)).map(|(page, label, _)| (page, label))
+}
+
+/// The settings' own state.
+#[derive(Default)]
+pub struct SettingsUi {
+    /// The page showing; `None` while the settings are closed.
+    pub page: Option<SettingsPage>,
+    /// The sidebar's search field.
+    pub search: TextEdit,
+    /// The typography pickers.
+    pub ui_font: ComboboxState,
+    pub mono_font: ComboboxState,
+    /// The font families fontconfig lists, read when Appearance first
+    /// shows.
+    pub fonts: Option<Vec<String>>,
+    /// Who teams-client's MCP server has let in, read when Agents shows.
+    pub agents: Agents,
+    /// The Add theme dialog's Open VSX field, and what it found (kept
+    /// between openings, as the GPUI app keeps them).
+    pub theme_search: TextEdit,
+    pub vsx: ThemeSearch,
+}
+
+/// A preference that is on or off, with the switch Settings draws for it
+/// (keyed as the GPUI app's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toggle {
+    MeetingWindow,
+    ReadReceipts,
+    Notifications,
+    MeetingReminders,
+    NotificationSound,
+    AlwaysActive,
+    RichText,
+    AnonymiseFiles,
+    StreamerMode,
+    RecordCalls,
+    McpServer,
+}
+
+impl Toggle {
+    pub const ALL: [Toggle; 11] = [
+        Toggle::MeetingWindow,
+        Toggle::ReadReceipts,
+        Toggle::Notifications,
+        Toggle::MeetingReminders,
+        Toggle::NotificationSound,
+        Toggle::AlwaysActive,
+        Toggle::RichText,
+        Toggle::AnonymiseFiles,
+        Toggle::StreamerMode,
+        Toggle::RecordCalls,
+        Toggle::McpServer,
+    ];
+
+    /// The switch's key.
+    pub fn key(self) -> &'static str {
+        match self {
+            Toggle::MeetingWindow => "meeting-window-toggle",
+            Toggle::ReadReceipts => "read-receipts-toggle",
+            Toggle::Notifications => "notifications-toggle",
+            Toggle::MeetingReminders => "meeting-reminders-toggle",
+            Toggle::NotificationSound => "notification-sound-toggle",
+            Toggle::AlwaysActive => "always-active-toggle",
+            Toggle::RichText => "composer-rich-text-toggle",
+            Toggle::AnonymiseFiles => "anonymise-files-toggle",
+            Toggle::StreamerMode => "streamer-mode-toggle",
+            Toggle::RecordCalls => "record-calls-toggle",
+            Toggle::McpServer => "mcp-server-toggle",
+        }
+    }
+
+    /// The page it is on.
+    pub fn page(self) -> SettingsPage {
+        match self {
+            Toggle::RecordCalls => SettingsPage::Calls,
+            Toggle::McpServer => SettingsPage::Agents,
+            _ => SettingsPage::General,
+        }
+    }
+
+    pub fn get(self, p: &Prefs) -> bool {
+        match self {
+            Toggle::MeetingWindow => p.meeting_window,
+            Toggle::ReadReceipts => p.read_receipts,
+            Toggle::Notifications => p.notifications,
+            Toggle::MeetingReminders => p.meeting_reminders,
+            Toggle::NotificationSound => p.notification_sound,
+            Toggle::AlwaysActive => p.always_active,
+            Toggle::RichText => p.composer_rich_text,
+            Toggle::AnonymiseFiles => p.anonymise_file_names,
+            Toggle::StreamerMode => p.streamer_mode,
+            Toggle::RecordCalls => p.record_calls,
+            Toggle::McpServer => p.mcp_server,
+        }
+    }
+
+    fn slot(self, p: &mut Prefs) -> &mut bool {
+        match self {
+            Toggle::MeetingWindow => &mut p.meeting_window,
+            Toggle::ReadReceipts => &mut p.read_receipts,
+            Toggle::Notifications => &mut p.notifications,
+            Toggle::MeetingReminders => &mut p.meeting_reminders,
+            Toggle::NotificationSound => &mut p.notification_sound,
+            Toggle::AlwaysActive => &mut p.always_active,
+            Toggle::RichText => &mut p.composer_rich_text,
+            Toggle::AnonymiseFiles => &mut p.anonymise_file_names,
+            Toggle::StreamerMode => &mut p.streamer_mode,
+            Toggle::RecordCalls => &mut p.record_calls,
+            Toggle::McpServer => &mut p.mcp_server,
+        }
+    }
+}
+
+/// A preference set on a slider, with its range and step (the GPUI app's
+/// `SliderState`s) and the default its reset arrow puts back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dial {
+    Contrast,
+    GlassOpacity,
+    PanelAnimation,
+}
+
+impl Dial {
+    pub fn key(self) -> &'static str {
+        match self {
+            Dial::Contrast => "contrast",
+            Dial::GlassOpacity => "glass-opacity",
+            Dial::PanelAnimation => "panel-animations",
+        }
+    }
+
+    /// Its least and greatest values, its step and its default.
+    pub fn range(self) -> (u16, u16, u16, u16) {
+        match self {
+            Dial::Contrast => (50, 200, 1, 100),
+            Dial::GlassOpacity => (40, 100, 1, 80),
+            Dial::PanelAnimation => (0, 400, 5, teams_model::motion::PANEL_MS),
+        }
+    }
+
+    pub fn get(self, p: &Prefs) -> u16 {
+        match self {
+            Dial::Contrast => p.contrast,
+            Dial::GlassOpacity => p.glass_opacity,
+            Dial::PanelAnimation => p.panel_animation_ms,
+        }
+    }
+
+    /// Its value as the slider's label shows it.
+    pub fn label(self, value: u16) -> String {
+        match self {
+            Dial::PanelAnimation => format!("{value} ms"),
+            _ => format!("{value}%"),
+        }
+    }
+
+    /// The value at `fraction` (0 to 1) of the slider's track, on a step.
+    pub fn at(self, fraction: f32) -> u16 {
+        let (lo, hi, step, _) = self.range();
+        let raw = f32::from(lo) + fraction.clamp(0.0, 1.0) * f32::from(hi - lo);
+        let stepped = (raw / f32::from(step)).round() * f32::from(step);
+        (stepped as u16).clamp(lo, hi)
+    }
+}
+
+/// Where a changed setting is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// Saved to prefs.json, as the GPUI app saves it: the live copy.
+    Saved,
+    /// For the window's life only, and why.
+    ThisWindow(Unsaved),
+}
+
+/// Why a changed setting isn't saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsaved {
+    /// The window is offline, on teams-client's cache.
+    Offline,
+    /// An observer beside teams-client, which writes none of its files.
+    Observer,
+    /// prefs.json couldn't be read at start, so it isn't written over.
+    Unreadable,
+}
+
+impl Unsaved {
+    /// What the page says of it.
+    pub fn note(self) -> &'static str {
+        match self {
+            Unsaved::Observer => {
+                "This copy is read-only beside teams-client: what you change here applies in this window until it closes, and prefs.json isn't written. Make lasting changes in teams-client."
+            }
+            Unsaved::Offline => "This window is offline, on teams-client's cache: what you change here applies until it closes, and prefs.json isn't written.",
+            Unsaved::Unreadable => {
+                "prefs.json couldn't be read when this window started, so it isn't written over: what you change here applies until the window closes."
+            }
+        }
+    }
+}
+
+/// The knob's slide: the GPUI app's toggle, on its ease-out.
+fn knob_slide(tx: &mut Tx) {
+    let [x1, y1, x2, y2] = teams_model::motion::EASE_OUT.map(|v| v as f32);
+    tx.motion_curve(Curve::tween(teams_model::motion::TOGGLE.as_secs_f32(), Easing::cubic(x1, y1, x2, y2)));
+}
+
+impl Teams {
+    /// Settings, on General (Ctrl+, the palette's Open settings, the
+    /// sidebar's gear).
+    pub fn open_settings(&mut self) {
+        self.open_settings_at(SettingsPage::General);
+    }
+
+    /// Settings on `page`. The chat isn't drawn under them: its box and
+    /// the filter let the keyboard go, and its animations stop, nothing
+    /// waking the window for frames nobody sees.
+    pub fn open_settings_at(&mut self, page: SettingsPage) {
+        self.ui.shell.filter.focused = false;
+        for pane in Pane::ALL {
+            self.composer_mut(pane).edit.focused = false;
+            self.m.media.show_animations(crate::media::Region::Transcript(pane), Vec::new());
+        }
+        self.show_settings_page(page);
+    }
+
+    /// Show `page` (a press on its tab): what it lists is read as it
+    /// shows, the fonts once, teams-client's agents each time.
+    pub fn show_settings_page(&mut self, page: SettingsPage) {
+        let ui = &mut self.ui.settings;
+        ui.page = Some(page);
+        ui.ui_font.close();
+        ui.mono_font.close();
+        match page {
+            SettingsPage::Appearance if ui.fonts.is_none() => ui.fonts = Some(crate::fonts::installed_families()),
+            SettingsPage::Agents => ui.agents = agents::read(&self.svc.cache),
+            _ => {}
+        }
+    }
+
+    /// Back: the window's content again, the open chat's box taking the
+    /// keyboard on the chat view.
+    pub fn close_settings(&mut self) {
+        self.leave_settings();
+        if self.ui.shell.view == AppView::Chat {
+            self.return_keyboard();
+        }
+    }
+
+    /// The settings closed under something else that shows (a view's
+    /// button, a shortcut's view), their fields letting the keyboard go.
+    pub fn leave_settings(&mut self) {
+        let ui = &mut self.ui.settings;
+        ui.page = None;
+        ui.search.focused = false;
+        ui.theme_search.focused = false;
+        ui.ui_font.close();
+        ui.mono_font.close();
+    }
+
+    pub fn settings_open(&self) -> bool {
+        self.ui.settings.page.is_some()
+    }
+
+    /// A key while the settings show, for the window (`shell::on_key`):
+    /// none of its shortcuts, as on the GPUI app's page; Escape closes the
+    /// topmost layer over the page, if any.
+    pub fn settings_key(&mut self, ev: &KeyEvent) -> bool {
+        if ev.key != rune::Key::Escape {
+            return false;
+        }
+        match self.ui.layers.top() {
+            Some(layer) => {
+                self.close_layer(layer);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Where a changed setting is kept: saved by the live copy over a
+    /// prefs.json it could read, else for the window's life.
+    pub fn prefs_keep(&self) -> Keep {
+        let live = match &self.svc.backend {
+            Backend::Online(online) => online.role == Role::Live,
+            // Judged as the offline window's writes are (tests of the
+            // live copy judge as the live copy).
+            Backend::Offline => self.svc.offline_mode == Mode::Live,
+        };
+        if !live {
+            return Keep::ThisWindow(if self.svc.online() { Unsaved::Observer } else { Unsaved::Offline });
+        }
+        if matches!(self.m.prefs_file, PrefsFile::Unreadable(_)) {
+            return Keep::ThisWindow(Unsaved::Unreadable);
+        }
+        Keep::Saved
+    }
+
+    /// A setting changed: saved where [`Teams::prefs_keep`] says so, else
+    /// kept in the window. A save that fails says so in the notice; the
+    /// setting stays in force here.
+    pub fn prefs_changed(&mut self) {
+        if self.prefs_keep() != Keep::Saved {
+            return;
+        }
+        match crate::prefs::write(&mut self.svc.cache, &self.m.prefs_file, &self.m.prefs) {
+            Ok(()) => self.m.prefs_file = PrefsFile::Read,
+            Err(e) => {
+                log::warn!("prefs: not saved: {e}");
+                self.notify(format!("The setting applies in this window but wasn't saved: {e}."));
+            }
+        }
+    }
+
+    /// Flip `toggle`, with the GPUI app's effect where this copy has it:
+    /// read receipts back on mark the open chat read, always-active is
+    /// told to the service at once (the live copy), the composer restyles.
+    /// Streamer mode isn't drawn by this copy, and the MCP server is
+    /// teams-client's, so an observer's switch for it stays.
+    pub fn flip(&mut self, toggle: Toggle, tx: &mut Tx) {
+        match toggle {
+            Toggle::StreamerMode => {
+                return self.notify(
+                    "Streamer mode isn't in this copy yet: it draws names and pictures as they are, so the switch was left as it was. Stream or record from teams-client.",
+                );
+            }
+            Toggle::McpServer if self.prefs_keep() != Keep::Saved => {
+                return self.notify(
+                    "The MCP server is teams-client's, and this copy serves nothing, so the switch was left as it was. Turn the server on or off in teams-client.",
+                );
+            }
+            _ => {}
+        }
+        let slot = toggle.slot(&mut self.m.prefs);
+        *slot = !*slot;
+        let on = *slot;
+        knob_slide(tx);
+        match toggle {
+            Toggle::ReadReceipts if on => {
+                // Read while they were off, the open chat's newest message
+                // was marked here only: mark it now.
+                if let Some(conv) = self.conv_mut(Pane::Main) {
+                    conv.net.read_sent = None;
+                }
+                self.mark_open_read(Pane::Main);
+            }
+            Toggle::AlwaysActive => self.report_activity(true),
+            Toggle::RichText => self.set_composer_rich_text(on),
+            _ => {}
+        }
+        self.prefs_changed();
+    }
+
+    /// Set `dial` to `value`, applied at once (a theme's contrast or glass
+    /// redraws everything in it); saved by [`Teams::prefs_changed`] when
+    /// the slider lets go.
+    pub fn set_dial(&mut self, dial: Dial, value: u16) {
+        let p = &mut self.m.prefs;
+        match dial {
+            Dial::Contrast => p.contrast = value,
+            Dial::GlassOpacity => p.glass_opacity = value,
+            Dial::PanelAnimation => p.panel_animation_ms = value,
+        }
+    }
+
+    /// The reset arrow: `dial` back to its default, kept.
+    pub fn reset_dial(&mut self, dial: Dial) {
+        self.set_dial(dial, dial.range().3);
+        self.prefs_changed();
+    }
+
+    /// The colour scheme: System, Light or Dark.
+    pub fn set_theme_preference(&mut self, pref: ThemePreference) {
+        self.m.prefs.theme = pref;
+        self.prefs_changed();
+    }
+
+    /// The palette `dark` or light draws with (`None`: the app's own).
+    pub fn choose_palette(&mut self, dark: bool, id: Option<String>) {
+        if dark {
+            self.m.prefs.dark_theme = id;
+        } else {
+            self.m.prefs.light_theme = id;
+        }
+        self.prefs_changed();
+    }
+
+    /// The interface font (`None`: the system's), drawn from this copy's
+    /// next start: it reads its fonts once.
+    pub fn set_ui_font(&mut self, family: Option<String>) {
+        if self.m.prefs.ui_font != family {
+            self.m.prefs.ui_font = family;
+            self.prefs_changed();
+        }
+    }
+
+    /// The code font (`None`: DejaVu Sans Mono), likewise.
+    pub fn set_mono_font(&mut self, family: Option<String>) {
+        if self.m.prefs.mono_font != family {
+            self.m.prefs.mono_font = family;
+            self.prefs_changed();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_search_leaves_the_pages_its_words_name() {
+        let shown = |q: &str| visible_pages(q).map(|(p, _)| p).collect::<Vec<_>>();
+        assert_eq!(shown("").len(), 4);
+        assert_eq!(shown("theme"), [SettingsPage::Appearance]);
+        assert_eq!(shown("meetings"), [SettingsPage::General, SettingsPage::Calls]);
+        assert_eq!(shown("mcp"), [SettingsPage::Agents]);
+        assert!(shown("nothing like it").is_empty());
+    }
+
+    #[test]
+    fn a_slider_lands_on_its_steps_within_its_range() {
+        assert_eq!(Dial::Contrast.at(0.0), 50);
+        assert_eq!(Dial::Contrast.at(1.0), 200);
+        assert_eq!(Dial::Contrast.at(0.5), 125);
+        assert_eq!(Dial::GlassOpacity.at(2.0), 100);
+        assert_eq!(Dial::PanelAnimation.at(0.51), 205);
+        assert_eq!(Dial::PanelAnimation.label(205), "205 ms");
+        assert_eq!(Dial::Contrast.label(125), "125%");
+    }
+}

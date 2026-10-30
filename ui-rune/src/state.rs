@@ -128,6 +128,8 @@ pub struct WinUi {
     pub cal: crate::calendar::CalUi,
     /// The new event form's fields.
     pub new_event: crate::new_event::NewEventUi,
+    /// The settings page, while it shows, and its fields.
+    pub settings: crate::settings::SettingsUi,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -280,6 +282,7 @@ impl Teams {
                 activity: Default::default(),
                 cal: Default::default(),
                 new_event: Default::default(),
+                settings: Default::default(),
             },
             svc: Services { backend: Backend::Offline, offline_mode: teams_core::api::Mode::Observer, cache, writes: Writes::default() },
         };

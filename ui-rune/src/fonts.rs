@@ -96,6 +96,21 @@ fn find(chosen: &Chosen) -> UiFont {
     UiFont { files: Box::leak(files.into_boxed_slice()), families: (sans, mono) }
 }
 
+/// The font families fontconfig lists, sorted without regard to case, for
+/// the settings' typography pickers (the GPUI app's `installed_fonts`);
+/// none without fontconfig.
+pub fn installed_families() -> Vec<String> {
+    let Ok(out) = std::process::Command::new("fc-list").args([":", "family"]).output() else {
+        log::info!("fonts: fc-list didn't run, so the typography pickers list no fonts");
+        return Vec::new();
+    };
+    // A line names a family and, after commas, its other names.
+    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split(',').next()).map(|f| f.trim().to_owned()).filter(|f| !f.is_empty()).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
+}
+
 /// fontconfig's `sans-serif` family and its files.
 fn system_sans() -> Option<(String, Vec<String>)> {
     let out = std::process::Command::new("fc-match").args(["--format=%{family[0]}", "sans-serif"]).output().ok()?;

@@ -96,7 +96,7 @@ pub struct Layers {
 
     // M11: settings.
     /// Adding a theme (`add_theme_open`).
-    pub add_theme_dialog: Option<NotYet>,
+    pub add_theme_dialog: Option<crate::settings::AddThemeDialog>,
 
     // M12: calls.
     /// The camera's background setup (`matting_setup`).
@@ -245,6 +245,7 @@ impl Teams {
             Layer::OrgModal => self.return_keyboard(),
             Layer::ProfileCard => self.ui.menus.profile_hover = Default::default(),
             Layer::NewEventForm => self.new_event_closed(),
+            Layer::AddThemeDialog => self.ui.settings.theme_search.focused = false,
             _ => {}
         }
     }
@@ -307,7 +308,10 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         }
         Layer::SnoozeMenu => s.ui.layers.snooze_menu.as_ref().map(|m| crate::reminders::snooze_view(s, m)),
 
-        // M11, M12, M14.
-        Layer::AddThemeDialog | Layer::MattingSetup | Layer::VideoPlayer | Layer::Recap => None,
+        // M11.
+        Layer::AddThemeDialog => s.ui.layers.add_theme_dialog.as_ref().map(|d| crate::settings::add_theme_view(s, d)),
+
+        // M12, M14.
+        Layer::MattingSetup | Layer::VideoPlayer | Layer::Recap => None,
     }
 }

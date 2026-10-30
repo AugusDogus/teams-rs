@@ -11,8 +11,7 @@
 //! - M10 (calendar), for the Activity view: how many reminders ring
 //!   (`ringing_alert_count`, the Alerts tab's count) and that tab's body
 //!   (`alerts_tab`), a Calendar notice opened (`open_meeting_notice`) and
-//!   new ones come (`calendar_notices_changed`). M11 (settings):
-//!   `open_settings`.
+//!   new ones come (`calendar_notices_changed`).
 
 use rune::{El, Tx, col, text};
 use teams_core::api::Change;
@@ -34,11 +33,6 @@ impl Teams {
         log::debug!("a new group of {} people: not in this copy yet", people.len());
         let why = self.held(Change::Other).unwrap_or(Held::NotYet);
         self.hold("Starting a group", why);
-    }
-
-    /// Settings (Ctrl+, and the palette's Open settings). M11.
-    pub fn open_settings(&mut self) {
-        log::debug!("settings: M11's");
     }
 
     /// How many meeting reminders ring, the Alerts tab's count (the GPUI

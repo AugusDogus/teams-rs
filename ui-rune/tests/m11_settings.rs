@@ -1,0 +1,452 @@
+//! Settings, offline on the synthetic fixtures: every page drawn from the
+//! sidebar's gear, the search over the pages, a theme switch recolouring
+//! the sidebar and the transcript in the same frame, the controls'
+//! effects, what is written where (an observer's or an offline window's
+//! changes never reach prefs.json; the live copy's do, the fields it
+//! doesn't know kept; an unreadable file is never written over), streamer
+//! mode and the MCP server held, the Add theme dialog, and the window's
+//! shortcuts left alone while the page shows.
+
+use rune::{Color, Key, Mods, Runtime};
+use teams_core::api::Mode;
+use teams_model::theme::{self as model, Rgba, ThemePreference};
+use teams_rune::testing::{self, DESIGN_REVIEW, element, fixtures, keys, press, settle, tap};
+use teams_rune::{Cache, Keep, Layer, Pane, PrefsFile, SettingsPage, Teams, Toggle, Unsaved};
+
+const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+/// The design review's last message, from Lena.
+const LENA_LAST: &str = "1793185380031";
+
+/// The fixtures with the design review open, in a runtime.
+fn review(s: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(s);
+    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    settle(&mut rt);
+    rt
+}
+
+fn texts(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| e.key.as_deref() == Some(key)).filter_map(|e| e.text).collect()
+}
+
+/// `c` as drawn, back in sRGB.
+fn srgb(c: Color) -> [f32; 4] {
+    let e = rune::color::srgb_encode;
+    [e(c.r), e(c.g), e(c.b), c.a]
+}
+
+fn same(drawn: Color, token: Rgba) -> bool {
+    srgb(drawn).iter().zip([token.r, token.g, token.b, token.a]).all(|(a, b)| (a - b).abs() < 1e-4)
+}
+
+/// The colour Lena's name is drawn in over her last message.
+fn lena_name(rt: &Runtime<Teams>) -> Color {
+    let row = element(rt, &format!("m-{LENA_LAST}")).path;
+    let name = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some("hdr"));
+    name.and_then(|e| e.text_color).unwrap_or_else(|| panic!("no name over m-{LENA_LAST}"))
+}
+
+/// A directory of its own under the system's temporary one, with the
+/// fixtures' sidebar in it, removed when dropped.
+struct Dir(std::path::PathBuf);
+
+impl Dir {
+    fn new(name: &str, prefs: Option<&[u8]>) -> Dir {
+        let dir = std::env::temp_dir().join(format!("teams-rune-m11-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for f in ["sidebar.json", "msg-19_fx_design_review_thread_v2.json"] {
+            std::fs::copy(fixtures.join(f), dir.join(f)).unwrap_or_else(|e| panic!("{e}"));
+        }
+        if let Some(prefs) = prefs {
+            std::fs::write(dir.join("prefs.json"), prefs).unwrap_or_else(|e| panic!("{e}"));
+        }
+        Dir(dir)
+    }
+
+    fn window(&self) -> Teams {
+        Teams::from_cache(Cache::Disk(self.0.clone()), None)
+    }
+
+    /// Every file's name, size and a hash of its bytes.
+    fn snapshot(&self) -> Vec<(String, usize, u64)> {
+        use std::hash::{Hash, Hasher};
+        let mut files: Vec<(String, usize, u64)> = std::fs::read_dir(&self.0)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| {
+                let bytes = std::fs::read(e.path()).unwrap_or_default();
+                let mut h = std::hash::DefaultHasher::new();
+                bytes.hash(&mut h);
+                (e.file_name().to_string_lossy().into_owned(), bytes.len(), h.finish())
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn prefs(&self) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(self.0.join("prefs.json")).unwrap_or_default()).unwrap_or(serde_json::Value::Null)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A prefs.json as the GPUI app writes it (invented values), and a field
+/// a newer app might add.
+const GPUI_PREFS: &[u8] = br#"{"theme":"Dark","light_theme":null,"dark_theme":null,"imported_themes":[],"meeting_window":true,"read_receipts":true,"streamer_mode":false,"shown_calendars":["fx-cal"],"notifications":true,"meeting_reminders":true,"notification_sound":true,"always_active":false,"thread_panel_w":420.0,"sidebar_w":280.0,"call_panel_w":360.0,"anonymise_file_names":true,"composer_rich_text":true,"mcp_server":true,"record_calls":false,"video_volume":0.5,"contrast":100,"glass_opacity":80,"panel_animation_ms":200,"ui_font":null,"mono_font":null,"camera_background":{"kind":"blur"},"mic_device":null,"mutes":{},"notify_levels":{},"speaker_device":null,"from_a_newer_app":{"x":[1,2]}}"#;
+
+/// A VS Code theme of invented colours.
+const VSCODE_THEME: &str = r##"{"name": "Fixture Ember", "type": "dark", "colors": {"editor.background": "#2b1d16", "editor.foreground": "#f2e6dc", "button.background": "#e0703a", "sideBar.background": "#24170f"}}"##;
+
+/// `key` scrolled into the page's view, there once nothing moves.
+fn reveal(rt: &mut Runtime<Teams>, key: &str) {
+    let k = key.to_owned();
+    rt.update(move |_, tx| {
+        tx.instant();
+        tx.scroll_into_view(k);
+    });
+    settle(rt);
+}
+
+/// A tap on `key` once it is in view.
+fn tap_shown(rt: &mut Runtime<Teams>, key: &str) {
+    reveal(rt, key);
+    tap(rt, key);
+}
+
+/// Drag `key`'s rail from its left edge to `fraction` of its width, and
+/// let go.
+fn drag_rail(rt: &mut Runtime<Teams>, key: &str, fraction: f32) {
+    reveal(rt, key);
+    let [x, y, w, h] = element(rt, key).rect;
+    let (x0, y0) = (x + 1.0, y + h / 2.0);
+    rt.pointer_move(x0, y0);
+    rt.pointer_down(x0, y0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x + w * fraction, y0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x + w * fraction, y0);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
+    let mut s = testing::fixtures();
+    s.m.prefs.mic_device = Some(teams_rune::PreferredDevice { id: "fx-mic".into(), name: "Fixture Desk Microphone".into() });
+    if let Cache::Fixtures(files) = &mut s.svc.cache {
+        let store = r#"{"agents":[{"client_id":"fx-a","client_name":"Fixture Agent","token_hash":"fx","linked_at":"2026-10-02T09:15:00Z"}]}"#;
+        files.insert("mcp-auth.json".into(), store.into());
+    }
+    let mut rt = review(s);
+    tap(&mut rt, "open-settings");
+    assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::General));
+    assert!(rt.find("root").is_none() && rt.find("sidebar-pane").is_none(), "the page takes the window's content");
+    assert!(!rt.state.composer(Pane::Main).edit.focused, "the hidden box lets the keyboard go");
+    assert_eq!(texts(&rt, "settings-title"), ["General"]);
+    assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-calls", "settings-tab-agents"]);
+    for toggle in Toggle::ALL.into_iter().filter(|t| t.page() == SettingsPage::General) {
+        assert!(rt.find(toggle.key()).is_some(), "{toggle:?}'s switch");
+    }
+    assert!(rt.find("settings-session-note").is_some(), "offline, the page says nothing is saved");
+
+    tap(&mut rt, "settings-tab-appearance");
+    assert_eq!(texts(&rt, "settings-title"), ["Appearance"]);
+    for key in ["scheme-system", "scheme-light", "scheme-dark", "palette-default", "orb-default-light", "orb-default-dark", "add-theme", "contrast", "glass-opacity", "panel-animations", "ui-font-value-trigger", "mono-font-value-trigger"] {
+        assert!(rt.find(key).is_some(), "Appearance has {key}");
+    }
+    let palettes = keys(&rt, "palette-");
+    assert_eq!(palettes.len(), 1 + model::built_in_palettes().len(), "the app's own and T3 Code's: {palettes:?}");
+    assert_eq!(texts(&rt, "contrast-value").len(), 0, "the value is the label's text");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("100%")), "contrast at its default");
+    assert!(rt.find("contrast-reset").is_none(), "no reset at the default");
+    // The interface font's picker lists what fontconfig has; a pick is the
+    // font for the next start.
+    tap_shown(&mut rt, "ui-font-value-trigger");
+    let fonts = keys(&rt, "ui-font-option-");
+    assert!(fonts.len() >= 2, "System default and the fonts installed: {fonts:?}");
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    let installed = rt.state.ui.settings.fonts.clone().unwrap_or_default();
+    assert_eq!(rt.state.m.prefs.ui_font.as_ref(), installed.first(), "the first font installed, picked");
+    assert!(!rt.state.ui.settings.ui_font.open, "the list closed");
+
+    tap(&mut rt, "settings-tab-calls");
+    assert!(rt.find("mic-select-trigger").is_some() && rt.find("speaker-select-trigger").is_some() && rt.find("record-calls-toggle").is_some());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Fixture Desk Microphone")), "the microphone teams-client was told to use");
+    assert!(rt.find("devices-note").is_some());
+
+    tap(&mut rt, "settings-tab-agents");
+    assert!(rt.find("mcp-server-toggle").is_some() && rt.find("mcp-owner-note").is_some());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Fixture Agent")), "the agent teams-client let in");
+    assert!(rt.find("agent-remove-0").is_some());
+    tap(&mut rt, "agent-remove-0");
+    assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("Removing an agent wasn't sent")), "{:?}", rt.state.notice_text());
+
+    tap(&mut rt, "settings-back");
+    assert!(!rt.state.settings_open() && rt.find("root").is_some() && rt.find(&format!("m-{LENA_LAST}")).is_some(), "the chat again");
+    assert!(rt.state.composer(Pane::Main).edit.focused, "its box has the keyboard back");
+}
+
+#[test]
+fn the_search_field_leaves_the_pages_whose_words_it_names() {
+    let mut rt = review(fixtures());
+    tap(&mut rt, "open-settings");
+    tap(&mut rt, "settings-search");
+    press(&mut rt, Key::Text("mcp".into()), Mods::default());
+    assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-agents"]);
+    assert_eq!(texts(&rt, "settings-title"), ["General"], "the page showing stays");
+}
+
+#[test]
+fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
+    let (dark, light) = (model::Theme::dark(), model::Theme::light());
+    let mut rt = review(fixtures());
+    assert!(same(element(&rt, "sidebar-slot").fill, dark.sidebar) && same(lena_name(&rt), dark.text), "dark, as the system is");
+    let dark_rev = teams_rune::look::Look::current().rev;
+
+    // From the palette, over the chat: one frame and both are light.
+    rt.update(|s, tx| {
+        s.toggle_theme();
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.m.prefs.theme, ThemePreference::Light);
+    assert!(teams_rune::look::Look::current().rev != dark_rev, "a new look");
+    assert!(same(element(&rt, "sidebar-slot").fill, light.sidebar), "the sidebar");
+    assert!(same(element(&rt, "main").fill, light.canvas), "the pane");
+    assert!(same(element(&rt, "chat-title").text_color.unwrap_or_default(), light.text), "the title");
+    assert!(same(lena_name(&rt), light.text), "the transcript's rows");
+
+    // From the settings' scheme: Back's first frame draws the chat dark.
+    tap(&mut rt, "open-settings");
+    tap(&mut rt, "settings-tab-appearance");
+    tap(&mut rt, "scheme-dark");
+    assert_eq!(rt.state.m.prefs.theme, ThemePreference::Dark);
+    assert!(same(element(&rt, "settings-sidebar").fill, dark.sidebar), "the page itself, at once");
+    tap(&mut rt, "settings-back");
+    assert!(same(element(&rt, "sidebar-slot").fill, dark.sidebar) && same(lena_name(&rt), dark.text), "both dark on the first frame back");
+
+    // A palette's orb: the appearance it is for draws with it.
+    tap(&mut rt, "open-settings");
+    tap(&mut rt, "settings-tab-appearance");
+    tap_shown(&mut rt, "orb-ember-dark");
+    assert_eq!(rt.state.m.prefs.dark_theme.as_deref(), Some("builtin:ember:dark"));
+    tap(&mut rt, "settings-back");
+    let ember = model::theme_among(Some("builtin:ember:dark"), true, &[]);
+    assert!(same(element(&rt, "sidebar-slot").fill, ember.sidebar) && same(lena_name(&rt), ember.text), "Ember's sidebar and text");
+}
+
+#[test]
+fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
+    let dir = Dir::new("observer", Some(GPUI_PREFS));
+    let before = dir.snapshot();
+    let theme_file = dir.0.with_extension("theme.json");
+    std::fs::write(&theme_file, VSCODE_THEME).unwrap_or_else(|e| panic!("{e}"));
+    let mut rt = review(dir.window());
+    assert_eq!(rt.state.svc.offline_mode, Mode::Observer, "judged as an observer's writes are");
+    assert_eq!(rt.state.prefs_keep(), Keep::ThisWindow(Unsaved::Offline));
+    tap(&mut rt, "open-settings");
+    for toggle in Toggle::ALL {
+        rt.update(|s, _| s.show_settings_page(toggle.page()));
+        rt.frame(1.0 / 60.0);
+        tap_shown(&mut rt, toggle.key());
+    }
+    let p = &rt.state.m.prefs;
+    assert!(!p.notifications && !p.composer_rich_text && !p.meeting_window && !p.anonymise_file_names && p.record_calls, "the switches flipped, in the window");
+    assert!(!p.streamer_mode && p.mcp_server, "but the two this copy holds");
+    tap(&mut rt, "settings-tab-appearance");
+    drag_rail(&mut rt, "contrast", 0.5);
+    assert_eq!(rt.state.m.prefs.contrast, 125);
+    drag_rail(&mut rt, "panel-animations", 0.0);
+    assert_eq!(rt.state.m.prefs.panel_animation_ms, 0);
+    tap_shown(&mut rt, "scheme-light");
+    tap_shown(&mut rt, "orb-ocean-light");
+    rt.update(|s, _| {
+        s.set_ui_font(Some("Fixture Sans".into()));
+        s.open_add_theme();
+        s.on_theme_file_picked(Ok(Some(theme_file.clone())));
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.m.prefs.imported_themes.len(), 1, "the theme imported, in the window");
+    let id = rt.state.m.prefs.imported_themes[0].id.clone();
+    tap_shown(&mut rt, &format!("rm-{id}"));
+    assert!(rt.state.m.prefs.imported_themes.is_empty(), "and removed");
+    tap(&mut rt, "settings-back");
+    rt.update(|s, _| s.toggle_theme());
+    settle(&mut rt);
+    assert_eq!(dir.snapshot(), before, "every file as it was, and none beside them");
+    let _ = std::fs::remove_file(&theme_file);
+}
+
+#[test]
+fn the_live_copy_saves_each_change_keeping_the_fields_it_doesnt_know() {
+    let dir = Dir::new("live", Some(GPUI_PREFS));
+    let mut s = dir.window();
+    s.svc.offline_mode = Mode::Live;
+    let mut rt = review(s);
+    assert_eq!(rt.state.prefs_keep(), Keep::Saved);
+    tap(&mut rt, "open-settings");
+    assert!(rt.find("settings-session-note").is_none(), "nothing to say: changes are saved");
+    tap(&mut rt, Toggle::Notifications.key());
+    let mut want: serde_json::Value = serde_json::from_slice(GPUI_PREFS).unwrap_or_default();
+    want["notifications"] = false.into();
+    assert_eq!(dir.prefs(), want, "one field changed, the rest as they were, a newer app's among them");
+
+    tap(&mut rt, "settings-tab-appearance");
+    reveal(&mut rt, "contrast");
+    let [x, y, w, h] = element(&rt, "contrast").rect;
+    rt.pointer_move(x + 1.0, y + h / 2.0);
+    rt.pointer_down(x + 1.0, y + h / 2.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x + w, y + h / 2.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.m.prefs.contrast, 200, "applied as it drags");
+    assert_eq!(dir.prefs()["contrast"], 100, "kept only when it lets go");
+    rt.pointer_up(x + w, y + h / 2.0);
+    rt.frame(1.0 / 60.0);
+    want["contrast"] = 200.into();
+    assert_eq!(dir.prefs(), want);
+    tap_shown(&mut rt, "contrast-reset");
+    want["contrast"] = 100.into();
+    assert_eq!(dir.prefs(), want, "the reset arrow puts the default back, kept");
+    tap_shown(&mut rt, "scheme-system");
+    want["theme"] = "System".into();
+    assert_eq!(dir.prefs(), want);
+    // The live copy keeps the server's switch for teams-client's next start.
+    tap(&mut rt, "settings-tab-agents");
+    tap(&mut rt, Toggle::McpServer.key());
+    want["mcp_server"] = false.into();
+    assert_eq!(dir.prefs(), want);
+    let names: Vec<String> = dir.snapshot().into_iter().map(|(n, ..)| n).collect();
+    assert_eq!(names, ["msg-19_fx_design_review_thread_v2.json", "prefs.json", "sidebar.json"], "written whole, nothing left beside it");
+}
+
+#[test]
+fn a_prefs_json_that_doesnt_read_is_never_written_over_even_live() {
+    let broken = br#"{"theme":"Dark","contrast":"#;
+    let dir = Dir::new("unreadable", Some(broken));
+    let mut s = dir.window();
+    s.svc.offline_mode = Mode::Live;
+    assert!(matches!(s.m.prefs_file, PrefsFile::Unreadable(_)));
+    let mut rt = review(s);
+    assert_eq!(rt.state.prefs_keep(), Keep::ThisWindow(Unsaved::Unreadable));
+    tap(&mut rt, "open-settings");
+    assert!(rt.find("settings-session-note").is_some());
+    tap(&mut rt, Toggle::Notifications.key());
+    assert!(!rt.state.m.prefs.notifications, "it applies here");
+    assert_eq!(std::fs::read(dir.0.join("prefs.json")).ok().as_deref(), Some(&broken[..]), "the file is as it was");
+
+    // With none at all, the live copy's first change makes it.
+    let dir = Dir::new("missing", None);
+    let mut s = dir.window();
+    s.svc.offline_mode = Mode::Live;
+    assert_eq!(s.m.prefs_file, PrefsFile::Missing);
+    let mut rt = review(s);
+    tap(&mut rt, "open-settings");
+    tap(&mut rt, "settings-tab-calls");
+    assert!(!dir.0.join("prefs.json").exists(), "nothing written until something changes");
+    tap(&mut rt, Toggle::RecordCalls.key());
+    assert_eq!(dir.prefs()["record_calls"], true);
+    assert_eq!(rt.state.m.prefs_file, PrefsFile::Read);
+}
+
+#[test]
+fn streamer_mode_and_the_mcp_server_stay_as_they_were_with_a_notice() {
+    let mut rt = review(fixtures());
+    tap(&mut rt, "open-settings");
+    tap_shown(&mut rt, Toggle::StreamerMode.key());
+    assert!(!rt.state.m.prefs.streamer_mode, "this copy draws no streamer mode, so it isn't turned on");
+    assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("Streamer mode isn't in this copy yet")), "{:?}", rt.state.notice_text());
+    assert!(rt.find("notice").is_some(), "the notice shows over the page");
+    tap(&mut rt, "settings-tab-agents");
+    tap(&mut rt, Toggle::McpServer.key());
+    assert!(rt.state.m.prefs.mcp_server, "the server is teams-client's");
+    assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("The MCP server is teams-client's")));
+}
+
+#[test]
+fn the_composer_and_read_receipt_switches_take_effect_here() {
+    let mut rt = review(fixtures());
+    tap(&mut rt, "open-settings");
+    tap_shown(&mut rt, Toggle::RichText.key());
+    assert!(!rt.state.composer_rich(), "the composer is plain");
+    tap_shown(&mut rt, Toggle::ReadReceipts.key());
+    assert!(!rt.state.m.prefs.read_receipts);
+    tap_shown(&mut rt, Toggle::ReadReceipts.key());
+    let sent = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.net.read_sent);
+    assert_eq!(sent, Some(1_793_185_380_031), "back on, the open chat is marked read to its newest");
+}
+
+#[test]
+fn the_add_theme_dialog_imports_a_file_lists_open_vsx_and_closes_on_escape() {
+    let file = std::env::temp_dir().join(format!("teams-rune-m11-{}-ember.json", std::process::id()));
+    std::fs::write(&file, VSCODE_THEME).unwrap_or_else(|e| panic!("{e}"));
+    let mut rt = review(fixtures());
+    tap(&mut rt, "open-settings");
+    tap(&mut rt, "settings-tab-appearance");
+    tap(&mut rt, "add-theme");
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::AddThemeDialog));
+    assert!(rt.find("add-theme-dialog").is_some() && rt.find("import-theme").is_some() && rt.find("vsx-field").is_some());
+
+    // Offline, Open VSX isn't asked; an answer that came lists its themes.
+    tap(&mut rt, "vsx-field");
+    press(&mut rt, Key::Text("ember".into()), Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("vsx-error").is_some(), "offline, it says so");
+    let ext = teams_core::openvsx::Extension {
+        namespace: "fixture".into(),
+        name: "ember".into(),
+        display_name: "Fixture Ember".into(),
+        description: String::new(),
+        downloads: 3,
+        download_url: "https://open-vsx.example.com/fixture/ember.vsix".into(),
+    };
+    rt.update(|s, _| {
+        s.on_theme_search(Ok(vec![ext]));
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("vsx-fixture/ember").is_some() && rt.find("vsx-add-fixture/ember").is_some());
+
+    // A file picked: its theme taken for the dark appearance, the dialog
+    // gone, the window drawn in it at once.
+    rt.update(|s, tx| {
+        s.on_theme_file_picked(Ok(Some(file.clone())));
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let imported = rt.state.m.prefs.imported_themes.first().cloned().unwrap_or_else(|| panic!("imported"));
+    assert_eq!(imported.name, "Fixture Ember");
+    assert_eq!(rt.state.m.prefs.dark_theme.as_ref(), Some(&imported.id));
+    assert!(rt.state.ui.layers.add_theme_dialog.is_none(), "the dialog closed");
+    let drawn = model::Theme::from_palette(&imported.colors, true);
+    assert!(same(element(&rt, "settings-sidebar").fill, drawn.sidebar), "drawn in the imported theme");
+    assert!(rt.find(&format!("palette-{}", imported.id)).is_some(), "its card among the palettes");
+
+    // One that doesn't read says why in the dialog; Escape closes it.
+    tap(&mut rt, "add-theme");
+    rt.update(|s, _| s.on_theme_file_picked(Ok(Some(std::env::temp_dir().join("teams-rune-m11-no-such-theme.json")))));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("add-theme-message").is_some());
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.ui.layers.add_theme_dialog.is_none() && rt.state.settings_open(), "the dialog closed, the page stays");
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn the_windows_shortcuts_dont_reach_past_the_page() {
+    let mut rt = review(fixtures());
+    tap(&mut rt, "open-settings");
+    for c in ['k', '2', '4', 'n', 'e'] {
+        press(&mut rt, Key::Command(c), CTRL);
+    }
+    assert!(rt.state.settings_open() && !rt.state.search_open() && rt.state.ui.shell.view == teams_model::AppView::Chat, "nothing but the page");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.settings_open(), "Escape doesn't leave it either, as in the GPUI app");
+}

@@ -19,7 +19,11 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.m.media.note_reduced_motion(cx.is_reduced_motion());
     let shell = &s.ui.shell;
     // The window's size, for how many tiles of grain each surface takes.
-    let [width, height] = cx.layout_size("root").unwrap_or([1100.0, 760.0]);
+    let [width, height] = cx.layout_size("root").or_else(|| cx.layout_size("settings")).unwrap_or([1100.0, 760.0]);
+    // Settings replace the window's content, as the GPUI app's page does.
+    if let Some(page) = s.ui.settings.page {
+        return crate::settings::window(s, page, &t, cx, [width, height]);
+    }
     let shown = if shell.collapsed { 0.0 } else { shell.sidebar_w };
     let body = match shell.view {
         // A channel's Files tab takes the transcript's place while it shows.
@@ -71,7 +75,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
 
 /// The strip along the sidebar's edge that drags it, between the GPUI
 /// app's limits; the width lasts as long as the window.
-fn resize_handle(width: f32) -> El {
+pub(crate) fn resize_handle(width: f32) -> El {
     el().key("sidebar-resize")
         .w(8.0)
         .pin(Some(width - 4.0), Some(0.0), None, Some(0.0))

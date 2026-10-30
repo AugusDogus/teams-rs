@@ -385,10 +385,12 @@ impl Teams {
         }
     }
 
-    /// Switch the theme between light and dark: kept in prefs.json.
+    /// Switch the theme between light and dark, from the appearance drawn
+    /// now (the GPUI app's `PaletteAction::ToggleTheme`): kept as every
+    /// setting is (`Teams::prefs_keep`).
     pub fn toggle_theme(&mut self) {
-        let why = self.held_setting();
-        self.hold("Switching the theme", why);
+        let pref = if crate::look::Look::current().dark { teams_model::theme::ThemePreference::Light } else { teams_model::theme::ThemePreference::Dark };
+        self.set_theme_preference(pref);
     }
 
     /// What the palette lists for its mode and query: the groups in order,

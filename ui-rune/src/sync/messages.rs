@@ -304,7 +304,9 @@ impl Teams {
         if self.m.sidebar.set_unread(&conv_id, false) {
             self.refresh_sidebar();
         }
-        if !self.svc.writes.allowed(Write::ReadMark) {
+        // Read receipts off: read here only, as the GPUI app's
+        // `mark_open_conversation_read` (turning them on marks it again).
+        if !self.m.prefs.read_receipts || !self.svc.writes.allowed(Write::ReadMark) {
             return;
         }
         let conv = conv_id.clone();

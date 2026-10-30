@@ -400,6 +400,12 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("new-event-suggest", crate::cal_scenes::new_event_suggest),
     ("reminders", crate::cal_scenes::reminders),
     ("snooze-menu", crate::cal_scenes::snooze_menu),
+    // The settings, a page each, and the Add theme dialog (`settings::scenes`).
+    ("settings-general", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::General)),
+    ("settings-appearance", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Appearance)),
+    ("settings-calls", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Calls)),
+    ("settings-agents", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Agents)),
+    ("add-theme", crate::settings::scenes::add_theme),
 ];
 
 /// [`pictures`] with its first picture open over the window, its full size

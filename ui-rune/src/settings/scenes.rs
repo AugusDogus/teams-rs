@@ -1,0 +1,59 @@
+//! Scenes of the settings (`--scene settings-<page>`, `add-theme`), over
+//! the synthetic fixtures signed in, each page as a press on its tab
+//! opens it: an imported theme of invented colours among the palettes,
+//! invented devices chosen, two invented agents let in. `--theme light`
+//! draws them in the light appearance.
+
+use crate::services::Cache;
+use crate::state::Teams;
+
+use super::{SettingsPage, ThemeSearch};
+
+/// teams-client's MCP store as the fixtures have it: two agents let in.
+const MCP_AUTH: &str = r#"{"clients":[],"agents":[
+    {"client_id":"fx-agent-1","client_name":"Fixture Code Agent","token_hash":"fx-hash-1","linked_at":"2026-10-02T09:15:00Z"},
+    {"client_id":"fx-agent-2","client_name":"Fixture Notebook","token_hash":"fx-hash-2","linked_at":"2026-10-20T16:40:00Z"}]}"#;
+
+/// The fixtures signed in, with what the settings show set as a user's
+/// might be: an imported dark theme, a microphone chosen, the store of
+/// agents beside the cache.
+pub fn base() -> Teams {
+    let mut s = crate::scenes::fixtures();
+    s.m.me = crate::testing::fixture_me();
+    if let Cache::Fixtures(files) = &mut s.svc.cache {
+        files.insert(super::agents::FILE.to_owned(), MCP_AUTH.to_owned());
+    }
+    let p = &mut s.m.prefs;
+    p.imported_themes.push(teams_model::theme::ImportedTheme {
+        id: "imported:fx-night".into(),
+        name: "Fixture Night".into(),
+        dark: true,
+        colors: [("background", "#1e1e2e"), ("foreground", "#cdd6f4"), ("primary", "#89b4fa"), ("sidebar", "#181825")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+    });
+    p.mic_device = Some(crate::prefs::PreferredDevice { id: "fx-usb-mic".into(), name: "Fixture USB Microphone".into() });
+    p.contrast = 115;
+    s
+}
+
+/// [`base`] on `page`.
+pub fn page(s: &mut Teams, page: SettingsPage) {
+    *s = base();
+    s.open_settings_at(page);
+}
+
+/// The Add theme dialog over Appearance, Open VSX having answered a
+/// search with two invented extensions.
+pub fn add_theme(s: &mut Teams) {
+    page(s, SettingsPage::Appearance);
+    s.open_add_theme();
+    s.ui.settings.theme_search = rune::TextEdit::new("night");
+    let ext = |name: &str, display: &str, downloads: u64| teams_core::openvsx::Extension {
+        namespace: "fixture".into(),
+        name: name.into(),
+        display_name: display.into(),
+        description: format!("{display}, an invented colour theme."),
+        downloads,
+        download_url: format!("https://open-vsx.example.com/fixture/{name}.vsix"),
+    };
+    s.ui.settings.vsx = ThemeSearch::Ready(vec![ext("night-owl", "Fixture Night Owl", 1200), ext("dusk", "Fixture Dusk", 87)]);
+}
