@@ -156,6 +156,21 @@ impl Teams {
         self.list_recordings();
         self.read_queue();
         self.arm_recordings_tick();
+        self.reopen_recording_player();
+    }
+
+    /// The open recording's player back, paused at its start, when
+    /// leaving the view (or a shared video) took it, as the GPUI app's
+    /// view puts it back as it draws (`ensure_recording_player`); not
+    /// when it couldn't be opened.
+    fn reopen_recording_player(&mut self) {
+        let Some(id) = self.ui.recordings.open.clone() else { return };
+        let source = Source::Recording(id.clone());
+        let failed = self.ui.recordings.player_error.as_ref().is_some_and(|(e, _)| *e == id);
+        if failed || self.ui.layers.video_player.as_ref().is_some_and(|v| v.source == source) {
+            return;
+        }
+        self.open_recording(&id);
     }
 
     /// Read the listing again.

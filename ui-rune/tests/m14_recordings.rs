@@ -22,7 +22,7 @@ use teams_rune::rec_scenes::{CLIP, recording_at, recordings};
 use teams_rune::recordings::card_key;
 use teams_rune::testing::{self, element, keys, settle, tap};
 use teams_rune::video::{FakeClock, Source, VideoPlayer};
-use teams_rune::Teams;
+use teams_rune::{Pane, Teams};
 
 const DESIGN: &str = "2026-10-28 09.30 Fixture design sync";
 const STANDUP: &str = "2026-10-27 14.00 Fixture standup";
@@ -209,6 +209,23 @@ fn leaving_the_view_stops_the_recording_playing() {
     ticks(&mut rt, 5);
     assert!(rt.state.ui.layers.video_player.is_none());
     assert!(!rt.state.ui.recordings.ticking, "its tick stopped too");
+    // Back in the view, the recording still open plays again, paused at
+    // its start, as the GPUI app's view puts its player back.
+    rt.update(|s, _| s.show_view(AppView::Recordings));
+    ticks(&mut rt, 2);
+    assert_eq!(rt.state.ui.recordings.open.as_deref(), Some(DESIGN));
+    let player = rt.state.recording_player(DESIGN).expect("its player, back");
+    assert!(!player.shown.playing, "paused");
+    assert_eq!(rt.state.recording_at(DESIGN), 0, "at its start");
+    // A shared video taking the player, then the view shown again: the
+    // same.
+    rt.update(|s, _| {
+        s.ui.layers.video_player = Some(VideoPlayer::new(Source::Share { url: "https://fx.invalid/clip.mp4".into(), pane: Pane::Main, msg: "fx".into() }, String::new(), None, true));
+        s.show_view(AppView::Chat);
+        s.show_view(AppView::Recordings);
+    });
+    ticks(&mut rt, 2);
+    assert!(rt.state.recording_player(DESIGN).is_some(), "the recording's player again, not the shared video's");
 }
 
 #[test]
