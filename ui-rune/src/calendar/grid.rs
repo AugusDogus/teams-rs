@@ -100,11 +100,16 @@ fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
     }
     let can_fold = lanes > ALLDAY_MAX_LANES;
     let mut label = row().key("allday-gutter").w(GUTTER_W).py(4.0).pr(8.0).justify_end().items_center().gap(3.0);
-    if can_fold {
+    // A gutter that folds brightens its words under the pointer.
+    let words = text("all day").font(ts(10.0, 400.0)).color(t.tertiary);
+    let words = if can_fold {
         let chevron = if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
-        label = label.cursor(Cursor::Pointer).on_press(|s: &mut Teams| s.ui.cal.allday_expanded = !s.ui.cal.allday_expanded).child(icon(chevron, 10.0).color(t.tertiary));
-    }
-    label = label.child(text("all day").font(ts(10.0, 400.0)).color(t.tertiary));
+        label = label.hover_group().cursor(Cursor::Pointer).on_press(|s: &mut Teams| s.ui.cal.allday_expanded = !s.ui.cal.allday_expanded).child(icon(chevron, 10.0).color(t.tertiary));
+        words.group_color(t.text)
+    } else {
+        words
+    };
+    label = label.child(words);
     Some(col().w_full().child(row().w_full().items_start().child(label).child(band)).child(el().w_full().h(1.0).fill(t.border)))
 }
 

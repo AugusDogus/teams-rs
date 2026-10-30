@@ -1,0 +1,179 @@
+//! The GPUI app's hover and press touches, offline on the fixtures: the
+//! calendar's unselected views and its folding all-day gutter brighten
+//! their words under the pointer; the settings tabs, Back and the
+//! switches, and an Alerts row, dim while pressed; and a reminder's Snooze
+//! menu opens where the press on its button landed.
+
+use rune::Runtime;
+use teams_model::activity::ActivityTab;
+use teams_model::calendar::CalView;
+use teams_rune::testing::{self, calendar as fx, element, settle, tap};
+use teams_rune::{Layer, SettingsPage, Teams};
+
+/// The fills drawn inside the element keyed `key` (its own and its
+/// text's glyphs), in drawing order.
+fn paint(rt: &Runtime<Teams>, key: &str) -> Vec<[f32; 4]> {
+    let [x, y, w, h] = element(rt, key).rect;
+    let inside = |r: [f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] + r[2] <= x + w + 0.5 && r[1] + r[3] <= y + h + 0.5;
+    rt.instances.iter().filter(|i| inside(i.rect)).map(|i| i.fill).collect()
+}
+
+fn centre(rt: &Runtime<Teams>, key: &str) -> (f32, f32) {
+    rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+/// The pointer onto `key`, and the frames after.
+fn hover(rt: &mut Runtime<Teams>, key: &str) {
+    let (x, y) = centre(rt, key);
+    rt.pointer_move(x, y);
+    settle(rt);
+}
+
+/// What `key` draws under the pointer, then while it is held down there.
+fn hovered_then_pressed(rt: &mut Runtime<Teams>, key: &str) -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
+    hover(rt, key);
+    let hovered = paint(rt, key);
+    let (x, y) = centre(rt, key);
+    rt.pointer_down(x, y);
+    settle(rt);
+    let pressed = paint(rt, key);
+    // Let go off it, so nothing is pressed.
+    rt.pointer_move(2.0, 2.0);
+    rt.pointer_up(2.0, 2.0);
+    settle(rt);
+    (hovered, pressed)
+}
+
+#[test]
+fn an_unselected_calendar_view_brightens_its_words_under_the_pointer() {
+    let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
+    settle(&mut rt);
+    let rest = paint(&rt, "cal-w");
+    hover(&mut rt, "cal-w");
+    assert!(element(&rt, "cal-w").hover > 0.99, "Week answers the pointer");
+    assert_ne!(paint(&rt, "cal-w"), rest, "its words brighten");
+    // The one shown doesn't change.
+    let shown = paint(&rt, "cal-ww");
+    hover(&mut rt, "cal-ww");
+    assert_eq!(paint(&rt, "cal-ww"), shown);
+}
+
+#[test]
+fn the_all_day_gutter_brightens_under_the_pointer_when_it_folds() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::calendar_folded(&mut s);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let rest = paint(&rt, "allday-gutter");
+    hover(&mut rt, "allday-gutter");
+    assert!(element(&rt, "allday-gutter").hover > 0.99);
+    assert_ne!(paint(&rt, "allday-gutter"), rest, "'all day' brightens");
+}
+
+#[test]
+fn the_settings_tabs_back_and_switches_dim_while_pressed() {
+    let mut rt = testing::runtime(testing::fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::General));
+    settle(&mut rt);
+    for key in ["settings-tab-appearance", "settings-back"] {
+        let (hovered, pressed) = hovered_then_pressed(&mut rt, key);
+        assert_ne!(hovered, pressed, "{key} dims while held");
+        assert!(rt.state.ui.settings.page == Some(SettingsPage::General), "let go off {key}: nothing happened");
+    }
+    let switch = "read-receipts-toggle";
+    let was = rt.state.m.prefs.read_receipts;
+    let (hovered, pressed) = hovered_then_pressed(&mut rt, switch);
+    assert_ne!(hovered, pressed, "the switch dims while held");
+    assert_eq!(rt.state.m.prefs.read_receipts, was, "let go off it: not flipped");
+}
+
+#[test]
+fn an_alerts_row_dims_while_pressed() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::activity_alerts(&mut s);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    assert!(rt.state.ui.activity.tab == ActivityTab::Alerts);
+    let (hovered, pressed) = hovered_then_pressed(&mut rt, "alert-fx-ev-pairing");
+    assert_ne!(hovered, pressed);
+}
+
+/// Whether the Snooze menu hangs from (x, y): its left edge there (its
+/// right, when there is no room right of it), its top there (its bottom,
+/// when there is no room under it).
+fn menu_from(rt: &Runtime<Teams>, x: f32, y: f32) -> bool {
+    let [mx, my, mw, mh] = element(rt, "snooze-menu").rect;
+    let hangs = (my - y).abs() < 1.0 || (my + mh - y).abs() < 1.0;
+    let beside = (mx - x).abs() < 1.0 || (mx + mw - x).abs() < 1.0;
+    if !(beside && hangs) {
+        eprintln!("the menu at {:?}, the point {x},{y}", element(rt, "snooze-menu").rect);
+        return false;
+    }
+    true
+}
+
+#[test]
+fn the_snooze_menu_opens_where_its_button_was_pressed() {
+    // The stack's card, pressed towards the button's right end.
+    let mut rt = testing::runtime(fx::ringing());
+    settle(&mut rt);
+    let card = "activity-card-meeting:fx-ev-customer";
+    for _ in 0..2 {
+        let (x, y) = centre(&rt, card);
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+    }
+    let button = "meeting-snooze-meeting:fx-ev-customer";
+    let [bx, by, bw, bh] = element(&rt, button).rect;
+    let (px, py) = (bx + bw - 6.0, by + bh / 2.0);
+    rt.pointer_move(px, py);
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::SnoozeMenu));
+    assert!(menu_from(&rt, px, py), "from the press");
+    tap(&mut rt, "snooze-choice-0");
+    settle(&mut rt);
+
+    // An Alerts row's, pressed at its left end.
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::activity_alerts(&mut s);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let button = "alert-snooze-fx-ev-pairing";
+    let [bx, by, _, bh] = element(&rt, button).rect;
+    let (px, py) = (bx + 4.0, by + bh - 4.0);
+    rt.pointer_move(px, py);
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    settle(&mut rt);
+    assert!(menu_from(&rt, px, py), "from the press");
+    let [_, my, ..] = element(&rt, "snooze-menu").rect;
+    assert!((my - py).abs() < 1.0, "room under it: its top at the press");
+}
+
+#[test]
+fn a_snooze_menu_opened_without_a_press_hangs_under_its_button() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::snooze_menu(&mut s);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    // Its button, low in the sidebar's stack: the menu over it, there
+    // being no room under it, its left edge on the button's.
+    let [bx, by, _, bh] = element(&rt, "meeting-snooze-meeting:fx-ev-customer").rect;
+    let [mx, my, _, mh] = element(&rt, "snooze-menu").rect;
+    assert!((mx - bx).abs() < 1.0, "on the button's left edge: {mx} and {bx}");
+    assert!((my - (by + bh + 4.0)).abs() < 1.0 || (my + mh - (by - 4.0)).abs() < 1.0, "beside the button: {my}+{mh} and {by}+{bh}");
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn a_recorded_lines_time_turns_accent_under_the_pointer() {
+    let (s, _clock) = teams_rune::rec_scenes::recording_at(std::time::Duration::from_secs(5));
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let rest = paint(&rt, "rec-seek-0");
+    hover(&mut rt, "rec-seek-0");
+    assert!(element(&rt, "rec-seek-0").hover > 0.99, "the line's name and time answer the pointer");
+    assert_ne!(paint(&rt, "rec-seek-0"), rest, "its time lit");
+}

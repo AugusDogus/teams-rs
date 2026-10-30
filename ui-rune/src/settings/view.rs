@@ -82,6 +82,7 @@ fn sidebar(s: &Teams, page: SettingsPage, t: &Look, height: f32) -> El {
         .items_center()
         .radius(8.0)
         .hover(t.overlay)
+        .press(pressed(t.sidebar))
         .cursor(Cursor::Pointer)
         .child(icon(&icons::ARROW_LEFT, 15.0).color(t.tertiary))
         .child(text("Back").font(look::LABEL).color(t.secondary))
@@ -104,6 +105,12 @@ fn sidebar(s: &Teams, page: SettingsPage, t: &Look, height: f32) -> El {
         .child(row().w_full().h(44.0).px(9.0).items_center().child(back))
 }
 
+/// What a sidebar row draws over itself while pressed: the sidebar
+/// through it, as the GPUI app's tabs and Back fade to 0.7.
+fn pressed(ground: rune::Color) -> rune::Color {
+    ground.alpha(0.3)
+}
+
 /// A page's row in the sidebar.
 fn tab(page: SettingsPage, label: &str, selected: bool, t: &Look) -> El {
     let item = row()
@@ -115,6 +122,7 @@ fn tab(page: SettingsPage, label: &str, selected: bool, t: &Look) -> El {
         .items_center()
         .radius(8.0)
         .hover(t.sidebar_item)
+        .press(pressed(t.sidebar))
         .cursor(Cursor::Pointer)
         .child(icon(page.icon(), 15.0).color(if selected { t.secondary } else { t.tertiary }))
         .child(text(label).font(look::LABEL).color(if selected { t.text } else { t.secondary }))
@@ -223,6 +231,8 @@ pub(super) fn switch(s: &Teams, toggle: Toggle, t: &Look) -> El {
         .cursor(Cursor::Pointer)
         .fill(if on { t.inverse } else { t.inset })
         .border(1.0, if on { t.inverse } else { t.border_strong })
+        // The GPUI app's switch fades to 0.8 while pressed, over its card.
+        .press(t.raised.alpha(0.2))
         .child(knob)
         .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
 }
@@ -319,7 +329,7 @@ fn general(s: &Teams, t: &Look) -> El {
             row_for(
                 Toggle::MeetingReminders,
                 "Meeting reminders",
-                "A desktop notification when a meeting's reminder comes due, with Join (to the pre-join screen) and Dismiss. Do not disturb stays quiet.",
+                "A card in the sidebar's stack when a meeting's reminder comes due, with Snooze, Join (to the pre-join screen) and Dismiss. No desktop notification is shown.",
             ),
             row_for(Toggle::NotificationSound, "Notification sound", "Play Teams' notification sound along with the notification."),
             row_for(

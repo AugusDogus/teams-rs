@@ -17,7 +17,7 @@ use crate::avatar;
 use crate::icons;
 use crate::look::Look;
 use crate::media::Pic;
-use crate::reminders::pill;
+use crate::reminders::{pill, snooze_pill};
 use crate::state::{Pane, Teams};
 
 const CARD_H: f32 = 54.0;
@@ -174,11 +174,8 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     // A meeting's Snooze and Join, beside its Dismiss.
     if hovered && open && meeting {
         let event_id = card.id.trim_start_matches("meeting:").to_owned();
-        let (snooze_id, join_id) = (event_id.clone(), event_id);
-        let snooze_key = format!("meeting-snooze-{}", card.id);
-        let anchor = snooze_key.clone();
-        let snooze = pill(snooze_key, "Snooze", &icons::CLOCK, false, t).on_press(move |s: &mut Teams| s.open_snooze_menu(&snooze_id, anchor.clone()));
-        let join = pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&join_id));
+        let snooze = snooze_pill(format!("meeting-snooze-{}", card.id), &event_id, t);
+        let join = pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&event_id));
         c = c.child(row().gap(4.0).child(snooze).child(join).pin(None, Some(13.0), Some(42.0), None));
     }
     if hovered && open {

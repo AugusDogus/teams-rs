@@ -210,14 +210,16 @@ fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El
 fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &Look) -> El {
     let name = cue.speaker.clone().unwrap_or_else(|| "Unknown".to_owned());
     let ms = super::cue_ms(&cue.start);
-    // The name and time play from this line; the words stay selectable.
+    // The name and time play from this line, the time turning accent
+    // under the pointer to say so; the words stay selectable.
     let mut seek = row()
         .key(format!("rec-seek-{n}"))
         .gap(8.0)
         .items_end()
+        .hover_group()
         .cursor(Cursor::Pointer)
         .child(t.name(&name).font(SPEAKER).color(t.text))
-        .child(text(&cue.start).key("cue-time").font(CUE_TIME).color(if lit { t.accent } else { t.ghost }));
+        .child(text(&cue.start).key("cue-time").font(CUE_TIME).color(if lit { t.accent } else { t.ghost }).group_color(t.accent));
     if let Some(ms) = ms {
         seek = seek.on_press(move |s: &mut Teams| s.play_video_from(ms));
     }

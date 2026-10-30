@@ -51,7 +51,8 @@ pub fn controls(s: &Teams, t: &Look) -> El {
         views = views.child(if on {
             item.fill(t.sidebar_item).shadow(1.0, 2.0, rune::Color::BLACK.alpha(0.12)).child(text(view.label()).font(ts(12.0, 400.0)).color(t.text))
         } else {
-            item.child(text(view.label()).font(ts(12.0, 400.0)).color(t.secondary))
+            // The others brighten their text under the pointer.
+            item.hover_group().child(text(view.label()).font(ts(12.0, 400.0)).color(t.secondary).group_color(t.text))
         });
     }
     let new = row()

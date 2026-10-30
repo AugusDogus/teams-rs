@@ -14,13 +14,13 @@
 //! stack they join, beside the Activity feed's cards, is
 //! `activity::stack`'s.
 
-use rune::{Align, Color, Cursor, El, ScrollSpec, Side, col, el, icon, row, text};
+use rune::{Align, Color, Cursor, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
 use teams_model::activity::{ActivityCard, CardKind};
 use teams_model::reminders::{self as rm, Alerts, MeetingAlert, Snooze};
 
-use crate::calendar::ts;
+use crate::calendar::{Press, ts};
 use crate::icons;
 use crate::layers::Layer;
 use crate::look::{self, Look};
@@ -42,12 +42,16 @@ pub struct RemindersModel {
     pub next_tick: Option<f64>,
 }
 
-/// A card's Snooze menu, while open: its meeting, and the button it hangs
-/// under.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A card's Snooze menu, while open: its meeting, the button it was
+/// opened from, and the window point the press on it landed on (the
+/// menu's corner, as the GPUI app's popover sits at the click: the card
+/// under it may fold away once the pointer is on the menu); none when the
+/// keyboard pressed it, and the menu hangs under the button.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SnoozeMenu {
     pub event_id: String,
     pub anchor: String,
+    pub at: Option<(f32, f32)>,
 }
 
 /// The made-up meetings `TEAMS_DEBUG_REMINDER` raises (invented, as the
@@ -188,9 +192,11 @@ impl Teams {
             .collect()
     }
 
-    /// The Snooze menu under the button keyed `anchor`.
+    /// The Snooze menu from the button keyed `anchor`: at the point in it
+    /// where the press on it landed, else under it.
     pub fn open_snooze_menu(&mut self, event_id: &str, anchor: String) {
-        self.ui.layers.snooze_menu = Some(SnoozeMenu { event_id: event_id.to_owned(), anchor });
+        let at = self.ui.activity.snooze_press.take().filter(|p| p.key == anchor).map(|p| (p.x, p.y));
+        self.ui.layers.snooze_menu = Some(SnoozeMenu { event_id: event_id.to_owned(), anchor, at });
     }
 
     /// Snooze: the card goes, and comes back when the snooze runs out.
@@ -266,6 +272,23 @@ pub(crate) fn pill(key: String, label: &str, glyph: &'static rune::Icon, accent:
     if accent { p } else { p.hover(t.sidebar_item) }
 }
 
+/// A reminder's Snooze button, keyed `key`: a press notes the window
+/// point it landed on (where the button was last laid out, and the point
+/// in it), and its menu opens there.
+pub(crate) fn snooze_pill(key: String, event_id: &str, t: &Look) -> El {
+    let (id, anchor, pressed) = (event_id.to_owned(), key.clone(), key.clone());
+    let origin = rune::memo::layout(&key).map(|[x, y, ..]| (x, y));
+    pill(key, "Snooze", &icons::CLOCK, false, t)
+        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
+            if d.phase == Phase::Down
+                && let Some((x, y)) = origin
+            {
+                s.ui.activity.snooze_press = Some(Press { key: pressed.clone(), x: x + d.x, y: y + d.y });
+            }
+        })
+        .on_press(move |s: &mut Teams| s.open_snooze_menu(&id, anchor.clone()))
+}
+
 /// A card's Snooze menu.
 pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
     let t = Look::current();
@@ -278,7 +301,11 @@ pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
             s.snooze_meeting_alert(&id, snooze);
         }));
     }
-    menu::popover("snooze-menu", Place::By { key: m.anchor.clone(), side: Side::Bottom, align: Align::Start, gap: 4.0 }, panel, None)
+    let place = match m.at {
+        Some((x, y)) => Place::At(x, y),
+        None => Place::By { key: m.anchor.clone(), side: Side::Bottom, align: Align::Start, gap: 4.0 },
+    };
+    menu::popover("snooze-menu", place, panel, None)
 }
 
 /// The Activity view's Alerts tab, as the GPUI app's `render_alerts_tab`:
@@ -299,11 +326,9 @@ pub fn alerts_tab(s: &Teams, t: &Look) -> El {
         list = list.child(heading(format!("Now · {}", ringing.len()), t));
         for a in &ringing {
             let id = &a.event_id;
-            let (snooze_id, join_id) = (id.clone(), id.clone());
-            let snooze_key = format!("alert-snooze-{id}");
-            let anchor = snooze_key.clone();
+            let join_id = id.clone();
             let buttons = [
-                pill(snooze_key, "Snooze", &icons::CLOCK, false, t).on_press(move |s: &mut Teams| s.open_snooze_menu(&snooze_id, anchor.clone())),
+                snooze_pill(format!("alert-snooze-{id}"), id, t),
                 pill(format!("alert-join-{id}"), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&join_id)),
                 dismiss(id, t),
             ];
@@ -367,6 +392,8 @@ fn alert_row<const N: usize>(a: &MeetingAlert, ringing: bool, line: String, butt
         .items_center()
         .radius(8.0)
         .hover(t.overlay)
+        // Dimmed while pressed, as the GPUI app's row fades to 0.7.
+        .press(t.canvas.alpha(0.3))
         .cursor(Cursor::Pointer)
         .child(mark)
         .child(words)
