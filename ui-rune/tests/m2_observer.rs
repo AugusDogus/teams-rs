@@ -208,6 +208,14 @@ fn a_cold_refresh_rebuilds_the_sidebar_and_a_failed_one_keeps_it() {
     assert_eq!(rt.state.m.sync.updates.token.as_deref(), Some("t2"));
     let line = element(&rt, "status-text").text.unwrap_or_default();
     assert!(line.contains("online") && line.contains("refreshed") && !line.contains("offline") && !line.contains("partial"), "{line}");
+
+    // An empty delta is nothing changed, not a partial list.
+    rt.update_if(|s, _| s.on_updates(false, Ok(updates(json!({"chats": [], "teams": [], "metadata": {"syncToken": "t3"}})))));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(recent_rows(&rt).len(), 2, "kept");
+    assert_eq!(rt.state.m.sync.updates.token.as_deref(), Some("t3"), "the next is a delta from it");
+    let line = element(&rt, "status-text").text.unwrap_or_default();
+    assert!(line.contains("refreshed") && !line.contains("partial"), "{line}");
 }
 
 #[test]

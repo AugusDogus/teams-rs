@@ -74,13 +74,15 @@ impl Teams {
             u.cold_at = Some(Instant::now());
         }
         self.note_missed(&updates.chats);
-        // A partial payload (the service says so, or it plainly lacks the
-        // chats and teams) never replaces a sidebar we have: folder items
-        // would point at chats it didn't send. What came in is folded in,
-        // and a cold refresh is tried again later.
+        // A partial payload (the service says so, or a cold one plainly
+        // lacks the chats and teams) never replaces a sidebar we have:
+        // folder items would point at chats it didn't send. What came in is
+        // folded in, and a cold refresh is tried again later. An empty
+        // delta is only nothing changed: the GPUI app folds it in the same
+        // way, and warns of it as partial every 30 s.
         let sidebar = &self.m.sidebar;
         let have_sidebar = !sidebar.folders.is_empty() || !sidebar.recent.is_empty();
-        let partial = updates.metadata.is_partial_data || (updates.chats.is_empty() && updates.teams.is_empty());
+        let partial = updates.metadata.is_partial_data || (cold && updates.chats.is_empty() && updates.teams.is_empty());
         let kept = partial && have_sidebar;
         if kept {
             log::warn!(
@@ -98,8 +100,10 @@ impl Teams {
             self.merge_sidebar_delta(&updates);
         } else if !cold && updates.conversation_folders.conversation_folders.is_empty() {
             // A delta carries no folder tree, only the chats that changed.
+            log::debug!("sidebar delta: {} chats, {} teams", updates.chats.len(), updates.teams.len());
             self.merge_sidebar_delta(&updates);
         } else {
+            log::info!("sidebar rebuilt from {} /updates: {} chats, {} teams", if cold { "a cold" } else { "a" }, updates.chats.len(), updates.teams.len());
             self.rebuild_sidebar(updates);
         }
         self.retitle_panes();
