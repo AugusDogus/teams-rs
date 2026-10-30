@@ -194,6 +194,27 @@ fn sheet_columns(xml: &str) -> ColumnSpec {
     spec
 }
 
+impl Sheet {
+    /// Each column's width as a viewer lays it out: the file's own where
+    /// it sets one (so the sheet looks as its author left it), else
+    /// enough for the longest cell in the first rows, within reason.
+    pub fn column_widths(&self) -> Vec<f32> {
+        let mut widths = vec![64f32; self.width];
+        for row in self.rows.iter().take(300) {
+            for (ix, cell) in row.iter().enumerate().take(self.width) {
+                let want = 16. + cell.chars().count() as f32 * 7.2;
+                widths[ix] = widths[ix].max(want.min(320.));
+            }
+        }
+        for (ix, w) in widths.iter_mut().enumerate() {
+            if let Some(Some(set)) = self.col_widths.get(ix) {
+                *w = *set;
+            }
+        }
+        widths
+    }
+}
+
 /// A column's letters, as the sheet's header has them: 0 is A, 25 Z, 26 AA.
 pub fn column_letters(mut ix: u32) -> String {
     let mut out = Vec::new();
@@ -229,6 +250,8 @@ mod tests {
         // The file's column widths: A set, B the sheet's default, C and D a shared span.
         assert_eq!(first.col_widths, vec![Some(215.), Some(75.), Some(92.5), Some(92.5)]);
         assert_eq!(book.sheets[1].col_widths, vec![None], "a sheet that says nothing has none");
+        assert_eq!(first.column_widths(), vec![215., 75., 92.5, 92.5], "the file's widths are the viewer's");
+        assert_eq!(book.sheets[1].column_widths(), vec![16. + 11. * 7.2], "a sheet without them fits its text");
     }
 
     #[test]

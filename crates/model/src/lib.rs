@@ -15,6 +15,7 @@ pub mod html;
 pub mod motion;
 pub mod new_event;
 pub mod overlay;
+pub mod preview;
 pub mod reactions;
 pub mod reminders;
 pub mod resize;
