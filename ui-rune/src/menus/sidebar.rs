@@ -232,7 +232,7 @@ impl Teams {
     /// badge following.
     pub fn mute_for(&mut self, id: &str, target: MenuTarget, span: Option<i64>) {
         let now = chrono::Utc::now().timestamp();
-        self.m.prefs.mutes.insert(settings_key(id, target), span.map(|span| now + span));
+        self.m.write().prefs.mutes.insert(settings_key(id, target), span.map(|span| now + span));
         self.prefs_changed();
         self.refresh_sidebar();
         if let Some(span) = span {
@@ -245,9 +245,12 @@ impl Teams {
     /// the rows follow. Whether any went.
     pub(crate) fn prune_mutes(&mut self) -> bool {
         let now = chrono::Utc::now().timestamp();
-        let before = self.m.prefs.mutes.len();
-        self.m.prefs.mutes.retain(|_, until| until.is_none_or(|until| until > now));
-        let pruned = self.m.prefs.mutes.len() != before;
+        let pruned = {
+            let mutes = &mut self.m.write().prefs.mutes;
+            let before = mutes.len();
+            mutes.retain(|_, until| until.is_none_or(|until| until > now));
+            mutes.len() != before
+        };
         if pruned {
             self.prefs_changed();
             self.refresh_sidebar();
@@ -260,8 +263,8 @@ impl Teams {
     pub fn set_notify_level(&mut self, id: &str, target: MenuTarget, level: Option<NotifyLevel>) {
         let key = settings_key(id, target);
         match level {
-            Some(level) => self.m.prefs.notify_levels.insert(key, level),
-            None => self.m.prefs.notify_levels.remove(&key),
+            Some(level) => self.m.write().prefs.notify_levels.insert(key, level),
+            None => self.m.write().prefs.notify_levels.remove(&key),
         };
         self.prefs_changed();
     }

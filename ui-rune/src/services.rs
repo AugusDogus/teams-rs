@@ -151,6 +151,7 @@ impl Services {
             writes: Writes::default(),
             desktop: Default::default(),
             mcp: Default::default(),
+            sign_out: Default::default(),
         }
     }
 }

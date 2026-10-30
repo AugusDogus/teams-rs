@@ -30,7 +30,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 
 fn signed_in() -> Teams {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s
 }
 
@@ -87,15 +87,15 @@ fn the_sidebars_buttons_and_rows_darken_while_pressed() {
         assert!(darkens_while_pressed(&mut rt, key), "{key} shows its press");
     }
     // A team row still opens and closes on its press.
-    let open = rt.state.m.sidebar.expanded.get(ENG_TEAM).copied();
+    let open = rt.state.m.read().sidebar.expanded.get(ENG_TEAM).copied();
     tap(&mut rt, &format!("t-{ENG_TEAM}"));
-    assert_ne!(rt.state.m.sidebar.expanded.get(ENG_TEAM).copied(), open);
+    assert_ne!(rt.state.m.read().sidebar.expanded.get(ENG_TEAM).copied(), open);
 }
 
 #[test]
 fn activity_rows_and_the_cards_actions_darken_while_pressed() {
     let mut rt = shown(testing::activity());
-    let row = rt.state.m.activity.rows.first().map(|a| format!("activity-{}", a.id)).unwrap_or_default();
+    let row = rt.state.m.read().activity.rows.first().map(|a| format!("activity-{}", a.id)).unwrap_or_default();
     assert!(darkens_while_pressed(&mut rt, &row));
     let mut rt = shown(chat(DESIGN_REVIEW));
     for key in ["profile-chat", "profile-org"] {
@@ -231,8 +231,8 @@ fn a_found_channel_reply_opens_its_post_and_its_thread() {
         s.run_palette_action(action.clone(), tx);
     });
     settle(&mut rt);
-    assert_eq!(rt.state.thread_root(), Some(INCIDENT_POST), "its thread beside the post");
-    assert_eq!(rt.state.open_id(Pane::Main), Some(INCIDENTS));
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST), "its thread beside the post");
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS));
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn a_channel_or_team_mutes_here_for_a_while_or_for_good_and_comes_back() {
         s.mute_for(BUILDS, MenuTarget::Channel, None);
     });
     settle(&mut rt);
-    assert!(rt.state.m.prefs.mutes.contains_key(BUILDS), "kept in the window");
+    assert!(rt.state.m.read().prefs.mutes.contains_key(BUILDS), "kept in the window");
     assert!(rt.state.is_muted(BUILDS));
     assert_eq!(rt.state.notice_text(), None, "applied, not held");
     // An offline window (as an observer) keeps it for the window's life:
@@ -254,15 +254,15 @@ fn a_channel_or_team_mutes_here_for_a_while_or_for_good_and_comes_back() {
 
     // For a while: it comes off when it runs out, and the row with it.
     rt.update(|s, _| s.mute_for(ENG_TEAM, MenuTarget::Team, Some(0)));
-    assert!(rt.state.m.prefs.mutes.contains_key("team:19:fx-eng-general@thread.tacv2") || !rt.state.m.prefs.mutes.is_empty());
+    assert!(rt.state.m.read().prefs.mutes.contains_key("team:19:fx-eng-general@thread.tacv2") || !rt.state.m.read().prefs.mutes.is_empty());
     wait(&mut rt, 1.2);
-    assert!(rt.state.m.prefs.mutes.is_empty(), "pruned once it ran out: {:?}", rt.state.m.prefs.mutes);
+    assert!(rt.state.m.read().prefs.mutes.is_empty(), "pruned once it ran out: {:?}", rt.state.m.read().prefs.mutes);
 
     // A level.
     rt.update(|s, _| s.set_notify_level(BUILDS, MenuTarget::Channel, Some(NotifyLevel::Mentions)));
-    assert_eq!(rt.state.m.prefs.notify_levels.get(BUILDS), Some(&NotifyLevel::Mentions));
+    assert_eq!(rt.state.m.read().prefs.notify_levels.get(BUILDS), Some(&NotifyLevel::Mentions));
     rt.update(|s, _| s.set_notify_level(BUILDS, MenuTarget::Channel, None));
-    assert!(rt.state.m.prefs.notify_levels.is_empty());
+    assert!(rt.state.m.read().prefs.notify_levels.is_empty());
 
     // The live copy saves them, as Settings does.
     let mut s = chat(DESIGN_REVIEW);
@@ -295,7 +295,7 @@ fn the_mute_submenu_mutes_the_row_it_was_opened_on() {
     settle(&mut rt);
     tap(&mut rt, "sidebar-mute-1");
     assert!(rt.state.ui.layers.sidebar_menu.is_none(), "closed at once");
-    assert!(rt.state.m.prefs.mutes.get(BUILDS).is_some_and(|until| until.is_some()), "for an hour");
+    assert!(rt.state.m.read().prefs.mutes.get(BUILDS).is_some_and(|until| until.is_some()), "for an hour");
 }
 
 #[test]
@@ -346,9 +346,9 @@ fn a_new_group_opens_a_draft_chat_and_its_first_message_makes_it() {
         s.run_palette_action(teams_rune::palette::Action::CreateGroup, tx);
     });
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some(DRAFT));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DRAFT));
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Lena Hoffmann, Sam Adeyemi"));
-    assert_eq!(rt.state.m.sidebar.recent.first().map(|c| c.id.as_str()), Some(DRAFT), "at the top of Recent");
+    assert_eq!(rt.state.m.read().sidebar.recent.first().map(|c| c.id.as_str()), Some(DRAFT), "at the top of Recent");
     assert!(rt.find("transcript-note").is_none(), "an empty chat to write in, nothing said to be loading");
     rt.update(|s, _| s.composer_mut(Pane::Main).set_text("Hello both"));
     rt.update(|s, _| {
@@ -367,17 +367,17 @@ fn a_new_group_opens_a_draft_chat_and_its_first_message_makes_it() {
     rt.update(|s, _| s.composer_mut(Pane::Main).set_text("Hello both"));
     let sent = rt.update_if(|s, _| s.send_now(Pane::Main));
     assert!(sent, "shown pending");
-    let pending = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().last().map(|m| m.id.clone())).unwrap_or_default();
+    let pending = rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().last().map(|m| m.id.clone())).unwrap_or_default();
     rt.update_if(|s, _| s.on_sent(Pane::Main, &pending, Ok("19:fx-new-group@thread.v2".to_owned())));
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some("19:fx-new-group@thread.v2"));
-    assert!(rt.state.m.sidebar.find(DRAFT).is_none() && rt.state.m.sidebar.find("19:fx-new-group@thread.v2").is_some(), "the row moved");
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-new-group@thread.v2"));
+    assert!(rt.state.m.read().sidebar.find(DRAFT).is_none() && rt.state.m.read().sidebar.find("19:fx-new-group@thread.v2").is_some(), "the row moved");
 }
 
 #[test]
 fn membership_changes_are_confirmed_in_the_notice() {
     let mut s = chat(DESIGN_REVIEW);
-    s.m.sidebar.names.insert("fx-lena".into(), "Lena Hoffmann".into());
+    s.m.write().sidebar.names.insert("fx-lena".into(), "Lena Hoffmann".into());
     let mut rt = shown(s);
     rt.update(|s, _| s.membership_changed(Ok(()), "Added Lena Hoffmann".to_owned(), || "Couldn't add Lena Hoffmann".to_owned()));
     assert_eq!(rt.state.notice_text(), Some("Added Lena Hoffmann"));

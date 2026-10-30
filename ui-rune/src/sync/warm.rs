@@ -24,10 +24,13 @@ impl Teams {
         if !self.svc.online() {
             return;
         }
-        let sidebar = &self.m.sidebar;
-        let wanted = backfill_wanted(sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter()), &self.m.sync.backfilled);
+        let wanted = {
+            let m = self.m.read();
+            let sidebar = &m.sidebar;
+            backfill_wanted(sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter()), &m.sync.backfilled)
+        };
         for (chat, last_id) in wanted {
-            self.m.sync.backfilled.insert(chat.clone(), last_id);
+            self.m.write().sync.backfilled.insert(chat.clone(), last_id);
             let fetch = chat.clone();
             self.svc.spawn(move |client| async move { client.get_messages(&fetch, PAGE).await }, move |s: &mut Teams, result, _| s.on_backfill(&chat, result));
         }
@@ -39,7 +42,7 @@ impl Teams {
     /// chat's cache when the chat isn't open (the open one's is its own).
     pub fn on_backfill(&mut self, chat: &str, result: anyhow::Result<Vec<Message>>) -> bool {
         let messages = match result {
-            Ok(messages) => build_message_list(&self.m.me.id, messages),
+            Ok(messages) => build_message_list(&self.m.read().me.id, messages),
             Err(e) => {
                 log::warn!("preview of {chat} not backfilled: {e:#}");
                 return false;
@@ -50,7 +53,7 @@ impl Teams {
         }
         let Some(newest) = preview_source(&messages) else { return false };
         let mut changed = false;
-        for c in self.m.sidebar.rows_of_mut(chat) {
+        for c in self.m.write().sidebar.rows_of_mut(chat) {
             take_preview(c, newest);
             changed = true;
         }
@@ -67,19 +70,23 @@ impl Teams {
         if !self.writes_caches() || !self.svc.online() {
             return;
         }
-        let open = self.open_id(crate::state::Pane::Main).map(str::to_owned);
-        let sidebar = &self.m.sidebar;
-        let candidates = prefetch_candidates(&sidebar.folders, &sidebar.recent, &|id| open.as_deref() == Some(id));
-        let (sync, cache) = (&mut self.m.sync, &self.svc.cache);
-        let stale = stale_chats(candidates, |id| {
-            // What each chat's cache holds, read from disk once a session.
-            if sync.cache_checked.insert(id.to_owned())
-                && let Some(newest) = cache.load::<Vec<teams_model::MessageVm>>(&Cache::messages_file(id)).and_then(|m| m.last().map(|m| m.time.clone()))
-            {
-                sync.cache_last.insert(id.to_owned(), newest);
-            }
-            sync.cache_last.get(id).cloned()
-        });
+        let open = self.open_id(crate::state::Pane::Main);
+        let candidates = {
+            let m = self.m.read();
+            prefetch_candidates(&m.sidebar.folders, &m.sidebar.recent, &|id| open.as_deref() == Some(id))
+        };
+        let stale = {
+            let (sync, cache) = (&mut self.m.write().sync, &self.svc.cache);
+            stale_chats(candidates, |id| {
+                // What each chat's cache holds, read from disk once a session.
+                if sync.cache_checked.insert(id.to_owned())
+                    && let Some(newest) = cache.load::<Vec<teams_model::MessageVm>>(&Cache::messages_file(id)).and_then(|m| m.last().map(|m| m.time.clone()))
+                {
+                    sync.cache_last.insert(id.to_owned(), newest);
+                }
+                sync.cache_last.get(id).cloned()
+            })
+        };
         for (chat, expected) in stale {
             let fetch = chat.clone();
             self.svc.spawn(move |client| async move { client.get_messages(&fetch, PAGE).await }, move |s: &mut Teams, result, _| {
@@ -102,11 +109,11 @@ impl Teams {
                 return false;
             }
         };
-        self.m.sync.cache_last.insert(chat.to_owned(), expected);
+        self.m.write().sync.cache_last.insert(chat.to_owned(), expected);
         if !self.panes_showing(chat).is_empty() {
             return false;
         }
-        let messages = build_message_list(&self.m.me.id, messages);
+        let messages = build_message_list(&self.m.read().me.id, messages);
         self.keep_fetched(chat, &messages);
         log::info!("{chat}: fetched ahead ({} messages)", messages.len());
         false
@@ -118,7 +125,7 @@ impl Teams {
             return;
         }
         if let Some(newest) = messages.last() {
-            self.m.sync.cache_last.insert(chat.to_owned(), newest.time.clone());
+            self.m.write().sync.cache_last.insert(chat.to_owned(), newest.time.clone());
         }
         self.save_cache(&Cache::messages_file(chat), messages);
     }

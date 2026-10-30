@@ -97,7 +97,7 @@ pub fn draft_group(s: &mut Teams) {
 /// The design review loading past the delay: the top bar's spinner.
 pub fn header_loading(s: &mut Teams) {
     *s = base();
-    if let Some(conv) = s.conv_mut(Pane::Main) {
+    if let Some(conv) = s.m.write().conv_mut(Pane::Main) {
         conv.net.loading_since = Some(-1.0);
     }
 }

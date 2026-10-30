@@ -22,7 +22,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 
 fn signed_in() -> Teams {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s
 }
 

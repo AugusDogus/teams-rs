@@ -146,6 +146,9 @@ impl Teams {
         };
         let mut sibling = Teams { m: self.m.for_window(Win::Meeting), ui, svc: self.svc.sibling(app) };
         sibling.ui.clock = self.ui.clock.continued();
+        // Motion reduced at start (`TEAMS_REDUCED_MOTION`) is reduced in
+        // this window too.
+        sibling.ui.shell.reduced_motion = self.ui.shell.reduced_motion;
         sibling
     }
 

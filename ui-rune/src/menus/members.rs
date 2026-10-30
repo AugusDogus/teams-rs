@@ -49,8 +49,12 @@ impl Teams {
             self.refresh_presence();
         }
         // Their faces, whether or not the sidebar has drawn them.
-        let mut faces: Vec<String> = self.m.sidebar.find(&conv).map(|c| c.member_ids.clone()).unwrap_or_default();
-        faces.push(self.m.me.id.clone());
+        let faces: Vec<String> = {
+            let m = self.m.read();
+            let mut faces: Vec<String> = m.sidebar.find(&conv).map(|c| c.member_ids.clone()).unwrap_or_default();
+            faces.push(m.me.id.clone());
+            faces
+        };
         for id in faces.into_iter().filter(|id| !id.is_empty()) {
             self.want_picture(&crate::media::Pic::Avatar(id));
         }
@@ -86,8 +90,9 @@ impl Teams {
 
     /// `id`'s name as the window shows it (scrambled in streamer mode).
     pub fn shown_person(&self, id: &str) -> Option<String> {
-        let name = self.m.sidebar.names.get(id)?;
-        Some(if self.m.prefs.streamer_mode { teams_model::streamer::scramble(name) } else { name.clone() })
+        let m = self.m.read();
+        let name = m.sidebar.names.get(id)?;
+        Some(if m.prefs.streamer_mode { teams_model::streamer::scramble(name) } else { name.clone() })
     }
 
     /// A new group of `people` and me, as the web client starts one (the
@@ -105,23 +110,27 @@ impl Teams {
         ids.sort();
         let id = format!("{DRAFT_PREFIX}{}", ids.join(","));
         let title = people.iter().map(|p| p.display_name.as_str()).collect::<Vec<_>>().join(", ");
-        for p in &people {
-            self.m.sidebar.names.entry(p.object_id.clone()).or_insert_with(|| p.display_name.clone());
+        {
+            let mut g = self.m.write();
+            let m = &mut *g;
+            for p in &people {
+                m.sidebar.names.entry(p.object_id.clone()).or_insert_with(|| p.display_name.clone());
+            }
+            let mut row = teams_model::vm::synthesize_chat(&id, &m.me.id, &m.me.name);
+            row.title = title.clone();
+            row.titled = false;
+            // Its face's names, in its members' order.
+            row.members_label = teams_model::vm::members_label(&ids, &m.sidebar.names).unwrap_or_default();
+            row.member_ids = ids;
+            row.last_time = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+            let recent = &mut m.sidebar.recent;
+            recent.retain(|c| c.id != id);
+            recent.insert(0, row);
         }
-        let mut row = teams_model::vm::synthesize_chat(&id, &self.m.me.id, &self.m.me.name);
-        row.title = title.clone();
-        row.titled = false;
-        // Its face's names, in its members' order.
-        row.members_label = teams_model::vm::members_label(&ids, &self.m.sidebar.names).unwrap_or_default();
-        row.member_ids = ids;
-        row.last_time = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-        let recent = &mut self.m.sidebar.recent;
-        recent.retain(|c| c.id != id);
-        recent.insert(0, row);
         self.refresh_sidebar();
         self.show_chat_titled(&id, Some(title), tx);
         // Nothing to load or cache yet: an empty chat to write in.
-        if let Some(conv) = self.conv_mut(Pane::Main).filter(|c| c.id == id) {
+        if let Some(conv) = self.m.write().conv_mut(Pane::Main).filter(|c| c.id == id) {
             conv.history = crate::state::History::Known(Vec::new());
         }
     }
@@ -131,18 +140,23 @@ impl Teams {
     /// showing it, and its draft text; then the group is read as after
     /// any membership change.
     pub fn draft_became(&mut self, draft: &str, thread: &str) {
-        let sidebar = &mut self.m.sidebar;
-        for c in sidebar.recent.iter_mut().chain(sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut())).filter(|c| c.id == draft) {
-            c.id = thread.to_owned();
-        }
-        self.refresh_sidebar();
-        for pane in Pane::ALL {
-            if let Some(conv) = self.conv_mut(pane).filter(|c| c.id == draft) {
-                conv.id = thread.to_owned();
-                self.m.panes[pane.ix()].rev += 1;
+        {
+            let sidebar = &mut self.m.write().sidebar;
+            for c in sidebar.recent.iter_mut().chain(sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut())).filter(|c| c.id == draft) {
+                c.id = thread.to_owned();
             }
         }
-        self.m.compose.drafts.rename(draft, thread);
+        self.refresh_sidebar();
+        {
+            let mut m = self.m.write();
+            for pane in Pane::ALL {
+                if let Some(conv) = m.conv_mut(pane).filter(|c| c.id == draft) {
+                    conv.id = thread.to_owned();
+                    m.panes[pane.ix()].rev += 1;
+                }
+            }
+            m.compose.drafts.rename(draft, thread);
+        }
         self.after_membership_change();
     }
 

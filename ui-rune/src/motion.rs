@@ -63,7 +63,7 @@ pub struct Breathing(Cell<bool>);
 /// from the poll's clock (the GPUI app's `motion::spinner`).
 pub fn spinner(s: &Teams, key: &str, size: f32, color: Color) -> El {
     let glyph = icon(&crate::icons::LOADER_CIRCLE, size).key(key).color(color);
-    if !s.m.media.reduced_motion() {
+    if !s.m.read().media.reduced_motion() {
         return glyph.looping(rune::LoopSpec::rotation(1.0));
     }
     s.ui.shell.breathing.0.set(true);

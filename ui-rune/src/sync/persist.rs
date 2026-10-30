@@ -44,16 +44,19 @@ impl Teams {
         if !self.writes_caches() {
             return;
         }
-        let sidebar = &self.m.sidebar;
-        let main = self.m.panes[Pane::Main.ix()].conv.as_ref();
-        let snapshot = SidebarSnapshot {
-            folders: sidebar.folders.clone(),
-            recent: sidebar.recent.clone(),
-            teams: sidebar.teams.clone(),
-            names: sidebar.names.clone(),
-            expanded: sidebar.expanded.clone(),
-            selected: main.map(|c| c.id.clone()),
-            selected_title: main.map(|c| c.title.clone()).unwrap_or_default(),
+        let snapshot = {
+            let m = self.m.read();
+            let sidebar = &m.sidebar;
+            let main = m.panes[Pane::Main.ix()].conv.as_ref();
+            SidebarSnapshot {
+                folders: sidebar.folders.clone(),
+                recent: sidebar.recent.clone(),
+                teams: sidebar.teams.clone(),
+                names: sidebar.names.clone(),
+                expanded: sidebar.expanded.clone(),
+                selected: main.map(|c| c.id.clone()),
+                selected_title: main.map(|c| c.title.clone()).unwrap_or_default(),
+            }
         };
         self.save_cache("sidebar.json", &snapshot);
     }
@@ -66,16 +69,20 @@ impl Teams {
         if !self.writes_caches() {
             return;
         }
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref().filter(|c| teams_model::send::draft_members(&c.id).is_none()) else { return };
-        let settled: Vec<MessageVm> = conv.messages().iter().filter(|m| !m.pending).cloned().collect();
-        let threads = self.m.sidebar.team_of(&conv.id).is_some().then(|| conv.threads.clone());
-        let (id, newest) = (conv.id.clone(), settled.last().map(|m| m.time.clone()));
+        let (settled, threads, id, newest) = {
+            let m = self.m.read();
+            let Some(conv) = m.panes[pane.ix()].conv.as_ref().filter(|c| teams_model::send::draft_members(&c.id).is_none()) else { return };
+            let settled: Vec<MessageVm> = conv.messages().iter().filter(|m| !m.pending).cloned().collect();
+            let threads = m.sidebar.team_of(&conv.id).is_some().then(|| conv.threads.clone());
+            let newest = settled.last().map(|m| m.time.clone());
+            (settled, threads, conv.id.clone(), newest)
+        };
         self.save_cache(&Cache::messages_file(&id), &settled);
         if let Some(threads) = threads {
             self.save_cache(&Cache::threads_file(&id), &threads);
         }
         if let Some(newest) = newest {
-            self.m.sync.cache_last.insert(id, newest);
+            self.m.write().sync.cache_last.insert(id, newest);
         }
     }
 
@@ -85,7 +92,7 @@ impl Teams {
         if !self.writes_caches() {
             return;
         }
-        let horizons = self.m.read_horizons.clone();
+        let horizons = self.m.read().read_horizons.clone();
         self.save_cache(READ_HORIZONS, &horizons);
     }
 }

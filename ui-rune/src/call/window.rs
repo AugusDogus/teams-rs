@@ -152,18 +152,24 @@ pub fn on_key(s: &mut Teams, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
 }
 
 /// The meeting window: the call's surface or its pre-join screen while
-/// one is drawn here, with the menus, pickers and notices opened over it;
+/// one is drawn here, with the menus, pickers, a text field's menu and
+/// notices opened over it (a notice above the call's control bar);
 /// nothing else.
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = Look::install(&s.m.read().prefs, cx.system_dark());
+    if s.ui.shell.reduced_motion {
+        cx.reduced_motion(true);
+    }
     let size = cx.layout_size("meeting-root").unwrap_or([1000.0, 680.0]);
     let root = col().key("meeting-root").w_full().h_full().fill(t.canvas);
     if !s.call_drawn_here() {
         return root;
     }
+    let foot = if s.m.read().call.call.is_some() { super::view::BAR_H + 12.0 } else { 12.0 };
     root.children(super::view::view(s, size))
         .children(crate::palette::view(s))
         .children(crate::layers::view(s, size))
-        .children(crate::notice::view(s, 12.0))
+        .children(crate::menus::field::view(s))
+        .children(crate::notice::view(s, foot))
 }

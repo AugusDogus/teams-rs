@@ -99,7 +99,7 @@ impl Teams {
         let (uid, uname, key) = (id.to_owned(), name.to_owned(), id.to_owned());
         // Someone from another organisation whose profile the sidebar's
         // resolution already has: theirs is reused, not asked for again.
-        let known = self.m.cards.externals.get(id).cloned();
+        let known = self.m.read().cards.externals.get(id).cloned();
         let went = self.svc.spawn(
             move |client| async move {
                 let mut card = client.people_card(PersonRef { id: &uid, name: &uname, email: None }).await?;

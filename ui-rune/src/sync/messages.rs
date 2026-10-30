@@ -42,6 +42,7 @@ impl Teams {
         let Some(conv) = g.conv_mut(pane) else { return };
         if !conv.net.fetch.ask() {
             // The one on its way lands first, and this goes after it.
+            drop(g);
             if !silent {
                 self.begin_loading_conv(pane);
             }

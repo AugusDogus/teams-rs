@@ -28,7 +28,7 @@ fn online(state: Teams, role: Role) -> (Teams, tokio::runtime::Runtime) {
 /// The fixtures signed in with `id` open.
 fn open(id: &str) -> Teams {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, id, None);
     s
 }
@@ -90,7 +90,7 @@ fn a_failed_load_the_reader_waits_on_says_so_and_a_silent_one_doesnt() {
     rt.update(|s, _| s.load_messages(Pane::Main, false));
     rt.update_if(|s, _| s.on_page(Pane::Main, MIRA, false, Err(anyhow::anyhow!("the service answered 503"))));
     assert_eq!(notice(&rt).as_deref(), Some("Failed to load messages: the service answered 503"));
-    assert!(rt.state.m.panes[0].conv.as_ref().is_some_and(|c| !c.messages().is_empty()), "the cache still shows");
+    assert!(rt.state.m.read().panes[0].conv.as_ref().is_some_and(|c| !c.messages().is_empty()), "the cache still shows");
 
     // A meeting of another organisation that has ended: the GPUI app's words.
     rt.update(|s, _| {
@@ -113,7 +113,7 @@ fn a_failed_load_the_reader_waits_on_says_so_and_a_silent_one_doesnt() {
 
     // A channel's posts.
     let mut s = testing::channel();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     let (s, _net) = online(s, Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
     rt.update(|s, _| s.load_messages(Pane::Main, false));
@@ -124,32 +124,32 @@ fn a_failed_load_the_reader_waits_on_says_so_and_a_silent_one_doesnt() {
 #[test]
 fn an_empty_preview_is_backfilled_from_the_newest_message_still_there() {
     let mut s = open(DESIGN_REVIEW);
-    for c in s.m.sidebar.rows_of_mut(TOMAS) {
+    for c in s.m.write().sidebar.rows_of_mut(TOMAS) {
         c.preview.clear();
     }
     let (s, _net) = online(s, Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
-    let last = rt.state.m.sidebar.find(TOMAS).and_then(|c| c.last_id.clone());
+    let last = rt.state.m.read().sidebar.find(TOMAS).and_then(|c| c.last_id.clone());
     rt.update(|s, _| s.backfill_previews());
-    assert_eq!(rt.state.m.sync.backfilled.get(TOMAS), Some(&last), "asked for at its last message");
-    assert_eq!(rt.state.m.sync.backfilled.len(), 1, "only the empty one");
+    assert_eq!(rt.state.m.read().sync.backfilled.get(TOMAS), Some(&last), "asked for at its last message");
+    assert_eq!(rt.state.m.read().sync.backfilled.len(), 1, "only the empty one");
     // The newest still there (the one the sidebar named was deleted).
     let history = messages(vec![message_json(NEW_ID - 60_000, "fx-tomas", "Older"), message_json(NEW_ID, "fx-tomas", "The newest left")]);
     rt.update_if(|s, _| s.on_backfill(TOMAS, Ok(history)));
     rt.frame(1.0 / 60.0);
-    let row = rt.state.m.sidebar.find(TOMAS).cloned().unwrap_or_else(|| panic!("listed"));
+    let row = rt.state.m.read().sidebar.find(TOMAS).cloned().unwrap_or_else(|| panic!("listed"));
     assert_eq!((row.preview.as_str(), row.last_time.as_deref()), ("The newest left", Some("2026-10-29T10:00:00.000Z")));
     // An observer keeps no copy of what it read.
     assert!(rt.state.svc.cache.load::<serde_json::Value>(&Cache::messages_file(TOMAS)).is_none());
     // Asked again with nothing new: nothing more goes.
     rt.update(|s, _| {
-        for c in s.m.sidebar.rows_of_mut(TOMAS) {
+        for c in s.m.write().sidebar.rows_of_mut(TOMAS) {
             c.preview.clear();
         }
-        s.m.sync.backfilled.remove("none");
+        s.m.write().sync.backfilled.remove("none");
         s.backfill_previews();
     });
-    assert_eq!(rt.state.m.sync.backfilled.len(), 1);
+    assert_eq!(rt.state.m.read().sync.backfilled.len(), 1);
 }
 
 /// The fixtures judged as the live copy, offline: what it writes lands in
@@ -236,7 +236,7 @@ impl Drop for TempDir {
 fn on_disk_the_live_copys_caches_are_written_whole() {
     let dir = TempDir::new("caches");
     let mut s = Teams::from_cache(Cache::Disk(dir.0.clone()), None);
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.svc.offline_mode = Mode::Live;
     s.open(Pane::Main, MIRA, Some("Mira".to_owned()));
     s.on_page(Pane::Main, MIRA, false, Ok(page(vec![message_json(NEW_ID, "fx-mira", "On disk")])));
@@ -254,24 +254,24 @@ fn only_the_live_copy_fetches_stale_chats_ahead_and_it_keeps_what_it_fetched() {
     let (s, _net) = online(open(DESIGN_REVIEW), Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
     rt.update(|s, _| s.prefetch_stale_chats());
-    assert!(rt.state.m.sync.cache_checked.is_empty(), "an observer fetches nothing ahead");
+    assert!(rt.state.m.read().sync.cache_checked.is_empty(), "an observer fetches nothing ahead");
 
     // The live copy: the folders' and Recent's chats but the open one have
     // their caches looked at, once a session.
     let (s, _net) = online(open(DESIGN_REVIEW), Role::Live);
     let mut rt = testing::runtime(s);
     rt.update(|s, _| s.prefetch_stale_chats());
-    let checked = rt.state.m.sync.cache_checked.clone();
+    let checked = rt.state.m.read().sync.cache_checked.clone();
     assert!(!checked.contains(DESIGN_REVIEW), "the open chat keeps its own");
     assert!(checked.contains(MIRA), "Recent's first: {checked:?}");
     // Mira's chat is cached already: what the cache holds is learned.
-    assert!(rt.state.m.sync.cache_last.contains_key(MIRA));
+    assert!(rt.state.m.read().sync.cache_last.contains_key(MIRA));
     // A fetch landing is kept as the chat's cache, and the sidebar's time
     // is what it now covers.
     rt.update_if(|s, _| s.on_prefetched(TOMAS, "the sidebar's time".to_owned(), Ok(messages(vec![message_json(NEW_ID, "fx-tomas", "Ahead")]))));
     let cached: Vec<teams_model::MessageVm> = rt.state.svc.cache.load(&Cache::messages_file(TOMAS)).unwrap_or_default();
     assert_eq!(cached.len(), 1);
-    assert_eq!(rt.state.m.sync.cache_last.get(TOMAS).map(String::as_str), Some(cached[0].time.as_str()));
+    assert_eq!(rt.state.m.read().sync.cache_last.get(TOMAS).map(String::as_str), Some(cached[0].time.as_str()));
     // A chat opened meanwhile isn't written over.
     rt.update(|s, _| s.open(Pane::Main, TOMAS, None));
     let before: Option<serde_json::Value> = rt.state.svc.cache.load(&Cache::messages_file(TOMAS));
@@ -286,22 +286,22 @@ fn profile(name: &str, title: &str, email: Option<&str>) -> Profile {
 #[test]
 fn the_sidebars_people_are_resolved_once_and_their_directory_stands_in_on_their_card() {
     let mut s = open(DESIGN_REVIEW);
-    s.m.sidebar.names.insert("fx-tomas".into(), "Tomas Varga".into());
+    s.m.write().sidebar.names.insert("fx-tomas".into(), "Tomas Varga".into());
     let (s, _net) = online(s, Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
     rt.update(|s, _| s.resolve_profiles());
     // Named already, but no directory profile: asked for too.
-    assert!(rt.state.m.sync.names_asked.contains("fx-tomas"));
-    assert!(rt.state.m.sync.names_asked.contains("fx-mira"));
+    assert!(rt.state.m.read().sync.names_asked.contains("fx-tomas"));
+    assert!(rt.state.m.read().sync.names_asked.contains("fx-mira"));
     let answer: HashMap<String, Profile> =
         [("8:orgid:fx-tomas".to_owned(), profile("Tomas Varga", "Site Reliability Lead", None)), ("8:orgid:fx-mira".to_owned(), profile("Mira Okafor", "", Some("mira@elsewhere.example")))].into();
     rt.update_if(|s, _| s.on_profiles(Ok(answer)));
-    assert!(rt.state.m.cards.directory.contains_key("fx-tomas"));
-    assert!(rt.state.m.cards.externals.contains_key("fx-mira") && !rt.state.m.cards.externals.contains_key("fx-tomas"), "only the other organisation's");
+    assert!(rt.state.m.read().cards.directory.contains_key("fx-tomas"));
+    assert!(rt.state.m.read().cards.externals.contains_key("fx-mira") && !rt.state.m.read().cards.externals.contains_key("fx-tomas"), "only the other organisation's");
     // Once a session.
-    let asked = rt.state.m.sync.names_asked.len();
+    let asked = rt.state.m.read().sync.names_asked.len();
     rt.update(|s, _| s.resolve_profiles());
-    assert_eq!(rt.state.m.sync.names_asked.len(), asked);
+    assert_eq!(rt.state.m.read().sync.names_asked.len(), asked);
     // Tomas's card before its answer: the directory's title.
     rt.update(|s, _| s.open_profile("fx-tomas", "Tomas Varga", "chat-title"));
     settle(&mut rt);
@@ -314,14 +314,14 @@ fn presence_is_read_for_the_sidebars_people_not_just_the_rows_in_view() {
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     rt.update(|s, _| {
-        s.m.people.fetch = teams_rune::Fetch::Idle;
+        s.m.write().people.fetch = teams_rune::Fetch::Idle;
         s.refresh_presence();
     });
     // Every 1:1 of Recent's first 80, whether its row is in view or not.
-    let recent: Vec<String> = rt.state.m.sidebar.recent.iter().filter_map(|c| c.user_id.clone()).collect();
+    let recent: Vec<String> = rt.state.m.read().sidebar.recent.iter().filter_map(|c| c.user_id.clone()).collect();
     assert!(recent.len() > 8);
     for id in &recent {
-        assert!(rt.state.m.people.asked.contains(id), "{id} asked for");
+        assert!(rt.state.m.read().people.asked.contains(id), "{id} asked for");
     }
 }
 
@@ -333,8 +333,8 @@ fn the_sidebars_people_have_their_faces_asked_for_after_each_refresh() {
         serde_json::from_value(json!({"chats": [], "teams": [], "metadata": {"syncToken": "t1"}})).unwrap_or_else(|e| panic!("{e}"));
     rt.update_if(|s, _| s.on_updates(false, Ok(payload)));
     // The last of Recent's people, far below the rows in view.
-    let last = rt.state.m.sidebar.recent.iter().rev().find_map(|c| c.user_id.clone()).unwrap_or_default();
-    assert!(rt.state.m.media.holds(&teams_rune::Pic::Avatar(last.clone())), "{last}'s face is on its way");
+    let last = rt.state.m.read().sidebar.recent.iter().rev().find_map(|c| c.user_id.clone()).unwrap_or_default();
+    assert!(rt.state.m.read().media.holds(&teams_rune::Pic::Avatar(last.clone())), "{last}'s face is on its way");
 }
 
 #[test]
@@ -356,10 +356,10 @@ fn an_org_chart_asks_for_its_peoples_faces() {
     let person = |id: &str| teams_core::api::OrgPerson { id: id.into(), name: id.into(), ..Default::default() };
     let org = teams_core::api::OrgChart { chain: vec![person("fx-boss")], directs: vec![person("fx-direct")], works_with: vec![person("fx-peer")], ..Default::default() };
     rt.update(|s, _| {
-        s.m.cards.loading.insert("org:fx-lena".to_owned());
+        s.m.write().cards.loading.insert("org:fx-lena".to_owned());
         s.on_org_chart("fx-lena", Ok(org));
     });
     for id in ["fx-boss", "fx-direct", "fx-peer"] {
-        assert!(rt.state.m.media.holds(&teams_rune::Pic::Avatar(id.to_owned())), "{id}");
+        assert!(rt.state.m.read().media.holds(&teams_rune::Pic::Avatar(id.to_owned())), "{id}");
     }
 }

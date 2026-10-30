@@ -64,7 +64,7 @@ impl Teams {
     /// `user_id`'s card under the element keyed `anchor` (their avatar).
     /// My own avatar opens none, as in the GPUI app.
     pub fn open_profile(&mut self, user_id: &str, name: &str, anchor: &str) {
-        if user_id.is_empty() || user_id == self.m.me.id {
+        if user_id.is_empty() || user_id == self.m.read().me.id {
             return;
         }
         self.ui.layers.profile_card = Some(ProfileCard { user_id: user_id.to_owned(), name: name.to_owned(), anchor: anchor.to_owned() });
@@ -76,7 +76,7 @@ impl Teams {
     /// in the instant window), another's card giving way to it; leaving
     /// starts the grace, or before the card opened, forgets it.
     pub fn note_avatar_hover(&mut self, user_id: &str, name: &str, anchor: &str, inside: bool) {
-        if user_id.is_empty() || user_id == self.m.me.id {
+        if user_id.is_empty() || user_id == self.m.read().me.id {
             return;
         }
         let now = self.ui.clock.now();

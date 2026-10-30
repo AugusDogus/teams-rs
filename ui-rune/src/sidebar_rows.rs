@@ -318,7 +318,7 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
             .key(under.clone())
             .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside));
         avatar = el().child(anchor).on_hover_change(move |s: &mut Teams, inside, _| {
-            if inside && ask != s.m.me.id {
+            if inside && ask != s.m.read().me.id {
                 s.ensure_people_card(&ask, &ask_name);
             }
         });

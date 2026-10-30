@@ -97,7 +97,7 @@ impl Teams {
     pub fn add_member(&mut self) {
         let Some(AddMemberDialog { conv, person, history }) = self.ui.layers.add_member_dialog.take() else { return };
         let share = history.share_history_time();
-        let name = if self.m.prefs.streamer_mode { teams_model::streamer::scramble(&person.display_name) } else { person.display_name.clone() };
+        let name = if self.m.read().prefs.streamer_mode { teams_model::streamer::scramble(&person.display_name) } else { person.display_name.clone() };
         let ids = vec![person.object_id];
         self.write("Adding someone to a chat", Change::Other, move |client| async move { client.add_members(&conv, &ids, share).await }, move |s: &mut Teams, result, _| {
             s.membership_changed(result, format!("Added {name}"), || format!("Couldn't add {name}"));

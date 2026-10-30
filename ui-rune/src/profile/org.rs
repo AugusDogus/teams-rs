@@ -79,13 +79,13 @@ impl Teams {
     /// for, as the GPUI app's `ensure_org_chart` asks for them. Whether
     /// the view changed.
     pub fn on_org_chart(&mut self, id: &str, result: anyhow::Result<OrgChart>) -> bool {
-        self.m.cards.loading.remove(&format!("org:{id}"));
+        self.m.write().cards.loading.remove(&format!("org:{id}"));
         match result {
             Ok(org) => {
                 for person in org_people_ids(&org) {
                     self.want_picture(&crate::media::Pic::Avatar(person));
                 }
-                self.m.cards.orgs.insert(id.to_owned(), org);
+                self.m.write().cards.orgs.insert(id.to_owned(), org);
                 true
             }
             Err(e) => {

@@ -169,22 +169,26 @@ impl Teams {
     /// is still to come after [`LOADING_DELAY`].
     pub(crate) fn begin_loading_conv(&mut self, pane: Pane) {
         let now = self.ui.clock.now();
-        let Some(conv) = self.conv_mut(pane) else { return };
-        conv.net.loading_since = Some(now);
+        {
+            let mut m = self.m.write();
+            let Some(conv) = m.conv_mut(pane) else { return };
+            conv.net.loading_since = Some(now);
+        }
         self.ui.timers.arm(now + LOADING_DELAY + 0.01, crate::timers::Timer::LoadingShown);
     }
 
     /// Whether `pane`'s conversation shows its spinner: a load the reader
     /// waits on has taken longer than the delay.
     pub fn conv_loading(&self, pane: Pane) -> bool {
-        let since = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.net.loading_since);
+        let since = self.m.read().panes[pane.ix()].conv.as_ref().and_then(|c| c.net.loading_since);
         since.is_some_and(|at| self.ui.clock.now() - at >= LOADING_DELAY)
     }
 
     /// Whether any load still waits to show its spinner (the timer's
     /// redraw).
     pub(crate) fn any_loading(&self) -> bool {
-        self.m.sync.updates.loading_since.is_some() || self.m.panes.iter().any(|p| p.conv.as_ref().is_some_and(|c| c.net.loading_since.is_some()))
+        let m = self.m.read();
+        m.sync.updates.loading_since.is_some() || m.panes.iter().any(|p| p.conv.as_ref().is_some_and(|c| c.net.loading_since.is_some()))
     }
 
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI
