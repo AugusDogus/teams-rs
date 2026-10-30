@@ -139,7 +139,7 @@ pub struct MsgImage {
     pub url: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct MessageVm {
     pub id: String,
     pub sender: String,

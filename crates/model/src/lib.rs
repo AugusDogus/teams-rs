@@ -5,6 +5,7 @@
 //! through re-exports.
 
 pub mod failure;
+pub mod copy;
 pub mod html;
 pub mod link;
 pub mod motion;

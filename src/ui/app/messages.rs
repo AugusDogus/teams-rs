@@ -1391,23 +1391,14 @@ impl AppRoot {
         out
     }
 
-    /// A message's name-and-time line as a drag from the name copies it.
-    pub(super) fn header_line(name: &str, time: &str) -> String {
-        format!("{name} · {time}")
-    }
-
     fn forwarded_copy_line(&self, fwd: &ForwardContext) -> String {
-        let who = self.names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
-        let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
-        let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
-        format!("> ↪ Forwarded from **{who}**{when}")
+        teams_model::copy::forwarded_copy_line(fwd, &self.names)
     }
 
     /// The quoted reply's line in a copy spanning messages, and in a copy
     /// of the message: the quote's own participant carries it.
     pub(super) fn reply_copy_line(reply: &ReplyContext) -> String {
-        let preview: String = reply.preview.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
-        format!("> ↩ Replying to **{}**: {preview}", reply.author)
+        teams_model::copy::reply_copy_line(reply)
     }
 
     /// The whole message as "Copy message" puts it on the clipboard: the
@@ -1415,48 +1406,12 @@ impl AppRoot {
     /// time, the forwarded-from line, the quoted reply, the text), so the
     /// two ways of copying a message agree.
     pub(super) fn message_copy_text(&self, m: &MessageVm) -> String {
-        let mut out = self.message_heading(m);
-        out.push('\n');
-        if let Some(fwd) = &m.forwarded {
-            out.push_str(&self.forwarded_copy_line(fwd));
-            out.push('\n');
-        }
-        if let Some(r) = &m.reply {
-            out.push_str(&Self::reply_copy_line(r));
-            out.push('\n');
-        }
-        if let Some(card) = &m.recording {
-            out.push_str(&Self::recording_copy_line(card));
-        } else {
-            // The pictures, as their placeholders, where the text has
-            // them; any the text has no place for after it.
-            let pieces = super::html::split_pictures(&m.html);
-            let mut text = String::new();
-            for (i, piece) in pieces.iter().enumerate() {
-                if i > 0 && i - 1 < m.images.len() {
-                    if !text.is_empty() && !text.ends_with('\n') {
-                        text.push('\n');
-                    }
-                    text.push_str(&Self::image_placeholder(i - 1, m.images.len()));
-                    text.push('\n');
-                }
-                text.push_str(html_to_text(piece).trim());
-            }
-            for n in pieces.len().saturating_sub(1)..m.images.len() {
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                text.push_str(&Self::image_placeholder(n, m.images.len()));
-            }
-            out.push_str(text.trim());
-        }
-        out
+        teams_model::copy::message_copy_text(m, &self.my_name, &self.names)
     }
 
     /// A recording card's line in a copy.
     pub(super) fn recording_copy_line(card: &RecordingCard) -> String {
-        let duration = card.duration.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
-        format!("[Meeting recording: {}]({}){duration}", card.title, card.href)
+        teams_model::copy::recording_copy_line(card)
     }
 
     /// The keys of the stand-in participants a message's header row (the
@@ -1509,18 +1464,12 @@ impl AppRoot {
     }
 
     pub(super) fn heading_key(msg: &MessageVm) -> u64 {
-        msg.id.parse().unwrap_or_else(|_| {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            msg.id.hash(&mut h);
-            h.finish()
-        })
+        teams_model::copy::heading_key(msg)
     }
 
     /// A message's heading in a copy: name and time.
     pub(super) fn message_heading(&self, msg: &MessageVm) -> String {
-        let name = if msg.from_me { self.my_name.as_str() } else { msg.sender.as_str() };
-        Self::header_line(name, &msg.time)
+        teams_model::copy::message_heading(msg, &self.my_name)
     }
 
     /// `child` (a message's name-and-time row, or the time under our own)
