@@ -9,7 +9,7 @@ use teams_model::{ChatVm, FolderVm, SidebarSnapshot};
 use crate::services::Cache;
 use crate::state::Teams;
 
-pub use crate::scenes::{fixtures, no_cache};
+pub use crate::scenes::{DESIGN_REVIEW, fixtures, no_cache};
 
 /// `state` in a runtime of the window's size, at scale 1, after its first
 /// frame.
@@ -51,7 +51,7 @@ pub fn sidebar_of(n: usize) -> Teams {
         ..SidebarSnapshot::default()
     };
     let json = serde_json::to_string(&snapshot).unwrap_or_default();
-    Teams::from_cache(Cache::Fixtures([("sidebar.json".to_owned(), json)].into()))
+    Teams::from_cache(Cache::Fixtures([("sidebar.json".to_owned(), json)].into()), None)
 }
 
 /// The id of [`sidebar_of`]'s chat `i`.

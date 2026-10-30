@@ -1,5 +1,5 @@
 //! What the window reaches outside itself: the backend (offline only, for
-//! now) and the cache the sidebar is first read from.
+//! now) and the cache conversations are first read from.
 
 use std::collections::HashMap;
 
@@ -21,12 +21,13 @@ pub enum Backend {
     Offline,
 }
 
-/// Where the cached sidebar is read from. Nothing is ever written to it.
+/// Where the cached sidebar and transcripts are read from. Nothing is ever
+/// written to either.
 pub enum Cache {
     /// The GPUI app's cache (`~/.cache/teams-client`), read through
     /// teams-core's store.
     Disk,
-    /// Files held in memory by name (`sidebar.json`):
+    /// Files held in memory by name (`sidebar.json`, `msg-<key>.json`):
     /// scenes and tests, which never read the disk, so they draw the same
     /// anywhere.
     Fixtures(HashMap<String, String>),
@@ -41,5 +42,11 @@ impl Cache {
             Cache::Disk => store::load(name),
             Cache::Fixtures(files) => serde_json::from_str(files.get(name)?).ok(),
         }
+    }
+
+    /// The name a conversation's cached messages are kept under, as the
+    /// GPUI app saves them.
+    pub fn messages_file(conv_id: &str) -> String {
+        format!("msg-{}.json", store::conv_key(conv_id))
     }
 }

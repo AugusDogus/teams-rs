@@ -45,6 +45,8 @@ pub const ROW_TITLE: TextStyle = TextStyle::new(13.5, 400.0);
 pub const ROW_TITLE_UNREAD: TextStyle = TextStyle::new(13.5, 600.0);
 pub const ROW_PREVIEW: TextStyle = TextStyle::new(12.5, 400.0);
 pub const META: TextStyle = TextStyle::new(11.0, 400.0);
+pub const SENDER: TextStyle = TextStyle::new(13.0, 600.0);
+pub const BODY: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
 pub const NOTE: TextStyle = TextStyle::new(13.0, 400.0).lh(19.0);
 
 /// An sRGB `0xRRGGBB` with straight alpha `a`, as rune's linear colour. The

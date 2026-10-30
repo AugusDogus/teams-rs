@@ -1,9 +1,11 @@
 //! The Teams client on rune (github.com/anomalyco/rune), beside the GPUI
 //! one until it takes over. For now it is offline: it reads what the GPUI
-//! app cached (the sidebar) and never reaches Teams or writes anything.
+//! app cached (the sidebar, and the open chat's messages) and never reaches
+//! Teams or writes anything.
 //!
-//! `teams-rune` opens the window; `teams-rune --snap out.png --scene
-//! default` renders a scene headless (`--list-scenes` names them).
+//! `teams-rune` opens the window, with the chat `TEAMS_OPEN` names open if
+//! set; `teams-rune --snap out.png --scene chat` renders a scene headless
+//! (`--list-scenes` names them).
 
 mod look;
 mod scenes;
@@ -11,10 +13,11 @@ mod services;
 mod sidebar;
 mod state;
 pub mod testing;
+mod transcript;
 mod view;
 
 pub use services::{Backend, Cache, Services};
-pub use state::{Model, RECENT_PAGE, Sidebar, Teams, WinUi};
+pub use state::{History, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
 
 /// The window's title.
 pub const TITLE: &str = "Microsoft Teams (rune)";
@@ -24,13 +27,15 @@ pub const TITLE: &str = "Microsoft Teams (rune)";
 /// font, which would draw bare emoji such as 😂 or ☕ in monochrome.
 const FAMILIES: (&str, &str) = ("Inter, Noto Color Emoji", "Inter, Noto Color Emoji");
 
-/// The window's first state: the GPUI app's cache, read only. A scene
-/// replaces it with fixtures, so for one the cache isn't read at all.
+/// The window's first state: the GPUI app's cache, read only, with the chat
+/// `TEAMS_OPEN` names open (else the one it had open). A scene replaces it
+/// with fixtures, so for one the cache isn't read at all.
 fn boot() -> Teams {
     if rune::tooling::Args::parse().scene.is_some() {
         return scenes::no_cache();
     }
-    Teams::from_cache(Cache::Disk)
+    let open = std::env::var("TEAMS_OPEN").ok().filter(|id| !id.is_empty());
+    Teams::from_cache(Cache::Disk, open)
 }
 
 fn spec() -> rune::AppSpec<Teams> {

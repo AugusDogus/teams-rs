@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 
+use rune::Tx;
 use teams_model::sidebar::SidebarTree;
-use teams_model::{ChatVm, FolderVm, SideRow, TeamVm};
+use teams_model::{ChatVm, FolderVm, MessageVm, SideRow, TeamVm};
 
 use crate::services::{Backend, Cache, Services};
 
@@ -21,6 +22,8 @@ pub struct Teams {
 /// What Teams holds, as far as this window knows it.
 pub struct Model {
     pub sidebar: Sidebar,
+    /// By [`Pane`].
+    pub panes: [PaneModel; Pane::COUNT],
 }
 
 /// The UI's own state, which Teams doesn't hold.
@@ -44,17 +47,102 @@ pub struct Sidebar {
     pub rev: u64,
 }
 
+/// A chat pane. The meeting's and a thread's panes join the main one with
+/// the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    Main,
+}
+
+impl Pane {
+    pub const COUNT: usize = 1;
+
+    pub fn ix(self) -> usize {
+        self as usize
+    }
+
+    /// The key of the pane's column, and so of its transcript's scroll
+    /// viewport (`pane-main/transcript`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Pane::Main => "pane-main",
+        }
+    }
+
+    pub fn transcript_key(self) -> String {
+        format!("{}/transcript", self.key())
+    }
+}
+
+/// What a pane shows.
+#[derive(Default)]
+pub struct PaneModel {
+    /// The conversation open in it.
+    pub conv: Option<OpenConv>,
+    /// Bumped on every open, so the transcript's rows are keyed afresh
+    /// even when two chats hold as many messages.
+    pub rev: u64,
+}
+
+pub struct OpenConv {
+    pub id: String,
+    pub title: String,
+    pub history: History,
+}
+
+/// A conversation's messages, as far as they are known.
+pub enum History {
+    /// Nothing cached for it (a chat the GPUI app never opened).
+    NotCached,
+    /// Oldest first, as the GPUI app cached them.
+    Cached(Vec<MessageVm>),
+}
+
 impl Teams {
-    /// A window over `cache`: its sidebar.
-    pub fn from_cache(cache: Cache) -> Teams {
-        let sidebar = Sidebar::from_cache(&cache);
+    /// A window over `cache`: its sidebar, and the chat `open` names (or
+    /// else the one the cached sidebar had selected) open in the main pane.
+    pub fn from_cache(cache: Cache, open: Option<String>) -> Teams {
+        let (sidebar, selected) = Sidebar::from_cache(&cache);
         let mut s = Teams {
-            m: Model { sidebar },
+            m: Model { sidebar, panes: Default::default() },
             ui: WinUi { recent_shown: RECENT_PAGE },
             svc: Services { backend: Backend::Offline, cache },
         };
         s.refresh_sidebar();
+        let open = open.map(|id| (id, None)).or(selected.map(|(id, title)| (id, Some(title))));
+        if let Some((id, title)) = open {
+            s.open(Pane::Main, &id, title);
+        }
         s
+    }
+
+    /// Open conversation `id` in `pane` from a tap: as [`Teams::open`], with
+    /// the transcript landing at its newest message at once, with no growth
+    /// animation. A reused viewport keeps its offset otherwise (only a new
+    /// one opens at its end).
+    pub fn select(&mut self, pane: Pane, id: &str, tx: &mut Tx) {
+        self.open(pane, id, None);
+        tx.settle();
+        tx.scroll_to_bottom_instant(pane.transcript_key());
+    }
+
+    /// Open conversation `id` in `pane` with the messages the cache holds
+    /// for it. Its title is the sidebar's, else `title`, else the id.
+    pub fn open(&mut self, pane: Pane, id: &str, title: Option<String>) {
+        let sidebar_title = self.m.sidebar.title_of(id).map(str::to_owned);
+        let title = [sidebar_title, title].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());
+        let history = match self.svc.cache.load::<Vec<MessageVm>>(&Cache::messages_file(id)) {
+            Some(messages) => History::Cached(messages),
+            None => History::NotCached,
+        };
+        let p = &mut self.m.panes[pane.ix()];
+        p.conv = Some(OpenConv { id: id.to_owned(), title, history });
+        p.rev += 1;
+    }
+
+    /// The conversation open in `pane`, if any.
+    pub fn open_id(&self, pane: Pane) -> Option<&str> {
+        self.m.panes[pane.ix()].conv.as_ref().map(|c| c.id.as_str())
     }
 
     /// Open or close a section (`default` open) or team (`default` closed).
@@ -76,9 +164,10 @@ impl Teams {
 }
 
 impl Sidebar {
-    /// The cached sidebar, empty when nothing is cached. Mirrors the GPUI
-    /// app's `hydrate_from_cache`.
-    fn from_cache(cache: &Cache) -> Sidebar {
+    /// The cached sidebar, and the chat it had selected with its title;
+    /// empty when nothing is cached. Mirrors the GPUI app's
+    /// `hydrate_from_cache`.
+    fn from_cache(cache: &Cache) -> (Sidebar, Option<(String, String)>) {
         let snap = cache.load::<teams_model::SidebarSnapshot>("sidebar.json").unwrap_or_default();
         let mut recent = snap.recent;
         let mut folders = snap.folders;
@@ -91,7 +180,9 @@ impl Sidebar {
                 c.preview.clear();
             }
         }
-        Sidebar { folders, recent, teams: snap.teams, expanded: snap.expanded, rows: Vec::new(), rev: 0 }
+        let selected = snap.selected.map(|id| (id, snap.selected_title));
+        let sidebar = Sidebar { folders, recent, teams: snap.teams, expanded: snap.expanded, rows: Vec::new(), rev: 0 };
+        (sidebar, selected)
     }
 
     /// Rebuild the rows from the tree. Mutes set on this computer live in
@@ -113,5 +204,12 @@ impl Sidebar {
     /// Whether nothing is listed: no cache, or an empty one.
     pub fn is_empty(&self) -> bool {
         self.folders.iter().all(|f| f.chats.is_empty()) && self.recent.is_empty() && self.teams.is_empty()
+    }
+
+    /// The title of the chat or channel `id`.
+    pub fn title_of(&self, id: &str) -> Option<&str> {
+        let chats = self.folders.iter().flat_map(|f| &f.chats).chain(&self.recent);
+        let channels = self.teams.iter().flat_map(|t| &t.channels);
+        chats.chain(channels).find(|c| c.id == id).map(|c| c.title.as_str())
     }
 }

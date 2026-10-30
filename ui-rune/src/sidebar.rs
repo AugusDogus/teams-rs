@@ -4,11 +4,11 @@
 
 use std::borrow::Cow;
 
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, col, memo, row, spacer, text};
+use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, memo, row, spacer, text};
 use teams_model::{ChatVm, SideRow};
 
 use crate::look::{self, Look};
-use crate::state::{RECENT_PAGE, Teams};
+use crate::state::{Pane, RECENT_PAGE, Teams};
 
 /// The GPUI app's sidebar width.
 const WIDTH: f32 = 280.0;
@@ -83,8 +83,10 @@ fn build_row(s: &Teams, i: usize) -> El {
             })
         }
         SideRow::Conv(chat) | SideRow::Channel(chat) => {
-            let line = ConvLine::of(chat);
-            memo(key, &line, || conv_row(&line))
+            let line = ConvLine::of(chat, s.open_id(Pane::Main) == Some(chat.id.as_str()));
+            let id = chat.id.clone();
+            let open = move |s: &mut Teams, tx: &mut Tx| s.select(Pane::Main, &id, tx);
+            memo(key, &line, || conv_row(&line).on_press_tx(open))
         }
         SideRow::ShowMore { remaining } => {
             let next = (*remaining).min(RECENT_PAGE);
@@ -114,16 +116,19 @@ struct ConvLine {
     when: Option<String>,
     unread: bool,
     muted: bool,
+    /// Open in the main pane.
+    open: bool,
 }
 
 impl ConvLine {
-    fn of(chat: &ChatVm) -> ConvLine {
+    fn of(chat: &ChatVm, open: bool) -> ConvLine {
         ConvLine {
             title: chat.title.clone(),
             preview: chat.preview.clone(),
             when: chat.last_time.as_deref().and_then(teams_model::vm::rel_time),
             unread: chat.unread,
             muted: chat.muted,
+            open,
         }
     }
 }
@@ -138,17 +143,18 @@ fn conv_row(line: &ConvLine) -> El {
         .shrink();
     let preview = text(&line.preview).font(look::ROW_PREVIEW).color(t.tertiary).truncate().shrink();
     let age = text(line.when.clone().unwrap_or_default()).font(look::META).color(t.ghost);
-    row()
+    let row = row()
         .w_full()
         .h(ROW_H)
         .px(8.0)
         .gap(10.0)
         .items_center()
         .radius(7.0)
-        .hover(t.row_active)
         .cursor(Cursor::Pointer)
         .child(col().grow(1.0).min_w(0.0).gap(1.0).child(title).child(preview))
-        .child(col().h(36.0).items_end().justify_between().child(unread_dot(&t, unread)).child(age))
+        .child(col().h(36.0).items_end().justify_between().child(unread_dot(&t, unread)).child(age));
+    // The open chat's row keeps the hover's tint, as the GPUI app's does.
+    if line.open { row.fill(t.row_active) } else { row.hover(t.row_active) }
 }
 
 /// A section's or team's row: a chevron and the label.

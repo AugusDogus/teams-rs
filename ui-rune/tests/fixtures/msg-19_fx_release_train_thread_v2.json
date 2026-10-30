@@ -1,0 +1,46 @@
+[
+ {
+  "id": "1793262600000",
+  "sender": "Jonah Weiss",
+  "sender_id": "fx-jonah",
+  "html": "<p>Release branch is cut.</p>",
+  "time": "Oct 29, 8:30 AM",
+  "iso": "2026-10-29T08:30:00.000Z",
+  "from_me": false,
+  "reactions": [],
+  "images": []
+ },
+ {
+  "id": "1793262720001",
+  "sender": "Priya Raman",
+  "sender_id": "fx-priya",
+  "html": "<p>Builds are green on all three targets.</p>",
+  "time": "Oct 29, 8:32 AM",
+  "iso": "2026-10-29T08:32:00.000Z",
+  "from_me": false,
+  "reactions": [],
+  "images": []
+ },
+ {
+  "id": "1793263020002",
+  "sender": "Tomás Lindqvist",
+  "sender_id": "fx-tomas",
+  "html": "<p>Changelog is in the usual place.</p>",
+  "time": "Oct 29, 8:37 AM",
+  "iso": "2026-10-29T08:37:00.000Z",
+  "from_me": false,
+  "reactions": [],
+  "images": []
+ },
+ {
+  "id": "1793263080003",
+  "sender": "Jonah Weiss",
+  "sender_id": "fx-jonah",
+  "html": "<p>Tagging at noon unless anyone objects.</p>",
+  "time": "Oct 29, 8:38 AM",
+  "iso": "2026-10-29T08:38:00.000Z",
+  "from_me": false,
+  "reactions": [],
+  "images": []
+ }
+]
