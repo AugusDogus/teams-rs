@@ -233,6 +233,8 @@ fn location(e: &EventVm, key: &str, t: &Look) -> El {
             .color(t.accent)
             .wrap_anywhere()
             .w_full()
+            // Underlined, as the GPUI app's text view draws a link.
+            .decorations(vec![rune::Span::new(0, loc.len()).underline(t.accent)])
             .link(rune::Link::new(0..loc.len(), loc))
             .on_link(|s: &mut Teams, href: &str, tx: &mut Tx| s.open_link(href, tx))
             .on_link_secondary(|s: &mut Teams, href: &str, p: rune::PointerPress, _: &mut Tx| s.open_link_menu(href, (p.x, p.y)))

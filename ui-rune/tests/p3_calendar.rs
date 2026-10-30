@@ -179,9 +179,11 @@ fn a_location_link_stays_selectable_and_keeps_its_menu() {
     }
     let mut rt = testing::runtime(s);
     settle(&mut rt);
+    let [x, y, w, h] = element(&rt, "ev-where-dlg").rect;
+    let line = rt.instances.iter().find(|i| i.rect[0] >= x - 0.5 && i.rect[1] >= y && i.rect[1] + i.rect[3] <= y + h + 0.5 && i.rect[3] <= 2.5 && i.rect[2] > 40.0);
+    assert!(line.is_some(), "underlined, as a link");
     // Dragged across from past its end (a press on the link itself is
     // the link's), its words are selected.
-    let [x, y, w, h] = element(&rt, "ev-where-dlg").rect;
     rt.pointer_move(x + w - 2.0, y + h / 2.0);
     rt.pointer_down(x + w - 2.0, y + h / 2.0);
     for step in 1..=10 {
