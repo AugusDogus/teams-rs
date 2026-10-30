@@ -18,6 +18,7 @@ use teams_call::call::{CallHandle, CallParticipant, CallState, CallingSession, P
 use teams_core::auth::TokenManager;
 use teams_model::call::Background;
 
+use crate::call::backgrounds::{Fetch, MattingPlan, PackOffer};
 use crate::call::link::{BackgroundStatus, CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, MicLook, Participant, PeekAt, Peeked, Preview, Warmed};
 use crate::call::video::{Frame, FrameFeed, Pixels};
 use crate::services::Backend;
@@ -145,10 +146,34 @@ pub fn stop_matting() {
     teams_call::call::background::Matting::shutdown();
 }
 
-/// Whether the camera's background weights (and on an NVIDIA card its
-/// runtime) are here.
-pub fn matting_ready() -> bool {
-    teams_call::call::background::Plan::for_this_machine().ready()
+/// A matting fetch's thread is running: one at a time in the process (a
+/// cancelled one may still be finishing its current read).
+static FETCHING: std::sync::LazyLock<Arc<std::sync::atomic::AtomicBool>> = std::sync::LazyLock::new(Arc::default);
+
+/// What the camera's background still needs on this machine (the GPUI
+/// app's `Plan::for_this_machine`, its packs not yet fetched), fetched in
+/// turn into teams-call's packs' root, its progress over them all. A copy
+/// that keeps nothing (`TEAMS_NO_PERSIST`) fetches nothing.
+fn matting_plan() -> Option<MattingPlan> {
+    use teams_call::call::background::{Plan, packs_root};
+    let missing = Plan::for_this_machine().missing();
+    if missing.is_empty() {
+        return None;
+    }
+    let packs = missing.iter().map(|p| PackOffer { title: p.title, licence: p.licence, licence_url: p.licence_url, bytes: p.bytes() }).collect();
+    let fetch: Fetch = Arc::new(move |progress: &mut dyn FnMut(u64, u64) -> bool| {
+        if !teams_core::store::persists() {
+            return Err("This copy keeps nothing on disk (TEAMS_NO_PERSIST), so the weights aren't fetched.".to_owned());
+        }
+        let (root, total) = (packs_root(), missing.iter().map(|p| p.bytes()).sum::<u64>());
+        let mut before = 0u64;
+        for pack in &missing {
+            pack.fetch(&root, &mut |done, _| progress(before + done, total)).map_err(|e| format!("{e:#}"))?;
+            before += pack.bytes();
+        }
+        Ok(())
+    });
+    Some(MattingPlan { packs, fetch, fetching: FETCHING.clone() })
 }
 
 impl LiveDialer {
@@ -227,6 +252,10 @@ impl Dialer for LiveDialer {
 
     fn warm_background(&self) -> Option<Warmed> {
         teams_call::call::background::Matting::warm().map(|lease| Box::new(lease) as Warmed)
+    }
+
+    fn matting_plan(&self) -> Option<MattingPlan> {
+        matting_plan()
     }
 
     fn peek(&self, at: Option<PeekAt>) {

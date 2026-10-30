@@ -493,6 +493,10 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("meeting-running", crate::call::scenes::meeting_running),
     ("call-background", crate::call::scenes::call_background),
     ("call-elsewhere", crate::call::scenes::call_elsewhere),
+    // The camera background's setup dialog: offered, downloading, failed.
+    ("matting-offer", crate::call::scenes::matting_offer),
+    ("matting-downloading", crate::call::scenes::matting_downloading),
+    ("matting-failed", crate::call::scenes::matting_failed),
     // Videos and recordings (`rec_scenes`): a video's card, playing in
     // it (its first picture, paused) and over the window, playing on (for
     // a window's `--native --trace`), a meeting recording's recap, the

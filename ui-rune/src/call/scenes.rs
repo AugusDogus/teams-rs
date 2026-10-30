@@ -324,3 +324,32 @@ pub fn call_elsewhere(s: &mut Teams) {
     t.open(crate::state::Pane::Main, crate::scenes::DESIGN_REVIEW, None);
     *s = t;
 }
+
+/// The pre-join screen with a blur picked and the background's weights
+/// missing: the setup dialog offers them, in `phase` (its download, a
+/// fetch that never runs, `done` bytes in).
+fn matting_setup(s: &mut Teams, phase: crate::call::backgrounds::SetupPhase, done: u64) {
+    use crate::call::backgrounds as bg;
+    let (mut t, dialer) = prejoin();
+    let fetch: bg::Fetch = Arc::new(|_: &mut dyn FnMut(u64, u64) -> bool| Err("not in a scene".to_owned()));
+    if let Ok(mut m) = dialer.matting.lock() {
+        *m = Some(bg::plan_of(bg::fixture_packs(), fetch));
+    }
+    t.prejoin_pick(crate::call::DevicePicker::Background, Some("blur".to_owned()));
+    if let Some(setup) = t.ui.layers.matting_setup.as_mut() {
+        setup.show_for_scene(phase, done);
+    }
+    *s = t;
+}
+
+pub fn matting_offer(s: &mut Teams) {
+    matting_setup(s, crate::call::backgrounds::SetupPhase::Offer, 0);
+}
+
+pub fn matting_downloading(s: &mut Teams) {
+    matting_setup(s, crate::call::backgrounds::SetupPhase::Downloading, 47 << 20);
+}
+
+pub fn matting_failed(s: &mut Teams) {
+    matting_setup(s, crate::call::backgrounds::SetupPhase::Failed("downloading encoder.onnx: the server answered 404 Not Found".to_owned()), 0);
+}

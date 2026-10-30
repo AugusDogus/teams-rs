@@ -217,6 +217,11 @@ pub trait Dialer {
     fn background_status(&self) -> BackgroundStatus {
         BackgroundStatus::Off
     }
+    /// What the background's model still needs fetched (its weights, and
+    /// on an NVIDIA card its runtime), and how; none when it is all here.
+    fn matting_plan(&self) -> Option<crate::call::backgrounds::MattingPlan> {
+        None
+    }
     /// Attach to the running meeting's call `at` without joining it, in
     /// place of any attached before (none: let it go, which leaves the
     /// call's signaling), as the GPUI app's `sync_meeting_peek`.
@@ -422,6 +427,9 @@ pub struct FakeDialer {
     /// sets it.
     pub peeks: Mutex<Vec<Option<PeekAt>>>,
     pub peeked: Mutex<Peeked>,
+    /// The background's packs still missing, and their fetch, as a test
+    /// sets them (none: all here).
+    pub matting: Mutex<Option<crate::call::backgrounds::MattingPlan>>,
 }
 
 impl FakeDialer {
@@ -465,6 +473,9 @@ impl Dialer for Arc<FakeDialer> {
     }
     fn background_status(&self) -> BackgroundStatus {
         (**self).background_status()
+    }
+    fn matting_plan(&self) -> Option<crate::call::backgrounds::MattingPlan> {
+        (**self).matting_plan()
     }
     fn peek(&self, at: Option<PeekAt>) {
         (**self).peek(at)
@@ -514,6 +525,9 @@ impl Dialer for FakeDialer {
     }
     fn background_status(&self) -> BackgroundStatus {
         self.background.lock().map(|b| *b).unwrap_or_default()
+    }
+    fn matting_plan(&self) -> Option<crate::call::backgrounds::MattingPlan> {
+        self.matting.lock().ok().and_then(|m| m.clone())
     }
     fn peek(&self, at: Option<PeekAt>) {
         if let Ok(mut p) = self.peeks.lock() {

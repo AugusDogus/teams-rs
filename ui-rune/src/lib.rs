@@ -292,6 +292,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     if main {
         changed |= s.recordings_poll(tx);
     }
+    changed |= s.matting_setup_poll(tx);
     changed |= s.uploads_poll(tx);
     changed |= s.breathe(tx);
     s.autoscroll_poll(now, tx);

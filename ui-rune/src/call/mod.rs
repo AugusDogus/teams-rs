@@ -26,6 +26,7 @@
 //! the view running again. Video goes to one surface per source
 //! (`video.rs`). The clock is a `LiveText` set each second.
 
+pub mod backgrounds;
 pub mod controls;
 pub mod devices;
 pub mod faces;

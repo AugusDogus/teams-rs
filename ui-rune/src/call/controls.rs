@@ -211,8 +211,7 @@ impl Teams {
     /// (the GPUI app's `pick_background_image`). It is kept as a setting
     /// and put on the camera wherever it runs. The camera's matting
     /// weights, when missing, are fetched first under their terms (the
-    /// GPUI app's matting setup dialog, which this copy doesn't have yet:
-    /// the notice says so).
+    /// matting setup dialog, `backgrounds.rs`).
     pub fn choose_background_entry(&mut self, id: Option<String>, tx: &mut Tx) {
         if id.as_deref() != Some("pick") {
             return self.set_background_entry(id);
@@ -244,10 +243,14 @@ impl Teams {
     }
 
     /// Keep `background` and put it on the camera wherever it runs: the
-    /// pre-join preview, the call's preview, the call.
+    /// pre-join preview, the call's preview, the call. A blur or a picture
+    /// whose model's packs are missing offers them first (the matting
+    /// setup dialog), and goes on once they are in.
     pub fn set_camera_background(&mut self, background: Background) {
-        if background != Background::Off && !self.matting_ready() {
-            self.hold("Setting up the camera's background", crate::notice::Held::NotYet);
+        if background != Background::Off
+            && let Some(plan) = self.matting_plan()
+        {
+            self.offer_matting_setup(plan, background);
             return;
         }
         self.m.write().prefs.camera_background = background.clone();
@@ -264,16 +267,6 @@ impl Teams {
         if let Some(link) = self.link() {
             link.set_background(background);
         }
-    }
-
-    /// Whether the camera's matting weights are here: the live copy asks
-    /// teams-call; elsewhere a background is only a setting.
-    fn matting_ready(&self) -> bool {
-        #[cfg(feature = "calls")]
-        if self.svc.live() {
-            return crate::call::live::matting_ready();
-        }
-        true
     }
 
     /// Open the panel `side` beside the stage, or close it when it is the

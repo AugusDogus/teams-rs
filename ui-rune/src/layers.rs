@@ -99,7 +99,7 @@ pub struct Layers {
 
     // M12: calls.
     /// The camera's background setup (`matting_setup`).
-    pub matting_setup: Option<NotYet>,
+    pub matting_setup: Option<crate::call::backgrounds::MattingSetup>,
 
     // M14: recordings and video.
     /// A video playing (`video_player`): over the window, or inline in
@@ -310,7 +310,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         Layer::AddThemeDialog => s.ui.layers.add_theme_dialog.as_ref().map(|d| crate::settings::add_theme_view(s, d)),
 
         // M12.
-        Layer::MattingSetup => None,
+        Layer::MattingSetup => s.ui.layers.matting_setup.as_ref().map(crate::call::backgrounds::view),
 
         // M14.
         Layer::VideoPlayer => crate::video::layer_view(s),
