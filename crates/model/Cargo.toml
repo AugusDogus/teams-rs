@@ -15,3 +15,8 @@ serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 url.workspace = true
+# A spreadsheet's cells (`sheet`): calamine reads them, and the parts of
+# an xlsx it leaves out (column widths) come from its XML.
+calamine.workspace = true
+quick-xml.workspace = true
+zip.workspace = true

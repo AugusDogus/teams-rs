@@ -127,3 +127,51 @@ impl SidebarTree<'_> {
         rows
     }
 }
+
+impl<'a> SidebarTree<'a> {
+    /// The unread chats the launcher's badge and the bell's dot count,
+    /// newest first: the unread chats the sidebar shows (a new message
+    /// lifts an old chat into the shown part of Recent, so nothing that
+    /// matters is missed, while years-old meeting chats nobody opened
+    /// don't add up to a number) and its unread channels, each once,
+    /// leaving out what the service mutes or `muted` (a mute set on this
+    /// computer) does. What the Activity view's Unread tab lists.
+    pub fn unread_chats(&self, muted: &dyn Fn(&str) -> bool) -> Vec<&'a ChatVm> {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut chats: Vec<&'a ChatVm> = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter().take(self.recent_shown))
+            .chain(self.teams.iter().flat_map(|t| t.channels.iter()))
+            .filter(|c| c.unread && !c.muted && !muted(&c.id) && seen.insert(c.id.as_str()))
+            .collect();
+        chats.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+        chats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat(id: &str, unread: bool, muted: bool, last: &str) -> ChatVm {
+        let json = serde_json::json!({
+            "id": id, "title": id, "preview": "", "unread": unread, "user_id": null, "member_ids": [],
+            "muted": muted, "last_time": last,
+        });
+        serde_json::from_value(json).unwrap_or_else(|e| panic!("a fixture chat: {e}"))
+    }
+
+    #[test]
+    fn the_unread_chats_are_the_shown_ones_once_each_newest_first_without_the_muted() {
+        let folders = vec![FolderVm { id: "u1".into(), name: "Mine".into(), chats: vec![chat("a", true, false, "2026-01-02"), chat("m", true, true, "2026-01-09")] }];
+        // a again in Recent, and one past the shown part.
+        let recent = vec![chat("a", true, false, "2026-01-02"), chat("b", true, false, "2026-01-05"), chat("old", true, false, "2025-01-01")];
+        let teams = vec![TeamVm { id: "t".into(), name: "Team".into(), channels: vec![chat("ch", true, false, "2026-01-03"), chat("here", true, false, "2026-01-04")] }];
+        let expanded = HashMap::new();
+        let tree = SidebarTree { folders: &folders, recent: &recent, teams: &teams, expanded: &expanded, recent_shown: 2, filter: "" };
+        let ids: Vec<&str> = tree.unread_chats(&|id| id == "here").into_iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["b", "ch", "a"]);
+    }
+}

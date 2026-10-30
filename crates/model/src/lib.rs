@@ -4,16 +4,19 @@
 //! palettes they are drawn in. The GPUI app names these at their old paths
 //! through re-exports.
 
+pub mod activity;
 pub mod composer;
 pub mod copy;
 pub mod drafts;
 pub mod emoji;
+pub mod folders;
 pub mod html;
 pub mod motion;
 pub mod overlay;
 pub mod reactions;
 pub mod resize;
 pub mod send;
+pub mod sheet;
 pub mod sidebar;
 pub mod theme;
 mod types;
