@@ -92,6 +92,17 @@ impl Output {
         }
     }
 
+    /// [`Output::picture`] for a picture handed over whole, its planes
+    /// tightly packed (rusty_h264's): for NV12 the luma plane is taken as
+    /// it is, not copied, when the sides are even.
+    fn tight_picture(&self, w: usize, h: usize, y: Vec<u8>, u: &[u8], v: &[u8], seq: u64) -> Option<Picture> {
+        let cw = w.div_ceil(2);
+        match self {
+            Output::Nv12(_) => tight_i420_to_nv12(w, h, y, u, v, seq).map(Picture::Nv12),
+            Output::Bgra => self.picture(w, h, (&y, u, v), (w, cw, cw), seq),
+        }
+    }
+
     /// Show `picture`: kept for the UI to read, or handed to the sink.
     fn show(&mut self, shared: &Shared, picture: Picture) {
         match (self, picture) {
@@ -365,6 +376,24 @@ fn i420_to_nv12(w: usize, h: usize, (py, pu, pv): (&[u8], &[u8], &[u8]), (ys, us
             uv.push(*b);
             uv.push(*r);
         }
+    }
+    Some(Nv12Frame { width: w as u32, height: h as u32, y, uv, seq })
+}
+
+/// [`i420_to_nv12`] of a tightly packed picture, `y` taken as NV12's luma
+/// when it is whole and the sides even (only the chroma interleaved),
+/// else copied as a strided one is.
+fn tight_i420_to_nv12(w: usize, h: usize, y: Vec<u8>, u: &[u8], v: &[u8], seq: u64) -> Option<Nv12Frame> {
+    let cw = w.div_ceil(2);
+    if w == 0 || h == 0 || !w.is_multiple_of(2) || !h.is_multiple_of(2) || y.len() != w * h {
+        return i420_to_nv12(w, h, (&y, u, v), (w, cw, cw), seq);
+    }
+    let chroma = cw * (h / 2);
+    let (u, v) = (u.get(..chroma)?, v.get(..chroma)?);
+    let mut uv = Vec::with_capacity(chroma * 2);
+    for (b, r) in u.iter().zip(v) {
+        uv.push(*b);
+        uv.push(*r);
     }
     Some(Nv12Frame { width: w as u32, height: h as u32, y, uv, seq })
 }
@@ -749,8 +778,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut outp
                     decoding.preroll_until = None;
                     decoding.reorder.times.push_back(pts_ms);
                     seq += 1;
-                    let cw = yuv.width.div_ceil(2);
-                    match output.picture(yuv.width, yuv.height, (&yuv.y, &yuv.u, &yuv.v), (yuv.width, cw, cw), seq) {
+                    match output.tight_picture(yuv.width, yuv.height, yuv.y, &yuv.u, &yuv.v, seq) {
                         Some(picture) => decoding.reorder.push(dec.last_poc(), picture, &mut decoding.ready),
                         // Too small to show: its time goes with it.
                         None => {
@@ -1115,6 +1143,22 @@ mod tests {
         // Too small, or planes shorter than the size says.
         assert!(i420_to_nv12(1, 1, (&[0], &[0], &[0]), (1, 1, 1), 1).is_none());
         assert!(i420_to_nv12(4, 4, (&[0; 8], &[0; 4], &[0; 4]), (4, 2, 2), 1).is_none());
+    }
+
+    #[test]
+    fn a_tight_pictures_luma_is_taken_not_copied() {
+        let y: Vec<u8> = (0..8).collect();
+        let at = y.as_ptr();
+        let f = tight_i420_to_nv12(4, 2, y, &[100, 101], &[200, 201], 3).expect("a picture");
+        assert_eq!(f.y.as_ptr(), at, "the same buffer");
+        assert_eq!((f.width, f.height, f.seq), (4, 2, 3));
+        assert_eq!(f.y, [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(f.uv, [100, 200, 101, 201]);
+        // Odd sides are cut to even, as a strided picture is.
+        let f = tight_i420_to_nv12(3, 3, (0..9).collect(), &[50, 51, 52, 53], &[60, 61, 62, 63], 1).expect("a picture");
+        assert_eq!((f.width, f.height, f.y), (2, 2, vec![0, 1, 3, 4]));
+        assert_eq!(f.uv, [50, 60]);
+        assert!(tight_i420_to_nv12(4, 2, vec![0; 8], &[1], &[2, 2], 1).is_none(), "a short chroma plane");
     }
 
     #[test]
