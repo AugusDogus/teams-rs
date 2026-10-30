@@ -41,7 +41,7 @@ pub fn reply_card(reply: &ReplyContext, known: &[String], look: &Look) -> El {
         .radius(8.0)
         .clip_rounded(8.0)
         .fill(look.inset)
-        .child(el().w(2.0).self_stretch().fill(look.accent))
+        .child(el().w(2.0).self_stretch().fill(look.accent_text))
         .child(
             // Sized by its text, so a long preview widens the bubble (to
             // its cap) as the GPUI app's does, rather than wrapping in a
@@ -67,14 +67,14 @@ pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, look: &L
     let opens = fwd.thread_id.is_some();
     let words = |w: String| {
         let piece = text(w).font(FORWARD).color(look.tertiary);
-        if opens { piece.group_color(look.accent) } else { piece }
+        if opens { piece.group_color(look.accent_text) } else { piece }
     };
     let name = names.get(&fwd.sender_id);
     let line = match name {
         // The name apart, drawn as a name.
         Some(name) if look.streamer => {
             let shown = look.name(name).font(FORWARD).color(look.tertiary);
-            let shown = if opens { shown.group_color(look.accent) } else { shown };
+            let shown = if opens { shown.group_color(look.accent_text) } else { shown };
             row().child(words("↪ Forwarded from ".to_owned())).child(shown).children((!when.is_empty()).then(|| words(format!(" · {when}"))))
         }
         name => {
@@ -131,7 +131,7 @@ pub fn file_chip(file: &FileCard, look: &Look) -> El {
         .radius(8.0)
         .fill(look.raised)
         .border(1.0, look.border)
-        .child(icon(&icons::FILE, 22.0).color(look.accent))
+        .child(icon(&icons::FILE, 22.0).color(look.kit.c.icon_accent))
         .child(
             col()
                 .grow(1.0)
@@ -141,13 +141,55 @@ pub fn file_chip(file: &FileCard, look: &Look) -> El {
         );
     if !file.url.is_empty() {
         let url = file.url.clone();
-        chip = chip.cursor(Cursor::Pointer).hover(look.overlay).on_press_tx(move |_: &mut Teams, tx| {
+        chip = look.kit.interactive(chip).on_press_tx(move |_: &mut Teams, tx| {
             if let Err(e) = tx.open_url(&url) {
                 log::warn!("a file's link didn't open: {e}");
             }
         });
     }
     chip
+}
+
+/// A file of a message on its way, the `n`th of its files (the GPUI app's
+/// pending card): its name over how its upload stands, "Uploading… N%"
+/// over rune-kit's Progress bar while it goes up (`progress`, 0 to 1),
+/// "Uploaded, sharing…" once it is up and its link is being made, plain
+/// "Uploading…" before its upload counts. Nothing to press or save yet.
+pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, look: &Look) -> El {
+    let k = &look.kit;
+    let label = match progress {
+        Some(f) if f >= 1.0 => "Uploaded, sharing…".to_owned(),
+        Some(f) => format!("Uploading… {}%", (f * 100.0) as u32),
+        None => "Uploading…".to_owned(),
+    };
+    let header = row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(icon(&icons::FILE, 22.0).color(k.c.icon_accent))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .child(text(&file.name).font(FILE_NAME).color(look.text).truncate())
+                .child(text(label.clone()).key(format!("upload-{msg}-{n}")).font(k.ty.text_xsmall).color(look.tertiary).truncate()),
+        );
+    let bar = progress.map(|f| rune_kit::Progress::new(Some(f)).build(k).key(format!("upload-bar-{msg}-{n}")).label(label));
+    col()
+        .key(format!("file-{msg}-{n}"))
+        .mt(6.0)
+        .w(300.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(8.0)
+        .px(10.0)
+        .py(8.0)
+        .radius(8.0)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_base)
+        .child(header)
+        .children(bar)
 }
 
 /// The pill under a channel root: "Reply", "1 reply" or "N replies", and
@@ -165,9 +207,9 @@ pub fn thread_pill(replies: &[MessageVm], open: bool, look: &Look) -> El {
         .py(3.0)
         .items_center()
         .radius(8.0)
-        .border(1.0, if open { look.accent } else { look.border })
-        .child(icon(&icons::REPLY, 13.0).color(look.accent))
-        .child(text(label).font(PILL).color(look.accent));
+        .border(1.0, if open { look.accent_text } else { look.border })
+        .child(icon(&icons::REPLY, 13.0).color(look.accent_text))
+        .child(text(label).font(PILL).color(look.accent_text));
     if let Some(last) = replies.last() {
         pill = pill.child(text(&last.time).font(TIME).color(look.tertiary));
     }

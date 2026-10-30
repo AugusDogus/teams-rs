@@ -9,7 +9,7 @@
 
 use std::ops::Range;
 
-use rune::{Color, Cursor, El, Link, Span, TextStyle, col, el, rich, row, text};
+use rune::{Color, El, Link, Span, TextStyle, col, el, rich, row, text};
 use teams_model::theme::Rgba;
 
 use super::parse::{Block, Inline, Mark};
@@ -234,20 +234,20 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
         }
     };
     let highlights = rune_kit::syntax::highlight(lang.as_deref(), code);
-    let spans = rune_kit::syntax::SyntaxTheme::neutral(look.dark).spans(&highlights, 0);
+    // The theme's own colours for the code (rune-kit's `from_kit`).
+    let spans = rune_kit::syntax::SyntaxTheme::from_kit(&look.kit).spans(&highlights, 0);
     let copied = code.to_owned();
-    let copy = text("Copy")
-        .font(SMALL)
-        .color(look.tertiary)
-        .px(6.0)
-        .py(1.0)
-        .radius(4.0)
-        .hover(look.overlay)
-        .cursor(Cursor::Pointer)
-        .on_press_tx(move |s: &mut Teams, tx| {
+    // The kit's small ghost button, leaving the keyboard where it is.
+    let copy = rune_kit::Button::new("Copy")
+        .icon(look.kit.glyph.copy)
+        .variant(rune_kit::ButtonVariant::GhostMuted)
+        .control_size(rune_kit::ControlSize::Small)
+        .on_press_tx(move |s: &mut Teams, tx: &mut rune::Tx| {
             tx.copy(copied.clone());
             s.notify("Code copied.");
-        });
+        })
+        .build(&look.kit);
+    let copy = crate::chrome::keeps_focus(copy);
     let header = row()
         .px(10.0)
         .py(4.0)
@@ -289,7 +289,7 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
 /// cut to it, selectable.
 fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color, cx: &Ctx) -> El {
     let look = cx.look;
-    let accent = look.accent;
+    let accent = look.accent_text;
     let mut spans = Vec::with_capacity(inline.marks.len());
     let mut strikes = Vec::new();
     let mut links = Vec::new();
@@ -362,7 +362,7 @@ fn inline_words(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -
     let mut line = row().flex_wrap().min_w(0.0).shrink();
     for (n, (range, mention)) in pieces.into_iter().enumerate() {
         let piece = if mention {
-            cx.look.name(&inline.text[range]).font(style).color(cx.look.accent).selectable(true).selection_color(cx.look.selection)
+            cx.look.name(&inline.text[range]).font(style).color(cx.look.accent_text).selectable(true).selection_color(cx.look.selection)
         } else {
             marked(inline, range, style, color, cx)
         };

@@ -131,7 +131,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider(day, t.ghost, "day")));
         }
         if above.unread {
-            c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent, "new-messages")));
+            c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
         c.child(col().w_full().max_w(MAX_W).child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t)))
     })
@@ -234,13 +234,8 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
 fn thread_pill(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
     let id = m.id.clone();
     let open = s.thread_root().as_deref() == Some(m.id.as_str());
-    // Deeper while pressed (the GPUI app dims it to 0.65).
-    parts::thread_pill(replies, open, t)
-        .key(format!("th-{}", m.id))
-        .hover(t.overlay)
-        .press(t.overlay_strong)
-        .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut Teams, tx| s.open_thread_from_pill(&id, tx))
+    // Lit under the pointer and pressed in as the kit's rows.
+    t.kit.interactive(parts::thread_pill(replies, open, t).key(format!("th-{}", m.id))).on_press_tx(move |s: &mut Teams, tx| s.open_thread_from_pill(&id, tx))
 }
 
 /// A message's bubble, whose secondary press opens its menu with the copy
@@ -308,7 +303,7 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
     // has its upload's progress, and one with no link otherwise is a chip.
     for (n, file) in m.files.iter().enumerate() {
         b = b.child(if m.pending && file.url.is_empty() {
-            crate::viewers::card::uploading(file, s.upload_progress(pane, &m.id, &file.name), n, &m.id, t)
+            parts::uploading(file, s.upload_progress(pane, &m.id, &file.name), n, &m.id, t)
         } else if file.url.is_empty() {
             parts::file_chip(file, t)
         } else if crate::video::is_video(&file.ext) {

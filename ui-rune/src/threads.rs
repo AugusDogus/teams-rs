@@ -19,12 +19,13 @@
 //! (an observer's is held, the notice saying so); opening a followed
 //! thread marks its replies read there, which an observer leaves alone.
 
-use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, Drag, El, Phase, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_model::AppView;
 use teams_model::resize::SidePanel;
 
-use crate::icons;
+use crate::chrome;
 use crate::look::{self, Look};
 use crate::state::{Pane, Teams};
 use crate::transcript;
@@ -34,7 +35,6 @@ use crate::transcript;
 /// app's `MAIN_BESIDE_THREAD_MIN_W`).
 pub const MAIN_BESIDE_THREAD_MIN_W: f32 = 400.0;
 
-const FOLLOW: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 /// The thread conversation of post `root` in `channel`.
 pub fn thread_conv(channel: &str, root: &str) -> String {
@@ -321,25 +321,22 @@ enum Placement {
 /// thread's opens at its own newest reply.
 fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look, floating: &mut Vec<El>) -> El {
     let following = s.thread_followed();
-    let follow = row()
-        .key("thread-follow")
-        .px(8.0)
-        .py(3.0)
-        .mr(6.0)
-        .radius(6.0)
-        .border(1.0, if following { t.accent } else { t.border })
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(text(if following { "Following" } else { "Follow" }).font(FOLLOW).color(if following { t.accent } else { t.secondary }))
-        .on_press(|s: &mut Teams| s.toggle_thread_follow());
-    let close = col()
-        .key("thread-close")
-        .padding(4.0)
-        .radius(6.0)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::X, 14.0).color(t.secondary))
-        .on_press(|s: &mut Teams| s.close_thread());
+    // The kit's ghost buttons, which leave the keyboard where it is (the
+    // thread's composer typing on): Follow held pressed in while followed.
+    let k = &t.kit;
+    let follow = Button::new(if following { "Following" } else { "Follow" })
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .expanded(following)
+        .on_press(|s: &mut Teams| s.toggle_thread_follow())
+        .build(k);
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .label("Close the thread")
+        .on_press(|s: &mut Teams| s.close_thread())
+        .build(k);
+    let (follow, close) = (chrome::keeps_focus(follow.key("thread-follow")).mr(4.0), chrome::keeps_focus(close.key("thread-close")));
     let header = row()
         .key("thread-header")
         .w_full()

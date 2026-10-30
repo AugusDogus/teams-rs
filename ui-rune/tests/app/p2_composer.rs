@@ -7,7 +7,8 @@
 //! box takes no typing while a send goes out and has
 //! the keyboard back when it lands; the call's chat panel has no send
 //! hint; files dragged onto the window light a drop zone and stage on the
-//! pane they land on; a file going up shows how far it has got; Tab
+//! pane they land on; a file going up shows how far it has got on the
+//! kit's Progress; Tab
 //! indents; the attachment masks say what they do; a channel's roster is
 //! asked for as it opens. All offline, the client's answers fed in by
 //! hand.
@@ -254,10 +255,14 @@ fn a_file_going_up_shows_how_far_then_that_it_is_being_shared() {
     let id = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_default();
     let label = format!("upload-{id}-0");
     assert_eq!(element(&rt, &label).text.as_deref(), Some("Uploading… 40%"));
-    let card = element(&rt, &format!("file-{id}-0")).rect;
-    let bar = element(&rt, &format!("upload-bar-{id}-0")).rect;
-    let track = card[2] - 20.0;
-    assert!((bar[2] - track * 0.4).abs() < 1.0, "the accent bar 40% of the way: {} of {track}", bar[2]);
+    // rune-kit's Progress, 40% of the way along its track, saying so.
+    let bar = element(&rt, &format!("upload-bar-{id}-0"));
+    assert_eq!((bar.role, bar.label.as_deref()), ("progressbar", Some("Uploading… 40%")));
+    let in_bar = |key: &str| {
+        rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", bar.path)) && e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key} in the bar"))
+    };
+    let (track, fill) = (in_bar("track"), in_bar("fill"));
+    assert!((fill[2] - track[2] * 0.4).abs() < 1.5, "the bar 40% of the way: {} of {}", fill[2], track[2]);
     // The upload moves on its own thread: the window looks again.
     let (done, total) = rt.state.composer(Pane::Main).uploads.values().next().map(|(d, t)| (d.clone(), *t)).unwrap_or_else(|| panic!("no upload"));
     done.store(total, Ordering::Relaxed);
