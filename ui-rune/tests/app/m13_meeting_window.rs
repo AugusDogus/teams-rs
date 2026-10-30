@@ -375,7 +375,7 @@ fn the_pre_join_screen_sits_on_the_canvas_in_the_meeting_window_and_under_a_scri
     let (s, _dialer) = calls::prejoin();
     let rt = main_shown(s);
     let scrim = testing::element(&rt, "prejoin-backdrop").fill;
-    assert!(scrim.r == 0.0 && scrim.g == 0.0 && scrim.b == 0.0 && (scrim.a - 0.55).abs() < 0.01, "a dim scrim: {scrim:?}");
+    assert_eq!(scrim, teams_rune::look::Look::current().scrim, "the Kit's dim scrim");
 }
 
 #[test]

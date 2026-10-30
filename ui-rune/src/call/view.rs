@@ -38,7 +38,7 @@ pub fn view(s: &Teams, size: [f32; 2], floating: &mut Vec<El>) -> Option<El> {
     if let Some(call) = &m.call.call {
         Some(surface(s, call, size, &t, floating))
     } else {
-        m.call.prejoin.as_ref().map(|pre| prejoin::view(s, pre, &t))
+        m.call.prejoin.as_ref().map(|pre| prejoin::view(s, pre, &t, floating))
     }
 }
 

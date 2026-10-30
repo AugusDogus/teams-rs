@@ -295,23 +295,12 @@ fn the_calls_filled_buttons_answer_the_pointer_and_the_press() {
     settle(&mut rt);
     shows_hover(&mut rt, "call-video-switch");
 
-    // Pre-join: the switches' discs and Join now.
+    // Pre-join: the switches (rune-kit's, which light under the pointer)
+    // and Join now.
     let (s, _) = calls::prejoin();
     let mut rt = shown(s);
-    let disc = |rt: &Runtime<Teams>, key: &str| {
-        let path = element(rt, key).path;
-        rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{path}/")) && (e.rect[2] - 44.0).abs() < 0.5).map(|e| e.rect)
-    };
     for key in ["prejoin-mic", "prejoin-camera"] {
-        let [x, y, w, h] = disc(&rt, key).unwrap_or_else(|| panic!("{key}'s disc"));
-        let inside = |r: [f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] + r[2] <= x + w + 0.5 && r[1] + r[3] <= y + h + 0.5;
-        let fills = |rt: &Runtime<Teams>| rt.instances.iter().filter(|i| inside(i.rect)).map(|i| i.fill).collect::<Vec<_>>();
-        let rest = fills(&rt);
-        rt.pointer_move(x + w / 2.0, y + h / 2.0);
-        settle(&mut rt);
-        assert_ne!(fills(&rt), rest, "{key}'s disc fades under the pointer");
-        rt.pointer_move(2.0, 2.0);
-        settle(&mut rt);
+        shows_hover(&mut rt, key);
     }
     shows_hover(&mut rt, "prejoin-join");
     assert!(rt.state.m.read().call.prejoin.is_some(), "not joined");

@@ -85,12 +85,14 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     assert_eq!(dialer.mic_previews.lock().map(|p| p.len()).unwrap_or(0), 1, "the microphone's preview starts for the switch");
     assert!(dialer.camera_previews.lock().map(|p| p.is_empty()).unwrap_or(false), "the camera, off, stays closed");
     // A row's list: open, pick, closed.
-    tap(&mut rt, "prejoin-dev-Microphone");
+    // The microphone's kit Select: its list open, its option chosen by
+    // its label (rune-kit keys options by place, gap G1).
+    tap(&mut rt, "prejoin-dev-Microphone-trigger");
     settle(&mut rt);
-    assert!(rt.find("prejoin-list-Microphone").is_some());
-    tap(&mut rt, "prejoin-opt-Microphone-fx-headset-mic");
+    assert!(rt.find("prejoin-dev-Microphone-content").is_some());
+    testing::tap_label(&mut rt, "option", "Fixture Headset");
     settle(&mut rt);
-    assert!(rt.find("prejoin-list-Microphone").is_none());
+    assert!(rt.find("prejoin-dev-Microphone-content").is_none());
     assert_eq!(rt.state.m.read().call.prejoin.as_ref().and_then(|p| p.mic_device.as_deref()), Some("fx-headset-mic"));
     // The camera on: its preview's picture is pumped into a surface.
     tap(&mut rt, "prejoin-camera");

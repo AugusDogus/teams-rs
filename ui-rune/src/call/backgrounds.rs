@@ -18,19 +18,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Progress};
 use teams_model::call::Background;
 
-use crate::icons;
+use crate::chrome::Dialog;
 use crate::layers::Layer;
 use crate::look::{self, Look};
 use crate::state::Teams;
-
-const TITLE: TextStyle = TextStyle::new(15.0, 600.0);
-const NOTE: TextStyle = TextStyle::new(12.5, 400.0).lh(18.0);
-const PACK: TextStyle = TextStyle::new(13.0, 500.0);
-const SMALL: TextStyle = TextStyle::new(12.0, 400.0);
-const BUTTON: TextStyle = TextStyle::new(12.5, 400.0);
 
 /// One pack the background still needs: what it is, its terms, its size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,25 +191,18 @@ impl Teams {
     }
 }
 
-/// A button: the primary one on the action colour.
-fn button(key: &str, label: String, primary: bool, t: &Look) -> El {
-    let b = row().key(key).h(30.0).px(12.0).radius(7.0).items_center().cursor(Cursor::Pointer);
-    match primary {
-        true => b.fill(t.action).hover(look::faded(t.raised, 0.9)).child(text(label).font(BUTTON).color(t.on_action)),
-        false => b.border(1.0, t.border_strong).hover(t.overlay).child(text(label).font(BUTTON).color(t.text)),
-    }
-}
-
 /// A pack's row: its title over its licence and the link to it, its size.
 fn pack_row(pack: &PackOffer, t: &Look) -> El {
+    let k = &t.kit;
     let url = pack.licence_url;
-    // Underlined under the pointer.
+    // A link in the accent's ink, underlined under the pointer.
     let link = col()
         .key(format!("licence-{url}"))
+        .role("link")
+        .label("Read the licence")
         .hover_group()
-        .cursor(Cursor::Pointer)
-        .child(text("Read the licence").font(SMALL).color(t.accent))
-        .child(el().w_full().h(1.0).fill(t.accent).group_opacity(0.0, 1.0))
+        .child(text("Read the licence").font(k.ty.small).color(t.accent_text))
+        .child(el().w_full().h(1.0).fill(t.accent_text).group_opacity(0.0, 1.0))
         .on_press_tx(move |_: &mut Teams, tx: &mut Tx| {
             if let Err(e) = tx.open_url(url) {
                 log::warn!("a licence's link didn't open: {e}");
@@ -224,76 +212,57 @@ fn pack_row(pack: &PackOffer, t: &Look) -> El {
         .gap(2.0)
         .grow(1.0)
         .min_w(0.0)
-        .child(text(pack.title).font(PACK).color(t.text))
-        .child(row().gap(6.0).items_center().child(text(pack.licence).font(SMALL).color(t.tertiary)).child(link));
-    row().w_full().py(8.0).gap(12.0).items_start().child(words).child(text(megabytes(pack.bytes)).font(SMALL).color(t.secondary))
+        .child(text(pack.title).font(k.ty.ui_medium).color(t.text))
+        .child(row().gap(6.0).items_center().child(text(pack.licence).font(k.ty.small).color(t.tertiary)).child(link));
+    row().w_full().py(8.0).gap(12.0).items_start().child(words).child(text(megabytes(pack.bytes)).font(look::META).color(t.secondary))
 }
 
-/// The dialog (the GPUI app's `render_matting_setup`): it stays open on a
-/// press beside it, closing by its own buttons and Escape.
+/// A dialog button, kit Large: `submit` for the one that goes ahead.
+fn button(label: String, submit: bool) -> Button {
+    Button::new(label).variant(if submit { ButtonVariant::Submit } else { ButtonVariant::Neutral }).control_size(ControlSize::Large)
+}
+
+/// The dialog (the GPUI app's `render_matting_setup`), as `chrome::Dialog`
+/// draws one: it stays open on a press beside it, closing by its own
+/// buttons, its Close and Escape. The download's progress is a kit
+/// Progress.
 pub fn view(m: &MattingSetup) -> El {
     let t = Look::current();
-    let mut list = col().key("matting-packs").mx(20.0).child(el().w_full().h(1.0).fill(t.border));
+    let k = &t.kit;
+    let mut list = col().key("matting-packs").w_full().px(16.0).child(el().w_full().h(1.0).fill(k.c.border_muted));
     for pack in &m.plan.packs {
-        list = list.child(pack_row(pack, &t)).child(el().w_full().h(1.0).fill(t.border));
+        list = list.child(pack_row(pack, &t)).child(el().w_full().h(1.0).fill(k.c.border_muted));
     }
-    let close = |key: &str, label: &str| button(key, label.to_owned(), false, &t).on_press(|s: &mut Teams| s.close_layer(Layer::MattingSetup));
+    let close = |key: &str, label: &str| button(label.to_owned(), false).on_press(|s: &mut Teams| s.close_layer(Layer::MattingSetup)).build(k).key(key);
+    let ahead = |key: &str, label: String| button(label, true).on_press(|s: &mut Teams| s.start_matting_download()).build(k).key(key);
     let footer = match &m.phase {
-        SetupPhase::Offer => row()
-            .justify_end()
-            .gap(8.0)
-            .child(close("matting-cancel", "Not now"))
-            .child(button("matting-accept", format!("Accept and download {}", megabytes(m.plan.bytes())), true, &t).on_press(|s: &mut Teams| s.start_matting_download())),
+        SetupPhase::Offer => row().w_full().justify_end().gap(8.0).child(close("matting-cancel", "Not now")).child(ahead("matting-accept", format!("Accept and download {}", megabytes(m.plan.bytes())))),
         SetupPhase::Downloading => {
             let (done, total) = m.progress();
             let share = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
-            let bar = row()
-                .key("matting-progress")
-                .w_full()
-                .h(6.0)
-                .radius(3.0)
-                .fill(t.overlay)
-                .clip_rounded(3.0)
-                .child(el().key("matting-progress-done").h_full().grow(share).radius(3.0).fill(t.accent))
-                .child(el().h_full().grow(1.0 - share));
-            col().gap(8.0).child(bar).child(
+            col().w_full().gap(8.0).child(Progress::new(Some(share)).build(k).key("matting-progress").label("Downloading the camera background's model")).child(
                 row()
+                    .w_full()
                     .items_center()
                     .justify_between()
-                    .child(text(format!("{} of {}", megabytes(done), megabytes(total))).key("matting-progress-text").font(SMALL).color(t.secondary))
+                    .child(text(format!("{} of {}", megabytes(done), megabytes(total))).key("matting-progress-text").font(look::META).color(t.secondary))
                     .child(close("matting-cancel", "Cancel")),
             )
         }
         SetupPhase::Failed(e) => col()
+            .w_full()
             .gap(8.0)
-            .child(text(e.clone()).key("matting-error").font(NOTE).color(t.danger).wrap().w_full())
-            .child(row().justify_end().gap(8.0).child(close("matting-cancel", "Close")).child(button("matting-retry", "Try again".to_owned(), true, &t).on_press(|s: &mut Teams| s.start_matting_download()))),
+            .child(text(e.clone()).key("matting-error").font(look::NOTE).color(t.danger).wrap().w_full())
+            .child(row().w_full().justify_end().gap(8.0).child(close("matting-cancel", "Close")).child(ahead("matting-retry", "Try again".to_owned()))),
     };
-    let head = row()
-        .px(20.0)
-        .pt(18.0)
-        .pb(4.0)
-        .items_center()
-        .justify_between()
-        .child(text("Camera backgrounds").font(TITLE).color(t.text))
-        .child(
-            col()
-                .key("matting-close")
-                .padding(4.0)
-                .radius(6.0)
-                .hover(t.overlay)
-                .cursor(Cursor::Pointer)
-                .child(icon(&icons::X, 14.0).color(t.secondary))
-                .on_press(|s: &mut Teams| s.close_layer(Layer::MattingSetup)),
-        );
     let note = "Blurring or replacing the room behind you runs a matting model on your GPU. Its weights aren't part of this app and come under their own terms; they're downloaded once and kept with your data.";
-    let panel = crate::menu::dialog_glass(&t, col().role("dialog").w(480.0).max_w(480.0).radius(12.0))
-        .border(1.0, t.border_strong)
-        .child(head)
-        .child(col().px(20.0).pb(12.0).child(text(note).font(NOTE).color(t.secondary).wrap().w_full()))
+    Dialog::new("matting-setup", "Camera backgrounds", |s: &mut Teams| s.close_layer(Layer::MattingSetup))
+        .description(note)
+        .width(480.0)
+        .keep()
         .child(list)
-        .child(col().px(20.0).pt(14.0).pb(18.0).child(footer));
-    crate::menu::modal("matting-setup", panel, true)
+        .child(col().w_full().px(16.0).pt(14.0).pb(16.0).child(footer))
+        .build(&t)
 }
 
 /// A plan for tests and scenes: `packs` missing, fetched by `fetch`.

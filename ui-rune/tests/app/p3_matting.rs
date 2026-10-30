@@ -95,7 +95,7 @@ fn a_blur_with_the_packs_missing_offers_them_and_puts_it_on_once_they_are_in() {
     settle(&mut rt);
     pick_blur(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::MattingSetup), "at the top, over the pre-join screen");
-    let words = texts_in(&rt, "matting-setup");
+    let words = texts_in(&rt, "matting-setup-dialog");
     for want in ["Camera backgrounds", "SAM2Matting weights, half precision", "CC BY-NC-SA 4.0, for non-commercial use", "Read the licence", "110 MB", "Not now", "Accept and download 110 MB"] {
         assert!(words.iter().any(|w| w == want), "{want} in {words:?}");
     }
@@ -117,12 +117,16 @@ fn a_blur_with_the_packs_missing_offers_them_and_puts_it_on_once_they_are_in() {
     tap(&mut rt, "matting-accept");
     settle(&mut rt);
     assert_eq!(phase(&rt), Some(SetupPhase::Downloading));
-    assert!(texts_in(&rt, "matting-setup").contains(&"Cancel".to_owned()));
+    assert!(texts_in(&rt, "matting-setup-dialog").contains(&"Cancel".to_owned()));
     step.send(Step::Progress(52_428_800)).ok();
     until(&mut rt, "50 MB in", |rt| rt.find("matting-progress-text").is_some() && element(rt, "matting-progress-text").text.as_deref() == Some("50 MB of 110 MB"));
     settle(&mut rt);
-    let bar = element(&rt, "matting-progress").rect;
-    let done = element(&rt, "matting-progress-done").rect;
+    // The kit Progress's track and its fill.
+    let part = |name: &str| {
+        let path = element(&rt, "matting-progress").path;
+        rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{path}/")) && e.key.as_deref() == Some(name)).map(|e| e.rect).unwrap_or_else(|| panic!("no {name}"))
+    };
+    let (bar, done) = (part("track"), part("fill"));
     assert!((done[2] / bar[2] - 52_428_800.0 / 114_860_937.0).abs() < 0.02, "the bar's share: {done:?} of {bar:?}");
     all_in(&dialer);
     step.send(Step::Done(Ok(()))).ok();
@@ -142,7 +146,7 @@ fn a_failure_says_why_and_a_second_download_waits_for_the_first_to_stop() {
     until(&mut rt, "failed", |rt| matches!(phase(rt), Some(SetupPhase::Failed(_))));
     settle(&mut rt);
     assert_eq!(element(&rt, "matting-error").text.as_deref(), Some("downloading encoder.onnx: the server answered 404"));
-    let words = texts_in(&rt, "matting-setup");
+    let words = texts_in(&rt, "matting-setup-dialog");
     assert!(words.contains(&"Close".to_owned()) && words.contains(&"Try again".to_owned()), "{words:?}");
     until(&mut rt, "its thread done", |_| !fetching.load(Ordering::Acquire));
 
