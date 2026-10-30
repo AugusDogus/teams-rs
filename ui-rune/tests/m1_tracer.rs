@@ -1,11 +1,14 @@
 //! The tracer bullet, offline: the cached sidebar on the first frame, a
 //! chat opened by a tap with its cached messages, the transcript landing at
-//! the newest message on every switch, and a long sidebar building only the
-//! rows in view. Everything comes from the synthetic fixtures.
+//! the newest message on every switch, a long sidebar building only the
+//! rows in view, and a cache on disk read where it is and never created.
+//! Everything comes from the synthetic fixtures.
+
+use std::path::PathBuf;
 
 use rune::{ElementInfo, Runtime};
 use teams_rune::testing::{self, DESIGN_REVIEW, fixtures, no_cache};
-use teams_rune::{History, Pane, Teams};
+use teams_rune::{Cache, History, Pane, Teams};
 
 const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
 const ENGINEERING: &str = "19:fx-eng-general@thread.tacv2";
@@ -172,4 +175,17 @@ fn with_no_cache_the_sidebar_says_what_is_missing() {
     let note = rt.elements().into_iter().filter_map(|e| e.text).find(|t| t.contains("sidebar.json"));
     assert!(note.is_some(), "the sidebar names what it couldn't read");
     assert!(keys(&rt, "c-").is_empty());
+}
+
+#[test]
+fn a_cache_on_disk_is_read_where_it_is_and_a_missing_one_is_not_created() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let rt = testing::runtime(Teams::from_cache(Cache::Disk(fixtures), Some(DESIGN_REVIEW.to_owned())));
+    assert!(rt.find(&format!("c-{MIRA}")).is_some(), "the sidebar is read from the directory");
+    assert!(rt.find(&newest_key(&rt)).is_some(), "and the open chat's messages");
+
+    let home = std::env::temp_dir().join(format!("teams-rune-no-cache-{}", std::process::id()));
+    let rt = testing::runtime(Teams::from_cache(Cache::Disk(home.join(".cache/teams-client")), Some(MIRA.to_owned())));
+    assert!(rt.find("transcript-note").is_some(), "nothing cached for the chat");
+    assert!(!home.exists(), "{} was created", home.display());
 }

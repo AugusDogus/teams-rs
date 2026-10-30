@@ -2,6 +2,7 @@
 //! now) and the cache conversations are first read from.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
 use teams_core::store;
@@ -24,9 +25,10 @@ pub enum Backend {
 /// Where the cached sidebar and transcripts are read from. Nothing is ever
 /// written to either.
 pub enum Cache {
-    /// The GPUI app's cache (`~/.cache/teams-client`), read through
-    /// teams-core's store.
-    Disk,
+    /// A directory of cache files: the GPUI app's (teams-core's
+    /// `store::cache_root`, `~/.cache/teams-client`). Only read, never
+    /// created: teams-core's `store::load` would create it.
+    Disk(PathBuf),
     /// Files held in memory by name (`sidebar.json`, `msg-<key>.json`):
     /// scenes and tests, which never read the disk, so they draw the same
     /// anywhere.
@@ -39,7 +41,7 @@ impl Cache {
     /// nothing cached to show, as for the GPUI app.
     pub fn load<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
         match self {
-            Cache::Disk => store::load(name),
+            Cache::Disk(dir) => serde_json::from_slice(&std::fs::read(dir.join(name)).ok()?).ok(),
             Cache::Fixtures(files) => serde_json::from_str(files.get(name)?).ok(),
         }
     }

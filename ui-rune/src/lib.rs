@@ -35,7 +35,7 @@ fn boot() -> Teams {
         return scenes::no_cache();
     }
     let open = std::env::var("TEAMS_OPEN").ok().filter(|id| !id.is_empty());
-    Teams::from_cache(Cache::Disk, open)
+    Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open)
 }
 
 fn spec() -> rune::AppSpec<Teams> {
