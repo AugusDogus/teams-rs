@@ -161,7 +161,7 @@ pub fn redacted_message(m: &MessageVm, known: &[String]) -> MessageVm {
 type KnownCache = Option<((u64, u64, usize, String), Rc<Vec<String>>)>;
 
 thread_local! {
-    static KNOWN: RefCell<[KnownCache; Pane::COUNT]> = const { RefCell::new([None, None]) };
+    static KNOWN: RefCell<[KnownCache; Pane::COUNT]> = const { RefCell::new([const { None }; Pane::COUNT]) };
 }
 
 impl Teams {
