@@ -28,7 +28,7 @@ use teams_model::theme::ThemePreference;
 
 pub use add_theme::{AddThemeDialog, ThemeSearch, view as add_theme_view};
 pub use agents::{Agent, Agents};
-pub use view::window;
+pub use view::page;
 
 use crate::prefs::{Prefs, PrefsFile};
 use crate::services::{Backend, Role};

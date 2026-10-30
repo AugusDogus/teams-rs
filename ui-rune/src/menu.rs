@@ -9,9 +9,12 @@
 //!
 //! A popover's or dialog's backdrop is a rune modal whose dismissal is
 //! [`Teams::dismiss_top_layer`]: Escape and a press off the panel close the
-//! topmost layer, as the GPUI app's backdrop and root key handler do.
+//! topmost layer, as the GPUI app's backdrop and root key handler do. A
+//! popover's backdrop closes it on the press itself, not its release, as
+//! the GPUI app's does "for snappiness" (rune tells a secondary press only
+//! at its release, so that one closes it then).
 
-use rune::{Align, Color, Cursor, El, Icon, Shadow, Side, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Align, Color, Cursor, Drag, El, Icon, Phase, Shadow, Side, TextStyle, Tx, col, el, icon, row, text};
 use teams_model::theme::Glass;
 
 use crate::look::{self, Look};
@@ -122,16 +125,27 @@ pub fn heading(t: &Look, label: impl Into<String>) -> El {
 /// a press of either button off them. It arrives from its trigger's side
 /// (`motion::pop_in`); it goes at once.
 pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>) -> El {
+    popover_closing(key, place, panel, extra, Teams::dismiss_top_layer)
+}
+
+/// [`popover`] for a menu that isn't a layer (a text field's), which
+/// `close` closes.
+pub fn popover_closing(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(&mut Teams)) -> El {
     // The panel rides its backdrop in (a child mounted with its parent
     // does, in rune), so the backdrop, transparent, carries the entrance.
     let (dx, dy) = travel(place_side(&place));
+    let close_now = move |s: &mut Teams, tx: &mut Tx| {
+        // Exits are instant.
+        tx.instant();
+        close(s);
+    };
     let mut backdrop = col()
         .key(format!("{key}-backdrop"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .transition(crate::motion::pop_in(dx, dy))
-        .modal(false, Teams::dismiss_top_layer)
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| dismiss_now(s, tx))
-        .on_secondary_press(|s: &mut Teams, _, tx| dismiss_now(s, tx));
+        .modal(false, close)
+        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| on_press_down(d, tx, |tx| close_now(s, tx)))
+        .on_secondary_press(move |s: &mut Teams, _, tx| close_now(s, tx));
     let (anchor, side, align, gap) = match place {
         Place::At(x, y) => {
             let point = format!("{key}-point");
@@ -171,6 +185,14 @@ fn travel(side: Side) -> (f32, f32) {
 fn dismiss_now(s: &mut Teams, tx: &mut Tx) {
     tx.instant();
     s.dismiss_top_layer();
+}
+
+/// `f` on a press's way down (a drag's first phase: rune's `on_press`
+/// waits for the release), for a backdrop that closes on the press.
+pub fn on_press_down(d: &Drag, tx: &mut Tx, f: impl FnOnce(&mut Tx)) {
+    if d.phase == Phase::Down {
+        f(tx);
+    }
 }
 
 /// A submenu `panel` (keyed `key`) beside the row keyed `row`, as the GPUI

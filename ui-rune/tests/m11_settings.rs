@@ -147,7 +147,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     let mut rt = review(s);
     tap(&mut rt, "open-settings");
     assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::General));
-    assert!(rt.find("root").is_none() && rt.find("sidebar-pane").is_none(), "the page takes the window's content");
+    assert!(element(&rt, "sidebar-pane").inert && element(&rt, "settings").rect == element(&rt, "root").rect, "the page over the window's content, which stays laid out under it, out of reach");
     assert!(!rt.state.composer(Pane::Main).edit.focused, "the hidden box lets the keyboard go");
     assert_eq!(texts(&rt, "settings-title"), ["General"]);
     assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-calls", "settings-tab-agents"]);

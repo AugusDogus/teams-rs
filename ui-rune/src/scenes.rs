@@ -386,6 +386,8 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("add-member", crate::overlay_scenes::add_member),
     ("new-section", crate::overlay_scenes::new_section),
     ("notice", crate::overlay_scenes::notice),
+    ("field-menu", crate::overlay_scenes::field_menu),
+    ("call-notice", crate::overlay_scenes::call_notice),
     // A channel's thread, its Files tab, the Activity view, a drag in the
     // sidebar (`panel_scenes`).
     ("thread", crate::panel_scenes::scene_thread),

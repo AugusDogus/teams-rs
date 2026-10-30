@@ -88,7 +88,8 @@ fn filter_row(s: &Teams, t: &Look) -> El {
         .on_edit(|s: &mut Teams| &mut s.ui.shell.filter)
         .on_input_change(|s: &mut Teams, _| s.filter_changed())
         .on_input_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
-        .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx));
+        .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx))
+        .on_secondary_press(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y)));
     let clearing = s.filter_highlight().is_some() || !shell.filter.text.is_empty();
     let clear = clearing.then(|| {
         col()

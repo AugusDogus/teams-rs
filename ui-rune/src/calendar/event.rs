@@ -281,9 +281,12 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
     panel = panel.child(line(&icons::CHECK, text(resp).key("ev-fly-response").font(ts(13.0, 400.0)).color(if resp_ok { t.accent } else { t.secondary })));
     // The backdrop takes a double click's second press, which lands
     // beside the panel (it hangs off the first one).
+    // It arrives from the left, beside the pointer, as the GPUI app's
+    // `event-flyout-in` (the transparent backdrop carries the panel in).
     col()
         .key("event-flyout-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .transition(crate::motion::pop_in(-crate::motion::POP_TRAVEL, 0.0))
         .modal(false, Teams::dismiss_top_layer)
         .on_press(|s: &mut Teams| s.flyout_backdrop_pressed())
         .on_secondary_press(|s: &mut Teams, _, _| s.dismiss_top_layer())

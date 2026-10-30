@@ -237,7 +237,7 @@ impl Teams {
             Layer::GifPicker => self.gif_picker_closed(),
             // The view was over the window: the keyboard goes back.
             Layer::OrgModal => self.return_keyboard(),
-            Layer::ProfileCard => self.ui.menus.profile_hover = Default::default(),
+            Layer::ProfileCard => self.ui.menus.profile_hover.forget(),
             Layer::NewEventForm => self.new_event_closed(),
             Layer::AddThemeDialog => self.ui.settings.theme_search.focused = false,
             Layer::Recap => self.ui.recaps.search.focused = false,

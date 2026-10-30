@@ -262,22 +262,31 @@ impl Teams {
 pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.lightbox.as_ref()?;
     let picture = open.of.picture(&s.m.read().media);
+    // It arrives as a dialog does (the GPUI app's `modal_in`): the dark
+    // fades in as the picture rises into place. The backdrop carries the
+    // rise, so it reaches that far above the window (never showing a gap)
+    // and what is on it sits that much lower; it goes at once.
+    let rise = crate::motion::MODAL_RISE;
     let mut backdrop = col()
         .key("lightbox")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pin(Some(0.0), Some(-rise), Some(0.0), Some(0.0))
+        .transition(crate::motion::modal_in())
         .fill(Color { r: 0.0, g: 0.0, b: 0.0, a: 0.75 })
         .clip_rounded(0.0)
         // rune hands Escape to the active modal: the topmost layer closes,
         // which is this one unless one is open over it.
         .modal(false, Teams::dismiss_top_layer)
-        .on_press(|s: &mut Teams| s.close_layer(Layer::Lightbox))
+        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
+            s.close_layer(Layer::Lightbox);
+        })
         .on_wheel(move |s: &mut Teams, e, tx| {
-            s.lightbox_wheel(e.dy, (e.x, e.y), size);
+            s.lightbox_wheel(e.dy, (e.x, e.y - rise), size);
             tx.instant();
             true
         })
         .on_magnify(move |s: &mut Teams, e, tx| {
-            s.lightbox_pinch(e.delta, (e.x, e.y), size);
+            s.lightbox_pinch(e.delta, (e.x, e.y - rise), size);
             tx.instant();
             true
         });
@@ -298,7 +307,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             .key("lightbox-img")
             .role("image")
             .size(w, h)
-            .pin(Some(left), Some(top), None, None)
+            .pin(Some(left), Some(top + rise), None, None)
             .radius(6.0)
             .cursor(cursor)
             .pixels_fit(picture.pixels(), SurfaceFit::Fit)

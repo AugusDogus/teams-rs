@@ -1,10 +1,11 @@
 //! The window: the sidebar beside the main pane (its top bar over the open
 //! chat with its thread beside it, a channel's Files tab, the Activity
-//! view, the calendar or the Recordings view), in the user's theme, and
-//! an observer's status bar under them; the notice over the main pane's
-//! foot; the search palette and the open layers (menus, dialogs, a
-//! picture's lightbox) over it all, and a dragged sidebar row's name over
-//! them.
+//! view, the calendar or the Recordings view, the chat laid out under
+//! them), or the settings page over them, in the user's theme, and an
+//! observer's status bar under them; the notice over the main pane's foot
+//! (over a call's, while one covers the window); the search palette, the
+//! open layers (menus, dialogs, a picture's lightbox) and a text field's
+//! menu over it all, and a dragged sidebar row's name over them.
 //! The sidebar slides as it folds, and its edge drags.
 
 use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row};
@@ -26,21 +27,42 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let shell = &s.ui.shell;
     // The window's size, for how many tiles of grain each surface takes.
     let [width, height] = cx.layout_size("root").or_else(|| cx.layout_size("settings")).unwrap_or([1100.0, 760.0]);
-    // Settings replace the window's content, as the GPUI app's page does.
-    // An agent waiting to be let in is asked over everything, the
-    // settings page too.
-    if let Some(page) = s.ui.settings.page {
-        return crate::settings::window(s, page, &t, cx, [width, height]).children(crate::mcp::approval_card(s));
-    }
-    let shown = if shell.collapsed { 0.0 } else { shell.sidebar_w };
-    let body = match shell.view {
-        // A channel's Files tab is drawn over its transcript while it
-        // shows (`threads::chat_area`).
-        AppView::Chat => crate::threads::chat_area(s, width - shown),
-        AppView::Activity => crate::activity::view(s, &t),
-        AppView::Calendar => crate::calendar::view(s, cx),
-        AppView::Recordings => crate::recordings::view(s, width - shown),
+    // The settings page is drawn over the window, as the GPUI app's page
+    // takes its place; the window stays laid out under it, out of reach,
+    // so its lists keep their places (rune forgets a scroll position
+    // whose element leaves the tree).
+    let settings = s.ui.settings.page.map(|page| crate::settings::page(s, page, &t, cx, [width, height]));
+    let (settings, floating) = match settings {
+        Some((page, floating)) => (Some(page), floating),
+        None => (None, Vec::new()),
     };
+    let shown = if shell.collapsed { 0.0 } else { shell.sidebar_w };
+    // Under a call's surface (or its pre-join screen) the window takes
+    // neither the pointer nor the keyboard, and the notice is drawn over
+    // the call (the GPUI app's call has a window of its own, the main
+    // window's toast in sight beside it).
+    let covered = s.call_drawn_here();
+    // The other views are drawn over the chat, which stays laid out
+    // under them, unseen and out of reach, so its transcript is where the
+    // reader left it on the way back (the GPUI app's list keeps its place;
+    // one at its newest follows what arrives meanwhile). A channel's
+    // Files tab is drawn over its transcript the same way
+    // (`threads::chat_area`).
+    let over = match shell.view {
+        AppView::Chat => None,
+        AppView::Activity => Some(crate::activity::view(s, &t)),
+        AppView::Calendar => Some(crate::calendar::view(s, cx)),
+        AppView::Recordings => Some(crate::recordings::view(s, width - shown)),
+    };
+    let chat = crate::threads::chat_area(s, width - shown);
+    let chat = if over.is_some() { chat.opacity(0.0).inert() } else { chat };
+    let body = col()
+        .key("views")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(chat)
+        .children(over.map(|view| view.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))));
     let main = col()
         .key("main")
         .grow(1.0)
@@ -52,7 +74,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(body)
         // Under the lightbox the notice is the lightbox's, over its
         // backdrop.
-        .children(s.ui.layers.lightbox.is_none().then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
+        .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     // The sidebar keeps its width inside a column whose width slides, so
     // its rows don't re-wrap as it folds; the column paints its surface.
     let slot = col()
@@ -63,17 +85,16 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .clip_rounded(0.0)
         .child(grain::layer(shell.sidebar_w, height))
         .child(sidebar::view(s, &t));
-    // Under a call's surface (or its pre-join screen) the window takes
-    // neither the pointer nor the keyboard.
-    let covered = s.call_drawn_here();
-    let (slot, main) = if covered { (slot.inert(), main.inert()) } else { (slot, main) };
+    let under = covered || settings.is_some();
+    let (slot, main) = if under { (slot.inert(), main.inert()) } else { (slot, main) };
     let window = row()
         .key("root")
         .w_full()
         .fill(t.canvas)
         .child(slot)
         .child(main)
-        .children((!shell.collapsed && !covered).then(|| resize_handle(shell.sidebar_w)));
+        .children((!shell.collapsed && !under).then(|| resize_handle(shell.sidebar_w)))
+        .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))));
     // An observer says so along the bottom; offline (scenes, snaps) there
     // is no bar.
     let whole = match status::view(&s.m.read().status) {
@@ -84,9 +105,12 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // it floats over them, under the layers; a sidebar row being dragged
     // has its name over everything.
     whole
+        .children(floating)
         .children(crate::call::view::view(s, [width, height]))
+        .children((covered && s.ui.layers.lightbox.is_none()).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten())
         .children(crate::palette::view(s))
         .children(crate::layers::view(s, [width, height]))
+        .children(crate::menus::field::view(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
 }
@@ -109,9 +133,12 @@ pub(crate) fn resize_handle(width: f32) -> El {
 /// How far up the main pane's foot the notice sits: over the composer
 /// when the open chat shows one, and over the composer's own toast (a
 /// send that failed) while that shows, as the composer's toast sits over
-/// the box.
+/// the box; over a call, above its control bar.
 fn notice_foot(s: &Teams, cx: &mut Cx<Teams>) -> f32 {
     const GAP: f32 = 12.0;
+    if s.call_drawn_here() {
+        return if s.m.read().call.call.is_some() { crate::call::view::BAR_H + GAP } else { GAP };
+    }
     if s.ui.shell.view != AppView::Chat || s.open_id(Pane::Main).is_none() || s.ui.files.is_some() {
         return GAP;
     }

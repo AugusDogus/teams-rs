@@ -2,11 +2,14 @@
 //! applies teams-model's numbers: a popover arrives from its trigger (a
 //! 150 ms fade on a strong ease-out, travelling 4 points to rest), a
 //! dialog rises in place under its fading scrim (220 ms, 16 points), and
-//! exits are instant (whoever closes one commits instantly, `Tx::instant`).
-//! Under reduced motion travel is dropped (rune does that for every
-//! transition), and the activity spinner breathes in opacity instead of
-//! turning: rune stills loops then, so the breathing is stepped by the
-//! poll's clock ([`Teams::breathe`]).
+//! exits are instant (whoever closes one commits instantly, `Tx::instant`,
+//! and the exit itself takes a millisecond, for the paths that can't).
+//! Under reduced motion travel is dropped and what is left is a fade
+//! (rune does that for every transition, its fade rune-motion's
+//! `REDUCED_FADE`, 180 ms: the GPUI app's is 90 ms, a length rune leaves
+//! no app to choose), and the activity spinner breathes in opacity
+//! instead of turning: rune stills loops then, so the breathing is
+//! stepped by the poll's clock ([`Teams::breathe`]).
 
 use std::cell::Cell;
 
@@ -24,10 +27,15 @@ pub const POP_TRAVEL: f32 = 4.0;
 const BREATH: f64 = 1.4;
 const BREATH_STEP: f64 = 1.0 / 30.0;
 
-/// The enter springs at `entrance`'s length; an exit is never seen (it
-/// lands in an instant commit), so it is the shortest rune has.
+/// How long an exit takes: a millisecond, gone by the next frame. Most
+/// dismissals commit instantly (`Tx::instant`), but rune hands a modal's
+/// own dismissal (Escape while focus is in it) no `Tx`, and its exit
+/// would otherwise fade over rune's shortest, 100 ms.
+const EXIT: Spring = Spring::new(0.001, 0.0);
+
+/// The enter springs at `entrance`'s length, and the exit at once.
 fn springs(entrance: std::time::Duration) -> SpringPair {
-    SpringPair::new(Spring::new(entrance.as_secs_f32(), 0.0), rune::tok::motion::INSTANT_EXIT)
+    SpringPair::new(Spring::new(entrance.as_secs_f32(), 0.0), EXIT)
 }
 
 /// A popover arriving from its trigger: it fades in while travelling
@@ -99,6 +107,7 @@ mod tests {
         assert_eq!(pop.springs.enter.duration, 0.15);
         assert_eq!((pop.insertion.offset.y, pop.insertion.opacity), (-POP_TRAVEL, 0.0));
         assert_eq!(pop.removal.offset.y, 0.0, "nothing travels on the way out");
+        assert!(pop.springs.exit.duration <= 0.001, "nor fades");
         let modal = modal_in();
         assert_eq!((modal.springs.enter.duration, modal.insertion.offset.y, modal.insertion.opacity), (0.22, MODAL_RISE, 0.0));
     }

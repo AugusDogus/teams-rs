@@ -1,7 +1,9 @@
 //! The status line: what kind of copy this window is (and why it isn't
 //! live when it was asked to be), whether it reaches the service, and when
 //! the sidebar was last refreshed, so an observer beside the GPUI app is
-//! never taken for it.
+//! never taken for it. The live copy is the GPUI app's own window, which
+//! has no such bar: a refresh that fails says so in the notice instead
+//! (`Teams::on_updates`).
 
 use rune::{El, col, el, row, text};
 
@@ -74,12 +76,12 @@ impl Status {
         }
     }
 
-    /// The line's text, when one shows.
+    /// The line's text, when one shows: an observer's (offline and the
+    /// live copy show none).
     pub fn line(&self) -> Option<String> {
         let (mut parts, link) = match self {
-            Status::Offline => return None,
+            Status::Offline | Status::Live(_) => return None,
             Status::Observer(link) => (vec!["Observer, read-only".to_owned()], link),
-            Status::Live(link) => (vec!["Live".to_owned()], link),
         };
         match (&link.failed, link.refreshed.is_some() || link.partial.is_some()) {
             (Some(failed), _) => parts.push(format!("offline: {failed}")),

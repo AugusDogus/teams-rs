@@ -24,10 +24,10 @@ pub(super) const CONTENT_MAX_W: f32 = 760.0;
 /// The content's padding at each side.
 const CONTENT_PAD: f32 = 32.0;
 
-/// The window while the settings show: the page beside its sidebar, an
-/// observer's status bar under them, the notice over the page's foot, the
-/// pickers' lists and the layers over it all.
-pub fn window(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size: [f32; 2]) -> El {
+/// The page beside its sidebar, and what floats over it (a select's open
+/// list), to be drawn over the window (`view::root`), whose status bar
+/// and layers stay over and under it as ever.
+pub fn page(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size: [f32; 2]) -> (El, Vec<El>) {
     let [width, height] = size;
     let sidebar_w = s.ui.shell.sidebar_w;
     let content_w = (width - sidebar_w - 1.0 - 2.0 * CONTENT_PAD).clamp(0.0, CONTENT_MAX_W);
@@ -40,16 +40,11 @@ pub fn window(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size:
     };
     let page_row = row()
         .key("settings")
-        .w_full()
         .fill(t.canvas)
         .child(sidebar(s, page, t, height))
         .child(content(s, page, t, body))
         .child(crate::view::resize_handle(sidebar_w));
-    let whole = match crate::status::view(&s.m.read().status) {
-        None => page_row.h_full(),
-        Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(page_row.grow(1.0).min_h(0.0)).child(bar),
-    };
-    whole.children(floating).children(crate::layers::view(s, size))
+    (page_row, floating)
 }
 
 /// The sidebar: a strip to drag the window by, the search field, the

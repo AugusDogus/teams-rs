@@ -316,8 +316,7 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
         let (ask, ask_name) = (uid.clone(), line.title.clone());
         let anchor = avatar
             .key(under.clone())
-            .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside))
-            .hover_delays(crate::profile::OPEN_AFTER, crate::profile::GRACE);
+            .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside));
         avatar = el().child(anchor).on_hover_change(move |s: &mut Teams, inside, _| {
             if inside && ask != s.m.me.id {
                 s.ensure_people_card(&ask, &ask_name);

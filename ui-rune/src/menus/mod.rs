@@ -2,10 +2,12 @@
 //! (`layers.rs`), as the GPUI app's: a sidebar row's (`sidebar`), a
 //! message's and a link's (`message`), an open group's members
 //! (`members`), my presence's and its duration (`presence`), and the
-//! dialogs they open (`dialogs`). Their looks are `crate::menu`'s; their
-//! writes go through the gate in `crate::notice`.
+//! dialogs they open (`dialogs`), and a text field's menu (`field`, no
+//! layer). Their looks are `crate::menu`'s; their writes go through the
+//! gate in `crate::notice`.
 
 pub mod dialogs;
+pub mod field;
 pub mod members;
 pub mod message;
 pub mod presence;
@@ -37,6 +39,8 @@ pub struct MenusUi {
     /// How many saves to Downloads are on their way: the notice saying
     /// so stays up until they are done (`downloads.rs`).
     pub downloads_active: usize,
+    /// A text field's menu (`field.rs`).
+    pub field_menu: Option<field::FieldMenu>,
 }
 
 impl Default for MenusUi {
@@ -48,6 +52,7 @@ impl Default for MenusUi {
             status_note: TextEdit::new(""),
             profile_hover: Default::default(),
             downloads_active: 0,
+            field_menu: None,
         }
     }
 }

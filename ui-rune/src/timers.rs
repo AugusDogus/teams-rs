@@ -100,6 +100,11 @@ pub enum Timer {
     Recordings,
     /// A channel's or a team's mute for a while may have run out.
     MuteOver,
+    /// The pointer may have rested on an avatar long enough for its card.
+    ProfileOpen,
+    /// The pointer may have stayed off a card and its avatar long enough
+    /// for it to close.
+    ProfileGrace,
 }
 
 /// The armed timers, by when they fire.
@@ -162,6 +167,8 @@ impl Teams {
                 Timer::MeetingClock => self.tick_meeting_clock(),
                 Timer::Recordings => self.tick_recordings(),
                 Timer::MuteOver => self.prune_mutes(),
+                Timer::ProfileOpen => self.profile_open_due(now),
+                Timer::ProfileGrace => self.profile_grace_due(now),
             };
         }
         changed

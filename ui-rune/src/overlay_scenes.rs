@@ -195,6 +195,22 @@ pub fn notice(s: &mut Teams) {
     s.toggle_chat_mute(DESIGN_REVIEW);
 }
 
+/// The composer's menu from a right-click on its box, a word of its draft
+/// selected.
+pub fn field_menu(s: &mut Teams) {
+    *s = base();
+    let edit = &mut s.composer_mut(Pane::Main).edit;
+    edit.replace_text("See you at the review");
+    edit.set_selection(15, 21);
+    s.open_field_menu(crate::menus::field::Field::Composer(Pane::Main), (560.0, 600.0));
+}
+
+/// A notice over a call of four, above its controls.
+pub fn call_notice(s: &mut Teams) {
+    crate::call::scenes::call_4(s);
+    s.notify("Saved /fx/Downloads/plan.txt");
+}
+
 fn person(id: &str, name: &str, email: &str) -> Person {
     Person { object_id: id.to_owned(), display_name: name.to_owned(), email: Some(email.to_owned()) }
 }

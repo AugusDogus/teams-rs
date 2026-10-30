@@ -30,7 +30,8 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
         CallPopover::Video(preview) => (video_panel(s, call, preview.as_ref().map(|(_, feed)| feed), t), "call-mic-pill"),
         CallPopover::Reactions => (reactions(s, t), "call-share-pill"),
     };
-    Some(panel.on_press(|_: &mut Teams| {}).anchored_fit(anchor, Side::Top, Align::Start, 8.0))
+    // Up from its pill, 4 points (the GPUI app's `pop_in(.., 0, 4)`).
+    Some(panel.on_press(|_: &mut Teams| {}).transition(crate::motion::pop_in(0.0, crate::motion::POP_TRAVEL)).anchored_fit(anchor, Side::Top, Align::Start, 8.0))
 }
 
 fn panel(key: &str, w: f32, t: &Look) -> El {
@@ -151,5 +152,12 @@ fn reactions(s: &Teams, t: &Look) -> El {
 /// The reaction we sent, large over the stage's corner while it floats.
 pub fn float(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
     let (name, _) = call.reaction.as_ref()?;
-    Some(col().key("call-reaction-float").pin(Some(24.0), None, None, Some(24.0)).child(crate::reactions::chips::face(name, 56.0, &s.m.read().emoji, &s.m.read().media, t)))
+    // It rises 12 points as it comes (`call-reaction-float`).
+    Some(
+        col()
+            .key("call-reaction-float")
+            .pin(Some(24.0), None, None, Some(24.0))
+            .transition(crate::motion::pop_in(0.0, 12.0))
+            .child(crate::reactions::chips::face(name, 56.0, &s.m.read().emoji, &s.m.read().media, t)),
+    )
 }

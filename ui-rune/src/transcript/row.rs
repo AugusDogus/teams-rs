@@ -198,8 +198,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     let (ask, ask_name) = (who.clone(), name.clone());
     let avatar = avatar
         .key(anchor)
-        .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside))
-        .hover_delays(crate::profile::OPEN_AFTER, crate::profile::GRACE);
+        .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside));
     let avatar = col().child(avatar).on_hover_change(move |s: &mut Teams, inside, _| {
         if inside && !ask.is_empty() && ask != s.m.read().me.id {
             s.ensure_people_card(&ask, &ask_name);

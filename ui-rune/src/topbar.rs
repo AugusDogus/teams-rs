@@ -75,7 +75,7 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
         let (person, name) = (id.clone(), chat.title.clone());
         let call = small_button("dm-call-btn", &icons::PHONE, t).ml(6.0).on_press(move |s: &mut Teams| s.start_direct_call(&person, Some(name.clone())));
         let conv = chat.id.clone();
-        let add = small_button("dm-add-people-btn", &icons::USERS, t).on_press(move |s: &mut Teams| s.open_add_people(&conv));
+        let add = small_button("dm-add-people-btn", &icons::USERS, t).help("Add people").on_press(move |s: &mut Teams| s.open_add_people(&conv));
         return Some(row().ml(10.0).gap(6.0).items_center().child(presence).child(call).child(add));
     }
     if chat.group_id.is_some() && model.sidebar.team_of(&chat.id).is_some() {

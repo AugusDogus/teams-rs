@@ -5,7 +5,7 @@
 //! (`Overlay::popover`), for the pickers, the picture's menu, the toast and
 //! the lists over reactions.
 
-use rune::{Cursor, El, PointerPress, Shadow, TextStyle, Tx, col, el, text};
+use rune::{Cursor, Drag, El, PointerPress, Shadow, TextStyle, Tx, col, el, text};
 
 use crate::layers::Layer;
 use crate::look::{self, Look};
@@ -26,16 +26,22 @@ pub fn glass(el: El, t: &Look) -> El {
 
 /// `panel` over a transparent backdrop the size of the window, as the
 /// GPUI app's popovers float: a press anywhere off the panel, either
-/// button, closes `layer`; one on the panel stays the panel's. The
-/// keyboard isn't held (a popover is no modal): Escape reaches the
-/// window's chain, which closes the topmost layer.
+/// button, closes `layer` (on the press itself, as `menu::popover`'s);
+/// one on the panel stays the panel's. The keyboard isn't held (a
+/// popover is no modal): Escape reaches the window's chain, which closes
+/// the topmost layer. It arrives as the GPUI app's popovers do, coming
+/// down 4 points (`motion::pop_in`, the backdrop carrying the panel in),
+/// and goes at once.
 pub fn popover(key: &str, layer: Layer, panel: El) -> El {
     col()
         .key(key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            tx.instant();
-            s.close_layer(layer);
+        .transition(crate::motion::pop_in(0.0, -crate::motion::POP_TRAVEL))
+        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| {
+            crate::menu::on_press_down(d, tx, |tx| {
+                tx.instant();
+                s.close_layer(layer);
+            })
         })
         .on_secondary_press(move |s: &mut Teams, _: PointerPress, tx: &mut Tx| {
             tx.instant();

@@ -1,0 +1,302 @@
+//! More of the P1 parity gaps, over the synthetic fixtures: the live
+//! copy's window without a status bar and its failed refreshes in the
+//! notice, the notice over a call, the profile card's hover intent (the
+//! instant window and the swap), the 1:1 header's tooltip, places kept
+//! through other views and the settings, entrances (the lightbox, the
+//! card, the call's menus) and backdrops closing on the press, and a text
+//! field's menu. An online window here is given a runtime that is never
+//! driven, so nothing goes out; the answers are fed in by hand.
+
+use rune::{Key, Mods, Runtime};
+use teams_model::AppView;
+use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, press, settle, tap};
+use teams_rune::{Pane, Role, Teams};
+
+const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+fn signed_in() -> Teams {
+    let mut s = fixtures();
+    s.m.me = fixture_me();
+    s
+}
+
+fn chat(id: &str) -> Teams {
+    let mut s = signed_in();
+    s.open(Pane::Main, id, None);
+    s
+}
+
+fn wait(rt: &mut Runtime<Teams>, secs: f64) {
+    let steps = (secs * 60.0).ceil() as usize;
+    for _ in 0..steps {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn the_live_copy_has_no_status_bar_and_says_a_failed_refresh_in_the_notice() {
+    let (s, _net) = testing::online_as(chat(DESIGN_REVIEW), Role::Live);
+    let mut rt = shown(s);
+    assert!(rt.find("status").is_none(), "the GPUI app's window has no status bar");
+    rt.update_if(|s, _| s.on_updates(false, Err(anyhow::anyhow!("updates request failed"))));
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), Some("Failed to load chats: updates request failed"), "a silent poll's too");
+    assert!(rt.find("status").is_none());
+
+    // An observer keeps its bar, which says it; no notice.
+    let (s, _net) = testing::online_as(chat(DESIGN_REVIEW), Role::Observer { live_refused: None });
+    let mut rt = shown(s);
+    rt.update_if(|s, _| s.on_updates(false, Err(anyhow::anyhow!("updates request failed"))));
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), None);
+    let line = element(&rt, "status-text").text.unwrap_or_default();
+    assert!(line.starts_with("Observer, read-only · offline: updates request failed at "), "{line}");
+}
+
+#[test]
+fn the_notice_shows_over_a_call_above_its_controls_and_over_the_pre_join_screen() {
+    let (s, _call) = testing::calls::call_of(2);
+    let mut rt = shown(s);
+    rt.update(|s, _| s.notify("Saved /fx/Downloads/plan.txt"));
+    settle(&mut rt);
+    let notice = element(&rt, "notice");
+    let surface = element(&rt, "call-surface").rect;
+    assert!(!notice.inert, "it takes the pointer: its close works");
+    let foot = surface[1] + surface[3] - teams_rune::call::view::BAR_H;
+    assert!(notice.rect[1] + notice.rect[3] <= foot, "above the control bar: {:?} {surface:?}", notice.rect);
+    let (x, y) = rt.find("notice-close").unwrap_or_else(|| panic!("its close"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), None, "closed from over the call");
+
+    let (s, _dialer) = testing::calls::prejoin();
+    let mut rt = shown(s);
+    rt.update(|s, _| s.notify("Saved /fx/Downloads/plan.txt"));
+    settle(&mut rt);
+    assert!(!element(&rt, "notice").inert);
+    let card = element(&rt, "prejoin-card").rect;
+    let notice = element(&rt, "notice").rect;
+    assert!(notice[1] >= card[1] + card[3], "under the pre-join card, at the window's foot: {notice:?} {card:?}");
+}
+
+#[test]
+fn a_card_opens_at_once_just_after_another_closed_and_follows_the_pointer_between_avatars() {
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    let (mira, tomas) = ("person-anchor-fx-mira", "person-anchor-fx-tomas");
+    let at = |rt: &Runtime<Teams>, key: &str| rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    let open = |rt: &Runtime<Teams>| rt.state.ui.layers.profile_card.as_ref().map(|c| c.user_id.clone());
+
+    let (x, y) = at(&rt, mira);
+    rt.pointer_move(x, y);
+    wait(&mut rt, 0.3);
+    assert_eq!(open(&rt), None, "a brush opens nothing");
+    wait(&mut rt, 0.3);
+    assert_eq!(open(&rt).as_deref(), Some("fx-mira"), "after 550 ms");
+
+    // Straight onto Tomas's avatar: his card in hers' place, at once.
+    let (x, y) = at(&rt, tomas);
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(open(&rt).as_deref(), Some("fx-tomas"), "swapped at once");
+
+    // Off both: it goes after the grace; back on Mira's within 400 ms of
+    // that, hers opens with no wait.
+    rt.pointer_move(5.0, 700.0);
+    wait(&mut rt, 0.2);
+    assert_eq!(open(&rt).as_deref(), Some("fx-tomas"), "within the grace");
+    wait(&mut rt, 0.1);
+    assert_eq!(open(&rt), None, "gone");
+    let (x, y) = at(&rt, mira);
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(open(&rt).as_deref(), Some("fx-mira"), "in the instant window");
+
+    // Past the window the wait is back.
+    rt.pointer_move(5.0, 700.0);
+    wait(&mut rt, 0.8);
+    assert_eq!(open(&rt), None);
+    let (x, y) = at(&rt, tomas);
+    rt.pointer_move(x, y);
+    wait(&mut rt, 0.3);
+    assert_eq!(open(&rt), None, "the wait again");
+    wait(&mut rt, 0.3);
+    assert_eq!(open(&rt).as_deref(), Some("fx-tomas"));
+}
+
+#[test]
+fn a_one_to_one_headers_add_people_says_what_it_does() {
+    let rt = shown(chat(MIRA));
+    assert_eq!(element(&rt, "dm-add-people-btn").help.as_deref(), Some("Add people"));
+}
+
+/// Scroll the open chat's transcript a few screens up into its history;
+/// where its rows then sit.
+fn scrolled_up(rt: &mut Runtime<Teams>) -> f32 {
+    let (x, y) = rt.find("transcript").unwrap_or_else(|| panic!("no transcript"));
+    for _ in 0..6 {
+        rt.wheel(x, y, 200.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(rt);
+    let rows = element(rt, "messages").rect;
+    let viewport = element(rt, "transcript").rect;
+    assert!(rows[1] + rows[3] > viewport[1] + viewport[3] + 100.0, "scrolled up into the history");
+    rows[1]
+}
+
+#[test]
+fn the_transcript_keeps_its_place_through_the_other_views_and_the_settings() {
+    let mut rt = shown(signed_in());
+    tap(&mut rt, &format!("c-{MIRA}"));
+    settle(&mut rt);
+    let before = scrolled_up(&mut rt);
+    for (name, view) in [("Calendar", AppView::Calendar), ("Activity", AppView::Activity), ("Recordings", AppView::Recordings)] {
+        rt.update(move |s, _| s.show_view(view));
+        settle(&mut rt);
+        let hidden = element(&rt, "transcript");
+        assert!(hidden.inert, "{name}: laid out under it, out of reach");
+        rt.update(|s, _| s.show_view(AppView::Chat));
+        settle(&mut rt);
+        assert_eq!(element(&rt, "messages").rect[1], before, "{name}: the reading position kept");
+    }
+    rt.update(|s, _| s.open_settings());
+    settle(&mut rt);
+    assert!(element(&rt, "sidebar-filter").inert && element(&rt, "transcript").inert, "the window under the page, out of reach");
+    assert!(!element(&rt, "settings-search").inert);
+    rt.update(|s, _| s.close_settings());
+    settle(&mut rt);
+    assert_eq!(element(&rt, "messages").rect[1], before, "the reading position kept through the settings");
+
+    // The calendar's grid keeps its hour through the settings too.
+    rt.update(|s, _| s.show_view(AppView::Calendar));
+    settle(&mut rt);
+    let (x, y) = rt.find("cal-body").unwrap_or_else(|| panic!("the grid"));
+    for _ in 0..4 {
+        rt.wheel(x, y, -200.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let grid = element(&rt, "cal-grid").rect[1];
+    rt.update(|s, _| s.open_settings());
+    settle(&mut rt);
+    rt.update(|s, _| s.close_settings());
+    settle(&mut rt);
+    assert_eq!(element(&rt, "cal-grid").rect[1], grid);
+}
+
+#[test]
+fn a_popovers_backdrop_closes_it_on_the_press_itself() {
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    let (x, y) = rt.find(&format!("c-{MIRA}")).unwrap_or_default();
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.sidebar_menu.is_some());
+    rt.pointer_move(900.0, 600.0);
+    rt.pointer_down(900.0, 600.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.ui.layers.sidebar_menu.is_none() && rt.find("sidebar-menu").is_none(), "closed before the release");
+    rt.pointer_up(900.0, 600.0);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn the_lightbox_the_card_and_the_calls_menus_arrive_as_the_gpui_apps_do() {
+    // The lightbox: the dark fades in as the picture rises into place,
+    // the dark reaching above the window so it never shows a gap.
+    let mut rt = shown(testing::pictures());
+    rt.update(|s, _| s.open_lightbox("fx-img-2"));
+    rt.frame(1.0 / 60.0);
+    let (backdrop, picture) = (element(&rt, "lightbox"), element(&rt, "lightbox-img"));
+    assert!(backdrop.opacity < 1.0 && picture.moving, "it fades in, rising");
+    assert!(picture.rect[1] > picture.target[1] + 0.1, "from below its rest: {:?} {:?}", picture.rect, picture.target);
+    settle(&mut rt);
+    let backdrop = element(&rt, "lightbox").rect;
+    assert!(backdrop[1] <= 0.0 && backdrop[1] + backdrop[3] >= 759.0, "the whole window dark: {backdrop:?}");
+    // Escape reaches the lightbox's modal, whose dismissal rune runs
+    // with no commit of ours to make instant: the exit itself is.
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("lightbox").is_none(), "it goes at once");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.elements().iter().all(|e| !e.exiting), "nothing left fading by the next frame");
+
+    // A person's card comes down into place.
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    rt.update(|s, _| s.open_profile("fx-lena", "Lena Hoffmann", "chat-title"));
+    rt.frame(1.0 / 60.0);
+    let card = element(&rt, "profile-card");
+    assert!(card.moving && card.rect[1] < card.target[1] - 0.1, "from above: {:?} {:?}", card.rect, card.target);
+
+    // A call's menu comes up from its pill.
+    let (s, _call) = testing::calls::call_of(2);
+    let mut rt = shown(s);
+    rt.update(|s, _| s.toggle_call_popover("reactions"));
+    rt.frame(1.0 / 60.0);
+    let menu = element(&rt, "call-reactions");
+    assert!(menu.moving && menu.rect[1] > menu.target[1] + 0.1, "from below: {:?} {:?}", menu.rect, menu.target);
+}
+
+/// A right-click in the middle of the element keyed `key`, and the frame
+/// after it.
+fn right_click(rt: &mut Runtime<Teams>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|s, _| {
+        let edit = &mut s.composer_mut(Pane::Main).edit;
+        edit.replace_text("hello world");
+        edit.set_selection(6, 11);
+    });
+    settle(&mut rt);
+    right_click(&mut rt, "composer-input");
+    assert!(rt.find("field-menu").is_some(), "at the pointer");
+    let labels: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("field-menu")).filter_map(|e| e.text).collect();
+    assert_eq!(labels, ["Cut", "Copy", "Paste", "Select All"], "gpui-component's menu, a separator before Select All");
+    tap(&mut rt, "field-copy");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("world"));
+    assert!(rt.find("field-menu").is_none(), "closed at once");
+
+    right_click(&mut rt, "composer-input");
+    tap(&mut rt, "field-cut");
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, "hello ");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("world"));
+
+    // With nothing selected, Cut and Copy do nothing.
+    right_click(&mut rt, "composer-input");
+    tap(&mut rt, "field-copy");
+    assert!(rt.find("field-menu").is_some(), "a dim row keeps the menu");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("field-menu").is_none(), "Escape closes it");
+
+    right_click(&mut rt, "composer-input");
+    tap(&mut rt, "field-select-all");
+    assert_eq!(rt.state.composer(Pane::Main).edit.selected(), "hello ");
+
+    // Paste into the sidebar's filter, which filters as typing would.
+    clipboard.set_text("Mira");
+    let rows = testing::keys(&rt, "c-").len();
+    right_click(&mut rt, "sidebar-filter");
+    tap(&mut rt, "field-paste");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.shell.filter.text, "Mira");
+    assert!(rt.find(&format!("c-{MIRA}")).is_some() && testing::keys(&rt, "c-").len() < rows, "the list filtered");
+}
