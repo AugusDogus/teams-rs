@@ -227,15 +227,15 @@ mod tests {
     use super::*;
 
     fn people() -> Vec<Mention> {
-        vec![Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() }, Mention { name: "Julian".into(), mri: "8:orgid:ko".into() }]
+        vec![Mention { name: "Lena Hoffmann".into(), mri: "8:orgid:fx-lena".into() }, Mention { name: "Lena".into(), mri: "8:orgid:fx-lena".into() }]
     }
 
     #[test]
     fn backspace_trims_a_mention_to_its_first_name_then_takes_it_out() {
         use ChipBackspace::*;
         let people = people();
-        let text = "hey @Julian Ashford and @Julian [image 2]";
-        assert_eq!(backspace_into_chip(text, 18, &people), Some(Replace(4..18, "@Julian".to_string())));
+        let text = "hey @Lena Hoffmann and @Lena [image 2]";
+        assert_eq!(backspace_into_chip(text, 18, &people), Some(Replace(4..18, "@Lena".to_string())));
         assert_eq!(backspace_into_chip(text, 28, &people), Some(Replace(23..28, String::new())));
         assert_eq!(backspace_into_chip(text, 38, &people), Some(RemoveImage(29..38, 2)));
         // Elsewhere, Backspace is the box's own.
@@ -246,11 +246,11 @@ mod tests {
 
     #[test]
     fn a_mention_trimmed_to_its_first_name_stays_picked_for_the_same_person() {
-        let mut picked = vec![Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() }];
-        trimmed_mention("hey @Julian Ashford", &(4..18), "@Julian", &mut picked);
-        assert_eq!(picked[1], Mention { name: "Julian".into(), mri: "8:orgid:ko".into() });
+        let mut picked = vec![Mention { name: "Lena Hoffmann".into(), mri: "8:orgid:fx-lena".into() }];
+        trimmed_mention("hey @Lena Hoffmann", &(4..18), "@Lena", &mut picked);
+        assert_eq!(picked[1], Mention { name: "Lena".into(), mri: "8:orgid:fx-lena".into() });
         // Taken out whole, nobody new is picked.
-        trimmed_mention("hey @Julian", &(4..9), "", &mut picked);
+        trimmed_mention("hey @Lena", &(4..9), "", &mut picked);
         assert_eq!(picked.len(), 2);
     }
 
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(mention_query("@", 1), Some((0, "")));
         assert_eq!(mention_query("mail me@ka", 10), None);
         assert_eq!(mention_query("@ka\nnext", 8), None);
-        assert_eq!(mention_query("hi @Julian Os", 11), Some((3, "Julian Os")));
+        assert_eq!(mention_query("hi @Lena Ho", 11), Some((3, "Lena Ho")));
     }
 
     #[test]

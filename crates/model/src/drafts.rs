@@ -6,7 +6,6 @@
 //! one sent.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 /// The drafts' file in the cache.
 pub const FILE: &str = "drafts.json";
@@ -98,7 +97,11 @@ impl Drafts {
     /// [`Drafts::persist`] to [`FILE`] in `dir`, written whole or not at
     /// all (`store::write_atomic`). Whether anything was written; on an
     /// error nothing was, and the changes are kept for the next write.
-    pub fn persist_in(&mut self, dir: &Path) -> std::io::Result<bool> {
+    /// For tests on directories of their own: it writes past
+    /// `store::persists`, so an app writes its drafts through `persist`
+    /// and `store::save`, which a test copy or a read-only one refuses.
+    #[cfg(test)]
+    pub fn persist_in(&mut self, dir: &std::path::Path) -> std::io::Result<bool> {
         if !self.is_dirty() {
             return Ok(false);
         }

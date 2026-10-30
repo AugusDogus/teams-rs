@@ -10,7 +10,7 @@ pub const NOTIFY_EVERY: Duration = Duration::from_secs(20);
 /// A typist drops out this long after their last typing push.
 pub const TYPIST_TIMEOUT: Duration = Duration::from_secs(22);
 
-/// "Henry" of "Henry Langford": the indicator names people by first name.
+/// "Lena" of "Lena Hoffmann": the indicator names people by first name.
 pub fn first_name(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or(name)
 }
