@@ -215,9 +215,13 @@ impl Teams {
         }
     }
 
-    /// Whether the camera's matting weights are here: elsewhere than in a
-    /// live copy with calls, a background is only a setting.
+    /// Whether the camera's matting weights are here: the live copy asks
+    /// teams-call; elsewhere a background is only a setting.
     fn matting_ready(&self) -> bool {
+        #[cfg(feature = "calls")]
+        if self.svc.live() {
+            return crate::call::live::matting_ready();
+        }
         true
     }
 

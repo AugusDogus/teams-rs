@@ -36,6 +36,14 @@ log = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 uuid = { version = "1", features = ["v4"] }
+# Calls (teams-call: signalling, WebRTC media, the camera, the screen and
+# audio), behind `calls`: without it the window shows calls (a meeting's
+# Join, a person's Call) and joins none, and links neither ort nor
+# whisper.
+teams-call = { path = "../crates/call", optional = true }
+
+[features]
+calls = ["dep:teams-call"]
 
 # The MCP test's OAuth client: its PKCE challenge (both are teams-mcp's
 # already, so the lockfile gains nothing).

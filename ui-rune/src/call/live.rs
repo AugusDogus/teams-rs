@@ -1,0 +1,305 @@
+//! Calls in the live copy, through teams-call (the `calls` feature): the
+//! warm calling session (prewarmed once the network starts), the calls
+//! placed to us (teams-call's incoming watch attaches to each and reports
+//! it ringing, so it is the live copy's alone), joining, the devices and
+//! the pre-join previews, and the camera's background weights. Nothing
+//! here is built for an observer or an offline window: `install` puts a
+//! dialer in only for the live copy, and `start` asks again.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rune::AppHandle;
+use teams_call::call::media::{self, CameraPreview, CameraSource, MediaOptions, MicPreview, MicSource, VideoFrame};
+use teams_call::call::{CallHandle, CallState, CallingSession, Target};
+use teams_core::auth::TokenManager;
+use teams_model::call::Background;
+
+use crate::call::link::{CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, Participant, Preview};
+use crate::call::video::{Frame, FrameFeed, Pixels};
+use crate::services::Backend;
+use crate::state::Teams;
+
+/// The state of each call this process joined, for the wait on quit.
+static JOINED: Mutex<Vec<tokio::sync::watch::Receiver<CallState>>> = Mutex::new(Vec::new());
+
+fn over(state: &CallState) -> bool {
+    matches!(state, CallState::Ended | CallState::Failed(_))
+}
+
+/// Keep `handle`'s state for the wait on quit.
+fn note_joined(handle: &CallHandle) {
+    if let Ok(mut joined) = JOINED.lock() {
+        joined.retain(|s| !over(&s.borrow()));
+        joined.push(handle.state_watch());
+    }
+}
+
+/// The window has closed: a call still up then was left as its handle
+/// went with the window's state. Wait (five seconds at most each) for
+/// the service to have been told, so the process doesn't end first and
+/// leave us in the call as a ghost (the GPUI app's `leave_and_wait` on
+/// quit).
+pub fn wait_for_leaves(rt: &tokio::runtime::Runtime) {
+    let joined = JOINED.lock().map(|mut j| std::mem::take(&mut *j)).unwrap_or_default();
+    for mut state in joined {
+        if over(&state.borrow()) {
+            continue;
+        }
+        let left = rt.block_on(tokio::time::timeout(Duration::from_secs(5), async move {
+            while !over(&state.borrow()) {
+                if state.changed().await.is_err() {
+                    break;
+                }
+            }
+        }));
+        if left.is_err() {
+            log::warn!("quitting: a call wasn't confirmed left within five seconds");
+        }
+    }
+}
+
+/// The live copy's dialer: what joining needs, and the warm session.
+pub struct LiveDialer {
+    rt: tokio::runtime::Handle,
+    tokens: Arc<TokenManager>,
+    me: (String, String),
+    calling: Arc<CallingSession>,
+    record_calls: bool,
+}
+
+/// Put the live dialer in, when `s` is the live copy (never an observer's
+/// or an offline window's).
+pub fn install(s: &mut Teams) {
+    let Backend::Online(online) = &s.svc.backend else { return };
+    if !s.svc.live() {
+        return;
+    }
+    let dialer = LiveDialer {
+        rt: online.rt.clone(),
+        tokens: online.client.tokens().clone(),
+        me: (s.m.me.id.clone(), s.m.me.name.clone()),
+        calling: CallingSession::new(),
+        record_calls: s.m.prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none(),
+    };
+    s.m.call.dialer = Some(Box::new(dialer));
+}
+
+/// The network started: the live copy warms its calling session, so the
+/// first join is fast, and takes the calls placed to us through it.
+pub fn start(app: &AppHandle<Teams>) {
+    let handle = app.clone();
+    app.update(move |s, _| {
+        if !s.svc.live() {
+            return;
+        }
+        let Some((rt, tokens, calling)) = s.m.call.dialer.as_ref().and_then(|d| d.live()).map(|d| (d.rt.clone(), d.tokens.clone(), d.calling.clone())) else { return };
+        calling.prewarm(&rt, tokens.clone());
+        let mut incoming = calling.watch_incoming(&rt, tokens);
+        rt.spawn(async move {
+            while let Some(invite) = incoming.recv().await {
+                handle.update(move |s, _| s.on_live_incoming(invite));
+            }
+        });
+    });
+}
+
+impl Teams {
+    /// A call placed to us: attached (and reported ringing) at once, as
+    /// the GPUI app's `on_incoming_call` does, then rung here.
+    fn on_live_incoming(&mut self, invite: teams_call::call::IncomingCall) {
+        if !self.svc.live() || self.m.call.call.is_some() || self.m.call.incoming.is_some() {
+            log::info!("incoming call while busy; not ringing here");
+            return;
+        }
+        let Some(dialer) = self.m.call.dialer.as_ref().and_then(|d| d.live()) else { return };
+        let media = MediaOptions { mic: MicSource::Default, muted: false, recorder: dialer.recorder(&invite.caller_name, None), ..MediaOptions::default() };
+        let (id, name) = dialer.me.clone();
+        let handle = teams_call::call::join_call(dialer.rt.clone(), dialer.tokens.clone(), id, name, Target::Incoming(Box::new(invite.clone())), media, Some(dialer.calling.clone()));
+        note_joined(&handle);
+        let link: Arc<dyn CallLink> = Arc::new(LiveCall { handle, camera: None });
+        self.on_incoming_call(invite.call_id, invite.caller_mri, invite.caller_name, link);
+    }
+}
+
+/// Whether the camera's background weights (and on an NVIDIA card its
+/// runtime) are here.
+pub fn matting_ready() -> bool {
+    teams_call::call::background::Plan::for_this_machine().ready()
+}
+
+impl LiveDialer {
+    fn recorder(&self, title: &str, thread: Option<String>) -> Option<teams_call::call::record::Recorder> {
+        if !self.record_calls {
+            return None;
+        }
+        let request = teams_call::call::record::Request { dir: teams_call::call::record::dir_for(title), title: title.to_owned(), thread, me: self.me.1.clone() };
+        teams_call::call::record::start(request)
+    }
+}
+
+/// A camera by its index in the picker's list (`None`: the first), or the
+/// test pattern `TEAMS_DEBUG_CAMERA=test` asks for.
+fn camera_source(device: Option<&str>) -> CameraSource {
+    if std::env::var("TEAMS_DEBUG_CAMERA").as_deref() == Ok("test") {
+        return CameraSource::TestPattern;
+    }
+    CameraSource::Device(device.and_then(|d| d.parse().ok()).unwrap_or(0))
+}
+
+impl Dialer for LiveDialer {
+    fn devices(&self) -> Devices {
+        let (inputs, outputs) = media::list_devices();
+        let device = |d: media::AudioDevice| Device { id: d.id, name: d.name };
+        Devices {
+            inputs: inputs.into_iter().map(device).collect(),
+            outputs: outputs.into_iter().map(device).collect(),
+            cameras: media::list_cameras().into_iter().map(|c| Device { id: c.index.to_string(), name: c.name }).collect(),
+        }
+    }
+
+    fn preview(&self, mic: Option<String>, mic_on: bool, camera: Option<(Option<String>, Background)>) -> Option<Arc<dyn Preview>> {
+        let mic = mic_on.then(|| MicPreview::start(mic));
+        let camera = camera.map(|(device, background)| CameraPreview::start(camera_source(device.as_deref()), background));
+        Some(Arc::new(LivePreview { mic: Mutex::new(mic), camera: Mutex::new(camera) }))
+    }
+
+    fn join(&self, target: &JoinTarget, choice: &JoinChoice) -> Result<Arc<dyn CallLink>, String> {
+        let target = match target {
+            JoinTarget::Link(url) => Target::parse(url).map_err(|e| format!("this meeting link isn't in a form the app understands yet ({e})"))?,
+            JoinTarget::Person(mri) => Target::Mri(mri.clone()),
+        };
+        let thread = target.thread_id();
+        let media = MediaOptions {
+            mic: MicSource::Default,
+            mic_device: choice.mic.clone(),
+            speaker_device: choice.speaker.clone(),
+            muted: choice.muted,
+            recorder: self.recorder(&choice.title, thread),
+            ..MediaOptions::default()
+        };
+        let (id, name) = self.me.clone();
+        let handle = teams_call::call::join_call(self.rt.clone(), self.tokens.clone(), id, name, target, media, Some(self.calling.clone()));
+        note_joined(&handle);
+        if let Some(background) = &choice.camera {
+            handle.set_camera(Some((camera_source(choice.camera_device.as_deref()), background.clone())));
+        }
+        Ok(Arc::new(LiveCall { handle, camera: choice.camera_device.clone() }))
+    }
+
+    fn joinable(&self, url: &str) -> Result<(), String> {
+        Target::parse(url).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    fn live(&self) -> Option<&LiveDialer> {
+        Some(self)
+    }
+}
+
+/// teams-call's handle as the window reads it, and the camera the
+/// pre-join screen chose (the first one's otherwise).
+struct LiveCall {
+    handle: CallHandle,
+    camera: Option<String>,
+}
+
+/// A teams-call frame as the pump takes it.
+fn frame(f: VideoFrame) -> Frame {
+    Frame { width: f.width, height: f.height, seq: f.seq, pixels: Pixels::Bgra(f.bgra) }
+}
+
+impl FrameFeed for LiveCall {
+    fn frames(&self) -> Vec<(usize, Frame)> {
+        self.handle.video_frames().into_iter().map(|(slot, f)| (slot, frame(f))).collect()
+    }
+}
+
+impl CallLink for LiveCall {
+    fn status(&self) -> CallStatus {
+        match self.handle.state() {
+            CallState::Connecting => CallStatus::Connecting,
+            CallState::Ringing => CallStatus::Ringing,
+            CallState::Connected => CallStatus::Connected,
+            CallState::Ended => CallStatus::Ended,
+            CallState::Failed(e) => CallStatus::Failed(e),
+        }
+    }
+    fn roster(&self) -> Vec<Participant> {
+        self.handle
+            .roster()
+            .into_iter()
+            .map(|p| Participant { id: p.id, name: p.name, active: p.active, video_slot: p.video_slot, share_source: p.share_source, dominant: p.dominant, muted: p.muted })
+            .collect()
+    }
+    fn thread_id(&self) -> Option<String> {
+        self.handle.thread_id()
+    }
+    fn speaking(&self) -> bool {
+        self.handle.is_speaking()
+    }
+    fn remote_speaking(&self) -> bool {
+        self.handle.remote_speaking()
+    }
+    fn is_sharing(&self) -> bool {
+        self.handle.is_sharing()
+    }
+    fn set_camera(&self, camera: Option<Background>) {
+        self.handle.set_camera(camera.map(|b| (camera_source(self.camera.as_deref()), b)));
+    }
+    fn set_background(&self, background: Background) {
+        self.handle.set_background(background);
+    }
+    fn set_screen_share(&self, on: bool) {
+        self.handle.set_screen_share(on);
+    }
+    fn set_muted(&self, muted: bool) {
+        self.handle.set_muted(muted);
+    }
+    fn set_devices(&self, mic: Option<String>, speaker: Option<String>) {
+        self.handle.set_devices(mic, speaker);
+    }
+    fn react(&self, name: &str) {
+        self.handle.react(name);
+    }
+    fn add_participant(&self, mri: String, thread: String) {
+        self.handle.add_participant(mri, thread);
+    }
+    fn accept(&self) {
+        self.handle.accept();
+    }
+    fn reject(&self) {
+        self.handle.reject();
+    }
+    fn leave(&self) {
+        self.handle.leave();
+    }
+}
+
+/// The pre-join screen's microphone and camera previews.
+struct LivePreview {
+    mic: Mutex<Option<MicPreview>>,
+    camera: Mutex<Option<CameraPreview>>,
+}
+
+impl FrameFeed for LivePreview {
+    fn frames(&self) -> Vec<(usize, Frame)> {
+        let latest = self.camera.lock().ok().and_then(|c| c.as_ref().and_then(|c| c.frame()));
+        latest.map(|f| vec![(crate::call::video::LOCAL_PREVIEW, frame(f))]).unwrap_or_default()
+    }
+}
+
+impl Preview for LivePreview {
+    fn level(&self) -> f32 {
+        self.mic.lock().ok().and_then(|m| m.as_ref().map(|m| m.level())).unwrap_or(0.0)
+    }
+    fn speaking(&self) -> bool {
+        self.mic.lock().ok().and_then(|m| m.as_ref().map(|m| m.is_speaking())).unwrap_or(false)
+    }
+    fn set_background(&self, background: Background) {
+        if let Ok(c) = self.camera.lock()
+            && let Some(c) = c.as_ref()
+        {
+            c.set_background(background);
+        }
+    }
+}

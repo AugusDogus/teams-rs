@@ -247,10 +247,21 @@ fn run_online(app: rune::App<Teams>, wake: rune::Waker, (me, tenant): (Me, Strin
         .init(move || {
             let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).online(me, online).windowed(wake);
             s.m.tenant = tenant;
+            // The live copy joins calls through teams-call; an observer never.
+            #[cfg(feature = "calls")]
+            call::live::install(&mut s);
             s
         })
-        .on_ready(move |_| sync::start(&handle))
+        .on_ready(move |_| {
+            sync::start(&handle);
+            #[cfg(feature = "calls")]
+            call::live::start(&handle);
+        })
         .try_run();
+    // A call up when the window closed was left with it: the service is
+    // told before the runtime goes.
+    #[cfg(feature = "calls")]
+    call::live::wait_for_leaves(&rt);
     rt.shutdown_background();
     result
 }

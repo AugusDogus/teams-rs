@@ -27,6 +27,8 @@
 pub mod controls;
 pub mod incoming;
 pub mod link;
+#[cfg(feature = "calls")]
+pub mod live;
 pub mod people;
 pub mod popovers;
 pub mod prejoin;
@@ -448,9 +450,10 @@ impl Teams {
             log::warn!("a call rang in a window that doesn't take calls ({why:?}); not ringing");
             return;
         }
+        // Busy: the service rings our other clients; this one stays out
+        // of it (nothing declined).
         if self.m.call.call.is_some() || self.m.call.incoming.is_some() {
             log::info!("incoming call while busy; not ringing here");
-            link.reject();
             return;
         }
         let now = self.ui.clock.now();

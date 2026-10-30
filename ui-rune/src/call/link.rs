@@ -147,6 +147,11 @@ pub trait Dialer {
     fn join(&self, target: &JoinTarget, choice: &JoinChoice) -> Result<Arc<dyn CallLink>, String>;
     /// Whether `url` is a meeting link this window can join, and why not.
     fn joinable(&self, url: &str) -> Result<(), String>;
+    /// The live copy's dialer, when this is it.
+    #[cfg(feature = "calls")]
+    fn live(&self) -> Option<&crate::call::live::LiveDialer> {
+        None
+    }
 }
 
 /// What was asked of a [`FakeCall`], in order.

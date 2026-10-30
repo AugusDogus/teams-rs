@@ -15,12 +15,23 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+#[path = "../build/ort_dylibs.rs"]
+mod ort_dylibs;
+
 /// What an element inherits from the `<svg>` and `<g>`s around it.
 const INHERITED: [&str; 8] = ["fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-opacity"];
 /// The geometry each element keeps.
 const GEOMETRY: [&str; 13] = ["d", "x", "y", "width", "height", "rx", "cx", "cy", "r", "x1", "y1", "x2", "y2"];
 
 fn main() {
+    // With calls, teams-call's camera matting links ONNX Runtime, whose
+    // WebGPU provider loads Dawn as a shared object: staged beside the
+    // binary, as the GPUI app's build script stages it.
+    println!("cargo:rerun-if-env-changed=TEAMS_ORT_LIBS");
+    if std::env::var_os("CARGO_FEATURE_CALLS").is_some() {
+        let dawn = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") { "libwebgpu_dawn.dylib" } else { "libwebgpu_dawn.so" };
+        ort_dylibs::stage(&[dawn], &[]);
+    }
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     let ours = manifest.join("../assets/icons");
     let component = manifest.join("assets/icons");
