@@ -62,19 +62,33 @@ pub fn reply_card(reply: &ReplyContext, known: &[String], look: &Look) -> El {
 /// the service said where it is.
 pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, look: &Look) -> El {
     let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
-    let words = |w: String| text(w).font(FORWARD).color(look.tertiary);
-    let line = match names.get(&fwd.sender_id) {
+    // Turning accent under the pointer when it opens the original (the
+    // GPUI app's `hover(text_color(accent))`), its pieces lit together.
+    let opens = fwd.thread_id.is_some();
+    let words = |w: String| {
+        let piece = text(w).font(FORWARD).color(look.tertiary);
+        if opens { piece.group_color(look.accent) } else { piece }
+    };
+    let name = names.get(&fwd.sender_id);
+    let line = match name {
         // The name apart, drawn as a name.
         Some(name) if look.streamer => {
-            row().child(words("↪ Forwarded from ".to_owned())).child(look.name(name).font(FORWARD).color(look.tertiary)).children((!when.is_empty()).then(|| words(format!(" · {when}"))))
+            let shown = look.name(name).font(FORWARD).color(look.tertiary);
+            let shown = if opens { shown.group_color(look.accent) } else { shown };
+            row().child(words("↪ Forwarded from ".to_owned())).child(shown).children((!when.is_empty()).then(|| words(format!(" · {when}"))))
         }
         name => {
             let name = name.map_or("someone", String::as_str);
-            words(if when.is_empty() { format!("↪ Forwarded from {name}") } else { format!("↪ Forwarded from {name} · {when}") })
+            row().child(words(if when.is_empty() { format!("↪ Forwarded from {name}") } else { format!("↪ Forwarded from {name} · {when}") }))
         }
     };
+    let title = name.cloned().unwrap_or_else(|| "someone".to_owned());
     match (fwd.thread_id.clone(), fwd.message_id.clone()) {
-        (Some(conv), target) => line.cursor(Cursor::Pointer).on_press_tx(move |s: &mut Teams, tx| s.open_message(&conv, target.as_deref(), tx)),
+        (Some(conv), target) => line
+            .key("forwarded")
+            .hover_group()
+            .cursor(Cursor::Pointer)
+            .on_press_tx(move |s: &mut Teams, tx| s.open_message(&conv, target.as_deref(), Some(title.clone()), tx)),
         (None, _) => line,
     }
 }

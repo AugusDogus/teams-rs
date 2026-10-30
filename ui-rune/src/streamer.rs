@@ -39,6 +39,13 @@ impl Look {
         text(self.shown(name).into_owned()).blur(self.name_blur())
     }
 
+    /// A person's name in a list (who has seen a message, who reacted)
+    /// that can be selected and copied (the GPUI app's `selectable_name`);
+    /// in streamer mode [`Look::name`], which can't and shouldn't be.
+    pub fn selectable_name(&self, name: &str) -> El {
+        if self.streamer { self.name(name) } else { text(name).selectable(true).selection_color(self.selection) }
+    }
+
     /// A line of plain text on one line (a preview), the `known` names in
     /// it scrambled in streamer mode but not drawn apart.
     pub fn scrubbed<'a>(&self, known: &[String], words: &'a str) -> Cow<'a, str> {

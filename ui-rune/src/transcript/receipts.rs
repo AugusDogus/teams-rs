@@ -10,6 +10,7 @@
 //! (`sync::persist`).
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use rune::{El, TextStyle, col, row, text};
 use teams_model::MessageVm;
@@ -24,6 +25,10 @@ const EVERY: f64 = 60.0;
 const LABEL: TextStyle = TextStyle::new(10.0, 400.0).lh(13.0);
 const HEADING: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 const NAME: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
+/// How long the pointer rests on a Seen before its list opens, and how
+/// long the list outlasts it (the GPUI app's `seen_hover`).
+const OPEN_AFTER: Duration = Duration::from_millis(350);
+const GRACE: Duration = Duration::from_millis(80);
 
 /// How far the others in a conversation have read it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -167,8 +172,18 @@ pub struct Shown {
     pub receipt: Option<Receipt>,
     /// In a group, who has read it (id and name), when it is Seen.
     pub seen_by: Vec<(String, String)>,
-    /// The pointer is on the label: the list shows.
+    /// The pointer rested on the label: the list shows.
     pub open: bool,
+}
+
+/// A "Seen by" list open over message `msg`: the pointer rested on its
+/// label (`label`), or is on the list (`list`), or left one of them less
+/// than the grace ago (the GPUI app's `seen_hover`, its anchor and panel).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeenHover {
+    pub msg: String,
+    label: bool,
+    list: bool,
 }
 
 impl Teams {
@@ -185,8 +200,37 @@ impl Teams {
             receipt = Some(Receipt::Failed);
         }
         let seen_by = if receipt == Some(Receipt::Seen) { self.seen_by(pane, m) } else { Vec::new() };
-        let open = !seen_by.is_empty() && self.ui.transcript.seen_by[pane.ix()].as_deref() == Some(m.id.as_str());
+        let open = !seen_by.is_empty() && self.ui.transcript.seen_by[pane.ix()].as_ref().is_some_and(|h| h.msg == m.id);
         Shown { receipt, seen_by, open }
+    }
+
+    /// The pointer has rested on message `msg`'s Seen (`inside`), or has
+    /// been off it for the grace.
+    fn note_seen_label(&mut self, pane: Pane, msg: &str, inside: bool) {
+        let open = &mut self.ui.transcript.seen_by[pane.ix()];
+        match open {
+            Some(h) if h.msg == msg => h.label = inside,
+            _ if inside => *open = Some(SeenHover { msg: msg.to_owned(), label: true, list: false }),
+            _ => {}
+        }
+        Self::seen_gone(open);
+    }
+
+    /// The pointer came onto `pane`'s open "Seen by" list, or has been off
+    /// it for the grace.
+    fn note_seen_list(&mut self, pane: Pane, inside: bool) {
+        let open = &mut self.ui.transcript.seen_by[pane.ix()];
+        if let Some(h) = open {
+            h.list = inside;
+        }
+        Self::seen_gone(open);
+    }
+
+    /// The list closes once the pointer is on neither it nor its label.
+    fn seen_gone(open: &mut Option<SeenHover>) {
+        if open.as_ref().is_some_and(|h| !h.label && !h.list) {
+            *open = None;
+        }
     }
 }
 
@@ -202,31 +246,29 @@ pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &L
         _ => t.ghost,
     };
     let mut label = col().key("receipt").child(text(receipt.label()).font(LABEL).color(color));
-    if !shown.seen_by.is_empty() {
-        let id = msg.to_owned();
-        label = label.cursor(rune::Cursor::Pointer).on_hover_change(move |s: &mut Teams, inside, _| {
-            let open = &mut s.ui.transcript.seen_by[pane.ix()];
-            *open = if inside { Some(id.clone()) } else { open.take().filter(|open| *open != id) };
-        });
-        if shown.open {
-            label = label.child(list(&shown.seen_by, media, t));
-        }
+    if shown.seen_by.is_empty() {
+        return foot.child(label);
+    }
+    // Hover intent as the GPUI app's `seen_hover`: the list opens once the
+    // pointer has rested on the label, is held open while the pointer is
+    // on it, and outlasts both by the grace.
+    let id = msg.to_owned();
+    label = label
+        .cursor(rune::Cursor::Pointer)
+        .on_hover_change(move |s: &mut Teams, inside, _| s.note_seen_label(pane, &id, inside))
+        .hover_delays(OPEN_AFTER, GRACE);
+    if shown.open {
+        let list = list(&shown.seen_by, media, t).on_hover_change(move |s: &mut Teams, inside, _| s.note_seen_list(pane, inside)).hover_delays(Duration::ZERO, GRACE);
+        label = label.child(list);
     }
     foot.child(label)
 }
 
-/// The "Seen by" list (the GPUI app's `render_seen_by`): on glass over the
-/// label's right edge, reaching down over the label so the pointer never
-/// leaves it on the way up.
+/// The "Seen by" list (the GPUI app's `render_seen_by`): on the glass,
+/// shadows and all, over the label's right edge, reaching down over the
+/// label so the pointer never leaves it on the way up.
 fn list(people: &[(String, String)], media: &Media, t: &Look) -> El {
-    let glass = t.theme.glass_surface();
-    let mut list = col()
-        .padding(4.0)
-        .gap(1.0)
-        .radius(8.0)
-        .fill(crate::look::color(glass.surface))
-        .border(1.0, crate::look::color(glass.outline))
-        .backdrop_blur(glass.blur)
+    let mut list = crate::menu::glass(t, col().key("seen-by-list").padding(4.0).gap(1.0).radius(8.0))
         .child(col().px(8.0).pt(4.0).pb(2.0).child(text(format!("Seen by {}", people.len())).font(HEADING).color(t.tertiary)));
     for (id, name) in people {
         let picture = media.picture(&Pic::Avatar(id.clone()));
@@ -237,7 +279,7 @@ fn list(people: &[(String, String)], media: &Media, t: &Look) -> El {
                 .px(8.0)
                 .py(3.0)
                 .child(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-                .child(t.name(name).font(NAME).color(t.text)),
+                .child(t.selectable_name(name).key(format!("seen-name-{id}")).font(NAME).color(t.text)),
         );
     }
     col().key("seen-by").pin(None, None, Some(0.0), Some(0.0)).pb(16.0).raise().child(list)

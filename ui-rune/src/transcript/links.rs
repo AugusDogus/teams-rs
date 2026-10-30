@@ -1,5 +1,6 @@
 //! A link pressed in a message, as the GPUI app's `on_link` takes it: a
-//! channel link to a channel in the sidebar opens it here; a meeting link
+//! channel link to a channel in the sidebar opens it here (one we aren't
+//! in goes to the browser, as there); a meeting link
 //! opens its pre-join screen where this window joins calls, the notice
 //! saying why not elsewhere (`call::Teams::start_call`; never the browser,
 //! which would join outside the window's gate); anything else, chat and
@@ -25,7 +26,7 @@ impl Teams {
             && let Some(channel) = channel_from_link(href)
             && self.m.read().sidebar.find(&channel).is_some()
         {
-            self.open_message(&channel, None, tx);
+            self.open_message(&channel, None, None, tx);
             return;
         }
         if let Err(e) = tx.open_url(href) {
@@ -34,15 +35,14 @@ impl Teams {
     }
 
     /// Open conversation `conv` in the main pane (when it isn't open
-    /// there) and land on `message` when given.
-    pub fn open_message(&mut self, conv: &str, message: Option<&str>, tx: &mut Tx) {
+    /// there) and land on `message` when given. One the sidebar doesn't
+    /// list (a forward's original in a chat we aren't in) opens all the
+    /// same, titled `title` until the service names it (the GPUI app's
+    /// `jump_to_message`, titled with the forwarder's name).
+    pub fn open_message(&mut self, conv: &str, message: Option<&str>, title: Option<String>, tx: &mut Tx) {
         let pane = Pane::Main;
         if self.open_id(pane).as_deref() != Some(conv) {
-            if self.m.read().sidebar.find(conv).is_none() {
-                log::info!("a link names a conversation the sidebar doesn't list ({conv})");
-                return;
-            }
-            self.select(pane, conv, tx);
+            self.select_titled(pane, conv, title, tx);
         }
         if let Some(id) = message {
             self.jump_to_message(pane, id);

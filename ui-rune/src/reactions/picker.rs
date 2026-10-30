@@ -27,11 +27,18 @@ const GRID_H: f32 = 320.0;
 const CELL: f32 = 32.0;
 const HEADER: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 
+/// The key of the point a picker opened at a place in the window (not by
+/// an element) hangs from.
+const AT_POINT: &str = "reaction-picker-point";
+
 /// The picker's own state beside its layer slot.
 #[derive(Default)]
 pub struct PickerUi {
     /// The search field.
     pub search: TextEdit,
+    /// Where in the window it opened, when it opened at a point
+    /// ([`Teams::open_reaction_picker_at`]).
+    pub at: Option<(f32, f32)>,
     /// The grid's rows as last made, and what they were made from.
     rows: RefCell<Option<(RowsKey, Rc<Vec<PickerRow>>)>>,
 }
@@ -52,6 +59,19 @@ impl Teams {
         *search = TextEdit::new("");
         search.focused = true;
         self.ui.layers.reaction_picker = Some(ReactionPicker { pane, target, anchor });
+    }
+
+    /// Open the emoji grid for `target` where a menu was (the message
+    /// menu's smile-plus, the GPUI app's `ppos`): at the point it opened
+    /// at, or under the element it hung from.
+    pub fn open_reaction_picker_at(&mut self, pane: Pane, target: PickerFor, place: &crate::menu::Place) {
+        match place {
+            crate::menu::Place::At(x, y) => {
+                self.open_reaction_picker(pane, target, AT_POINT.to_owned());
+                self.ui.reacts.picker.at = Some((*x, *y));
+            }
+            crate::menu::Place::By { key, .. } => self.open_reaction_picker(pane, target, key.clone()),
+        }
     }
 
     /// The grid's rows for the open picker (none while it is closed).
@@ -198,7 +218,12 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .child(el().w_full().h(1.0).fill(t.border))
         .child(col().padding(6.0).child(grid))
         .anchored(open.anchor.clone(), Side::Bottom, Align::Start, 4.0);
-    Some(crate::float::popover("reaction-picker-scrim", Layer::ReactionPicker, panel))
+    let popover = crate::float::popover("reaction-picker-scrim", Layer::ReactionPicker, panel);
+    // Opened at a point: the point it hangs from, drawn before it.
+    match s.ui.reacts.picker.at.filter(|_| open.anchor == AT_POINT) {
+        Some((x, y)) => Some(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(el().key(AT_POINT).absolute(x, y).size(0.0, 0.0)).child(popover)),
+        None => Some(popover),
+    }
 }
 
 /// Row `i` of the grid: a section's title, or up to nine cells.

@@ -372,7 +372,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
                 .min_w(0.0)
                 .shrink()
                 .child(icon(&icons::VIDEO, 16.0).color(t.accent))
-                .child(text(t.scrubbed(&s.known_names(Pane::Main), &card.title).into_owned()).font(TITLE).color(t.text).truncate().shrink())
+                .child(header_title(s, &card.title, &t))
                 .child(text(&r.when).font(WHEN).color(t.tertiary)),
         )
         .child(close);
@@ -442,4 +442,14 @@ mod tests {
         assert!(matches(&cue, "mira"));
         assert!(!matches(&cue, "monday"));
     }
+}
+
+/// The recap's title in its header: on one line; in streamer mode with
+/// the known names cut out and drawn as names, blurred, as the card's
+/// title (the GPUI app's `text_with_names`).
+fn header_title(s: &Teams, title: &str, t: &Look) -> El {
+    if t.streamer {
+        return t.with_names(&s.known_names(Pane::Main), title, TITLE, t.text, None).shrink();
+    }
+    text(title).font(TITLE).color(t.text).truncate().shrink()
 }

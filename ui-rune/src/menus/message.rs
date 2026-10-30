@@ -1,5 +1,5 @@
 //! A message's menu (the GPUI app's `render_msg_menu`), opened by a
-//! secondary press anywhere on the message, its links' text included:
+//! secondary press on the message's bubble, its links' text included:
 //! quick reactions and the emoji picker up top, as Discord's, then Copy
 //! (when text is selected), Reply, Edit and Delete (ours), Forward, then
 //! Copy message and Copy link (the link pressed on, else the message's
@@ -128,11 +128,11 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
             s.toggle_reaction(pane, &id, &key, !mine);
         }));
     }
-    let id = m.msg_id.clone();
+    let (id, place) = (m.msg_id.clone(), m.place.clone());
     let picker = cell(&t, "msg-menu-picker".to_owned(), icon(&crate::icons::SMILE_PLUS, 15.0).color(t.secondary)).on_press(move |s: &mut Teams| {
         s.close_layer(Layer::MsgMenu);
-        // Anchored to the message's row, the menu being gone.
-        s.open_reaction_picker(pane, PickerFor::Message(id.clone()), format!("m-{id}"));
+        // Where the menu was, the menu being gone (the GPUI app's `ppos`).
+        s.open_reaction_picker_at(pane, PickerFor::Message(id.clone()), &place);
     });
     panel = panel.child(quick.child(picker)).child(menu::separator(&t));
 

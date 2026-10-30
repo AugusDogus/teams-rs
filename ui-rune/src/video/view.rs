@@ -41,7 +41,7 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, t: &Loo
         .center()
         .hover(t.overlay)
         .cursor(Cursor::Pointer)
-        .label("Save to Downloads")
+        .help("Save to Downloads")
         .child(icon(&icons::DOWNLOAD, 14.0).color(t.secondary))
         .on_press(move |s: &mut Teams| s.download_shared_file(&saved));
     let header = row()
@@ -53,7 +53,9 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, t: &Loo
         .child(download);
     let poster = s.m.read().media.picture(&Pic::VideoPoster(file.url.clone()));
     let preview = match &state {
-        CardState::Fetching | CardState::Failed(_) | CardState::Playing(_) => s.ui.layers.video_player.as_ref().map(|v| inline(v, &s.m.read().media, t)),
+        CardState::Fetching | CardState::Failed(_) | CardState::Playing(_) => {
+            s.ui.layers.video_player.as_ref().map(|v| inline(v, &s.m.read().media, s.m.read().prefs.video_volume, t))
+        }
         CardState::Tile | CardState::Over => None,
     };
     let preview = preview.unwrap_or_else(|| tile(poster.as_ref().map(|p| p.pixels())));
@@ -99,15 +101,16 @@ fn tile(poster: Option<&rune::Pixels>) -> El {
 
 /// The video playing in its card: the picture at the tile's size (the
 /// poster, faded, until a picture comes), a press on it playing or
-/// pausing, the compact controls along its foot.
-fn inline(v: &VideoPlayer, media: &Media, t: &Look) -> El {
+/// pausing, the compact controls along its foot, their slider at the
+/// `volume` the player plays at.
+fn inline(v: &VideoPlayer, media: &Media, volume: f32, t: &Look) -> El {
     let picture = picture(v, media, t).key("inline-video-picture").on_press(|s: &mut Teams| s.toggle_video());
     let bar = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .fill(Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 })
         // A press on the strip is its own, not the picture's.
         .on_press(|_: &mut Teams| {})
-        .children(matches!(v.phase, Phase::Ready(_)).then(|| controls(v.shown, true, 1.0, t)));
+        .children(matches!(v.phase, Phase::Ready(_)).then(|| controls(v.shown, true, volume, t)));
     col().key("inline-video").size(TILE.0, TILE.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).child(picture).child(bar)
 }
 
@@ -140,9 +143,11 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
 /// button that moves it over the window.
 pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
     let fg = if compact { Color::WHITE } else { t.text };
-    let hover = t.overlay;
+    let (hover, press) = (t.overlay, t.overlay_strong);
+    // Lit under the pointer, and deeper while pressed (the GPUI app dims
+    // them to 0.7).
     let round = move |key: &str, glyph: &'static rune::Icon, size: f32| {
-        col().key(key).size(size, size).radius(size / 2.0).center().hover(hover).cursor(Cursor::Pointer).child(icon(glyph, size * 0.5).color(fg))
+        col().key(key).size(size, size).radius(size / 2.0).center().hover(hover).press(press).cursor(Cursor::Pointer).child(icon(glyph, size * 0.5).color(fg))
     };
     let silent = shown.muted || volume <= 0.0;
     let at = if shown.ended { shown.duration_ms } else { shown.position_ms };
@@ -202,7 +207,7 @@ pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
         .child(mute)
         .child(loudness);
     if compact {
-        strip = strip.child(round("video-expand", &icons::MAXIMIZE_2, 26.0).label("Open over the chat").on_press(|s: &mut Teams| s.expand_video()));
+        strip = strip.child(round("video-expand", &icons::MAXIMIZE_2, 26.0).help("Open over the chat").on_press(|s: &mut Teams| s.expand_video()));
     }
     strip
 }
@@ -229,6 +234,7 @@ pub fn layer_view(s: &Teams) -> Option<El> {
             .radius(7.0)
             .fill(t.sidebar_item)
             .hover(t.overlay)
+            .press(t.overlay_strong)
             .cursor(Cursor::Pointer)
             .child(icon(glyph, 13.0).color(t.secondary))
             .child(text(label).font(BUTTON).color(t.text))

@@ -90,13 +90,21 @@ fn a_groups_seen_lists_who_read_it_while_the_pointer_is_on_it() {
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
+    // The GPUI app's hover intent: it opens once the pointer has rested
+    // 350 ms on the label.
+    assert!(rt.find("seen-by").is_none(), "not before the pointer has rested");
+    for _ in 0..24 {
+        rt.frame(1.0 / 60.0);
+    }
     let list = element(&rt, "seen-by").path;
     // Its texts but the avatars' initials.
     let names: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{list}/"))).filter_map(|e| e.text).filter(|t| t.contains(' ')).collect();
     assert_eq!(names, vec!["Seen by 2", "Lena Hoffmann", "Sam Adeyemi"], "those read that far, by name");
     rt.pointer_move(5.0, 5.0);
-    rt.frame(1.0 / 60.0);
-    rt.frame(1.0 / 60.0);
+    // It outlasts the pointer by 80 ms.
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
     assert!(rt.find("seen-by").is_none(), "shut when it leaves");
 }
 

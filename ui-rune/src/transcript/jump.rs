@@ -131,6 +131,7 @@ impl Teams {
                     }
                     _ => {
                         log::info!("jump: message {} isn't in the loaded history", jump.id);
+                        self.notify("The original message is further back than the loaded history");
                         None
                     }
                 }

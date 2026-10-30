@@ -1,8 +1,9 @@
 //! A pane's transcript: the open chat's messages as the GPUI app draws
 //! them (`row`), in a virtual list anchored to the bottom, one memo per
 //! message, under the top bar. Nearing the top of what is loaded
-//! asks for the page before it. Far from the bottom, a round button goes
-//! back to the newest message. The composer floats over the list's foot
+//! asks for the page before it. Once it isn't following its newest
+//! message, a round button goes back to it (the GPUI app's, shown while
+//! the list isn't following its tail). The composer floats over the list's foot
 //! (`crate::composer`), the typing line over it, and the list keeps its
 //! height clear below the last message, as the GPUI app's does. The
 //! transcript is one selection, copied in the GPUI app's format (`copy`).
@@ -28,7 +29,7 @@ use teams_model::theme::Rgba;
 pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, FLASH, Flash, Jump};
 pub use parts::reaction_face;
-pub use receipts::{Reads, Receipt, receipt};
+pub use receipts::{Reads, Receipt, SeenHover, receipt};
 pub use typing::{Typing, TypingLine};
 
 use crate::look::{self, Look};
@@ -37,20 +38,16 @@ use crate::sync::OLDER_WITHIN;
 
 /// The list's estimate for a message not yet built.
 const ROW_H: f32 = 64.0;
-/// How far above its end the list stands before the jump button shows.
-const FAR: f32 = 200.0;
 
 /// The transcripts' state that only the window holds.
 #[derive(Default)]
 pub struct TranscriptUi {
-    /// By [`Pane`]: whether its list stands far above its newest message.
-    pub far: [bool; Pane::COUNT],
     /// By [`Pane`]: a jump to a message under way.
     pub jumps: [Option<Jump>; Pane::COUNT],
     /// By [`Pane`]: the jumped-to message's flash.
     pub flash: [Option<Flash>; Pane::COUNT],
-    /// By [`Pane`]: the message whose "Seen by" list the pointer is on.
-    pub seen_by: [Option<String>; Pane::COUNT],
+    /// By [`Pane`]: the "Seen by" list the pointer rested on the label of.
+    pub seen_by: [Option<SeenHover>; Pane::COUNT],
     /// By [`Pane`]: the rows its list last said were in view.
     pub rows: [std::ops::Range<usize>; Pane::COUNT],
     /// By [`Pane`]: whether its animations play, as its transcript was
@@ -154,13 +151,12 @@ pub fn view(s: &Teams, pane: Pane) -> El {
                 .min_h(0.0)
                 .scroll(ScrollSpec { stick_bottom: true })
                 .on_at_bottom(move |s: &mut Teams, at| s.ui.at_bottom[pane.ix()] = at)
-                .on_far_from_bottom(FAR, move |s: &mut Teams, far| s.ui.transcript.far[pane.ix()] = far)
                 .selection_group(true)
                 .selection_copy(move |sel| copy::copy(&book, sel))
                 .child(rows);
             // Unkeyed, so the viewport's key path stays `pane-main/transcript`.
             let mut area = col().w_full().grow(1.0).min_h(0.0).child(list);
-            if s.ui.transcript.far[pane.ix()] && !messages.is_empty() {
+            if !s.ui.at_bottom[pane.ix()] && !messages.is_empty() {
                 area = area.child(jump_button(pane, composer_h, &t));
             }
             // Out of the list's clip: who reacted, over their chip.

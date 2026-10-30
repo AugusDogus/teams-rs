@@ -5,8 +5,8 @@
 //! name and time, then the bubble. Ours: the bubble on the right, its time
 //! under it. Every message has its own header, as in the GPUI app. Calls
 //! and membership changes are a quiet line each. A secondary press on a
-//! message opens its menu; a press on someone's avatar, their card. The
-//! pointer on a message's content brings its hover bar
+//! message's bubble opens its menu; a press on someone's avatar, their
+//! card. The pointer on a message's content brings its hover bar
 //! (`reactions::toolbar`); its reactions are chips under it
 //! (`reactions::chips`), its link previews cards in its bubble
 //! (`link_cards`), as are its shared text files and workbooks
@@ -110,14 +110,15 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         // The hover bar, and the emoji's characters, which reactions are
         // drawn with until their art comes; a post's pill, lit while its
         // thread is open; the names its text is scanned for; what its
-        // files' cards show; its videos, playing or not.
+        // files' cards show; its videos, playing or not, at the volume
+        // their slider shows.
         (
             &bar,
             model.emoji.rev,
             s.thread_root().as_deref() == Some(m.id.as_str()),
             known.len(),
             crate::viewers::card::version(&model.previews, &m.files),
-            m.files.iter().filter(|f| crate::video::is_video(&f.ext)).map(|f| s.video_card_state(f)).collect::<Vec<_>>(),
+            m.files.iter().filter(|f| crate::video::is_video(&f.ext)).map(|f| (s.video_card_state(f), model.prefs.video_volume.to_bits())).collect::<Vec<_>>(),
         ),
     );
     memo(key, version, || {
@@ -162,7 +163,10 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if wide {
         content = content.w_full();
     }
-    let content = toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t);
+    // The menu opens from the bubble alone, as the GPUI app's right-click
+    // on the bubble's wrapper: not the avatar, the name, the time, the
+    // chips or the room beside them.
+    let content = with_menu(toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t), pane, &m.id);
     let root = m.thread_root.as_deref() == Some(m.id.as_str());
     let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, t));
     let pill = root.then(|| thread_pill(s, m, replies, t));
@@ -187,7 +191,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         }
         let time = text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.selection);
         c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
-        return with_menu(row().w_full().justify_end().child(c), pane, &m.id);
+        return row().w_full().justify_end().child(c);
     }
     let picture = m.sender_id.as_ref().and_then(|id| media.picture(&Pic::Avatar(id.clone())));
     let avatar = crate::avatar::person(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), picture.as_ref(), 32.0);
@@ -215,7 +219,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if let Some(p) = pill {
         c = c.child(p);
     }
-    with_menu(row().w_full().gap(10.0).items_start().child(col().pt(14.0).child(avatar)).child(c), pane, &m.id)
+    row().w_full().gap(10.0).items_start().child(col().pt(14.0).child(avatar)).child(c)
 }
 
 /// A channel post's "N replies" pill, which opens its thread beside the
@@ -223,18 +227,20 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
 fn thread_pill(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
     let id = m.id.clone();
     let open = s.thread_root().as_deref() == Some(m.id.as_str());
+    // Deeper while pressed (the GPUI app dims it to 0.65).
     parts::thread_pill(replies, open, t)
         .key(format!("th-{}", m.id))
         .hover(t.overlay)
+        .press(t.overlay_strong)
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut Teams, tx| s.open_thread_from_pill(&id, tx))
 }
 
-/// A message's row, whose secondary press opens its menu with the copy of
-/// what was selected then.
-fn with_menu(row: El, pane: Pane, id: &str) -> El {
+/// A message's bubble, whose secondary press opens its menu with the copy
+/// of what was selected then.
+fn with_menu(bubble: El, pane: Pane, id: &str) -> El {
     let id = id.to_owned();
-    row.on_secondary_press(move |s: &mut Teams, p, tx| s.press_msg_menu(pane, &id, p, None, tx))
+    bubble.on_secondary_press(move |s: &mut Teams, p, tx| s.press_msg_menu(pane, &id, p, None, tx))
 }
 
 /// Someone else's name and the time, side by side on one baseline (their

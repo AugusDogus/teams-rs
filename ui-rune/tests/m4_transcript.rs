@@ -194,7 +194,7 @@ fn far_from_the_bottom_a_button_goes_back_to_the_newest() {
         rt.frame(1.0 / 60.0);
     }
     settle(&mut rt);
-    assert!(rt.state.ui.transcript.far[0], "far from the bottom");
+    assert!(!rt.state.ui.at_bottom[0], "away from the bottom");
     tap(&mut rt, "jump-to-latest");
     settle(&mut rt);
     let viewport = element(&rt, "transcript").rect;
@@ -511,7 +511,7 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         let chips = fills(&rt, FIRST, 10.0);
         assert!(!chips.is_empty() && chips.iter().all(|f| same(*f, theme.sidebar_item_background)), "{case}: the reactions");
         // Far from the bottom, the jump button.
-        assert!(rt.state.ui.transcript.far[0], "{case}: far from the bottom");
+        assert!(!rt.state.ui.at_bottom[0], "{case}: away from the bottom");
         assert!(same(element(&rt, "jump-to-latest").fill, theme.raised), "{case}: the jump button");
     }
 }

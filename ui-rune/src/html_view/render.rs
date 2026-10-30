@@ -227,7 +227,10 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
         .radius(4.0)
         .hover(look.overlay)
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |_: &mut Teams, tx| tx.copy(copied.clone()));
+        .on_press_tx(move |s: &mut Teams, tx| {
+            tx.copy(copied.clone());
+            s.notify("Code copied.");
+        });
     let header = row()
         .px(10.0)
         .py(4.0)

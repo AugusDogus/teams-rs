@@ -122,6 +122,8 @@ pub(super) fn button(key: &str, label: &str, glyph: &'static rune::Icon, t: &Loo
         .radius(7.0)
         .fill(t.sidebar_item)
         .hover(t.overlay)
+        // Deeper while pressed (the GPUI app dims it to 0.75).
+        .press(t.overlay_strong)
         .cursor(Cursor::Pointer)
         .child(icon(glyph, 13.0).color(t.secondary))
         .child(text(label).font(BUTTON).color(t.text))

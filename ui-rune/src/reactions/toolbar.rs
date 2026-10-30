@@ -55,7 +55,8 @@ impl Teams {
     pub fn bar_for(&self, pane: Pane, m: &MessageVm) -> Option<Bar> {
         let hover = self.ui.reacts.hover[pane.ix()].as_ref().filter(|h| h.msg == m.id)?;
         let shown = hover.bubble || hover.bar || self.bar_pinned(pane, &m.id);
-        if !shown || self.ui.layers.lightbox.is_some() || m.pending || m.call_event.is_some() || m.member_event.is_some() {
+        // A message on its way has one too, as in the GPUI app.
+        if !shown || self.ui.layers.lightbox.is_some() || m.call_event.is_some() || m.member_event.is_some() {
             return None;
         }
         let top = self.m.read().emoji.top();
@@ -154,8 +155,9 @@ pub fn wrap(content: El, pane: Pane, msg: &str, bar: Option<&Bar>, book: &EmojiB
 /// The bar: mostly above the bubble, overlapping only its top, so its own
 /// hover keeps it out there.
 fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &Look) -> El {
+    // Feedback on press, not release, as the GPUI app's (dimmed to 0.65).
     let button = |key: String| {
-        col().key(key).size(BUTTON, BUTTON).radius(6.0).center().cursor(Cursor::Pointer).hover(t.overlay)
+        col().key(key).size(BUTTON, BUTTON).radius(6.0).center().cursor(Cursor::Pointer).hover(t.overlay).press(t.overlay_strong)
     };
     let on = |m: &str, f: fn(&mut Teams, Pane, &str)| {
         let m = m.to_owned();
