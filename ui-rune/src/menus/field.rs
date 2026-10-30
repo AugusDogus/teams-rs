@@ -2,15 +2,16 @@
 //! (`input.rs`'s context menu): Cut, Copy, Paste, a separator, Select All,
 //! for the composer's box, the search palette's field and the sidebar's
 //! filter. rune's own popup menu is macOS-only, so it is drawn as the
-//! window's menus are (`menu::panel` on a popover). It isn't one of the
+//! window's menus are (`chrome`'s rows on `menus::popover`). It isn't one of the
 //! GPUI app's layers (gpui-component draws it natively there): it floats
 //! over everything, and Escape or a press off it closes it, the focus
 //! going back to its field.
 
 use rune::{ClipboardContent, El, Tx, TextEdit};
 
+use crate::chrome;
 use crate::look::Look;
-use crate::menu::{self, Place};
+use crate::menu::Place;
 use crate::state::{Pane, Teams};
 
 /// A field the menu is for.
@@ -122,20 +123,22 @@ pub fn view(s: &Teams) -> Option<El> {
     // (Cut and Copy with nothing selected) is drawn dim and does nothing.
     let act = |key: &str, label: &str, enabled: bool, f: fn(&mut Teams, Field, &mut Tx)| -> El {
         if !enabled {
-            return rune::row().key(key).px(10.0).py(5.0).child(menu::label_text(label, t.tertiary));
+            // Dimmed as the kit dims a disabled item, lit by nothing.
+            let words = rune::text(label.to_owned()).font(t.kit.ty.ui_compact).color(t.kit.c.text_base);
+            return rune::row().key(key).role("menuitem").label(label.to_owned()).h(28.0).pl(12.0).pr(6.0).center_y().child(words).dim(0.5);
         }
-        menu::row_of(&t, key, label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        chrome::menu_item(&t, key, None, label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_field_menu();
             f(s, field, tx);
         })
     };
-    let panel = menu::panel(&t)
+    let panel = chrome::menu(&t)
         .min_w(160.0)
         .child(act("field-cut", "Cut", selected, Teams::field_cut))
         .child(act("field-copy", "Copy", selected, Teams::field_copy))
         .child(act("field-paste", "Paste", true, Teams::field_paste))
-        .child(menu::separator(&t))
+        .child(chrome::menu_separator(&t))
         .child(act("field-select-all", "Select All", true, |s, field, _| s.field_select_all(field)));
-    Some(menu::popover_closing("field-menu", Place::At(m.at.0, m.at.1), panel, None, Teams::close_field_menu))
+    Some(super::popover("field-menu", Place::At(m.at.0, m.at.1), panel, None, Teams::close_field_menu))
 }

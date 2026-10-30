@@ -38,6 +38,8 @@ pub mod layers;
 pub mod look;
 pub mod media;
 pub mod mcp;
+// The kit-look lanes leave what they no longer call for Lane Z to delete.
+#[allow(dead_code)]
 mod menu;
 pub mod menus;
 pub mod mode;

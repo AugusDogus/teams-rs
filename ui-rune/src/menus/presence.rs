@@ -7,12 +7,14 @@
 //! Every choice is a write, through the gate; signing out is the live
 //! copy's alone ([`SignOut`]).
 
-use rune::{Cursor, El, Tx, col, row, text, text_input};
+use rune::{El, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_core::api::Change;
 
+use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu::{self, Place};
+use crate::menu::Place;
 use crate::notice::Held;
 use crate::state::Teams;
 
@@ -197,6 +199,7 @@ impl Teams {
 pub fn view(s: &Teams, m: &PresenceMenu) -> El {
     let model = s.m.read();
     let t = Look::current();
+    let k = &t.kit;
     let me = &model.me;
     let availability = model.people.mine.as_deref();
     let note = model.people.my_note.clone().unwrap_or_default();
@@ -212,36 +215,33 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
             col()
                 .min_w(0.0)
                 .shrink()
-                .child(t.name(&me.name).font(rune::TextStyle::new(14.0, 600.0).lh(22.6)).color(t.text).truncate())
-                .child(text(if note.is_empty() { "No status message".to_owned() } else { note.clone() }).font(menu::NOTE).color(t.secondary).truncate()),
+                .child(t.name(&me.name).font(k.ty.ui_medium).color(k.c.text_base).truncate())
+                .child(text(if note.is_empty() { "No status message".to_owned() } else { note.clone() }).font(k.ty.text_xsmall).color(k.c.text_muted).truncate()),
         );
-    let mut panel = menu::panel(&t).w(260.0).child(header).child(menu::separator(&t));
-    let status = menu::item(&t, "presence-status")
-        .child(menu::label_text(crate::people::label(availability), t.text))
-        .child(menu::spacer())
-        .child(menu::dot(crate::people::color(availability, &t), 8.0))
-        .child(menu::chevron(&t));
+    let mut panel = chrome::menu(&t).w(260.0).child(header).child(chrome::menu_separator(&t));
+    let status = chrome::menu_row(&t, "presence-status")
+        .label(crate::people::label(availability))
+        .child(label(&t, crate::people::label(availability)).grow(1.0))
+        .child(dot(crate::people::color(availability, &t)))
+        .child(caret(&t));
     panel = panel.child(sub_row(&t, m, PresenceSub::Status, status));
     if m.editing {
-        let field = text_input(&s.ui.menus.status_note, menu::ROW)
-            .key("presence-note-field")
-            .single_line()
-            .w_full()
-            .px(8.0)
-            .py(4.0)
-            .radius(6.0)
-            .border(1.0, t.border)
-            .color(t.text)
-            .placeholder("What's your status?", t.secondary)
-            .caret(t.text, t.selection)
+        // The kit's field: Escape goes up the window's chain (closing the
+        // edit), Return saves.
+        let field = TextInput::new(&s.ui.menus.status_note)
+            .placeholder("What's your status?")
+            .width(None)
             .on_edit(|s: &mut Teams| &mut s.ui.menus.status_note)
-            .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == rune::Key::Escape && s.escape(tx))
-            .on_submit(|s: &mut Teams, _| s.save_status_message());
-        panel = panel.child(col().px(10.0).py(4.0).gap(2.0).child(field).child(text("Enter saves · Esc cancels").font(menu::HEADING).color(t.ghost)));
+            .on_key(|s: &mut Teams, ev, tx| ev.key == rune::Key::Escape && s.escape(tx))
+            .on_submit(|s: &mut Teams, _| s.save_status_message())
+            .build(k)
+            .key("presence-note-field");
+        let hint = text("Enter saves · Esc cancels").font(k.ty.small).color(k.c.text_faint);
+        panel = panel.child(col().px(10.0).py(4.0).gap(4.0).child(field).child(hint));
     } else {
-        let label = if note.is_empty() { "Set status message" } else { "Edit status message" };
+        let words = if note.is_empty() { "Set status message" } else { "Edit status message" };
         let prefill = note.clone();
-        panel = panel.child(plain(menu::row_of(&t, "presence-note", label)).on_press(move |s: &mut Teams| {
+        panel = panel.child(plain(chrome::menu_item(&t, "presence-note", None, words)).on_press(move |s: &mut Teams| {
             s.ui.menus.status_note = rune::TextEdit::new(&prefill);
             s.ui.menus.status_note.focused = true;
             if let Some(m) = s.presence_menu_mut() {
@@ -250,23 +250,41 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
             }
         }));
         if !note.is_empty() {
-            panel = panel.child(plain(menu::row_of(&t, "presence-note-clear", "Clear status message")).on_press(|s: &mut Teams| s.clear_status_message()));
+            panel = panel.child(plain(chrome::menu_item(&t, "presence-note-clear", None, "Clear status message")).on_press(|s: &mut Teams| s.clear_status_message()));
         }
     }
-    let place = menu::item(&t, "presence-location")
-        .child(menu::label_text("Work location", t.text))
-        .child(menu::spacer())
-        .child(text(location.clone().unwrap_or_else(|| "Not set".to_owned())).font(menu::ROW).color(t.secondary))
-        .child(menu::chevron(&t));
-    panel = panel.child(sub_row(&t, m, PresenceSub::Location, place)).child(menu::separator(&t));
-    panel = panel.child(plain(menu::danger_row(&t, "presence-sign-out", None, "Sign out")).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.sign_out(tx)));
+    let place = chrome::menu_row(&t, "presence-location")
+        .label("Work location")
+        .child(label(&t, "Work location").grow(1.0))
+        .child(text(location.clone().unwrap_or_else(|| "Not set".to_owned())).font(k.ty.ui_compact).color(k.c.text_muted))
+        .child(caret(&t));
+    panel = panel.child(sub_row(&t, m, PresenceSub::Location, place)).child(chrome::menu_separator(&t));
+    // A row to be careful with keeps the danger ink: our menus can, the
+    // kit's can't (gap G2).
+    let sign_out = chrome::menu_row(&t, "presence-sign-out").label("Sign out").child(text("Sign out").font(k.ty.ui_compact).color(k.c.danger.fg));
+    panel = panel.child(plain(sign_out).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.sign_out(tx)));
 
     let sub = m.sub.map(|which| match which {
-        PresenceSub::Status => menu::submenu("presence-submenu", "presence-status", status_submenu(&t, availability)),
-        PresenceSub::Location => menu::submenu("presence-submenu", "presence-location", location_submenu(&t, location.as_deref())),
+        PresenceSub::Status => super::submenu("presence-submenu", "presence-status", status_submenu(&t, availability)),
+        PresenceSub::Location => super::submenu("presence-submenu", "presence-location", location_submenu(&t, location.as_deref())),
     });
     let at = Place::By { key: "me-avatar".to_owned(), side: rune::Side::Top, align: rune::Align::Start, gap: 6.0 };
-    menu::popover("presence-menu", at, panel, sub)
+    super::popover("presence-menu", at, panel, sub, Teams::dismiss_top_layer)
+}
+
+/// A menu row's label, in the kit's compact type.
+fn label(t: &Look, words: &str) -> El {
+    text(words.to_owned()).font(t.kit.ty.ui_compact).color(t.kit.c.text_base).truncate().shrink()
+}
+
+/// A presence's dot.
+fn dot(color: rune::Color) -> El {
+    el().size(8.0, 8.0).radius(4.0).fill(color)
+}
+
+/// The kit's mark for a row a submenu hangs off.
+fn caret(t: &Look) -> El {
+    icon(t.kit.glyph.caret_right, 16.0).color(t.kit.c.text_faint)
 }
 
 /// A plain row: hovering it puts the submenu away.
@@ -292,62 +310,57 @@ fn sub_row(t: &Look, m: &PresenceMenu, which: PresenceSub, row: El) -> El {
                 m.sub = if m.sub == Some(which) { None } else { Some(which) };
             }
         });
-    if m.sub == Some(which) { row.fill(t.overlay) } else { row }
+    if m.sub == Some(which) { row.fill(t.kit.c.hover) } else { row }
 }
 
 /// The statuses, the current one ticked; Duration and Reset status.
 fn status_submenu(t: &Look, availability: Option<&str>) -> El {
-    let mut sub = menu::panel(t).w(220.0);
-    for (key, label) in AVAILABILITIES {
-        let row = menu::row_of(t, format!("presence-choice-{key}"), label)
-            .child(menu::spacer())
-            .children((availability == Some(key)).then(|| menu::tick(t)))
-            .child(menu::dot(crate::people::color(Some(key), t), 8.0));
+    let mut sub = chrome::menu(t).w(220.0);
+    for (key, words) in AVAILABILITIES {
+        let row = chrome::menu_item(t, format!("presence-choice-{key}"), None, words).child(dot(crate::people::color(Some(key), t))).child(chrome::menu_check(t, availability == Some(key)));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_availability(key, PresenceDuration::UntilReset)));
     }
     // "Duration" opens the dialog on the current status.
     let drafted = AVAILABILITIES.iter().map(|(key, _)| *key).find(|key| availability == Some(*key)).unwrap_or("Busy");
-    sub.child(menu::separator(t))
-        .child(menu::row_of(t, "presence-duration", "Duration").on_press(move |s: &mut Teams| {
+    sub.child(chrome::menu_separator(t))
+        .child(chrome::menu_item(t, "presence-duration", None, "Duration").on_press(move |s: &mut Teams| {
             s.close_layer(Layer::PresenceMenu);
             s.ui.layers.duration_dialog = Some(DurationDraft { availability: drafted, reset_after: PresenceDuration::Minutes(30) });
         }))
-        .child(menu::row_of(t, "presence-reset", "Reset status").on_press(|s: &mut Teams| s.reset_my_availability()))
+        .child(chrome::menu_item(t, "presence-reset", None, "Reset status").on_press(|s: &mut Teams| s.reset_my_availability()))
 }
 
 /// The office or remote, the current one ticked; and clearing it.
 fn location_submenu(t: &Look, location: Option<&str>) -> El {
-    let mut sub = menu::panel(t).w(160.0);
-    for (code, label) in [(1u8, "Office"), (2u8, "Remote")] {
-        let row = menu::row_of(t, format!("presence-location-{code}"), label).child(menu::spacer()).children((location == Some(label)).then(|| menu::tick(t)));
+    let mut sub = chrome::menu(t).w(180.0);
+    for (code, words) in [(1u8, "Office"), (2u8, "Remote")] {
+        let row = chrome::menu_item(t, format!("presence-location-{code}"), None, words).child(chrome::menu_check(t, location == Some(words)));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_work_location(code)));
     }
     if location.is_some() {
-        sub = sub.child(menu::separator(t)).child(menu::row_of(t, "presence-location-clear", "Clear work location").on_press(|s: &mut Teams| s.set_my_work_location(0)));
+        sub = sub.child(chrome::menu_separator(t)).child(chrome::menu_item(t, "presence-location-clear", None, "Clear work location").on_press(|s: &mut Teams| s.set_my_work_location(0)));
     }
     sub
+}
+
+/// A choice among others (a status, a length of time), ours on the kit's
+/// tokens as rune-kit has no toggle chip (gap G12): lit under the pointer,
+/// the one chosen on the pressed fill under a strong edge.
+fn chip(t: &Look, key: String, words: &str, on: bool) -> El {
+    let k = &t.kit;
+    let chip = row().key(key).role("radio").label(words.to_owned()).h(28.0).gap(6.0).items_center().px(10.0).radius(k.radius.md);
+    let chip = if on { chip.fill(k.c.pressed).border(1.0, k.c.border_strong) } else { k.interactive(chip.border(1.0, k.c.border_base)) };
+    chip.child(text(words.to_owned()).font(k.ty.ui_compact).color(if on { k.c.text_base } else { k.c.text_muted }))
 }
 
 /// The "Set status duration" dialog: a status and how long until it
 /// resets, applied together by Done.
 pub fn duration_view(draft: &DurationDraft) -> El {
     let t = Look::current();
-    let chip = |key: String, label: &str, on: bool| {
-        row()
-            .key(key)
-            .gap(6.0)
-            .items_center()
-            .px(10.0)
-            .py(5.0)
-            .radius(6.0)
-            .border(1.0, if on { t.accent } else { t.border })
-            .hover(t.overlay)
-            .cursor(Cursor::Pointer)
-            .child(text(label).font(menu::ROW).color(if on { t.accent } else { t.text }))
-    };
+    let k = &t.kit;
     let mut statuses = row().flex_wrap().gap(6.0);
     for (key, name) in AVAILABILITIES {
-        statuses = statuses.child(chip(format!("duration-status-{key}"), name, draft.availability == key).child(menu::dot(crate::people::color(Some(key), &t), 8.0)).on_press(
+        statuses = statuses.child(chip(&t, format!("duration-status-{key}"), name, draft.availability == key).child(dot(crate::people::color(Some(key), &t))).on_press(
             move |s: &mut Teams| {
                 if let Some(d) = s.ui.layers.duration_dialog.as_mut() {
                     d.availability = key;
@@ -357,20 +370,20 @@ pub fn duration_view(draft: &DurationDraft) -> El {
     }
     let mut durations = row().flex_wrap().gap(6.0);
     for (ix, choice) in PresenceDuration::CHOICES.into_iter().enumerate() {
-        durations = durations.child(chip(format!("duration-for-{ix}"), choice.label(), draft.reset_after == choice).on_press(move |s: &mut Teams| {
+        durations = durations.child(chip(&t, format!("duration-for-{ix}"), choice.label(), draft.reset_after == choice).on_press(move |s: &mut Teams| {
             if let Some(d) = s.ui.layers.duration_dialog.as_mut() {
                 d.reset_after = choice;
             }
         }));
     }
-    let label = |l: &str| text(l).font(menu::NOTE).color(t.tertiary);
+    let heading = |l: &str| text(l.to_owned()).font(k.ty.small_medium).color(k.c.text_faint);
     let draft = *draft;
-    let panel = menu::dialog(&t, 440.0, "Set status duration", None)
-        .child(col().px(20.0).py(6.0).gap(6.0).child(label("Status")).child(statuses))
-        .child(col().px(20.0).py(6.0).gap(6.0).child(label("Reset status after")).child(durations))
-        .child(menu::buttons(vec![
-            menu::button(&t, "duration-cancel", "Cancel", false).on_press(|s: &mut Teams| s.close_layer(Layer::DurationDialog)),
-            menu::button(&t, "duration-done", "Done", true).on_press(move |s: &mut Teams| s.set_my_availability(draft.availability, draft.reset_after)),
-        ]));
-    menu::modal("duration-dialog", panel, false)
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.close_layer(Layer::DurationDialog)).build(k).key("duration-cancel");
+    let done = Button::new("Done").variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.set_my_availability(draft.availability, draft.reset_after)).build(k).key("duration-done");
+    chrome::Dialog::new("duration", "Set status duration", Teams::dismiss_top_layer)
+        .width(440.0)
+        .child(col().px(16.0).pb(8.0).gap(6.0).child(heading("Status")).child(statuses))
+        .child(col().px(16.0).pb(8.0).gap(6.0).child(heading("Reset status after")).child(durations))
+        .child(super::dialogs::actions(vec![cancel, done]))
+        .build(&t)
 }

@@ -12,7 +12,7 @@
 //! sidebar again, an observer's or an offline window's holds it with the
 //! notice and nothing moves.
 
-use rune::{Color, Cx, Drag, El, Phase, Shadow, Tx, el, row};
+use rune::{Cx, Drag, El, Phase, Tx, el, row};
 use teams_model::{ChatDrop, SideRow};
 
 use crate::look::{self, Look};
@@ -180,18 +180,17 @@ pub fn ghost(s: &Teams, cx: &mut Cx<Teams>) -> Option<El> {
     let drag = s.ui.side_drag.as_ref().filter(|d| d.dragging)?;
     let [x, y, ..] = cx.layout(&format!("sidebar-rows/{}", drag.key))?;
     let t = Look::current();
+    let k = &t.kit;
+    // Lifted as the kit's `SidebarRow` is while it is dragged: opaque, the
+    // pressed wash over the sidebar's ground, on the raised elevation.
     let pill = row()
         .key("side-drag-ghost")
         .px(10.0)
         .py(6.0)
-        .radius(7.0)
-        .fill(t.overlay_strong)
-        .border(1.0, t.border_strong)
-        // Tailwind's shadow-md, as the GPUI app's ghost has.
-        .box_shadow(Shadow { x: 0.0, y: 4.0, blur: 6.0, spread: -1.0, color: Color::BLACK.alpha(0.1), inset: false })
-        .box_shadow(Shadow { x: 0.0, y: 2.0, blur: 4.0, spread: -2.0, color: Color::BLACK.alpha(0.1), inset: false })
+        .radius(k.radius.md)
+        .fill(k.on(k.c.pressed, t.sidebar))
         .child(t.name(&drag.label).font(look::LABEL).color(t.text))
         .pin(Some(x + drag.moved.0), Some(y + drag.moved.1), None, None)
         .inert();
-    Some(pill)
+    Some(k.elevate(pill, &k.elevation.raised))
 }

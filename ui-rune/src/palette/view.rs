@@ -1,20 +1,19 @@
-//! The palette drawn (the GPUI app's `render_search_overlay`): a dialog on
-//! the glass near the window's top over the dimmed backdrop, its field
-//! with the submenu's crumb, the people picked for a new group, the rows
-//! by group (the highlighted one lit, the words searched for standing out
-//! in a row's second line), and the keys along its foot.
+//! The palette drawn (the GPUI app's `render_search_overlay`): a card
+//! near the window's top over the scrim, ours on rune-kit's tokens as
+//! deadbolt draws its own (the kit's dialog surface, glass while it is on),
+//! its field (a plain kit `TextInput`) after the submenu's crumb (a kit
+//! `Badge`), the people picked for a new group, the rows by group (the
+//! highlighted one lit, the words searched for standing out in a row's
+//! second line, a shortcut as a kit `Keybind`), and the keys along its
+//! foot as `Keybind`s.
 
-use rune::{Cursor, El, ScrollSpec, Span, TextStyle, col, el, icon, rich, row, text, text_input};
+use rune::{El, ScrollSpec, Span, col, el, icon, rich, row, text};
+use rune_kit::{Badge, BadgeVariant, Keybind, TextInput};
 
 use super::{Item, Leading, SearchMode};
-use crate::look::{self, Look};
-use crate::menu;
+use crate::chrome;
+use crate::look::Look;
 use crate::state::Teams;
-
-const TITLE: TextStyle = TextStyle::new(13.5, 400.0).lh(21.8);
-const SUBTITLE: TextStyle = TextStyle::new(11.5, 400.0).lh(18.6);
-const LABEL: TextStyle = TextStyle::new(11.0, 500.0).lh(17.8);
-const KEY: TextStyle = TextStyle::new(10.5, 400.0).lh(14.0);
 
 /// The palette over the window, while it is open.
 pub fn view(s: &Teams) -> Option<El> {
@@ -43,7 +42,7 @@ pub fn view(s: &Teams) -> Option<El> {
         if group.items.is_empty() {
             continue;
         }
-        rows = rows.child(col().key(format!("palette-group-{g}")).px(8.0).pt(8.0).pb(2.0).child(text(group.label).font(LABEL).color(t.tertiary)));
+        rows = rows.child(col().key(format!("palette-group-{g}")).px(8.0).pt(8.0).pb(2.0).child(text(group.label).font(t.kit.ty.small_medium).color(t.kit.c.text_faint)));
         for item in group.items {
             rows = rows.child(item_view(s, item, flat == highlighted, &query, &t));
             flat += 1;
@@ -51,7 +50,7 @@ pub fn view(s: &Teams) -> Option<El> {
     }
     let people_mode = matches!(p.mode, SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup);
     if total == 0 && p.in_flight > 0 {
-        rows = rows.child(row().key("palette-searching").padding(16.0).gap(8.0).items_center().child(crate::motion::spinner(s, "palette-searching-spinner", 13.0, t.tertiary)).child(text("Searching…").font(menu::ROW).color(t.tertiary)));
+        rows = rows.child(row().key("palette-searching").padding(16.0).gap(8.0).items_center().child(crate::sidebar::loader(s, "palette-searching-spinner", 13.0, &t)).child(text("Searching…").font(t.kit.ty.ui).color(t.tertiary)));
     } else if total == 0 {
         let note = match (people_mode, query.is_empty()) {
             (true, true) => "Type a name to find someone",
@@ -59,57 +58,51 @@ pub fn view(s: &Teams) -> Option<El> {
             (_, false) => "No matches",
             _ => "Nothing here yet",
         };
-        rows = rows.child(col().key("palette-empty").padding(16.0).child(text(note).font(menu::ROW).color(t.tertiary)));
+        rows = rows.child(col().key("palette-empty").padding(16.0).child(text(note).font(t.kit.ty.ui).color(t.tertiary)));
     }
     // As tall as its rows, shrinking to scroll when the panel reaches its
     // height (a grown viewport would take no room in a panel sized by its
     // content).
     let results = col().key("palette-results").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
 
-    let field = text_input(&p.field, TITLE)
+    let k = &t.kit;
+    let field = TextInput::new(&p.field)
+        .placeholder("Search people and chats")
+        .width(None)
+        .plain()
+        .text_style(k.ty.ui)
+        .on_edit(|s: &mut Teams| &mut s.ui.palette.field)
+        .on_change(|s: &mut Teams, tx| s.palette_changed(tx))
+        .on_key(|s: &mut Teams, ev, tx| s.palette_key(ev, tx))
+        .build(k)
         .key("palette-field")
-        .single_line()
         .grow(1.0)
         .min_w(0.0)
-        .color(t.text)
-        .placeholder("Search people and chats", t.tertiary)
-        .caret(t.text, t.selection)
-        .on_edit(|s: &mut Teams| &mut s.ui.palette.field)
-        .on_input_change(|s: &mut Teams, tx| s.palette_changed(tx))
-        .on_input_key(|s: &mut Teams, ev, tx| s.palette_key(ev, tx))
         .on_secondary_press(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Palette, (p.x, p.y)));
-    let crumb = crumb.map(|c| row().key("palette-crumb").px(7.0).h(22.0).radius(6.0).fill(t.sidebar_item).items_center().child(text(c).font(KEY.lh(16.0)).color(t.secondary)));
+    let crumb = crumb.map(|c| Badge::new(c).variant(BadgeVariant::Subtle).build(k).key("palette-crumb"));
     let header = row()
         .w_full()
         .px(12.0)
         .h(44.0)
-        .gap(8.0)
+        .gap(6.0)
         .items_center()
-        .child(icon(&crate::icons::component::SEARCH, 16.0).color(t.tertiary))
+        .child(icon(k.glyph.search, 16.0).color(k.c.icon_muted))
         .children(crumb)
         .child(field)
-        .children((p.in_flight > 0).then(|| crate::motion::spinner(s, "palette-spinner", 14.0, t.tertiary)));
+        .children((p.in_flight > 0).then(|| crate::sidebar::loader(s, "palette-spinner", 14.0, &t)));
 
     // The people picked for the new group, each with a way out.
     let draft = (p.mode == SearchMode::NewGroup && !p.group_draft.is_empty()).then(|| {
         let mut chips = row().w_full().px(12.0).py(6.0).gap(6.0).flex_wrap().items_center();
         for (ix, person) in p.group_draft.iter().enumerate() {
             let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(person.object_id.clone()));
+            // A removable chip, ours (rune-kit has none: gap G12).
+            let chip = row().key(format!("group-pick-{}", person.object_id)).h(24.0).pl(4.0).pr(6.0).gap(5.0).items_center().radius(12.0).fill(k.c.layer_02);
             chips = chips.child(
-                row()
-                    .key(format!("group-pick-{}", person.object_id))
-                    .h(24.0)
-                    .pl(4.0)
-                    .pr(6.0)
-                    .gap(5.0)
-                    .items_center()
-                    .radius(12.0)
-                    .fill(t.sidebar_item)
-                    .hover(t.overlay_strong)
-                    .cursor(Cursor::Pointer)
+                k.interactive(chip)
                     .child(crate::avatar::person(&person.display_name, &person.object_id, picture.as_ref(), 18.0))
-                    .child(t.name(&person.display_name).font(KEY.lh(16.0)).color(t.text))
-                    .child(icon(&crate::icons::X, 11.0).color(t.tertiary))
+                    .child(t.name(&person.display_name).font(k.ty.text_xsmall).color(k.c.text_base))
+                    .child(icon(k.glyph.close, 11.0).color(k.c.icon_muted))
                     .on_press(move |s: &mut Teams| {
                         if ix < s.ui.palette.group_draft.len() {
                             s.ui.palette.group_draft.remove(ix);
@@ -120,13 +113,7 @@ pub fn view(s: &Teams) -> Option<El> {
         col().w_full().child(chips).child(hairline(&t))
     });
 
-    let kbd = |keys: &str, what: &str| {
-        row()
-            .gap(5.0)
-            .items_center()
-            .child(row().px(5.0).h(18.0).radius(4.0).border(1.0, t.border).items_center().child(text(keys).font(KEY).color(t.secondary)))
-            .child(text(what).font(SUBTITLE.lh(16.0)).color(t.ghost))
-    };
+    let kbd = |keys: &[&str], what: &str| row().gap(6.0).items_center().child(Keybind::new(keys).build(k)).child(text(what.to_owned()).font(k.ty.small).color(k.c.text_faint));
     let footer = row()
         .key("palette-keys")
         .w_full()
@@ -134,13 +121,12 @@ pub fn view(s: &Teams) -> Option<El> {
         .px(12.0)
         .gap(14.0)
         .items_center()
-        .child(kbd("↑↓", "Navigate"))
-        .child(kbd("↵", "Open"))
-        .children((p.mode != SearchMode::All).then(|| kbd("⌫", "Back")))
-        .child(kbd("Esc", "Close"));
+        .child(kbd(&["↑", "↓"], "Navigate"))
+        .child(kbd(&["↵"], "Open"))
+        .children((p.mode != SearchMode::All).then(|| kbd(&["⌫"], "Back")))
+        .child(kbd(&["Esc"], "Close"));
 
-    let panel = menu::dialog_glass(&t, col().key("palette").role("dialog").label("Search").mt(90.0).w(560.0).max_h(460.0).radius(12.0))
-        .border(1.0, t.border_strong)
+    let panel = chrome::overlay(&t, col().key("palette").role("dialog").label("Search").mt(90.0).w(560.0).max_h(460.0).radius(12.0))
         .clip_rounded(12.0)
         .on_press(|_: &mut Teams| {})
         .child(header)
@@ -149,15 +135,18 @@ pub fn view(s: &Teams) -> Option<El> {
         .child(results)
         .child(hairline(&t))
         .child(footer);
+    // At once, as deadbolt's ⌘K: no entrance; the scrim dims the window
+    // as a dialog's does (over glass, blurring it too).
     let backdrop = col()
         .key("palette-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .items_center()
-        .fill(look::color(t.theme.backdrop()))
-        .backdrop_blur(teams_model::theme::BACKDROP_BLUR)
+        .fill(t.scrim)
+        .transition(chrome::instant())
         .modal(false, Teams::close_search)
         .on_press(Teams::close_search)
         .child(panel);
+    let backdrop = if t.glass { backdrop.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { backdrop };
     Some(backdrop)
 }
 
@@ -165,20 +154,28 @@ pub fn view(s: &Teams) -> Option<El> {
 /// was), its second line with the words searched for in bold, and its
 /// shortcut or time.
 fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El {
+    let k = &t.kit;
+    let font = k.ty.ui;
     let named = if item.named { t.name(&item.title) } else { text(item.title) };
-    let mut title = row().gap(4.0).min_w(0.0).child(named.font(TITLE).color(t.text).truncate().shrink());
+    let mut title = row().gap(4.0).min_w(0.0).child(named.font(font).color(k.c.text_base).truncate().shrink());
     if let Some(rest) = item.title_rest {
         title = match rest.split_once(' ') {
             // "in" and the chat's title, a name.
-            Some((word, chat)) if t.streamer => title.child(text(word.to_owned()).font(TITLE).color(t.secondary)).child(t.name(chat).font(TITLE).color(t.secondary).truncate().shrink()),
-            _ => title.child(text(rest).font(TITLE).color(t.secondary).truncate().shrink()),
+            Some((word, chat)) if t.streamer => title.child(text(word.to_owned()).font(font).color(k.c.text_muted)).child(t.name(chat).font(font).color(k.c.text_muted).truncate().shrink()),
+            _ => title.child(text(rest).font(font).color(k.c.text_muted).truncate().shrink()),
         };
     }
     // The names a found message's text holds, scrambled in streamer mode.
     let subtitle = item.subtitle.map(|sub| if t.streamer { crate::streamer::scramble_names(&sub, &s.known_names(crate::state::Pane::Main)) } else { sub });
     let subtitle = subtitle.map(|sub| {
         let spans = teams_core::util::term_spans(&sub, query).into_iter().map(|r| Span::new(r.start, r.end).weight(600.0).color(t.text)).collect();
-        rich(sub, spans).font(SUBTITLE).color(t.tertiary).truncate().shrink()
+        rich(sub, spans).font(k.ty.text_xsmall).color(k.c.text_faint).truncate().shrink()
+    });
+    // A shortcut as the kit's keycaps (`shortcuts.rs`'s words), a time as
+    // faint text.
+    let trailing = item.trailing.map(|hint| match crate::shortcuts::keys_of(&hint) {
+        Some(keys) => Keybind::new(keys).build(k),
+        None => text(hint).font(k.ty.small).color(k.c.text_faint),
     });
     let action = item.action;
     let r = row()
@@ -187,14 +184,15 @@ fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El
         .h(40.0)
         .px(8.0)
         .gap(10.0)
-        .radius(7.0)
+        .radius(k.radius.md)
         .items_center()
-        .cursor(Cursor::Pointer)
         .child(leading(s, &item.leading, t))
         .child(col().grow(1.0).min_w(0.0).child(title).children(subtitle))
-        .children(item.trailing.map(|hint| text(hint).font(SUBTITLE).color(t.ghost)))
+        .children(trailing)
         .on_press_tx(move |s: &mut Teams, tx| s.run_palette_action(action.clone(), tx));
-    if selected { r.fill(t.sidebar_item) } else { r.hover(t.sidebar_item) }
+    // The lit row as deadbolt's palette lights it; the others under the
+    // pointer.
+    if selected { r.fill(k.c.layer_03) } else { k.interactive(r) }
 }
 
 /// A row's 26 pt lead.
@@ -209,12 +207,12 @@ fn leading(s: &Teams, lead: &Leading, t: &Look) -> El {
             let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(id.clone()));
             crate::avatar::person(name, id, picture.as_ref(), 26.0)
         }
-        Leading::Glyph(glyph) => slot().child(icon(*glyph, 15.0).color(t.secondary)),
+        Leading::Glyph(glyph) => slot().child(icon(*glyph, 15.0).color(t.kit.c.icon_muted)),
         Leading::Badge(glyph) => slot().radius(13.0).fill(t.accent).child(icon(*glyph, 14.0).color(rune::Color::WHITE)),
-        Leading::Dot(availability) => slot().child(menu::dot(crate::people::color(Some(*availability), t), 10.0)),
+        Leading::Dot(availability) => slot().child(el().size(10.0, 10.0).radius(5.0).fill(crate::people::color(Some(*availability), t))),
     }
 }
 
 fn hairline(t: &Look) -> El {
-    el().w_full().h(1.0).fill(t.border)
+    el().w_full().h(1.0).fill(t.kit.c.border_muted)
 }

@@ -9,14 +9,16 @@
 //! each confirmed in the notice. A new group starts as a draft chat that
 //! its first message makes (`start_group_draft`).
 
-use rune::{Cursor, El, ScrollSpec, Tx, col, icon, row};
+use rune::{El, ScrollSpec, Tx, col, el};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 use teams_model::send::DRAFT_PREFIX;
 
+use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu::{self, Place};
+use crate::menu::Place;
 use crate::state::{Pane, Teams};
 
 /// The list while open.
@@ -198,16 +200,12 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
         let removable = group.is_some() && *id != me.id;
         let hovered = m.hovered.as_deref() == Some(id.as_str());
         let picture = model.media.picture(&crate::media::Pic::Avatar(id.clone()));
-        let mut member = row()
-            .key(format!("member-{id}"))
-            .gap(8.0)
-            .items_center()
-            .px(10.0)
-            .py(4.0)
-            .radius(6.0)
+        let mut member = chrome::menu_row(&t, format!("member-{id}"))
+            .h(32.0)
+            .label(t.shown(name))
             .child(crate::avatar::person(name, id, picture.as_ref(), 22.0))
-            .child(t.name(name).font(menu::ROW).color(t.text).truncate().shrink().grow(1.0))
-            .child(menu::dot(crate::people::color(availability, &t), 8.0));
+            .child(t.name(name).font(t.kit.ty.ui_compact).color(t.kit.c.text_base).truncate().shrink().grow(1.0))
+            .child(el().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, &t)));
         if removable {
             let hover_id = id.clone();
             member = member.on_hover_change(move |s: &mut Teams, h, _| {
@@ -222,36 +220,35 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
         }
         if removable && hovered {
             let (conv, who) = (m.conv.clone(), id.clone());
-            member = member.child(
-                col()
-                    .key(format!("member-remove-{id}"))
-                    .size(20.0, 20.0)
-                    .radius(5.0)
-                    .center()
-                    .hover(t.overlay)
-                    .cursor(Cursor::Pointer)
-                    .child(icon(&crate::icons::X, 11.0).color(t.secondary))
-                    .on_press(move |s: &mut Teams| s.remove_member(&conv, &who)),
-            );
+            let remove = IconButton::new(t.kit.glyph.close)
+                .variant(IconButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .label("Remove from the chat")
+                .help("Remove from the chat")
+                .on_press(move |s: &mut Teams| s.remove_member(&conv, &who))
+                .build(&t.kit);
+            member = member.child(remove.key(format!("member-remove-{id}")));
         }
         rows = rows.child(member);
     }
     let list = col().w_full().max_h(370.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
-    let mut panel = menu::panel(&t).min_w(240.0).max_h(420.0).child(menu::heading(&t, format!("{} members", people.len()))).child(list);
+    let mut panel = chrome::menu(&t).min_w(240.0).max_h(420.0).child(chrome::menu_heading(&t, format!("{} members", people.len()))).child(list);
     if let Some(conv) = direct {
-        panel = panel.child(menu::separator(&t)).child(menu::icon_row(&t, "members-add", &crate::icons::USERS, "Add people").on_press(move |s: &mut Teams| s.open_add_people(&conv)));
+        panel = panel
+            .child(chrome::menu_separator(&t))
+            .child(chrome::menu_item(&t, "members-add", Some(&crate::icons::USERS), "Add people").on_press(move |s: &mut Teams| s.open_add_people(&conv)));
     }
     if let Some(conv) = group {
         let leave = if m.leave_armed { "Leave the chat? Click again" } else { "Leave" };
         let (add, rename, leave_conv) = (conv.clone(), conv.clone(), conv);
         panel = panel
-            .child(menu::separator(&t))
-            .child(menu::icon_row(&t, "members-add", &crate::icons::USERS, "Add people").on_press(move |s: &mut Teams| s.open_add_people(&add)))
-            .child(menu::icon_row(&t, "members-rename", &crate::icons::PENCIL, "Name the group").on_press(move |s: &mut Teams| {
+            .child(chrome::menu_separator(&t))
+            .child(chrome::menu_item(&t, "members-add", Some(&crate::icons::USERS), "Add people").on_press(move |s: &mut Teams| s.open_add_people(&add)))
+            .child(chrome::menu_item(&t, "members-rename", Some(&crate::icons::PENCIL), "Name the group").on_press(move |s: &mut Teams| {
                 s.close_layer(Layer::MembersMenu);
                 s.open_rename_dialog(&rename);
             }))
-            .child(menu::icon_row(&t, "members-leave", &crate::icons::X, leave).on_press(move |s: &mut Teams| {
+            .child(chrome::menu_item(&t, "members-leave", Some(&crate::icons::X), leave).on_press(move |s: &mut Teams| {
                 let armed = s.ui.layers.members_menu.as_ref().is_some_and(|m| m.leave_armed);
                 if armed {
                     let me = s.m.read().me.id.clone();
@@ -262,5 +259,5 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
             }));
     }
     let place = Place::By { key: "members-count".to_owned(), side: rune::Side::Bottom, align: rune::Align::Start, gap: 16.0 };
-    menu::popover("members-menu", place, panel, None)
+    super::popover("members-menu", place, panel, None, Teams::dismiss_top_layer)
 }

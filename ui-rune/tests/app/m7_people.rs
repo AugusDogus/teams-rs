@@ -49,6 +49,12 @@ fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
     rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{at}/"))).filter_map(|e| e.text).collect()
 }
 
+/// The kit field keyed `key` has the keyboard: its own input inside it.
+fn field_focused(rt: &Runtime<Teams>, key: &str) -> bool {
+    let input = format!("{key}/value/input");
+    rt.elements().iter().any(|e| e.path.ends_with(&input) && e.focused)
+}
+
 #[test]
 fn the_member_count_lists_the_group_and_its_changes_are_held() {
     let mut rt = shown();
@@ -102,7 +108,7 @@ fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
     settle(&mut rt);
     assert!(rt.state.ui.layers.rename_dialog.is_some() && rt.state.ui.layers.members_menu.is_none());
     assert_eq!(rt.state.ui.menus.rename.text, "Design review", "the group's name to start from");
-    assert!(element(&rt, "rename-field").focused);
+    assert!(field_focused(&rt, "rename-field"));
     press(&mut rt, Key::Text(" 2".to_owned()), Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
@@ -162,7 +168,7 @@ fn my_avatar_opens_my_presence_and_each_choice_is_held() {
     tap(&mut rt, "me-avatar");
     tap(&mut rt, "presence-note");
     settle(&mut rt);
-    assert!(element(&rt, "presence-note-field").focused);
+    assert!(field_focused(&rt, "presence-note-field"));
     press(&mut rt, Key::Text("Lunch".to_owned()), Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
@@ -307,7 +313,8 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.person.0.as_str()), Some("fx-ruth"));
     tap_shown(&mut rt, "org-nav-home");
     assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.person.0.as_str()), Some("fx-lena"));
-    tap_shown(&mut rt, "org-tab-overview");
+    // The kit's segments, keyed by place (gap G1).
+    tap_shown(&mut rt, "org-tabs/segment0");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.tab), Some(OrgTab::Overview));
     assert!(rt.find("profile-contact").is_some(), "the card's facts at full width");

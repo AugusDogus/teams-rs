@@ -16,18 +16,18 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use rune::{Cursor, El, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Tx, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::{Change, Refused, TeamsClient};
 
-use crate::look::Look;
+use crate::chrome;
+use crate::look::{self, Look};
 use crate::services::Backend;
 use crate::state::Teams;
 use crate::timers::Timer;
 
 /// How long a notice shows, in seconds (the GPUI app's `SHOWN_FOR`).
 pub const SHOWN_FOR: f64 = 8.0;
-
-const LINE: TextStyle = TextStyle::new(12.5, 400.0).lh(18.0);
 
 /// The notice showing.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,29 +163,27 @@ impl Teams {
     }
 }
 
-/// The notice over the main pane's foot (or the lightbox's, which draws
-/// it while open), centred, its foot `bottom` points up, while one shows.
+/// The notice over the main card's foot (or the lightbox's, which draws
+/// it while open), centred, its foot `bottom` points up, while one shows:
+/// deadbolt's status pill (`chrome::notice_pill`, a stand-in for the kit's
+/// Toast, gap G15) with the kit's close. It rises 12 points into place
+/// with a fade and leaves the way it came; the row it rides in on carries
+/// the motion, as a child mounted with its parent rides in with it.
 pub fn view(s: &Teams, bottom: f32) -> Option<El> {
     let notice = s.ui.menus.notice.as_ref()?;
     let t = Look::current();
-    let close = col()
-        .key("notice-close")
-        .padding(2.0)
-        .radius(4.0)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&crate::icons::X, 12.0).color(t.tertiary))
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
-            // Exits are instant.
-            tx.instant();
-            s.ui.menus.notice = None;
-        });
-    let toast = crate::menu::glass(&t, row().key("notice").gap(10.0).items_center().px(12.0).py(7.0).radius(9.0).max_w(560.0))
-        .child(text(&notice.text).key("notice-text").font(LINE).color(t.text).wrap().shrink())
-        .child(close);
-    // It pops in from below, 6 points (the GPUI app's toast): the row it
-    // rides in on carries the entrance.
-    Some(row().key("notice-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().transition(crate::motion::pop_in(0.0, 6.0)).child(toast))
+    let k = &t.kit;
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Dismiss")
+        .help("Dismiss")
+        .on_press(|s: &mut Teams| s.ui.menus.notice = None)
+        .build(k)
+        .key("notice-close");
+    let words = text(&notice.text).key("notice-text").font(look::NOTE).color(k.c.text_base).wrap().shrink();
+    let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).child(words).child(close));
+    Some(row().key("notice-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().transition(chrome::rise()).child(pill))
 }
 
 #[cfg(test)]

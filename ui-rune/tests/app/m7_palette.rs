@@ -58,7 +58,8 @@ fn ctrl_k_opens_the_palette_on_actions_and_recent_chats() {
     ctrl(&mut rt, 'k');
     assert!(rt.state.search_open() && rt.find("palette").is_some());
     assert_eq!(rt.state.ui.palette.mode, SearchMode::All);
-    assert!(testing::element(&rt, "palette-field").focused, "typing goes to its field");
+    // The kit field's own input, inside the box keyed `palette-field`.
+    assert!(rt.elements().iter().any(|e| e.path.ends_with("palette-field/value/input") && e.focused), "typing goes to its field");
     assert_eq!(labels(&rt), ["Actions", "Recent chats"]);
     let keys = rows(&rt);
     assert_eq!(&keys[..8], ["pal-act-new", "pal-act-new-group", "pal-act-calendar", "pal-act-activity", "pal-act-meeting", "pal-act-status", "pal-act-theme", "pal-act-settings"]);

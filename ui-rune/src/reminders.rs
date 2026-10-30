@@ -14,17 +14,19 @@
 //! stack they join, beside the Activity feed's cards, is
 //! `activity::stack`'s.
 
-use rune::{Align, Color, Cursor, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune::{Align, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
 use teams_model::activity::{ActivityCard, CardKind};
 use teams_model::reminders::{self as rm, Alerts, MeetingAlert, Snooze};
 
-use crate::calendar::{Press, ts};
+use crate::calendar::Press;
 use crate::icons;
+use crate::chrome;
 use crate::layers::Layer;
 use crate::look::{self, Look};
-use crate::menu::{self, Place};
+use crate::menu::Place;
 use crate::state::Teams;
 use crate::timers::Timer;
 
@@ -264,13 +266,18 @@ impl Teams {
     }
 }
 
-/// A small pill button (Snooze, Join), on the stack's meeting cards and
-/// the Alerts tab's rows.
+/// A small button (Snooze, Join, Bring back), on the stack's meeting
+/// cards and the Alerts tab's rows: the kit's, Join its submit button
+/// (rune-kit has no accent-filled one), the others neutral. Its press is
+/// the caller's.
 pub(crate) fn pill(key: String, label: &str, glyph: &'static rune::Icon, accent: bool, t: &Look) -> El {
-    let (bg, fg) = if accent { (t.accent, Color::WHITE) } else { (t.raised, t.secondary) };
-    let p = row().key(key).h(26.0).px(8.0).gap(5.0).items_center().radius(6.0).fill(bg).cursor(Cursor::Pointer).child(icon(glyph, 12.0).color(fg)).child(text(label.to_owned()).font(ts(11.5, 600.0)).color(fg));
-    // Join fades to 0.9 under the pointer, over the card or row it is on.
-    if accent { p.hover(look::faded(t.raised, 0.9)) } else { p.hover(t.sidebar_item) }
+    let variant = if accent { ButtonVariant::Submit } else { ButtonVariant::Neutral };
+    Button::new(label).icon(glyph).variant(variant).control_size(ControlSize::Regular).build(&t.kit).key(key)
+}
+
+/// A card's or row's Dismiss: the kit's icon button, keyed `key`.
+pub(crate) fn dismiss_button(key: String, t: &Look) -> El {
+    IconButton::new(t.kit.glyph.close).variant(IconButtonVariant::Neutral).control_size(ControlSize::Regular).label("Dismiss").help("Dismiss").build(&t.kit).key(key)
 }
 
 /// A reminder's Snooze button, keyed `key`: a press notes the window
@@ -294,10 +301,10 @@ pub(crate) fn snooze_pill(key: String, event_id: &str, t: &Look) -> El {
 pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
     let t = Look::current();
     let now = s.reminder_now();
-    let mut panel = menu::panel(&t).min_w(190.0).child(menu::heading(&t, "Snooze"));
+    let mut panel = chrome::menu(&t).min_w(190.0).child(chrome::menu_heading(&t, "Snooze"));
     for (ix, (snooze, label)) in s.m.read().reminders.alerts.snooze_choices(&m.event_id, now).into_iter().enumerate() {
         let id = m.event_id.clone();
-        panel = panel.child(menu::row_of(&t, format!("snooze-choice-{ix}"), label).on_press(move |s: &mut Teams| {
+        panel = panel.child(chrome::menu_item(&t, format!("snooze-choice-{ix}"), None, label).on_press(move |s: &mut Teams| {
             s.close_layer(Layer::SnoozeMenu);
             s.snooze_meeting_alert(&id, snooze);
         }));
@@ -306,7 +313,7 @@ pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
         Some((x, y)) => Place::At(x, y),
         None => Place::By { key: m.anchor.clone(), side: Side::Bottom, align: Align::Start, gap: 4.0 },
     };
-    menu::popover("snooze-menu", place, panel, None)
+    crate::menus::popover("snooze-menu", place, panel, None, Teams::dismiss_top_layer)
 }
 
 /// The Activity view's Alerts tab, as the GPUI app's `render_alerts_tab`:
@@ -355,22 +362,13 @@ pub fn alerts_tab(s: &Teams, t: &Look) -> El {
 }
 
 fn heading(label: String, t: &Look) -> El {
-    col().px(10.0).pb(4.0).child(text(label).font(ts(11.0, 400.0)).color(t.tertiary))
+    col().px(10.0).pb(4.0).child(text(label).font(t.kit.ty.small_medium).color(t.kit.c.text_faint))
 }
 
 /// A row's dismiss: the reminder put away for good.
 fn dismiss(event_id: &str, t: &Look) -> El {
     let id = event_id.to_owned();
-    col()
-        .key(format!("alert-dismiss-{event_id}"))
-        .size(26.0, 26.0)
-        .radius(6.0)
-        .center()
-        .fill(t.raised)
-        .hover(t.sidebar_item)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::X, 13.0).color(t.secondary))
-        .on_press(move |s: &mut Teams| s.dismiss_meeting_alert(&id))
+    dismiss_button(format!("alert-dismiss-{event_id}"), t).on_press(move |s: &mut Teams| s.dismiss_meeting_alert(&id))
 }
 
 /// A row: the mark, the subject over its line, the buttons after.
@@ -381,21 +379,12 @@ fn alert_row<const N: usize>(a: &MeetingAlert, ringing: bool, line: String, butt
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(t.name(a.title()).font(ts(13.0, 600.0)).color(if ringing { t.text } else { t.secondary }).truncate())
-        .child(text(line).font(ts(12.0, 400.0)).color(t.tertiary).truncate());
+        .child(t.name(a.title()).font(t.kit.ty.ui_medium).color(if ringing { t.text } else { t.secondary }).truncate())
+        .child(text(line).font(look::SMALL).color(t.tertiary).truncate());
     let id = a.event_id.clone();
-    row()
-        .key(format!("alert-{}", a.event_id))
-        .w_full()
-        .px(10.0)
-        .py(8.0)
-        .gap(10.0)
-        .items_center()
-        .radius(8.0)
-        .hover(t.overlay)
-        // Dimmed while pressed, as the GPUI app's row fades to 0.7.
-        .press(t.canvas.alpha(0.3))
-        .cursor(Cursor::Pointer)
+    // The kit's washes under the pointer and while pressed.
+    t.kit
+        .interactive(row().key(format!("alert-{}", a.event_id)).w_full().px(10.0).py(8.0).gap(10.0).items_center().radius(t.kit.radius.lg))
         .child(mark)
         .child(words)
         .child(row().gap(4.0).children(buttons))

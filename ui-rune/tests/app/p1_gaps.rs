@@ -275,12 +275,15 @@ fn the_lightbox_the_card_and_the_calls_menus_arrive_as_the_gpui_apps_do() {
     rt.frame(1.0 / 60.0);
     assert!(rt.elements().iter().all(|e| !e.exiting), "nothing left fading by the next frame");
 
-    // A person's card comes down into place.
+    // A person's card arrives as rune-kit's raised overlays do: fading in
+    // from 0.96 of its size, held at the corner by its anchor.
     let mut rt = shown(chat(DESIGN_REVIEW));
     rt.update(|s, _| s.open_profile("fx-lena", "Lena Hoffmann", "chat-title"));
     rt.frame(1.0 / 60.0);
     let card = element(&rt, "profile-card");
-    assert!(card.moving && card.rect[1] < card.target[1] - 0.1, "from above: {:?} {:?}", card.rect, card.target);
+    let (r, at) = (card.rect, card.target);
+    assert!(card.moving && card.opacity < 1.0, "it fades in, growing: {} {}", card.moving, card.opacity);
+    assert!(r[2] < at[2] - 0.1 && (r[0] - at[0]).abs() < 0.5 && (r[1] - at[1]).abs() < 0.5, "from its anchor's corner: {r:?} {at:?}");
 
     // A call's menu comes up from its pill.
     let (s, _call) = testing::calls::call_of(2);

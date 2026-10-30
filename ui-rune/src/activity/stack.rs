@@ -8,16 +8,16 @@
 //! the stack, as the calendar's reminders give them (`reminders.rs`), with
 //! Snooze and Join beside their dismiss.
 
-use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, TextStyle, Tx, col, el, icon, row, text};
 use teams_model::activity::{ActivityCard, CardKind};
 use teams_model::vm::rel_time;
 
 use super::Asked;
 use crate::avatar;
 use crate::icons;
-use crate::look::Look;
+use crate::look::{self, Look};
 use crate::media::Pic;
-use crate::reminders::{pill, snooze_pill};
+use crate::reminders::{dismiss_button, pill, snooze_pill};
 use crate::state::{Pane, Teams};
 
 const CARD_H: f32 = 54.0;
@@ -27,10 +27,9 @@ const PEEK_INSET: f32 = 7.0;
 const COLLAPSED_SHOWN: usize = 3;
 const EXPANDED_SHOWN: usize = 5;
 
-const LINE: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
-const PREVIEW: TextStyle = TextStyle::new(11.5, 400.0).lh(15.0);
-const AGE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
-const MORE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+/// A card's line and preview: the kit's `text_xsmall` and its medium.
+const LINE: TextStyle = look::SECTION;
+const PREVIEW: TextStyle = look::SMALL;
 
 impl Teams {
     /// The stack's first `n` cards, newest first: the meetings about to
@@ -109,14 +108,13 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
         stack = stack.child(card_el(s, card, open, t).pin(Some(inset), None, Some(inset), Some(bottom)));
     }
     if open && more > 0 {
-        let line = text(format!("{more} more in Activity")).font(MORE).color(t.tertiary);
+        let line = text(format!("{more} more in Activity")).font(t.kit.ty.small).color(t.tertiary);
         stack = stack.child(
             row()
                 .key("activity-stack-more")
                 .h(18.0)
                 .justify_center()
                 .items_center()
-                .cursor(Cursor::Pointer)
                 .child(line)
                 .on_press(|s: &mut Teams| s.show_view(teams_model::AppView::Activity))
                 .pin(Some(0.0), Some(0.0), Some(0.0), None),
@@ -151,17 +149,19 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     if hovered && open && meeting {
         words = words.pr(150.0);
     }
-    let age = (!hovered && !meeting).then(|| rel_time(&card.when)).flatten().map(|age| text(age).font(AGE).color(t.ghost));
+    let age = (!hovered && !meeting).then(|| rel_time(&card.when)).flatten().map(|age| text(age).font(look::AGE).color(t.tertiary));
     let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(age);
     let (opened, hover_id) = (card.id.clone(), card.id.clone());
+    // A card on the kit's first layer, lit under the pointer as its rows
+    // are (opaque, over the cards behind it).
+    let k = &t.kit;
     let mut c = col()
         .key(format!("activity-card-{}", card.id))
         .h(CARD_H)
-        .radius(10.0)
-        .border(1.0, t.border)
-        .fill(if hovered { t.overlay } else { t.raised })
-        .clip_rounded(10.0)
-        .cursor(Cursor::Pointer)
+        .radius(k.radius.xl)
+        .border(1.0, k.c.border_muted)
+        .fill(if hovered { k.on(k.c.hover, k.c.layer_01) } else { k.c.layer_01 })
+        .clip_rounded(k.radius.xl)
         .on_hover_change(move |s: &mut Teams, inside, _| {
             if inside {
                 s.ui.activity.hovered_card = Some(hover_id.clone());
@@ -176,21 +176,11 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
         let event_id = card.id.trim_start_matches("meeting:").to_owned();
         let snooze = snooze_pill(format!("meeting-snooze-{}", card.id), &event_id, t);
         let join = pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&event_id));
-        c = c.child(row().gap(4.0).child(snooze).child(join).pin(None, Some(13.0), Some(42.0), None));
+        c = c.child(row().gap(4.0).child(snooze).child(join).pin(None, Some(15.0), Some(40.0), None));
     }
     if hovered && open {
         let id = card.id.clone();
-        let dismiss = col()
-            .key(format!("activity-dismiss-{}", card.id))
-            .size(26.0, 26.0)
-            .radius(6.0)
-            .center()
-            .fill(t.raised)
-            .hover(t.sidebar_item)
-            .cursor(Cursor::Pointer)
-            .child(icon(&icons::X, 13.0).color(t.secondary))
-            .on_press(move |s: &mut Teams| s.dismiss_activity_card(&id))
-            .pin(None, Some(13.0), Some(8.0), None);
+        let dismiss = dismiss_button(format!("activity-dismiss-{}", card.id), t).on_press(move |s: &mut Teams| s.dismiss_activity_card(&id)).pin(None, Some(15.0), Some(8.0), None);
         c = c.child(dismiss);
     }
     c

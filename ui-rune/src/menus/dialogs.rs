@@ -4,13 +4,14 @@
 //! and a new section for a chat. Each one's last button is a write,
 //! through the gate.
 
-use rune::{Cursor, El, Key, Tx, col, row, text, text_input};
+use rune::{El, Key, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 
+use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu;
 use crate::state::{Pane, Teams};
 
 /// Naming a group, while the dialog is open.
@@ -120,33 +121,45 @@ impl Teams {
 
 }
 
-/// A dialog's field: Escape goes up the window's chain (closing the
-/// dialog), Return does the dialog's work.
+/// A dialog's field (the kit's): Escape goes up the window's chain
+/// (closing the dialog), Return does the dialog's work.
 fn field(edit: &rune::TextEdit, key: &str, placeholder: &str, lens: fn(&mut Teams) -> &mut rune::TextEdit, submit: fn(&mut Teams), t: &Look) -> El {
-    let input = text_input(edit, menu::ROW)
-        .key(key)
-        .single_line()
-        .w_full()
-        .color(t.text)
-        .placeholder(placeholder, t.secondary)
-        .caret(t.text, t.selection)
+    let input = TextInput::new(edit)
+        .placeholder(placeholder)
+        .width(None)
         .on_edit(lens)
-        .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx))
-        .on_submit(move |s: &mut Teams, _| submit(s));
-    col().mx(20.0).px(10.0).py(4.0).radius(6.0).border(1.0, t.border).fill(t.canvas).child(input)
+        .on_key(|s: &mut Teams, ev, tx| ev.key == Key::Escape && s.escape(tx))
+        .on_submit(move |s: &mut Teams, _| submit(s))
+        .build(&t.kit)
+        .key(key);
+    col().w_full().px(16.0).child(input)
+}
+
+/// A dialog's buttons, at its foot on the right: the kit's, the primary
+/// one last (rune-kit's Dialog has no footer slot: gap G14).
+pub(crate) fn actions(buttons: Vec<El>) -> El {
+    row().w_full().justify_end().gap(8.0).px(16.0).pt(16.0).pb(16.0).children(buttons)
+}
+
+/// A dialog's Cancel, and its primary button `label`: the kit's ghost and
+/// submit buttons, keyed `KEY-cancel` and `KEY-PRIMARY`.
+fn cancel_and(t: &Look, key: &str, primary: &str, label: &str, close: Layer, act: fn(&mut Teams)) -> El {
+    let k = &t.kit;
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.close_layer(close)).build(k).key(format!("{key}-cancel"));
+    let go = Button::new(label).variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(act).build(k).key(format!("{key}-{primary}"));
+    actions(vec![cancel, go])
 }
 
 /// "Name the group".
 pub fn rename_view(s: &Teams) -> El {
     let t = Look::current();
-    let note = "Everyone in the chat sees the name. Leave it empty to go back to the members' names.".to_owned();
-    let panel = menu::dialog(&t, 400.0, "Name the group", Some(note))
+    let note = "Everyone in the chat sees the name. Leave it empty to go back to the members' names.";
+    chrome::Dialog::new("rename", "Name the group", Teams::dismiss_top_layer)
+        .description(note)
+        .width(400.0)
         .child(field(&s.ui.menus.rename, "rename-field", "Group name", |s| &mut s.ui.menus.rename, Teams::rename_group, &t))
-        .child(menu::buttons(vec![
-            menu::button(&t, "rename-cancel", "Cancel", false).on_press(|s: &mut Teams| s.close_layer(Layer::RenameDialog)),
-            menu::button(&t, "rename-save", "Save", true).on_press(|s: &mut Teams| s.rename_group()),
-        ]));
-    menu::modal("rename-dialog", panel, false)
+        .child(cancel_and(&t, "rename", "save", "Save", Layer::RenameDialog, Teams::rename_group))
+        .build(&t)
 }
 
 /// "New section".
@@ -154,51 +167,60 @@ pub fn new_section_view(s: &Teams, d: &NewSectionDialog) -> El {
     let model = s.m.read();
     let t = Look::current();
     let title = model.sidebar.title_of(&d.conv).unwrap_or_default();
-    let panel = menu::dialog(&t, 400.0, "New section", Some(format!("{} will be the first chat in it.", t.shown(title))))
+    chrome::Dialog::new("new-section", "New section", Teams::dismiss_top_layer)
+        .description(format!("{} will be the first chat in it.", t.shown(title)))
+        .width(400.0)
         .child(field(&s.ui.menus.section, "section-field", "Section name", |s| &mut s.ui.menus.section, Teams::create_section, &t))
-        .child(menu::buttons(vec![
-            menu::button(&t, "section-cancel", "Cancel", false).on_press(|s: &mut Teams| s.close_layer(Layer::NewSectionDialog)),
-            menu::button(&t, "section-create", "Create", true).on_press(|s: &mut Teams| s.create_section()),
-        ]));
-    menu::modal("new-section-dialog", panel, false)
+        .child(cancel_and(&t, "section", "create", "Create", Layer::NewSectionDialog, Teams::create_section))
+        .build(&t)
 }
 
-/// "Add … to the chat": how much of its history they see.
+/// "Add … to the chat": how much of its history they see. The three
+/// choices are ours on the kit's tokens (a kit `RadioItem`'s label is a
+/// String, and one of these holds a stepper: gaps G12, G14).
 pub fn add_member_view(d: &AddMemberDialog) -> El {
     let t = Look::current();
+    let k = &t.kit;
     let mode = d.history;
     let days = match mode {
         HistoryShare::Days(n) => n,
         _ => 7,
     };
     // A choice: a radio dot and its words, the whole row a target.
-    let choice = |key: &str, label: El, on: bool| {
-        let ring = col().size(16.0, 16.0).radius(8.0).border(2.0, if on { t.accent } else { t.border_strong }).center().children(on.then(|| menu::dot(t.accent, 8.0)));
-        row().key(key).gap(10.0).items_center().px(20.0).py(7.0).hover(t.overlay).cursor(Cursor::Pointer).child(ring).child(label)
+    let choice = |key: &str, words: &str, label: El, on: bool| {
+        let ring = el().size(16.0, 16.0).radius(8.0).border(1.0, if on { k.c.bg_accent } else { k.c.border_strong }).center().children(on.then(|| el().size(8.0, 8.0).radius(4.0).fill(k.c.bg_accent)));
+        k.interactive(row().key(key).role("radio").label(words.to_owned()).h(32.0).gap(10.0).items_center().px(16.0)).child(ring).child(label)
     };
-    let words = |w: &str| text(w).font(menu::ROW).color(t.text);
-    let stepper = |key: &str, glyph: &str| {
-        col().key(key).size(20.0, 20.0).radius(4.0).center().border(1.0, t.border).hover(t.overlay).cursor(Cursor::Pointer).child(text(glyph).font(menu::ROW).color(t.secondary))
+    let words = |w: &str| text(w.to_owned()).font(k.ty.ui_compact).color(k.c.text_base);
+    let step = |key: &str, glyph: &'static str, what: &str, to: u32| {
+        Button::new(what)
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .label_with(move |font, ink| text(glyph).font(font).color(ink))
+            .on_press(move |s: &mut Teams| s.set_history(HistoryShare::Days(to)))
+            .build(k)
+            .key(key.to_owned())
     };
     let days_label = row()
         .gap(6.0)
         .items_center()
         .child(words("Include history from the past"))
-        .child(stepper("hist-less", "−").on_press(move |s: &mut Teams| s.set_history(HistoryShare::Days(days.saturating_sub(1).max(1)))))
-        .child(col().min_w(20.0).center().child(words(&days.to_string())))
-        .child(stepper("hist-more", "+").on_press(move |s: &mut Teams| s.set_history(HistoryShare::Days((days + 1).min(365)))))
+        .child(step("hist-less", "−", "Fewer days", days.saturating_sub(1).max(1)))
+        .child(el().min_w(20.0).center().child(words(&days.to_string())))
+        .child(step("hist-more", "+", "More days", (days + 1).min(365)))
         .child(words(if days == 1 { "day" } else { "days" }));
-    let panel = menu::dialog(&t, 440.0, format!("Add {} to the chat", t.shown(&d.person.display_name)), Some("How much of the chat's history should they see?".to_owned()))
-        .child(choice("hist-none", words("Don't include chat history"), mode == HistoryShare::None).on_press(|s: &mut Teams| s.set_history(HistoryShare::None)))
-        .child(choice("hist-days", days_label, matches!(mode, HistoryShare::Days(_))).on_press(move |s: &mut Teams| {
-            if !matches!(s.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(_))) {
-                s.set_history(HistoryShare::Days(days));
-            }
-        }))
-        .child(choice("hist-all", words("Include all chat history"), mode == HistoryShare::All).on_press(|s: &mut Teams| s.set_history(HistoryShare::All)))
-        .child(menu::buttons(vec![
-            menu::button(&t, "add-member-cancel", "Cancel", false).on_press(|s: &mut Teams| s.close_layer(Layer::AddMemberDialog)),
-            menu::button(&t, "add-member-add", "Add", true).on_press(|s: &mut Teams| s.add_member()),
-        ]));
-    menu::modal("add-member-dialog", panel, false)
+    chrome::Dialog::new("add-member", format!("Add {} to the chat", t.shown(&d.person.display_name)), Teams::dismiss_top_layer)
+        .description("How much of the chat's history should they see?")
+        .width(440.0)
+        .child(choice("hist-none", "Don't include chat history", words("Don't include chat history"), mode == HistoryShare::None).on_press(|s: &mut Teams| s.set_history(HistoryShare::None)))
+        .child(
+            choice("hist-days", "Include history from the past days", days_label, matches!(mode, HistoryShare::Days(_))).on_press(move |s: &mut Teams| {
+                if !matches!(s.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(_))) {
+                    s.set_history(HistoryShare::Days(days));
+                }
+            }),
+        )
+        .child(choice("hist-all", "Include all chat history", words("Include all chat history"), mode == HistoryShare::All).on_press(|s: &mut Teams| s.set_history(HistoryShare::All)))
+        .child(cancel_and(&t, "add-member", "add", "Add", Layer::AddMemberDialog, Teams::add_member))
+        .build(&t)
 }

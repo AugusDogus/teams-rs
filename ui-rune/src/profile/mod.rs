@@ -12,13 +12,14 @@ pub mod org;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use rune::{Align, Cursor, El, Side, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Align, El, Side, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::models::{Person, Profile};
 use teams_core::api::{OrgChart, PeopleCard, PersonRef};
 
+use crate::chrome;
 use crate::layers::Layer;
-use crate::look::Look;
-use crate::menu;
+use crate::look::{self, Look};
 use crate::state::Teams;
 use crate::timers::Timer;
 
@@ -31,10 +32,9 @@ pub use hover::{GRACE, INSTANT_WINDOW, OPEN_AFTER, in_instant_window};
 /// How long the copy button shows its tick.
 const COPIED_FOR: f64 = 1.5;
 
-const NAME: TextStyle = TextStyle::new(15.0, 600.0).lh(24.3);
-const LINE: TextStyle = TextStyle::new(12.0, 400.0).lh(19.4);
-const STRONG: TextStyle = TextStyle::new(12.0, 600.0).lh(19.4);
-const SMALL: TextStyle = TextStyle::new(10.5, 400.0).lh(17.0);
+/// A line of the card: the kit's `text_xsmall`, and its medium weight.
+const LINE: rune::TextStyle = look::SMALL;
+const STRONG: rune::TextStyle = look::SECTION;
 
 /// What the service said of people: their cards and org charts, by object
 /// id.
@@ -210,27 +210,27 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
                 .min_w(0.0)
                 .shrink()
                 .gap(1.0)
-                .child(t.name(&name).key("profile-name").font(NAME).color(t.text).truncate())
+                .child(t.name(&name).key("profile-name").font(t.kit.ty.body_medium).color(t.text).truncate())
                 .children(title.map(|x| text(x).key("profile-title").font(LINE).color(t.secondary).truncate()))
                 .children(department.map(|x| text(x).font(LINE).color(t.tertiary).truncate())),
         );
     let (chat_id, chat_name, org_id, org_name) = (p.user_id.clone(), name.clone(), p.user_id.clone(), name.clone());
-    let actions = row()
-        .px(14.0)
-        .pt(8.0)
-        .gap(2.0)
-        .child(action(&t, "profile-chat", &crate::icons::REPLY, "Chat").on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.message_person(&chat_id, &chat_name, tx)))
-        .child(action(&t, "profile-org", &crate::icons::USERS, "Org").on_press(move |s: &mut Teams| s.open_org_modal(&org_id, &org_name, OrgTab::Organization)));
+    let chat = action("Chat", &crate::icons::REPLY).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.message_person(&chat_id, &chat_name, tx)).build(&t.kit).key("profile-chat");
+    let org = action("Org", &crate::icons::USERS).on_press(move |s: &mut Teams| s.open_org_modal(&org_id, &org_name, OrgTab::Organization)).build(&t.kit).key("profile-org");
+    let actions = row().px(10.0).pt(8.0).gap(4.0).child(chat).child(org);
     let body = match card {
         Some(c) => card_body(s, c, &t),
         None => skeleton(&t),
     };
     // No backdrop: the pointer is free to leave it, which closes it. A
-    // press on its padding is its own. It comes down into place as the
-    // GPUI app's popovers do (its `hover_card`).
-    menu::glass(&t, col().w(340.0).pb(12.0).radius(12.0))
+    // press on its padding is its own. On glass while it is on, else the
+    // kit's raised surface (a HoverCard's, which can't anchor to an avatar
+    // it doesn't wrap: gap G6), arriving as the kit's overlays do.
+    let k = &t.kit;
+    let card = col().w(340.0).pb(12.0);
+    let card = if t.glass { chrome::floating(&t, card.radius(k.radius.xl)) } else { chrome::raised(k, card, k.radius.xl) };
+    let card = card
         .key("profile-card")
-        .transition(crate::motion::pop_in(0.0, -crate::motion::POP_TRAVEL))
         .child(header)
         .child(actions)
         .child(body)
@@ -238,8 +238,8 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
         .on_hover_change(|s: &mut Teams, inside, tx| {
             s.note_card_hover(inside);
             s.wake_for_timers(tx);
-        })
-        .anchored_fit(p.anchor.clone(), Side::Bottom, Align::Start, 6.0)
+        });
+    chrome::raised_in(k, card, &p.anchor, Side::Bottom, Align::Start, 6.0)
 }
 
 /// A person's avatar with their presence dot when it is known.
@@ -252,25 +252,15 @@ pub fn avatar(s: &Teams, name: &str, id: &str, availability: Option<&str>, size:
             .size(dot, dot)
             .radius(dot / 2.0)
             .fill(crate::people::color(Some(a), t))
-            .border(2.0, t.raised)
+            .border(2.0, t.kit.c.surface_raised)
             .pin(None, None, Some(-1.0), Some(-1.0))
     }))
 }
 
-/// One of the card's two actions: a glyph over its word.
-fn action(t: &Look, key: &str, glyph: &'static rune::Icon, label: &str) -> El {
-    col()
-        .key(key)
-        .w(56.0)
-        .py(6.0)
-        .gap(3.0)
-        .items_center()
-        .radius(7.0)
-        .hover(t.overlay)
-        .press(t.overlay_strong)
-        .cursor(Cursor::Pointer)
-        .child(icon(glyph, 16.0).color(t.secondary))
-        .child(text(label).font(SMALL).color(t.tertiary))
+/// One of the card's two actions: the kit's ghost button, its glyph
+/// before its word.
+fn action(label: &str, glyph: &'static rune::Icon) -> Button {
+    Button::new(label).icon(glyph).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular)
 }
 
 /// The card's body before its answer is in: the facts box and the
@@ -337,14 +327,15 @@ pub fn card_body(s: &Teams, c: &PeopleCard, t: &Look) -> El {
         // The address, with a button that copies it (a tick a moment after).
         let copied = s.m.read().cards.copied.as_ref().is_some_and(|(e, _)| *e == c.email);
         let email = c.email.clone();
-        let button = col()
-            .key("profile-copy-email")
-            .padding(3.0)
-            .radius(5.0)
-            .hover(t.overlay)
-            .cursor(Cursor::Pointer)
-            .child(if copied { icon(&crate::icons::CHECK, 13.0).color(t.success) } else { icon(&crate::icons::COPY, 13.0).color(t.tertiary) })
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.copy_email(&email, tx));
+        let glyph = if copied { t.kit.glyph.check_small } else { t.kit.glyph.copy };
+        let button = IconButton::new(glyph)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label("Copy email address")
+            .help("Copy email address")
+            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.copy_email(&email, tx))
+            .build(&t.kit)
+            .key("profile-copy-email");
         // Scrambled in streamer mode, as the name it spells; the button
         // copies it as it is.
         contact = contact.child(fact(&crate::icons::SEND, t.shown(&c.email).into_owned(), false).child(button));

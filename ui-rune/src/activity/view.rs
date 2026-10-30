@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, memo, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, TextStyle, col, el, memo, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 use teams_model::activity::{ActivityKind, ActivityTab, ActivityVm, FollowedThread};
 use teams_model::ChatVm;
@@ -23,11 +23,14 @@ use crate::state::{Pane, Teams};
 /// `ACTIVITY_ROW_H`).
 pub const ROW_H: f32 = 56.0;
 
-const ACTOR: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
-const VERB: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
-const PREVIEW: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const AGE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
-const SECTION: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+/// The kit's type, as the sidebar's rows take it: the actor in `ui_medium`,
+/// what they did in `ui`, the preview in `text_xsmall`, the age in
+/// `small` with figures of one width.
+const ACTOR: TextStyle = look::LABEL_STRONG;
+const VERB: TextStyle = look::LABEL;
+const PREVIEW: TextStyle = look::ROW_PREVIEW;
+const AGE: TextStyle = look::AGE;
+const SECTION: TextStyle = look::SECTION;
 /// A reaction's picture after the verb (the GPUI app's 16 px).
 const FACE: f32 = 16.0;
 
@@ -114,29 +117,22 @@ fn activity_row(s: &Teams, i: usize) -> El {
             words = words.child(text(t.scrubbed(&known, &a.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
         }
         let id = a.id.clone();
-        let inner = row()
-            .key("activity-press")
-            .w_full()
-            .h_full()
-            .px(10.0)
-            .gap(10.0)
-            .items_center()
-            .radius(8.0)
-            .hover(t.overlay)
-            .press(t.overlay_strong)
-            .cursor(Cursor::Pointer)
+        let inner = t
+            .kit
+            .interactive(row().key("activity-press").w_full().h_full().px(10.0).gap(10.0).items_center().radius(t.kit.radius.lg))
             .child(dot(!a.read, &t))
             .child(avatar::person(&a.actor, &actor_id, picture.as_ref(), 36.0))
             .child(words)
-            .children(age.as_ref().map(|age| text(age).font(AGE).color(t.ghost)))
+            .children(age.as_ref().map(|age| text(age).font(AGE).color(t.tertiary)))
             .on_press_tx(move |s: &mut Teams, tx| s.open_activity(&id, tx));
         col().key(key).w_full().h(ROW_H).px(8.0).py(2.0).child(inner)
     })
 }
 
-/// The 8 pt unread dot (the accent), or its room.
+/// The 7 pt unread dot (the accent, the kit's `RowStatus::Unread`), or
+/// its room.
 fn dot(lit: bool, t: &Look) -> El {
-    let d = col().size(8.0, 8.0).radius(4.0);
+    let d = col().size(7.0, 7.0).radius(3.5);
     if lit { d.fill(t.accent) } else { d }
 }
 
@@ -164,19 +160,11 @@ fn followed_section(s: &Teams, t: &Look) -> Option<El> {
         let preview = t.scrubbed(&s.known_names(Pane::Main), &f.preview).into_owned();
         let words = col().grow(1.0).min_w(0.0).child(line).child(text(preview).font(PREVIEW).color(t.tertiary).truncate());
         section = section.child(
-            row()
-                .key(format!("followed-{}", f.root_id))
-                .w_full()
-                .px(10.0)
-                .py(6.0)
-                .gap(10.0)
-                .items_center()
-                .radius(8.0)
-                .hover(t.overlay)
-                .cursor(Cursor::Pointer)
+            t.kit
+                .interactive(row().key(format!("followed-{}", f.root_id)).w_full().px(10.0).py(6.0).gap(10.0).items_center().radius(t.kit.radius.lg))
                 .child(dot(true, t))
                 .child(words)
-                .children(rel_time(&f.latest_time).map(|age| text(age).font(AGE).color(t.ghost)))
+                .children(rel_time(&f.latest_time).map(|age| text(age).font(AGE).color(t.tertiary)))
                 .on_press_tx(move |s: &mut Teams, tx| s.open_followed(&feed_id, tx)),
         );
     }
@@ -206,21 +194,12 @@ fn unread_row(s: &Teams, chat: &ChatVm, t: &Look) -> El {
     if !chat.preview.is_empty() {
         words = words.child(text(t.scrubbed(&s.known_names(Pane::Main), &chat.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
     }
-    row()
-        .key(format!("unread-{}", chat.id))
-        .w_full()
-        .h(ROW_H - 4.0)
-        .px(10.0)
-        .gap(10.0)
-        .items_center()
-        .radius(8.0)
-        .hover(t.overlay)
-        .press(t.overlay_strong)
-        .cursor(Cursor::Pointer)
+    t.kit
+        .interactive(row().key(format!("unread-{}", chat.id)).w_full().h(ROW_H - 4.0).px(10.0).gap(10.0).items_center().radius(t.kit.radius.lg))
         .child(dot(true, t))
         .child(Face::of(chat, &s.m.read().media).el(36.0))
         .child(words)
-        .children(chat.last_time.as_deref().and_then(rel_time).map(|age| text(age).font(AGE).color(t.ghost)))
+        .children(chat.last_time.as_deref().and_then(rel_time).map(|age| text(age).font(AGE).color(t.tertiary)))
         .on_press_tx(move |s: &mut Teams, tx| s.show_chat_titled(&id, Some(title.clone()), tx))
 }
 

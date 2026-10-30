@@ -130,7 +130,10 @@ fn the_activity_bars_tabs_sit_mid_bar_and_mark_all_as_read_at_its_end() {
 }
 
 #[test]
-fn a_menu_pops_in_from_its_trigger_and_goes_at_once() {
+fn a_menu_is_there_at_once_and_fades_out_as_the_kits_do() {
+    // Decision 5 (kit-plan): menus move as rune-kit's, not the GPUI app's
+    // pop-in: whole on the next frame, faded out over 0.25 s when
+    // dismissed; a row's choice takes it at once with its change.
     let mut rt = shown(chat(DESIGN_REVIEW));
     let (x, y) = rt.find(&format!("c-{MIRA}")).unwrap_or_default();
     rt.pointer_move(x, y);
@@ -138,59 +141,67 @@ fn a_menu_pops_in_from_its_trigger_and_goes_at_once() {
     rt.secondary_up(x, y);
     rt.frame(1.0 / 60.0);
     let menu = element(&rt, "sidebar-menu");
-    assert!(menu.opacity < 1.0 && menu.moving, "it fades in, travelling: {} {}", menu.opacity, menu.moving);
-    assert!(menu.rect[1] < menu.target[1] - 0.1, "from above its rest: {:?} {:?}", menu.rect, menu.target);
-    wait(&mut rt, 0.12);
-    assert!(element(&rt, "sidebar-menu").opacity > 0.9, "in well under 300 ms: {}", element(&rt, "sidebar-menu").opacity);
-    wait(&mut rt, 0.3);
-    let menu = element(&rt, "sidebar-menu");
-    assert!((menu.opacity - 1.0).abs() < 0.01 && !menu.moving);
-    // A press off it closes it in that frame: nothing fades out.
+    assert!((menu.opacity - 1.0).abs() < 0.01 && menu.rect == menu.target, "whole at once, where it rests: {} {:?} {:?}", menu.opacity, menu.rect, menu.target);
+    // A press off it closes it; it fades out, gone within 0.3 s.
     tap(&mut rt, "sidebar-menu-backdrop");
-    assert!(rt.find("sidebar-menu").is_none(), "gone at once");
-    assert!(rt.elements().iter().all(|e| !e.exiting), "nothing left fading");
+    assert!(rt.find("sidebar-menu").is_none(), "closed");
+    assert!(rt.elements().iter().any(|e| e.exiting && e.key.as_deref() == Some("sidebar-menu")), "fading out");
+    wait(&mut rt, 0.3);
+    assert!(rt.elements().iter().all(|e| !e.exiting), "gone within 0.3 s");
+    // A row's choice: gone with its change, nothing fading.
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(1.0 / 60.0);
+    tap(&mut rt, "sidebar-menu-read");
+    assert!(rt.find("sidebar-menu").is_none() && rt.elements().iter().all(|e| !e.exiting), "at once");
 }
 
 #[test]
-fn a_dialog_rises_into_place_under_its_fading_scrim() {
+fn a_dialog_fades_in_and_out_on_the_kits_overlay_spring() {
+    // Decision 5: the kit Dialog's motion (`chrome::Dialog`): scrim and
+    // panel fade on the overlay spring, with no rise; the panel centred.
     let mut rt = shown(chat(DESIGN_REVIEW));
     rt.update(|s, _| s.open_new_section_dialog(MIRA));
     rt.frame(1.0 / 60.0);
-    let panel = element(&rt, "new-section-dialog");
-    let scrim = element(&rt, "new-section-dialog-backdrop");
-    assert!(scrim.opacity < 1.0 && panel.moving, "the scrim fades in as the panel rises");
-    assert!(panel.rect[1] > panel.target[1] + 0.1, "from below its rest: {:?} {:?}", panel.rect, panel.target);
-    assert!(panel.rect[1] <= panel.target[1] + 8.0 + 0.01, "8 points at most, as the GPUI app's: {:?} {:?}", panel.rect, panel.target);
+    let (panel, layer) = (element(&rt, "new-section-dialog"), element(&rt, "new-section-layer"));
+    assert!(layer.opacity < 1.0 && panel.opacity < 1.0, "it fades in: {}", layer.opacity);
+    assert!((panel.rect[1] - panel.target[1]).abs() < 0.1, "in place, not rising: {:?} {:?}", panel.rect, panel.target);
     settle(&mut rt);
-    let (panel, scrim) = (element(&rt, "new-section-dialog"), element(&rt, "new-section-dialog-backdrop"));
-    assert!(!panel.moving && (scrim.opacity - 1.0).abs() < 0.01, "at rest: moving {} opacity {}", panel.moving, scrim.opacity);
-    // At rest the scrim covers the window from its top, and the panel
-    // sits 12 points above the window's middle, as the GPUI app's does
-    // (its scrim padded 24 but at the top).
-    assert!(scrim.rect[1] <= 0.0 && scrim.rect[1] + scrim.rect[3] >= 759.0, "{:?}", scrim.rect);
+    let (panel, scrim) = (element(&rt, "new-section-dialog"), element(&rt, "new-section-scrim"));
+    assert!((panel.opacity - 1.0).abs() < 0.01 && !panel.moving);
+    assert!(scrim.rect[1] <= 0.0 && scrim.rect[1] + scrim.rect[3] >= 759.0, "the scrim over the whole window: {:?}", scrim.rect);
     let middle = panel.rect[1] + panel.rect[3] / 2.0;
-    assert!((middle - 368.0).abs() < 2.0, "12 above the middle: {:?}", panel.rect);
+    assert!((middle - 380.0).abs() < 2.0, "centred: {:?}", panel.rect);
     // The empty field says what goes in it.
     assert!(glyphs_in(&rt, "section-field") > 0, "its placeholder");
     tap(&mut rt, "section-cancel");
-    wait(&mut rt, 0.05);
     assert!(rt.find("new-section-dialog").is_none());
+    wait(&mut rt, 0.4);
+    assert!(rt.elements().iter().all(|e| !e.exiting), "faded out");
 }
 
 #[test]
-fn the_notice_pops_in_from_below() {
+fn the_notice_rises_into_place_and_leaves_the_way_it_came() {
+    // Decision 5 and the kit look's notice (deadbolt's status pill): it
+    // rises 12 points with a fade.
     let mut rt = shown(chat(DESIGN_REVIEW));
     rt.update(|s, _| s.notify("A fixture notice"));
     rt.frame(1.0 / 60.0);
-    let toast = element(&rt, "notice");
-    assert!(toast.moving && toast.opacity < 1.0, "it pops in");
-    let row = element(&rt, "notice-row");
-    assert!(row.rect[1] > row.target[1] + 0.1, "from below: {:?} {:?}", row.rect, row.target);
-    wait(&mut rt, 0.4);
-    assert!(!element(&rt, "notice").moving);
-    // Its close goes at once.
+    let pill = element(&rt, "notice");
+    assert!(pill.moving && pill.opacity < 0.5, "it rises in, fading: {} {}", pill.moving, pill.opacity);
+    assert!(pill.rect[1] > pill.target[1] + 0.1 && pill.rect[1] <= pill.target[1] + 12.0 + 0.1, "from 12 below: {:?} {:?}", pill.rect, pill.target);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    let pill = element(&rt, "notice");
+    assert!(!pill.moving && (pill.opacity - 1.0).abs() < 0.01, "settled within 60 frames");
+    // Its close: it leaves the way it came.
     tap(&mut rt, "notice-close");
-    assert!(rt.find("notice").is_none() && rt.elements().iter().all(|e| !e.exiting));
+    assert!(rt.find("notice").is_none());
+    assert!(rt.elements().iter().any(|e| e.exiting && e.key.as_deref() == Some("notice")), "on its way out, not gone at once");
+    wait(&mut rt, 0.6);
+    assert!(rt.elements().iter().all(|e| !e.exiting), "gone");
 }
 
 #[test]

@@ -131,9 +131,19 @@ fn filter_row(s: &Teams, t: &Look) -> El {
 
 /// A nav row (the kit's `SidebarRow`): an icon and a label, selected while
 /// its view shows; out of the Tab order, a press leaving a focused field
-/// focused, as the list's rows are.
+/// focused, as the list's rows are. The view it shows is there at once,
+/// as what the hand does at speed is.
 fn nav_item(key: &str, glyph: &'static rune::Icon, label: &str, on: bool, view: AppView, t: &Look) -> El {
-    SidebarRow::new(label).icon(glyph).selected(on).select_only().on_select(move |s: &mut Teams, _: &mut Tx| s.view_button(view)).build(&t.kit).key(key)
+    SidebarRow::new(label)
+        .icon(glyph)
+        .selected(on)
+        .select_only()
+        .on_select(move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
+            s.view_button(view);
+        })
+        .build(&t.kit)
+        .key(key)
 }
 
 /// Calendar, with the Activity bell at the row's end.
@@ -141,7 +151,10 @@ fn nav_row(s: &Teams, t: &Look) -> El {
     let view = s.ui.shell.view;
     let calendar = nav_item("act-calendar", &icons::component::CALENDAR, "Calendar", view == AppView::Calendar, AppView::Calendar, t);
     let mut bell = icon_button(&icons::component::BELL, "Activity", Some(Act::Activity), view == AppView::Activity)
-        .on_press(|s: &mut Teams| s.view_button(AppView::Activity))
+        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
+            s.view_button(AppView::Activity);
+        })
         .build(&t.kit)
         .key("open-activity");
     // The dot the launcher's icon carries, on the bell: something a tab

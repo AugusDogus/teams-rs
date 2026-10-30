@@ -7,11 +7,15 @@
 //! view ask for their pictures and presence. As in the GPUI app, a click
 //! changes the list at once: nothing slides; a secondary press opens the
 //! row's menu. The user's sections' headers and chats drag, and the rows
-//! that take a drop show it (`sidebar_drag`).
+//! that take a drop show it (`sidebar_drag`). The rows stay ours (32 pt
+//! faces with presence, an El subtitle, streamer blur, drags across
+//! sections; gap G9), drawn on rune-kit's tokens as its `SidebarRow`s
+//! are: the kit's hover and press washes, the open chat on the pressed
+//! fill, no pointer cursor.
 
 use std::borrow::Cow;
 
-use rune::{Cursor, Drag, El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, el, icon, memo, row, text};
+use rune::{Drag, El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, el, icon, memo, row, text};
 use teams_core::util::PreviewIcon;
 use teams_model::{ChatVm, SideRow};
 
@@ -86,7 +90,7 @@ fn build_row(s: &Teams, i: usize) -> El {
             let mark = s.drop_mark(&key);
             memo(key.clone(), (label, expanded, t.rev, mark), || {
                 let name = text(label).font(look::SECTION).color(t.sidebar_muted).truncate().shrink();
-                let header = row().w_full().h(28.0).px(8.0).gap(4.0).items_center().cursor(Cursor::Pointer).child(chevron(&t, expanded)).child(name);
+                let header = row().w_full().h(28.0).px(8.0).gap(4.0).items_center().child(chevron(&t, expanded)).child(name);
                 let (user, recent) = (user_section(&section), section == "__recent");
                 let (dragged, row_key, label) = (Dragged::Section { key: section.clone() }, key.clone(), label.clone());
                 // Sections are open unless closed.
@@ -111,16 +115,9 @@ fn build_row(s: &Teams, i: usize) -> El {
             memo(key, (name, expanded, unread, muted, t.rev), || {
                 let label = t.name(name).font(if unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0);
                 let menu_id = id.clone();
-                let team = row()
-                    .w_full()
-                    .h(36.0)
-                    .px(6.0)
-                    .gap(6.0)
-                    .items_center()
-                    .radius(7.0)
-                    .hover(t.sidebar_item)
-                    .press(t.overlay_strong)
-                    .cursor(Cursor::Pointer)
+                let team = t
+                    .kit
+                    .interactive(row().w_full().h(36.0).px(6.0).gap(6.0).items_center().radius(t.kit.radius.md))
                     .child(chevron(&t, expanded))
                     .child(avatar::team_square(name, &id))
                     .child(label)
@@ -168,17 +165,10 @@ fn build_row(s: &Teams, i: usize) -> El {
         SideRow::ShowMore { remaining } => {
             let next = (*remaining).min(RECENT_PAGE);
             memo(key, (next, t.rev), || {
-                let more = row()
-                    .w_full()
-                    .h(32.0)
-                    .pl(40.0)
-                    .pr(8.0)
-                    .items_center()
-                    .radius(7.0)
-                    .hover(t.sidebar_item)
-                    .press(t.overlay_strong)
-                    .cursor(Cursor::Pointer)
-                    .child(text(format!("Show {next} more")).font(look::LABEL).color(t.accent))
+                let more = t
+                    .kit
+                    .interactive(row().w_full().h(32.0).pl(40.0).pr(8.0).items_center().radius(t.kit.radius.md))
+                    .child(text(format!("Show {next} more")).font(look::LABEL).color(t.accent_text))
                     .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
                         s.show_more_recent();
                         tx.instant();
@@ -293,7 +283,7 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
                 .child(text(rest).font(look::ROW_PREVIEW).color(t.tertiary).truncate().shrink())
         }
     };
-    let age = text(line.when.clone().unwrap_or_default()).font(look::AGE).color(t.ghost);
+    let age = text(line.when.clone().unwrap_or_default()).font(look::AGE).color(t.tertiary);
     let side = col().h(36.0).items_end().justify_between().child(if line.unread { dot(t) } else { el() }).child(age);
     let mut avatar = el().size(32.0, 32.0).child(line.face.el(32.0));
     // A person's presence, as the official client shows it: a dot ringed
@@ -334,13 +324,11 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
         .px(8.0)
         .gap(10.0)
         .items_center()
-        .radius(7.0)
-        .cursor(Cursor::Pointer)
+        .radius(t.kit.radius.md)
         .child(avatar)
         .child(col().grow(1.0).min_w(0.0).gap(1.0).child(title).child(preview))
         .child(side);
-    // The open chat's row keeps its tint; the others light under the pointer.
-    if line.chosen { row.fill(t.row_active) } else { row.hover(t.row_hover) }
+    lit(t, row, line.chosen)
 }
 
 /// A channel under its team: `#` (or a lock), its name, and its mute and
@@ -362,14 +350,20 @@ fn channel_row(t: &Look, line: &ConvLine) -> El {
         .pr(8.0)
         .gap(6.0)
         .items_center()
-        .radius(7.0)
-        .press(t.overlay_strong)
-        .cursor(Cursor::Pointer)
+        .radius(t.kit.radius.md)
         .child(mark)
         .child(name)
         .children(line.muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
         .children(lit.then(|| dot(t)));
-    if line.chosen { row.fill(t.row_active) } else { row.hover(t.row_hover) }
+    self::lit(t, row, line.chosen)
+}
+
+/// A chat's or channel's row under the kit's washes (a `SidebarRow`'s):
+/// the open one, or the one the filter's keyboard is on, on the pressed
+/// fill.
+fn lit(t: &Look, row: El, chosen: bool) -> El {
+    let row = t.kit.interactive(row);
+    if chosen { row.fill(t.row_active) } else { row }
 }
 
 /// The open-or-closed chevron of a section or team.

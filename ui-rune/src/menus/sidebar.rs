@@ -11,13 +11,14 @@
 //! quiet is a preference (prefs.json), changed in the window and kept as
 //! Settings keeps one. Every row closes the menu at once.
 
-use rune::{El, Tx, col, text};
+use rune::{El, Tx, col, icon, text};
 use teams_core::api::Change;
 use teams_model::vm::channel_link;
 
+use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu::{self, Place};
+use crate::menu::Place;
 use crate::prefs::Prefs;
 use crate::state::Teams;
 
@@ -305,15 +306,15 @@ fn settings_key(id: &str, target: MenuTarget) -> String {
 /// The menu, at the press that opened it.
 pub fn view(s: &Teams, m: &SidebarMenu) -> El {
     let t = Look::current();
-    let mut panel = menu::panel(&t).min_w(170.0);
+    let mut panel = chrome::menu(&t).min_w(170.0);
     let sections = s.sections();
     if m.target == MenuTarget::Chat && !sections.is_empty() {
-        panel = panel.child(sub_row(&t, m, SubMenu::Sections, "sidebar-menu-sections", menu::label_text("Move to section", t.text)));
+        panel = panel.child(sub_row(&t, m, SubMenu::Sections, "sidebar-menu-sections", "Move to section", label(&t, "Move to section")));
     }
     if m.target != MenuTarget::Team {
         let (id, unread) = (m.id.clone(), m.unread);
         let label = if unread { "Mark as read" } else { "Mark as unread" };
-        panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-read", label)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        panel = panel.child(plain(chrome::menu_item(&t, "sidebar-menu-read", None, label)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_layer(Layer::SidebarMenu);
             if unread { s.mark_chat_read(&id) } else { s.mark_chat_unread(&id) }
@@ -322,21 +323,21 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
     match m.target {
         MenuTarget::Chat => {
             let id = m.id.clone();
-            panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-mute", if m.muted { "Unmute" } else { "Mute" })).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            panel = panel.child(plain(chrome::menu_item(&t, "sidebar-menu-mute", None, if m.muted { "Unmute" } else { "Mute" })).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
                 s.close_layer(Layer::SidebarMenu);
                 s.toggle_chat_mute(&id);
             }));
             if s.m.read().sidebar.find(&m.id).is_some_and(|c| c.is_group()) {
                 let id = m.id.clone();
-                panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-rename", "Rename")).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                panel = panel.child(plain(chrome::menu_item(&t, "sidebar-menu-rename", None, "Rename")).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                     tx.instant();
                     s.close_layer(Layer::SidebarMenu);
                     s.open_rename_dialog(&id);
                 }));
             }
             let id = m.id.clone();
-            panel = panel.child(menu::separator(&t)).child(plain(menu::row_of(&t, "sidebar-menu-hide", "Hide")).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            panel = panel.child(chrome::menu_separator(&t)).child(plain(chrome::menu_item(&t, "sidebar-menu-hide", None, "Hide")).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
                 s.close_layer(Layer::SidebarMenu);
                 s.hide_chat(&id);
@@ -346,22 +347,19 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
             let what = if m.target == MenuTarget::Team { "team" } else { "channel" };
             if m.muted {
                 let (id, target) = (m.id.clone(), m.target);
-                panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-unmute", format!("Unmute {what}"))).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                panel = panel.child(plain(chrome::menu_item(&t, "sidebar-menu-unmute", None, format!("Unmute {what}"))).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                     tx.instant();
                     s.close_layer(Layer::SidebarMenu);
                     s.unmute(&id, target);
                 }));
             } else {
-                panel = panel.child(sub_row(&t, m, SubMenu::Mute, "sidebar-menu-mute", menu::label_text(format!("Mute {what}"), t.text)));
+                let name = format!("Mute {what}");
+                panel = panel.child(sub_row(&t, m, SubMenu::Mute, "sidebar-menu-mute", &name, label(&t, name.clone())));
             }
-            let lines = col()
-                .gap(1.0)
-                .shrink()
-                .child(menu::label_text("Notification settings", t.text))
-                .child(text(s.notify_summary(&m.id, m.target)).font(menu::HEADING).color(t.tertiary));
-            panel = panel.child(sub_row(&t, m, SubMenu::Notify, "sidebar-menu-notify", lines));
+            let lines = col().shrink().min_w(0.0).child(label(&t, "Notification settings")).child(note(&t, s.notify_summary(&m.id, m.target)));
+            panel = panel.child(sub_row(&t, m, SubMenu::Notify, "sidebar-menu-notify", "Notification settings", lines).h(40.0));
             if let Some(link) = s.channel_link_of(&m.id).filter(|_| m.target == MenuTarget::Channel) {
-                panel = panel.child(menu::separator(&t)).child(plain(menu::row_of(&t, "sidebar-menu-copy-link", "Copy link")).on_press_tx(
+                panel = panel.child(chrome::menu_separator(&t)).child(plain(chrome::menu_item(&t, "sidebar-menu-copy-link", None, "Copy link")).on_press_tx(
                     move |s: &mut Teams, tx: &mut Tx| {
                         s.close_layer(Layer::SidebarMenu);
                         tx.copy(link.clone());
@@ -371,11 +369,11 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
         }
     }
     let sub = m.open.map(|which| match which {
-        SubMenu::Sections => menu::submenu("sidebar-submenu", "sidebar-menu-sections", sections_submenu(&t, m, &sections)),
-        SubMenu::Mute => menu::submenu("sidebar-submenu", "sidebar-menu-mute", mute_submenu(&t, m)),
-        SubMenu::Notify => menu::submenu("sidebar-submenu", "sidebar-menu-notify", notify_submenu(s, &t, m)),
+        SubMenu::Sections => super::submenu("sidebar-submenu", "sidebar-menu-sections", sections_submenu(&t, m, &sections)),
+        SubMenu::Mute => super::submenu("sidebar-submenu", "sidebar-menu-mute", mute_submenu(&t, m)),
+        SubMenu::Notify => super::submenu("sidebar-submenu", "sidebar-menu-notify", notify_submenu(s, &t, m)),
     });
-    menu::popover("sidebar-menu", Place::At(m.at.0, m.at.1), panel, sub)
+    super::popover("sidebar-menu", Place::At(m.at.0, m.at.1), panel, sub, Teams::dismiss_top_layer)
 }
 
 /// A plain row: hovering it puts any submenu away.
@@ -387,31 +385,45 @@ fn plain(row: El) -> El {
     })
 }
 
+/// A menu row's label, in the kit's compact type.
+fn label(t: &Look, words: impl Into<String>) -> El {
+    text(words.into()).font(t.kit.ty.ui_compact).color(t.kit.c.text_base).truncate().shrink()
+}
+
+/// A second line under a row's label: what is in force.
+fn note(t: &Look, words: impl Into<String>) -> El {
+    text(words.into()).font(t.kit.ty.small).color(t.kit.c.text_faint).truncate().shrink()
+}
+
+/// The kit's mark for a row a submenu hangs off.
+fn caret(t: &Look) -> El {
+    icon(t.kit.glyph.caret_right, 16.0).color(t.kit.c.text_faint)
+}
+
 /// A row a submenu hangs off: lit while it is out, opened by a hover or a
 /// press.
-fn sub_row(t: &Look, m: &SidebarMenu, which: SubMenu, key: &str, label: El) -> El {
-    let row = menu::item(t, key)
-        .justify_between()
-        .gap(12.0)
-        .child(label)
-        .child(menu::chevron(t))
+fn sub_row(t: &Look, m: &SidebarMenu, which: SubMenu, key: &str, name: &str, label: El) -> El {
+    let row = chrome::menu_row(t, key)
+        .label(name.to_owned())
+        .child(label.grow(1.0))
+        .child(caret(t))
         .on_hover_change(move |s: &mut Teams, hovered, _| {
             if hovered {
                 s.show_submenu(which, false);
             }
         })
         .on_press(move |s: &mut Teams| s.show_submenu(which, true));
-    if m.open == Some(which) { row.fill(t.overlay) } else { row }
+    if m.open == Some(which) { row.fill(t.kit.c.hover) } else { row }
 }
 
 /// "Move to section": the sections, the chat's ticked, a new one, and out
 /// of its section.
 fn sections_submenu(t: &Look, m: &SidebarMenu, sections: &[(String, String)]) -> El {
-    let mut sub = menu::panel(t).min_w(150.0);
+    let mut sub = chrome::menu(t).min_w(160.0);
     for (sid, name) in sections {
         let on = m.section.as_deref() == Some(sid.as_str());
         let (id, sid) = (m.id.clone(), sid.clone());
-        let row = menu::row_of(t, format!("sidebar-section-{sid}"), name.clone()).child(menu::spacer()).children(on.then(|| menu::tick(t)));
+        let row = chrome::menu_item(t, format!("sidebar-section-{sid}"), None, name.clone()).child(chrome::menu_check(t, on));
         sub = sub.child(row.on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_layer(Layer::SidebarMenu);
@@ -419,14 +431,14 @@ fn sections_submenu(t: &Look, m: &SidebarMenu, sections: &[(String, String)]) ->
         }));
     }
     let id = m.id.clone();
-    sub = sub.child(menu::separator(t)).child(menu::row_of(t, "sidebar-section-new", "New section…").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+    sub = sub.child(chrome::menu_separator(t)).child(chrome::menu_item(t, "sidebar-section-new", None, "New section…").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
         tx.instant();
         s.close_layer(Layer::SidebarMenu);
         s.open_new_section_dialog(&id);
     }));
     if m.section.is_some() {
         let id = m.id.clone();
-        sub = sub.child(menu::row_of(t, "sidebar-section-remove", "Remove from section").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        sub = sub.child(chrome::menu_item(t, "sidebar-section-remove", None, "Remove from section").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_layer(Layer::SidebarMenu);
             s.move_to_section(&id, None);
@@ -437,10 +449,10 @@ fn sections_submenu(t: &Look, m: &SidebarMenu, sections: &[(String, String)]) ->
 
 /// The mute submenu: Discord's spans.
 fn mute_submenu(t: &Look, m: &SidebarMenu) -> El {
-    let mut sub = menu::panel(t).min_w(190.0);
+    let mut sub = chrome::menu(t).min_w(190.0);
     for (ix, (label, span)) in MUTE_SPANS.iter().enumerate() {
         let (id, target, span) = (m.id.clone(), m.target, *span);
-        sub = sub.child(menu::row_of(t, format!("sidebar-mute-{ix}"), *label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        sub = sub.child(chrome::menu_item(t, format!("sidebar-mute-{ix}"), None, *label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_layer(Layer::SidebarMenu);
             s.mute_for(&id, target, span);
@@ -462,24 +474,22 @@ fn notify_submenu(s: &Teams, t: &Look, m: &SidebarMenu) -> El {
             ("Use team default", team.map(|l| l.label()).unwrap_or("Teams' channel settings").to_owned())
         }
     };
-    let choice = |key: String, label: &str, sub: Option<String>, on: bool| {
-        let lines = col()
-            .grow(1.0)
-            .gap(1.0)
-            .child(menu::label_text(label, t.text))
-            .children(sub.map(|sub| text(sub).font(menu::HEADING).color(t.tertiary)));
-        menu::item(t, key).child(lines).child(if on { menu::tick(t) } else { rune::el().size(13.0, 13.0) })
+    let choice = |key: String, words: &str, sub: Option<String>, on: bool| {
+        let two = sub.is_some();
+        let lines = col().grow(1.0).shrink().min_w(0.0).child(label(t, words)).children(sub.map(|sub| note(t, sub)));
+        let row = chrome::menu_row(t, key).label(words.to_owned()).child(lines).child(chrome::menu_check(t, on));
+        if two { row.h(40.0) } else { row }
     };
     let (id, target) = (m.id.clone(), m.target);
     let default_id = id.clone();
-    let mut sub = menu::panel(t).min_w(200.0).child(choice("sidebar-notify-default".to_owned(), default_label, Some(default_sub), own.is_none()).on_press_tx(
+    let mut sub = chrome::menu(t).min_w(200.0).child(choice("sidebar-notify-default".to_owned(), default_label, Some(default_sub), own.is_none()).on_press_tx(
         move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_layer(Layer::SidebarMenu);
             s.set_notify_level(&default_id, target, None);
         },
     ));
-    sub = sub.child(menu::separator(t));
+    sub = sub.child(chrome::menu_separator(t));
     for (ix, level) in NotifyLevel::EVERY.into_iter().enumerate() {
         let id = id.clone();
         sub = sub.child(choice(format!("sidebar-notify-{ix}"), level.label(), None, own == Some(level)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {

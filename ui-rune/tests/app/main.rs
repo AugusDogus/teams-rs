@@ -44,6 +44,7 @@ mod m9_activity;
 mod m9_files;
 mod m9_sidebar_drag;
 mod m9_threads;
+mod motion_shell;
 mod p1_gaps;
 mod p1_sync;
 mod p1_ui;
