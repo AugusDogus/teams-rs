@@ -23,10 +23,14 @@ pub mod icons;
 pub mod layers;
 pub mod look;
 pub mod media;
+mod menu;
+pub mod menus;
 pub mod mode;
+mod notice;
 pub mod people;
 mod prefs;
 mod scenes;
+mod seams;
 mod services;
 mod shell;
 mod sidebar;
@@ -48,7 +52,9 @@ use teams_core::auth::{Session, TokenManager};
 pub use escape::Escape;
 pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
 pub use media::{Limits, Media, Pic, Picture, Region};
+pub use menus::{AddMemberDialog, HistoryShare, LinkMenu, MenuTarget, MsgMenu, NewSectionDialog, RenameDialog, SidebarMenu, SubMenu};
 pub use mode::Mode;
+pub use notice::{Held, Notice};
 pub use people::{People, Subscription};
 pub use prefs::Prefs;
 pub use shell::Shell;
@@ -84,6 +90,7 @@ fn boot() -> Teams {
     // Who is signed in, from the session the GPUI app saved (read, its
     // tokens unused), for the footer's avatar.
     if let Ok(Some(session)) = Session::load() {
+        s.m.tenant = session.tenant_id.clone();
         s.m.me = Me { id: session.user_id, name: session.display_name.unwrap_or_default() };
     }
     s
@@ -151,18 +158,18 @@ pub fn run(mode: Mode) -> Result<(), String> {
     match mode {
         Mode::Offline => app.init(move || boot().windowed(wake)).try_run(),
         Mode::Observer { session, live_refused } => {
-            let me = me_of(&session);
+            let (me, tenant) = (me_of(&session), session.tenant_id.clone());
             // Its tokens kept in memory: session.json is never written.
             let client = TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session)));
             log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
-            run_online(app, wake, me, client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) })
+            run_online(app, wake, (me, tenant), client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) })
         }
         Mode::Live { session, lock } => {
-            let me = me_of(&session);
+            let (me, tenant) = (me_of(&session), session.tenant_id.clone());
             // A rotated refresh token is saved to session.json.
             let client = TeamsClient::new(Arc::new(TokenManager::new(session)));
             log::info!("live: the client takes writes ({:?}), rotated tokens saved", client.mode());
-            let result = run_online(app, wake, me, client, Role::Live);
+            let result = run_online(app, wake, (me, tenant), client, Role::Live);
             // Held until the window has closed.
             drop(lock);
             result
@@ -175,9 +182,10 @@ fn me_of(session: &Session) -> Me {
     Me { id: session.user_id.clone(), name: session.display_name.clone().unwrap_or_default() }
 }
 
-/// The window online as `role`: the cache on its first frame, then the
-/// service through `client`, from the first frame drawn on.
-fn run_online(app: rune::App<Teams>, wake: rune::Waker, me: Me, client: TeamsClient, role: Role) -> Result<(), String> {
+/// The window online as `role`, signed in as `me` in its tenant: the cache
+/// on its first frame, then the service through `client`, from the first
+/// frame drawn on.
+fn run_online(app: rune::App<Teams>, wake: rune::Waker, (me, tenant): (Me, String), client: TeamsClient, role: Role) -> Result<(), String> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -185,7 +193,11 @@ fn run_online(app: rune::App<Teams>, wake: rune::Waker, me: Me, client: TeamsCli
     let handle = app.handle();
     let online = Online::new(handle.clone(), rt.handle().clone(), Arc::new(client), role);
     let result = app
-        .init(move || Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).online(me, online).windowed(wake))
+        .init(move || {
+            let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).online(me, online).windowed(wake);
+            s.m.tenant = tenant;
+            s
+        })
         .on_ready(move |_| sync::start(&handle))
         .try_run();
     rt.shutdown_background();

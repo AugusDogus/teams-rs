@@ -58,6 +58,8 @@ pub enum Timer {
     FlashOver(crate::state::Pane),
     /// A sidebar load may have taken long enough for its spinner.
     LoadingShown,
+    /// The notice has shown long enough.
+    NoticeOver,
 }
 
 /// The armed timers, by when they fire.
@@ -103,6 +105,7 @@ impl Teams {
                 Timer::TypingExpiry => self.expire_typists(now),
                 Timer::FlashOver(pane) => self.end_flash(pane, now),
                 Timer::LoadingShown => self.m.sync.updates.loading_since.is_some(),
+                Timer::NoticeOver => self.notice_over(now),
             };
         }
         changed

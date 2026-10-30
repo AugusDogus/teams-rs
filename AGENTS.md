@@ -160,7 +160,12 @@ ui-rune/             teams-rune: the UI on rune, beside the GPUI app until it
                      exits. TEAMS_RUNE_LIVE=1 asks for the live copy
                      (writes taken, sign-in when no session), granted
                      only with no teams-client running and the live
-                     lock had; test runs never set it.
+                     lock had; test runs never set it. Every write from
+                     its menus and dialogs goes through one gate
+                     (`ui-rune/src/notice.rs`): one this copy may not make
+                     (offline, an observer's, a setting in prefs.json) is
+                     never asked for, and a notice says so once. Entry
+                     points other milestones fill are in `seams.rs`.
                      A workspace of its own with its own
                      Cargo.lock, which the root excludes, so `cargo build`
                      skips it: `scripts/remote-build.sh --rune [test]`

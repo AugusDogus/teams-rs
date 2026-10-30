@@ -63,6 +63,12 @@ struct BookKey {
 }
 
 impl Teams {
+    /// What copying `sel` in `pane`'s transcript would put on the
+    /// clipboard: the transcript's copy of it, or its text as drawn.
+    pub(crate) fn selection_text(&self, pane: Pane, sel: &rune::TextSelection) -> String {
+        copy::copy(&self.copy_book(pane), sel).unwrap_or_else(|| sel.text().to_owned())
+    }
+
     /// The copy book of `pane`'s conversation, made again when its
     /// messages changed.
     fn copy_book(&self, pane: Pane) -> Rc<CopyBook> {

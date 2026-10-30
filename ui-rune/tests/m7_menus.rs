@@ -1,0 +1,254 @@
+//! The menus over the synthetic fixtures, offline: a sidebar row's from a
+//! secondary press, a message's and a link's, and Escape over every layer
+//! M7 draws. Every write they ask for is held here (offline, as an
+//! observer would be): one notice, nothing changed, nothing sent.
+
+use rune::{ElementInfo, Key, Mods, Runtime};
+use teams_rune::testing::{self, element, fixture_me, fixtures, settle, showcase, tap};
+use teams_rune::{Held, Layer, MenuTarget, Pane, Teams};
+
+const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
+/// Our message in the showcase, with a link in it.
+const MINE_LINK: &str = "1761577800000";
+/// Lena's first message in the showcase.
+const FIRST: &str = "1761577200000";
+/// Lena's message with three lines.
+const LENA_SUBJECT: &str = "1761665400000";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+/// The fixtures signed in, the design review open.
+fn chat() -> Teams {
+    let mut s = fixtures();
+    s.m.me = fixture_me();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s
+}
+
+/// A right-click at `(x, y)`, and the frame after it.
+fn secondary(rt: &mut Runtime<Teams>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(rt);
+}
+
+fn secondary_on(rt: &mut Runtime<Teams>, key: &str) -> (f32, f32) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    secondary(rt, x, y);
+    (x, y)
+}
+
+fn escape(rt: &mut Runtime<Teams>) {
+    testing::press(rt, Key::Escape, Mods::default());
+    settle(rt);
+}
+
+/// The texts drawn inside the element keyed `key`.
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let at = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{at}/"))).filter_map(|e| e.text).collect()
+}
+
+/// Bring message `id`'s row into view and let it settle.
+fn reveal(rt: &mut Runtime<Teams>, id: &str) {
+    let key = format!("m-{id}");
+    rt.update(move |_, tx| tx.scroll_into_view(key.clone()));
+    settle(rt);
+}
+
+fn message_text(rt: &Runtime<Teams>, id: &str, key: &str) -> ElementInfo {
+    let row = element(rt, &format!("m-{id}")).path;
+    rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key} in m-{id}"))
+}
+
+#[test]
+fn a_secondary_press_on_a_chat_row_opens_its_menu_where_it_landed() {
+    let mut rt = shown(chat());
+    let (x, y) = secondary_on(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    let menu = rt.state.ui.layers.sidebar_menu.clone().expect("the row's menu");
+    assert_eq!((menu.id.as_str(), menu.target, menu.unread, menu.at), (DESIGN_REVIEW, MenuTarget::Chat, false, (x, y)));
+    assert_eq!(menu.section.as_deref(), Some("fx-pinned"), "it is filed under Pinned");
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::SidebarMenu));
+    // A group's rows, as the GPUI app's: its section, read state, mute,
+    // name, and hiding it.
+    for row in ["sidebar-menu-sections", "sidebar-menu-read", "sidebar-menu-mute", "sidebar-menu-rename", "sidebar-menu-hide"] {
+        assert!(rt.find(row).is_some(), "{row}");
+    }
+    assert_eq!(texts_in(&rt, "sidebar-menu-read"), ["Mark as unread"]);
+    let panel = element(&rt, "sidebar-menu").rect;
+    assert!((panel[0] - x).abs() < 0.5 && (panel[1] - y).abs() < 0.5, "its corner at the press: {panel:?} vs {x},{y}");
+    // What is under it takes no input while it is open.
+    assert!(element(&rt, &format!("c-{DESIGN_REVIEW}")).inert);
+
+    // Hovering a row a submenu hangs off brings the submenu out; hovering
+    // a plain row puts it away.
+    let (sx, sy) = rt.find("sidebar-menu-sections").expect("sections row");
+    rt.pointer_move(sx, sy);
+    settle(&mut rt);
+    assert!(rt.find("sidebar-section-fx-pinned").is_some() && rt.find("sidebar-section-new").is_some() && rt.find("sidebar-section-remove").is_some());
+    let (rx, ry) = rt.find("sidebar-menu-hide").expect("hide row");
+    rt.pointer_move(rx, ry);
+    settle(&mut rt);
+    assert!(rt.find("sidebar-submenu").is_none(), "a plain row's hover puts the submenu away");
+
+    // A press off the menu closes it, as does a secondary press off it.
+    rt.pointer_move(1000.0, 700.0);
+    rt.pointer_down(1000.0, 700.0);
+    rt.pointer_up(1000.0, 700.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None);
+    secondary_on(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    secondary(&mut rt, 1000.0, 700.0);
+    assert_eq!(rt.state.ui.layers.top(), None, "a secondary press off it closes it too");
+}
+
+#[test]
+fn a_channel_and_a_team_have_their_own_rows() {
+    let mut s = chat();
+    s.toggle("19:fx-eng-general@thread.tacv2", false);
+    let mut rt = shown(s);
+    // The teams are under Recent's twenty chats.
+    rt.update(|_, tx| tx.scroll_into_view("ch-19:fx-eng-builds@thread.tacv2"));
+    settle(&mut rt);
+    secondary_on(&mut rt, "ch-19:fx-eng-builds@thread.tacv2");
+    assert_eq!(rt.state.ui.layers.sidebar_menu.as_ref().map(|m| m.target), Some(MenuTarget::Channel));
+    for row in ["sidebar-menu-read", "sidebar-menu-mute", "sidebar-menu-notify"] {
+        assert!(rt.find(row).is_some(), "{row}");
+    }
+    assert_eq!(texts_in(&rt, "sidebar-menu-notify"), ["Notification settings", "Teams' channel settings"]);
+    assert!(rt.find("sidebar-menu-hide").is_none() && rt.find("sidebar-menu-sections").is_none());
+    escape(&mut rt);
+    secondary_on(&mut rt, "t-19:fx-eng-general@thread.tacv2");
+    assert_eq!(rt.state.ui.layers.sidebar_menu.as_ref().map(|m| m.target), Some(MenuTarget::Team));
+    assert!(rt.find("sidebar-menu-read").is_none(), "a team has no read state");
+    assert_eq!(texts_in(&rt, "sidebar-menu-mute"), ["Mute team"]);
+}
+
+#[test]
+fn a_held_write_from_a_menu_says_so_once_and_changes_nothing() {
+    let mut rt = shown(chat());
+    let row = format!("c-{DESIGN_REVIEW}");
+    for _ in 0..3 {
+        secondary_on(&mut rt, &row);
+        tap(&mut rt, "sidebar-menu-mute");
+        settle(&mut rt);
+        assert!(rt.state.ui.layers.sidebar_menu.is_none(), "the menu closes");
+    }
+    assert!(!rt.state.m.sidebar.find(DESIGN_REVIEW).is_some_and(|c| c.muted), "nothing changed here");
+    let notices = testing::keys(&rt, "notice").into_iter().filter(|k| k == "notice").count();
+    assert_eq!(notices, 1, "three presses, one notice");
+    let text = element(&rt, "notice-text").text.unwrap_or_default();
+    assert_eq!(text, Held::Offline.notice("Muting a chat"));
+    assert!(text.contains("wasn't sent") && text.contains("nothing changed"), "{text}");
+
+    // Another write says its own, in the one notice's place.
+    secondary_on(&mut rt, &row);
+    tap(&mut rt, "sidebar-menu-read");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "notice-text").text.unwrap_or_default(), Held::Offline.notice("Marking a chat unread"));
+    assert!(!rt.state.m.sidebar.find(DESIGN_REVIEW).is_some_and(|c| c.unread), "still read");
+    assert_eq!(testing::keys(&rt, "notice").into_iter().filter(|k| k == "notice").count(), 1);
+
+    // It goes by itself after eight seconds, or at its close button.
+    for _ in 0..(9 * 60) {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("notice").is_none(), "gone after its time");
+    secondary_on(&mut rt, &row);
+    tap(&mut rt, "sidebar-menu-hide");
+    settle(&mut rt);
+    assert!(rt.find("notice").is_some());
+    tap(&mut rt, "notice-close");
+    settle(&mut rt);
+    assert!(rt.find("notice").is_none());
+}
+
+#[test]
+fn a_message_menu_offers_what_the_gpui_apps_does() {
+    let mut rt = shown(showcase());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    reveal(&mut rt, MINE_LINK);
+    let body = message_text(&rt, MINE_LINK, "b0.0").rect;
+    secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
+    let menu = rt.state.ui.layers.msg_menu.clone().expect("our message's menu");
+    assert_eq!((menu.pane, menu.msg_id.as_str(), menu.selection.as_deref()), (Pane::Main, MINE_LINK, None));
+    for row in ["msg-menu-react-like", "msg-menu-picker", "msg-menu-reply", "msg-menu-edit", "msg-menu-delete", "msg-menu-forward", "msg-menu-copy-message", "msg-menu-open-link", "msg-menu-copy-link"] {
+        assert!(rt.find(row).is_some(), "{row}");
+    }
+    assert!(rt.find("msg-menu-copy").is_none(), "nothing selected, no Copy");
+    tap(&mut rt, "msg-menu-copy-message");
+    let m = rt.state.message_in(Pane::Main, MINE_LINK).cloned().expect("the message");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(rt.state.message_copy_text(&m).as_str()));
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+
+    secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
+    tap(&mut rt, "msg-menu-copy-link");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("https://example.com/build/42"));
+    secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
+    tap(&mut rt, "msg-menu-open-link");
+    assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned()], "opened as a press on it opens it");
+
+    // Someone else's: no Edit or Delete, and no link to copy.
+    reveal(&mut rt, FIRST);
+    let first = message_text(&rt, FIRST, "b0.0").rect;
+    secondary(&mut rt, first[0] + 4.0, first[1] + first[3] / 2.0);
+    assert_eq!(rt.state.ui.layers.msg_menu.as_ref().map(|m| m.msg_id.as_str()), Some(FIRST));
+    assert!(rt.find("msg-menu-reply").is_some() && rt.find("msg-menu-forward").is_some());
+    assert!(rt.find("msg-menu-edit").is_none() && rt.find("msg-menu-delete").is_none() && rt.find("msg-menu-copy-link").is_none());
+    // Reply is the composer's: the menu closes for it.
+    tap(&mut rt, "msg-menu-reply");
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+}
+
+#[test]
+fn the_message_menu_copies_what_was_selected_as_the_transcript_copies_it() {
+    let mut rt = shown(showcase());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|_, tx| tx.select_text(format!("m-{LENA_SUBJECT}/b0.1"), 9..17));
+    rt.frame(1.0 / 60.0);
+    let line = message_text(&rt, LENA_SUBJECT, "b0.1").rect;
+    secondary(&mut rt, line[0] + 4.0, line[1] + 4.0);
+    assert_eq!(rt.state.ui.layers.msg_menu.as_ref().and_then(|m| m.selection.as_deref()), Some("Line two"));
+    tap(&mut rt, "msg-menu-copy");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Line two"));
+}
+
+#[test]
+fn a_secondary_press_on_a_link_opens_its_menu() {
+    let mut rt = shown(showcase());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    // "Nice, merging it after the build passes.": along the line, the
+    // message's menu until the pointer is on "build", then the link's.
+    reveal(&mut rt, MINE_LINK);
+    let body = message_text(&rt, MINE_LINK, "b0.0").rect;
+    let y = body[1] + body[3] / 2.0;
+    let mut x = body[0] + 2.0;
+    while x < body[0] + body[2] && rt.state.ui.layers.link_menu.is_none() {
+        secondary(&mut rt, x, y);
+        if rt.state.ui.layers.link_menu.is_none() {
+            assert!(rt.state.ui.layers.msg_menu.is_some(), "off the link, the message's menu at {x}");
+            escape(&mut rt);
+            x += 4.0;
+        }
+    }
+    assert!(x > body[0] + body[2] * 0.5, "not before the link: {x} in {body:?}");
+    let menu = rt.state.ui.layers.link_menu.clone().expect("the link's menu, on its glyphs");
+    assert_eq!(menu.url, "https://example.com/build/42");
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+    tap(&mut rt, "link-menu-copy");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("https://example.com/build/42"));
+    rt.update(|s, _| s.open_link_menu("https://example.com/build/42", (300.0, 300.0)));
+    settle(&mut rt);
+    tap(&mut rt, "link-menu-open");
+    assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned()]);
+    rt.update(|s, _| s.open_link_menu("mention:0", (300.0, 300.0)));
+    assert!(rt.state.ui.layers.link_menu.is_none(), "a mention is no link");
+}

@@ -18,7 +18,7 @@
 //!
 //! The contexts not drawn yet are never open: each has a seam below,
 //! named after the GPUI app's field and function, for its milestone to
-//! fill in.
+//! fill in. The dialogs' fields hand Escape here too.
 
 use rune::Tx;
 

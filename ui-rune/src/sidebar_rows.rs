@@ -5,17 +5,19 @@
 //! A virtual list, each row built only while in view and kept by a memo
 //! whose version is everything it draws, pictures included; the rows in
 //! view ask for their pictures and presence. As in the GPUI app, a click
-//! changes the list at once: nothing slides.
+//! changes the list at once: nothing slides; a secondary press opens the
+//! row's menu.
 
 use std::borrow::Cow;
 
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, memo, row, text};
+use rune::{Cursor, El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, el, icon, memo, row, text};
 use teams_core::util::PreviewIcon;
 use teams_model::{ChatVm, SideRow};
 
 use crate::avatar::{self, Face};
 use crate::icons;
 use crate::look::{self, Look};
+use crate::menus::MenuTarget;
 use crate::state::{Pane, RECENT_PAGE, Teams};
 
 /// The list's estimate for a row not yet built (a chat's height).
@@ -98,21 +100,32 @@ fn build_row(s: &Teams, i: usize) -> El {
                     .children(muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
                     .children(unread.then(|| dot(&t)));
                 // Teams are closed unless opened.
-                slot(38.0, team).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-                    s.toggle(&id, false);
-                    tx.instant();
-                })
+                let menu_id = id.clone();
+                slot(38.0, team)
+                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                        s.toggle(&id, false);
+                        tx.instant();
+                    })
+                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Team, unread, p, tx))
             })
         }
         SideRow::Conv(chat) => {
             let line = ConvLine::of(s, chat, t.rev);
-            let id = chat.id.clone();
-            memo(key, &line, || slot(52.0, conv_row(&t, &line)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx)))
+            let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
+            memo(key, &line, || {
+                slot(52.0, conv_row(&t, &line))
+                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
+                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx))
+            })
         }
         SideRow::Channel(chat) => {
             let line = ConvLine::of(s, chat, t.rev);
-            let id = chat.id.clone();
-            memo(key, &line, || slot(32.0, channel_row(&t, &line)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx)))
+            let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
+            memo(key, &line, || {
+                slot(32.0, channel_row(&t, &line))
+                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
+                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
+            })
         }
         SideRow::ShowMore { remaining } => {
             let next = (*remaining).min(RECENT_PAGE);
@@ -134,6 +147,13 @@ fn build_row(s: &Teams, i: usize) -> El {
             })
         }
     }
+}
+
+/// A secondary press on a row at `p`: its menu (`menus::sidebar`), at
+/// once.
+fn row_menu(s: &mut Teams, id: &str, target: MenuTarget, unread: bool, p: PointerPress, tx: &mut Tx) {
+    s.open_sidebar_menu(id, target, unread, (p.x, p.y));
+    tx.instant();
 }
 
 /// What a chat or channel row draws, all of it: the row's memo version.

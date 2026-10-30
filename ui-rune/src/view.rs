@@ -1,7 +1,8 @@
 //! The window: the sidebar beside the main pane (its top bar over the open
 //! chat, or over a note for a view not drawn yet), in the user's theme, and
-//! an observer's status bar under them; the open layers (a picture's
-//! lightbox) over it all.
+//! an observer's status bar under them; the notice over the main pane's
+//! foot; the open layers (menus, dialogs, a picture's lightbox) over it
+//! all.
 //! The sidebar slides as it folds, and its edge drags.
 
 use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row, text};
@@ -29,7 +30,8 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .fill(t.canvas)
         .child(grain::layer(width - shown, height))
         .child(topbar::view(s, &t))
-        .child(body);
+        .child(body)
+        .children(crate::notice::view(s));
     // The sidebar keeps its width inside a column whose width slides, so
     // its rows don't re-wrap as it folds; the column paints its surface.
     let slot = col()

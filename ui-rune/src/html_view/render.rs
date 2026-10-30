@@ -277,7 +277,13 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
         e = e.link(link);
     }
     if has_links {
-        e = e.on_link(|s: &mut Teams, href: &str, tx| s.open_link(href, tx));
+        e = e
+            .on_link(|s: &mut Teams, href: &str, tx| s.open_link(href, tx))
+            // A secondary press on a link: its menu (Open link, Copy link).
+            .on_link_secondary(|s: &mut Teams, href: &str, p, tx| {
+                s.open_link_menu(href, (p.x, p.y));
+                tx.instant();
+            });
     }
     // After the links, so the text shows the I-beam.
     e.selectable(true).selection_color(look.selection)

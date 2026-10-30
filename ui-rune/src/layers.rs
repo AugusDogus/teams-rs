@@ -34,11 +34,11 @@ pub enum NotYet {}
 pub struct Layers {
     // M7: menus, people, dialogs.
     /// A message's menu (`msg_menu`).
-    pub msg_menu: Option<NotYet>,
+    pub msg_menu: Option<crate::menus::MsgMenu>,
     /// A conversation's menu in the sidebar (`sidebar_menu`).
-    pub sidebar_menu: Option<NotYet>,
+    pub sidebar_menu: Option<crate::menus::SidebarMenu>,
     /// A link's menu (`link_menu`).
-    pub link_menu: Option<NotYet>,
+    pub link_menu: Option<crate::menus::LinkMenu>,
     /// My presence's menu from the footer (`presence_menu`).
     pub presence_menu: Option<NotYet>,
     /// How long a presence lasts (`duration_dialog`).
@@ -50,11 +50,11 @@ pub struct Layers {
     /// A person's place in the organization (`org_modal`).
     pub org_modal: Option<NotYet>,
     /// Renaming a group (`rename_dialog`).
-    pub rename_dialog: Option<NotYet>,
+    pub rename_dialog: Option<crate::menus::RenameDialog>,
     /// Adding someone to a group (`add_member_dialog`).
-    pub add_member_dialog: Option<NotYet>,
+    pub add_member_dialog: Option<crate::menus::AddMemberDialog>,
     /// A new sidebar section (`new_section_dialog`).
-    pub new_section_dialog: Option<NotYet>,
+    pub new_section_dialog: Option<crate::menus::NewSectionDialog>,
 
     // M8: pictures and reactions.
     /// A message's picture over the window (`lightbox`).
@@ -217,8 +217,13 @@ impl Teams {
     /// press on a backdrop, a layer's own Close.
     pub fn close_layer(&mut self, layer: Layer) {
         self.ui.layers.close(layer);
-        if layer == Layer::Lightbox {
-            self.lightbox_closed();
+        match layer {
+            Layer::Lightbox => self.lightbox_closed(),
+            // A dialog's field, or the status message's, lets the
+            // keyboard go with it.
+            Layer::RenameDialog => self.ui.menus.rename.focused = false,
+            Layer::NewSectionDialog => self.ui.menus.section.focused = false,
+            _ => {}
         }
     }
 
@@ -243,17 +248,13 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Vec<El> {
 fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
     match layer {
         // M7.
-        Layer::MsgMenu
-        | Layer::SidebarMenu
-        | Layer::LinkMenu
-        | Layer::PresenceMenu
-        | Layer::DurationDialog
-        | Layer::MembersMenu
-        | Layer::ProfileCard
-        | Layer::OrgModal
-        | Layer::RenameDialog
-        | Layer::AddMemberDialog
-        | Layer::NewSectionDialog => None,
+        Layer::MsgMenu => s.ui.layers.msg_menu.as_ref().map(|m| crate::menus::message::view(s, m)),
+        Layer::SidebarMenu => s.ui.layers.sidebar_menu.as_ref().map(|m| crate::menus::sidebar::view(s, m)),
+        Layer::LinkMenu => s.ui.layers.link_menu.as_ref().map(crate::menus::message::link_view),
+        Layer::RenameDialog => s.ui.layers.rename_dialog.as_ref().map(|_| crate::menus::dialogs::rename_view(s)),
+        Layer::AddMemberDialog => s.ui.layers.add_member_dialog.as_ref().map(crate::menus::dialogs::add_member_view),
+        Layer::NewSectionDialog => s.ui.layers.new_section_dialog.as_ref().map(|d| crate::menus::dialogs::new_section_view(s, d)),
+        Layer::PresenceMenu | Layer::DurationDialog | Layer::MembersMenu | Layer::ProfileCard | Layer::OrgModal => None,
 
         // M8.
         Layer::Lightbox => crate::media::lightbox::view(s, size),

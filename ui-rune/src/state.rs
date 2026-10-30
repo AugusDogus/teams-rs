@@ -45,6 +45,9 @@ pub struct Model {
     /// last saved it (`read-horizons.json`, read only) and the service has
     /// told since.
     pub read_horizons: HashMap<String, i64>,
+    /// The signed-in user's tenant (empty offline): a channel's link names
+    /// it.
+    pub tenant: String,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -82,6 +85,8 @@ pub struct WinUi {
     /// The floating layers open over the window (the lightbox, and the
     /// menus, pickers and dialogs as they are drawn).
     pub layers: crate::layers::Layers,
+    /// The notice, and the fields the dialogs type into.
+    pub menus: crate::menus::MenusUi,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -196,6 +201,7 @@ impl Teams {
                 media,
                 people: Default::default(),
                 read_horizons,
+                tenant: String::new(),
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
@@ -206,6 +212,7 @@ impl Teams {
                 clock: crate::timers::Clock::frames(),
                 timers: Default::default(),
                 layers: Default::default(),
+                menus: Default::default(),
             },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
         };

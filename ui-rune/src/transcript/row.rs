@@ -4,7 +4,8 @@
 //! message in a column at most 900 pt wide. Someone else's: their avatar,
 //! name and time, then the bubble. Ours: the bubble on the right, its time
 //! under it. Every message has its own header, as in the GPUI app. Calls
-//! and membership changes are a quiet line each.
+//! and membership changes are a quiet line each. A secondary press on a
+//! message opens its menu.
 
 use std::hash::{Hash, Hasher};
 
@@ -160,7 +161,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         }
         let time = text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.selection);
         c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
-        return row().w_full().justify_end().child(c);
+        return with_menu(row().w_full().justify_end().child(c), pane, &m.id);
     }
     let picture = m.sender_id.as_ref().and_then(|id| media.picture(&Pic::Avatar(id.clone())));
     let avatar = crate::avatar::person(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), picture.as_ref(), 32.0);
@@ -175,7 +176,18 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if let Some(p) = pill {
         c = c.child(p);
     }
-    row().w_full().gap(10.0).items_start().child(col().pt(14.0).child(avatar)).child(c)
+    with_menu(row().w_full().gap(10.0).items_start().child(col().pt(14.0).child(avatar)).child(c), pane, &m.id)
+}
+
+/// A message's row, whose secondary press opens its menu with the copy of
+/// what was selected then.
+fn with_menu(row: El, pane: Pane, id: &str) -> El {
+    let id = id.to_owned();
+    row.on_secondary_press(move |s: &mut Teams, p, tx| {
+        let selection = tx.text_selection().map(|sel| s.selection_text(pane, sel)).filter(|text| !text.trim().is_empty());
+        s.open_msg_menu(pane, &id, (p.x, p.y), selection);
+        tx.instant();
+    })
 }
 
 /// Someone else's name and the time, side by side on one baseline (their

@@ -1,7 +1,8 @@
 //! What this window reads of the GPUI app's `prefs.json`: the theme (the
 //! appearance, the palette chosen for each, the imported themes, contrast
-//! and glass), the sidebar's width, the mutes set on this computer, the
-//! fonts chosen and whether the user is always to count as here.
+//! and glass), the sidebar's width, the mutes and notification levels set
+//! on this computer, the fonts chosen and whether the user is always to
+//! count as here.
 //! Read once, as the cache is, and never written: a width dragged here
 //! lasts as long as the window.
 
@@ -37,6 +38,9 @@ pub struct Prefs {
     /// Tell the service this computer is in use even when it has sat idle
     /// (the live copy's activity).
     pub always_active: bool,
+    /// The notification level set here for a channel (its id) or a team
+    /// (`team:<id>`), over the service's channel settings.
+    pub notify_levels: HashMap<String, crate::menus::NotifyLevel>,
 }
 
 impl Default for Prefs {
@@ -54,6 +58,7 @@ impl Default for Prefs {
             ui_font: None,
             mono_font: None,
             always_active: false,
+            notify_levels: HashMap::new(),
         }
     }
 }

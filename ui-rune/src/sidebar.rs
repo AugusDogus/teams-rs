@@ -2,7 +2,8 @@
 //! (the fold button and "Teams"), the filter field with New chat beside
 //! it, the Calendar row with the Activity bell, Recordings, the list of
 //! chats and teams ([`crate::sidebar_rows`]), and the footer (Settings and
-//! my avatar). New chat and Settings are drawn but do nothing yet.
+//! my avatar). New chat and my avatar's menu are drawn but do nothing yet;
+//! Settings is M11's.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text, text_input};
 use teams_model::AppView;
@@ -173,7 +174,7 @@ fn footer(s: &Teams, t: &Look) -> El {
         .size(24.0, 24.0)
         .child(avatar::person(&me.name, &me.id, picture.as_ref(), 24.0))
         .child(col().key("me-presence").size(10.0, 10.0).radius(5.0).fill(dot).border(2.0, t.canvas).pin(None, None, Some(-2.0), Some(-2.0)));
-    let settings = glyph_button("open-settings", &icons::component::SETTINGS, 16.0, t.tertiary, false, t);
+    let settings = glyph_button("open-settings", &icons::component::SETTINGS, 16.0, t.tertiary, false, t).on_press(|s: &mut Teams| s.open_settings());
     // 44 points with the hairline above, as the GPUI app's bordered row.
     let bar = row().w_full().h(43.0).px(12.0).gap(4.0).items_center().child(settings).child(el().grow(1.0)).child(face);
     col().key("sidebar-footer").w_full().child(el().w_full().h(1.0).fill(t.sidebar_border)).child(bar)
