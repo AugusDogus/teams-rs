@@ -264,6 +264,8 @@ struct EventVm {
     start: Option<chrono::DateTime<chrono::Local>>,
     end: Option<chrono::DateTime<chrono::Local>>,
     all_day: bool,
+    /// Called off by its organizer.
+    cancelled: bool,
     /// Teams meeting join link, when the event is an online meeting.
     join_url: Option<String>,
     /// Part of a recurring series.

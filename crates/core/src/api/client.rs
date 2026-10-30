@@ -1479,7 +1479,7 @@ impl TeamsClient {
     /// Events of one calendar between two RFC 3339 instants (UTC).
     pub async fn graph_calendar_view(&self, calendar_id: &str, start: &str, end: &str) -> Result<Vec<crate::api::models::GraphEvent>> {
         let path = format!(
-            "me/calendars/{}/calendarView?startDateTime={}&endDateTime={}&$top=200&$select=id,subject,bodyPreview,organizer,responseStatus,isOnlineMeeting,isAllDay,start,end,location,onlineMeeting,seriesMasterId",
+            "me/calendars/{}/calendarView?startDateTime={}&endDateTime={}&$top=200&$select=id,subject,bodyPreview,organizer,responseStatus,isOnlineMeeting,isAllDay,isCancelled,start,end,location,onlineMeeting,seriesMasterId",
             urlencode(calendar_id),
             urlencode(start),
             urlencode(end)

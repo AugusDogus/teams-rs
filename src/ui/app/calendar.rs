@@ -1354,14 +1354,20 @@ impl AppRoot {
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(t.text_tertiary)
+                            .text_color(if is_today { t.accent } else { t.text_tertiary })
                             .child(day.format("%a").to_string()),
                     )
                     .child(
                         div()
-                            .text_size(px(18.))
+                            .size(px(30.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if is_today { t.accent } else { t.text })
+                            .text_color(t.text)
+                            .when(is_today, |d| d.bg(t.accent).text_color(gpui::white()))
                             .child(day.format("%-d").to_string()),
                     ),
             );
@@ -1580,11 +1586,14 @@ impl AppRoot {
             if let Some(zone) = self.cal_col_zones.get(col_ix) {
                 col = col.child(zone_recorder(zone));
             }
+            if is_today {
+                col = col.bg(t.accent.opacity(0.035));
+            }
             // Outside the working day, hatched: before and after its
             // hours, and all of a day not worked.
             if let Some(work) = &self.cal_work {
                 use chrono::Datelike as _;
-                let hatch = gpui::pattern_slash(t.border.opacity(0.55), 1.5, 7.0);
+                let hatch = gpui::pattern_slash(t.border.opacity(0.35), 1.5, 7.0);
                 let spans: Vec<(u32, u32)> =
                     if work.days.contains(&day.weekday()) { vec![(0, work.start_min), (work.end_min, 24 * 60)] } else { vec![(0, 24 * 60)] };
                 for (from, to) in spans.into_iter().filter(|(a, b)| a < b) {
@@ -1643,8 +1652,15 @@ impl AppRoot {
             for (lane, lanes, (sf, ef, e)) in lay_out_lanes(&timed) {
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
-                let at = Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, narrow: days >= 7 || lanes > 1 };
-                let avatar = (!e.organizer.is_empty()).then(|| {
+                let room = match (days >= 7, lanes) {
+                    (_, 2..) => Room::Cramped,
+                    (true, _) => Room::Narrow,
+                    _ => Room::Wide,
+                };
+                let at = Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room };
+                // A shared calendar's own events (the department's PTO) are
+                // organized by the calendar itself: its picture says nothing.
+                let avatar = (room != Room::Cramped && !e.organizer.is_empty() && e.calendar.as_deref() != Some(e.organizer.as_str())).then(|| {
                     let id = organizer_ids.get(e.organizer.as_str()).copied();
                     self.look().avatar_el(&self.shown_name(&e.organizer), id.unwrap_or(&e.organizer), id, 16.)
                 });
@@ -1761,25 +1777,42 @@ impl AppRoot {
                     .when(!in_month, |d| d.opacity(0.45));
                 cell = cell.child(
                     div()
+                        .size(px(22.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_size(px(12.))
                         .text_color(t.text_secondary)
-                        .when(is_today, |d| {
-                            d.font_weight(FontWeight::BOLD).text_color(t.accent)
-                        })
+                        .when(is_today, |d| d.bg(t.accent).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()))
                         .child(day.format("%-d").to_string()),
                 );
-                let evs = self.events_on(day);
+                // Our own calendar's first: a department calendar's PTO
+                // would otherwise fill every cell ahead of our meetings.
+                let mut evs = self.events_on(day);
+                evs.sort_by_key(|e| (e.calendar.is_some(), !e.all_day, e.start));
+                // As Google's month reads: an all-day event a bar in its
+                // calendar's colour, a timed one its colour's dot and start.
                 for e in evs.iter().take(3) {
                     let ev = (*e).clone();
+                    let hue = if e.calendar.is_some() { t.success } else { t.accent };
                     cell = cell.child(
-                        div()
+                        h_flex()
                             .id(SharedString::from(format!("evm-{}", e.id)))
                             .map(|d| self.name_clip(d))
+                            .gap(px(4.))
                             .text_size(px(11.))
                             .px_1()
                             .rounded_sm()
-                            .bg(t.sidebar_item_background)
-                            .text_color(t.text_secondary)
+                            .text_color(t.text)
+                            .when(e.all_day, |d| d.bg(hue.opacity(0.18)))
+                            .hover(|d| d.bg(hue.opacity(0.26)))
+                            .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
+                            .when(!e.all_day, |d| {
+                                d.child(div().flex_none().size(px(6.)).rounded_full().bg(hue)).child(
+                                    div().flex_none().text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()),
+                                )
+                            })
                             .cursor_pointer()
                             .on_mouse_down(gpui::MouseButton::Left, {
                                 let ev = ev.clone();
@@ -1790,7 +1823,7 @@ impl AppRoot {
                                 })
                             })
                             .on_click(cx.listener(move |this, c: &gpui::ClickEvent, _, cx| this.event_clicked(ev.clone(), c, cx)))
-                            .child(self.name_el(&e.subject)),
+                            .child(div().min_w_0().truncate().child(self.name_el(&e.subject))),
                     );
                 }
                 if evs.len() > 3 {
@@ -1838,25 +1871,28 @@ fn all_day_span(e: &EventVm) -> (chrono::NaiveDate, chrono::NaiveDate) {
     (first, last.max(first))
 }
 
-/// An all-day bar: the subject, its calendar when it isn't ours, and an
-/// edge mark where it continues past the visible days.
+/// An all-day bar: the subject in its calendar's colour (as the timed
+/// cards have it), and an edge mark where it continues past the visible
+/// days.
 fn allday_chip(e: &EventVm, continues_before: bool, continues_after: bool, t: &Theme, streamer: bool) -> AnyElement {
-    let mut bg = t.accent;
-    bg.a = 0.18;
+    let hue = if e.calendar.is_some() { t.success } else { t.accent };
     h_flex()
         .size_full()
         .map(|d| clip_name(d, streamer))
-        .px_1()
+        .relative()
+        .overflow_hidden()
+        .pl(px(if continues_before { 4. } else { 8. }))
+        .pr_1()
         .gap(px(4.))
         .items_center()
         .rounded(px(4.))
-        .bg(bg)
-        .when(!continues_before, |d| d.border_l_2().border_color(t.accent))
+        .bg(hue.opacity(if e.cancelled { 0.06 } else { 0.18 }))
+        .hover(|d| d.bg(hue.opacity(0.26)))
+        .when(!continues_before, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue)))
         .text_size(px(11.))
         .text_color(t.text)
         .when(continues_before, |d| d.child(div().text_color(t.text_tertiary).child("‹")))
-        .child(div().min_w_0().truncate().child(title_el(&e.subject, streamer)))
-        .when_some(e.calendar.as_deref(), |d, cal| d.child(div().min_w_0().truncate().text_color(t.text_tertiary).child(cal.to_string())))
+        .child(div().min_w_0().truncate().when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary)).child(title_el(&e.subject, streamer)))
         .child(div().flex_1())
         .when(continues_after, |d| d.child(div().text_color(t.text_tertiary).child("›")))
         .into_any_element()
@@ -1906,9 +1942,19 @@ struct Placement {
     height: f32,
     lane: usize,
     lanes: usize,
-    /// Its column is narrow (a full week, or events side by side): the
-    /// title has the room, and the time is the start alone.
-    narrow: bool,
+    room: Room,
+}
+
+/// How much width an event's card has across.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Room {
+    /// A short card has its start beside the title.
+    Wide,
+    /// A full week's column: the title has the row to itself.
+    Narrow,
+    /// Events side by side: the time is the start alone, and the
+    /// organizer's picture is left to the flyout.
+    Cramped,
 }
 
 /// The mark before an event's title: a filled tick once it is settled
@@ -1929,13 +1975,12 @@ fn rsvp_mark(e: &EventVm, hue: Hsla, t: &Theme) -> AnyElement {
 /// edges (a grip shows on hover); `active` draws it as the one being
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
-    let Placement { top, height, lane, lanes, narrow } = at;
+    let Placement { top, height, lane, lanes, room } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
-    let fill = hue.opacity(if active { 0.30 } else { 0.15 });
-    let edge = hue.opacity(if active { 0.95 } else { 0.42 });
+    let fill = hue.opacity(if active { 0.32 } else if e.cancelled { 0.0 } else { 0.18 });
     let range = match (e.start, e.end) {
-        (Some(s), _) if narrow => s.format("%-I:%M %p").to_string(),
+        (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
             let same_half = s.format("%p").to_string() == en.format("%p").to_string();
             format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
@@ -1944,11 +1989,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         _ => String::new(),
     };
     let place = if e.online && e.location.is_empty() { "Microsoft Teams".to_string() } else { e.location.clone() };
-    // Rows as the card's height has room: the title alone (its start
-    // beside it), then the place, then the time along the bottom.
+    // Rows as the card's height has room, read top down as the official
+    // client and Google's do: the title alone (its start beside it), then
+    // the time under it, then the place.
     let one_row = height < 40.0;
-    let shows_place = height >= 60.0 && !place.is_empty();
-    let shows_time = height >= 40.0;
+    let shows_place = height >= 58.0 && !place.is_empty();
     let ev = e.clone();
     let grips_app = app.clone();
     let app = app.clone();
@@ -1967,11 +2012,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_size(px(11.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.text)
+                .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
         )
-        .when(one_row && !narrow, |d| {
+        .when(one_row && room == Room::Wide, |d| {
             d.child(div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
         });
+    let detail = |text: String| div().pl(px(18.)).min_w_0().truncate().text_size(px(10.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
         .group(group.clone())
@@ -1979,13 +2026,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .size_full()
         .overflow_hidden()
         .cursor_pointer()
-        .rounded(px(6.))
+        .rounded(px(5.))
         .bg(fill)
-        .border_1()
-        .border_color(edge)
-        .hover(|d| d.border_color(hue.opacity(0.75)))
-        .px(px(6.))
+        .hover(|d| d.bg(hue.opacity(if e.cancelled { 0.08 } else { 0.26 })))
+        .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
+        .pl(px(8.))
+        .pr(px(5.))
         .py(px(if one_row { 2. } else { 4. }))
+        .gap(px(1.))
         .when(one_row, |d| d.justify_center())
         // A double-click's second press can land before the flyout from the
         // first has painted; take it here as well as at the flyout's scrim.
@@ -2012,19 +2060,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
+        // The calendar's colour down the card's leading edge.
+        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 })))
         .child(title_row)
-        .when(shows_place, |d| {
-            d.child(div().pl(px(18.)).truncate().text_size(px(10.5)).text_color(t.text_secondary).child(place))
-        })
-        .when(shows_time, |d| {
-            d.child(div().flex_1()).child(
-                h_flex()
-                    .w_full()
-                    .gap(px(4.))
-                    .child(div().flex_1().min_w_0().pl(px(18.)).truncate().text_size(px(10.5)).text_color(t.text_secondary).child(range))
-                    .children(avatar),
-            )
-        })
+        .when(!one_row, |d| d.child(h_flex().w_full().gap(px(4.)).child(detail(range).flex_1()).children(avatar)))
+        .when(shows_place, |d| d.child(detail(place)))
         .when_some(ours, |d, col| {
             // Grips along the top and bottom edges: a press on one starts
             // stretching the event, and is the grip's alone. The bottom one

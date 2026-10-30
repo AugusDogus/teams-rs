@@ -286,6 +286,9 @@ pub struct CalendarEvent {
     pub organizer_name: Option<String>,
     #[serde(default)]
     pub show_as: Option<String>,
+    /// Called off by its organizer, still on the calendar until removed.
+    #[serde(default)]
+    pub is_cancelled: bool,
     #[serde(default)]
     pub is_online_meeting: bool,
     #[serde(default)]
@@ -939,6 +942,8 @@ pub struct GraphEvent {
     pub is_online_meeting: bool,
     #[serde(default)]
     pub is_all_day: bool,
+    #[serde(default)]
+    pub is_cancelled: bool,
     #[serde(default)]
     pub start: Option<GraphDateTime>,
     #[serde(default)]
