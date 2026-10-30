@@ -1,7 +1,8 @@
 //! The composer as the GPUI app draws and drives it, where review found
 //! the rune window's apart: the reply bar joins the box's top as one
-//! shape; the box has only the theme's own shadow and the dark's hairline,
-//! where the toast and the mention picker float on the whole glass; the
+//! shape; with glass on, the box has only the theme's own shadow and the
+//! dark's hairline, where the toast and the mention picker float on the
+//! whole glass (with it off, on the Kit's floating surface); the
 //! box takes no typing while a send goes out and has
 //! the keyboard back when it lands; the call's chat panel has no send
 //! hint; files dragged onto the window light a drop zone and stage on the
@@ -25,15 +26,20 @@ fn shown(state: Teams) -> Runtime<Teams> {
     rt
 }
 
-/// The scene `name`'s window, settled, on a dark system.
+/// The scene `name`'s window, settled, on a dark system, glass on.
 fn scene(name: &str) -> Runtime<Teams> {
     scene_on(name, true)
 }
 
 fn scene_on(name: &str, system_dark: bool) -> Runtime<Teams> {
+    scene_glass(name, system_dark, true)
+}
+
+fn scene_glass(name: &str, system_dark: bool, glass: bool) -> Runtime<Teams> {
     let make = testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or_else(|| panic!("no scene {name}"));
     let mut s = fixtures();
     make(&mut s);
+    s.m.write().prefs.glass = Some(glass);
     s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     let mut rt = testing::runtime_with(s, system_dark);
@@ -126,6 +132,16 @@ fn the_box_has_the_themes_shadow_alone_and_the_toast_and_picker_the_whole_glass(
     // So does the toast.
     let rt = scene("composer-failed");
     assert_eq!(shadows(&rt, "toast"), picker);
+
+    // Glass off (OpenCode's start), both float on the Kit's floating
+    // surface: its first layer under its floating elevation, unblurred.
+    for (name, key) in [("composer-picker", "composer-picker"), ("composer-failed", "toast")] {
+        let rt = scene_glass(name, true, false);
+        let k = &teams_rune::look::Look::current().kit;
+        let want: Vec<rune::Shadow> = k.shadow_layers(&k.elevation.floating).collect();
+        assert_eq!(shadows(&rt, key), want, "{name}: the floating elevation");
+        assert_eq!(element(&rt, key).fill, k.c.layer_01, "{name}: the first layer");
+    }
 }
 
 #[test]

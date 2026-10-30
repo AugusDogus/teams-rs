@@ -1,15 +1,16 @@
 //! Settings > Appearance, laid out as T3 Code's theme settings (adapted
 //! through Nimbus, MIT; see assets/licenses/t3-code), as the GPUI app's
 //! `render_appearance_settings`: a colour scheme picked from three
-//! miniatures of the app, the palettes, each with a light and a dark orb
-//! to take for that appearance, the imported themes, then the interface
-//! (contrast, glass), motion and typography.
+//! miniatures of the app, the themes (OpenCode's first, this window's
+//! default, then T3 Code's palettes), each with a light and a dark orb to
+//! take for that appearance, the imported themes, then the interface
+//! (glass, its opacity, contrast), motion and typography.
 
 use rune::{Color, Cursor, Cx, El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Combobox, ComboboxOption};
 use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
 
-use super::view::{card, note_row, section, setting_row, slider};
+use super::view::{card, note_row, section, setting_row, slider, switch_pill};
 use super::Dial;
 use crate::icons;
 use crate::look::{self, Look};
@@ -27,7 +28,7 @@ const FRAME_H: f32 = 112.0;
 pub fn view(s: &Teams, t: &Look, cx: &mut Cx<Teams>, content_w: f32, floating: &mut Vec<El>) -> El {
     let prefs = &s.m.read().prefs;
     let (light_choice, dark_choice) = (prefs.light_theme.clone(), prefs.dark_theme.clone());
-    let resolved = |dark: bool| model::theme_among(if dark { dark_choice.as_deref() } else { light_choice.as_deref() }, dark, &prefs.imported_themes);
+    let resolved = |dark: bool| look::theme_of(if dark { dark_choice.as_deref() } else { light_choice.as_deref() }, dark, &prefs.imported_themes);
     // Three cards in a row, 10 apart, each its frame inside 6 points of
     // padding.
     let estimate = ((content_w - 20.0) / 3.0 - 12.0).max(40.0);
@@ -68,11 +69,19 @@ pub fn view(s: &Teams, t: &Look, cx: &mut Cx<Teams>, content_w: f32, floating: &
     });
     let modes = row().key("schemes").w_full().gap(10.0).children(modes.collect::<Vec<_>>());
 
-    // The palettes: the app's own, then T3 Code's, then those imported.
-    let mut cards = vec![palette_card(t, "default", "Teams", (Theme::light(), Theme::dark()), (None, None), (&light_choice, &dark_choice))];
+    // The themes: OpenCode's (no choice, or one naming nothing here), then
+    // T3 Code's, then those imported.
+    let opencode = |dark: bool| look::theme_of_kit(rune_theme_opencode::kit(dark));
+    let is_opencode = |dark: bool| {
+        let choice = if dark { &dark_choice } else { &light_choice };
+        look::palette_of(choice.as_deref(), dark, &prefs.imported_themes).is_none()
+    };
+    let mut cards = vec![palette_card(t, "opencode", "OpenCode", (opencode(false), opencode(true)), (None, None), (is_opencode(false), is_opencode(true)))];
     for p in model::built_in_palettes() {
         let themes = (Theme::from_palette(&p.light, false), Theme::from_palette(&p.dark, true));
-        cards.push(palette_card(t, &p.id, &p.name, themes, (Some(p.theme_id(false)), Some(p.theme_id(true))), (&light_choice, &dark_choice)));
+        let ids = (Some(p.theme_id(false)), Some(p.theme_id(true)));
+        let on = (light_choice == ids.0, dark_choice == ids.1);
+        cards.push(palette_card(t, &p.id, &p.name, themes, ids, on));
     }
     for imported in &prefs.imported_themes {
         let choice = if imported.dark { &dark_choice } else { &light_choice };
@@ -115,25 +124,28 @@ pub fn view(s: &Teams, t: &Look, cx: &mut Cx<Teams>, content_w: f32, floating: &
         .child(interface(s, t, floating))
 }
 
-/// The rows under the palettes: contrast and glass, panel motion, and the
-/// fonts.
+/// The rows under the palettes: glass, its opacity and contrast, panel
+/// motion, and the fonts.
 fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let ui = &s.ui.settings;
     let fonts = ui.fonts.as_deref().unwrap_or_default();
-    let options: Vec<ComboboxOption> = std::iter::once(ComboboxOption::new("", "System default")).chain(fonts.iter().map(|f| ComboboxOption::new(f.clone(), f.clone()))).collect();
+    let options = |default: &str| -> Vec<ComboboxOption> {
+        std::iter::once(ComboboxOption::new("", format!("{default} (default)"))).chain(fonts.iter().map(|f| ComboboxOption::new(f.clone(), f.clone()))).collect()
+    };
+    let (ui_options, mono_options) = (options(crate::fonts::DEFAULT_UI), options(crate::fonts::DEFAULT_MONO));
     // A family chosen that isn't installed draws the system's, as the
     // picker says.
     let current = |chosen: &Option<String>| chosen.as_deref().filter(|c| fonts.iter().any(|f| f == c)).unwrap_or("").to_owned();
     let ui_current = current(&s.m.read().prefs.ui_font);
     let mono_current = current(&s.m.read().prefs.mono_font);
-    let ui_font = Combobox::new("ui-font", &ui.ui_font, &options, |s: &mut Teams| &mut s.ui.settings.ui_font)
+    let ui_font = Combobox::new("ui-font", &ui.ui_font, &ui_options, |s: &mut Teams| &mut s.ui.settings.ui_font)
         .current(Some(ui_current.as_str()))
         .width(220.0)
         .max_height(320.0)
         .search_placeholder("Search fonts")
         .on_choose(|s: &mut Teams, id: &str, _| s.set_ui_font((!id.is_empty()).then(|| id.to_owned())))
         .build(&t.kit, floating);
-    let mono_font = Combobox::new("mono-font", &ui.mono_font, &options, |s: &mut Teams| &mut s.ui.settings.mono_font)
+    let mono_font = Combobox::new("mono-font", &ui.mono_font, &mono_options, |s: &mut Teams| &mut s.ui.settings.mono_font)
         .current(Some(mono_current.as_str()))
         .width(220.0)
         .max_height(320.0)
@@ -146,8 +158,15 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .child(card(
             t,
             vec![
-                setting_row(t, "row-contrast", "Contrast", "Adjust the contrast of colors and borders across the interface.", slider(s, Dial::Contrast, t)),
+                setting_row(
+                    t,
+                    "row-glass",
+                    "Glass",
+                    "Menus, dialogs, notices and the composer float on frosted glass. OpenCode starts without it, a palette with it.",
+                    switch_pill("glass-toggle", t.glass, t).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.flip_glass(tx)),
+                ),
                 setting_row(t, "row-glass-opacity", "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", slider(s, Dial::GlassOpacity, t)),
+                setting_row(t, "row-contrast", "Contrast", "Adjust the contrast of colors and borders across the interface.", slider(s, Dial::Contrast, t)),
             ],
         ))
         .child(section(t, "Motion"))
@@ -156,18 +175,17 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .child(card(
             t,
             vec![
-                setting_row(t, "row-ui-font", "Interface font", "Everything outside code blocks and the terminal.", ui_font),
-                setting_row(t, "row-mono-font", "Monospace font", "Code blocks, diffs, file previews, and the terminal.", mono_font),
+                setting_row(t, "row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", ui_font),
+                setting_row(t, "row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", mono_font),
                 note_row(t, "fonts-note", "This copy reads its fonts when it starts, so a font chosen here draws from its next start."),
             ],
         ))
 }
 
-/// A palette's card: a light and a dark orb, each taken for its
-/// appearance with a press, and the palette's name.
-fn palette_card(t: &Look, id: &str, name: &str, (light, dark): (Theme, Theme), (light_id, dark_id): (Option<String>, Option<String>), (light_choice, dark_choice): (&Option<String>, &Option<String>)) -> El {
-    let light_on = *light_choice == light_id;
-    let dark_on = *dark_choice == dark_id;
+/// A theme's card: a light and a dark orb, each taken for its appearance
+/// with a press (saved as `light_id` and `dark_id`), whether each is the
+/// one in force, and the theme's name.
+fn palette_card(t: &Look, id: &str, name: &str, (light, dark): (Theme, Theme), (light_id, dark_id): (Option<String>, Option<String>), (light_on, dark_on): (bool, bool)) -> El {
     let orbs = row()
         .w_full()
         .h(96.0)

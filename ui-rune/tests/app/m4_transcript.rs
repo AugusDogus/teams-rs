@@ -119,7 +119,7 @@ fn a_jump_lands_on_its_message_with_context_above_and_flashes_it() {
     assert!(!rt.state.jumping(Pane::Main));
     let flash = |rt: &Runtime<Teams>| row_elements(rt, TOMAS).into_iter().find(|e| e.key.as_deref() == Some("flash"));
     let lit = flash(&rt).unwrap_or_else(|| panic!("no flash over the bubble"));
-    assert!(same(lit.fill, model::Theme::dark().accent.with_alpha(0.35)), "the accent at 35%");
+    assert!(same(lit.fill, teams_rune::look::theme_of(None, true, &[]).accent.with_alpha(0.35)), "the accent at 35%");
     // Fading over 1.6 s, then gone.
     rt.frame(0.8);
     let fading = flash(&rt).map(|e| e.opacity).unwrap_or(0.0);
@@ -471,8 +471,9 @@ fn text_color(rt: &Runtime<Teams>, id: &str, key: &str) -> Color {
 #[test]
 fn the_transcript_is_drawn_in_the_themes_colours() {
     for (prefs_json, system_dark, theme) in [
-        ("{}", true, model::Theme::dark()),
-        ("{}", false, model::Theme::light()),
+        // No choice: OpenCode's kit, in the palettes' terms.
+        ("{}", true, teams_rune::look::theme_of(None, true, &[])),
+        ("{}", false, teams_rune::look::theme_of(None, false, &[])),
         (r#"{"theme":"Dark","dark_theme":"builtin:ember:dark"}"#, false, model::theme_among(Some("builtin:ember:dark"), true, &[])),
     ] {
         let mut s = showcase();
@@ -492,17 +493,18 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         assert!(same(text_color(&rt, MINE_REPLY, "b0.0"), theme.message_text), "{case}: our text");
         assert!(matches!(fills(&rt, MINE_REPLY, 8.0).as_slice(), [f] if same(*f, theme.inset)), "{case}: the reply card");
         assert!(same(text_color(&rt, MINE_REPLY, "q"), theme.text_secondary), "{case}: the quoted text");
-        // A table on gpui-component's table colours for the appearance
-        // (the GPUI app sets none of them), a quote's ground, a rule, a
-        // reaction chip.
+        // A table on the theme's Kit as rune-kit's Markdown draws one
+        // (`MarkdownStyle::from_kit`: the base ground, the first layer
+        // under the header, its text in the base ink), a quote's ground, a
+        // rule, a reaction chip.
         reveal(&mut rt, MIRA_TABLE);
-        let alpha = |hex: u32, a: u32| Rgba::hex(hex).with_alpha(a as f32 / 255.0);
-        let (ground, head, head_text) =
-            if theme.is_dark { (Rgba::hex(0x0a0a0a), alpha(0x171717, 0x66), Rgba::hex(0x525252)) } else { (Rgba::hex(0xffffff), Rgba::hex(0xfafafa), Rgba::hex(0x737373)) };
-        assert!(matches!(fills(&rt, MIRA_TABLE, 6.0).as_slice(), [f] if same(*f, ground)), "{case}: the table's ground");
-        assert!(row_elements(&rt, MIRA_TABLE).iter().any(|e| same(e.fill, head)), "{case}: the table's header");
+        let k = &teams_rune::look::Look::current().kit;
+        let (ground, head, head_text) = (k.c.bg_base, k.c.layer_01, k.c.text_base);
+        assert!(same(ground, theme.canvas), "{case}: the Kit's ground is the canvas");
+        assert!(matches!(fills(&rt, MIRA_TABLE, 6.0).as_slice(), [f] if *f == ground), "{case}: the table's ground");
+        assert!(row_elements(&rt, MIRA_TABLE).iter().any(|e| e.fill == head), "{case}: the table's header");
         let step = row_elements(&rt, MIRA_TABLE).into_iter().find(|e| e.text.as_deref() == Some("Step")).and_then(|e| e.text_color).unwrap_or_default();
-        assert!(same(step, head_text), "{case}: the header's text");
+        assert_eq!(step, head_text, "{case}: the header's text");
         reveal(&mut rt, TOMAS);
         assert!(matches!(fills(&rt, TOMAS, 4.0).as_slice(), [f] if same(*f, theme.overlay)), "{case}: the quote");
         let rule = row_elements(&rt, TOMAS).into_iter().find(|e| e.rect[3] == 2.0).map(|e| e.fill).unwrap_or_default();

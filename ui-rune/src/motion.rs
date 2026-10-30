@@ -29,11 +29,12 @@ pub const POP_TRAVEL: f32 = 4.0;
 const BREATH: f64 = 1.4;
 const BREATH_STEP: f64 = 1.0 / 30.0;
 
-/// How long an exit takes: a millisecond, gone by the next frame. Most
-/// dismissals commit instantly (`Tx::instant`), but rune hands a modal's
-/// own dismissal (Escape while focus is in it) no `Tx`, and its exit
-/// would otherwise fade over rune's shortest, 100 ms.
-const EXIT: Spring = Spring::new(0.001, 0.0);
+/// How an exit goes: at once, gone the frame after (rune's `Spring::NONE`,
+/// which reduced motion leaves instant, where it stretched a millisecond's
+/// spring into a fade). Most dismissals commit instantly (`Tx::instant`),
+/// but rune hands a modal's own dismissal (Escape while focus is in it)
+/// no `Tx`, and its exit would otherwise fade over rune's shortest, 100 ms.
+const EXIT: Spring = Spring::NONE;
 
 /// The enter springs at `entrance`'s length, and the exit at once.
 fn springs(entrance: std::time::Duration) -> SpringPair {

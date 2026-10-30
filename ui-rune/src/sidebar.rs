@@ -68,7 +68,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .child(footer(s, t));
     // The hairline along its right edge is inside its width, as the GPUI
     // app's border is.
-    // Its surface and grain are the slot's around it (`view::root`).
+    // Its surface is the slot's around it (`view::root`).
     row().key("sidebar-pane").w(s.ui.shell.sidebar_w).h_full().child(content).child(el().w(1.0).h_full().fill(t.sidebar_border))
 }
 

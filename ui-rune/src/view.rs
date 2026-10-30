@@ -13,7 +13,7 @@ use teams_model::AppView;
 
 use crate::look::Look;
 use crate::state::{Pane, Teams};
-use crate::{grain, sidebar, status, topbar};
+use crate::{sidebar, status, topbar};
 
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
@@ -25,7 +25,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     }
     s.m.read().media.note_reduced_motion(cx.is_reduced_motion());
     let shell = &s.ui.shell;
-    // The window's size, for how many tiles of grain each surface takes.
+    // The window's size, for what is laid out against it.
     let [width, height] = cx.layout_size("root").or_else(|| cx.layout_size("settings")).unwrap_or([1100.0, 760.0]);
     // The settings page is drawn over the window, as the GPUI app's page
     // takes its place; the window stays laid out under it, out of reach,
@@ -69,7 +69,6 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .min_w(0.0)
         .h_full()
         .fill(t.canvas)
-        .child(grain::layer(width - shown, height))
         .child(topbar::view(s, &t))
         .child(body)
         // Under the lightbox the notice is the lightbox's, over its
@@ -83,7 +82,6 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .h_full()
         .fill(t.sidebar)
         .clip_rounded(0.0)
-        .child(grain::layer(shell.sidebar_w, height))
         .child(sidebar::view(s, &t));
     let under = covered || settings.is_some();
     let (slot, main) = if under { (slot.inert(), main.inert()) } else { (slot, main) };

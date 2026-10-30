@@ -44,7 +44,22 @@ pub const NOTES_GIF: &str = "https://media.example.com/fixture.gif";
 
 /// The fixture files as a cache.
 fn fixture_cache() -> Cache {
-    Cache::Fixtures(FIXTURES.iter().map(|(name, json)| (name.to_string(), json.to_string())).collect())
+    Cache::Fixtures(FIXTURES.iter().map(|(name, json)| (name.to_string(), json.to_string())).chain(scene_prefs()).collect())
+}
+
+/// The prefs.json the file `TEAMS_SCENE_PREFS` names holds, as the
+/// fixtures' own, so every scene draws under it (a theme for a set of
+/// stills: `scripts/rune-snap-all.sh --prefs`); none without it. A scene
+/// that sets preferences of its own sets them over it.
+fn scene_prefs() -> Option<(String, String)> {
+    let path = std::env::var_os("TEAMS_SCENE_PREFS")?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Some((crate::prefs::FILE.to_owned(), text)),
+        Err(e) => {
+            log::warn!("scenes: TEAMS_SCENE_PREFS names {path:?}, which couldn't be read ({e}); drawing with the defaults");
+            None
+        }
+    }
 }
 
 /// The fixtures' window with nothing open.
@@ -61,7 +76,7 @@ fn signed_in() -> Teams {
 
 /// A window with no cache at all.
 pub fn no_cache() -> Teams {
-    Teams::from_cache(Cache::Fixtures(HashMap::new()), None)
+    Teams::from_cache(Cache::Fixtures(scene_prefs().into_iter().collect::<HashMap<_, _>>()), None)
 }
 
 /// The fixtures in T3 Code's Ember palette when dark and Ocean when light,

@@ -170,6 +170,6 @@ pub fn flash_overlay(lit: bool, t: &Look) -> El {
         .fill(t.accent.alpha(FLASH_ALPHA))
         .opacity(if lit { 1.0 } else { 0.0 })
         .opacity_motion(Curve::tween(FLASH as f32, Easing::LINEAR))
-        // Lit at once, and gone once faded, without fades of its own.
-        .transition(Transition::identity())
+        // Lit at once, and gone once faded, with no motion of its own.
+        .transition(Transition::none())
 }

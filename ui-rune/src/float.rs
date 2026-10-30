@@ -5,23 +5,19 @@
 //! (`Overlay::popover`), for the pickers, the picture's menu, the toast and
 //! the lists over reactions.
 
-use rune::{Cursor, Drag, El, PointerPress, Shadow, TextStyle, Tx, col, el, text};
+use rune::{Cursor, Drag, El, PointerPress, TextStyle, Tx, col, el, text};
 
 use crate::layers::Layer;
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::state::Teams;
 
 /// A menu row's label.
 pub const MENU_TEXT: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 
-/// `el` on the glass.
+/// `el` on the glass, or the Kit's floating surface while glass is off
+/// ([`crate::menu::glass`]).
 pub fn glass(el: El, t: &Look) -> El {
-    let glass = t.theme.glass_surface();
-    let mut el = el.fill(look::color(glass.surface)).border(1.0, look::color(glass.outline)).backdrop_blur(glass.blur);
-    for s in glass.shadows() {
-        el = el.box_shadow(Shadow { x: s.x, y: s.y, blur: s.blur, spread: s.spread, color: look::color(s.color), inset: s.inset });
-    }
-    el
+    crate::menu::glass(t, el)
 }
 
 /// `panel` over a transparent backdrop the size of the window, as the

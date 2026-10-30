@@ -38,14 +38,18 @@ pub enum Place {
     By { key: String, side: Side, align: Align, gap: f32 },
 }
 
-/// `e` on the glass menus, pickers and cards float on.
+/// `e` on what menus, pickers and cards float on: the glass while it is
+/// on, else the Kit's floating surface (a kit Menu's: its first layer
+/// under the floating elevation), opaque and unblurred.
 pub fn glass(t: &Look, e: El) -> El {
-    on_glass(e, &t.theme.glass_surface())
+    if t.glass { on_glass(e, &t.theme.glass_surface()) } else { t.kit.elevate(e.fill(t.kit.c.layer_01), &t.kit.elevation.floating) }
 }
 
-/// `e` on the glass a dialog and the search palette sit on.
+/// `e` on what a dialog and the search palette sit on: the dialog glass
+/// while glass is on, else the Kit's dialog surface (its first layer
+/// under the overlay elevation).
 pub fn dialog_glass(t: &Look, e: El) -> El {
-    on_glass(e, &t.theme.dialog_glass())
+    if t.glass { on_glass(e, &t.theme.dialog_glass()) } else { t.kit.elevate(e.fill(t.kit.c.layer_01), &t.kit.elevation.overlay) }
 }
 
 fn on_glass(e: El, glass: &Glass) -> El {
@@ -221,10 +225,11 @@ pub fn modal(key: &str, panel: El, keep: bool) -> El {
         .padding(24.0)
         .pt(rise)
         .center()
-        .fill(look::color(t.theme.backdrop()))
-        .backdrop_blur(teams_model::theme::BACKDROP_BLUR)
+        .fill(t.scrim)
         .transition(crate::motion::modal_in())
         .modal(false, Teams::dismiss_top_layer);
+    // Over glass, what is behind is blurred as well (T3 Code's backdrop).
+    let backdrop = if t.glass { backdrop.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { backdrop };
     let backdrop = if keep { backdrop.on_press(|_: &mut Teams| {}) } else { backdrop.on_press_tx(|s: &mut Teams, tx: &mut Tx| dismiss_now(s, tx)) };
     backdrop.child(panel.key(key).on_press(|_: &mut Teams| {}))
 }

@@ -28,7 +28,7 @@ const CONTENT_PAD: f32 = 32.0;
 /// list), to be drawn over the window (`view::root`), whose status bar
 /// and layers stay over and under it as ever.
 pub fn page(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size: [f32; 2]) -> (El, Vec<El>) {
-    let [width, height] = size;
+    let [width, _] = size;
     let sidebar_w = s.ui.shell.sidebar_w;
     let content_w = (width - sidebar_w - 1.0 - 2.0 * CONTENT_PAD).clamp(0.0, CONTENT_MAX_W);
     let mut floating = Vec::new();
@@ -41,7 +41,7 @@ pub fn page(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size: [
     let page_row = row()
         .key("settings")
         .fill(t.canvas)
-        .child(sidebar(s, page, t, height))
+        .child(sidebar(s, page, t))
         .child(content(s, page, t, body))
         .child(crate::view::resize_handle(sidebar_w));
     (page_row, floating)
@@ -50,7 +50,7 @@ pub fn page(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size: [
 /// The sidebar: a strip to drag the window by, the search field, the
 /// pages its text leaves, and Back where the chat sidebar's gear sits, so
 /// a stray click on Settings is undone without moving the pointer.
-fn sidebar(s: &Teams, page: SettingsPage, t: &Look, height: f32) -> El {
+fn sidebar(s: &Teams, page: SettingsPage, t: &Look) -> El {
     let ui = &s.ui.settings;
     let query = ui.search.text.trim().to_lowercase();
     let tabs = visible_pages(&query).map(|(p, label)| tab(p, label, p == page, t)).collect::<Vec<_>>();
@@ -96,7 +96,6 @@ fn sidebar(s: &Teams, page: SettingsPage, t: &Look, height: f32) -> El {
         .h_full()
         .fill(t.sidebar)
         .clip_rounded(0.0)
-        .child(crate::grain::layer(s.ui.shell.sidebar_w, height))
         .child(el().w_full().h(12.0).window_drag())
         .child(col().w_full().px(12.0).pt(8.0).child(search))
         .child(el().h(18.0))
@@ -217,9 +216,12 @@ pub(super) fn section(t: &Look, label: &str) -> El {
 /// Waku's switch for `toggle`: a 36 by 20 pill, filled with the inverse
 /// colour when on, its knob sliding to its new rest on a flip.
 pub(super) fn switch(s: &Teams, toggle: Toggle, t: &Look) -> El {
+    switch_pill(toggle.key(), toggle.get(&s.m.read().prefs), t).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
+}
+
+/// The switch keyed `key`, on or not, for a handler to go on.
+pub(super) fn switch_pill(key: &str, on: bool, t: &Look) -> El {
     const TRAVEL: f32 = 16.0;
-    let on = toggle.get(&s.m.read().prefs);
-    let key = toggle.key();
     let knob = el().key(format!("{key}-knob")).size(14.0, 14.0).radius(7.0).fill(if on { t.on_inverse } else { t.tertiary }).ml(if on { TRAVEL } else { 0.0 });
     // The GPUI app's 2 points of padding inside its 1 point border, which
     // here takes no room of its own.
@@ -236,7 +238,6 @@ pub(super) fn switch(s: &Teams, toggle: Toggle, t: &Look) -> El {
         // The GPUI app's switch fades to 0.8 while pressed, over its card.
         .press(t.raised.alpha(0.2))
         .child(knob)
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
 }
 
 /// gpui-component's slider in its Default themes, which the GPUI app

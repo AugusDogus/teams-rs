@@ -158,11 +158,12 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
 
     tap(&mut rt, "settings-tab-appearance");
     assert_eq!(texts(&rt, "settings-title"), ["Appearance"]);
-    for key in ["scheme-system", "scheme-light", "scheme-dark", "palette-default", "orb-default-light", "orb-default-dark", "add-theme", "contrast", "glass-opacity", "panel-animations", "ui-font-value-trigger", "mono-font-value-trigger"] {
+    for key in ["scheme-system", "scheme-light", "scheme-dark", "palette-opencode", "orb-opencode-light", "orb-opencode-dark", "add-theme", "glass-toggle", "contrast", "glass-opacity", "panel-animations", "ui-font-value-trigger", "mono-font-value-trigger"] {
         assert!(rt.find(key).is_some(), "Appearance has {key}");
     }
     let palettes = keys(&rt, "palette-");
-    assert_eq!(palettes.len(), 1 + model::built_in_palettes().len(), "the app's own and T3 Code's: {palettes:?}");
+    assert_eq!(palettes.len(), 1 + model::built_in_palettes().len(), "OpenCode's and T3 Code's: {palettes:?}");
+    assert_eq!(palettes.first().map(String::as_str), Some("palette-opencode"), "OpenCode's first");
     assert_eq!(texts(&rt, "contrast-value").len(), 0, "the value is the label's text");
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("100%")), "contrast at its default");
     assert!(rt.find("contrast-reset").is_none(), "no reset at the default");
@@ -170,7 +171,8 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     // font for the next start.
     tap_shown(&mut rt, "ui-font-value-trigger");
     let fonts = keys(&rt, "ui-font-option-");
-    assert!(fonts.len() >= 2, "System default and the fonts installed: {fonts:?}");
+    assert!(fonts.len() >= 2, "Inter (the default) and the fonts installed: {fonts:?}");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Inter (default)")), "the default named");
     press(&mut rt, Key::Down, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     let installed = rt.state.ui.settings.fonts.clone().unwrap_or_default();
@@ -206,7 +208,8 @@ fn the_search_field_leaves_the_pages_whose_words_it_names() {
 
 #[test]
 fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
-    let (dark, light) = (model::Theme::dark(), model::Theme::light());
+    // OpenCode's, no palette being chosen, in the palettes' terms.
+    let (dark, light) = (teams_rune::look::theme_of(None, true, &[]), teams_rune::look::theme_of(None, false, &[]));
     let mut rt = review(fixtures());
     assert!(same(element(&rt, "sidebar-slot").fill, dark.sidebar) && same(lena_name(&rt), dark.text), "dark, as the system is");
     let dark_rev = teams_rune::look::Look::current().rev;
@@ -267,6 +270,8 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     assert_eq!(rt.state.m.read().prefs.contrast, 125);
     drag_rail(&mut rt, "panel-animations", 0.0);
     assert_eq!(rt.state.m.read().prefs.panel_animation_ms, 0);
+    tap_shown(&mut rt, "glass-toggle");
+    assert_eq!(rt.state.m.read().prefs.glass, Some(true), "glass on over OpenCode, in the window");
     tap_shown(&mut rt, "scheme-light");
     tap_shown(&mut rt, "orb-ocean-light");
     rt.update(|s, _| {
@@ -327,6 +332,47 @@ fn the_live_copy_saves_each_change_keeping_the_fields_it_doesnt_know() {
     assert_eq!(dir.prefs(), want);
     let names: Vec<String> = dir.snapshot().into_iter().map(|(n, ..)| n).collect();
     assert_eq!(names, ["msg-19_fx_design_review_thread_v2.json", "prefs.json", "sidebar.json"], "written whole, nothing left beside it");
+}
+
+/// prefs.json is the GPUI app's too: every theme field it wrote (the
+/// appearance, both choices, an imported theme, contrast, glass opacity,
+/// both fonts, the panel motion) is written back as it was by each change
+/// the live copy saves, glass is this window's own field written only
+/// once chosen, and choosing OpenCode's theme saves no choice, which the
+/// GPUI app reads as its own palette.
+#[test]
+fn the_live_copy_writes_every_theme_field_back_as_the_gpui_app_wrote_it() {
+    let mut file: serde_json::Value = serde_json::from_slice(GPUI_PREFS).unwrap_or_default();
+    file["theme"] = "Dark".into();
+    file["light_theme"] = "builtin:ocean:light".into();
+    file["dark_theme"] = "imported:fx-night".into();
+    file["imported_themes"] = serde_json::json!([{"id": "imported:fx-night", "name": "Fixture Night", "dark": true, "colors": {"background": "#1e1e2e", "foreground": "#cdd6f4", "primary": "#cba6f7", "card": "#24273a"}}]);
+    file["contrast"] = 120.into();
+    file["glass_opacity"] = 69.into();
+    file["ui_font"] = "Fixture Sans".into();
+    file["mono_font"] = "Fixture Mono".into();
+    file["panel_animation_ms"] = 150.into();
+    let dir = Dir::new("live-theme", Some(&serde_json::to_vec(&file).unwrap_or_default()));
+    let mut s = dir.window();
+    s.svc.offline_mode = Mode::Live;
+    let mut rt = review(s);
+    assert!(teams_rune::look::Look::current().glass, "the imported palette starts on glass");
+    tap(&mut rt, "open-settings");
+    tap(&mut rt, Toggle::Notifications.key());
+    let mut want = file.clone();
+    want["notifications"] = false.into();
+    assert_eq!(dir.prefs(), want, "a change elsewhere: every theme field as it was, and no glass written");
+
+    tap(&mut rt, "settings-tab-appearance");
+    tap_shown(&mut rt, "glass-toggle");
+    want["glass"] = false.into();
+    assert_eq!(dir.prefs(), want, "glass, chosen, is the one field added");
+    assert!(!teams_rune::look::Look::current().glass);
+
+    tap_shown(&mut rt, "orb-opencode-dark");
+    want["dark_theme"] = serde_json::Value::Null;
+    assert_eq!(dir.prefs(), want, "OpenCode's theme is no choice; the imported theme stays listed");
+    assert_eq!(teams_model::theme::theme_among(None, true, &[]), teams_model::theme::Theme::dark(), "which the GPUI app draws as its own");
 }
 
 #[test]

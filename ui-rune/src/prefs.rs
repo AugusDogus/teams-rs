@@ -1,12 +1,12 @@
 //! The GPUI app's `prefs.json` as this window reads it: the theme (the
-//! appearance, the palette chosen for each, the imported themes, contrast
-//! and glass), the sidebar's and the thread panel's widths, the mutes and
-//! notification levels set on this computer, the fonts chosen, whether
-//! the user is always to count as here, the composer's formatting and
-//! attachment names, the shared calendars shown, and the rest of what
-//! Settings shows. Every other field the file holds (the GPUI app's own,
-//! or a newer one's) is kept as it was read, in `extra`, so a write puts
-//! back everything it didn't change.
+//! appearance, the palette chosen for each, the imported themes, contrast,
+//! glass and its opacity), the sidebar's and the thread panel's widths,
+//! the mutes and notification levels set on this computer, the fonts
+//! chosen, whether the user is always to count as here, the composer's
+//! formatting and attachment names, the shared calendars shown, and the
+//! rest of what Settings shows. Every other field the file holds (the GPUI
+//! app's own, or a newer one's) is kept as it was read, in `extra`, so a
+//! write puts back everything it didn't change.
 //!
 //! Read once, at start. Only the live copy writes it, and only over a file
 //! it could read (`write`); an observer's or an offline window's changes
@@ -40,6 +40,11 @@ pub struct Prefs {
     pub imported_themes: Vec<ImportedTheme>,
     pub contrast: u16,
     pub glass_opacity: u16,
+    /// Floating surfaces as frosted glass: this window's own choice (the
+    /// GPUI app's are always glass), written only once made; `None` is the
+    /// theme's default, off for OpenCode's and on for a palette.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glass: Option<bool>,
     pub sidebar_w: f32,
     /// The thread panel's width, dragged at its edge in the GPUI app.
     pub thread_panel_w: f32,
@@ -117,6 +122,7 @@ impl Default for Prefs {
             imported_themes: Vec::new(),
             contrast: look.contrast,
             glass_opacity: look.glass_opacity,
+            glass: None,
             sidebar_w: SIDEBAR_W,
             thread_panel_w: THREAD_PANEL_W,
             mutes: HashMap::new(),

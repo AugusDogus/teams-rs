@@ -152,3 +152,19 @@ fn the_built_in_palettes_load_and_map() {
     assert!(palette_for(Some("builtin:grove:light"), true).is_none());
     assert!(palette_for(None, true).is_none());
 }
+
+/// The rune window's theme, saved under the id the rune window names it
+/// by (though it saves its default as no choice): the GPUI app, which has
+/// no such palette, draws its own for either appearance, from its own
+/// list or any imported one, as for no choice.
+#[test]
+fn opencode_names_no_palette_here_and_draws_the_apps_own() {
+    let imported = [ImportedTheme { id: "imported:fx".into(), name: "Fixture".into(), dark: true, colors: PaletteColors::new() }];
+    for dark in [true, false] {
+        assert!(palette_for(Some(OPENCODE), dark).is_none());
+        let own = if dark { Theme::dark() } else { Theme::light() };
+        assert_eq!(theme_among(Some(OPENCODE), dark, &imported), own);
+        assert_eq!(theme_among(Some(OPENCODE), dark, &imported), theme_among(None, dark, &imported));
+        assert_eq!(theme_for(Some(OPENCODE), dark), own);
+    }
+}

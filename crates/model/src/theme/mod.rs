@@ -66,6 +66,13 @@ pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
     theme_among(choice, dark, &imported)
 }
 
+/// The rune window's own theme (OpenCode's, from rune), its default as
+/// Waku's own palette is the GPUI app's. Both apps save their own default
+/// as no choice at all (`None`), so neither writes this id; read from a
+/// prefs.json all the same, it names no palette here, and the GPUI app
+/// draws its own palette for it as it does for any id it doesn't know.
+pub const OPENCODE: &str = "opencode";
+
 /// [`theme_for`] among `imported`, for a reader that keeps its own list.
 pub fn theme_among(choice: Option<&str>, dark: bool, imported: &[ImportedTheme]) -> Theme {
     if let Some(p) = palette_for(choice, dark) {

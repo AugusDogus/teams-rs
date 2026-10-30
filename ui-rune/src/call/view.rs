@@ -78,7 +78,6 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look) -> El {
         .key("call-surface")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(t.canvas)
-        .child(crate::grain::layer(size[0], size[1]))
         // A press off the menus closes the one open; nothing under the
         // surface sees it.
         .on_press(|s: &mut Teams| s.close_call_popover())

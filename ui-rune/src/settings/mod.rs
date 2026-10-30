@@ -457,7 +457,8 @@ impl Teams {
         self.prefs_changed();
     }
 
-    /// The palette `dark` or light draws with (`None`: the app's own).
+    /// The palette `dark` or light draws with (`None`: OpenCode's, this
+    /// window's own, as `None` is Waku's own to the GPUI app).
     pub fn choose_palette(&mut self, dark: bool, id: Option<String>) {
         if dark {
             self.m.write().prefs.dark_theme = id;
@@ -467,8 +468,17 @@ impl Teams {
         self.prefs_changed();
     }
 
-    /// The interface font (`None`: the system's), drawn from this copy's
-    /// next start: it reads its fonts once.
+    /// Glass on or off, from what the window draws now (its theme's
+    /// default until chosen), saved as this window's own choice.
+    pub fn flip_glass(&mut self, tx: &mut Tx) {
+        let on = !crate::look::Look::current().glass;
+        self.m.write().prefs.glass = Some(on);
+        knob_slide(tx);
+        self.prefs_changed();
+    }
+
+    /// The interface font (`None`: Inter), drawn from this copy's next
+    /// start: it reads its fonts once.
     pub fn set_ui_font(&mut self, family: Option<String>) {
         if self.m.read().prefs.ui_font != family {
             self.m.write().prefs.ui_font = family;
@@ -476,7 +486,7 @@ impl Teams {
         }
     }
 
-    /// The code font (`None`: DejaVu Sans Mono), likewise.
+    /// The code font (`None`: IBM Plex Mono), likewise.
     pub fn set_mono_font(&mut self, family: Option<String>) {
         if self.m.read().prefs.mono_font != family {
             self.m.write().prefs.mono_font = family;

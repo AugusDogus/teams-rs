@@ -1,0 +1,32 @@
+{
+  "dark_theme": "imported:fixture-dusk-dark",
+  "light_theme": "imported:fixture-dusk-light",
+  "imported_themes": [
+    {
+      "id": "imported:fixture-dusk-dark",
+      "name": "Fixture Dusk",
+      "dark": true,
+      "colors": {
+        "background": "#1d2230",
+        "foreground": "#d7dcea",
+        "card": "#252b3b",
+        "primary": "#e0915a",
+        "sidebar": "#191d29",
+        "muted-foreground": "#9aa3ba"
+      }
+    },
+    {
+      "id": "imported:fixture-dusk-light",
+      "name": "Fixture Dusk Light",
+      "dark": false,
+      "colors": {
+        "background": "#f6f1e9",
+        "foreground": "#2e2a33",
+        "card": "#ece6dc",
+        "primary": "#b4532a",
+        "sidebar": "#efe9df",
+        "muted-foreground": "#6c6573"
+      }
+    }
+  ]
+}

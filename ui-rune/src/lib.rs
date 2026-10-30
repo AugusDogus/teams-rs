@@ -30,7 +30,6 @@ mod float;
 mod fonts;
 mod gate;
 mod gifs;
-mod grain;
 pub mod host;
 pub mod html_view;
 pub mod icons;
@@ -128,13 +127,6 @@ pub const TITLE: &str = "Microsoft Teams (rune)";
 /// `RUST_LOG` says otherwise).
 pub const LOG_TARGETS: &[&str] = &["teams_rune", "teams_core", "teams_call", "teams_model", "teams_desktop", "teams_mcp"];
 
-/// The UI font when fontconfig names no system font ([`fonts::ui_font`])
-/// and the monospace one when the code font has no files to read (the
-/// system's, `ui-monospace`), each with Noto Color Emoji named next:
-/// rune's own fallback list puts DejaVu Sans ahead of the colour font,
-/// which would draw bare emoji such as 😂 or ☕ in monochrome.
-const FAMILIES: (&str, &str) = ("Inter, Noto Color Emoji", "ui-monospace, Noto Color Emoji");
-
 /// The window's first state offline: the GPUI app's cache, read only, with
 /// the chat `TEAMS_OPEN` names open (else the one it had open). A scene
 /// replaces it with fixtures, so for one the cache isn't read at all.
@@ -195,14 +187,14 @@ fn start_hooks() -> StartHooks {
     StartHooks::read(|name| std::env::var(name).ok())
 }
 
-/// The window's spec with the fonts the GPUI app's defaults choose
-/// (tests, which read no prefs).
+/// The window's spec in the default fonts (tests, which read no prefs).
 fn spec() -> rune::AppSpec<Teams> {
     spec_with(&fonts::Chosen::default())
 }
 
-/// The window's spec with the fonts chosen in the GPUI app's prefs.json,
-/// read for them alone (a scene reads nothing: the defaults).
+/// The window's spec with the fonts chosen in the prefs.json it shares
+/// with the GPUI app, read for them alone (a scene reads nothing: the
+/// defaults).
 fn app_spec() -> rune::AppSpec<Teams> {
     spec_with(&chosen_fonts())
 }

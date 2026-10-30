@@ -278,8 +278,9 @@ fn same(drawn: Color, token: Rgba) -> bool {
 #[test]
 fn the_theme_is_drawn_in_its_own_colours_with_srgb_blending() {
     for (prefs_json, system_dark, theme) in [
-        ("{}", true, model::Theme::dark()),
-        ("{}", false, model::Theme::light()),
+        // No choice: OpenCode's kit, in the palettes' terms.
+        ("{}", true, teams_rune::look::theme_of(None, true, &[])),
+        ("{}", false, teams_rune::look::theme_of(None, false, &[])),
         (r#"{"theme":"Dark","dark_theme":"builtin:t3-chat:dark","glass_opacity":69}"#, false, model::theme_among(Some("builtin:t3-chat:dark"), true, &[])),
         (r#"{"theme":"System","light_theme":"builtin:ocean:light","contrast":150}"#, false, model::theme_among(Some("builtin:ocean:light"), false, &[]).with_look(model::Look { contrast: 150, glass_opacity: 80 })),
     ] {
@@ -300,11 +301,16 @@ fn the_theme_is_drawn_in_its_own_colours_with_srgb_blending() {
             assert!(same(drawn, token), "{case}: {drawn:?} for {token:?}");
         }
         let k = &t.kit;
-        assert!(k.blend_over.is_none(), "{case}: nothing re-solved for linear-light blending");
-        assert_eq!((k.c.page, k.c.text_base, k.c.text_muted, k.c.text_faint, k.c.icon_faint), (t.canvas, t.text, t.secondary, t.tertiary, t.ghost));
+        assert_eq!((k.c.bg_base, k.c.text_base, k.c.text_muted, k.c.text_faint, k.c.icon_faint), (t.canvas, t.text, t.secondary, t.tertiary, t.ghost));
         assert_eq!((k.c.border_base, k.c.border_strong, k.c.hover, k.c.pressed), (t.border, t.border_strong, t.overlay, t.overlay_strong), "{case}: raw translucent tokens");
-        assert_eq!((k.c.bg_accent, k.c.text_accent, k.c.border_focus), (t.accent, t.accent, t.accent));
-        assert!(same(k.c.scrim, theme.backdrop()), "{case}: the scrim is the dialog backdrop");
+        assert_eq!((k.c.bg_accent, k.c.text_accent), (t.accent, t.accent_text));
+        // A dialog dims the window with the Kit's scrim, which over glass
+        // (a palette's start) is the T3 Code backdrop.
+        assert_eq!(k.c.scrim, t.scrim, "{case}: the scrim");
+        if t.glass {
+            assert!(same(t.scrim, theme.backdrop()), "{case}: over glass, the dialog backdrop");
+        }
+        // The window blends in sRGB, so nothing translucent is re-solved.
         assert_eq!(k.alpha(t.accent, 0.3), t.accent.alpha(0.3), "{case}: Kit::alpha leaves alpha alone");
     }
 }
