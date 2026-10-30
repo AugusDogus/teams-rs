@@ -206,8 +206,11 @@ impl Teams {
         let now = chrono::Utc::now();
         let id = pending_id(now.timestamp_millis());
         let dims: Vec<Option<(f32, f32)>> = images.iter().map(|(_, _, d)| *d).collect();
+        // Straight to the loader: a picture of ours on its way isn't the
+        // service's, so it isn't kept.
+        let at = self.ui.clock.now();
         for (n, (bytes, ..)) in images.iter().enumerate() {
-            self.on_picture(&Pic::Message(pending_image_id(&id, n)), Ok(Some(bytes.clone())));
+            self.m.media.fetched(&Pic::Message(pending_image_id(&id, n)), Ok(Some(bytes.clone())), at);
         }
         let names: Vec<String> = files.iter().map(|(_, name)| name.clone()).collect();
         let row = pending_message(&id, (&self.m.read().me.id, &self.m.read().me.name), now, html, &dims, &names);

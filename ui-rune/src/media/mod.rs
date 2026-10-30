@@ -1,8 +1,7 @@
 //! Pictures: people's, messages', emoji art. Each is looked for first in
-//! the GPUI app's image cache (`img/` under its cache directory, read and
-//! never written: this copy writes none of the state it shares), then asked
-//! of the service through teams-core's calls on the tokio runtime
-//! (`load`). Bytes and files go to rune's [`ImageCache`], which decodes on
+//! the GPUI app's image cache (`img/` under its cache directory, which only
+//! the live copy writes, `keep.rs`), then asked of the service through
+//! teams-core's calls on the tokio runtime (`load`). Bytes and files go to rune's [`ImageCache`], which decodes on
 //! a worker of its own and wakes the window; the poll then takes what was
 //! decoded, and a view draws a [`Picture`] in place of what stood for it
 //! (initials, a blank box, an emoji's character). A GIF draws its first
@@ -18,6 +17,7 @@
 //! that failed is asked for again only after [`RETRY_AFTER`].
 
 pub mod anim;
+pub mod keep;
 pub mod lightbox;
 mod load;
 pub mod worker;
@@ -233,6 +233,8 @@ pub struct Media {
     reduced_motion: Cell<bool>,
     /// PNGs made for Copy image, waiting for the poll.
     copies: Vec<Copied>,
+    /// Where what the live copy fetches is kept (`keep.rs`).
+    pub keep: keep::Keeper,
 }
 
 struct Entry {
@@ -296,6 +298,7 @@ impl Media {
             wake,
             reduced_motion: Cell::new(false),
             copies: Vec::new(),
+            keep: keep::Keeper::Store,
         }
     }
 

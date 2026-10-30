@@ -46,6 +46,9 @@ impl Teams {
     /// The service's answer for `pic`: its bytes (decoded next, off this
     /// thread), none, or why not. Whether the view changed.
     pub fn on_picture(&mut self, pic: &Pic, result: anyhow::Result<Option<Vec<u8>>>) -> bool {
+        if let Ok(Some(bytes)) = &result {
+            self.keep_picture(pic, bytes);
+        }
         let now = self.ui.clock.now();
         self.m.write().media.fetched(pic, result.map_err(|e| format!("{e:#}")), now)
     }
@@ -188,18 +191,42 @@ impl Teams {
     }
 
     /// Fetch a lone emoji's animated strip (the CDN's `40_anim_f`, public);
-    /// offline nothing goes out, and it stays still.
+    /// offline nothing goes out, and it stays still. The live copy keeps
+    /// it as the GPUI app does, a GIF on the canvas, made off this thread.
     fn fetch_strip(&mut self, pic: Pic) {
         let Pic::Emoji(key) = &pic else { return };
         let url = teams_model::html::emoticon_asset_url(key, "40_anim_f");
+        let look = crate::look::Look::current();
+        let kept = self.keeps_fetched().then(|| (look.theme.is_dark, matte(look.theme.canvas)));
         self.svc.spawn(
-            move |client| async move { client.fetch_public(&url).await },
+            move |client| async move {
+                let strip = client.fetch_public(&url).await?;
+                let gif = kept.and_then(|(dark, matte)| match super::keep::emoji_strip_to_gif(&strip, matte) {
+                    Ok(gif) => Some((dark, gif)),
+                    Err(e) => {
+                        log::warn!("an emoji's animation not kept: {e:#}");
+                        None
+                    }
+                });
+                anyhow::Ok((strip, gif))
+            },
             move |s: &mut Teams, result, _| {
-                s.m.write().media.strip_fetched(&pic, result.map_err(|e| format!("{e:#}")));
+                let strip = result.map(|(strip, gif)| {
+                    if let (Pic::Emoji(key), Some((dark, gif))) = (&pic, gif) {
+                        s.keep_emoji_animation(key, dark, &gif);
+                    }
+                    strip
+                });
+                s.m.write().media.strip_fetched(&pic, strip.map_err(|e| format!("{e:#}")));
                 false
             },
         );
     }
+}
+
+/// A colour as the 8-bit RGB a GIF's matte takes.
+fn matte(c: teams_model::theme::Rgba) -> [u8; 3] {
+    [c.r, c.g, c.b].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
 /// What of a message row may animate: its pictures from elsewhere (a GIF

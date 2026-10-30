@@ -6,11 +6,12 @@
 //! message are `chips.rs`, its hover bar `toolbar.rs`, the emoji grid
 //! `picker.rs`.
 //!
-//! The emoji come from the GPUI app's cache, read and never written
-//! (`emoji-catalog.json`, `custom-emoji.json`, `reaction-usage.json`), Teams'
-//! shortcut table standing for the catalog until one is had; then from
-//! the service (the catalog when the cached one is a week old, the custom
-//! emoji and the recent reactions every start), kept in memory.
+//! The emoji come from the GPUI app's cache (`emoji-catalog.json`,
+//! `custom-emoji.json`, `reaction-usage.json`), Teams' shortcut table
+//! standing for the catalog until one is had; then from the service (the
+//! catalog when the cached one is a week old, the custom emoji and the
+//! recent reactions every start). The live copy keeps them there as the
+//! GPUI app does (`media::keep`); an observer only reads them.
 //!
 //! A reaction changes the service: an observer's client takes it only in
 //! the notes chat (`teams_core::api::gate`), so elsewhere the window
@@ -198,6 +199,7 @@ impl Teams {
         }
         if on {
             *self.m.write().emoji.usage.entry(key.to_owned()).or_insert(0) += 1;
+            self.keep_json("reaction-usage.json", &self.m.read().emoji.usage);
             self.note_recent_reaction(key);
         }
         let p = &mut self.m.write().panes[pane.ix()];
@@ -255,7 +257,8 @@ impl Teams {
 
     /// The emoji from the service, at the network's start: the recent
     /// reactions and the custom emoji every time, the catalog when the one
-    /// read is a week old or none was. All reads; nothing is saved.
+    /// read is a week old or none was. All reads; the live copy keeps what
+    /// comes (`media::keep`).
     pub fn load_emoji(&mut self) {
         self.svc.spawn(|client| async move { client.get_user_properties().await }, |s: &mut Teams, result, _| s.on_user_properties(result));
         self.svc.spawn(|client| async move { client.custom_emoji().await }, |s: &mut Teams, result, _| s.on_custom_emoji(result));
@@ -285,6 +288,7 @@ impl Teams {
     pub fn on_custom_emoji(&mut self, result: anyhow::Result<EmojiCatalog>) -> bool {
         match result {
             Ok(c) => {
+                self.keep_json("custom-emoji.json", &c);
                 self.m.write().emoji.set_custom(c);
                 true
             }
@@ -298,6 +302,7 @@ impl Teams {
     pub fn on_emoji_catalog(&mut self, result: anyhow::Result<EmojiCatalog>) -> bool {
         match result {
             Ok(c) if !c.categories.is_empty() => {
+                self.keep_json("emoji-catalog.json", &c);
                 self.m.write().emoji.set_catalog(c, CatalogFrom::Service);
                 true
             }
