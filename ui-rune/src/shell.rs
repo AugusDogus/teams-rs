@@ -37,6 +37,9 @@ pub struct Shell {
     /// The width last kept in prefs.json (or read from it): the pane's,
     /// once it differs and no drag is on, is kept in its place.
     pub saved_w: f32,
+    /// A drag of the settings page's edge is on (`view::resize_handle`):
+    /// the width is kept once it ends, as after a drag of the pane's grip.
+    pub edge_drag: bool,
     /// The sidebar's filter field ("Search"): typing lists only the chats
     /// and channels whose titles have the text.
     pub filter: TextEdit,
@@ -58,6 +61,7 @@ impl Shell {
             view: AppView::Chat,
             prev_view: AppView::Chat,
             saved_w: pane.width(),
+            edge_drag: false,
             pane,
             filter: TextEdit::new(""),
             filter_ix: 0,
@@ -163,7 +167,13 @@ impl Teams {
     /// the poll is asked for again soon, so its end is seen.
     pub fn sidebar_poll(&mut self, tx: &mut Tx) {
         let pane = self.ui.shell.pane;
-        if pane.is_resizing() {
+        // The settings page's edge is there only with the page: a drag of
+        // it that the page's closing cut off (its release goes to nothing)
+        // is over.
+        if self.ui.settings.page.is_none() {
+            self.ui.shell.edge_drag = false;
+        }
+        if pane.is_resizing() || self.ui.shell.edge_drag {
             tx.wake_after(std::time::Duration::from_millis(100));
             return;
         }

@@ -147,21 +147,40 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
 
 /// A strip `width` points from the window's left that drags the sidebar's
 /// width from outside its pane (the settings page's list, which is drawn
-/// at it), between the GPUI app's limits; the width is kept once the drag
-/// ends (`Teams::sidebar_poll`). The pane's own edge is `SplitView`'s grip.
+/// at it), between the GPUI app's limits, as `SplitView`'s grip drags the
+/// pane's own edge: the width is kept once the drag ends
+/// (`Teams::sidebar_poll` waits for it), and a double-click returns the
+/// GPUI app's width. Unlike the grip's, a drag here never folds the
+/// sidebar away: the settings page's list, with Back in it, is drawn at
+/// its width.
 pub(crate) fn resize_handle(width: f32) -> El {
     el().key("sidebar-resize")
         .w(8.0)
         .pin(Some(width - 4.0), Some(0.0), None, Some(0.0))
         .cursor(Cursor::ResizeColumn)
         .on_drag(|s: &mut Teams, d: &mut Drag, tx: &mut Tx| match d.phase {
-            Phase::Down => d.data = s.ui.shell.sidebar_w(),
+            Phase::Down => {
+                d.data = s.ui.shell.sidebar_w();
+                s.ui.shell.edge_drag = true;
+            }
             Phase::Move => {
                 tx.instant();
+                s.ui.shell.edge_drag = true;
                 s.drag_sidebar(d.data, d.dx);
             }
-            Phase::Up if d.cancelled() => s.ui.shell.pane.set_width(d.data),
-            Phase::Up => {}
+            Phase::Up => {
+                if d.cancelled() {
+                    s.ui.shell.pane.set_width(d.data);
+                }
+                s.ui.shell.edge_drag = false;
+            }
+        })
+        .on_double_press(|s: &mut Teams| s.ui.shell.pane.reset_width())
+        // A release lost to the window's losing focus ends the drag too.
+        .on_window_focus(|s: &mut Teams, focused, _| {
+            if !focused {
+                s.ui.shell.edge_drag = false;
+            }
         })
 }
 

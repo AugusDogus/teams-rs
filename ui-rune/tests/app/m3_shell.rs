@@ -222,6 +222,70 @@ fn a_double_click_on_the_edge_returns_the_gpui_apps_width_which_the_live_copy_ke
 }
 
 #[test]
+fn the_settings_pages_edge_keeps_the_width_once_its_drag_ends_and_a_double_click_resets_it() {
+    // The live copy, over a prefs.json of the test's own: the width is
+    // written once, at the release, not on every frame of the drag (the
+    // GPUI app shares the file).
+    let dir = std::env::temp_dir().join(format!("teams-rune-m3-edge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let fixtures_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::copy(fixtures_dir.join("sidebar.json"), dir.join("sidebar.json")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.join("prefs.json"), br#"{"theme":"Dark","sidebar_w":300.0}"#).unwrap_or_else(|e| panic!("{e}"));
+    let saved = |dir: &std::path::Path| -> serde_json::Value {
+        let file: serde_json::Value = std::fs::read(dir.join("prefs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        file["sidebar_w"].clone()
+    };
+    let mut s = Teams::from_cache(Cache::Disk(dir.clone()), None);
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    let mut rt = testing::runtime(s);
+    rt.update(|s, _| s.open_settings());
+    settle(&mut rt);
+    let (x, y) = rt.find("sidebar-resize").unwrap_or_else(|| panic!("no edge on the settings page"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x + 4.0 * step as f32, y);
+        rt.frame(1.0 / 60.0);
+        rt.frame(0.2);
+        assert_eq!(saved(&dir), 300.0, "nothing written while the drag is on (step {step})");
+    }
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 340.0, "the sidebar follows the pointer");
+    rt.pointer_up(x + 40.0, y);
+    settle(&mut rt);
+    testing::at_rest(&mut rt, 0.5);
+    assert_eq!(saved(&dir), 340.0, "kept once it ends");
+    // A double-click returns the GPUI app's width, as on the pane's grip.
+    let (x, y) = rt.find("sidebar-resize").unwrap_or_else(|| panic!("no edge on the settings page"));
+    rt.pointer_move(x, y);
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    testing::at_rest(&mut rt, 0.5);
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 280.0);
+    assert_eq!(saved(&dir), 280.0);
+    // The page closing under a drag (a shortcut) ends it: the width it
+    // had is kept, and the poll waits for no release.
+    let (x, y) = rt.find("sidebar-resize").unwrap_or_else(|| panic!("no edge on the settings page"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=3 {
+        rt.pointer_move(x + 10.0 * step as f32, y);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.update(|s, _| s.close_settings());
+    settle(&mut rt);
+    rt.pointer_up(x + 30.0, y);
+    settle(&mut rt);
+    testing::at_rest(&mut rt, 0.5);
+    assert!(!rt.state.ui.shell.edge_drag, "no drag left on");
+    assert_eq!(saved(&dir), f64::from(rt.state.ui.shell.sidebar_w()), "the width it was left at is kept");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_sidebar_slides_away_and_back_on_its_toggle_and_ctrl_shift_b() {
     let mut rt = testing::runtime(fixtures());
     let w = rt.state.ui.shell.sidebar_w();
