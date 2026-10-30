@@ -373,3 +373,47 @@ fn adding_someone_says_so_then_clears_or_says_why_not() {
     });
     assert_eq!(rt.state.notice_text(), Some("held"));
 }
+
+#[test]
+fn the_whole_share_stage_takes_the_double_click_the_drag_and_the_grab_cursor() {
+    let (mut s, call) = calls::call_of(4);
+    calls::share_from(&mut s, &call);
+    let mut rt = shown(s);
+    let stage = element(&rt, "share-stage").rect;
+    let picture = element(&rt, "share-picture").rect;
+    // A point on a letterbox bar: beside the picture, or over it.
+    let (x, y) = if picture[0] - stage[0] > 4.0 {
+        (stage[0] + (picture[0] - stage[0]) / 2.0, stage[1] + stage[3] / 2.0)
+    } else {
+        assert!(picture[1] - stage[1] > 4.0, "letterboxed: {picture:?} in {stage:?}");
+        (stage[0] + stage[2] / 2.0, stage[1] + (picture[1] - stage[1]) / 2.0)
+    };
+    rt.pointer_move(x, y);
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    settle(&mut rt);
+    let view = rt.state.ui.call.share_view;
+    assert!(view.zoomed(), "a double click on the bar zooms");
+    assert!((view.zoom - 2.0).abs() < 1e-3, "{}", view.zoom);
+    assert_eq!(rt.cursor(), rune::Cursor::Grab, "the grab cursor over the stage");
+    // A drag from where the bar was pans it.
+    let before = view.pan;
+    rt.pointer_down(x, y);
+    for step in 1..=5 {
+        rt.pointer_move(x + 8.0 * step as f32, y);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x + 40.0, y);
+    settle(&mut rt);
+    let after = rt.state.ui.call.share_view.pan;
+    assert!(after.0 > before.0, "panned right: {before:?} to {after:?}");
+    // A double click again: back to the fit.
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    settle(&mut rt);
+    assert!(!rt.state.ui.call.share_view.zoomed(), "fitted again");
+}

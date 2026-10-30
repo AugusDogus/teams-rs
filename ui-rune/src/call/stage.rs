@@ -162,28 +162,26 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
     // The wheel's and a press's points are the stage's own (from its
     // top-left), so the box zoomed in is the stage at the origin.
     let (origin, boxed) = ((0.0, 0.0), (stage_w, stage_h));
-    let picture = el()
-        .key("share-picture")
-        .size(w, h)
-        .pin(Some(left), Some(top), None, None)
-        .radius(12.0)
-        .native_surface(&video.surface, SurfaceFit::Fill)
-        .cursor(cursor)
-        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| {
-            s.share_drag(d, (left, top));
-            tx.instant();
-        })
-        .on_double_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            let at = s.m.read().call.ui.share_pressed_at;
-            s.m.write().call.ui.share_view.toggle(at, origin, boxed);
-            tx.instant();
-        });
+    let picture = el().key("share-picture").size(w, h).pin(Some(left), Some(top), None, None).radius(12.0).native_surface(&video.surface, SurfaceFit::Fill).inert();
+    // The whole stage takes the drag, the double click and the grab
+    // cursor, the letterbox's bars as well as the picture (the GPUI app's
+    // share box).
     el().key("share-stage")
         .w(stage_w)
         .h(stage_h)
         .radius(12.0)
         .fill(Color::BLACK)
         .clip_rounded(12.0)
+        .cursor(cursor)
+        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| {
+            s.share_drag(d);
+            tx.instant();
+        })
+        .on_double_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            let at = s.m.read().call.ui.share_pressed_at;
+            s.m.write().call.ui.share_view.toggle(at, origin, boxed);
+            tx.instant();
+        })
         .on_wheel(move |s: &mut Teams, e, tx| {
             s.share_wheel(crate::zoom::wheel_dy(&e), (e.x, e.y), origin, boxed);
             tx.instant();
@@ -199,16 +197,15 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
 }
 
 impl Teams {
-    /// A drag on the shared screen: it pans while zoomed; a press notes
-    /// where it landed in the stage (the picture's `origin` there plus the
-    /// press in it), for a double click.
-    fn share_drag(&mut self, d: &Drag, origin: (f32, f32)) {
+    /// A drag on the shared screen's stage: it pans while zoomed; a press
+    /// notes where it landed in the stage, for a double click.
+    fn share_drag(&mut self, d: &Drag) {
         let mut g = self.m.write();
         let ui = &mut g.call.ui;
         let view = &mut ui.share_view;
         match d.phase {
             Phase::Down => {
-                ui.share_pressed_at = (origin.0 + d.x, origin.1 + d.y);
+                ui.share_pressed_at = (d.x, d.y);
                 if view.zoomed() {
                     view.begin_drag((0.0, 0.0));
                 }
