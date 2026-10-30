@@ -89,10 +89,8 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .fill(t.canvas)
         .child(body)
         .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
-    // The pane sits on the sidebar's ground, the frame around the card
-    // with it (OpenCode's deep ground; a palette's sidebar).
-    let mut k = t.kit.clone();
-    k.c.bg_deep = t.sidebar;
+    // The pane sits on the Kit's deep ground, the frame around the card
+    // with it (OpenCode's; a palette's sidebar, `look::Look::palette`).
     let split = SplitView::new(main)
         .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, sidebar::view(s, &t))
         .sidebar_header(sidebar::header(s, &t))
@@ -106,7 +104,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         // a window of a multi-window app there (`desktop.rs`), so 0.
         .titlebar_inset(if cfg!(target_os = "macos") { cx.titlebar_inset() } else { 0.0 })
         .reduced_motion(cx.is_reduced_motion())
-        .build(&k);
+        .build(&t.kit);
     let under = covered || settings.is_some();
     let split = if under { split.inert() } else { split };
     let window = col()

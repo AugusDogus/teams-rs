@@ -394,9 +394,14 @@ impl Look {
         // OpenCode's shadows, their rings in the palette's border.
         kit.elevation = oc.elevation.clone();
         kit.ring = Some(|c: &rune_kit::Palette| c.border_base);
+        // The grounds and layers as OpenCode's map onto ours ([`theme_of_kit`]'s
+        // inverse): the deep ground the sidebar's (the shell's frame, a
+        // call's tiles), the first layer and the raised surface the cards'
+        // (a field's ground, a segmented track, a menu), the second our
+        // bubbles', so each sits a step off what it is drawn on.
         let c = &mut kit.c;
-        (c.page, c.bg_base, c.bg_deep) = (self.canvas, self.canvas, self.inset);
-        (c.layer_01, c.layer_02, c.surface_raised, c.layer_03, c.surface_float) = (self.sidebar, self.raised, self.raised, color(t.composer), color(t.composer));
+        (c.page, c.bg_base, c.bg_deep) = (self.canvas, self.canvas, self.sidebar);
+        (c.layer_01, c.layer_02, c.surface_raised, c.layer_03, c.surface_float) = (self.raised, self.message, self.raised, color(t.composer), color(t.composer));
         (c.text_base, c.text_strong, c.icon_base) = (self.text, self.text, self.text);
         (c.text_muted, c.text_weak, c.icon_muted) = (self.secondary, self.secondary, self.secondary);
         c.text_faint = self.tertiary;
@@ -519,6 +524,30 @@ mod tests {
         assert!(look.glass, "a palette's glass is on unless turned off");
         let off = Look::of_prefs(&Prefs { glass: Some(false), ..prefs }, true, 2);
         assert!(!off.glass && off.theme.glass_opacity == 1.0 && off.scrim == off.kit.c.scrim);
+    }
+
+    #[test]
+    fn a_palettes_grounds_sit_on_the_kits_layers_as_opencodes_do() {
+        // T3 Code's palette: in the dark its sidebar is darker than its
+        // canvas and its cards lighter, as OpenCode's deep ground and first
+        // layer are.
+        let luminance = |c: Color| c.luminance();
+        for choice in ["builtin:t3-chat:dark", "builtin:t3-chat:light"] {
+            let dark = choice.ends_with(":dark");
+            let prefs = Prefs { dark_theme: Some(choice.to_owned()), light_theme: Some(choice.to_owned()), ..Prefs::default() };
+            let look = Look::of_prefs(&prefs, dark, 1);
+            let c = &look.kit.c;
+            assert_eq!((c.bg_deep, c.layer_01, c.layer_02, c.surface_raised), (look.sidebar, look.raised, look.message, look.raised), "{choice}");
+            // Mapped back, the Kit names the palette's own grounds.
+            let back = theme_of_kit(&look.kit);
+            assert_eq!((color(back.sidebar), color(back.raised), color(back.message)), (look.sidebar, look.raised, look.message), "{choice}");
+            if dark {
+                assert!(luminance(c.layer_01) > luminance(c.bg_base), "{choice}: a field or track is a step above the canvas");
+                assert!(luminance(c.layer_01) > luminance(c.bg_deep), "{choice}: and above the sidebar it sits in");
+            }
+        }
+        let oc = rune_theme_opencode::kit(true);
+        assert!(oc.c.layer_01.luminance() > oc.c.bg_base.luminance() && oc.c.bg_base.luminance() > oc.c.bg_deep.luminance(), "OpenCode's order, which a palette's follows");
     }
 
     #[test]
