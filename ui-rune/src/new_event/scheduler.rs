@@ -5,6 +5,7 @@
 //! start there, Exchange's time suggestions to step through, and a legend.
 
 use rune::{Color, Cursor, El, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_model::calendar::format_hour;
 use teams_model::new_event::{Busy, EventPicker, EventView, NewEventDraft, SCHEDULE_DAYS, SCHEDULE_FIRST_HOUR, SCHEDULE_LAST_HOUR, SLOT_W};
 
@@ -37,72 +38,51 @@ fn fill(busy: Busy, t: &Look) -> Option<Color> {
 }
 
 pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
+    let k = &t.kit;
     let draft = &form.draft;
+    let back = Button::new("Back")
+        .icon(&icons::ARROW_LEFT)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Large)
+        .on_press(|s: &mut Teams| s.set_event_view(EventView::Details))
+        .build(k)
+        .key("ev-back");
     let toolbar = row()
         .w_full()
         .px(16.0)
         .h(48.0)
         .items_center()
         .gap(4.0)
-        .child(
-            row()
-                .key("ev-back")
-                .h(30.0)
-                .px(8.0)
-                .gap(6.0)
-                .items_center()
-                .radius(6.0)
-                .hover(t.overlay)
-                .cursor(Cursor::Pointer)
-                .child(icon(&icons::ARROW_LEFT, 15.0).color(t.secondary))
-                .child(text("Back").font(ts(13.0, 400.0)).color(t.text))
-                .on_press(|s: &mut Teams| s.set_event_view(EventView::Details)),
-        )
-        .child(el().w(1.0).h(20.0).fill(t.border))
-        .child(menu_button("ev-options", &icons::SLIDERS, Some("Options".to_owned()), EventPicker::Options, t))
+        .child(back)
+        .child(el().w(1.0).h(20.0).fill(k.c.border_muted))
+        .child(menu_button(s, "ev-options", Some(&icons::SLIDERS), Some("Options".to_owned()), "Options", EventPicker::Options, t))
         .child(el().grow(1.0))
         .child(primary_button(form, t));
-    let field = |key: &str, label: String, which: EventPicker, glyph: &'static rune::Icon| {
-        let k = key.to_owned();
-        row()
-            .key(key)
-            .h(32.0)
-            .px(10.0)
-            .gap(8.0)
-            .items_center()
-            .radius(6.0)
-            .hover(t.overlay)
-            .cursor(Cursor::Pointer)
-            .child(text(label).font(ts(13.5, 400.0)).color(t.text))
-            .child(icon(glyph, 14.0).color(t.tertiary))
-            .on_press(move |s: &mut Teams| s.open_event_picker(which, &k))
-    };
-    let mut controls = row().w_full().px(16.0).h(44.0).items_center().gap(8.0).child(field("ev-s-date", draft.start.format("%-m/%-d/%Y").to_string(), EventPicker::StartDate, &icons::CALENDAR));
+    let field = |key: &str, label: String, which: EventPicker, name: &str| menu_button(s, key, None, Some(label), name, which, t);
+    let mut controls = row().w_full().px(16.0).h(44.0).items_center().gap(8.0).child(field("ev-s-date", draft.start.format("%-m/%-d/%Y").to_string(), EventPicker::StartDate, "Date"));
     if !draft.all_day {
         controls = controls
-            .child(field("ev-s-time", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, &icons::CHEVRON_DOWN))
-            .child(text("to").font(ts(13.0, 400.0)).color(t.secondary))
-            .child(field("ev-e-time", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, &icons::CHEVRON_DOWN));
+            .child(field("ev-s-time", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, "Start"))
+            .child(text("to").font(k.ty.ui).color(k.c.text_muted))
+            .child(field("ev-e-time", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, "End"));
     }
-    controls = controls.child(col().padding(6.0).child(icon(&icons::GLOBE, 14.0).color(t.secondary))).child(
-        row()
-            .key("ev-s-allday")
-            .ml(8.0)
-            .gap(8.0)
-            .items_center()
-            .cursor(Cursor::Pointer)
-            .child(text("All day").font(ts(13.0, 400.0)).color(t.text))
-            .child(switch(draft.all_day, 34.0, 18.0, t))
-            .on_press(|s: &mut Teams| s.edit_draft(|d| d.all_day = !d.all_day)),
-    );
+    controls = controls
+        .child(col().padding(6.0).child(icon(&icons::GLOBE, 14.0).color(k.c.icon_muted)))
+        .child(row().ml(8.0).gap(8.0).items_center().child(text("All day").font(k.ty.ui).color(k.c.text_base)).child(switch(t, "ev-s-allday", "All day", draft.all_day, |d| d.all_day = !d.all_day)));
 
     let grid = col().key("ev-sched-scroll").w_full().grow(1.0).min_h(0.0).scroll_xy().child(sheet(s, draft, t));
 
     // Suggestions and the legend.
     let has = !draft.suggestions.is_empty();
-    let arrow = |key: &str, glyph: &'static rune::Icon, forward: bool| {
-        let a = col().key(key).padding(3.0).radius(5.0).child(icon(glyph, 12.0).color(if has { t.secondary } else { t.ghost }));
-        if has { a.hover(t.overlay).cursor(Cursor::Pointer).on_press(move |s: &mut Teams| s.step_suggestion(forward)) } else { a }
+    let arrow = |key: &str, glyph: &'static rune::Icon, label: &str, forward: bool| {
+        IconButton::new(glyph)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(label)
+            .disabled(!has)
+            .on_press(move |s: &mut Teams| s.step_suggestion(forward))
+            .build(k)
+            .key(key.to_owned())
     };
     let suggestion_text = match draft.suggestion_ix {
         Some(i) if has => format!("Time suggestions ({} of {})", i + 1, draft.suggestions.len()),
@@ -121,13 +101,13 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
                     .py(5.0)
                     .gap(8.0)
                     .items_center()
-                    .radius(6.0)
-                    .fill(t.canvas)
-                    .border(1.0, t.border)
-                    .child(icon(&icons::CALENDAR, 13.0).color(t.secondary))
-                    .child(text(suggestion_text).font(ts(12.5, 400.0)).color(t.text))
-                    .child(arrow("ev-sug-prev", &icons::CHEVRON_LEFT, false))
-                    .child(arrow("ev-sug-next", &icons::CHEVRON_RIGHT, true)),
+                    .radius(k.radius.lg)
+                    .fill(k.c.bg_base)
+                    .border(1.0, k.c.border_muted)
+                    .child(icon(&icons::CALENDAR, 13.0).color(k.c.icon_muted))
+                    .child(text(suggestion_text).font(k.ty.ui).color(k.c.text_base))
+                    .child(arrow("ev-sug-prev", &icons::CHEVRON_LEFT, "Previous suggestion", false))
+                    .child(arrow("ev-sug-next", &icons::CHEVRON_RIGHT, "Next suggestion", true)),
             ),
         )
         .child(el().w_full().h(1.0).fill(t.border))
@@ -207,14 +187,13 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
             .child(col().grow(1.0).min_w(0.0).child(t.name(name).font(ts(13.0, 400.0)).color(t.text).truncate()).child(text(label).font(ts(11.0, 400.0)).color(color)));
         if removable {
             left = left.child(
-                col()
-                    .key(format!("ev-srm-{id}"))
-                    .padding(4.0)
-                    .radius(6.0)
-                    .hover(t.overlay)
-                    .cursor(Cursor::Pointer)
-                    .child(icon(&icons::X, 13.0).color(t.secondary))
-                    .on_press(move |s: &mut Teams| s.remove_event_attendee(&rid)),
+                IconButton::new(t.kit.glyph.close)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Regular)
+                    .label("Remove")
+                    .on_press(move |s: &mut Teams| s.remove_event_attendee(&rid))
+                    .build(&t.kit)
+                    .key(format!("ev-srm-{id}")),
             );
         }
         line(left, Some(cells(&format!("ev-cell-{id}"), draft.view_of(email), 44.0)), 44.0, false)

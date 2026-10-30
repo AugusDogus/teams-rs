@@ -131,8 +131,9 @@ fn people_are_looked_up_once_typing_pauses_and_enter_invites_the_first() {
         s.on_attendee_results(seq, false, Ok(fx::people()));
     });
     settle(&mut rt);
-    assert!(rt.find("ev-sug-fx-lena").is_some(), "suggested under the field");
-    tap(&mut rt, "ev-sug-fx-lena");
+    // A kit popup list's row, keyed by the list and the person's id.
+    assert!(rt.find("ev-sug-option-fx-lena").is_some(), "suggested under the field");
+    tap(&mut rt, "ev-sug-option-fx-lena");
     settle(&mut rt);
     let draft = rt.state.new_event_draft().expect("the form");
     assert_eq!(draft.required.iter().map(|p| p.object_id.as_str()).collect::<Vec<_>>(), ["fx-lena"]);

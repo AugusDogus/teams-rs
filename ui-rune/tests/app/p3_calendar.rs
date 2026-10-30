@@ -93,14 +93,15 @@ fn a_press_elsewhere_in_the_form_puts_the_suggestions_away() {
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     assert!(rt.state.ui.layers.event_picker.is_some(), "suggested");
-    // The form's title bar, beside its title.
-    let [x, y, ..] = element(&rt, "new-event").rect;
-    rt.pointer_move(x + 200.0, y + 22.0);
-    rt.pointer_down(x + 200.0, y + 22.0);
-    rt.pointer_up(x + 200.0, y + 22.0);
+    // The form's toolbar, in the space between its buttons (the title
+    // bar is the kit dialog's own now).
+    let (x, y) = rt.find("ev-toolbar-space").unwrap_or_else(|| panic!("no toolbar space"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
     settle(&mut rt);
     assert!(rt.state.ui.layers.event_picker.is_none(), "put away");
-    assert!(rt.state.ui.layers.new_event_form.is_some(), "the form stays");
+    assert!(rt.state.ui.layers.new_event_form.as_ref().is_some_and(|f| f.draft.picker.is_none()), "the form stays, no picker opened");
 }
 
 /// A press and its release at (x, y), and the frame after.
@@ -223,9 +224,11 @@ fn the_new_events_description_grows_from_five_lines_to_twenty_then_scrolls() {
     fx::new_event(&mut s);
     let mut rt = testing::runtime(s);
     settle(&mut rt);
-    // The field's viewport, which auto_grow sizes.
+    // The field's viewport, which auto_grow sizes: the parent of the text
+    // input inside the kit's text area keyed `ev-body`.
     let height = |rt: &Runtime<Teams>| {
-        let field = element(rt, "ev-body").path;
+        let area = element(rt, "ev-body").path;
+        let field = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{area}/")) && e.key.as_deref() == Some("input")).map(|e| e.path).unwrap_or_default();
         let viewport = field.rsplit_once('/').map(|(p, _)| p.to_owned()).unwrap_or_default();
         rt.elements().into_iter().find(|e| e.path == viewport).map_or(0.0, |e| e.rect[3])
     };

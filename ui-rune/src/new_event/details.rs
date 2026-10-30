@@ -3,7 +3,8 @@
 //! the toolbar, the form beside the day's preview, and the description.
 
 use chrono::Duration;
-use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, auto_grow, col, el, icon, row, text, text_input};
+use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, Switch, TextArea, TextInput};
 use teams_core::api::models::Person;
 use teams_model::calendar::{format_hour, minutes_into};
 use teams_model::new_event::{EventPicker, EventView, NewEventDraft, PREVIEW_SLOT_H, Repeat, Standing};
@@ -11,68 +12,63 @@ use teams_model::new_event::{EventPicker, EventView, NewEventDraft, PREVIEW_SLOT
 use super::{NewEventForm, PREVIEW};
 use crate::avatar;
 use crate::calendar::ts;
+use crate::chrome::Dialog;
 use crate::icons;
-use crate::layers::Layer;
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::media::Pic;
-use crate::menu;
 use crate::state::Teams;
 
-/// The dialog: its title bar over the Details or Scheduler view, kept
-/// open by a press on its backdrop (only its own close button and
-/// Escape close it).
+/// The dialog, as `chrome::Dialog` draws one: "New event - Calendar" and
+/// its Close over the Details or Scheduler view, kept open by a press
+/// beside it (only Close and Escape close it; Escape closes an open
+/// picker first, a layer over it).
 pub fn form(s: &Teams, form: &NewEventForm, size: [f32; 2]) -> El {
     let t = Look::current();
     let (w, h) = ((size[0] - 120.0).min(1180.0), (size[1] - 60.0).min(920.0));
-    let title_bar = row()
-        .w_full()
-        .h(44.0)
-        .pl(16.0)
-        .pr(10.0)
-        .items_center()
-        .justify_between()
-        .child(text("New event - Calendar").font(ts(13.5, 400.0)).color(t.text))
-        .child(col().key("ev-close").padding(6.0).radius(6.0).hover(t.overlay).cursor(Cursor::Pointer).child(icon(&icons::X, 15.0).color(t.secondary)).on_press(|s: &mut Teams| s.close_layer(Layer::NewEventForm)));
     let body = match form.draft.view {
         EventView::Details => details(s, form, &t),
         EventView::Scheduler => super::scheduler::view(s, form, &t),
     };
     // A press anywhere in the dialog that nothing in it takes puts the
     // attendee suggestions away, as the GPUI app's panel does.
-    let content = col().w_full().h_full().on_press(|s: &mut Teams| s.ui.layers.event_picker = None).child(title_bar).child(body);
-    let panel = menu::dialog_glass(&t, col().key("new-event-dialog").role("dialog").w(w).h(h).radius(10.0).border(1.0, t.border_strong).clip_rounded(10.0)).child(content);
-    menu::modal("new-event", panel, true)
+    let content = col().key("new-event").w_full().h(h - DIALOG_HEADER).on_press(|s: &mut Teams| s.ui.layers.event_picker = None).child(el().w_full().h(1.0).fill(t.kit.c.border_muted)).child(body);
+    Dialog::new("new-event", "New event - Calendar", Teams::dismiss_top_layer).width(w).keep().child(content).build(&t)
 }
 
-/// A switch, `w` × `h`, on or off.
-pub fn switch(on: bool, w: f32, h: f32, t: &Look) -> El {
-    let knob = h - 4.0;
-    col()
-        .size(w, h)
-        .radius(h / 2.0)
-        .fill(if on { t.accent } else { t.overlay_strong })
-        .child(el().pin(Some(if on { w - knob - 2.0 } else { 2.0 }), Some(2.0), None, None).size(knob, knob).radius(knob / 2.0).fill(Color::WHITE))
+/// What `chrome::Dialog`'s header takes over its body (16 points round
+/// a title row as tall as its Close button).
+const DIALOG_HEADER: f32 = 16.0 + 18.0 + 16.0;
+
+/// A kit switch keyed `key` for one of the draft's choices, `act`
+/// flipping it.
+pub fn switch(t: &Look, key: &str, label: &str, on: bool, act: fn(&mut NewEventDraft<String>)) -> El {
+    Switch::new(on).label(label).hide_label().on_toggle(move |s: &mut Teams| s.edit_draft(act)).build(&t.kit).key(key.to_owned())
 }
 
-/// A toolbar button with a glyph, a label and a chevron, opening a picker.
-pub fn menu_button(key: &str, glyph: &'static rune::Icon, label: Option<String>, which: EventPicker, t: &Look) -> El {
+/// A button opening a picker under it: a kit button with its glyph
+/// and its label, a chevron after the label, or with its glyph alone
+/// (`label` none) named `name`; pressed in while its picker is open.
+pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, label: Option<String>, name: &str, which: EventPicker, t: &Look) -> El {
+    let open = s.new_event_draft().and_then(|d| d.picker.as_ref()).is_some_and(|(w, at)| *w == which && at == key);
     let k = key.to_owned();
-    row()
-        .key(key)
-        .h(30.0)
-        .px(8.0)
-        .gap(6.0)
-        .items_center()
-        .radius(6.0)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(glyph, 15.0).color(t.secondary))
-        .children(label.map(|l| text(l).font(ts(13.0, 400.0)).color(t.text)))
-        .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.tertiary))
-        .on_press(move |s: &mut Teams| s.open_event_picker(which, &k))
+    let press = move |s: &mut Teams| s.open_event_picker(which, &k);
+    let built = match label {
+        Some(l) => {
+            let mut b = Button::new(l.clone()).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Large).help(name).expanded(open);
+            if let Some(g) = glyph {
+                b = b.icon(g);
+            }
+            b.label_with(move |font, ink| row().gap(6.0).items_center().child(text(l).font(font).color(ink)).child(icon(&icons::CHEVRON_DOWN, 12.0).color(ink)))
+                .on_press(press)
+                .build(&t.kit)
+        }
+        None => IconButton::new(glyph.unwrap_or(&icons::CHEVRON_DOWN)).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).label(name).help(name).expanded(open).on_press(press).build(&t.kit),
+    };
+    built.key(key.to_owned())
 }
 
-/// Send, or Save without anyone invited; "Sending…" while on its way.
+/// Send, or Save without anyone invited: the kit's submit button, its
+/// label rolling to "Sending…" while on its way.
 pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
     let invites = form.draft.invites();
     let label = if form.sending {
@@ -82,34 +78,20 @@ pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
     } else {
         "Save"
     };
-    row()
-        .key("ev-send")
-        .h(32.0)
-        .px(16.0)
-        .gap(8.0)
-        .items_center()
-        .radius(6.0)
-        .fill(t.accent)
-        .hover(look::faded(t.raised, 0.9))
-        .opacity(if form.sending { 0.6 } else { 1.0 })
-        .cursor(Cursor::Pointer)
-        .child(icon(if invites { &icons::SEND } else { &icons::SAVE }, 15.0).color(Color::WHITE))
-        .child(text(label).font(ts(13.5, 600.0)).color(Color::WHITE))
+    Button::new(label)
+        .icon(if invites { &icons::SEND } else { &icons::SAVE })
+        .variant(ButtonVariant::Submit)
+        .control_size(ControlSize::Large)
+        .rolling("ev-send-label")
         .on_press(|s: &mut Teams| s.send_new_event())
+        .build(&t.kit)
+        .key("ev-send")
 }
 
-/// One of the form's fields: Escape goes up the window's chain (a picker,
-/// then the form), Up and Down are its own.
-pub fn field(edit: &rune::TextEdit, key: &str, placeholder: &str, lens: fn(&mut Teams) -> &mut rune::TextEdit, size: f32, t: &Look) -> El {
-    text_input(edit, ts(size, 400.0))
-        .key(key)
-        .single_line()
-        .w_full()
-        .color(t.text)
-        .placeholder(placeholder, t.tertiary)
-        .caret(t.text, t.selection)
-        .on_edit(lens)
-        .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx))
+/// One of the form's fields, a kit text field: Escape goes up the
+/// window's chain (a picker, then the form).
+pub fn field(edit: &rune::TextEdit, placeholder: &str, lens: fn(&mut Teams) -> &mut rune::TextEdit, t: &Look) -> TextInput {
+    TextInput::new(edit).placeholder(placeholder).width(None).on_edit(lens).on_key(|s: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx)).text_style(t.kit.ty.ui)
 }
 
 /// An attendee field: suggestions as typed, Enter takes the first.
@@ -119,7 +101,11 @@ pub fn attendee_field(s: &Teams, optional: bool, key: &str, t: &Look) -> El {
     } else {
         (&s.ui.new_event.attendee, "Invite required attendees", |s| &mut s.ui.new_event.attendee)
     };
-    field(edit, key, placeholder, lens, 13.5, t).on_input_change(move |s: &mut Teams, _| s.attendee_query_changed(optional)).on_submit(|s: &mut Teams, _| s.pick_first_attendee())
+    field(edit, placeholder, lens, t)
+        .on_change(move |s: &mut Teams, _: &mut Tx| s.attendee_query_changed(optional))
+        .on_submit(|s: &mut Teams, _: &mut Tx| s.pick_first_attendee())
+        .build(&t.kit)
+        .key(key.to_owned())
 }
 
 /// A person's face, their picture when this window has it.
@@ -139,48 +125,40 @@ pub fn standing_label(standing: Standing, unknown: &'static str, t: &Look) -> (&
 
 /// The Details view.
 fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
+    let k = &t.kit;
     let draft = &form.draft;
     let series = draft.repeat != Repeat::Never;
-    let rule = || el().w(1.0).h(20.0).fill(t.border);
-    let event_seg = row()
-        .key("ev-event")
-        .h(28.0)
-        .px(10.0)
-        .gap(6.0)
-        .items_center()
-        .radius(5.0)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::CALENDAR, 14.0).color(t.text))
-        .child(text("Event").font(ts(13.0, 400.0)).color(t.text))
-        .on_press(|s: &mut Teams| s.edit_draft(|d| d.repeat = Repeat::Never));
-    let series_seg = row()
-        .key("ev-series")
-        .h(28.0)
-        .px(10.0)
-        .gap(6.0)
-        .items_center()
-        .radius(5.0)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::REPEAT, 15.0).color(if series { t.text } else { t.secondary }))
-        .child(text("Series").font(ts(13.0, 400.0)).color(t.text))
-        .on_press(|s: &mut Teams| s.open_event_picker(EventPicker::Repeat, "ev-series"));
-    let (event_seg, series_seg) = if series { (event_seg, series_seg.fill(t.overlay_strong)) } else { (event_seg.fill(t.overlay_strong), series_seg.hover(t.overlay)) };
+    let rule = || el().w(1.0).h(20.0).fill(k.c.border_muted);
+    // Event or Series, a kit segmented control: Series opens how it
+    // repeats, under the control.
+    let kind = SegmentedControl::new(&["Event", "Series"], Some(usize::from(series)))
+        .fit()
+        .on_pick(|s: &mut Teams, i: usize, _: &mut Tx| {
+            if i == 0 {
+                s.edit_draft(|d| d.repeat = Repeat::Never);
+            } else {
+                s.open_event_picker(EventPicker::Repeat, "ev-series");
+            }
+        })
+        .build(k)
+        .key("ev-series");
     let toolbar = row()
         .w_full()
         .px(16.0)
         .h(48.0)
         .items_center()
         .gap(4.0)
-        .child(row().padding(2.0).radius(7.0).border(1.0, t.border).child(event_seg).child(series_seg))
+        .child(kind)
+        .child(el().w(4.0))
         .child(rule())
-        .child(menu_button("ev-showas", &icons::CALENDAR_CHECK, Some(draft.show_as.label().to_owned()), EventPicker::ShowAs, t))
-        .child(menu_button("ev-reminder", &icons::BELL, None, EventPicker::Reminder, t))
-        .child(menu_button("ev-category", &icons::TAG, None, EventPicker::Category, t))
-        .child(menu_button("ev-sensitivity", &icons::LOCK, None, EventPicker::Sensitivity, t))
-        .child(el().grow(1.0))
+        .child(menu_button(s, "ev-showas", Some(&icons::CALENDAR_CHECK), Some(draft.show_as.label().to_owned()), "Show as", EventPicker::ShowAs, t))
+        .child(menu_button(s, "ev-reminder", Some(&icons::BELL), None, "Reminder", EventPicker::Reminder, t))
+        .child(menu_button(s, "ev-category", Some(&icons::TAG), None, "Category", EventPicker::Category, t))
+        .child(menu_button(s, "ev-sensitivity", Some(&icons::LOCK), None, "Sensitivity", EventPicker::Sensitivity, t))
+        .child(el().key("ev-toolbar-space").grow(1.0).h_full())
         .child(primary_button(form, t));
 
-    // A row: its glyph, then its content, on a rule.
+    // A row: its glyph, then its content.
     let line = |glyph: &'static rune::Icon, content: El, trailing: Option<El>| {
         row()
             .w_full()
@@ -188,30 +166,8 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
             .py(4.0)
             .items_center()
             .gap(14.0)
-            .child(col().w(20.0).items_center().child(icon(glyph, 16.0).color(t.secondary)))
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(row().w_full().min_h(40.0).items_center().child(col().grow(1.0).min_w(0.0).child(content)).children(trailing))
-                    .child(el().w_full().h(1.0).fill(t.border)),
-            )
-    };
-    let text_button = |key: &str, glyph: &'static rune::Icon, label: &str, which: EventPicker| {
-        let k = key.to_owned();
-        row()
-            .key(key)
-            .h(28.0)
-            .px(8.0)
-            .gap(6.0)
-            .items_center()
-            .radius(6.0)
-            .hover(t.overlay)
-            .cursor(Cursor::Pointer)
-            .child(icon(glyph, 14.0).color(t.secondary))
-            .child(text(label.to_owned()).font(ts(13.0, 400.0)).color(t.text))
-            .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.tertiary))
-            .on_press(move |s: &mut Teams| s.open_event_picker(which, &k))
+            .child(col().w(20.0).items_center().child(icon(glyph, 16.0).color(k.c.icon_muted)))
+            .child(row().grow(1.0).min_w(0.0).min_h(40.0).gap(8.0).items_center().child(col().grow(1.0).min_w(0.0).child(content)).children(trailing))
     };
 
     // Which calendar.
@@ -232,107 +188,51 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .gap(14.0)
         .items_center()
         .child(col().w(20.0).items_center().child(el().size(10.0, 10.0).radius(5.0).fill(t.accent)))
-        .child(
-            col()
-                .key("ev-calendar")
-                .cursor(Cursor::Pointer)
-                .on_press(|s: &mut Teams| s.open_event_picker(EventPicker::Calendar, "ev-calendar"))
-                .child(row().h(30.0).px(4.0).gap(10.0).items_center().child(text(calendar_name).font(ts(13.5, 400.0)).color(t.text)).child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.tertiary)))
-                .child(el().w_full().h(1.0).fill(t.border)),
-        );
+        .child(menu_button(s, "ev-calendar", None, Some(t.shown(&calendar_name).into_owned()), "Calendar", EventPicker::Calendar, t));
 
     let title = line(
         &icons::PENCIL,
-        field(&s.ui.new_event.title, "ev-title", "Add title", |s| &mut s.ui.new_event.title, 16.0, t),
-        Some(text_button("ev-sens", &icons::SHIELD, if draft.private { "Private" } else { "Sensitivity" }, EventPicker::Sensitivity)),
+        field(&s.ui.new_event.title, "Add title", |s| &mut s.ui.new_event.title, t).large().build(k).key("ev-title"),
+        Some(menu_button(s, "ev-sens", Some(&icons::SHIELD), Some(if draft.private { "Private" } else { "Sensitivity" }.to_owned()), "Sensitivity", EventPicker::Sensitivity, t)),
     );
 
-    let required = line(
-        &icons::USERS,
-        chips(s, draft, &draft.required, false, t),
-        Some(
-            row()
-                .key("ev-attendance")
-                .h(28.0)
-                .px(6.0)
-                .gap(4.0)
-                .items_center()
-                .radius(6.0)
-                .hover(t.overlay)
-                .cursor(Cursor::Pointer)
-                .child(icon(&icons::USER_COG, 15.0).color(t.secondary))
-                .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.tertiary))
-                .on_press(|s: &mut Teams| s.open_event_picker(EventPicker::Attendance, "ev-attendance")),
-        ),
-    );
+    let required = line(&icons::USERS, chips(s, draft, &draft.required, false, t), Some(menu_button(s, "ev-attendance", Some(&icons::USER_COG), None, "Attendance options", EventPicker::Attendance, t)));
     let optional = (draft.show_optional || !draft.optional.is_empty()).then(|| line(&icons::USER_COG, chips(s, draft, &draft.optional, true, t), None));
 
     let when = teams_model::new_event::when_line(draft.start, draft.end, draft.all_day);
+    let scheduler = Button::new("Scheduler")
+        .icon(&icons::CALENDAR_CHECK)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Large)
+        .on_press(|s: &mut Teams| s.set_event_view(EventView::Scheduler))
+        .build(k)
+        .key("ev-scheduler");
     let time = line(
         &icons::CLOCK,
-        row()
-            .key("ev-when")
-            .h(30.0)
-            .items_center()
-            .cursor(Cursor::Pointer)
-            .child(text(when).font(ts(13.5, 400.0)).color(t.text))
-            .on_press(|s: &mut Teams| s.open_event_picker(EventPicker::StartTime, "ev-when")),
-        Some(
-            row().gap(4.0).items_center().child(col().padding(6.0).child(icon(&icons::GLOBE, 14.0).color(t.secondary))).child(
-                row()
-                    .key("ev-scheduler")
-                    .h(28.0)
-                    .px(8.0)
-                    .gap(6.0)
-                    .items_center()
-                    .radius(6.0)
-                    .hover(t.overlay)
-                    .cursor(Cursor::Pointer)
-                    .child(icon(&icons::CALENDAR_CHECK, 14.0).color(t.secondary))
-                    .child(text("Scheduler").font(ts(13.0, 600.0)).color(t.text))
-                    .on_press(|s: &mut Teams| s.set_event_view(EventView::Scheduler)),
-            ),
-        ),
+        row().child(menu_button(s, "ev-when", None, Some(when), "Time", EventPicker::StartTime, t)),
+        Some(row().gap(4.0).items_center().child(col().padding(6.0).child(icon(&icons::GLOBE, 14.0).color(k.c.icon_muted))).child(scheduler)),
     );
-    let location = line(&icons::MAP_PIN, field(&s.ui.new_event.location, "ev-location", "Add a room or location", |s| &mut s.ui.new_event.location, 13.5, t), None);
-    let teams = row()
-        .px(16.0)
-        .py(8.0)
-        .items_center()
-        .gap(14.0)
-        .child(col().w(20.0).items_center().child(icon(&icons::VIDEO, 16.0).color(t.secondary)))
-        .child(
-            row()
-                .key("ev-online")
-                .gap(10.0)
-                .items_center()
-                .cursor(Cursor::Pointer)
-                .child(switch(draft.online, 40.0, 20.0, t))
-                .child(text("Teams meeting").font(ts(13.5, 400.0)).color(t.text))
-                .on_press(|s: &mut Teams| s.edit_draft(|d| d.online = !d.online)),
-        );
-    let form_card = col().w_full().radius(8.0).fill(t.canvas).pb(6.0).child(calendar).child(title).child(required).children(optional).child(time).child(location).child(teams);
-    let description = text_input(&s.ui.new_event.body, ts(14.0, 400.0))
-        .key("ev-body")
-        .w_full()
-        .color(t.text)
-        .placeholder("Type details for this new meeting", t.tertiary)
-        .caret(t.text, t.selection)
-        .on_edit(|s: &mut Teams| &mut s.ui.new_event.body)
-        .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx));
+    let location = line(&icons::MAP_PIN, field(&s.ui.new_event.location, "Add a room or location", |s| &mut s.ui.new_event.location, t).build(k).key("ev-location"), None);
+    let teams = line(
+        &icons::VIDEO,
+        row().gap(10.0).items_center().child(switch(t, "ev-online", "Teams meeting", draft.online, |d| d.online = !d.online)).child(text("Teams meeting").font(k.ty.ui).color(k.c.text_base)),
+        None,
+    );
+    let card = |e: El| e.radius(k.radius.lg).fill(k.c.bg_base).border(1.0, k.c.border_muted);
+    let form_card = card(col().w_full().py(6.0)).child(calendar).child(title).child(required).children(optional).child(time).child(location).child(teams);
     // Five lines, growing to twenty, then scrolling inside (the GPUI app's
     // `auto_grow(5, 20)`).
-    let description = auto_grow(description, 5, 20);
-    let details = row()
-        .w_full()
-        .radius(8.0)
-        .fill(t.canvas)
-        .items_start()
-        .gap(14.0)
-        .px(16.0)
-        .py(12.0)
-        .child(col().w(20.0).pt(6.0).items_center().child(icon(&icons::ALIGN_LEFT, 16.0).color(t.secondary)))
-        .child(col().grow(1.0).min_w(0.0).min_h(200.0).px(12.0).py(8.0).radius(6.0).border(1.0, t.border).fill(t.canvas).child(description));
+    let description = TextArea::new(&s.ui.new_event.body)
+        .placeholder("Type details for this new meeting")
+        .width(None)
+        .auto_grow(5, 20)
+        .on_edit(|s: &mut Teams| &mut s.ui.new_event.body)
+        .on_key(|s: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx))
+        .build(k)
+        .key("ev-body");
+    let details = card(row().w_full().items_start().gap(14.0).px(16.0).py(12.0))
+        .child(col().w(20.0).pt(6.0).items_center().child(icon(&icons::ALIGN_LEFT, 16.0).color(k.c.icon_muted)))
+        .child(col().grow(1.0).min_w(0.0).min_h(200.0).child(description));
     let left = col().grow(1.0).min_w(0.0).gap(12.0).child(form_card).child(details);
     col()
         .w_full()
@@ -342,40 +242,39 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .child(col().key("ev-details-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(row().w_full().px(16.0).pb(16.0).items_start().gap(14.0).child(left).child(preview(s, draft, t))))
 }
 
-/// The people invited in a field, each with how they stand, then the
-/// field.
+/// The people invited in a field, each with how they stand and a kit
+/// button to take them off, then the field.
 fn chips(s: &Teams, draft: &NewEventDraft<String>, people: &[Person], optional: bool, t: &Look) -> El {
+    let k = &t.kit;
     let mut line = row().w_full().flex_wrap().items_center().gap(6.0);
     for p in people {
         let (label, color) = standing_label(draft.standing(p.email.as_deref()), "", t);
         let id = p.object_id.clone();
-        let mut who = col().child(t.name(&p.display_name).font(ts(12.5, 400.0)).color(t.text));
+        let mut who = col().child(t.name(&p.display_name).font(k.ty.text_xsmall).color(k.c.text_base));
         if !label.is_empty() {
-            who = who.child(text(label).font(ts(10.5, 400.0)).color(color));
+            who = who.child(text(label).font(k.ty.small).color(color));
         }
+        let remove = IconButton::new(k.glyph.close)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label("Remove")
+            .on_press(move |s: &mut Teams| s.remove_event_attendee(&id))
+            .build(k)
+            .key(format!("ev-att-x-{}", p.object_id));
         line = line.child(
             row()
                 .key(format!("ev-att-{}", p.object_id))
                 .pl(3.0)
-                .pr(6.0)
+                .pr(4.0)
                 .py(3.0)
                 .gap(8.0)
                 .items_center()
-                .radius(8.0)
-                .fill(t.inset)
-                .border(1.0, t.border)
+                .radius(k.radius.lg)
+                .fill(k.c.layer_01)
+                .border(1.0, k.c.border_muted)
                 .child(face(s, &p.display_name, &p.object_id, 28.0))
                 .child(who)
-                .child(
-                    col()
-                        .key(format!("ev-att-x-{}", p.object_id))
-                        .padding(3.0)
-                        .radius(8.0)
-                        .hover(t.overlay)
-                        .cursor(Cursor::Pointer)
-                        .child(icon(&icons::X, 12.0).color(t.secondary))
-                        .on_press(move |s: &mut Teams| s.remove_event_attendee(&id)),
-                ),
+                .child(remove),
         );
     }
     let key = if optional { "ev-opt-field" } else { "ev-att-field" };
@@ -388,31 +287,27 @@ fn chips(s: &Teams, draft: &NewEventDraft<String>, people: &[Person], optional: 
 /// there.
 fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
     let day = draft.start.date();
-    let nav = |key: &str, glyph: &'static rune::Icon, forward: bool| {
-        col().key(key).padding(4.0).radius(6.0).hover(t.overlay).cursor(Cursor::Pointer).child(icon(glyph, 14.0).color(t.secondary)).on_press(move |s: &mut Teams| {
-            let Some(start) = s.new_event_draft().map(|d| d.start + Duration::days(if forward { 1 } else { -1 })) else { return };
-            s.move_event_start(start);
-        })
+    let nav = |key: &str, glyph: &'static rune::Icon, label: &str, forward: bool| {
+        IconButton::new(glyph)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Regular)
+            .label(label)
+            .on_press(move |s: &mut Teams| {
+                let Some(start) = s.new_event_draft().map(|d| d.start + Duration::days(if forward { 1 } else { -1 })) else { return };
+                s.move_event_start(start);
+            })
+            .build(&t.kit)
+            .key(key.to_owned())
     };
     let header = row()
         .h(40.0)
         .px(8.0)
         .items_center()
         .gap(4.0)
-        .child(nav("ev-prev-day", &icons::CHEVRON_LEFT, false))
-        .child(icon(&icons::CALENDAR, 14.0).color(t.secondary))
-        .child(nav("ev-next-day", &icons::CHEVRON_RIGHT, true))
-        .child(
-            row()
-                .key("ev-preview-day")
-                .ml(8.0)
-                .gap(6.0)
-                .items_center()
-                .cursor(Cursor::Pointer)
-                .child(text(day.format("%a, %b %-d, %Y").to_string()).font(ts(14.0, 400.0)).color(t.text))
-                .child(icon(&icons::CHEVRON_DOWN, 12.0).color(t.tertiary))
-                .on_press(|s: &mut Teams| s.open_event_picker(EventPicker::StartDate, "ev-preview-day")),
-        );
+        .child(nav("ev-prev-day", &icons::CHEVRON_LEFT, "Previous day", false))
+        .child(icon(&icons::CALENDAR, 14.0).color(t.kit.c.icon_muted))
+        .child(nav("ev-next-day", &icons::CHEVRON_RIGHT, "Next day", true))
+        .child(menu_button(s, "ev-preview-day", None, Some(day.format("%a, %b %-d, %Y").to_string()), "Day", EventPicker::StartDate, t).ml(4.0));
     let mut column = col().w_full().h(48.0 * PREVIEW_SLOT_H);
     for slot in 0..48usize {
         let top = slot as f32 * PREVIEW_SLOT_H;
@@ -495,11 +390,13 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
         faces = faces.child(f);
     }
     let invited = draft.required.len() + draft.optional.len();
-    let footer = row().w_full().h(56.0).items_center().justify_center().children((invited > 0).then(|| row().px(10.0).py(6.0).radius(28.0).fill(t.inset).border(1.0, t.border).child(faces)));
+    let footer = row().w_full().h(56.0).items_center().justify_center().children((invited > 0).then(|| row().px(10.0).py(6.0).radius(28.0).fill(t.kit.c.layer_01).border(1.0, t.kit.c.border_muted).child(faces)));
     col()
         .w(360.0)
-        .radius(8.0)
-        .fill(t.canvas)
+        .radius(t.kit.radius.lg)
+        .fill(t.kit.c.bg_base)
+        .border(1.0, t.kit.c.border_muted)
+        .clip_rounded(t.kit.radius.lg)
         .child(header)
         .child(col().key(PREVIEW).w_full().h(470.0).scroll(ScrollSpec { stick_bottom: false }).child(column))
         .child(footer)
