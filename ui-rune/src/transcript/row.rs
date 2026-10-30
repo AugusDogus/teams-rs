@@ -121,6 +121,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             m.files.iter().filter(|f| crate::video::is_video(&f.ext)).map(|f| (s.video_card_state(f), model.prefs.video_volume.to_bits())).collect::<Vec<_>>(),
             // A file going up: its upload's progress, as its card shows it.
             m.files.iter().filter(|_| m.pending).map(|f| s.upload_progress(pane, &m.id, &f.name).map(|p| (p * 100.0) as u32)).collect::<Vec<_>>(),
+            // A list of who reacted closed a moment ago: its chips' rest.
+            !m.reactions.is_empty() && s.people_list_instant(),
         ),
     );
     memo(key, version, || {
@@ -170,7 +172,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     // chips or the room beside them.
     let content = with_menu(toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t), pane, &m.id);
     let root = m.thread_root.as_deref() == Some(m.id.as_str());
-    let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, t));
+    let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, s.people_list_instant(), t));
     let pill = root.then(|| thread_pill(s, m, replies, t));
     let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
     if own {

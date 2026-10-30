@@ -39,6 +39,9 @@ pub struct PeopleHover {
     pub key: String,
     pub chip: bool,
     pub list: bool,
+    /// When a list last closed, on the poll clock (the instant window's
+    /// start).
+    pub last_closed: Option<f64>,
 }
 
 /// Reaction `key`'s face at `size`: its art once it has come, the
@@ -59,8 +62,10 @@ pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media, t: &Look) -> 
     }
 }
 
-/// The chips under message `m` of `pane`.
-pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media, t: &Look) -> El {
+/// The chips under message `m` of `pane`; `instant`: a list closed a
+/// moment ago, so a chip's opens without the pointer's rest.
+pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media, instant: bool, t: &Look) -> El {
+    let rest = if instant { Duration::ZERO } else { OPEN_AFTER };
     let mut r = row().gap(4.0);
     for (key, count, mine) in &m.reactions {
         let (msg, k, was_mine) = (m.id.clone(), key.clone(), *mine);
@@ -85,7 +90,7 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
         // Nothing to learn from a list of just us.
         if m.reaction_users.get(key).is_some_and(|ids| ids.iter().any(|id| id != me)) {
             let (msg, k) = (m.id.clone(), key.clone());
-            chip = chip.on_hover_change(move |s: &mut Teams, inside, _| s.note_chip_hover(pane, &msg, &k, inside)).hover_delays(OPEN_AFTER, GRACE);
+            chip = chip.on_hover_change(move |s: &mut Teams, inside, _| s.note_chip_hover(pane, &msg, &k, inside)).hover_delays(rest, GRACE);
         }
         r = r.child(chip);
     }
@@ -95,16 +100,37 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
 impl Teams {
     fn note_chip_hover(&mut self, pane: Pane, msg: &str, key: &str, inside: bool) {
         let h = &mut self.ui.reacts.people;
+        let was_open = h.chip || h.list;
         let same = h.pane == Some(pane) && h.msg == msg && h.key == key;
         match (same, inside) {
             (true, _) => h.chip = inside,
-            (false, true) => *h = PeopleHover { pane: Some(pane), msg: msg.to_owned(), key: key.to_owned(), chip: true, list: false },
+            (false, true) => *h = PeopleHover { pane: Some(pane), msg: msg.to_owned(), key: key.to_owned(), chip: true, list: false, last_closed: h.last_closed },
             (false, false) => {}
         }
+        self.people_list_gone(was_open);
     }
 
     fn note_people_list_hover(&mut self, inside: bool) {
-        self.ui.reacts.people.list = inside;
+        let h = &mut self.ui.reacts.people;
+        let was_open = h.chip || h.list;
+        h.list = inside;
+        self.people_list_gone(was_open);
+    }
+
+    /// The pointer is off a list that was open and its chip: it closed,
+    /// the instant window starting.
+    fn people_list_gone(&mut self, was_open: bool) {
+        let h = &self.ui.reacts.people;
+        if was_open && !h.chip && !h.list {
+            self.ui.reacts.people.last_closed = Some(self.hover_list_closed());
+        }
+    }
+
+    /// A list of who reacted closed a moment ago: the next opens without
+    /// the rest and without its entrance (the GPUI app's
+    /// `reaction_hover.instant()`).
+    pub fn people_list_instant(&self) -> bool {
+        crate::profile::in_instant_window(self.ui.reacts.people.last_closed, self.ui.clock.now())
     }
 
     /// Who reacted with `key` to message `msg` of `pane`'s conversation,
@@ -153,9 +179,12 @@ pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
                 .child(t.selectable_name(name).key("reacted-name").font(LIST_NAME).color(t.text)),
         );
     }
+    // It pops in from the chip, but not in the instant window.
+    let entrance = if s.people_list_instant() { rune::Transition::identity() } else { crate::motion::pop_in(0.0, 4.0) };
     let panel = crate::float::glass(list.padding(4.0).radius(8.0), t)
         .key("reaction-people")
         .anchored(chip_key(&h.msg, &h.key), Side::Top, Align::Start, 2.0)
+        .transition(entrance)
         .on_hover_change(|s: &mut Teams, inside, _| s.note_people_list_hover(inside))
         .hover_delays(Duration::ZERO, GRACE);
     Some(panel)

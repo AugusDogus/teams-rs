@@ -174,6 +174,9 @@ pub struct Shown {
     pub seen_by: Vec<(String, String)>,
     /// The pointer rested on the label: the list shows.
     pub open: bool,
+    /// A list closed a moment ago: the next opens without the rest and
+    /// without its entrance (the GPUI app's `seen_hover.instant()`).
+    pub instant: bool,
 }
 
 /// A "Seen by" list open over message `msg`: the pointer rested on its
@@ -201,7 +204,8 @@ impl Teams {
         }
         let seen_by = if receipt == Some(Receipt::Seen) { self.seen_by(pane, m) } else { Vec::new() };
         let open = !seen_by.is_empty() && self.ui.transcript.seen_by[pane.ix()].as_ref().is_some_and(|h| h.msg == m.id);
-        Shown { receipt, seen_by, open }
+        let instant = !seen_by.is_empty() && crate::profile::in_instant_window(self.ui.transcript.seen_closed[pane.ix()], self.ui.clock.now());
+        Shown { receipt, seen_by, open, instant }
     }
 
     /// The pointer has rested on message `msg`'s Seen (`inside`), or has
@@ -213,7 +217,7 @@ impl Teams {
             _ if inside => *open = Some(SeenHover { msg: msg.to_owned(), label: true, list: false }),
             _ => {}
         }
-        Self::seen_gone(open);
+        self.seen_gone(pane);
     }
 
     /// The pointer came onto `pane`'s open "Seen by" list, or has been off
@@ -223,13 +227,16 @@ impl Teams {
         if let Some(h) = open {
             h.list = inside;
         }
-        Self::seen_gone(open);
+        self.seen_gone(pane);
     }
 
-    /// The list closes once the pointer is on neither it nor its label.
-    fn seen_gone(open: &mut Option<SeenHover>) {
+    /// The list closes once the pointer is on neither it nor its label,
+    /// the instant window starting.
+    fn seen_gone(&mut self, pane: Pane) {
+        let open = &mut self.ui.transcript.seen_by[pane.ix()];
         if open.as_ref().is_some_and(|h| !h.label && !h.list) {
             *open = None;
+            self.ui.transcript.seen_closed[pane.ix()] = Some(self.hover_list_closed());
         }
     }
 }
@@ -250,15 +257,21 @@ pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &L
         return foot.child(label);
     }
     // Hover intent as the GPUI app's `seen_hover`: the list opens once the
-    // pointer has rested on the label, is held open while the pointer is
-    // on it, and outlasts both by the grace.
+    // pointer has rested on the label (at once just after one closed), is
+    // held open while the pointer is on it, and outlasts both by the
+    // grace; it pops in from the label, but not in the instant window.
     let id = msg.to_owned();
+    let rest = if shown.instant { Duration::ZERO } else { OPEN_AFTER };
     label = label
         .cursor(rune::Cursor::Pointer)
         .on_hover_change(move |s: &mut Teams, inside, _| s.note_seen_label(pane, &id, inside))
-        .hover_delays(OPEN_AFTER, GRACE);
+        .hover_delays(rest, GRACE);
     if shown.open {
-        let list = list(&shown.seen_by, media, t).on_hover_change(move |s: &mut Teams, inside, _| s.note_seen_list(pane, inside)).hover_delays(Duration::ZERO, GRACE);
+        let entrance = if shown.instant { rune::Transition::identity() } else { crate::motion::pop_in(0.0, 4.0) };
+        let list = list(&shown.seen_by, media, t)
+            .transition(entrance)
+            .on_hover_change(move |s: &mut Teams, inside, _| s.note_seen_list(pane, inside))
+            .hover_delays(Duration::ZERO, GRACE);
         label = label.child(list);
     }
     foot.child(label)

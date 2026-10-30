@@ -25,6 +25,15 @@ pub const GRACE: Duration = Duration::from_millis(250);
 /// (`HoverIntent::INSTANT_WINDOW`), as neighbouring tooltips do.
 pub const INSTANT_WINDOW: Duration = Duration::from_millis(400);
 
+/// Whether a hover panel that last closed at `last_closed` (on the poll
+/// clock) closed within [`INSTANT_WINDOW`] of `now`: the next opens at
+/// once and without its entrance, as the GPUI app's hover intents have it
+/// (`HoverIntent::instant`) for the card, the "Seen by" list and the list
+/// of who reacted.
+pub fn in_instant_window(last_closed: Option<f64>, now: f64) -> bool {
+    last_closed.is_some_and(|at| now - at < INSTANT_WINDOW.as_secs_f64())
+}
+
 /// A timer may fire within the millisecond its time rounds to.
 const SLACK: f64 = 0.001;
 
@@ -50,7 +59,7 @@ pub struct ProfileHover {
 impl ProfileHover {
     /// A card closed a moment ago: the next opens at once.
     pub fn instant(&self, now: f64) -> bool {
-        self.last_closed.is_some_and(|at| now - at < INSTANT_WINDOW.as_secs_f64())
+        in_instant_window(self.last_closed, now)
     }
 
     /// The card closed: the pointer is forgotten, when it closed kept for
@@ -61,6 +70,15 @@ impl ProfileHover {
 }
 
 impl Teams {
+    /// A "Seen by" list or a list of who reacted closed: when that was on
+    /// the poll clock, and a redraw armed for when its instant window has
+    /// passed, so the anchors wait for the pointer's rest again.
+    pub(crate) fn hover_list_closed(&mut self) -> f64 {
+        let now = self.ui.clock.now();
+        self.ui.timers.arm(now + INSTANT_WINDOW.as_secs_f64() + SLACK, Timer::HoverInstantOver);
+        now
+    }
+
     /// `user_id`'s card under the element keyed `anchor` (their avatar).
     /// My own avatar opens none, as in the GPUI app.
     pub fn open_profile(&mut self, user_id: &str, name: &str, anchor: &str) {

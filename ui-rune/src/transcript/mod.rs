@@ -48,6 +48,9 @@ pub struct TranscriptUi {
     pub flash: [Option<Flash>; Pane::COUNT],
     /// By [`Pane`]: the "Seen by" list the pointer rested on the label of.
     pub seen_by: [Option<SeenHover>; Pane::COUNT],
+    /// By [`Pane`]: when its "Seen by" list last closed, on the poll
+    /// clock (the instant window's start).
+    pub seen_closed: [Option<f64>; Pane::COUNT],
     /// By [`Pane`]: the rows its list last said were in view.
     pub rows: [std::ops::Range<usize>; Pane::COUNT],
     /// By [`Pane`]: whether its animations play, as its transcript was

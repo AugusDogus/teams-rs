@@ -105,6 +105,9 @@ pub enum Timer {
     /// The pointer may have stayed off a card and its avatar long enough
     /// for it to close.
     ProfileGrace,
+    /// A "Seen by" list or a list of who reacted closed long enough ago
+    /// that the next waits for the pointer's rest again: a redraw.
+    HoverInstantOver,
 }
 
 /// The armed timers, by when they fire.
@@ -169,6 +172,7 @@ impl Teams {
                 Timer::MuteOver => self.prune_mutes(),
                 Timer::ProfileOpen => self.profile_open_due(now),
                 Timer::ProfileGrace => self.profile_grace_due(now),
+                Timer::HoverInstantOver => true,
             };
         }
         changed

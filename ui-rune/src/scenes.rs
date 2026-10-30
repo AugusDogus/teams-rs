@@ -237,7 +237,7 @@ pub fn reacted() -> Teams {
     s.jump_to_message(Pane::Main, first);
     s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: first.to_owned(), bubble: true, bar: false, width: None });
     s.ui.reacts.people =
-        crate::reactions::PeopleHover { pane: Some(Pane::Main), msg: first.to_owned(), key: "like".to_owned(), chip: true, list: false };
+        crate::reactions::PeopleHover { pane: Some(Pane::Main), msg: first.to_owned(), key: "like".to_owned(), chip: true, list: false, last_closed: None };
     s
 }
 

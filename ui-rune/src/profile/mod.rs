@@ -27,7 +27,7 @@ pub use org::{OrgModal, OrgTab};
 
 /// A card's answer is asked for again once it is this old.
 const FRESH: Duration = Duration::from_secs(60);
-pub use hover::{GRACE, INSTANT_WINDOW, OPEN_AFTER};
+pub use hover::{GRACE, INSTANT_WINDOW, OPEN_AFTER, in_instant_window};
 /// How long the copy button shows its tick.
 const COPIED_FOR: f64 = 1.5;
 

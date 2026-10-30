@@ -418,7 +418,8 @@ pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
     body = body.child(
         col().key("toast-close").padding(2.0).radius(4.0).hover(t.overlay).cursor(Cursor::Pointer).child(icon(&icons::X, 12.0).color(t.tertiary)).on_press(move |s: &mut Teams| s.close_toast(pane)),
     );
-    Some(row().pin(Some(0.0), None, Some(0.0), Some(bottom)).justify_center().child(body))
+    // It pops in 6 points from below, as the GPUI app's toast.
+    Some(row().key("toast-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).justify_center().transition(crate::motion::pop_in(0.0, 6.0)).child(body))
 }
 
 impl Teams {
