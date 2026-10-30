@@ -3,8 +3,9 @@
 //! which view the main pane shows, the sidebar's width and whether it is
 //! folded away, the sidebar's filter field, and the window's keys.
 //!
-//! The width is dragged between the GPUI app's limits and kept in memory:
-//! an observer never writes prefs.json.
+//! The width is dragged between the GPUI app's limits and kept when the
+//! drag ends, as a setting is (`Teams::prefs_changed`: the live copy saves
+//! it, an observer doesn't).
 
 use rune::{Curve, Easing, Key, KeyEvent, TextEdit, Tx};
 use teams_model::resize::SidePanel;

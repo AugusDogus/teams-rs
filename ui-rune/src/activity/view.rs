@@ -3,7 +3,7 @@
 //! in `render_topbar`): the feed as a virtual list of fixed-height rows
 //! under the followed threads with unread replies; the Unread tab's
 //! followed threads and unread chats; the Alerts tab's meeting reminders
-//! (the calendar's, `seams.rs`). The top bar carries the tabs, each with
+//! (`reminders::alerts_tab`). The top bar carries the tabs, each with
 //! its count, and Mark all as read while the feed has unread rows.
 
 use std::borrow::Cow;

@@ -9,7 +9,8 @@
 //! Its left edge drags it between teams-model's limits (`SidePanel::Thread`),
 //! never so wide the channel beside it is narrower than 400 pt; a window
 //! too narrow for both gives the thread the whole area. The width starts
-//! at prefs.json's and lasts as long as the window, which never writes it.
+//! at prefs.json's and is kept when a drag ends, as a setting is
+//! (`Teams::prefs_changed`: the live copy saves it, an observer doesn't).
 //!
 //! Following a thread is a change on the service, through the write gate
 //! (an observer's is held, the notice saying so); opening a followed

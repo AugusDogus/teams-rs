@@ -1,11 +1,12 @@
 //! The sidebar as the GPUI app draws it (`src/ui/sidebar.rs`): the header
 //! (the fold button and "Teams"), the filter field with New chat beside
 //! it, the Calendar row with the Activity bell (its dot when anything is
-//! unread), Recordings, the list of chats and teams
-//! ([`crate::sidebar_rows`]), the stack of unread activity
-//! (`crate::activity::stack`), and the footer (Settings and my avatar,
-//! which opens my presence's menu). New chat opens the palette on people;
-//! Settings is M11's.
+//! unread or a meeting's reminder rings), the calendar's month under it
+//! while the calendar shows, Recordings, the list of chats and teams
+//! ([`crate::sidebar_rows`]), the stack of meetings due and unread
+//! activity (`crate::activity::stack`), and the footer (Settings and my
+//! avatar, which opens my presence's menu). New chat opens the palette on
+//! people; Settings opens the settings page (`crate::settings`).
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text, text_input};
 use teams_model::AppView;
