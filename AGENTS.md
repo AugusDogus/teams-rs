@@ -61,7 +61,10 @@ without it writes its own stale copy of `drafts.json` and `prefs.json` over
 theirs: on 2026-09-25 a thread draft the user had already sent came back
 that way. Never copy an old backup of those files over the live ones either.
 Without it a copy is live: it waits up to 10 s for `~/.cache/teams-client/live.lock`
-(`store::live_lock`), which the running app holds, and then exits.
+(`store::live_lock`), which the running app holds, and then exits. With it
+the session is left alone too (rotated tokens stay in memory, Sign out is
+refused, and with no `session.json` it exits rather than sign in), and it
+logs to `teams-test.log` beside `teams.log`.
 
 To get useful conversation ids for `TEAMS_OPEN`, read them from a live
 `updates` response or the sidebar log.

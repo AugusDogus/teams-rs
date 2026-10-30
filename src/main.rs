@@ -28,29 +28,49 @@ use crate::ui::AppRoot;
 #[cfg(target_os = "macos")]
 gpui::actions!(teams_client, [Quit]);
 
-/// One live copy of the app at a time: it writes the cache, drafts and
-/// session it shares with any other copy. The wait covers a sign-out,
-/// which starts the next copy before this one has quit. A test copy
-/// (`TEAMS_NO_PERSIST=1`) writes none of them and takes no lock.
-fn take_live_lock() -> Result<Option<store::LiveLock>> {
-    if std::env::var_os("TEAMS_NO_PERSIST").is_some() {
-        return Ok(None);
+/// Which copy of the app this is, beside any other on this computer.
+enum Instance {
+    /// The one live copy: it writes the cache, drafts and session it
+    /// shares with any other, and holds the live lock until it ends.
+    Live { _lock: store::LiveLock },
+    /// A copy for testing beside the live one (`TEAMS_NO_PERSIST=1`): it
+    /// writes none of them (`store::persists`), so it takes no lock: it
+    /// saves no rotated refresh token, doesn't sign out, doesn't sign in,
+    /// and logs to `teams-test.log`.
+    Test,
+}
+
+/// One live copy of the app at a time. The wait covers a sign-out, which
+/// starts the next copy before this one has quit. Refused, why.
+fn this_instance() -> std::result::Result<Instance, String> {
+    if !store::persists() {
+        return Ok(Instance::Test);
     }
-    let message = match store::live_lock(std::time::Duration::from_secs(10)) {
-        Ok(lock) => return Ok(Some(lock)),
-        Err(e @ store::LiveLockError::Held { .. }) => format!(
+    match store::live_lock(std::time::Duration::from_secs(10)) {
+        Ok(lock) => Ok(Instance::Live { _lock: lock }),
+        Err(e @ store::LiveLockError::Held { .. }) => Err(format!(
             "not starting: {e}. Only one live copy of Teams may run, since two would write the same cache, drafts and session under each other; nothing was changed. Quit the other copy (or let it finish quitting) and start this one again; a copy for testing beside it runs with TEAMS_NO_PERSIST=1"
-        ),
-        Err(e) => format!("not starting: {e}. Without the live lock this copy can't know it is the only one writing the cache, drafts and session; nothing was changed. Check that the cache directory is writable, then start again"),
-    };
-    log::error!("{message}");
-    anyhow::bail!(message)
+        )),
+        Err(e) => Err(format!("not starting: {e}. Without the live lock this copy can't know it is the only one writing the cache, drafts and session; nothing was changed. Check that the cache directory is writable, then start again")),
+    }
 }
 
 fn main() -> Result<()> {
-    crate::logging::init();
-    // Held until the process ends.
-    let _live = take_live_lock()?;
+    // Which copy this is comes before the log: only the live one rotates
+    // teams.log, which the copy a refused one found running is writing.
+    // The live lock is held until the process ends.
+    let instance = match this_instance() {
+        Ok(instance) => instance,
+        Err(refusal) => {
+            crate::logging::init_appending();
+            log::error!("{refusal}");
+            anyhow::bail!(refusal)
+        }
+    };
+    match instance {
+        Instance::Live { .. } => crate::logging::init(),
+        Instance::Test => crate::logging::init_at("teams-test.log", crate::logging::GPUI_TARGETS),
+    }
 
     // Two rustls crypto providers are in the dependency graph (our reqwest and
     // zed's reqwest_client), so rustls can't pick one automatically — pin ring.
@@ -64,6 +84,13 @@ fn main() -> Result<()> {
     let boot_rt = tokio::runtime::Runtime::new()?;
     let session = match Session::load()? {
         Some(session) => session,
+        // Signing in empties the login profile and writes the cookies the
+        // live copy shares, and the session it mints couldn't be saved.
+        None if matches!(instance, Instance::Test) => {
+            let message = "not starting: there is no saved session, and a test copy (TEAMS_NO_PERSIST=1) doesn't sign in, since that writes the session and login cookies it shares with the app you run; nothing was changed. Sign in with that app, then start this copy again";
+            log::error!("{message}");
+            anyhow::bail!(message)
+        }
         None => {
             let session = match boot_rt.block_on(crate::auth::bootstrap_session()) {
                 Ok(session) => session,
@@ -88,7 +115,12 @@ fn main() -> Result<()> {
     // Keep the runtime (and its worker threads) alive for the process lifetime.
     std::mem::forget(runtime);
 
-    let tokens = Arc::new(TokenManager::new(session));
+    let tokens = Arc::new(match instance {
+        Instance::Live { .. } => TokenManager::new(session),
+        // Its rotated refresh tokens stay in memory: session.json is the
+        // live copy's.
+        Instance::Test => TokenManager::ephemeral(session),
+    });
     let client = Arc::new(TeamsClient::new(tokens));
 
     // 3. Launch the GPUI client.

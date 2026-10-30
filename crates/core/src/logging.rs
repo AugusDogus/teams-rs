@@ -6,7 +6,7 @@
 //! ([`init_at`]).
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -52,10 +52,30 @@ fn default_filter(targets: &[&str]) -> String {
     targets.iter().map(|t| if t.contains('=') { t.to_string() } else { format!("{t}=info") }).collect::<Vec<_>>().join(",")
 }
 
-/// The GPUI app's log: `teams.log`, its crates at info and whisper.cpp's
-/// warnings and errors.
+/// The GPUI app's crates, as log targets, and whisper.cpp's warnings and
+/// errors.
+pub const GPUI_TARGETS: &[&str] = &["teams_client", "teams_core", "teams_call", "whisper_rs=warn"];
+
+/// Whether a log over 5 MB is moved aside to `<name>.log.1` as it is
+/// opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rotation {
+    AtStart,
+    Never,
+}
+
+/// The GPUI app's log: `teams.log`, its crates at info. For the live
+/// copy only, which rotates it.
 pub fn init() {
-    start("teams-client", "teams.log", &["teams_client", "teams_core", "teams_call", "whisper_rs=warn"]);
+    start("teams-client", "teams.log", GPUI_TARGETS, Rotation::AtStart);
+}
+
+/// `teams.log` appended to and never rotated: for a GPUI copy that isn't
+/// the live one and stops, which logs why where the user looks, while the
+/// live copy's log stays where it is (rotating it under that copy would
+/// send the rest of its lines to `teams.log.1`).
+pub fn init_appending() {
+    start("teams-client", "teams.log", GPUI_TARGETS, Rotation::Never);
 }
 
 /// Log to `file_name` in the data directory instead, with `targets` (crate
@@ -66,20 +86,26 @@ pub fn init() {
 /// as `teams.log` is.
 pub fn init_at(file_name: &str, targets: &[&str]) {
     let app = file_name.strip_suffix(".log").unwrap_or(file_name);
-    start(app, file_name, targets);
+    start(app, file_name, targets, Rotation::AtStart);
 }
 
-fn start(app: &str, file_name: &str, targets: &[&str]) {
+fn start(app: &str, file_name: &str, targets: &[&str], rotation: Rotation) {
     let path = path_of(file_name);
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
-        let _ = std::fs::rename(&path, path.with_extension("log.1"));
-    }
-    let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok();
+    let file = open(&path, rotation);
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_filter(targets)))
         .target(env_logger::Target::Pipe(Box::new(Tee { file })))
         .init();
     let _ = ACTIVE.set(path.clone());
     log::info!("{app} starting; log at {}", path.display());
+}
+
+/// The log at `path` opened to append, moved aside first when it is over
+/// 5 MB and `rotation` says so.
+fn open(path: &Path, rotation: Rotation) -> Option<std::fs::File> {
+    if rotation == Rotation::AtStart && std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES) {
+        let _ = std::fs::rename(path, path.with_extension("log.1"));
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(path).ok()
 }
 
 #[cfg(test)]
@@ -88,10 +114,7 @@ mod tests {
 
     #[test]
     fn the_gpui_apps_filter_is_unchanged() {
-        assert_eq!(
-            default_filter(&["teams_client", "teams_core", "teams_call", "whisper_rs=warn"]),
-            "teams_client=info,teams_core=info,teams_call=info,whisper_rs=warn"
-        );
+        assert_eq!(default_filter(GPUI_TARGETS), "teams_client=info,teams_core=info,teams_call=info,whisper_rs=warn");
     }
 
     #[test]
@@ -101,5 +124,26 @@ mod tests {
         assert_eq!(path_of("teams-rune.log").file_name().and_then(|n| n.to_str()), Some("teams-rune.log"));
         assert_eq!(path_of("teams-rune.log").with_extension("log.1").file_name().and_then(|n| n.to_str()), Some("teams-rune.log.1"));
         assert_eq!(path_of("teams-rune.log").parent(), path_of("teams.log").parent());
+    }
+
+    #[test]
+    fn only_the_live_copy_rotates_a_full_log() {
+        let dir = std::env::temp_dir().join(format!("teams-core-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("teams.log");
+        std::fs::File::create(&path).and_then(|f| f.set_len(MAX_BYTES + 1)).expect("a log over 5 MB");
+
+        // A copy that stops appends its line to the full log, left in place.
+        let mut file = open(&path, Rotation::Never).expect("opened");
+        file.write_all(b"refused\n").expect("written");
+        assert_eq!(std::fs::metadata(&path).map(|m| m.len()).ok(), Some(MAX_BYTES + 1 + 8));
+        assert!(!path.with_extension("log.1").exists(), "nothing moved aside");
+
+        // The live copy moves it aside and starts afresh.
+        drop(open(&path, Rotation::AtStart).expect("opened"));
+        assert_eq!(std::fs::metadata(&path).map(|m| m.len()).ok(), Some(0));
+        assert_eq!(std::fs::metadata(path.with_extension("log.1")).map(|m| m.len()).ok(), Some(MAX_BYTES + 1 + 8));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
