@@ -26,7 +26,9 @@ cargo run              # opens the real window on your session
   container there (`scripts/remote-build.Dockerfile`) and fetches the result
   into `target/<profile>/`. Name the machine in a git-ignored
   `.remote-build.env` (`TEAMS_BUILD_HOST`, `TEAMS_BUILD_DIR`). Use it when
-  the desktop is in use: a build takes its CPU, memory and GPU.
+  the desktop is in use: a build takes its CPU, memory and GPU. `--rune`
+  builds (or with `test`, tests) the rune app in `ui-rune/` instead, into
+  `ui-rune/target/<profile>/teams-rune`.
 - **Nightly is required** (`rust-toolchain.toml` pins `nightly-2026-08-05`) —
   gpui uses unstable features. Don't "fix" this by downgrading.
 - `gpui` and `gpui-component` are git deps pinned via `Cargo.lock`. They must
@@ -54,6 +56,14 @@ TEAMS_VIEW=calendar scripts/shot.sh out.png         # start on a view
 Then `Read` the PNG. Requires `Xvfb` and `ffmpeg` (both installed). The script
 runs the app on `:99`, waits for it to auth/load, grabs one frame, and exits.
 It reuses a running Xvfb, so repeat shots are fast.
+
+The rune app has two of its own. `scripts/rune-snap.sh out.png [--scene chat]`
+renders one frame headless, its element tree beside it (`out.json`), from
+the real cache read-only; with `--remote` it renders in the build container
+on lavapipe with no cache, the place for scenes. `scripts/rune-xshot.sh
+out.png` shoots a real window on an Xvfb of its own (`RUNE_XDISPLAY`, default
+`:98`; a display in use is refused), under `/tmp/teams-live-run.lock`, and
+stops only what it started; `RUNE_XDO` drives it between two grabs.
 
 **Every headless instance must run with `TEAMS_NO_PERSIST=1`** (the scripts
 set it). It shares `~/.cache/teams-client` with the user's running app, and
@@ -136,6 +146,11 @@ crates/call/         teams-call: calls and media, recordings, transcripts
 crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
 crates/slimcv/       the official web client's camera segmentation: a port of its module in Rust, and the module on Wasmtime
 crates/matting*/     the camera's person matting before it (and its NVIDIA helper)
+ui-rune/             teams-rune: the UI on rune, beside the GPUI app until it
+                     takes over; offline for now (reads the GPUI app's cache,
+                     writes nothing). A workspace of its own with its own
+                     Cargo.lock, which the root excludes, so `cargo build`
+                     skips it: `scripts/remote-build.sh --rune [test]`
 ```
 
 The app, the model and the call crate name the backend's modules as
