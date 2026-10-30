@@ -7,7 +7,9 @@
 pub mod failure;
 pub mod html;
 pub mod link;
+pub mod motion;
 pub mod reactions;
+pub mod resize;
 pub mod sidebar;
 pub mod stash;
 pub mod suggested;

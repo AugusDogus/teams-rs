@@ -4,35 +4,14 @@
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::ui) enum SidePanel {
-    Sidebar,
-    Thread,
-    CallSide,
-}
+pub(in crate::ui) use teams_model::resize::SidePanel;
 
-impl SidePanel {
-    /// The narrowest and widest the panel goes.
-    fn bounds(self) -> (f32, f32) {
-        match self {
-            SidePanel::Sidebar => (220., 480.),
-            SidePanel::Thread => (280., 720.),
-            SidePanel::CallSide => (300., 640.),
-        }
-    }
-
-    /// Whether the handle is on the panel's left edge, so that dragging
-    /// left widens it.
-    fn grows_leftward(self) -> bool {
-        !matches!(self, SidePanel::Sidebar)
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            SidePanel::Sidebar => "sidebar-resize",
-            SidePanel::Thread => "thread-resize",
-            SidePanel::CallSide => "call-side-resize",
-        }
+/// The id of the strip that drags `panel`'s edge.
+fn handle_id(panel: SidePanel) -> &'static str {
+    match panel {
+        SidePanel::Sidebar => "sidebar-resize",
+        SidePanel::Thread => "thread-resize",
+        SidePanel::CallSide => "call-side-resize",
     }
 }
 
@@ -65,7 +44,7 @@ impl AppRoot {
     /// goes in is positioned.
     pub(in crate::ui) fn resize_handle(&self, panel: SidePanel, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .id(panel.id())
+            .id(handle_id(panel))
             .absolute()
             .top_0()
             .bottom_0()
@@ -88,14 +67,10 @@ impl AppRoot {
     /// The pointer moved with a drag on: the panel follows it.
     pub(in crate::ui) fn panel_resize_moved(&mut self, x: f32, cx: &mut Context<Self>) {
         let Some(r) = self.panel_resize else { return };
-        let dx = x - r.x0;
-        let (lo, mut hi) = r.panel.bounds();
         // The thread panel stops short of taking the area from the
         // transcript beside it (which only a narrowing window does).
-        if r.panel == SidePanel::Thread && self.chat_area_w > 0. {
-            hi = hi.min(self.chat_area_w - Self::MAIN_BESIDE_THREAD_MIN_W).max(lo);
-        }
-        let w = (if r.panel.grows_leftward() { r.w0 - dx } else { r.w0 + dx }).clamp(lo, hi);
+        let cap = (r.panel == SidePanel::Thread && self.chat_area_w > 0.).then(|| self.chat_area_w - Self::MAIN_BESIDE_THREAD_MIN_W);
+        let w = r.panel.dragged(r.w0, x - r.x0, cap);
         if (w - self.panel_width(r.panel)).abs() > 0.5 {
             log::debug!("panel resize: {:?} at x={x} -> {w}", r.panel);
             self.set_panel_width(r.panel, w);

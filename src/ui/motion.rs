@@ -23,13 +23,12 @@ use gpui::{percentage, px, Animation, AnimationExt as _, AnyElement, Element, Hs
 
 use super::scroll::CubicBezier;
 
-/// Menus, pickers, flyouts.
-pub const POPOVER: Duration = Duration::from_millis(150);
-/// Dialogs and the lightbox.
-pub const MODAL: Duration = Duration::from_millis(220);
+pub use teams_model::motion::{LOADING_DELAY, MODAL, POPOVER, TOGGLE};
+use teams_model::motion::REDUCED;
+
 /// Panels sliding open (sidebar, thread panel): Settings > Appearance >
 /// Panel animations, in ms (0 is instant).
-static PANEL_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(200);
+static PANEL_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(teams_model::motion::PANEL_MS as u32);
 
 /// How long a panel takes to slide open or closed (never zero: an
 /// animation of no length divides by it; 1 ms reads as instant).
@@ -40,15 +39,11 @@ pub fn panel() -> Duration {
 pub fn set_panel_ms(ms: u16) {
     PANEL_MS.store(u32::from(ms), std::sync::atomic::Ordering::Relaxed);
 }
-/// A toggle's knob.
-pub const TOGGLE: Duration = Duration::from_millis(140);
-/// What everything shrinks to under reduced motion: a quick cross-fade.
-const REDUCED: Duration = Duration::from_millis(90);
-
 /// Strong ease-out, `cubic-bezier(0.23, 1, 0.32, 1)`: immediate movement
 /// that settles, so a 150 ms entrance reads as instant.
 pub fn ease_out() -> impl Fn(f32) -> f32 {
-    let curve = CubicBezier::new(0.23, 1.0, 0.32, 1.0);
+    let [x1, y1, x2, y2] = teams_model::motion::EASE_OUT;
+    let curve = CubicBezier::new(x1, y1, x2, y2);
     move |t| curve.solve(f64::from(t.clamp(0.0, 1.0))) as f32
 }
 
@@ -160,10 +155,6 @@ pub fn hopping_dot(ix: usize, color: Hsla) -> gpui::Div {
     let dot = gpui::div().flex_none().relative().size(px(4.)).rounded_full().bg(color.opacity(0.45 + 0.55 * hop));
     if reduced() { dot } else { dot.top(px(-2.5 * hop)) }
 }
-
-/// How long a load may take before anything shows for it: quick ones
-/// finish unannounced rather than flashing an indicator.
-pub const LOADING_DELAY: Duration = Duration::from_millis(250);
 
 /// Whether a load that began at `since` has run long enough to show.
 pub fn past_delay(since: Option<Instant>) -> bool {
