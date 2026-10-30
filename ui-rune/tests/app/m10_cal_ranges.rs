@@ -13,7 +13,7 @@ use teams_model::EventVm;
 use teams_model::calendar::{Ahead, CalView, Range};
 use teams_rune::Teams;
 use teams_rune::calendar::Fetched;
-use teams_rune::testing::{self, calendar as fx, settle, tap};
+use teams_rune::testing::{self, calendar as fx, settle, tap, tap_label};
 
 fn shown(view: CalView) -> Runtime<Teams> {
     let mut rt = testing::runtime(fx::shown(view));
@@ -85,7 +85,7 @@ fn a_range_seen_is_drawn_at_once_and_fetched_fresh_behind() {
     assert!(drawn(&rt, "fx-ev-customer") && !drawn(&rt, "fx-ev-retro"));
 
     // A day of a week held is drawn from it.
-    tap(&mut rt, "cal-d");
+    tap_label(&mut rt, "radio", "Day");
     settle(&mut rt);
     assert!(drawn(&rt, "fx-ev-customer"), "Wednesday from the week held");
 }

@@ -10,7 +10,7 @@ use rune::{Color, ElementInfo, Runtime};
 use teams_model::calendar::CalView;
 use teams_rune::Teams;
 use teams_rune::look::Look;
-use teams_rune::testing::{self, calendar as fx, element, settle, tap};
+use teams_rune::testing::{self, calendar as fx, element, settle, tap, tap_label};
 
 fn shown(view: CalView) -> Runtime<Teams> {
     let mut rt = testing::runtime(fx::shown(view));
@@ -56,7 +56,7 @@ fn today_and_the_arrows_lead_and_a_title_of_another_width_never_moves_them() {
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Nov 2 – 6, 2026"));
     assert_ne!(rect(&rt, "chat-title")[2], title[2]);
     assert_eq!(at(&rt), first);
-    tap(&mut rt, "cal-m");
+    tap_label(&mut rt, "radio", "Month");
     settle(&mut rt);
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("November 2026"));
     assert_eq!(at(&rt), first);

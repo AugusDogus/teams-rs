@@ -9,7 +9,7 @@ use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use rune::{Key, Mods, Runtime};
 use teams_model::AppView;
 use teams_model::calendar::{CalView, HOUR_H, Placement, lay_out_lanes, timed_hours};
-use teams_rune::testing::{self, calendar as fx, keys, settle, tap};
+use teams_rune::testing::{self, calendar as fx, keys, settle, tap, tap_label};
 use teams_rune::{Layer, Teams};
 
 fn shown(view: CalView) -> Runtime<Teams> {
@@ -48,16 +48,16 @@ fn the_calendar_shows_the_work_week_and_switches_views_from_its_control() {
     let mut rt = shown(CalView::WorkWeek);
     assert_eq!(keys(&rt, "cal-day-").len(), 5);
     assert_eq!(title(&rt), "Oct 26 – 30, 2026");
-    tap(&mut rt, "cal-w");
+    tap_label(&mut rt, "radio", "Week");
     settle(&mut rt);
     assert_eq!(keys(&rt, "cal-day-").len(), 7, "Sunday to Saturday");
     assert_eq!(title(&rt), "Oct 25 – 31, 2026");
-    tap(&mut rt, "cal-d");
+    tap_label(&mut rt, "radio", "Day");
     settle(&mut rt);
     assert_eq!(keys(&rt, "cal-day-").len(), 1);
     assert_eq!(title(&rt), "Wed, Oct 28, 2026");
     let asked = rt.state.m.read().calendar.load_gen;
-    tap(&mut rt, "cal-m");
+    tap_label(&mut rt, "radio", "Month");
     settle(&mut rt);
     assert!(keys(&rt, "cal-day-").is_empty());
     assert_eq!(keys(&rt, "cal-cell-").len(), 42);
@@ -95,7 +95,7 @@ fn the_arrows_and_today_walk_the_days_shown() {
     tap(&mut rt, "cal-today");
     settle(&mut rt);
     assert_eq!(title(&rt), "Oct 26 – 30, 2026");
-    tap(&mut rt, "cal-m");
+    tap_label(&mut rt, "radio", "Month");
     tap(&mut rt, "cal-next");
     settle(&mut rt);
     assert_eq!(title(&rt), "November 2026");
@@ -172,7 +172,7 @@ fn the_hours_outside_the_working_week_are_hatched() {
     assert_eq!(keys(&rt, "cal-off-").len(), 10, "before 8 and after 5 on each weekday");
     let morning = rect(&rt, "cal-off-0-0");
     assert!((morning[3] - 8.0 * HOUR_H).abs() < 0.5);
-    tap(&mut rt, "cal-w");
+    tap_label(&mut rt, "radio", "Week");
     settle(&mut rt);
     let off = keys(&rt, "cal-off-");
     assert_eq!(off.len(), 12, "and all of Saturday and Sunday");
@@ -468,7 +468,7 @@ fn the_dialog_is_as_tall_as_what_it_holds_up_to_its_cap() {
     // Nothing in its invitation and its attendees not read: a short
     // dialog, its invitation's card running down beside who is coming.
     open_event(&mut rt, "fx-ev-pairing");
-    let short = rect(&rt, "event-modal");
+    let short = rect(&rt, "event-dialog");
     assert!(short[3] < 480.0, "sized to what it holds, well under its cap: {short:?}");
     let (body, tracking) = (rect(&rt, "ev-dlg-body"), rect(&rt, "ev-dlg-tracking"));
     assert!((body[1] + body[3] - (tracking[1] + tracking[3])).abs() < 1.0, "the cards end together: {body:?} {tracking:?}");
@@ -480,7 +480,7 @@ fn the_dialog_is_as_tall_as_what_it_holds_up_to_its_cap() {
         serde_json::from_value(serde_json::json!({ "id": "fx-ev-customer", "subject": "Customer call", "body": { "contentType": "html", "content": paragraphs } })).unwrap_or_default();
     rt.update_if(|s, _| s.on_event_detail(Ok(detail)));
     open_event(&mut rt, "fx-ev-customer");
-    let tall = rect(&rt, "event-modal");
+    let tall = rect(&rt, "event-dialog");
     assert!((tall[3] - 720.0).abs() < 1.0, "at its cap: {tall:?}");
     let body = rect(&rt, "ev-dlg-body");
     assert!(body[3] > 100.0 && body[1] + body[3] <= tall[1] + tall[3], "the invitation scrolls inside the dialog: {body:?} in {tall:?}");

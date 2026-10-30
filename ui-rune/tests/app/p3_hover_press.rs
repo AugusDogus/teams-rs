@@ -7,7 +7,7 @@
 use rune::Runtime;
 use teams_model::activity::ActivityTab;
 use teams_model::calendar::CalView;
-use teams_rune::testing::{self, calendar as fx, element, settle, tap};
+use teams_rune::testing::{self, calendar as fx, element, find_label, settle, tap};
 use teams_rune::{Layer, SettingsPage, Teams};
 
 /// The fills drawn inside the element keyed `key` (its own and its
@@ -44,18 +44,31 @@ fn hovered_then_pressed(rt: &mut Runtime<Teams>, key: &str) -> (Vec<[f32; 4]>, V
     (hovered, pressed)
 }
 
+/// The calendar's view saying `label`: a segment of the kit's segmented
+/// control, which keys its segments by place.
+fn view_segment(rt: &Runtime<Teams>, label: &str) -> rune::ElementInfo {
+    find_label(rt, "radio", label).unwrap_or_else(|| panic!("no {label} segment"))
+}
+
 #[test]
 fn an_unselected_calendar_view_brightens_its_words_under_the_pointer() {
+    // The views are rune-kit's segmented control now, whose unselected
+    // segments light and brighten their words under the pointer as the
+    // GPUI app's do.
     let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
     settle(&mut rt);
-    let rest = paint(&rt, "cal-w");
-    hover(&mut rt, "cal-w");
-    assert!(element(&rt, "cal-w").hover > 0.99, "Week answers the pointer");
-    assert_ne!(paint(&rt, "cal-w"), rest, "its words brighten");
+    let week = view_segment(&rt, "Week").rect;
+    let rest = paint_in(&rt, week);
+    rt.pointer_move(week[0] + week[2] / 2.0, week[1] + week[3] / 2.0);
+    settle(&mut rt);
+    assert!(view_segment(&rt, "Week").hover > 0.99, "Week answers the pointer");
+    assert_ne!(paint_in(&rt, week), rest, "its words brighten");
     // The one shown doesn't change.
-    let shown = paint(&rt, "cal-ww");
-    hover(&mut rt, "cal-ww");
-    assert_eq!(paint(&rt, "cal-ww"), shown);
+    let work_week = view_segment(&rt, "Work week").rect;
+    let shown = paint_in(&rt, work_week);
+    rt.pointer_move(work_week[0] + work_week[2] / 2.0, work_week[1] + work_week[3] / 2.0);
+    settle(&mut rt);
+    assert_eq!(paint_in(&rt, work_week), shown);
 }
 
 #[test]
@@ -188,14 +201,18 @@ fn paint_in(rt: &Runtime<Teams>, [x, y, w, h]: [f32; 4]) -> Vec<[f32; 4]> {
 
 #[test]
 fn new_brightens_its_words_under_the_pointer() {
+    // New is a kit button now, which lights its whole face under the
+    // pointer rather than brightening its words (decision 5 of kit-plan's
+    // decisions: kit controls bring their own hover): it still answers it.
     let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
     settle(&mut rt);
     let button = element(&rt, "cal-new");
     let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", button.path)) && e.text.as_deref() == Some("New")).map(|e| e.rect).unwrap_or_default();
-    let rest = paint_in(&rt, words);
-    assert!(!rest.is_empty(), "its words drawn");
+    assert!(!paint_in(&rt, words).is_empty(), "its words drawn");
+    let rest = paint(&rt, "cal-new");
     hover(&mut rt, "cal-new");
-    assert_ne!(paint_in(&rt, words), rest, "brighter under the pointer");
+    assert!(element(&rt, "cal-new").hover > 0.99, "New answers the pointer");
+    assert_ne!(paint(&rt, "cal-new"), rest, "lit under the pointer");
 }
 
 #[test]
