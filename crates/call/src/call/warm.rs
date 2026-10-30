@@ -151,6 +151,17 @@ async fn build(tokens: &Arc<TokenManager>) -> Result<Warm> {
         .to_string();
     let registration_id = uuid::Uuid::new_v4().to_string();
     super::session::register(&http, tokens, &registration_id, &surl).await?;
+    // The media relay's credentials, for each media session's relayed
+    // address; a call without them still has its direct addresses.
+    if !super::turn::have_credentials() {
+        match super::turn::fetch(&http, &auth.skype_token).await {
+            Ok((credentials, lasts)) => {
+                super::turn::remember(credentials, lasts);
+                log::info!("media relay credentials obtained (for {}h)", lasts.as_secs() / 3600);
+            }
+            Err(e) => log::warn!("media relay credentials: {e:#}; calls offer no relayed address"),
+        }
+    }
     Ok(Warm {
         auth,
         controller_region,

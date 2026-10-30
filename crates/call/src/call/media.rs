@@ -367,6 +367,33 @@ impl RustMedia {
             Some(mapped) => log::info!("ice: host {local_addr} is public ({mapped})"),
             None => log::warn!("ice: no server-reflexive address (STUN answered nothing); only the host candidate {local_addr} is offered"),
         }
+        // A relayed address of our own on the Teams media relay, as the
+        // official client offers one: the address that still works when
+        // neither side can reach the other's (2026-10-30, a call whose
+        // second media session never got past checking).
+        let relay = match crate::call::turn::credentials() {
+            Some(credentials) => match crate::call::turn::Relay::allocate(&socket, &credentials) {
+                Ok(relay) => match Candidate::relayed(relay.relayed(), local_addr, "udp") {
+                    Ok(cand) => {
+                        log::info!("ice: relayed {}", relay.relayed());
+                        rtc.add_local_candidate(cand);
+                        Some(relay)
+                    }
+                    Err(e) => {
+                        log::warn!("relayed candidate {} not added: {e}", relay.relayed());
+                        None
+                    }
+                },
+                Err(e) => {
+                    log::warn!("ice: no relayed address: {e:#}");
+                    None
+                }
+            },
+            None => {
+                log::warn!("ice: no relayed address (no media relay credentials yet)");
+                None
+            }
+        };
         socket.set_read_timeout(Some(Duration::from_millis(20))).context("socket read timeout")?;
         let (mid, video_mids, data_cid, offer_text, pending, slots) = match &opts.remote_offer {
             // Answering: the offer's sections are ours to mirror. Its audio
@@ -458,6 +485,7 @@ impl RustMedia {
                         share_keyframe_wanted,
                         stop,
                         recorder,
+                        relay,
                     })
                 })
                 .context("spawning net thread")?;
@@ -836,6 +864,10 @@ struct NetLoop {
     share_keyframe_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     recorder: Option<crate::call::record::Recorder>,
+    /// Our allocation on the media relay, when there is one: what str0m
+    /// sends from the relayed address goes through it, and what it
+    /// forwards comes in through it.
+    relay: Option<crate::call::turn::Relay>,
 }
 
 fn net_loop(n: NetLoop) {
@@ -858,7 +890,10 @@ fn net_loop(n: NetLoop) {
         share_keyframe_wanted,
         stop,
         recorder,
+        relay,
     } = n;
+    let relay = std::cell::RefCell::new(relay);
+    let relayed_addr = relay.borrow().as_ref().map(|r| r.relayed());
     // Teams slot (1-based) for a video mid; the last section is the share.
     let slot_of = |m: Mid| video_mids.iter().position(|x| *x == m).map(|i| i + 1);
     let share_slot = video_mids.len();
@@ -928,8 +963,13 @@ fn net_loop(n: NetLoop) {
             match rtc.poll_output() {
                 Ok(Output::Timeout(t)) => return t,
                 Ok(Output::Transmit(t)) => {
-                    if let Err(e) = socket.send_to(&t.contents, t.destination) {
-                        log::debug!("send_to {}: {e}", t.destination);
+                    match relay.borrow_mut().as_mut().filter(|_| Some(t.source) == relayed_addr) {
+                        Some(relay) => relay.send(&socket, t.destination, &t.contents),
+                        None => {
+                            if let Err(e) = socket.send_to(&t.contents, t.destination) {
+                                log::debug!("send_to {}: {e}", t.destination);
+                            }
+                        }
                     }
                     if !rtc.is_connected() {
                         *checks_out.borrow_mut().entry(t.destination).or_default() += 1;
@@ -1291,11 +1331,24 @@ fn net_loop(n: NetLoop) {
                 checks_done = connected_now;
             }
         }
+        if let Some(relay) = relay.borrow_mut().as_mut() {
+            relay.tick(&socket);
+        }
         match socket.recv_from(&mut buf) {
             Ok((n, source)) => {
                 if !checks_done {
                     *checks_in.entry(source).or_default() += 1;
                 }
+                // What the relay forwards is a peer's, arriving at our
+                // relayed address; the relay's own answers are its own.
+                let (n, source, destination) = match relay.borrow_mut().as_mut().map(|r| r.recv(&socket, source, &buf[..n])) {
+                    Some(crate::call::turn::Received::Peer { from, data }) if data.len() <= buf.len() => {
+                        buf[..data.len()].copy_from_slice(&data);
+                        (data.len(), from, relayed_addr.unwrap_or(local_addr))
+                    }
+                    Some(crate::call::turn::Received::Peer { .. }) | Some(crate::call::turn::Received::Handled) => continue,
+                    Some(crate::call::turn::Received::NotOurs) | None => (n, source, local_addr),
+                };
                 // Teams' SFU sends media on SSRCs it never declared (the answer's
                 // x-ssrc-range is not what it uses, e.g. 1002 for video) and
                 // without the `mid` header extension, so str0m would drop the
@@ -1355,7 +1408,7 @@ fn net_loop(n: NetLoop) {
                 let recv = Receive {
                     proto: str0m::net::Protocol::Udp,
                     source,
-                    destination: local_addr,
+                    destination,
                     contents: match (&buf[..n]).try_into() {
                         Ok(c) => c,
                         Err(_) => continue,
@@ -1384,6 +1437,9 @@ fn net_loop(n: NetLoop) {
         }
     }
     let _ = last_ts;
+    if let Some(relay) = relay.borrow_mut().as_mut() {
+        relay.release(&socket);
+    }
     log::info!("media net loop ended");
 }
 

@@ -18,6 +18,7 @@ pub mod record;
 pub mod screen;
 pub mod sdp;
 pub mod session;
+pub mod turn;
 pub mod video_caps;
 pub mod warm;
 

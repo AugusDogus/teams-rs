@@ -111,6 +111,61 @@ async fn main() -> Result<()> {
             let status = reqwest::Client::new().delete(&url).bearer_auth(token).send().await?.status();
             println!("delete: {status}");
         }
+        "relay-loopback" => {
+            // Our relayed address on the Teams media relay, checked both
+            // ways without a call: a datagram sent through the relay to
+            // our own public address must arrive from the relayed one, and
+            // one sent straight to the relayed address must come back
+            // through the relay from our public one. Prints addresses only.
+            use teams_call::call::turn::{fetch, Received, Relay};
+            if std::env::var_os("RELAY_DEBUG").is_some() {
+                let _ = tracing_subscriber::fmt().with_max_level(tracing_subscriber::filter::LevelFilter::TRACE).with_writer(std::io::stderr).try_init();
+            }
+            let auth = client.authorize_calling().await?;
+            let (credentials, lasts) = fetch(&reqwest::Client::new(), &auth.skype_token).await?;
+            println!("credentials: lasting {}h", lasts.as_secs() / 3600);
+            tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
+                let public = teams_call::call::media::stun_reflexive(&socket).context("no server-reflexive address")?;
+                println!("public address {public}");
+                let mut relay = Relay::allocate(&socket, &credentials)?;
+                let relayed = relay.relayed();
+                println!("relayed address {relayed}");
+                let mut buf = [0u8; 1500];
+                let (mut out_ok, mut in_ok) = (false, false);
+                let started = std::time::Instant::now();
+                socket.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
+                while started.elapsed() < std::time::Duration::from_secs(6) && !(out_ok && in_ok) {
+                    // Out: through the relay to ourselves (the permission
+                    // for our own address is asked on the first send).
+                    if !out_ok {
+                        relay.send(&socket, public, b"zz-relay-out");
+                    }
+                    // In: straight to the relayed address, which forwards
+                    // it to us once a permission for our address is there.
+                    if !in_ok {
+                        let _ = socket.send_to(b"zz-relay-in", relayed);
+                    }
+                    let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
+                    match relay.recv(&socket, from, &buf[..n]) {
+                        Received::Peer { from: peer, data } if data == b"zz-relay-in" => {
+                            println!("in: forwarded by the relay from {peer}");
+                            in_ok = true;
+                        }
+                        Received::NotOurs if &buf[..n] == b"zz-relay-out" && from == relayed => {
+                            println!("out: arrived from the relayed address");
+                            out_ok = true;
+                        }
+                        _ => {}
+                    }
+                }
+                relay.release(&socket);
+                anyhow::ensure!(out_ok && in_ok, "relay loopback incomplete: out {out_ok}, in {in_ok}");
+                println!("relay loopback: passed");
+                Ok(())
+            })
+            .await??;
+        }
         "share-file" => {
             // A SharePoint or OneDrive file by its link, as read_file fetches
             // it, saved to <out> (its name and size printed; never its
@@ -340,6 +395,13 @@ async fn main() -> Result<()> {
         // Our media offer for a meeting, shaped as the join sends it, for a
         // look beside the official client's (nothing is joined).
         "offer" => {
+            // With the media relay's credentials, as the warm session
+            // holds them in the app, so the offer has its relayed address.
+            let auth = client.authorize_calling().await?;
+            match teams_call::call::turn::fetch(&reqwest::Client::new(), &auth.skype_token).await {
+                Ok((credentials, lasts)) => teams_call::call::turn::remember(credentials, lasts),
+                Err(e) => eprintln!("no relay credentials: {e:#}"),
+            }
             let opts = teams_call::call::media::MediaOptions { mic: teams_call::call::media::MicSource::Silence, ..Default::default() };
             let shaped = tokio::task::spawn_blocking(move || {
                 let call = teams_call::call::media::RustMedia::new(opts)?;
