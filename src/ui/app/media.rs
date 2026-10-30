@@ -1338,7 +1338,7 @@ impl AppRoot {
     /// What a message's `n`th picture (of `count`) copies as: `[Image]`,
     /// or `[Image 1]`, `[Image 2]` when the message has several.
     pub(super) fn image_placeholder(n: usize, count: usize) -> String {
-        teams_model::copy::image_placeholder(n, count)
+        if count > 1 { format!("[Image {}]", n + 1) } else { "[Image]".to_string() }
     }
 
     fn render_msg_image(&self, im: &MsgImage, t: &Theme, max_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {

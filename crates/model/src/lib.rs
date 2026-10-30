@@ -5,3 +5,24 @@
 //! through re-exports.
 
 pub mod composer;
+pub mod copy;
+pub mod drafts;
+pub mod emoji;
+pub mod html;
+pub mod motion;
+pub mod overlay;
+pub mod reactions;
+pub mod resize;
+pub mod send;
+pub mod sidebar;
+pub mod theme;
+mod types;
+pub mod typing;
+pub mod vm;
+pub mod zoom;
+
+pub use types::*;
+
+// The backend's modules under the names the moved code has always used
+// (`crate::api`, `crate::util`), as the app's crate root does.
+use teams_core::{api, store, util};
