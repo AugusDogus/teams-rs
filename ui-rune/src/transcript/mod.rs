@@ -51,6 +51,11 @@ pub struct TranscriptUi {
     pub flash: [Option<Flash>; Pane::COUNT],
     /// By [`Pane`]: the message whose "Seen by" list the pointer is on.
     pub seen_by: [Option<String>; Pane::COUNT],
+    /// By [`Pane`]: the rows its list last said were in view.
+    pub rows: [std::ops::Range<usize>; Pane::COUNT],
+    /// By [`Pane`]: whether its animations play, as its transcript was
+    /// last found drawn (`Teams::sync_transcript_animations`).
+    pub playing: [bool; Pane::COUNT],
     /// By [`Pane`]: what a copy reads, as of the messages' revision.
     books: RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>,
 }

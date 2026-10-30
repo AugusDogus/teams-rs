@@ -123,6 +123,9 @@ impl Teams {
     /// A cold refresh: the sidebar built afresh from the whole payload.
     fn rebuild_sidebar(&mut self, updates: UpdatesResponse) {
         self.learn_names_from_updates(&updates);
+        if !updates.conversation_folders.conversation_folder_order.is_empty() {
+            self.m.sidebar.folder_order = updates.conversation_folders.conversation_folder_order.clone();
+        }
         let me = self.m.me.clone();
         let (mut folders, mut recent, mut teams) = build_sidebar(&me.id, &me.name, &self.m.sidebar.names, updates);
         // The service never hears this copy's read marks (the gate refuses

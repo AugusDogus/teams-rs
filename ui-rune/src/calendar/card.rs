@@ -189,6 +189,9 @@ fn pressable(s: &Teams, chip: El, e: &EventVm, key: &str) -> El {
     let (ev, ev2, k, k2) = (e.clone(), e.clone(), key.to_owned(), key.to_owned());
     chip.on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
         if d.phase == Phase::Down {
+            // A press of its own: whatever a gesture before it let go of
+            // is no part of it.
+            s.ui.cal.just_dragged = false;
             s.ui.cal.press = Some(Press { key: k.clone(), x: d.x, y: d.y });
         }
     })
@@ -205,6 +208,9 @@ impl Teams {
     fn drag_on_event(&mut self, e: &EventVm, grab: Option<(f32, f32, f32)>, d: &mut Drag) {
         match d.phase {
             Phase::Down => {
+                // A press of its own: a carry let go off the card before it
+                // had no press after it to take its mark.
+                self.ui.cal.just_dragged = false;
                 self.ui.cal.press = Some(Press { key: format!("evb-{}", e.id), x: d.x, y: d.y });
                 self.ui.cal.grab = None;
                 if let Some((left, top, colw)) = grab
@@ -261,8 +267,9 @@ impl Teams {
                 if d.cancelled() {
                     return;
                 }
+                // No press follows a grip's release (the grip has no press
+                // of its own), so nothing is marked for one.
                 if let Released::Moved { event_id, start, end } = drag.release() {
-                    self.ui.cal.just_dragged = true;
                     self.move_event(event_id, start, end, "Changing an event's time");
                 }
             }
@@ -289,7 +296,8 @@ impl Teams {
 
     /// A press on event `e`'s card or row (keyed `key`): its flyout opens
     /// beside where the press landed, its details asked for. The release
-    /// that ended a move is no press.
+    /// that ended a carry on the card is no press (each gesture's Down
+    /// clears the mark first, so it never outlives its own press).
     pub fn event_pressed(&mut self, e: &EventVm, key: &str) {
         if std::mem::take(&mut self.ui.cal.just_dragged) {
             return;

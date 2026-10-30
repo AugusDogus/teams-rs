@@ -138,6 +138,55 @@ fn a_gif_stops_while_another_view_hides_the_transcript_and_plays_on_return() {
 }
 
 #[test]
+fn a_gif_stops_under_the_files_tab_and_once_its_thread_closes() {
+    // The channel's Files tab over the transcript (the notes chat stands
+    // in for a channel): its GIF stops, and plays again once the tab
+    // closes, from the rows its list still shows.
+    let mut rt = shown(notes());
+    rt.update(|_, tx| tx.scroll_into_view(format!("m-{GIF_ROW}")));
+    settle(&mut rt);
+    rt.update(|s, _| s.ui.focused = true);
+    let gif = Pic::Remote(NOTES_GIF.to_owned());
+    arrives(&mut rt, gif.clone(), art::animated_gif("fx-t", 240, 160, 4, 100));
+    frames(&mut rt, 0.25);
+    assert!(rt.state.m.media.anims.any_in_view(), "playing in the chat");
+    rt.update(|s, _| {
+        s.ui.files = Some(teams_rune::FilesPanel { channel_id: "48:notes".to_owned(), drive_id: None, path: Vec::new(), entries: Vec::new(), listing: teams_rune::Listing::Listed })
+    });
+    settle(&mut rt);
+    let held = rt.state.m.media.anims.frame(&gif);
+    frames(&mut rt, 1.0);
+    assert_eq!(rt.state.m.media.anims.frame(&gif), held, "it doesn't step under the tab");
+    assert!(!rt.state.m.media.anims.any_in_view());
+    assert_eq!(rt.wake_deadline(), None, "nothing wakes the window for it");
+    rt.update(|s, _| s.ui.files = None);
+    frames(&mut rt, 0.25);
+    assert!(rt.state.m.media.anims.any_in_view(), "playing again");
+    assert_ne!(rt.state.m.media.anims.frame(&gif), held, "and steps");
+
+    // A thread holding the GIF, closed: it stops.
+    let gif_message = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == GIF_ROW).cloned()).expect("the GIF's message");
+    let mut s = testing::thread();
+    if let Some(conv) = s.m.panes[teams_rune::Pane::Thread.ix()].conv.as_mut()
+        && let History::Known(messages) = &mut conv.history
+    {
+        messages.push(gif_message);
+    }
+    s.m.panes[teams_rune::Pane::Thread.ix()].rev += 1;
+    let mut rt = shown(s);
+    rt.update(|s, _| s.ui.focused = true);
+    arrives(&mut rt, gif.clone(), art::animated_gif("fx-t", 240, 160, 4, 100));
+    frames(&mut rt, 0.25);
+    assert!(rt.state.m.media.anims.any_in_view(), "playing in the thread");
+    rt.update(|s, _| s.close_thread());
+    settle(&mut rt);
+    let held = rt.state.m.media.anims.frame(&gif);
+    frames(&mut rt, 1.0);
+    assert_eq!(rt.state.m.media.anims.frame(&gif), held, "it doesn't step once the thread is closed");
+    assert!(!rt.state.m.media.anims.any_in_view());
+}
+
+#[test]
 fn a_lone_emoji_plays_its_strip_in_its_slot() {
     let mut rt = shown(notes());
     rt.update(|s, _| s.ui.focused = true);

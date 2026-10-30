@@ -6,8 +6,9 @@
 //! invitation itself, and who is coming), one of the user's own events'
 //! menu (Open, Delete event), and the Calendars menu (which shared
 //! calendars show). An answer or a delete goes through the write gate; an
-//! observer's changes nothing and says so. Join opens the meeting's link in
-//! the browser until this copy places calls.
+//! observer's changes nothing and says so. Join is the GPUI app's way to
+//! its pre-join screen, which this copy doesn't have yet: it says so, and
+//! the meeting's link is never handed to the browser.
 
 use rune::{Align, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
 use teams_core::api::Change;
@@ -21,6 +22,7 @@ use crate::icons;
 use crate::layers::Layer;
 use crate::look::Look;
 use crate::menu::{self, Place};
+use crate::notice::Held;
 use crate::state::Teams;
 
 /// An event's flyout, while open: the event, the element it hangs beside,
@@ -95,14 +97,20 @@ impl Teams {
         }
     }
 
-    /// Join from an event: the meeting's link opens in the browser (calls
-    /// come later), and the layer it was pressed in closes.
-    fn join_event(&mut self, url: &str, from: Layer, tx: &mut Tx) {
+    /// Join from an event: the layer it was pressed in closes and the
+    /// meeting is joined (the GPUI app's `start_call`).
+    fn join_event(&mut self, from: Layer) {
         self.close_layer(from);
-        if let Err(e) = tx.open_url(url) {
-            log::info!("a meeting's link wasn't opened: {e}");
-            self.notify("The meeting's link didn't open: no browser answered. Copy it from the event instead.");
-        }
+        self.start_call();
+    }
+
+    /// The GPUI app's `start_call` for a meeting's link: its pre-join
+    /// screen. This copy places no calls yet, so the notice says so and
+    /// nothing else happens: the link isn't handed to the browser, which
+    /// would join the meeting on this desktop outside the window's gate
+    /// (an observer's too).
+    pub(crate) fn start_call(&mut self) {
+        self.hold("Joining a meeting", self.held(Change::Other).unwrap_or(Held::NotYet));
     }
 
     /// Open the meeting's chat from an event.
@@ -240,8 +248,8 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
         .child(col().pt(4.0).pb(10.0).child(text(e.subject.clone()).key("ev-fly-title").font(ts(18.0, 600.0)).color(t.text).wrap().w_full()));
     if e.join_url.is_some() || e.chat_id.is_some() {
         let mut buttons = row().gap(8.0).pb(10.0);
-        if let Some(url) = e.join_url.clone() {
-            buttons = buttons.child(join_button("ev-fly-join").on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.join_event(&url, Layer::EventFlyout, tx)));
+        if e.join_url.is_some() {
+            buttons = buttons.child(join_button("ev-fly-join").on_press(|s: &mut Teams| s.join_event(Layer::EventFlyout)));
         }
         if e.chat_id.is_some() {
             let ev = e.clone();
@@ -322,8 +330,8 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
         }
     }
     toolbar = toolbar.child(el().grow(1.0));
-    if let Some(url) = e.join_url.clone() {
-        toolbar = toolbar.child(join_button("ev-dlg-join").on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.join_event(&url, Layer::EventModal, tx)));
+    if e.join_url.is_some() {
+        toolbar = toolbar.child(join_button("ev-dlg-join").on_press(|s: &mut Teams| s.join_event(Layer::EventModal)));
     }
     if e.chat_id.is_some() {
         let ev = e.clone();
@@ -366,14 +374,14 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     let mut body = col().w_full().padding(16.0).gap(6.0);
     if e.online {
         body = body.child(text("Microsoft Teams").font(ts(16.0, 600.0)).color(t.text));
-        if let Some(url) = e.join_url.clone() {
+        if e.join_url.is_some() {
             body = body.child(
                 text("Join the meeting now")
                     .key("ev-dlg-join-link")
                     .font(ts(13.5, 400.0))
                     .color(t.accent)
                     .cursor(Cursor::Pointer)
-                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.join_event(&url, Layer::EventModal, tx)),
+                    .on_press(|s: &mut Teams| s.join_event(Layer::EventModal)),
             );
         }
     }
@@ -391,7 +399,10 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
             }
         }
     }
-    let body = col().key("ev-dlg-body").w_full().grow(1.0).min_h(0.0).radius(8.0).fill(t.canvas).border(1.0, t.border).clip_rounded(8.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
+    // As tall as the invitation while the dialog is being sized; once it
+    // is, the rest of its column under the details (CSS's `flex: 1 1
+    // auto`: a full height that gives way), scrolling when that is less.
+    let body = col().key("ev-dlg-body").w_full().h_full().shrink().min_h(0.0).radius(8.0).fill(t.canvas).border(1.0, t.border).clip_rounded(8.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
 
     // Who is coming, by their answer.
     let mut tracking = col().w_full().padding(16.0).gap(10.0).child(text("Tracking").font(ts(15.0, 600.0)).color(t.text));
@@ -449,8 +460,10 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
                 .on_press(|s: &mut Teams| s.close_layer(Layer::EventModal)),
         );
     let rule = || el().w_full().h(1.0).fill(t.border);
-    let content = row().w_full().grow(1.0).min_h(0.0).items_start().gap(12.0).padding(12.0).child(col().grow(1.0).min_w(0.0).h_full().gap(12.0).child(details).child(body)).child(tracking);
-    let panel = menu::dialog_glass(&t, col().role("dialog").w_full().max_w(960.0).h((height - 48.0).min(720.0)).radius(12.0).border(1.0, t.border_strong).clip_rounded(12.0))
+    // As tall as the taller of its columns, until the cap: the dialog
+    // takes the height of what it holds, as the GPUI app's.
+    let content = row().w_full().shrink().min_h(0.0).items_start().gap(12.0).padding(12.0).child(col().grow(1.0).min_w(0.0).h_full().gap(12.0).child(details).child(body)).child(tracking);
+    let panel = menu::dialog_glass(&t, col().role("dialog").w_full().max_w(960.0).max_h((height - 48.0).min(720.0)).radius(12.0).border(1.0, t.border_strong).clip_rounded(12.0))
         .child(bar)
         .child(rule())
         .child(toolbar)

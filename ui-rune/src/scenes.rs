@@ -178,7 +178,7 @@ pub fn fixture_gifs(n: usize) -> Vec<teams_core::api::models::Gif> {
 }
 
 /// `s` with `pictures` come and decoded, as scenes show them.
-fn with_pictures(mut s: Teams, pictures: Vec<(crate::media::Pic, Vec<u8>)>) -> Teams {
+pub(crate) fn with_pictures(mut s: Teams, pictures: Vec<(crate::media::Pic, Vec<u8>)>) -> Teams {
     for (pic, bytes) in pictures {
         s.on_picture(&pic, Ok(Some(bytes)));
     }
@@ -188,7 +188,7 @@ fn with_pictures(mut s: Teams, pictures: Vec<(crate::media::Pic, Vec<u8>)>) -> T
 }
 
 /// The classic six reactions' bundled art, come.
-fn reaction_art() -> Vec<(crate::media::Pic, Vec<u8>)> {
+pub(crate) fn reaction_art() -> Vec<(crate::media::Pic, Vec<u8>)> {
     ["like", "heart", "laugh", "surprised", "sad", "angry"]
         .into_iter()
         .filter_map(|k| Some((crate::media::Pic::Reaction(k.to_owned()), crate::reactions::bundled(k)?.to_vec())))
@@ -376,13 +376,15 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("add-member", crate::overlay_scenes::add_member),
     ("new-section", crate::overlay_scenes::new_section),
     ("notice", crate::overlay_scenes::notice),
-    // A channel's thread, its Files tab, the Activity view (`panel_scenes`).
+    // A channel's thread, its Files tab, the Activity view, a drag in the
+    // sidebar (`panel_scenes`).
     ("thread", crate::panel_scenes::scene_thread),
     ("files", crate::panel_scenes::scene_files),
     ("files-folder", crate::panel_scenes::scene_files_folder),
     ("activity", crate::panel_scenes::scene_activity),
     ("activity-unread", crate::panel_scenes::scene_activity_unread),
     ("activity-stack", crate::panel_scenes::scene_activity_stack),
+    ("sidebar-drag", crate::panel_scenes::scene_sidebar_drag),
     ("calendar", crate::cal_scenes::calendar),
     ("calendar-week", crate::cal_scenes::calendar_week),
     ("calendar-day", crate::cal_scenes::calendar_day),

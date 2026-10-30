@@ -6,11 +6,12 @@
 //! whose version is everything it draws, pictures included; the rows in
 //! view ask for their pictures and presence. As in the GPUI app, a click
 //! changes the list at once: nothing slides; a secondary press opens the
-//! row's menu.
+//! row's menu. The user's sections' headers and chats drag, and the rows
+//! that take a drop show it (`sidebar_drag`).
 
 use std::borrow::Cow;
 
-use rune::{Cursor, El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, el, icon, memo, row, text};
+use rune::{Cursor, Drag, El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, el, icon, memo, row, text};
 use teams_core::util::PreviewIcon;
 use teams_model::{ChatVm, SideRow};
 
@@ -18,6 +19,7 @@ use crate::avatar::{self, Face};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::menus::MenuTarget;
+use crate::sidebar_drag::{DropMark, Dragged, marked, user_section};
 use crate::state::{Pane, RECENT_PAGE, Teams};
 
 /// The list's estimate for a row not yet built (a chat's height).
@@ -37,17 +39,24 @@ pub fn list(s: &Teams) -> El {
     col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)
 }
 
-/// A row's key: `h-`, `c-`, `t-` or `ch-` and its id, or `more`.
+/// Row `i`'s key.
 fn row_key(s: &Teams, i: usize) -> String {
     match s.m.sidebar.rows.get(i) {
-        Some(SideRow::Section { key, .. }) => format!("h-{key}"),
-        Some(SideRow::Conv(c)) => format!("c-{}", c.id),
-        Some(SideRow::Team { id, .. }) => format!("t-{id}"),
-        Some(SideRow::Channel(c)) => format!("ch-{}", c.id),
-        Some(SideRow::ShowMore { .. }) => "more".to_owned(),
+        Some(r) => side_row_key(r),
         // Past the end: the count and the rows come from the same state, so
         // only a bug gets here.
         None => format!("gone-{i}"),
+    }
+}
+
+/// A row's key: `h-`, `c-`, `t-` or `ch-` and its id, or `more`.
+pub(crate) fn side_row_key(r: &SideRow) -> String {
+    match r {
+        SideRow::Section { key, .. } => format!("h-{key}"),
+        SideRow::Conv(c) => format!("c-{}", c.id),
+        SideRow::Team { id, .. } => format!("t-{id}"),
+        SideRow::Channel(c) => format!("ch-{}", c.id),
+        SideRow::ShowMore { .. } => "more".to_owned(),
     }
 }
 
@@ -71,14 +80,27 @@ fn build_row(s: &Teams, i: usize) -> El {
     match side_row {
         SideRow::Section { key: section, label, expanded } => {
             let (section, expanded) = (section.clone(), *expanded);
-            memo(key, (label, expanded, t.rev), || {
-                let label = text(label).font(look::SECTION).color(t.sidebar_muted).truncate().shrink();
-                let header = row().w_full().h(28.0).px(8.0).gap(4.0).items_center().cursor(Cursor::Pointer).child(chevron(&t, expanded)).child(label);
+            let mark = s.drop_mark(&key);
+            memo(key.clone(), (label, expanded, t.rev, mark), || {
+                let name = text(label).font(look::SECTION).color(t.sidebar_muted).truncate().shrink();
+                let header = row().w_full().h(28.0).px(8.0).gap(4.0).items_center().cursor(Cursor::Pointer).child(chevron(&t, expanded)).child(name);
+                let (user, recent) = (user_section(&section), section == "__recent");
+                let (dragged, row_key, label) = (Dragged::Section { key: section.clone() }, key.clone(), label.clone());
                 // Sections are open unless closed.
-                slot(30.0, header).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                let mut slot = slot(30.0, marked(header, mark, &t)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                     s.toggle(&section, true);
                     tx.instant();
-                })
+                });
+                // One of the user's own drags above or below another; it
+                // and Recent take a chat.
+                if user {
+                    let row_key = row_key.clone();
+                    slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_side_row(&dragged, &row_key, &label, d));
+                }
+                if user || recent {
+                    slot = slot.on_hover_change(move |s: &mut Teams, inside, tx| s.side_row_hovered(&row_key, inside, tx));
+                }
+                slot
             })
         }
         SideRow::Team { id, name, expanded, unread, muted } => {
@@ -110,12 +132,26 @@ fn build_row(s: &Teams, i: usize) -> El {
             })
         }
         SideRow::Conv(chat) => {
-            let line = ConvLine::of(s, chat, t.rev);
+            let mut line = ConvLine::of(s, chat, t.rev);
+            line.section = s.section_at(i).map(str::to_owned);
+            line.mark = s.drop_mark(&key);
             let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
-            memo(key, &line, || {
-                slot(52.0, conv_row(&t, &line))
+            memo(key.clone(), &line, || {
+                let mut slot = slot(52.0, marked(conv_row(&t, &line), line.mark, &t))
                     .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
-                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx))
+                    .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx));
+                let section = line.section.as_deref();
+                // A chat in one of the user's sections drags; it drops onto
+                // another such chat, or onto Recent's.
+                if section.is_some_and(user_section) {
+                    let (dragged, row_key, label) = (Dragged::Chat { id: chat.id.clone() }, key.clone(), line.title.clone());
+                    slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_side_row(&dragged, &row_key, &label, d));
+                }
+                if section.is_some_and(|k| user_section(k) || k == "__recent") {
+                    let row_key = key.clone();
+                    slot = slot.on_hover_change(move |s: &mut Teams, inside, tx| s.side_row_hovered(&row_key, inside, tx));
+                }
+                slot
             })
         }
         SideRow::Channel(chat) => {
@@ -175,6 +211,10 @@ struct ConvLine {
     /// Open in the chat view, or the filter's keyboard is on it.
     chosen: bool,
     look: u64,
+    /// The section it is listed under (its drags and drops), and what a
+    /// drag over it draws.
+    section: Option<String>,
+    mark: Option<DropMark>,
 }
 
 impl ConvLine {
@@ -196,6 +236,8 @@ impl ConvLine {
             private: chat.private_channel,
             chosen: open || s.filter_highlight() == Some(chat.id.as_str()),
             look,
+            section: None,
+            mark: None,
         }
     }
 }

@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 
 use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, memo, row, text};
-use teams_model::activity::{ActivityTab, ActivityVm, FollowedThread};
+use teams_model::activity::{ActivityKind, ActivityTab, ActivityVm, FollowedThread};
 use teams_model::ChatVm;
 use teams_model::vm::rel_time;
 
@@ -29,7 +29,8 @@ const AGE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 const SECTION: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 const TAB: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
 const MARK_ALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const FACE: TextStyle = TextStyle::new(14.0, 400.0).lh(18.0);
+/// A reaction's picture after the verb (the GPUI app's 16 px).
+const FACE: f32 = 16.0;
 
 /// The view, under the top bar.
 pub fn view(s: &Teams, t: &Look) -> El {
@@ -89,10 +90,15 @@ fn activity_row(s: &Teams, i: usize) -> El {
     let actor_id = a.actor_id.clone().unwrap_or_default();
     let picture = s.m.media.picture(&Pic::Avatar(actor_id.clone()));
     let (verb, reaction) = s.activity_verb(a);
+    // A reaction is drawn in Teams' own art, the picture its message's
+    // chip shows (the GPUI app's `reaction_face`, never the system's emoji
+    // font), so whether that art has come is part of the row.
+    let reaction = reaction.map(|k| teams_model::reactions::reaction_key(&k));
+    let art = reaction.as_deref().is_some_and(|k| s.m.media.picture(&crate::reactions::reaction_pic(k)).is_some());
     let age = rel_time(&a.when);
-    let version = ((&a.id, a.read, &a.actor, &a.preview), &verb, &reaction, &age, picture.is_some(), t.rev);
+    let version = ((&a.id, a.read, &a.actor, &a.preview), &verb, (&reaction, art, s.m.emoji.rev), &age, picture.is_some(), t.rev);
     memo(key.clone(), version, || {
-        let face = reaction.as_deref().map(|k| text(crate::transcript::reaction_face(&teams_model::reactions::reaction_key(k))).font(FACE));
+        let face = reaction.as_deref().map(|k| crate::reactions::chips::face(k, FACE, &s.m.emoji, &s.m.media, &t));
         let line = row()
             .gap(6.0)
             .items_center()
@@ -256,11 +262,18 @@ pub fn tabs(s: &Teams, t: &Look) -> Option<El> {
 }
 
 impl Teams {
-    /// The feed shows rows `rows`: their actors' faces are wanted.
+    /// The feed shows rows `rows`: their actors' faces are wanted, and
+    /// the reactions' art.
     fn on_activity_rows(&mut self, rows: std::ops::Range<usize>) -> bool {
         let end = (rows.end + 4).min(self.m.activity.rows.len());
         let start = rows.start.saturating_sub(4).min(end);
-        let pics: Vec<Pic> = self.m.activity.rows[start..end].iter().filter_map(|a: &ActivityVm| a.actor_id.clone()).map(Pic::Avatar).collect();
+        let near = &self.m.activity.rows[start..end];
+        let faces = near.iter().filter_map(|a: &ActivityVm| a.actor_id.clone()).map(Pic::Avatar);
+        let reactions = near.iter().filter_map(|a| match &a.kind {
+            ActivityKind::Reaction { key } => Some(crate::reactions::reaction_pic(&teams_model::reactions::reaction_key(key))),
+            _ => None,
+        });
+        let pics: Vec<Pic> = faces.chain(reactions).collect();
         self.show_activity_faces(pics);
         false
     }

@@ -62,6 +62,25 @@ fn a_reminder_joins_the_stack_when_it_comes_due_and_leaves_once_the_meeting_is_u
 }
 
 #[test]
+fn a_failed_first_fetch_keeps_the_tick_running_so_reminders_are_asked_for_again() {
+    let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
+    assert!(rt.state.m.reminders.next_tick.is_none(), "nothing ticks before the first answer");
+    rt.update_if(|s, _| s.on_reminders(Err(anyhow::anyhow!("Graph answered 503"))));
+    assert!(rt.state.m.reminders.loaded_at.is_none(), "nothing loaded: the next tick asks again");
+    let armed = rt.state.m.reminders.next_tick.expect("the half minute's tick, armed whatever the fetch did");
+    wait(&mut rt, 31);
+    assert!(rt.state.m.reminders.next_tick.is_some_and(|next| next > armed), "it ticked, and runs on");
+    // The list a later ask brings rings as it comes due.
+    rt.update(|s, _| {
+        let list = vec![reminder(s, "fx-r2", 3, 0)];
+        s.on_reminders(Ok(list));
+    });
+    wait(&mut rt, 2);
+    settle(&mut rt);
+    assert!(rt.find("activity-card-meeting:fx-r2").is_some());
+}
+
+#[test]
 fn snooze_puts_the_card_away_until_shortly_before_the_start() {
     let mut rt = testing::runtime(fx::ringing());
     settle(&mut rt);
@@ -105,27 +124,30 @@ fn dismiss_takes_the_card_off_for_good() {
 }
 
 #[test]
-fn join_takes_the_card_off_and_opens_the_meeting_or_its_event() {
+fn join_takes_the_card_off_and_joins_the_meeting_or_opens_its_event() {
     let mut rt = testing::runtime(fx::ringing());
     settle(&mut rt);
     hover(&mut rt, "fx-ev-customer");
     tap(&mut rt, "meeting-join-meeting:fx-ev-customer");
     settle(&mut rt);
     assert!(rt.find("activity-card-meeting:fx-ev-customer").is_none());
-    // The event read: with a Teams link it is opened in the browser and
-    // nothing in the window changes.
+    // The event read: with a Teams link it is joined, which this copy
+    // can't yet do, so the notice says so; the link is never handed to
+    // the browser, and nothing in the window changes.
     let mut event = fx::customer_detail();
     event.online_meeting = serde_json::from_value(serde_json::json!({ "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx%40thread.v2/0" })).ok();
     rt.update(|s, _| s.show_view(AppView::Chat));
     let e = event.clone();
-    rt.update(move |s, tx| {
-        s.on_reminder_event(true, Ok(e), tx);
+    rt.update(move |s, _| {
+        s.on_reminder_event(true, Ok(e));
     });
+    assert!(rt.take_url_requests().is_empty(), "no browser");
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Joining a meeting").as_str()));
     assert!(rt.state.ui.shell.view == AppView::Chat);
     assert!(rt.state.ui.layers.event_modal.is_none());
     // Pressing a card (no join) shows the event in the calendar.
-    rt.update(move |s, tx| {
-        s.on_reminder_event(false, Ok(event), tx);
+    rt.update(move |s, _| {
+        s.on_reminder_event(false, Ok(event));
     });
     settle(&mut rt);
     assert!(rt.state.ui.shell.view == AppView::Calendar);

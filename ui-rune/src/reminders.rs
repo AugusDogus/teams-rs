@@ -5,14 +5,15 @@
 //! what starts when. Under the pointer the stack fans out and a meeting's
 //! card offers Snooze (new Outlook's choices), Join and Dismiss; the card
 //! itself opens the event. Snoozing and dismissing are this window's own;
-//! Join opens the meeting's link in the browser until this copy places
-//! calls. A card leaves on its own five minutes into its meeting.
+//! Join goes where the GPUI app's goes, the meeting's pre-join screen,
+//! which this copy doesn't have yet, so it says so (`Teams::start_call`).
+//! A card leaves on its own five minutes into its meeting.
 //!
 //! The reminders' tick and lines are `teams_model::reminders`'s; the
 //! stack they join, beside the Activity feed's cards, is
 //! `activity::stack`'s.
 
-use rune::{Align, Color, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune::{Align, Color, Cursor, El, ScrollSpec, Side, col, el, icon, row, text};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
 use teams_model::activity::{ActivityCard, CardKind};
@@ -79,6 +80,11 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("reminders: {e:#}");
+                // Asked for again on the next half minute's tick, as the
+                // GPUI app's tick does while none have come: the tick runs
+                // whatever the fetch did.
+                self.m.reminders.loaded_at = None;
+                self.arm_reminder_tick(rm::TICK.as_secs_f64());
                 false
             }
         }
@@ -200,8 +206,8 @@ impl Teams {
         self.reminder_response(event_id, false);
     }
 
-    /// Join: the card goes, and the meeting's link opens (the event, when
-    /// it has no Teams link).
+    /// Join: the card goes, and the meeting is joined (the event opens,
+    /// when it has no Teams link).
     pub fn join_meeting_alert(&mut self, event_id: &str) {
         self.dismiss_meeting_alert(event_id);
         self.reminder_response(event_id, true);
@@ -210,20 +216,17 @@ impl Teams {
     /// A card acted on: the event is read, then joined or opened.
     fn reminder_response(&mut self, event_id: &str, join: bool) {
         let id = event_id.to_owned();
-        self.svc.spawn(move |client| async move { client.graph_event(&id).await }, move |s: &mut Teams, result, tx| s.on_reminder_event(join, result, tx));
+        self.svc.spawn(move |client| async move { client.graph_event(&id).await }, move |s: &mut Teams, result, _| s.on_reminder_event(join, result));
     }
 
-    /// The event a card was acted on for: Join opens its Teams link; else
-    /// (or with none) the calendar shows it, its dialog open.
-    pub fn on_reminder_event(&mut self, join: bool, result: anyhow::Result<GraphEvent>, tx: &mut Tx) -> bool {
+    /// The event a card was acted on for: Join joins its Teams meeting
+    /// (`Teams::start_call`); else (or with no link) the calendar shows it,
+    /// its dialog open.
+    pub fn on_reminder_event(&mut self, join: bool, result: anyhow::Result<GraphEvent>) -> bool {
         let Ok(event) = result else { return false };
         let vm = teams_model::vm::build_event_from_graph(event, None);
-        match vm.join_url.clone().filter(|_| join) {
-            Some(url) => {
-                if let Err(e) = tx.open_url(&url) {
-                    log::info!("a meeting's link wasn't opened: {e}");
-                }
-            }
+        match vm.join_url.as_ref().filter(|_| join) {
+            Some(_) => self.start_call(),
             None => {
                 self.show_view(teams_model::AppView::Calendar);
                 self.open_event(vm);

@@ -33,15 +33,24 @@ const AGE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 const MORE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 
 impl Teams {
-    /// The stack's cards, newest first: the meetings about to start, then
-    /// the unread activities.
-    pub fn activity_cards(&self) -> Vec<ActivityCard> {
+    /// The stack's first `n` cards, newest first: the meetings about to
+    /// start, then the unread activities. Only those are made (each looks
+    /// its chat up in the sidebar), however many the feed has unread.
+    pub fn activity_cards(&self, n: usize) -> Vec<ActivityCard> {
         let mut cards = self.meeting_cards();
-        cards.extend(self.m.activity.rows.iter().filter(|a| !a.read).map(|a| {
+        cards.truncate(n);
+        let room = n - cards.len();
+        cards.extend(self.m.activity.rows.iter().filter(|a| !a.read).take(room).map(|a| {
             let one_on_one = self.m.sidebar.find(&a.thread_id).is_some_and(|c| c.user_id.is_some());
             a.card(one_on_one, &self.activity_place(a))
         }));
         cards
+    }
+
+    /// How many cards the stack holds: the meetings ringing and the unread
+    /// activities.
+    pub fn activity_card_count(&self) -> usize {
+        self.ringing_alert_count() + self.activity_unread()
     }
 
     /// A card pressed: a meeting's reminder, or an activity opened (and so
@@ -69,19 +78,20 @@ impl Teams {
 
     /// The faces the stack shows: its first cards' actors.
     pub(crate) fn stack_faces(&self) -> Vec<Pic> {
-        self.activity_cards().into_iter().filter(|c| c.kind == CardKind::Activity && !c.actor_id.is_empty()).take(EXPANDED_SHOWN).map(|c| Pic::Avatar(c.actor_id)).collect()
+        self.activity_cards(EXPANDED_SHOWN).into_iter().filter(|c| c.kind == CardKind::Activity && !c.actor_id.is_empty()).map(|c| Pic::Avatar(c.actor_id)).collect()
     }
 }
 
 /// The stack, while any card is in it.
 pub fn stack(s: &Teams, t: &Look) -> Option<El> {
-    let cards = s.activity_cards();
-    if cards.is_empty() {
+    let count = s.activity_card_count();
+    if count == 0 {
         return None;
     }
     let open = s.ui.activity.stack_open;
-    let shown = cards.len().min(if open { EXPANDED_SHOWN } else { COLLAPSED_SHOWN });
-    let more = cards.len().saturating_sub(shown);
+    let cards = s.activity_cards(if open { EXPANDED_SHOWN } else { COLLAPSED_SHOWN });
+    let shown = cards.len();
+    let more = count.saturating_sub(shown);
     let height = if open { shown as f32 * (CARD_H + GAP) - GAP + if more > 0 { 22.0 } else { 0.0 } } else { CARD_H + (shown as f32 - 1.0) * PEEK };
     let mut stack = el()
         .key("activity-stack")
@@ -94,7 +104,7 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
             }
         });
     // Back to front, so the newest paints on top.
-    for (i, card) in cards.iter().enumerate().take(shown).rev() {
+    for (i, card) in cards.iter().enumerate().rev() {
         let (bottom, inset) = if open { (i as f32 * (CARD_H + GAP), 0.0) } else { (i as f32 * PEEK, i as f32 * PEEK_INSET) };
         stack = stack.child(card_el(s, card, open, t).pin(Some(inset), None, Some(inset), Some(bottom)));
     }

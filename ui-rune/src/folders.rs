@@ -1,8 +1,10 @@
 //! The sidebar's sections, as the GPUI app's (`src/ui/app/folders.rs`):
 //! the folder service's tree, read at the network's start, which names the
 //! user's sections and the version every change to them names; filing a
-//! chat under a section or out of its own ("Move to section"), and a new
-//! section with its first chat ("New section…"). The actions are
+//! chat under a section or out of its own ("Move to section"), a new
+//! section with its first chat ("New section…"), and what a drag in the
+//! sidebar lets go of (a chat onto a row, a section onto another's
+//! header: `sidebar_drag`). The actions are
 //! teams-model's (`teams_model::folders`), as the official client sends
 //! them. Each is a change on the service, through the write gate: an
 //! observer's is held, the notice saying so, and nothing changes. A change
@@ -11,6 +13,8 @@
 
 use teams_core::api::Change;
 use teams_core::api::models::FoldersResponse;
+use teams_model::ChatDrop;
+use teams_model::folders::DropPlan;
 
 use crate::state::Teams;
 
@@ -89,6 +93,12 @@ impl Teams {
             return self.notify("Give the section a name first.".to_owned());
         }
         let Some(conv) = self.ui.layers.new_section_dialog.as_ref().map(|d| d.conv.clone()) else { return };
+        // Before the tree has come the dialog stays, the name in it kept,
+        // as the GPUI app's does; it closes once the request goes or the
+        // gate holds it.
+        if self.held(Change::Other).is_none() && self.m.folders.is_none() {
+            return self.notify(NOT_LOADED);
+        }
         self.close_layer(crate::layers::Layer::NewSectionDialog);
         let Some(version) = self.folders_version("Making a section") else { return };
         let previous = self.section_of(&conv);
@@ -111,6 +121,66 @@ impl Teams {
                 true
             },
         );
+    }
+
+    /// A chat dragged onto a row (the GPUI app's `drop_chat`): reordered
+    /// within its section (one `ReorderItems` with the whole order, as the
+    /// web client sends), moved into another (`AddItem` at the slot,
+    /// `RemoveItem` from the old one), or taken out of sections. Where the
+    /// change goes, the row moves at once and the write's reload settles
+    /// it; where it is held, nothing moves.
+    pub fn drop_chat(&mut self, id: &str, drop: ChatDrop) {
+        const WHAT: &str = "Moving a chat";
+        let Some(version) = self.folders_version(WHAT) else { return };
+        let current = self.section_of(id);
+        let Some(tree) = self.m.folders.as_ref() else { return };
+        let Some(DropPlan { target, index, actions }) = teams_model::folders::drop_plan(tree, current.as_deref(), id, drop) else { return };
+        self.move_chat_row(id, target.as_deref(), index);
+        self.folder_actions(WHAT, version, actions);
+    }
+
+    /// Move chat `id`'s sidebar row out of wherever it is, into section
+    /// `to` at `index`, or to the top of Recent (the GPUI app's
+    /// `move_chat_row`). A section the sidebar isn't showing (it was
+    /// empty) gets its row on the reload.
+    fn move_chat_row(&mut self, id: &str, to: Option<&str>, index: usize) {
+        let sidebar = &mut self.m.sidebar;
+        let lists = sidebar.folders.iter_mut().map(|f| &mut f.chats).chain(std::iter::once(&mut sidebar.recent));
+        let Some(chat) = lists.into_iter().find_map(|list| list.iter().position(|c| c.id == id).map(|at| list.remove(at))) else { return };
+        match to {
+            Some(to) => {
+                if let Some(folder) = sidebar.folders.iter_mut().find(|f| f.id == to) {
+                    folder.chats.insert(index.min(folder.chats.len()), chat);
+                }
+            }
+            None => sidebar.recent.insert(0, chat),
+        }
+        self.refresh_sidebar();
+    }
+
+    /// A section's header dragged onto another's (the GPUI app's
+    /// `drop_section`): the user's sections take that order, the system
+    /// folders keeping their slots in the service's list
+    /// (`ReorderFolders`, as the web client sends). Where it goes, the
+    /// sidebar takes the order at once.
+    pub fn drop_section(&mut self, key: &str, onto: &str) {
+        const WHAT: &str = "Reordering sections";
+        if key == onto {
+            return;
+        }
+        let Some(version) = self.folders_version(WHAT) else { return };
+        let shown: Vec<String> = self.m.sidebar.folders.iter().map(|f| f.id.clone()).collect();
+        let Some(j) = shown.iter().position(|id| id == onto) else { return };
+        let new = teams_model::folders::moved(&shown, key, j);
+        if new == shown {
+            return;
+        }
+        let Some(full) = teams_model::folders::with_sections_ordered(&self.m.sidebar.folder_order, &new) else {
+            return self.notify("The sections' order hasn't come from the service yet, so nothing changed; try again in a moment.");
+        };
+        self.m.sidebar.folders.sort_by_key(|f| new.iter().position(|id| *id == f.id));
+        self.refresh_sidebar();
+        self.folder_actions(WHAT, version, vec![serde_json::json!({ "action": "ReorderFolders", "newFoldersOrder": full })]);
     }
 
     /// Send `actions` against the tree at `version` (the GPUI app's

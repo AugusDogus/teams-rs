@@ -11,7 +11,7 @@ use teams_core::api::Mode;
 use teams_model::AppView;
 use teams_model::activity::ActivityTab;
 use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENT_POST, INCIDENTS, activity, element, keys, settle, tap, with_activity};
-use teams_rune::{Pane, Teams};
+use teams_rune::{Pane, Pic, Teams};
 
 /// The feed's rows, newest first.
 const MIRA_REACTION: &str = "1793242100000";
@@ -53,6 +53,19 @@ fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
     rt.update(|s, _| s.ui.activity.tab = ActivityTab::Unread);
     settle(&mut rt);
     assert!(rt.find("activity-unread").is_some() && rt.find(&format!("followed-{INCIDENT_POST}")).is_some());
+}
+
+#[test]
+fn a_reaction_row_draws_teams_own_art_as_its_message_s_chip_does() {
+    let mut rt = shown(activity());
+    // The row in view asks for its reaction's art (the classic heart is
+    // the GPUI app's bundled own), then draws it once decoded.
+    rt.state.m.media.wait_decoding();
+    settle(&mut rt);
+    assert!(rt.state.m.media.picture(&Pic::Reaction("heart".to_owned())).is_some(), "the heart's art was wanted and came");
+    let row = element(&rt, &format!("activity-{MIRA_REACTION}")).path;
+    let art: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{row}/")) && e.role == "image").filter_map(|e| e.label).collect();
+    assert!(art.iter().any(|l| l == "heart"), "drawn as its picture, not the system's emoji: {art:?}");
 }
 
 #[test]

@@ -120,6 +120,11 @@ pub struct WinUi {
     pub gifs: crate::gifs::GifUi,
     /// The thread panel's width: prefs.json's, then as dragged here.
     pub thread_w: f32,
+    /// The chat area's width as last laid out: whether an open thread
+    /// takes it whole, so the channel's transcript under it isn't drawn.
+    pub chat_area_w: f32,
+    /// A sidebar row being dragged, from its press until it is let go.
+    pub side_drag: Option<crate::sidebar_drag::SideDrag>,
     /// The open channel's Files tab, while it shows.
     pub files: Option<crate::files::FilesPanel>,
     /// The Activity view's tab, and the sidebar's stack of its cards.
@@ -137,6 +142,10 @@ pub struct Sidebar {
     pub folders: Vec<FolderVm>,
     pub recent: Vec<ChatVm>,
     pub teams: Vec<TeamVm>,
+    /// The folder service's whole order of folders, system ones among
+    /// them, as the last whole `/updates` gave it (none from the cache): a
+    /// reorder of the user's sections is sent in it.
+    pub folder_order: Vec<String>,
     /// People's display names by object id, as the cache had them and the
     /// service has told since: what chats are titled from.
     pub names: HashMap<String, String>,
@@ -277,6 +286,8 @@ impl Teams {
                 reacts: Default::default(),
                 gifs: Default::default(),
                 thread_w: crate::threads::resting_width(prefs_thread_w),
+                chat_area_w: 0.0,
+                side_drag: None,
                 files: None,
                 activity: Default::default(),
                 cal: Default::default(),
@@ -433,7 +444,7 @@ impl Sidebar {
             }
         }
         let selected = snap.selected.map(|id| (id, snap.selected_title));
-        let sidebar = Sidebar { folders, recent, teams: snap.teams, names: snap.names, expanded: snap.expanded, rows: Vec::new(), rev: 0 };
+        let sidebar = Sidebar { folders, recent, teams: snap.teams, folder_order: Vec::new(), names: snap.names, expanded: snap.expanded, rows: Vec::new(), rev: 0 };
         (sidebar, selected)
     }
 

@@ -136,7 +136,11 @@ impl Teams {
                 }
             }
             Phase::Place => {
-                tx.scroll_key_to(key, CONTEXT);
+                // By its key path in this pane's list: the other pane can
+                // hold a row keyed the same (a thread's root is in the
+                // channel and in its thread), and a bare key would move
+                // whichever is first.
+                tx.scroll_key_to(row_path(pane, &jump.id), CONTEXT);
                 // Lit on the next frame's drawing, fading from the one after.
                 self.ui.transcript.flash[pane.ix()] = Some(Flash { id: jump.id.clone(), lit: true, until: f64::INFINITY });
                 tx.wake_after(Duration::ZERO);
@@ -147,6 +151,12 @@ impl Teams {
         self.ui.transcript.jumps[pane.ix()] = next;
         changed
     }
+}
+
+/// Message `id`'s row in `pane`'s list, as a key path (the row's nearest
+/// keyed ancestors are the list and its viewport, inside the pane).
+pub fn row_path(pane: Pane, id: &str) -> String {
+    format!("{}/messages/m-{id}", pane.transcript_key())
 }
 
 /// A jumped-to bubble's flash over it (the GPUI app's `flash_overlay`):

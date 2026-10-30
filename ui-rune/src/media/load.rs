@@ -114,16 +114,19 @@ impl Teams {
     /// `pane`'s transcript shows rows `rows`: their senders' pictures,
     /// their pictures, a lone emoji's art (and its animated strip),
     /// reactions' art and link previews' pictures are wanted, for the rows
-    /// around too; the animations of the rows in view play.
+    /// around too; the animations of the rows in view play while the
+    /// transcript is drawn.
     pub(crate) fn want_message_pictures(&mut self, pane: Pane, rows: Range<usize>) {
+        self.ui.transcript.rows[pane.ix()] = rows.clone();
+        let drawn = self.transcript_drawn(pane);
+        let playing = if drawn { self.transcript_animations(pane) } else { Vec::new() };
+        self.ui.transcript.playing[pane.ix()] = drawn;
         let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
         let messages = conv.messages();
         let around = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(messages.len());
         let near = messages.get(around).unwrap_or_default();
         let pics: Vec<Pic> = near.iter().flat_map(message_pictures).collect();
         let strips: Vec<Pic> = near.iter().filter_map(|m| m.standalone_emoji.clone()).map(Pic::Emoji).collect();
-        let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
-        let playing: Vec<Pic> = messages.get(shown).unwrap_or_default().iter().flat_map(message_animations).collect();
         for pic in &pics {
             self.want_picture(pic);
         }
@@ -134,6 +137,36 @@ impl Teams {
             }
         }
         self.m.media.show_animations(Region::Transcript(pane), playing);
+    }
+
+    /// The animations of the rows `pane`'s list last showed.
+    pub(crate) fn transcript_animations(&self, pane: Pane) -> Vec<Pic> {
+        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return Vec::new() };
+        let messages = conv.messages();
+        let rows = &self.ui.transcript.rows[pane.ix()];
+        let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
+        messages.get(shown).unwrap_or_default().iter().flat_map(message_animations).collect()
+    }
+
+    /// The poll's part: a pane's animations play while its transcript is
+    /// drawn and stop while it isn't (under the channel's Files tab, under
+    /// a thread taking the whole area, closed, or behind another view), so
+    /// nothing wakes the window for frames nobody sees; its list stays
+    /// where it was, and back in sight the rows it last showed play again.
+    /// Whether any pane's changed.
+    pub(crate) fn sync_transcript_animations(&mut self) -> bool {
+        let mut changed = false;
+        for pane in Pane::ALL {
+            let drawn = self.transcript_drawn(pane);
+            if self.ui.transcript.playing[pane.ix()] == drawn {
+                continue;
+            }
+            self.ui.transcript.playing[pane.ix()] = drawn;
+            let playing = if drawn { self.transcript_animations(pane) } else { Vec::new() };
+            self.m.media.show_animations(Region::Transcript(pane), playing);
+            changed = true;
+        }
+        changed
     }
 
     /// Fetch a lone emoji's animated strip (the CDN's `40_anim_f`, public);

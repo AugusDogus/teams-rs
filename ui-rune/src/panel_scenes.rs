@@ -1,5 +1,5 @@
-//! Scenes of a channel's thread panel, its Files tab and the Activity view
-//! (`--scene`), and the fixtures their tests share: the fixtures'
+//! Scenes of a channel's thread panel, its Files tab, the Activity view
+//! and a drag in the sidebar (`--scene`), and the fixtures their tests share: the fixtures'
 //! Incidents channel (its posts, one post's replies and that thread's own
 //! conversation are fixture files), an invented drive listing, and an
 //! invented activity feed and followed-threads stream, every person and
@@ -204,8 +204,23 @@ pub fn scene_files_folder(s: &mut Teams) {
     *s = files_folder();
 }
 
+/// The feed, its reaction's art come.
 pub fn scene_activity(s: &mut Teams) {
-    *s = activity();
+    *s = crate::scenes::with_pictures(activity(), crate::scenes::reaction_art());
+}
+
+/// A chat of the user's section dragged down onto the next: the accent
+/// edge under that row, the chat's name carried with the pointer.
+pub fn scene_sidebar_drag(s: &mut Teams) {
+    *s = channel();
+    s.ui.side_drag = Some(crate::sidebar_drag::SideDrag {
+        what: crate::sidebar_drag::Dragged::Chat { id: crate::scenes::DESIGN_REVIEW.to_owned() },
+        key: format!("c-{}", crate::scenes::DESIGN_REVIEW),
+        label: "Design review".to_owned(),
+        moved: (24.0, 46.0),
+        dragging: true,
+        over: Some("c-19:fx-ops-standup@thread.v2".to_owned()),
+    });
 }
 
 pub fn scene_activity_unread(s: &mut Teams) {
@@ -218,5 +233,5 @@ pub fn scene_activity_unread(s: &mut Teams) {
 pub fn scene_activity_stack(s: &mut Teams) {
     *s = with_activity();
     s.ui.activity.stack_open = true;
-    s.ui.activity.hovered_card = s.activity_cards().first().map(|c| c.id.clone());
+    s.ui.activity.hovered_card = s.activity_cards(1).first().map(|c| c.id.clone());
 }

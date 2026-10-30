@@ -10,7 +10,7 @@ use rune::{Key, Mods, Runtime};
 use teams_core::api::Change;
 use teams_rune::composer::{Context, Note};
 use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENT_POST, INCIDENTS, channel, element, keys, settle, tap, thread};
-use teams_rune::{Escape, Pane, Teams};
+use teams_rune::{Escape, History, Pane, Teams};
 
 /// The Incidents thread's own conversation.
 const THREAD: &str = "19:fx-eng-incidents@thread.tacv2;messageid=1761740000000";
@@ -154,18 +154,126 @@ fn the_panels_edge_drags_within_its_limits_and_leaves_the_channel_room() {
     assert_eq!(panel_w(&rt), 280.0);
 }
 
+/// Whether the element keyed `key` is laid out but covered: not drawn and
+/// taking no input.
+fn covered(rt: &Runtime<Teams>, key: &str) -> bool {
+    let e = element(rt, key);
+    e.inert && e.opacity == 0.0
+}
+
 #[test]
 fn a_window_too_narrow_for_both_gives_the_thread_the_whole_area() {
     let mut rt = testing::runtime_sized(thread(), (760.0, 600.0));
     settle(&mut rt);
-    assert!(rt.find("chat-main").is_none(), "the channel gives way");
+    assert!(covered(&rt, "chat-main"), "the channel gives way, laid out under the thread");
+    assert!(!rt.state.transcript_drawn(Pane::Main) && rt.state.transcript_drawn(Pane::Thread));
     assert!(rt.find("thread-resize").is_none(), "no edge to drag");
     let area = 760.0 - rt.state.ui.shell.sidebar_w;
     assert_eq!(panel_w(&rt), area);
     // Closing it brings the channel back.
     tap(&mut rt, "thread-close");
     settle(&mut rt);
-    assert!(rt.find("chat-main").is_some() && rt.state.thread_root().is_none());
+    assert!(!covered(&rt, "chat-main") && rt.state.thread_root().is_none());
+    assert!(rt.state.transcript_drawn(Pane::Main));
+}
+
+/// The channel with twenty more posts before its own and twenty after, so
+/// its own can be scrolled to anywhere in the viewport.
+fn long_channel() -> Teams {
+    let mut s = channel();
+    if let Some(conv) = s.m.panes[0].conv.as_mut()
+        && let History::Known(messages) = &mut conv.history
+        && let Some(template) = messages.last().cloned()
+    {
+        let filler = |at: u64, i: u64| {
+            let mut m = template.clone();
+            m.id = (at + i * 60_000).to_string();
+            m.html = format!("<p>Fixture filler post {i}</p>");
+            m
+        };
+        let mut all: Vec<_> = (0..20).map(|i| filler(1_761_600_000_000, i)).collect();
+        all.append(messages);
+        all.extend((0..20).map(|i| filler(1_761_800_000_000, i)));
+        *messages = all;
+    }
+    s.m.panes[0].rev += 1;
+    s
+}
+
+/// Where message `id`'s row is drawn in the pane keyed `pane`, from the
+/// top of that pane's transcript.
+fn row_top(rt: &Runtime<Teams>, pane: &str, id: &str) -> Option<f32> {
+    let viewport = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("transcript") && e.path.split('/').any(|seg| seg == pane))?.rect[1];
+    let key = format!("m-{id}");
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key.as_str()) && e.path.split('/').any(|seg| seg == pane)).map(|e| e.rect[1] - viewport)
+}
+
+#[test]
+fn the_channel_keeps_its_place_under_its_files_tab_and_a_thread_taking_the_whole_area() {
+    let mut rt = testing::runtime_sized(long_channel(), (760.0, 600.0));
+    settle(&mut rt);
+    let first = format!("pane-main/transcript/messages/m-{INCIDENT_POST}");
+    rt.update(|_, tx| tx.scroll_into_view(first.clone()));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_key_to(first.clone(), 48.0));
+    settle(&mut rt);
+    let at = row_top(&rt, "pane-main", INCIDENT_POST).expect("the first post, scrolled back to");
+    assert!(!rt.state.ui.at_bottom[Pane::Main.ix()], "read back from the newest");
+    // The Files tab over it, and gone again.
+    rt.update(|s, _| s.toggle_channel_files());
+    settle(&mut rt);
+    assert!(covered(&rt, "chat-area") && rt.find("files").is_some(), "under the tab, still laid out");
+    rt.update(|s, _| s.toggle_channel_files());
+    settle(&mut rt);
+    assert_eq!(row_top(&rt, "pane-main", INCIDENT_POST), Some(at), "where it was, not at the newest");
+    // A thread taking the whole area (too narrow a window for both), closed.
+    rt.update(|s, _| s.open_thread(INCIDENT_POST));
+    settle(&mut rt);
+    assert!(covered(&rt, "chat-main"));
+    tap(&mut rt, "thread-close");
+    settle(&mut rt);
+    assert_eq!(row_top(&rt, "pane-main", INCIDENT_POST), Some(at), "where it was, not at the newest");
+}
+
+#[test]
+fn a_jump_moves_only_its_own_pane() {
+    // The thread's root is in both panes: a jump to it in the thread
+    // leaves the channel at its newest.
+    // The thread's root is in both panes: the channel shows it well down
+    // its viewport, and a jump to it in the thread leaves the channel be.
+    let mut s = long_channel();
+    s.open_thread(INCIDENT_POST);
+    let mut rt = shown(s);
+    let post = format!("pane-main/transcript/messages/m-{INCIDENT_POST}");
+    rt.update(|_, tx| tx.scroll_into_view(post.clone()));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_key_to(post.clone(), 240.0));
+    settle(&mut rt);
+    let before = row_top(&rt, "pane-main", INCIDENT_POST).expect("the post drawn in the channel");
+    assert!((before - 240.0).abs() < 1.0, "{before}");
+    rt.update(|s, _| s.jump_to_message(Pane::Thread, INCIDENT_POST));
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.flash_of(Pane::Thread, INCIDENT_POST).is_some() && rt.state.flash_of(Pane::Main, INCIDENT_POST).is_none(), "landed in the thread");
+    settle(&mut rt);
+    assert_eq!(row_top(&rt, "pane-main", INCIDENT_POST), Some(before), "the channel didn't move");
+    // In a window too narrow for both, a jump in the channel (an activity
+    // opening a reply's post and its thread) lands in the channel, under
+    // the thread, and is there once the thread closes.
+    let mut rt = testing::runtime_sized(long_channel(), (760.0, 600.0));
+    settle(&mut rt);
+    rt.update(|s, _| {
+        s.jump_to_message(Pane::Main, INCIDENT_POST);
+        s.open_thread(INCIDENT_POST);
+    });
+    settle(&mut rt);
+    let thread_root = row_top(&rt, "pane-thread", INCIDENT_POST);
+    tap(&mut rt, "thread-close");
+    settle(&mut rt);
+    let landed = row_top(&rt, "pane-main", INCIDENT_POST).expect("the post drawn");
+    assert!((landed - teams_rune::JUMP_CONTEXT).abs() < 1.0, "the post 48 pt down the channel: {landed}");
+    assert!(thread_root.is_some_and(|y| y.abs() < teams_rune::JUMP_CONTEXT), "the thread's root left at its top: {thread_root:?}");
 }
 
 #[test]

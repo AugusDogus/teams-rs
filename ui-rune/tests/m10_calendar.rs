@@ -315,6 +315,33 @@ fn carrying_one_of_ours_shows_where_it_goes_then_is_held_and_snaps_back() {
     settle(&mut rt);
     assert!(rt.state.notice_text().unwrap_or_default().starts_with("Changing an event's time wasn't sent"));
     assert!((rect(&rt, "evb-fx-ev-pairing")[3] - before[3]).abs() < 1.0);
+    // The next press on an event is a press: no press followed the grip's
+    // release to take the stretch's mark.
+    tap(&mut rt, "evb-fx-ev-customer");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.event_flyout.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-customer"), "the first press after a stretch opens its flyout");
+    escape(&mut rt);
+    // A carry let go with the pointer off its card (out past the columns,
+    // over the hours, where the card stays put) has no press after it
+    // either.
+    let cols = rect(&rt, "cal-cols");
+    let (x, y) = rt.find("evb-fx-ev-pairing").expect("pairing");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    for step in 1..=4 {
+        rt.pointer_move(x, y + step as f32 * HOUR_H / 4.0);
+        rt.frame(1.0 / 60.0);
+    }
+    let off = cols[0] - 20.0;
+    rt.pointer_move(off, y + HOUR_H);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(off, y + HOUR_H);
+    settle(&mut rt);
+    assert!(rt.state.notice_text().unwrap_or_default().starts_with("Moving an event wasn't sent"));
+    tap(&mut rt, "evb-fx-ev-customer");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.event_flyout.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-customer"), "the first press after a carry let go elsewhere opens its flyout");
 }
 
 #[test]
@@ -394,6 +421,66 @@ fn one_of_ours_has_a_menu_whose_delete_is_held() {
     rt.secondary_up(x, y);
     settle(&mut rt);
     assert!(rt.state.ui.layers.event_menu.is_none());
+}
+
+#[test]
+fn join_says_this_copy_doesnt_join_yet_and_never_hands_the_link_to_the_browser() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update_if(|s, _| s.on_event_detail(Ok(fx::customer_detail())));
+    tap(&mut rt, "evb-fx-ev-customer");
+    settle(&mut rt);
+    tap(&mut rt, "ev-fly-join");
+    settle(&mut rt);
+    let held = teams_rune::Held::Offline.notice("Joining a meeting");
+    assert!(rt.take_url_requests().is_empty(), "no browser");
+    assert_eq!(rt.state.notice_text(), Some(held.as_str()));
+    assert!(rt.state.ui.layers.event_flyout.is_none(), "the flyout closes, as the GPUI app's Join closes it");
+    for key in ["ev-dlg-join", "ev-dlg-join-link"] {
+        rt.update(|s, _| {
+            s.ui.menus.notice = None;
+            let e = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("customer");
+            s.open_event(e);
+        });
+        settle(&mut rt);
+        tap(&mut rt, key);
+        settle(&mut rt);
+        assert!(rt.take_url_requests().is_empty(), "{key}: no browser");
+        assert_eq!(rt.state.notice_text(), Some(held.as_str()), "{key}");
+        assert!(rt.state.ui.layers.event_modal.is_none(), "{key}");
+    }
+}
+
+fn open_event(rt: &mut Runtime<Teams>, id: &'static str) {
+    rt.update(move |s, _| {
+        let e = s.m.calendar.events.iter().find(|e| e.id == id).cloned().unwrap_or_else(|| panic!("no event {id}"));
+        s.open_event(e);
+    });
+    settle(rt);
+}
+
+#[test]
+fn the_dialog_is_as_tall_as_what_it_holds_up_to_its_cap() {
+    let mut rt = testing::runtime_sized(fx::shown(CalView::WorkWeek), (1200.0, 900.0));
+    settle(&mut rt);
+    // Nothing in its invitation and its attendees not read: a short
+    // dialog, its invitation's card running down beside who is coming.
+    open_event(&mut rt, "fx-ev-pairing");
+    let short = rect(&rt, "event-modal");
+    assert!(short[3] < 480.0, "sized to what it holds, well under its cap: {short:?}");
+    let (body, tracking) = (rect(&rt, "ev-dlg-body"), rect(&rt, "ev-dlg-tracking"));
+    assert!((body[1] + body[3] - (tracking[1] + tracking[3])).abs() < 1.0, "the cards end together: {body:?} {tracking:?}");
+    escape(&mut rt);
+    // A long invitation: the dialog stops at 720, the invitation
+    // scrolling in its card inside it.
+    let paragraphs: String = (1..=60).map(|i| format!("<p>Fixture agenda item {i}.</p>")).collect();
+    let detail: teams_core::api::models::GraphEvent =
+        serde_json::from_value(serde_json::json!({ "id": "fx-ev-customer", "subject": "Customer call", "body": { "contentType": "html", "content": paragraphs } })).unwrap_or_default();
+    rt.update_if(|s, _| s.on_event_detail(Ok(detail)));
+    open_event(&mut rt, "fx-ev-customer");
+    let tall = rect(&rt, "event-modal");
+    assert!((tall[3] - 720.0).abs() < 1.0, "at its cap: {tall:?}");
+    let body = rect(&rt, "ev-dlg-body");
+    assert!(body[3] > 100.0 && body[1] + body[3] <= tall[1] + tall[3], "the invitation scrolls inside the dialog: {body:?} in {tall:?}");
 }
 
 #[test]

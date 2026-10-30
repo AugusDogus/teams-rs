@@ -51,6 +51,7 @@ mod services;
 pub mod settings;
 mod shell;
 mod sidebar;
+mod sidebar_drag;
 mod sidebar_rows;
 mod state;
 mod status;
@@ -92,6 +93,7 @@ pub use prefs::{PreferredDevice, Prefs, PrefsFile, WriteError, write as write_pr
 pub use reminders::{RemindersModel, SnoozeMenu};
 pub use settings::{AddThemeDialog, Agent, Agents, Dial, Keep, SettingsPage, SettingsUi, ThemeSearch, Toggle, Unsaved};
 pub use shell::Shell;
+pub use sidebar_drag::{Dragged, DropMark, SideDrag, SideDrop};
 pub use services::{Backend, Cache, Online, Role, Services, Write, Writes};
 pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
 pub use status::{Link, Status};
@@ -167,12 +169,14 @@ fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
 
 /// The start of every frame, with rune's clock `t`: the timers due fire,
 /// the pictures decoded since are taken, copied pictures go on the
-/// clipboard and the animations in view play, jumps to a message take
+/// clipboard and the animations in view play (a transcript's only while
+/// it is drawn), jumps to a message take
 /// their next step, and a wake is asked for the next timer.
 fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     s.ui.clock.polled(t);
     let mut changed = s.fire_timers(t);
     changed |= s.take_decoded_pictures();
+    changed |= s.sync_transcript_animations();
     s.play_media(tx);
     changed |= s.advance_jumps(tx);
     changed |= s.calendar_poll(tx);

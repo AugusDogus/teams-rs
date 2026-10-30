@@ -8,7 +8,10 @@
 //! Escape's steps; the channel opening another conversation closes it.
 //! Its left edge drags it between teams-model's limits (`SidePanel::Thread`),
 //! never so wide the channel beside it is narrower than 400 pt; a window
-//! too narrow for both gives the thread the whole area. The width starts
+//! too narrow for both gives the thread the whole area, over the channel's
+//! transcript, which stays laid out under it (as the channel's Files tab
+//! leaves it) so it is where the reader left it once the thread closes,
+//! and a jump in it lands there. The width starts
 //! at prefs.json's and is kept when a drag ends, as a setting is
 //! (`Teams::prefs_changed`: the live copy saves it, an observer doesn't).
 //!
@@ -18,6 +21,7 @@
 
 use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, el, icon, row, text};
 use teams_core::api::Change;
+use teams_model::AppView;
 use teams_model::resize::SidePanel;
 
 use crate::icons;
@@ -59,6 +63,20 @@ impl Teams {
     /// Whether the thread panel is open.
     pub fn thread_open(&self) -> bool {
         self.open_id(Pane::Thread).is_some()
+    }
+
+    /// Whether `pane`'s transcript is drawn: the chat view's, not under
+    /// the channel's Files tab or the settings page; the channel's not
+    /// under a thread taking the whole area; the thread's while one is
+    /// open.
+    pub fn transcript_drawn(&self, pane: Pane) -> bool {
+        if self.ui.shell.view != AppView::Chat || self.ui.settings.page.is_some() || self.ui.files.is_some() {
+            return false;
+        }
+        match pane {
+            Pane::Main => !(self.thread_open() && takes_the_area(self.ui.chat_area_w, self.ui.thread_w)),
+            Pane::Thread => self.thread_root().is_some(),
+        }
     }
 
     /// Open the thread of post `root` of the channel open in the main pane
@@ -107,6 +125,9 @@ impl Teams {
         c.note = None;
         self.ui.reacts.hover[Pane::Thread.ix()] = None;
         self.ui.transcript.jumps[Pane::Thread.ix()] = None;
+        // Its animations stop with the poll (nothing draws it now), and the
+        // next thread's rows are its own.
+        self.ui.transcript.rows[Pane::Thread.ix()] = 0..0;
         if had_keyboard {
             self.return_keyboard();
         }
@@ -223,20 +244,35 @@ impl Teams {
 }
 
 /// The chat view's area `area_w` wide: the main pane's transcript, with the
-/// thread panel beside it while one is open (or in its place, in a window
-/// too narrow for both). The transcript keeps its place in the tree either
-/// way, so it keeps where it was scrolled to.
+/// thread panel beside it while one is open (or over it, in a window too
+/// narrow for both), and the channel's Files tab over them both while it
+/// shows. Every transcript keeps its place in the tree whatever covers it,
+/// laid out at its own width but neither drawn nor taking input, so it
+/// keeps where it was scrolled to (rune lets a viewport's scroll go with
+/// its node) and a jump in it lands; the GPUI app's lists keep theirs.
 pub fn chat_area(s: &Teams, area_w: f32) -> El {
     let t = Look::current();
-    let area = row().key("chat-area").w_full().grow(1.0).min_h(0.0);
-    let main = || col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main));
-    let Some(root) = s.thread_root() else { return area.child(main()) };
-    let w = s.ui.thread_w;
-    if takes_the_area(area_w, w) {
-        return area.child(panel(s, root, area_w, Placement::Whole, &t));
-    }
-    let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
-    area.child(main()).child(panel(s, root, w, Placement::Beside { cap }, &t))
+    let area = row().key("chat-area").w_full().grow(1.0).min_h(0.0).on_layout(|s: &mut Teams, r| s.ui.chat_area_w = r[2]);
+    let main = col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main));
+    let area = match s.thread_root() {
+        None => area.child(main),
+        Some(root) if takes_the_area(area_w, s.ui.thread_w) => area.child(covered(main)).child(panel(s, root, area_w, Placement::Whole, &t).pin(Some(0.0), Some(0.0), None, Some(0.0))),
+        Some(root) => {
+            let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
+            area.child(main).child(panel(s, root, s.ui.thread_w, Placement::Beside { cap }, &t))
+        }
+    };
+    // The same tree whatever is over it (rune's nodes are known by their
+    // paths): the area first, the tab after it.
+    let files = s.ui.files.as_ref().map(|_| crate::files::view(s, &t).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)));
+    let area = if files.is_some() { covered(area) } else { area };
+    col().key("chat-view").w_full().grow(1.0).min_h(0.0).child(area).children(files)
+}
+
+/// What something drawn over it covers: still laid out where it is, but
+/// not drawn, and the pointer and keyboard pass through it.
+fn covered(e: El) -> El {
+    e.opacity(0.0).inert()
 }
 
 /// Where the thread panel is drawn.
@@ -291,7 +327,9 @@ fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look) -> E
         .child(el().w_full().h(1.0).fill(t.border))
         .child(col().w_full().grow(1.0).min_h(0.0).child(transcript::view(s, Pane::Thread)));
     let p = row().key(format!("thread-{root}")).w(width).h_full();
-    let body = col().grow(1.0).min_w(0.0).h_full().child(body);
+    // Keyed, so the thread's transcript is the same node beside the
+    // channel or over it, and keeps its place as the window crosses over.
+    let body = col().key("thread-body").grow(1.0).min_w(0.0).h_full().child(body);
     match placement {
         Placement::Beside { cap } => p.child(el().w(1.0).h_full().fill(t.border)).child(body).child(resize_handle(cap)),
         Placement::Whole => p.child(body),

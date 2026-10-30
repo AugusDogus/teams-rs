@@ -29,10 +29,15 @@ fn the_top_bars_files_opens_the_tab_over_the_channel_and_closes_it() {
     assert_eq!(panel.channel_id, INCIDENTS);
     assert_eq!(path(&rt), ["Incidents"]);
     assert!(matches!(panel.listing, Listing::Failed(ref why) if why.contains("offline")), "offline, nothing is asked of Graph: {:?}", panel.listing);
-    assert!(rt.find("files").is_some() && rt.find("chat-area").is_none(), "in the channel's transcript's place");
+    // Over the channel's transcript, which stays laid out under it (so it
+    // keeps its place) but isn't drawn and takes no input.
+    let under = element(&rt, "chat-area");
+    assert!(rt.find("files").is_some() && under.inert && under.opacity == 0.0, "in the channel's transcript's place");
+    assert!(!rt.state.transcript_drawn(teams_rune::Pane::Main));
     tap(&mut rt, "channel-files-btn");
     settle(&mut rt);
-    assert!(rt.state.ui.files.is_none() && rt.find("chat-area").is_some());
+    let back = element(&rt, "chat-area");
+    assert!(rt.state.ui.files.is_none() && rt.find("files").is_none() && !back.inert && back.opacity == 1.0);
 }
 
 #[test]
