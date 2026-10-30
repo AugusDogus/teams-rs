@@ -1,0 +1,350 @@
+//! Desktop notifications: what one says ([`Notification`]), the sender's
+//! picture cut round for it ([`avatar`]), and where they go ([`Notifier`]):
+//! the desktop's notification server over the XDG notifications D-Bus
+//! interface ([`Xdg`], on Linux), or a test's own record. The GPUI app
+//! shows its notifications through gpui (whose Linux code [`Xdg`] follows)
+//! and takes only [`avatar`] from here.
+
+use std::path::PathBuf;
+
+/// A notification. A newer one with the same `tag` replaces the last,
+/// and a click names the tag (the app's conversation id).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    pub tag: String,
+    pub title: String,
+    pub body: String,
+    pub image: Option<Picture>,
+}
+
+/// A notification's picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picture {
+    /// A file (the installed app icon).
+    Path(PathBuf),
+    /// Pixels.
+    Rgba(Rgba),
+}
+
+/// Straight RGBA pixels, row by row, four bytes each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rgba {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// A notification the user clicked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clicked {
+    pub tag: String,
+    /// The XDG activation token the shell sent before the click, for the
+    /// window to take the focus with (GNOME sends one; spending it ends
+    /// the startup sequence it opened for the click).
+    pub token: Option<String>,
+}
+
+/// Where an app's notifications go.
+pub trait Notifier {
+    /// Show `notification`, in place of the one shown with its tag.
+    fn show(&self, notification: Notification);
+    /// Withdraw the one shown with `tag`, if there is one.
+    fn dismiss(&self, tag: &str);
+}
+
+/// The size the avatar goes out at: the shell draws it around 48 px.
+const AVATAR_PX: u32 = 96;
+
+/// A person's picture for a notification: `bytes` (a PNG or JPEG as the
+/// service serves them) scaled to a small square and cut round, so it
+/// shows as the round avatar the chat draws.
+pub fn avatar(bytes: &[u8]) -> Option<Rgba> {
+    let picture = image::load_from_memory(bytes).ok()?;
+    let mut rgba = picture.resize_to_fill(AVATAR_PX, AVATAR_PX, image::imageops::FilterType::Triangle).to_rgba8();
+    let centre = AVATAR_PX as f32 / 2.0;
+    let radius = centre - 0.5;
+    for (x, y, pixel) in rgba.enumerate_pixels_mut() {
+        let (dx, dy) = (x as f32 + 0.5 - centre, y as f32 + 0.5 - centre);
+        let distance = (dx * dx + dy * dy).sqrt();
+        // A pixel-wide soft edge.
+        let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0);
+        pixel[3] = (pixel[3] as f32 * coverage).round() as u8;
+    }
+    Some(Rgba { width: AVATAR_PX, height: AVATAR_PX, data: rgba.into_raw() })
+}
+
+#[cfg(target_os = "linux")]
+pub use xdg::Xdg;
+
+#[cfg(target_os = "linux")]
+mod xdg {
+    //! The XDG notifications interface, everything on one bus connection:
+    //! showing, hearing the click and its activation token, and closing.
+    //! GNOME's notification daemon lets only the connection that showed a
+    //! notification replace or close it (any other caller gets "Invalid
+    //! notification ID"), and its signals are broadcast, so the shower's
+    //! connection hears them as long as it asked to. As gpui's own Linux
+    //! notifications (the GPUI app's) do it.
+
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+    use futures::StreamExt as _;
+    use zbus::zvariant::{StructureBuilder, Value};
+
+    use super::{Clicked, Notification, Notifier, Picture};
+
+    const SERVICE: &str = "org.freedesktop.Notifications";
+    const PATH: &str = "/org/freedesktop/Notifications";
+    /// The action a click on the notification's body invokes.
+    const DEFAULT_ACTION: &str = "default";
+
+    /// Notifications through the session bus's notification server.
+    pub struct Xdg {
+        inner: Arc<Inner>,
+    }
+
+    struct Inner {
+        app_name: String,
+        desktop_entry: String,
+        on_click: Box<dyn Fn(Clicked) + Send + Sync>,
+        /// Made on first use, with the listener on it.
+        connection: OnceLock<zbus::Connection>,
+        state: Mutex<State>,
+    }
+
+    #[derive(Default)]
+    struct State {
+        /// What is showing: the server's id, and our tag.
+        shown: Vec<(u32, String)>,
+        /// Activation tokens by notification id (`ActivationToken`, which
+        /// comes right before `ActionInvoked`).
+        tokens: Vec<(u32, String)>,
+    }
+
+    impl Xdg {
+        /// Notifications as `app_name`, attributed to the desktop entry
+        /// `desktop_entry` (its file name without `.desktop`); a click
+        /// on one of them calls `on_click`, on the listener's thread.
+        pub fn new(app_name: &str, desktop_entry: &str, on_click: impl Fn(Clicked) + Send + Sync + 'static) -> Xdg {
+            let inner = Inner {
+                app_name: app_name.to_owned(),
+                desktop_entry: desktop_entry.to_owned(),
+                on_click: Box::new(on_click),
+                connection: OnceLock::new(),
+                state: Mutex::new(State::default()),
+            };
+            Xdg { inner: Arc::new(inner) }
+        }
+    }
+
+    impl Inner {
+        fn state(&self) -> std::sync::MutexGuard<'_, State> {
+            self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        fn shown_id(&self, tag: &str) -> Option<u32> {
+            self.state().shown.iter().find(|(_, t)| t == tag).map(|(id, _)| *id)
+        }
+
+        /// The connection, made (blocking, on the caller's thread: a show's
+        /// or a dismissal's own) and its listener started on first use.
+        fn connection(self: &Arc<Self>) -> Option<zbus::Connection> {
+            if let Some(connection) = self.connection.get() {
+                return Some(connection.clone());
+            }
+            let connection = match zbus::block_on(zbus::Connection::session()) {
+                Ok(connection) => connection,
+                Err(e) => {
+                    log::warn!("notifications: no session bus ({e}), so none is shown");
+                    return None;
+                }
+            };
+            let mut fresh = false;
+            let connection = self
+                .connection
+                .get_or_init(|| {
+                    fresh = true;
+                    connection
+                })
+                .clone();
+            if fresh {
+                listen(Arc::downgrade(self), connection.clone());
+            }
+            Some(connection)
+        }
+
+        /// The user clicked notification `id`: its token (sent first, on
+        /// this connection) goes with the tag to the app.
+        fn clicked(&self, id: u32, action: &str) {
+            let (tag, token) = {
+                let mut state = self.state();
+                let Some(tag) = state.shown.iter().find(|(i, _)| *i == id).map(|(_, t)| t.clone()) else { return };
+                let token = state.tokens.iter().position(|(i, _)| *i == id).map(|ix| state.tokens.remove(ix).1);
+                (tag, token)
+            };
+            if action != DEFAULT_ACTION {
+                log::warn!("notification {id}: unknown action {action:?} invoked; nothing done");
+                return;
+            }
+            log::info!("notification {id} clicked; activation token {}", if token.is_some() { "present" } else { "missing" });
+            (self.on_click)(Clicked { tag, token });
+        }
+
+        fn forget(&self, id: u32) {
+            self.state().shown.retain(|(i, _)| *i != id);
+        }
+    }
+
+    /// Hear the interface's signals on `connection`, for good: the click
+    /// (`ActionInvoked`), its token (`ActivationToken`, emitted first) and
+    /// the close (`NotificationClosed`).
+    fn listen(inner: Weak<Inner>, connection: zbus::Connection) {
+        let spawned = std::thread::Builder::new().name("notification-signals".into()).spawn(move || {
+            let run = || -> zbus::Result<()> {
+                zbus::block_on(async {
+                    let dbus = zbus::fdo::DBusProxy::new(&connection).await?;
+                    for member in ["ActivationToken", "ActionInvoked", "NotificationClosed"] {
+                        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(SERVICE)?.member(member)?.build();
+                        dbus.add_match_rule(rule).await?;
+                    }
+                    let mut stream = zbus::MessageStream::from(&connection);
+                    while let Some(message) = stream.next().await {
+                        let Ok(message) = message else { continue };
+                        let Some(inner) = inner.upgrade() else { break };
+                        let header = message.header();
+                        if header.message_type() != zbus::message::Type::Signal || header.interface().is_none_or(|i| i.as_str() != SERVICE) {
+                            continue;
+                        }
+                        match header.member().map(|m| m.as_str()) {
+                            Some("ActivationToken") => {
+                                if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
+                                    let mut state = inner.state();
+                                    state.tokens.retain(|(i, _)| *i != id);
+                                    state.tokens.push((id, token));
+                                }
+                            }
+                            Some("ActionInvoked") => {
+                                if let Ok((id, action)) = message.body().deserialize::<(u32, String)>() {
+                                    inner.clicked(id, &action);
+                                }
+                            }
+                            Some("NotificationClosed") => {
+                                if let Ok((id, _reason)) = message.body().deserialize::<(u32, u32)>() {
+                                    inner.forget(id);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    Ok(())
+                })
+            };
+            if let Err(e) = run() {
+                log::warn!("notifications: their clicks can't be heard ({e}); a click won't open its chat");
+            }
+        });
+        if let Err(e) = spawned {
+            log::warn!("notifications: the listener didn't start ({e}); a click won't open its chat");
+        }
+    }
+
+    /// The spec's hints: the desktop entry (the shell's name and icon for
+    /// us, and the startup sequence of a click) and the picture, as
+    /// `image-path` (a file) or `image-data` (width, height, row stride,
+    /// has alpha, bits per sample, channels, bytes).
+    fn hints<'a>(desktop_entry: &'a str, image: &'a Option<Picture>) -> HashMap<&'static str, Value<'a>> {
+        let mut hints = HashMap::new();
+        hints.insert("desktop-entry", Value::from(desktop_entry));
+        match image {
+            Some(Picture::Path(path)) => {
+                hints.insert("image-path", Value::from(path.to_string_lossy().into_owned()));
+            }
+            Some(Picture::Rgba(rgba)) => {
+                let pixels = StructureBuilder::new()
+                    .add_field(rgba.width as i32)
+                    .add_field(rgba.height as i32)
+                    .add_field((rgba.width * 4) as i32)
+                    .add_field(true)
+                    .add_field(8i32)
+                    .add_field(4i32)
+                    .add_field(rgba.data.clone())
+                    .build();
+                match pixels {
+                    Ok(pixels) => {
+                        hints.insert("image-data", Value::Structure(pixels));
+                    }
+                    Err(e) => log::warn!("notification picture left out: {e}"),
+                }
+            }
+            None => {}
+        }
+        hints
+    }
+
+    impl Notifier for Xdg {
+        fn show(&self, notification: Notification) {
+            let inner = self.inner.clone();
+            // Off the caller's thread: a bus round trip.
+            let spawned = std::thread::Builder::new().name("notification-show".into()).spawn(move || {
+                let Some(connection) = inner.connection() else { return };
+                let replaces = inner.shown_id(&notification.tag).unwrap_or(0);
+                let actions = [DEFAULT_ACTION, DEFAULT_ACTION];
+                let hints = hints(&inner.desktop_entry, &notification.image);
+                let args = (&inner.app_name, replaces, "", &notification.title, &notification.body, &actions[..], &hints, -1i32);
+                match zbus::block_on(connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &args)) {
+                    Ok(reply) => match reply.body().deserialize::<u32>() {
+                        Ok(id) => {
+                            log::info!("notification {id} shown for {}", notification.tag);
+                            let mut state = inner.state();
+                            state.shown.retain(|(i, t)| *i != id && *t != notification.tag);
+                            state.shown.push((id, notification.tag));
+                        }
+                        Err(e) => log::warn!("notification shown for {}, but its id was unreadable ({e}); it can't be replaced or withdrawn", notification.tag),
+                    },
+                    Err(e) => log::warn!("notification for {} not shown: {e}", notification.tag),
+                }
+            });
+            if let Err(e) = spawned {
+                log::warn!("notification not shown: its thread didn't start ({e})");
+            }
+        }
+
+        fn dismiss(&self, tag: &str) {
+            let Some(id) = self.inner.shown_id(tag) else { return };
+            let inner = self.inner.clone();
+            // Closed on the connection that showed it, the only one the
+            // daemon takes that from; off the caller's thread.
+            let spawned = std::thread::Builder::new().name("notification-dismiss".into()).spawn(move || {
+                let Some(connection) = inner.connection() else { return };
+                match zbus::block_on(connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "CloseNotification", &(id))) {
+                    Ok(_) => inner.forget(id),
+                    Err(e) => log::warn!("notification {id} couldn't be withdrawn: {e}"),
+                }
+            });
+            if let Err(e) = spawned {
+                log::warn!("notification {id} not withdrawn: its thread didn't start ({e})");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_notification_avatar_is_a_small_round_cut() {
+        let mut png = Vec::new();
+        let picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 30, 30, 255]));
+        image::DynamicImage::ImageRgba8(picture).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let Some(super::Rgba { width, height, data }) = super::avatar(&png) else {
+            panic!("no avatar");
+        };
+        assert_eq!((width, height), (96, 96));
+        assert_eq!(data.len(), 96 * 96 * 4);
+        let alpha = |x: usize, y: usize| data[(y * 96 + x) * 4 + 3];
+        assert_eq!(alpha(48, 48), 255, "centre opaque");
+        assert_eq!(alpha(0, 0), 0, "corner cut away");
+        assert_eq!(&data[(48 * 96 + 48) * 4..(48 * 96 + 48) * 4 + 3], &[200, 30, 30]);
+        assert!(super::avatar(b"not a picture").is_none());
+    }
+}

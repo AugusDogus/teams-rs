@@ -1,0 +1,30 @@
+[package]
+name = "teams-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "The Teams client's place on the desktop: notifications (XDG over D-Bus) and their sound, the launcher's unread badge, the session's idle time and the desktop entry. Nothing here draws"
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+# A notification's picture (the sender's, cut round) from the cached PNG
+# or JPEG.
+image.workspace = true
+# The notification sound (Teams' own mp3 from its CDN), decoded in Rust
+# and played through the default output device.
+cpal.workspace = true
+symphonia.workspace = true
+tokio.workspace = true
+futures.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Notifications, the launcher badge (a LauncherEntry signal) and the idle
+# time, all on the session bus.
+zbus.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Dock icon's unread badge (NSDockTile's badge label).
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }

@@ -131,10 +131,9 @@ fn queue() -> MutexGuard<'static, Queue> {
     QUEUE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The transcript file a recording directory gets.
-pub fn transcript_path(dir: &Path) -> PathBuf {
-    dir.join("transcript.vtt")
-}
+/// The transcript file a recording directory gets (teams-core's, for the
+/// readers that don't transcribe).
+pub use teams_core::recordings::transcript_path;
 
 fn model_path() -> PathBuf {
     crate::store::data_dir().join("models").join(MODEL_FILE)
