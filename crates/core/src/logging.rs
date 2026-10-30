@@ -96,6 +96,7 @@ mod tests {
 
     #[test]
     fn a_second_app_logs_its_own_crates_to_its_own_file() {
+        crate::store::test_dirs();
         assert_eq!(default_filter(&["teams_rune", "teams_core"]), "teams_rune=info,teams_core=info");
         assert_eq!(path_of("teams-rune.log").file_name().and_then(|n| n.to_str()), Some("teams-rune.log"));
         assert_eq!(path_of("teams-rune.log").with_extension("log.1").file_name().and_then(|n| n.to_str()), Some("teams-rune.log.1"));

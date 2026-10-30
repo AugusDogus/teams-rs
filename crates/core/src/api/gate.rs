@@ -254,6 +254,8 @@ mod tests {
     }
 
     fn client(mode: Mode) -> crate::api::TeamsClient {
+        // The client reads the cache as it starts: the tests' own.
+        crate::store::test_dirs();
         let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "t".into(), user_id: "u".into(), display_name: None };
         let tokens = std::sync::Arc::new(crate::auth::TokenManager::ephemeral(session));
         match mode {

@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -37,6 +39,47 @@ pub fn persists() -> bool {
     !read_only() && std::env::var_os("TEAMS_NO_PERSIST").is_none()
 }
 
+/// The directories [`set_dirs`] put in place of the user's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dirs {
+    pub cache: PathBuf,
+    pub data: PathBuf,
+}
+
+static DIRS: OnceLock<Dirs> = OnceLock::new();
+
+/// A second [`set_dirs`], refused: the directories already in force.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirsAlreadySet(pub Dirs);
+
+impl std::fmt::Display for DirsAlreadySet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the cache and data directories were already set (cache {}, data {}) and are left so; set_dirs is called once per process, before anything reads them",
+            self.0.cache.display(),
+            self.0.data.display()
+        )
+    }
+}
+
+impl std::error::Error for DirsAlreadySet {}
+
+/// Put the cache and data directories at `cache` and `data` for the rest
+/// of the process, in place of `~/.cache/teams-client` and
+/// `~/.local/share/teams-client`: for tests and fixtures, which would
+/// otherwise have to change `HOME` under each other. Set once, before
+/// anything reads them; a second call naming others changes nothing.
+pub fn set_dirs(cache: PathBuf, data: PathBuf) -> Result<(), DirsAlreadySet> {
+    let wanted = Dirs { cache, data };
+    let set = DIRS.get_or_init(|| wanted.clone());
+    if *set == wanted {
+        Ok(())
+    } else {
+        Err(DirsAlreadySet(set.clone()))
+    }
+}
+
 /// `~/.cache/teams-client`, created on demand. Falls back to the working dir
 /// if `$HOME` is unset.
 pub fn cache_dir() -> PathBuf {
@@ -48,6 +91,9 @@ pub fn cache_dir() -> PathBuf {
 /// Where [`cache_dir`] is, without creating it: for a reader that writes
 /// nothing, such as the rune app.
 pub fn cache_root() -> PathBuf {
+    if let Some(dirs) = DIRS.get() {
+        return dirs.cache.clone();
+    }
     let base = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -84,13 +130,104 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// `~/.local/share/teams-client` (or under `$XDG_DATA_HOME`): what the app
 /// keeps for good rather than as a cache, such as its ffmpeg.
 pub fn data_dir() -> PathBuf {
+    let dir = data_root();
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Where [`data_dir`] is, without creating it.
+fn data_root() -> PathBuf {
+    if let Some(dirs) = DIRS.get() {
+        return dirs.data.clone();
+    }
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("teams-client");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
+    base.join("teams-client")
+}
+
+/// The lock the live copy of the app holds, in the cache directory.
+const LIVE_LOCK: &str = "live.lock";
+
+/// Held while this process is the live copy of the app: the one that
+/// writes the cache, drafts and session it shares with any other copy,
+/// and changes the service. Released when dropped, or when the process
+/// ends however it ends.
+#[must_use = "the live lock is released as soon as this is dropped"]
+#[derive(Debug)]
+pub struct LiveLock {
+    _file: std::fs::File,
+    path: PathBuf,
+}
+
+impl LiveLock {
+    /// The lock file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Why [`live_lock`] didn't take the lock.
+#[derive(Debug)]
+pub enum LiveLockError {
+    /// Another process held it for the whole wait: `holder` is the pid it
+    /// wrote there, when it could be read.
+    Held { path: PathBuf, waited: Duration, holder: Option<u32> },
+    /// The lock file couldn't be opened or locked.
+    Io { path: PathBuf, source: std::io::Error },
+}
+
+impl std::fmt::Display for LiveLockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LiveLockError::Held { path, waited, holder } => {
+                let by = holder.map(|pid| format!(" (process {pid})")).unwrap_or_default();
+                write!(f, "another live Teams instance{by} holds {} (waited {:.1} s)", path.display(), waited.as_secs_f64())
+            }
+            LiveLockError::Io { path, source } => write!(f, "couldn't lock {}: {source}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for LiveLockError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LiveLockError::Held { .. } => None,
+            LiveLockError::Io { source, .. } => Some(source),
+        }
+    }
+}
+
+/// Become the live copy of the app: an exclusive `flock` on `live.lock`
+/// in the cache directory, tried until `wait` has passed (once, for
+/// `Duration::ZERO`). Only one process holds it at a time, so two copies
+/// never both write the shared files or change the service; one that
+/// quits (or dies) lets the next take it. The holder writes its pid in
+/// the file, for the error another one gets.
+pub fn live_lock(wait: Duration) -> Result<LiveLock, LiveLockError> {
+    use std::io::{Read as _, Seek as _, Write as _};
+    let path = cache_dir().join(LIVE_LOCK);
+    let io = |source| LiveLockError::Io { path: path.clone(), source };
+    let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(io)?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(source)) => return Err(io(source)),
+        }
+        let waited = start.elapsed();
+        if waited >= wait {
+            let mut text = String::new();
+            let holder = file.read_to_string(&mut text).ok().and_then(|_| text.trim().parse().ok());
+            return Err(LiveLockError::Held { path, waited, holder });
+        }
+        std::thread::sleep(Duration::from_millis(100).min(wait - waited));
+    }
+    // The pid is a note for whoever waits next; the lock holds without it.
+    let _ = file.set_len(0).and_then(|()| file.rewind()).and_then(|()| writeln!(file, "{}", std::process::id()));
+    Ok(LiveLock { _file: file, path })
 }
 
 /// Where a shared video is kept for playback, under a key of the caller's
@@ -109,14 +246,15 @@ pub fn conv_key(conversation_id: &str) -> String {
 }
 
 /// Load and deserialize `name` from the cache, or `None` if absent/unreadable.
+/// Reads create no directory.
 pub fn load<T: DeserializeOwned>(name: &str) -> Option<T> {
-    let bytes = std::fs::read(cache_dir().join(name)).ok()?;
+    let bytes = std::fs::read(cache_root().join(name)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
 /// How long ago the cache entry `name` was written, if it exists.
 pub fn age(name: &str) -> Option<std::time::Duration> {
-    std::fs::metadata(cache_dir().join(name))
+    std::fs::metadata(cache_root().join(name))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
@@ -124,7 +262,7 @@ pub fn age(name: &str) -> Option<std::time::Duration> {
 
 /// How long ago the cached image `key` was written, if it exists.
 pub fn image_age(key: &str) -> Option<std::time::Duration> {
-    std::fs::metadata(img_dir().join(conv_key(key)))
+    std::fs::metadata(img_root().join(conv_key(key)))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
@@ -147,19 +285,24 @@ pub fn save<T: Serialize>(name: &str, value: &T) {
 
 /// `img/` subdirectory for cached image bytes (avatars, message images).
 fn img_dir() -> PathBuf {
-    let dir = cache_dir().join("img");
+    let dir = img_root();
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
 
+/// Where [`img_dir`] is, without creating it: what reads go to.
+fn img_root() -> PathBuf {
+    cache_root().join("img")
+}
+
 /// Raw cached image bytes for `key`, or `None` if not cached.
 pub fn load_image(key: &str) -> Option<Vec<u8>> {
-    std::fs::read(img_dir().join(conv_key(key))).ok()
+    std::fs::read(img_root().join(conv_key(key))).ok()
 }
 
 /// Where `key`'s image is kept, when it is (see `save_image`).
 pub fn image_path(key: &str) -> Option<PathBuf> {
-    let path = img_dir().join(conv_key(key));
+    let path = img_root().join(conv_key(key));
     path.is_file().then_some(path)
 }
 
@@ -241,12 +384,70 @@ mod tests {
 
     #[test]
     fn a_read_only_process_does_not_persist() {
+        let root = test_dirs();
         let _serial = READ_ONLY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let no_persist = std::env::var_os("TEAMS_NO_PERSIST").is_some();
+        save("written.json", &vec![1, 2]);
         set_read_only(true);
         assert!(read_only());
         assert!(!persists());
+        save("withheld.json", &vec![3]);
         set_read_only(false);
         assert!(!read_only());
-        assert_eq!(persists(), std::env::var_os("TEAMS_NO_PERSIST").is_none());
+        assert_eq!(persists(), !no_persist);
+        if !no_persist {
+            assert_eq!(load::<Vec<i32>>("written.json"), Some(vec![1, 2]));
+            assert!(root.join("cache/written.json").is_file());
+        }
+        assert!(!root.join("cache/withheld.json").exists());
     }
+
+    #[test]
+    fn the_dirs_set_are_used_and_a_second_set_changes_nothing() {
+        let root = test_dirs();
+        assert_eq!(cache_root(), root.join("cache"));
+        assert_eq!(data_dir(), root.join("data"));
+        assert!(root.join("data").is_dir());
+        assert!(set_dirs(root.join("cache"), root.join("data")).is_ok(), "the same dirs again");
+        let refused = set_dirs(root.join("elsewhere"), root.join("data"));
+        assert_eq!(refused, Err(DirsAlreadySet(Dirs { cache: root.join("cache"), data: root.join("data") })));
+        assert_eq!(cache_root(), root.join("cache"));
+    }
+
+    #[test]
+    fn one_process_at_a_time_holds_the_live_lock() {
+        let root = test_dirs();
+        let held = live_lock(Duration::ZERO).expect("the lock is free");
+        assert_eq!(held.path(), root.join("cache/live.lock"));
+        // flock locks per open file, so a second open in this process
+        // contends as another process would.
+        match live_lock(Duration::ZERO) {
+            Err(LiveLockError::Held { holder, .. }) => assert_eq!(holder, Some(std::process::id())),
+            other => panic!("taken twice: {other:?}"),
+        }
+        let started = Instant::now();
+        match live_lock(Duration::from_millis(300)) {
+            Err(e @ LiveLockError::Held { .. }) => assert!(e.to_string().starts_with("another live Teams instance (process "), "{e}"),
+            other => panic!("taken twice: {other:?}"),
+        }
+        assert!(started.elapsed() >= Duration::from_millis(300), "gave up before the wait was over");
+        drop(held);
+        assert!(live_lock(Duration::ZERO).is_ok(), "free again once dropped");
+    }
+}
+
+/// The test binary's cache and data directories, under the system's temp
+/// dir: set once ([`set_dirs`]) by whichever test asks first, so no test
+/// touches the cache of the user running them.
+#[cfg(test)]
+pub(crate) fn test_dirs() -> &'static Path {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = std::env::temp_dir().join(format!("teams-core-tests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        if let Err(e) = set_dirs(root.join("cache"), root.join("data")) {
+            panic!("{e}");
+        }
+        root
+    })
 }
