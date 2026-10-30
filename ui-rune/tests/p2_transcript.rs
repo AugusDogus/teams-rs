@@ -6,8 +6,9 @@
 //! turns accent under the pointer, and a jump says when its message is
 //! further back; the message menu opens from the bubble only, and its
 //! emoji picker where it was; names in the lists can be selected; video
-//! cards have their tooltips; and a recap's title blurs the names in it
-//! in streamer mode. All offline.
+//! cards have their tooltips; a recap's title blurs the names in it in
+//! streamer mode; and the thread panel slides open over Settings' Panel
+//! animations. All offline.
 
 use rune::{ElementInfo, Runtime};
 use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENT_POST, channel, element, fixture_me, fixtures, reacted, settle, showcase, tap};
@@ -308,6 +309,38 @@ fn in_streamer_mode_a_recaps_title_blurs_the_names_in_it() {
     let texts: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{panel}/")) && e.text.is_some()).collect();
     assert!(texts.iter().all(|e| !e.text.as_deref().unwrap_or_default().contains("Lena Hoffmann")), "the name never in the clear");
     assert!(texts.iter().any(|e| e.blur > 0.0 && e.text.as_deref().is_some_and(|t| t.split(' ').count() == 2)), "drawn as a name, blurred");
+}
+
+#[test]
+fn the_thread_panel_slides_open_over_the_panel_animations_length() {
+    // A second long, so the slide is plain against rune's own springs.
+    let mut s = channel();
+    s.m.prefs.panel_animation_ms = 1000;
+    let mut rt = shown(s);
+    let full = rt.state.ui.thread_w;
+    assert_eq!(element(&rt, "thread-slot").rect[2], 0.0, "there, of no width, while no thread is open");
+    let main = element(&rt, "chat-main").rect[2];
+    tap(&mut rt, &format!("th-{INCIDENT_POST}"));
+    wait(&mut rt, 0.05);
+    let (slot, beside) = (element(&rt, "thread-slot").rect[2], element(&rt, "chat-main").rect[2]);
+    assert!(slot > 0.0 && slot < full, "on its way: {slot} of {full}");
+    assert!(beside < main && beside > main - full, "the channel narrowing as it comes: {beside}");
+    // The header rides the panel's leading edge.
+    let (header, edge) = (element(&rt, "thread-header").rect[0], element(&rt, "thread-slot").rect[0]);
+    assert!((header - edge - 1.0).abs() < 1.0, "header {header} edge {edge}");
+    wait(&mut rt, 0.45);
+    let slot = element(&rt, "thread-slot").rect[2];
+    assert!(slot < full - 0.5, "still easing in at half its length: {slot}");
+    settle(&mut rt);
+    assert!((element(&rt, "thread-slot").rect[2] - full).abs() < 0.5, "open");
+
+    // Panel animations off: at once.
+    let mut s = channel();
+    s.m.prefs.panel_animation_ms = 0;
+    let mut rt = shown(s);
+    tap(&mut rt, &format!("th-{INCIDENT_POST}"));
+    rt.frame(1.0 / 60.0);
+    assert!((element(&rt, "thread-slot").rect[2] - rt.state.ui.thread_w).abs() < 0.5, "open at once");
 }
 
 #[test]

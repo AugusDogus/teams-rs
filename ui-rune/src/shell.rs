@@ -63,7 +63,7 @@ impl Shell {
 
 /// The panel slide: the GPUI app's `motion::panel()`, `ms` long (Settings >
 /// Appearance > Panel animations; 0 is at once), on its ease-out.
-fn slide(tx: &mut Tx, ms: u16) {
+pub(crate) fn slide(tx: &mut Tx, ms: u16) {
     if ms == 0 {
         return tx.instant();
     }

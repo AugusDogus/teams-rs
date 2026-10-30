@@ -105,9 +105,23 @@ impl Teams {
     /// at its newest reply, and when we follow it, its replies are read
     /// (the GPUI app's pill).
     pub fn open_thread_from_pill(&mut self, root: &str, tx: &mut Tx) {
+        let was_open = self.thread_open();
         self.open_thread(root);
+        self.thread_slides_open(was_open, tx);
         tx.scroll_to_bottom_instant(Pane::Thread.transcript_key());
         self.mark_thread_read_if_followed(root);
+    }
+
+    /// A press that may have opened the panel (shut before it, `was_open`
+    /// false): it slides open as the sidebar does, the channel narrowing
+    /// beside it, over Settings' Panel animations (the GPUI app's
+    /// `thread_slide`; another thread taking an open panel's place
+    /// doesn't slide).
+    pub fn thread_slides_open(&self, was_open: bool, tx: &mut Tx) {
+        if !was_open && self.thread_open() {
+            tx.animated();
+            crate::shell::slide(tx, self.m.read().prefs.panel_animation_ms);
+        }
     }
 
     /// Close the thread panel (the GPUI app's `set_open_thread(None)`): its
@@ -260,12 +274,19 @@ pub fn chat_area(s: &Teams, area_w: f32) -> El {
     let t = Look::current();
     let area = row().key("chat-area").w_full().grow(1.0).min_h(0.0).on_layout(|s: &mut Teams, r| s.ui.chat_area_w = r[2]);
     let main = col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main));
+    // The panel's slot is there while no thread is open, of no width, so the
+    // panel slides open from the area's edge, riding its slot's leading
+    // edge at its own width (`Teams::thread_slides_open`), as the sidebar
+    // does in its slot.
+    let slot = col().key("thread-slot").h_full();
     let area = match s.thread_root() {
-        None => area.child(main),
-        Some(root) if takes_the_area(area_w, s.ui.thread_w) => area.child(covered(main)).child(panel(s, &root, area_w, Placement::Whole, &t).pin(Some(0.0), Some(0.0), None, Some(0.0))),
+        None => area.child(main).child(slot.w(0.0)),
+        Some(root) if takes_the_area(area_w, s.ui.thread_w) => {
+            area.child(covered(main)).child(slot.w(area_w).pin(Some(0.0), Some(0.0), None, Some(0.0)).child(panel(s, &root, area_w, Placement::Whole, &t)))
+        }
         Some(root) => {
             let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
-            area.child(main).child(panel(s, &root, s.ui.thread_w, Placement::Beside { cap }, &t))
+            area.child(main).child(slot.w(s.ui.thread_w).child(panel(s, &root, s.ui.thread_w, Placement::Beside { cap }, &t)))
         }
     };
     // The same tree whatever is over it (rune's nodes are known by their

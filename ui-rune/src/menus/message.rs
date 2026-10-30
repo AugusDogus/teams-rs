@@ -143,9 +143,12 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
         }));
     }
     let id = m.msg_id.clone();
-    panel = panel.child(menu::row_of(&t, "msg-menu-reply", "Reply").on_press(move |s: &mut Teams| {
+    panel = panel.child(menu::row_of(&t, "msg-menu-reply", "Reply").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
         s.close_layer(Layer::MsgMenu);
+        // A channel post's thread opens, sliding open.
+        let was_open = s.thread_open();
         s.start_reply(pane, &id);
+        s.thread_slides_open(was_open, tx);
     }));
     if from_me {
         let id = m.msg_id.clone();

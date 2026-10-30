@@ -191,7 +191,13 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
     }
     r = r.child(button(react_key(msg)).child(icon(&icons::SMILE_PLUS, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::react_from_bar)));
     r = r.child(el().w(1.0).h(16.0).self_center().fill(t.border));
-    r = r.child(button("bar-reply".into()).child(icon(&icons::REPLY, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::start_reply)));
+    // A channel post's Reply opens its thread, which slides open.
+    let reply = on(msg, Teams::start_reply);
+    r = r.child(button("bar-reply".into()).child(icon(&icons::REPLY, 15.0).color(t.secondary)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        let was_open = s.thread_open();
+        reply(s, tx);
+        s.thread_slides_open(was_open, tx);
+    }));
     r = r.child(button("bar-forward".into()).child(icon(&icons::FORWARD, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::start_forward)));
     if bar.own {
         r = r.child(button("bar-edit".into()).child(icon(&icons::PENCIL, 14.0).color(t.secondary)).on_press_tx(on(msg, Teams::start_edit)));
