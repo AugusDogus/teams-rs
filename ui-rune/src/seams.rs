@@ -6,7 +6,7 @@
 //!
 //! - M5 (composer and send): `begin_reply`, `begin_edit`, `ask_delete`,
 //!   `forward_to`, `start_group_draft`.
-//! - M7's search palette: `start_forward`.
+//! - M7's search palette: `start_forward`, `open_add_people`.
 //! - M8 (reactions): `toggle_reaction`, `open_reaction_picker`,
 //!   `quick_reactions`.
 //! - M10 (calendar): `open_new_event`. M11 (settings): `open_settings`.
@@ -41,6 +41,13 @@ impl Teams {
     /// to forward it to (the GPUI app's `start_forward`). The palette's.
     pub fn start_forward(&mut self, pane: Pane, msg_id: &str) {
         log::debug!("forward {msg_id} in {pane:?}: the palette's");
+    }
+
+    /// Add people to `conv` (the members' Add people, a 1:1's button): the
+    /// palette on people for it (the GPUI app's `open_add_people`). The
+    /// palette's.
+    pub fn open_add_people(&mut self, conv: &str) {
+        log::debug!("add people to {conv}: the palette's");
     }
 
     /// Forward message `msg_id` of conversation `from` to `conv` (the GPUI

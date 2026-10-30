@@ -59,8 +59,10 @@ impl Teams {
         let changed = match result {
             Ok(entries) => {
                 let me = self.m.me.mri();
+                // My status message and work location, for the avatar menu.
+                let mine = entries.iter().find(|e| e.mri == me).is_some_and(|mine| self.note_my_presence(mine.presence.as_ref()));
                 // Every entry applied, whichever changed.
-                entries.into_iter().fold(false, |changed, e| self.set_presence(&e.mri, e.presence.and_then(|p| p.shown_availability()), &me) | changed)
+                entries.into_iter().fold(mine, |changed, e| self.set_presence(&e.mri, e.presence.and_then(|p| p.shown_availability()), &me) | changed)
             }
             Err(e) => {
                 log::warn!("presence: {e:#}");
@@ -81,6 +83,17 @@ impl Teams {
         }
         let me = self.m.me.mri();
         people.into_iter().fold(false, |changed, p| self.set_presence(&p.mri, p.presence.shown_availability(), &me) | changed)
+    }
+
+    /// My status message and work location, from my presence. Whether
+    /// either changed.
+    fn note_my_presence(&mut self, presence: Option<&teams_core::api::models::Presence>) -> bool {
+        let note = presence.and_then(|p| p.note.as_ref()).map(|n| teams_core::util::html_to_text(&n.message).trim().to_owned()).filter(|n| !n.is_empty());
+        let location = presence.and_then(|p| p.work_location.as_ref()).and_then(|w| w.location.clone());
+        let people = &mut self.m.people;
+        let changed = people.my_note != note || people.my_location != location;
+        (people.my_note, people.my_location) = (note, location);
+        changed
     }
 
     /// `mri` shows as `availability` (`me` is mine). Whether it changed.

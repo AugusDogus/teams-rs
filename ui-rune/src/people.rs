@@ -19,6 +19,10 @@ pub struct People {
     pub presence: HashMap<String, String>,
     /// Mine.
     pub mine: Option<String>,
+    /// My status message, as text, and my work location ("Office",
+    /// "Remote"), when set: the avatar menu shows them.
+    pub my_note: Option<String>,
+    pub my_location: Option<String>,
     /// Those whose presence the window shows now: the people of the
     /// sidebar rows in view, and the open chat's.
     pub visible: Vec<String>,

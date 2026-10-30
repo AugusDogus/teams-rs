@@ -3,9 +3,9 @@
 //! a folded sidebar back, the title (the open chat's, or the view's), and
 //! beside a chat's title what the GPUI app has there: a person's presence
 //! (its dot and label) with Call and Add people, a channel's Files, a
-//! group's member count.
-//! Those buttons need later work and do nothing yet. The window's own
-//! buttons are the system frame's.
+//! group's member count, which opens its members, and Add people, which
+//! opens the palette on a new group. Call and Files need later work and do
+//! nothing yet. The window's own buttons are the system frame's.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text};
 use teams_model::{AppView, ChatVm};
@@ -61,7 +61,8 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
             .child(col().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, t)))
             .child(text(crate::people::label(availability)).key("dm-presence-label").font(look::SMALL).color(t.tertiary));
         let call = small_button("dm-call-btn", &icons::PHONE, t).ml(6.0);
-        let add = small_button("dm-add-people-btn", &icons::USERS, t);
+        let conv = chat.id.clone();
+        let add = small_button("dm-add-people-btn", &icons::USERS, t).on_press(move |s: &mut Teams| s.open_add_people(&conv));
         return Some(row().ml(10.0).gap(6.0).items_center().child(presence).child(call).child(add));
     }
     if chat.group_id.is_some() && s.m.sidebar.team_of(&chat.id).is_some() {
@@ -70,7 +71,7 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
     if chat.member_ids.len() < 2 {
         return None;
     }
-    Some(labelled("members-count", &icons::USERS, 14.0, format!("{}", chat.member_ids.len() + 1), t))
+    Some(labelled("members-count", &icons::USERS, 14.0, format!("{}", chat.member_ids.len() + 1), t).on_press(|s: &mut Teams| s.open_members_menu(Pane::Main)))
 }
 
 /// A 24 pt icon button.

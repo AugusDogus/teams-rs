@@ -1,17 +1,22 @@
 //! The menus and dialogs over the window, each a layer of the stack
 //! (`layers.rs`), as the GPUI app's: a sidebar row's (`sidebar`), a
-//! message's and a link's (`message`), and the dialogs they open
-//! (`dialogs`). Their looks are `crate::menu`'s; their writes go through
-//! the gate in `crate::notice`.
+//! message's and a link's (`message`), an open group's members
+//! (`members`), my presence's and its duration (`presence`), and the
+//! dialogs they open (`dialogs`). Their looks are `crate::menu`'s; their
+//! writes go through the gate in `crate::notice`.
 
 pub mod dialogs;
+pub mod members;
 pub mod message;
+pub mod presence;
 pub mod sidebar;
 
 use rune::TextEdit;
 
 pub use dialogs::{AddMemberDialog, HistoryShare, NewSectionDialog, RenameDialog};
+pub use members::MembersMenu;
 pub use message::{LinkMenu, MsgMenu};
+pub use presence::{AVAILABILITIES, DurationDraft, PresenceDuration, PresenceMenu, PresenceSub};
 pub use sidebar::{MenuTarget, NotifyLevel, SidebarMenu, SubMenu};
 
 use crate::notice::Notice;
@@ -25,10 +30,12 @@ pub struct MenusUi {
     pub rename: TextEdit,
     /// The new section dialog's name.
     pub section: TextEdit,
+    /// The avatar menu's status message, while it is edited.
+    pub status_note: TextEdit,
 }
 
 impl Default for MenusUi {
     fn default() -> MenusUi {
-        MenusUi { notice: None, rename: TextEdit::new(""), section: TextEdit::new("") }
+        MenusUi { notice: None, rename: TextEdit::new(""), section: TextEdit::new(""), status_note: TextEdit::new("") }
     }
 }

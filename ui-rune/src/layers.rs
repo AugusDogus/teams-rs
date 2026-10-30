@@ -40,15 +40,15 @@ pub struct Layers {
     /// A link's menu (`link_menu`).
     pub link_menu: Option<crate::menus::LinkMenu>,
     /// My presence's menu from the footer (`presence_menu`).
-    pub presence_menu: Option<NotYet>,
+    pub presence_menu: Option<crate::menus::PresenceMenu>,
     /// How long a presence lasts (`duration_dialog`).
-    pub duration_dialog: Option<NotYet>,
+    pub duration_dialog: Option<crate::menus::DurationDraft>,
     /// An open group's members (`members_menu`).
-    pub members_menu: Option<NotYet>,
+    pub members_menu: Option<crate::menus::MembersMenu>,
     /// A person's card (`profile_card`).
-    pub profile_card: Option<NotYet>,
+    pub profile_card: Option<crate::profile::ProfileCard>,
     /// A person's place in the organization (`org_modal`).
-    pub org_modal: Option<NotYet>,
+    pub org_modal: Option<crate::profile::OrgModal>,
     /// Renaming a group (`rename_dialog`).
     pub rename_dialog: Option<crate::menus::RenameDialog>,
     /// Adding someone to a group (`add_member_dialog`).
@@ -221,6 +221,7 @@ impl Teams {
             Layer::Lightbox => self.lightbox_closed(),
             // A dialog's field, or the status message's, lets the
             // keyboard go with it.
+            Layer::PresenceMenu => self.ui.menus.status_note.focused = false,
             Layer::RenameDialog => self.ui.menus.rename.focused = false,
             Layer::NewSectionDialog => self.ui.menus.section.focused = false,
             _ => {}
@@ -251,10 +252,14 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         Layer::MsgMenu => s.ui.layers.msg_menu.as_ref().map(|m| crate::menus::message::view(s, m)),
         Layer::SidebarMenu => s.ui.layers.sidebar_menu.as_ref().map(|m| crate::menus::sidebar::view(s, m)),
         Layer::LinkMenu => s.ui.layers.link_menu.as_ref().map(crate::menus::message::link_view),
+        Layer::PresenceMenu => s.ui.layers.presence_menu.as_ref().map(|m| crate::menus::presence::view(s, m)),
+        Layer::DurationDialog => s.ui.layers.duration_dialog.as_ref().map(crate::menus::presence::duration_view),
+        Layer::MembersMenu => s.ui.layers.members_menu.as_ref().map(|m| crate::menus::members::view(s, m)),
+        Layer::ProfileCard => s.ui.layers.profile_card.as_ref().map(|p| crate::profile::view(s, p)),
+        Layer::OrgModal => s.ui.layers.org_modal.as_ref().map(|m| crate::profile::org::view(s, m, size[1])),
         Layer::RenameDialog => s.ui.layers.rename_dialog.as_ref().map(|_| crate::menus::dialogs::rename_view(s)),
         Layer::AddMemberDialog => s.ui.layers.add_member_dialog.as_ref().map(crate::menus::dialogs::add_member_view),
         Layer::NewSectionDialog => s.ui.layers.new_section_dialog.as_ref().map(|d| crate::menus::dialogs::new_section_view(s, d)),
-        Layer::PresenceMenu | Layer::DurationDialog | Layer::MembersMenu | Layer::ProfileCard | Layer::OrgModal => None,
 
         // M8.
         Layer::Lightbox => crate::media::lightbox::view(s, size),

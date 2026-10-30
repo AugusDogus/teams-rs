@@ -45,6 +45,8 @@ pub struct Model {
     /// last saved it (`read-horizons.json`, read only) and the service has
     /// told since.
     pub read_horizons: HashMap<String, i64>,
+    /// People's cards and org charts, as the service gave them.
+    pub cards: crate::profile::Cards,
     /// The signed-in user's tenant (empty offline): a channel's link names
     /// it.
     pub tenant: String,
@@ -201,6 +203,7 @@ impl Teams {
                 media,
                 people: Default::default(),
                 read_horizons,
+                cards: Default::default(),
                 tenant: String::new(),
             },
             ui: WinUi {
@@ -254,10 +257,16 @@ impl Teams {
     /// end). The conversation already open is left where the reader is,
     /// as the GPUI app's `select_conversation` leaves it.
     pub fn select(&mut self, pane: Pane, id: &str, tx: &mut Tx) {
+        self.select_titled(pane, id, None, tx);
+    }
+
+    /// [`Teams::select`], titled `title` when the sidebar doesn't list it
+    /// (a person's new 1:1, a found message's chat).
+    pub fn select_titled(&mut self, pane: Pane, id: &str, title: Option<String>, tx: &mut Tx) {
         if self.open_id(pane) == Some(id) {
             return;
         }
-        self.open(pane, id, None);
+        self.open(pane, id, title);
         if self.m.sidebar.set_unread(id, false) {
             self.refresh_sidebar();
         }

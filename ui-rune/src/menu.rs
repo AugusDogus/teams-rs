@@ -31,6 +31,8 @@ pub const NOTE: TextStyle = TextStyle::new(12.0, 400.0).lh(19.4);
 pub enum Place {
     /// Its top-left corner at a window point (where a press landed).
     At(f32, f32),
+    /// Beside the element keyed `key` (drawn before it), `gap` points off.
+    By { key: String, side: Side, align: Align, gap: f32 },
 }
 
 /// `e` on the glass menus, pickers and cards float on.
@@ -109,6 +111,11 @@ pub fn separator(t: &Look) -> El {
     el().w_full().h(1.0).my(3.0).fill(t.border)
 }
 
+/// A small heading over a group of rows (a count, a section's name).
+pub fn heading(t: &Look, label: impl Into<String>) -> El {
+    col().px(10.0).pt(6.0).pb(4.0).child(text(label.into()).font(HEADING).color(t.tertiary))
+}
+
 /// A popover: `panel` (keyed `key`) placed by `place`, and `extra` (its
 /// open submenu, anchored to a row inside it) after it, over a
 /// transparent backdrop that takes Escape and closes the topmost layer on
@@ -126,6 +133,7 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>) -> El {
             backdrop = backdrop.child(el().key(point.clone()).absolute(x, y).size(0.0, 0.0));
             (point, Side::Bottom, Align::Start, 0.0)
         }
+        Place::By { key, side, align, gap } => (key, side, align, gap),
     };
     // A press on the panel itself (its padding) is its own.
     backdrop.child(panel.key(key).on_press(|_: &mut Teams| {}).anchored_fit(anchor, side, align, gap)).children(extra)

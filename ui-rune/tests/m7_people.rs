@@ -1,0 +1,277 @@
+//! People over the synthetic fixtures, offline: a group's members from
+//! its member count, my presence's menu from the footer, a person's card
+//! from their avatar and the organization view from it, and the dialogs
+//! they open. Every write is held with its notice.
+
+use rune::{Key, Mods, Runtime};
+use teams_core::api::{OrgChart, OrgPerson, PeopleCard};
+use teams_rune::testing::{self, element, fixture_me, fixtures, press, settle, tap};
+use teams_rune::{Held, HistoryShare, Layer, OrgTab, Pane, PresenceSub, Teams};
+
+const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
+/// Lena's last message in the design review.
+const LENA_LAST: &str = "1793185380031";
+
+fn shown() -> Runtime<Teams> {
+    let mut s = fixtures();
+    s.m.me = fixture_me();
+    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+    }
+    s.m.people.presence.insert("fx-sam".to_owned(), "Busy".to_owned());
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    rt
+}
+
+fn notice(rt: &Runtime<Teams>) -> String {
+    element(rt, "notice-text").text.unwrap_or_default()
+}
+
+fn hover(rt: &mut Runtime<Teams>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_move(x, y);
+    settle(rt);
+}
+
+/// A tap on the element keyed `key` once it is scrolled into view.
+fn tap_shown(rt: &mut Runtime<Teams>, key: &str) {
+    let k = key.to_owned();
+    rt.update(move |_, tx| tx.scroll_into_view(k.clone()));
+    settle(rt);
+    tap(rt, key);
+    settle(rt);
+}
+
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let at = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{at}/"))).filter_map(|e| e.text).collect()
+}
+
+#[test]
+fn the_member_count_lists_the_group_and_its_changes_are_held() {
+    let mut rt = shown();
+    tap(&mut rt, "members-count");
+    settle(&mut rt);
+    let menu = rt.state.ui.layers.members_menu.clone().expect("the members");
+    assert_eq!(menu.conv, DESIGN_REVIEW);
+    let members: Vec<String> = testing::keys(&rt, "member-fx").into_iter().collect();
+    assert_eq!(members, ["member-fx-me", "member-fx-lena", "member-fx-mira", "member-fx-sam"], "me first, then by name");
+    let names = texts_in(&rt, "members-list");
+    for name in ["Alex Fixture (you)", "Lena Hoffmann", "Mira Okafor", "Sam Adeyemi"] {
+        assert!(names.contains(&name.to_owned()), "{name} in {names:?}");
+    }
+    assert!(rt.find("members-menu").is_some() && texts_in(&rt, "members-menu").contains(&"4 members".to_owned()));
+    for row in ["members-add", "members-rename", "members-leave"] {
+        assert!(rt.find(row).is_some(), "{row}");
+    }
+    // Asked for the members' presence as it opened.
+    assert!(rt.state.m.people.visible.iter().any(|id| id == "fx-lena"));
+
+    // Hovering a member shows the way to take them out; it is a write.
+    assert!(rt.find("member-remove-fx-sam").is_none());
+    hover(&mut rt, "member-fx-sam");
+    tap(&mut rt, "member-remove-fx-sam");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.members_menu.is_none());
+    assert_eq!(notice(&rt), Held::Offline.notice("Removing someone from a chat"));
+
+    // Leave asks twice.
+    tap(&mut rt, "members-count");
+    tap(&mut rt, "members-leave");
+    settle(&mut rt);
+    assert_eq!(texts_in(&rt, "members-leave"), ["Leave the chat? Click again"]);
+    tap(&mut rt, "members-leave");
+    settle(&mut rt);
+    assert_eq!(notice(&rt), Held::Offline.notice("Leaving a chat"));
+}
+
+#[test]
+fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
+    let mut rt = shown();
+    tap(&mut rt, "members-count");
+    tap(&mut rt, "members-rename");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.rename_dialog.is_some() && rt.state.ui.layers.members_menu.is_none());
+    assert_eq!(rt.state.ui.menus.rename.text, "Design review", "the group's name to start from");
+    assert!(element(&rt, "rename-field").focused);
+    press(&mut rt, Key::Text(" 2".to_owned()), Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.rename_dialog.is_none());
+    assert_eq!(notice(&rt), Held::Offline.notice("Naming a group"));
+
+    let ruth = teams_core::api::models::Person { object_id: "fx-ruth".into(), display_name: "Ruth Mbeki".into(), email: None };
+    rt.update(move |s, _| s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), ruth.clone()));
+    settle(&mut rt);
+    assert_eq!(element(&rt, "dialog-title").text.as_deref(), Some("Add Ruth Mbeki to the chat"));
+    tap(&mut rt, "hist-days");
+    tap(&mut rt, "hist-more");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(8)));
+    tap(&mut rt, "hist-all");
+    assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::All));
+    tap(&mut rt, "add-member-add");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.add_member_dialog.is_none());
+    assert_eq!(notice(&rt), Held::Offline.notice("Adding someone to a chat"));
+}
+
+#[test]
+fn my_avatar_opens_my_presence_and_each_choice_is_held() {
+    let mut rt = shown();
+    tap(&mut rt, "me-avatar");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.presence_menu.is_some());
+    for row in ["presence-status", "presence-note", "presence-location", "presence-sign-out"] {
+        assert!(rt.find(row).is_some(), "{row}");
+    }
+    // Over the footer, the avatar under it.
+    let (panel, avatar) = (element(&rt, "presence-menu").rect, element(&rt, "me-avatar").rect);
+    assert!(panel[1] + panel[3] <= avatar[1], "above the avatar: {panel:?} {avatar:?}");
+    hover(&mut rt, "presence-status");
+    assert_eq!(rt.state.ui.layers.presence_menu.as_ref().and_then(|m| m.sub), Some(PresenceSub::Status));
+    tap(&mut rt, "presence-choice-Busy");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.presence_menu.is_none());
+    assert_eq!(notice(&rt), Held::Offline.notice("Setting your status"));
+
+    // Duration: the dialog, its Done held.
+    tap(&mut rt, "me-avatar");
+    hover(&mut rt, "presence-status");
+    tap(&mut rt, "presence-duration");
+    settle(&mut rt);
+    let draft = rt.state.ui.layers.duration_dialog.expect("the duration dialog");
+    assert_eq!(draft.availability, "Busy", "the current status, else Busy");
+    tap(&mut rt, "duration-status-DoNotDisturb");
+    tap(&mut rt, "duration-for-4");
+    assert_eq!(rt.state.ui.layers.duration_dialog.map(|d| d.availability), Some("DoNotDisturb"));
+    tap(&mut rt, "duration-done");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.duration_dialog.is_none());
+
+    // The status message is typed in the menu; Return saves (held).
+    tap(&mut rt, "me-avatar");
+    tap(&mut rt, "presence-note");
+    settle(&mut rt);
+    assert!(element(&rt, "presence-note-field").focused);
+    press(&mut rt, Key::Text("Lunch".to_owned()), Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(notice(&rt), Held::Offline.notice("Setting your status message"));
+    assert_eq!(rt.state.ui.layers.presence_menu.as_ref().map(|m| m.editing), Some(false));
+    // Escape in the field closes the menu, as the GPUI app's does.
+    tap(&mut rt, "presence-note");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.presence_menu.is_none());
+
+    // Signing out is never this copy's to do here.
+    tap(&mut rt, "me-avatar");
+    tap(&mut rt, "presence-sign-out");
+    settle(&mut rt);
+    assert_eq!(notice(&rt), Held::Offline.notice("Signing out"));
+}
+
+fn lena_card() -> PeopleCard {
+    PeopleCard {
+        name: "Lena Hoffmann".into(),
+        title: "Senior Product Designer".into(),
+        department: "Design Systems".into(),
+        email: "lena@example.com".into(),
+        phone: "+1 555 0100".into(),
+        manager_name: "Ruth Mbeki".into(),
+        work_start: "09:00:00.0000000".into(),
+        work_end: "17:30:00.0000000".into(),
+        ..PeopleCard::default()
+    }
+}
+
+fn person(id: &str, name: &str) -> OrgPerson {
+    OrgPerson { id: id.into(), name: name.into(), title: "Designer".into(), ..OrgPerson::default() }
+}
+
+#[test]
+fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
+    let mut rt = shown();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    tap(&mut rt, &format!("pa-{LENA_LAST}"));
+    settle(&mut rt);
+    let card = rt.state.ui.layers.profile_card.clone().expect("Lena's card");
+    assert_eq!((card.user_id.as_str(), card.name.as_str()), ("fx-lena", "Lena Hoffmann"));
+    assert!(rt.find("profile-skeleton").is_some(), "bars until the card's answer is in (offline, never)");
+    let (panel, avatar) = (element(&rt, "profile-card").rect, element(&rt, &format!("pa-{LENA_LAST}")).rect);
+    assert!(panel[1] >= avatar[1] + avatar[3] || panel[1] + panel[3] <= avatar[1], "beside the avatar, not over it: {panel:?} {avatar:?}");
+
+    rt.update(|s, _| {
+        s.on_people_card("fx-lena", Ok(lena_card()));
+    });
+    settle(&mut rt);
+    assert!(rt.find("profile-skeleton").is_none() && rt.find("profile-contact").is_some());
+    assert_eq!(element(&rt, "profile-title").text.as_deref(), Some("Senior Product Designer"));
+    let contact = texts_in(&rt, "profile-contact");
+    for line in ["Contact", "lena@example.com", "+1 555 0100", "Reports to Ruth Mbeki"] {
+        assert!(contact.contains(&line.to_owned()), "{line} in {contact:?}");
+    }
+    assert!(texts_in(&rt, "profile-facts").iter().any(|l| l.starts_with("Work hours: 9:00 AM - 5:30 PM")));
+    tap(&mut rt, "profile-copy-email");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("lena@example.com"));
+    assert!(rt.state.m.cards.copied.is_some(), "a tick for a moment");
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.m.cards.copied.is_none(), "{:?} at {}", rt.state.m.cards.copied, rt.state.ui.clock.now());
+
+    // Org: the view on her, over the window; her card goes. Offline the
+    // chart never comes, and the view says so (no spinner turning).
+    tap(&mut rt, "profile-org");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.profile_card.is_none());
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::OrgModal));
+    assert_eq!(texts_in(&rt, "org-modal-body"), ["The org chart didn't load."]);
+    let chart = OrgChart {
+        chain: vec![person("fx-ada", "Ada Brennan"), person("fx-kenji", "Kenji Watanabe"), person("fx-ruth", "Ruth Mbeki")],
+        person: person("fx-lena", "Lena Hoffmann"),
+        directs: vec![person("fx-theo", "Theo Grant")],
+        works_with: (0..6).map(|i| person(&format!("fx-w{i}"), &format!("Worker {i}"))).collect(),
+    };
+    rt.update(move |s, _| {
+        s.m.cards.orgs.insert("fx-lena".into(), chart);
+    });
+    settle(&mut rt);
+    // The nearest two managers, the rest folded; her; her report.
+    assert!(rt.find("org-chain-more").is_some() && rt.find("org-card-fx-ada").is_none());
+    for card in ["org-card-fx-kenji", "org-card-fx-ruth", "org-card-fx-lena", "org-card-fx-theo", "org-works-fx-w0", "org-works-fx-w3"] {
+        assert!(rt.find(card).is_some(), "{card}");
+    }
+    assert!(rt.find("org-works-fx-w4").is_none(), "four a page");
+    tap_shown(&mut rt, "org-works-next");
+    settle(&mut rt);
+    assert!(rt.find("org-works-fx-w4").is_some());
+    tap_shown(&mut rt, "org-chain-more");
+    settle(&mut rt);
+    assert!(rt.find("org-card-fx-ada").is_some());
+    // A press on a manager moves the view to them; back and home return.
+    tap_shown(&mut rt, "org-card-fx-ruth");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.person.0.as_str()), Some("fx-ruth"));
+    tap_shown(&mut rt, "org-nav-back");
+    assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.person.0.as_str()), Some("fx-lena"));
+    tap_shown(&mut rt, "org-nav-forward");
+    assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.person.0.as_str()), Some("fx-ruth"));
+    tap_shown(&mut rt, "org-nav-home");
+    assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.person.0.as_str()), Some("fx-lena"));
+    tap_shown(&mut rt, "org-tab-overview");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.tab), Some(OrgTab::Overview));
+    assert!(rt.find("profile-contact").is_some(), "the card's facts at full width");
+
+    // Chat: her 1:1, here, titled by her name.
+    tap_shown(&mut rt, "org-modal-chat");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert_eq!(rt.state.open_id(Pane::Main), Some("19:fx-lena_fx-me@unq.gbl.spaces"));
+    assert_eq!(rt.state.m.panes[0].conv.as_ref().map(|c| c.title.as_str()), Some("Lena Hoffmann"));
+}

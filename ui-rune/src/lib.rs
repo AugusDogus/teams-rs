@@ -29,6 +29,7 @@ pub mod mode;
 mod notice;
 pub mod people;
 mod prefs;
+pub mod profile;
 mod scenes;
 mod seams;
 mod services;
@@ -52,9 +53,13 @@ use teams_core::auth::{Session, TokenManager};
 pub use escape::Escape;
 pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
 pub use media::{Limits, Media, Pic, Picture, Region};
-pub use menus::{AddMemberDialog, HistoryShare, LinkMenu, MenuTarget, MsgMenu, NewSectionDialog, RenameDialog, SidebarMenu, SubMenu};
+pub use menus::{
+    AddMemberDialog, DurationDraft, HistoryShare, LinkMenu, MembersMenu, MenuTarget, MsgMenu, NewSectionDialog, PresenceDuration, PresenceMenu, PresenceSub,
+    RenameDialog, SidebarMenu, SubMenu,
+};
 pub use mode::Mode;
 pub use notice::{Held, Notice};
+pub use profile::{Cards, OrgModal, OrgTab, ProfileCard};
 pub use people::{People, Subscription};
 pub use prefs::Prefs;
 pub use shell::Shell;

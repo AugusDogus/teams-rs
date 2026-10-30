@@ -5,7 +5,7 @@
 //! name and time, then the bubble. Ours: the bubble on the right, its time
 //! under it. Every message has its own header, as in the GPUI app. Calls
 //! and membership changes are a quiet line each. A secondary press on a
-//! message opens its menu.
+//! message opens its menu; a press on someone's avatar, their card.
 
 use std::hash::{Hash, Hasher};
 
@@ -165,6 +165,10 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     }
     let picture = m.sender_id.as_ref().and_then(|id| media.picture(&Pic::Avatar(id.clone())));
     let avatar = crate::avatar::person(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), picture.as_ref(), 32.0);
+    // A press on their avatar opens their card, under it.
+    let anchor = format!("pa-{}", m.id);
+    let (who, name, under) = (m.sender_id.clone().unwrap_or_default(), m.sender.clone(), anchor.clone());
+    let avatar = avatar.key(anchor).cursor(rune::Cursor::Pointer).on_press(move |s: &mut Teams| s.open_profile(&who, &name, &under));
     let mut c = col().pt(12.0).items_start().gap(3.0).grow(1.0).shrink().child(header(&m.sender, &m.time, t));
     if let Some(f) = forwarded {
         c = c.child(f);
