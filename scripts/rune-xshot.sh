@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Screenshot the rune app in a real window: an Xvfb of this script's own on
+# a free display, the app on it, one ffmpeg grab, then both stopped (only
+# the processes this script started). It refuses a display already in use,
+# so it never takes another session's.
+#   scripts/rune-xshot.sh [out.png] [wait_secs] [-- teams-rune args...]
+# Env:
+#   RUNE_XDISPLAY=:98         the display to start (default :98)
+#   RUNE_PROFILE=release      the build to run (release or debug)
+# The app runs with WAYLAND_DISPLAY unset (winit and rune's GPU pick would
+# otherwise reach the user's session) and TEAMS_NO_PERSIST=1, under the
+# live-run lock the networked test instances share.
+# Requires: Xvfb, ffmpeg, flock.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DPY="${RUNE_XDISPLAY:-:98}"
+GEOM="1280x820"
+OUT=/tmp/rune-xshot/shot.png
+WAIT=5
+if [ $# -gt 0 ] && [ "$1" != -- ]; then OUT="$1"; shift; fi
+if [ $# -gt 0 ] && [ "$1" != -- ]; then WAIT="$1"; shift; fi
+if [ "${1:-}" = -- ]; then shift; fi
+BIN="$ROOT/ui-rune/target/${RUNE_PROFILE:-release}/teams-rune"
+[ -x "$BIN" ] || { echo "rune-xshot: no $BIN; build it with scripts/remote-build.sh --rune" >&2; exit 1; }
+
+N="${DPY#:}"
+case "$N" in ''|*[!0-9]*) echo "rune-xshot: RUNE_XDISPLAY must look like :98, not $DPY" >&2; exit 2 ;; esac
+for f in "/tmp/.X$N-lock" "/tmp/.X11-unix/X$N"; do
+  if [ -e "$f" ]; then
+    echo "rune-xshot: display $DPY is in use ($f exists); pick a free one with RUNE_XDISPLAY" >&2
+    exit 1
+  fi
+done
+if grep -qE "@/tmp/.X11-unix/X$N\$" /proc/net/unix 2>/dev/null; then
+  echo "rune-xshot: display $DPY is in use (a server listens on its abstract socket); pick a free one with RUNE_XDISPLAY" >&2
+  exit 1
+fi
+
+# The last run's logs on this display, Xvfb's and the app's.
+LOGS="/tmp/rune-xshot-$N"
+mkdir -p "$LOGS"
+XVFB=""
+APP=""
+stop() {
+  [ -n "$APP" ] && kill "$APP" 2>/dev/null && wait "$APP" 2>/dev/null
+  [ -n "$XVFB" ] && kill "$XVFB" 2>/dev/null && wait "$XVFB" 2>/dev/null
+}
+trap stop EXIT
+
+Xvfb "$DPY" -screen 0 "${GEOM}x24" -nolisten tcp >"$LOGS/xvfb.log" 2>&1 &
+XVFB=$!
+# Ready once its socket is there; ours only while it runs (another server
+# that took the display between the check and the start makes it exit).
+for _ in $(seq 1 50); do
+  [ -S "/tmp/.X11-unix/X$N" ] && break
+  kill -0 "$XVFB" 2>/dev/null || break
+  sleep 0.2
+done
+if ! kill -0 "$XVFB" 2>/dev/null || [ ! -S "/tmp/.X11-unix/X$N" ]; then
+  echo "rune-xshot: Xvfb didn't start on $DPY; its log:" >&2
+  tail -20 "$LOGS/xvfb.log" >&2
+  exit 1
+fi
+
+# The lock is held on a descriptor the app inherits, so $APP is the app
+# itself (env execs it) and the lock goes when it does.
+exec 9>>/tmp/teams-live-run.lock
+if ! flock -w 60 9; then
+  echo "rune-xshot: another test instance has held /tmp/teams-live-run.lock for a minute; try again when it's done" >&2
+  exit 1
+fi
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET DISPLAY="$DPY" \
+  TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 TEAMS_NO_NOTIFY=1 \
+  "$BIN" "$@" >"$LOGS/app.log" 2>&1 &
+APP=$!
+sleep "$WAIT"
+
+if ! kill -0 "$APP" 2>/dev/null; then
+  echo "rune-xshot: the app exited early; its log ($LOGS/app.log):" >&2
+  tail -20 "$LOGS/app.log" >&2
+  exit 1
+fi
+
+mkdir -p "$(dirname "$OUT")"
+DISPLAY="$DPY" ffmpeg -loglevel error -f x11grab -draw_mouse 0 -video_size "$GEOM" \
+  -i "$DPY" -frames:v 1 -y "$OUT" </dev/null
+[ -s "$OUT" ] && echo "wrote $OUT (app log: $LOGS/app.log)" || { echo "rune-xshot: capture failed" >&2; exit 1; }
