@@ -4,7 +4,8 @@
 //! own; the composer's emoji and GIF buttons open the pickers on the
 //! window's layers, and a pick lands in the box; Escape peels every lane's
 //! layers in the stack's order, then the palette, then the reply; the
-//! window's shortcuts reach it while the composer has the keyboard.
+//! notice sits over the composer and over its toast; the window's
+//! shortcuts reach it while the composer has the keyboard.
 
 use rune::{Key, Mods, Runtime};
 use teams_rune::composer::Context;
@@ -190,6 +191,29 @@ fn escape_peels_every_lanes_layers_in_the_stacks_order_then_the_palette_then_the
     assert_eq!(closed, expected);
     assert_eq!(context(&rt), Context::New);
     rt.update(|s, tx| assert!(!s.escape(tx), "nothing left: Escape goes on"));
+}
+
+#[test]
+fn the_notice_sits_over_the_composer_and_over_its_toast() {
+    let mut rt = review();
+    rt.update(|s, _| s.notify("Muting a chat wasn't sent"));
+    settle(&mut rt);
+    let (notice, composer) = (element(&rt, "notice").rect, element(&rt, "composer").rect);
+    assert!(notice[1] + notice[3] <= composer[1], "over the box: {notice:?} over {composer:?}");
+
+    // A send that failed: the composer's toast offers Retry over the box,
+    // and the notice moves up over it.
+    rt.update(|s, _| {
+        s.composer_mut(Pane::Main).set_text("This one won't go");
+        s.send_now(Pane::Main);
+    });
+    let pending = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).expect("a pending row");
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &pending, Err(anyhow::anyhow!("message send returned 503"))));
+    rt.update(|s, _| s.notify("Hiding a chat wasn't sent"));
+    settle(&mut rt);
+    let (notice, toast) = (element(&rt, "notice").rect, element(&rt, "toast").rect);
+    assert!(rt.find("toast-retry").is_some());
+    assert!(notice[1] + notice[3] <= toast[1], "over the toast: {notice:?} over {toast:?}");
 }
 
 #[test]

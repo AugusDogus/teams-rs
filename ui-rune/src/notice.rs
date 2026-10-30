@@ -153,8 +153,8 @@ impl Teams {
 }
 
 /// The notice over the main pane's foot (or the lightbox's, which draws
-/// it while open), centred, while one shows.
-pub fn view(s: &Teams) -> Option<El> {
+/// it while open), centred, its foot `bottom` points up, while one shows.
+pub fn view(s: &Teams, bottom: f32) -> Option<El> {
     let notice = s.ui.menus.notice.as_ref()?;
     let t = Look::current();
     let close = col()
@@ -168,7 +168,7 @@ pub fn view(s: &Teams) -> Option<El> {
     let toast = crate::menu::glass(&t, row().key("notice").gap(10.0).items_center().px(12.0).py(7.0).radius(9.0).max_w(560.0))
         .child(text(&notice.text).key("notice-text").font(LINE).color(t.text).wrap().shrink())
         .child(close);
-    Some(row().pin(Some(0.0), None, Some(0.0), Some(12.0)).px(16.0).justify_center().child(toast))
+    Some(row().pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().child(toast))
 }
 
 #[cfg(test)]

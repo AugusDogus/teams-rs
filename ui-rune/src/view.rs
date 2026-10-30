@@ -35,7 +35,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(body)
         // Under the lightbox the notice is the lightbox's, over its
         // backdrop.
-        .children(s.ui.layers.lightbox.is_none().then(|| crate::notice::view(s)).flatten());
+        .children(s.ui.layers.lightbox.is_none().then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     // The sidebar keeps its width inside a column whose width slides, so
     // its rows don't re-wrap as it folds; the column paints its surface.
     let slot = col()
@@ -80,6 +80,23 @@ fn resize_handle(width: f32) -> El {
 }
 
 /// A view this build doesn't draw yet.
+/// How far up the main pane's foot the notice sits: over the composer
+/// when the open chat shows one, and over the composer's own toast (a
+/// send that failed) while that shows, as the composer's toast sits over
+/// the box.
+fn notice_foot(s: &Teams, cx: &mut Cx<Teams>) -> f32 {
+    const GAP: f32 = 12.0;
+    if s.ui.shell.view != AppView::Chat || s.open_id(Pane::Main).is_none() {
+        return GAP;
+    }
+    let composer = cx.layout_size(&crate::composer::key_path(Pane::Main)).map_or(0.0, |[_, h]| h);
+    let toast = match &s.composer(Pane::Main).toast {
+        Some(_) => cx.layout_size("toast").map_or(0.0, |[_, h]| h + 8.0),
+        None => 0.0,
+    };
+    composer + GAP + toast
+}
+
 fn not_yet(view: AppView, t: &Look) -> El {
     let what = match view {
         AppView::Activity => "Activity",
