@@ -63,7 +63,7 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
     s.start_direct_call("fx-mira", None);
     assert!(s.m.read().call.prejoin.is_none() && s.m.read().call.call.is_none());
     assert_eq!(s.notice_text(), Some(Held::Observer.notice("Calling someone").as_str()));
-    assert!(dialer.previews.lock().map(|p| p.is_empty()).unwrap_or(false), "no microphone or camera was opened");
+    assert!(dialer.previews().is_empty(), "no microphone or camera was opened");
     assert!(dialer.calls().is_empty(), "nothing was joined");
     // A ring in an observer's window (as a test can put one there) neither
     // rings nor is answered.
@@ -82,7 +82,8 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     assert!(!rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.mic_on), "the microphone starts off, as the GPUI app's");
     tap(&mut rt, "prejoin-mic");
     assert!(rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.mic_on));
-    assert_eq!(dialer.previews.lock().map(|p| p.len()).unwrap_or(0), 2, "the preview restarts for the switch");
+    assert_eq!(dialer.mic_previews.lock().map(|p| p.len()).unwrap_or(0), 1, "the microphone's preview starts for the switch");
+    assert!(dialer.camera_previews.lock().map(|p| p.is_empty()).unwrap_or(false), "the camera, off, stays closed");
     // A row's list: open, pick, closed.
     tap(&mut rt, "prejoin-dev-Microphone");
     settle(&mut rt);
@@ -358,9 +359,10 @@ fn a_timer_left_by_a_ring_that_stopped_doesnt_ring_the_next_call() {
 
 #[test]
 fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
-    let (mut s, _) = calls::calling(2);
+    let (mut s, dialer) = calls::calling(2);
     s.start_call(MEETING_URL, None);
     s.prejoin_pick(DevicePicker::Mic, Some("fx-headset-mic".into()));
+    s.prejoin_pick(DevicePicker::Camera, Some("0".into()));
     s.join_from_prejoin();
     s.pick_call_device(DevicePicker::Speaker, Some("fx-headset".into()));
     s.end_call();
@@ -369,6 +371,12 @@ fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
     s.accept_incoming();
     let call = s.m.read().call.call.as_ref().map(|c| (c.mic.clone(), c.speaker.clone()));
     assert_eq!(call, Some((Some("fx-headset-mic".to_owned()), Some("fx-headset".to_owned()))), "the device menu ticks them");
+    // And the camera chosen for the last call, which its preview opens too
+    // (the GPUI app's `call_camera_source`).
+    assert_eq!(s.m.call.call.as_ref().and_then(|c| c.camera_device.clone()).as_deref(), Some("0"));
+    s.toggle_call_popover("video");
+    let opened = dialer.camera_previews.lock().ok().and_then(|p| p.last().and_then(|p| p.device.clone()));
+    assert_eq!(opened.as_deref(), Some("0"), "the private look through the same camera");
 }
 
 #[test]

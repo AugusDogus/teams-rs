@@ -307,6 +307,7 @@ impl Teams {
         match page {
             SettingsPage::Appearance if ui.fonts.is_none() => ui.fonts = Some(crate::fonts::installed_families()),
             SettingsPage::Agents => ui.agents = agents::read(&self.svc.cache),
+            SettingsPage::Calls => self.list_call_devices(),
             _ => {}
         }
     }

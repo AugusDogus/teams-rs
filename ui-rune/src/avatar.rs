@@ -107,11 +107,17 @@ impl Face {
 /// A person's avatar, `size` points across: their picture, round, when
 /// there is one; else their initials on `key`'s hue. In streamer mode the
 /// picture is blurred as the GPUI app's `blurred_avatar` draws it, inside
-/// a frame that keeps its round edge.
+/// a frame that keeps its round edge. Someone who dialled in (`4:` and
+/// their number) has no picture and a number makes no initials: a phone
+/// stands in on their hue (the GPUI app's `avatar_el`).
 pub fn person(name: &str, key: &str, picture: Option<&Picture>, size: f32) -> El {
     let t = Look::current();
     let name = t.shown(name);
     let r = size / 2.0;
+    if key.starts_with("4:") {
+        let (bg, fg) = look::avatar(key);
+        return col().role("image").label(name.into_owned()).size(size, size).radius(r).fill(bg).center().child(icon(&icons::PHONE, size * 0.45).color(fg));
+    }
     match picture {
         Some(picture) if t.streamer => el()
             .role("image")

@@ -185,7 +185,7 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
         .fill(Color::BLACK)
         .clip_rounded(12.0)
         .on_wheel(move |s: &mut Teams, e, tx| {
-            s.share_wheel(e.dy, (e.x, e.y), origin, boxed);
+            s.share_wheel(crate::zoom::wheel_dy(&e), (e.x, e.y), origin, boxed);
             tx.instant();
             true
         })

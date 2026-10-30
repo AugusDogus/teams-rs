@@ -78,6 +78,7 @@ pub mod video;
 mod view;
 pub mod viewers;
 pub mod windows;
+pub mod zoom;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -401,9 +402,13 @@ fn run_online(
         })
         .try_run();
     // A call up when the window closed was left with it: the service is
-    // told before the runtime goes.
+    // told before the runtime goes. The camera background's model must
+    // not be mid-inference as the process exits (it tears the GPU driver
+    // down under it), as the GPUI app's main stops it.
     #[cfg(feature = "calls")]
     call::live::wait_for_leaves(&rt);
+    #[cfg(feature = "calls")]
+    call::live::stop_matting();
     rt.shutdown_background();
     result
 }

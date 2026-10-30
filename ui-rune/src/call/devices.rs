@@ -1,6 +1,7 @@
 //! The Calls settings page's microphone and speaker, as the GPUI app's
 //! (`refresh_device_selects`, `set_preferred_device`): where this window
-//! joins calls, what is plugged in now (listed as a list opens), the
+//! joins calls, what is plugged in now (listed as the page shows and as
+//! a list opens), the
 //! preferred device selected and one that is away listed as "(not
 //! connected)", so the choice stays visible and kept; picking one keeps
 //! it as prefs.json's `mic_device` or `speaker_device`, a setting as any
@@ -27,6 +28,16 @@ impl Teams {
         self.call_held().is_none()
     }
 
+    /// The Calls page shown: what is plugged in now is listed, as the GPUI
+    /// app's page lists its devices as it opens, so a preferred device
+    /// that is away reads "(not connected)" before its list is opened.
+    /// Only where the devices can be chosen.
+    pub fn list_call_devices(&mut self) {
+        if self.devices_choosable() {
+            self.m.call.listed = self.m.call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
+        }
+    }
+
     /// Open the microphone's list (`mic`) or the speaker's, listing what
     /// is plugged in now; or close it when it is the one open.
     pub fn toggle_device_select(&mut self, mic: bool) {
@@ -42,8 +53,8 @@ impl Teams {
 
     /// A list's choices after the default: what is plugged in, then the
     /// preferred device when it is away.
-    /// Until a list has been opened nothing is listed, and the preferred
-    /// device is shown as it was saved.
+    /// Until something has been listed, the preferred device is shown as
+    /// it was saved.
     pub fn device_choices(&self, mic: bool) -> Vec<Device> {
         let m = self.m.read();
         let listed = &m.call.listed;

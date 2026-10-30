@@ -281,7 +281,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             s.close_layer(Layer::Lightbox);
         })
         .on_wheel(move |s: &mut Teams, e, tx| {
-            s.lightbox_wheel(e.dy, (e.x, e.y - rise), size);
+            s.lightbox_wheel(crate::zoom::wheel_dy(&e), (e.x, e.y - rise), size);
             tx.instant();
             true
         })

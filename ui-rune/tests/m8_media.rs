@@ -212,10 +212,10 @@ fn the_lightbox_zooms_about_the_pointer_pans_by_a_drag_and_toggles_by_a_click() 
     // A point of the picture under the pointer, a quarter in from its left.
     let (x, y) = (fitted[0] + fitted[2] * 0.25, fitted[1] + fitted[3] * 0.5);
     let u = (x - fitted[0]) / fitted[2];
-    rt.wheel_event(WheelEvent::new(0.0, 100.0).at(x, y));
+    rt.wheel_event(WheelEvent::new(0.0, 100.0).at(x, y).precise(true));
     settle(&mut rt);
     let zoomed = element(&rt, "lightbox-img").rect;
-    assert_eq!(rt.state.ui.layers.lightbox.as_ref().map(|l| l.view.zoom), Some(2.0), "a hundred points away zooms twice");
+    assert_eq!(rt.state.ui.layers.lightbox.as_ref().map(|l| l.view.zoom), Some(2.0), "a hundred points away (a trackpad's) zooms twice");
     assert!((zoomed[2] - fitted[2] * 2.0).abs() < 0.5 && (zoomed[3] - fitted[3] * 2.0).abs() < 0.5, "{zoomed:?} from {fitted:?}");
     let still = zoomed[0] + zoomed[2] * u;
     assert!((still - x).abs() < 0.5, "the point under the pointer stays under it: {still} vs {x}");

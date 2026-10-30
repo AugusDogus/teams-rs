@@ -18,7 +18,7 @@ use teams_call::call::{CallHandle, CallParticipant, CallState, CallingSession, P
 use teams_core::auth::TokenManager;
 use teams_model::call::Background;
 
-use crate::call::link::{BackgroundStatus, CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, Participant, PeekAt, Peeked, Preview, Warmed};
+use crate::call::link::{BackgroundStatus, CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, MicLook, Participant, PeekAt, Peeked, Preview, Warmed};
 use crate::call::video::{Frame, FrameFeed, Pixels};
 use crate::services::Backend;
 use crate::state::Teams;
@@ -132,9 +132,17 @@ impl Teams {
             teams_call::call::join_call(dialer.rt.clone(), dialer.tokens.clone(), id, name, Target::Incoming(Box::new(invite.clone())), media, Some(dialer.calling.clone()))
         };
         note_joined(&handle);
-        let link: Arc<dyn CallLink> = Arc::new(LiveCall { handle, camera: None });
+        // Its camera, once turned on, is the one the last call used.
+        let link: Arc<dyn CallLink> = Arc::new(LiveCall { handle, camera: self.m.call.camera_device.clone() });
         self.on_incoming_call(invite.call_id, invite.caller_mri, invite.caller_name, link);
     }
+}
+
+/// Stop the camera background's model, whatever holds it, and wait for
+/// it: for the way out of the process (teams-call's `Matting::shutdown`,
+/// which the GPUI app's main calls after its loop).
+pub fn stop_matting() {
+    teams_call::call::background::Matting::shutdown();
 }
 
 /// Whether the camera's background weights (and on an NVIDIA card its
@@ -175,10 +183,12 @@ impl Dialer for LiveDialer {
         }
     }
 
-    fn preview(&self, mic: Option<String>, mic_on: bool, camera: Option<(Option<String>, Background)>) -> Option<Arc<dyn Preview>> {
-        let mic = mic_on.then(|| MicPreview::start(mic));
-        let camera = camera.map(|(device, background)| CameraPreview::start(camera_source(device.as_deref()), background));
-        Some(Arc::new(LivePreview { mic: Mutex::new(mic), camera: Mutex::new(camera) }))
+    fn mic_preview(&self, mic: Option<String>) -> Option<Arc<dyn MicLook>> {
+        Some(Arc::new(LiveMic(MicPreview::start(mic))))
+    }
+
+    fn camera_preview(&self, camera: Option<String>, background: Background) -> Option<Arc<dyn Preview>> {
+        Some(Arc::new(LiveCamera(CameraPreview::start(camera_source(camera.as_deref()), background))))
     }
 
     fn join(&self, target: &JoinTarget, choice: &JoinChoice) -> Result<Arc<dyn CallLink>, String> {
@@ -342,31 +352,30 @@ impl CallLink for LiveCall {
     }
 }
 
-/// The pre-join screen's microphone and camera previews.
-struct LivePreview {
-    mic: Mutex<Option<MicPreview>>,
-    camera: Mutex<Option<CameraPreview>>,
-}
+/// The pre-join screen's microphone preview (dropped, it stops).
+struct LiveMic(MicPreview);
 
-impl FrameFeed for LivePreview {
-    fn frames(&self) -> Vec<(usize, Frame)> {
-        let latest = self.camera.lock().ok().and_then(|c| c.as_ref().and_then(|c| c.frame()));
-        latest.map(|f| vec![(crate::call::video::LOCAL_PREVIEW, frame(f))]).unwrap_or_default()
-    }
-}
-
-impl Preview for LivePreview {
+impl MicLook for LiveMic {
     fn level(&self) -> f32 {
-        self.mic.lock().ok().and_then(|m| m.as_ref().map(|m| m.level())).unwrap_or(0.0)
+        self.0.level()
     }
     fn speaking(&self) -> bool {
-        self.mic.lock().ok().and_then(|m| m.as_ref().map(|m| m.is_speaking())).unwrap_or(false)
+        self.0.is_speaking()
     }
+}
+
+/// A camera preview, the pre-join screen's or the call's private one
+/// (dropped, it gives the camera up once its capture thread stops).
+struct LiveCamera(CameraPreview);
+
+impl FrameFeed for LiveCamera {
+    fn frames(&self) -> Vec<(usize, Frame)> {
+        self.0.frame().map(|f| vec![(crate::call::video::LOCAL_PREVIEW, frame(f))]).unwrap_or_default()
+    }
+}
+
+impl Preview for LiveCamera {
     fn set_background(&self, background: Background) {
-        if let Ok(c) = self.camera.lock()
-            && let Some(c) = c.as_ref()
-        {
-            c.set_background(background);
-        }
+        self.0.set_background(background);
     }
 }

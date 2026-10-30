@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use rune::{Key, KeyEvent, Tx};
+use rune::{FileDialogOptions, FileDialogResult, Key, KeyEvent, Tx};
 use teams_model::call::Background;
 use teams_model::resize::SidePanel;
 use teams_model::zoom::ZoomPan;
@@ -123,7 +123,7 @@ impl Teams {
         let background = self.camera_background();
         let m = self.m.read();
         let call = m.call.call.as_ref()?;
-        let preview = m.call.dialer.as_ref()?.preview(None, false, Some((call.camera_device.clone(), background)))?;
+        let preview = m.call.dialer.as_ref()?.camera_preview(call.camera_device.clone(), background)?;
         let feed: Arc<dyn video::FrameFeed> = preview.clone();
         Some((preview, video::Feed::start(feed, m.call.wake.clone())))
     }
@@ -180,7 +180,7 @@ impl Teams {
             return;
         }
         if which == DevicePicker::Background {
-            self.choose_background_entry(id);
+            self.set_background_entry(id);
             return;
         }
         let mut m = self.m.write();
@@ -197,16 +197,40 @@ impl Teams {
     }
 
     /// A background entry picked, on the pre-join screen or in a call:
-    /// none, blur, the picture in use or another (chosen from the
-    /// desktop's picker). It is kept as a setting and put on the camera
-    /// wherever it runs. The camera's matting weights, when missing, are
-    /// fetched first under their terms (the GPUI app's matting setup
-    /// dialog, which this copy doesn't have yet: the notice says so).
-    pub fn choose_background_entry(&mut self, id: Option<String>) {
+    /// none, blur, the picture in use, or "Choose a picture…", which opens
+    /// the desktop's file picker for one file and takes the picture picked
+    /// (the GPUI app's `pick_background_image`). It is kept as a setting
+    /// and put on the camera wherever it runs. The camera's matting
+    /// weights, when missing, are fetched first under their terms (the
+    /// GPUI app's matting setup dialog, which this copy doesn't have yet:
+    /// the notice says so).
+    pub fn choose_background_entry(&mut self, id: Option<String>, tx: &mut Tx) {
+        if id.as_deref() != Some("pick") {
+            return self.set_background_entry(id);
+        }
         self.m.write().call.ui.popover = None;
-        match Background::from_entry(id.as_deref()) {
-            Some(background) => self.set_camera_background(background),
-            None => self.hold("Choosing a background picture", crate::notice::Held::NotYet),
+        let options = FileDialogOptions { title: "Choose".into(), ..Default::default() };
+        tx.open_file(options, |s: &mut Teams, result, _| s.on_background_picked(result));
+    }
+
+    /// A background entry other than "Choose a picture…" picked.
+    pub fn set_background_entry(&mut self, id: Option<String>) {
+        self.m.write().call.ui.popover = None;
+        if let Some(background) = Background::from_entry(id.as_deref()) {
+            self.set_camera_background(background);
+        }
+    }
+
+    /// The file picker's answer for a background picture: the picture
+    /// picked becomes the background (the list names it by its file).
+    pub fn on_background_picked(&mut self, result: FileDialogResult) {
+        match result {
+            Ok(Some(path)) => self.set_camera_background(Background::Image(path)),
+            Ok(None) => {}
+            Err(e) => {
+                log::warn!("background: the file picker didn't open: {e}");
+                self.notify(format!("The file picker didn't open ({e}); the camera's background is as it was."));
+            }
         }
     }
 

@@ -104,12 +104,19 @@ pub struct Devices {
     pub cameras: Vec<Device>,
 }
 
-/// A look through the microphone and camera before joining: the level
-/// and whether it hears speech, and the camera's frames on
-/// [`FrameFeed`] (`video::LOCAL_PREVIEW`).
-pub trait Preview: FrameFeed {
+/// A look through the microphone before joining: the level, and whether
+/// it hears speech.
+pub trait MicLook {
     fn level(&self) -> f32;
     fn speaking(&self) -> bool;
+}
+
+/// A look through the camera (before joining, or a private one during a
+/// call): its frames on [`FrameFeed`] (`video::LOCAL_PREVIEW`), under a
+/// background. Each is started apart, as the GPUI app's `restart_preview`
+/// and `restart_camera_preview` are, so the microphone's switch never
+/// reopens the camera.
+pub trait Preview: FrameFeed {
     fn set_background(&self, background: Background);
 }
 
@@ -190,9 +197,12 @@ pub struct JoinChoice {
 pub trait Dialer {
     /// The microphones, speakers and cameras there are.
     fn devices(&self) -> Devices;
-    /// Start looking through the microphone (`mic_on`) and the camera
-    /// (`camera`, when on) for the pre-join screen.
-    fn preview(&self, mic: Option<String>, mic_on: bool, camera: Option<(Option<String>, Background)>) -> Option<Arc<dyn Preview>>;
+    /// Start listening to microphone `mic` (`None`: the default) for the
+    /// pre-join screen's meter.
+    fn mic_preview(&self, mic: Option<String>) -> Option<Arc<dyn MicLook>>;
+    /// Start looking through camera `camera` (`None`: the first) under
+    /// `background`.
+    fn camera_preview(&self, camera: Option<String>, background: Background) -> Option<Arc<dyn Preview>>;
     /// Join `target` with `choice`: the call, ringing or connecting.
     fn join(&self, target: &JoinTarget, choice: &JoinChoice) -> Result<Arc<dyn CallLink>, String>;
     /// Whether `url` is a meeting link this window can join, and why not.
@@ -361,9 +371,11 @@ impl CallLink for FakeCall {
     }
 }
 
-/// A pre-join preview that hears and sees nothing unless told.
+/// A pre-join preview that hears and sees nothing unless told: the
+/// device it opened, and its level and frames as a test sets them.
 #[derive(Default)]
 pub struct FakePreview {
+    pub device: Option<String>,
     pub level: Mutex<(f32, bool)>,
     pub frames: Mutex<Vec<(usize, Frame)>>,
 }
@@ -374,13 +386,16 @@ impl FrameFeed for FakePreview {
     }
 }
 
-impl Preview for FakePreview {
+impl MicLook for FakePreview {
     fn level(&self) -> f32 {
         self.level.lock().map(|l| l.0).unwrap_or(0.0)
     }
     fn speaking(&self) -> bool {
         self.level.lock().map(|l| l.1).unwrap_or(false)
     }
+}
+
+impl Preview for FakePreview {
     fn set_background(&self, _: Background) {}
 }
 
@@ -391,7 +406,9 @@ pub struct FakeDialer {
     pub devices: Devices,
     /// The calls joined, with what they were joined from and as.
     pub joined: Mutex<Vec<(JoinTarget, JoinChoice, Arc<FakeCall>)>>,
-    pub previews: Mutex<Vec<Arc<FakePreview>>>,
+    /// The microphone's and the camera's previews started, in order.
+    pub mic_previews: Mutex<Vec<Arc<FakePreview>>>,
+    pub camera_previews: Mutex<Vec<Arc<FakePreview>>>,
     /// The roster each call joins into.
     pub roster: Vec<Participant>,
     /// At each join, how many of its previews something else still held
@@ -416,6 +433,13 @@ impl FakeDialer {
     pub fn choices(&self) -> Vec<(JoinTarget, JoinChoice)> {
         self.joined.lock().map(|j| j.iter().map(|(t, c, _)| (t.clone(), c.clone())).collect()).unwrap_or_default()
     }
+
+    /// The previews started so far, the microphone's then the camera's.
+    pub fn previews(&self) -> Vec<Arc<FakePreview>> {
+        let mics = self.mic_previews.lock().map(|p| p.clone()).unwrap_or_default();
+        let cameras = self.camera_previews.lock().map(|p| p.clone()).unwrap_or_default();
+        mics.into_iter().chain(cameras).collect()
+    }
 }
 
 /// A stand-in shared with the test that put it in, which reads what it
@@ -424,8 +448,11 @@ impl Dialer for Arc<FakeDialer> {
     fn devices(&self) -> Devices {
         (**self).devices()
     }
-    fn preview(&self, mic: Option<String>, mic_on: bool, camera: Option<(Option<String>, Background)>) -> Option<Arc<dyn Preview>> {
-        (**self).preview(mic, mic_on, camera)
+    fn mic_preview(&self, mic: Option<String>) -> Option<Arc<dyn MicLook>> {
+        (**self).mic_preview(mic)
+    }
+    fn camera_preview(&self, camera: Option<String>, background: Background) -> Option<Arc<dyn Preview>> {
+        (**self).camera_preview(camera, background)
     }
     fn join(&self, target: &JoinTarget, choice: &JoinChoice) -> Result<Arc<dyn CallLink>, String> {
         (**self).join(target, choice)
@@ -451,15 +478,22 @@ impl Dialer for FakeDialer {
     fn devices(&self) -> Devices {
         self.devices.clone()
     }
-    fn preview(&self, _: Option<String>, _: bool, _: Option<(Option<String>, Background)>) -> Option<Arc<dyn Preview>> {
-        let preview = Arc::new(FakePreview::default());
-        if let Ok(mut p) = self.previews.lock() {
+    fn mic_preview(&self, mic: Option<String>) -> Option<Arc<dyn MicLook>> {
+        let preview = Arc::new(FakePreview { device: mic, ..FakePreview::default() });
+        if let Ok(mut p) = self.mic_previews.lock() {
+            p.push(preview.clone());
+        }
+        Some(preview)
+    }
+    fn camera_preview(&self, camera: Option<String>, _: Background) -> Option<Arc<dyn Preview>> {
+        let preview = Arc::new(FakePreview { device: camera, ..FakePreview::default() });
+        if let Ok(mut p) = self.camera_previews.lock() {
             p.push(preview.clone());
         }
         Some(preview)
     }
     fn join(&self, target: &JoinTarget, choice: &JoinChoice) -> Result<Arc<dyn CallLink>, String> {
-        let held = self.previews.lock().map(|p| p.iter().filter(|p| Arc::strong_count(p) > 1).count()).unwrap_or(0);
+        let held = self.previews().iter().filter(|p| Arc::strong_count(p) > 2).count();
         if let Ok(mut h) = self.held_at_join.lock() {
             h.push(held);
         }

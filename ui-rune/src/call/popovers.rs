@@ -6,8 +6,13 @@
 //! the preview shows what the call sends, or with the camera off a
 //! private look nobody else sees, and turns the camera on or off; the
 //! reactions are the call's five faces.
+//! Each hangs 8 points over its pill from where the GPUI app offsets it
+//! along the pill (calls.rs's `popover` offsets): the devices from the
+//! microphone's pill's left edge, the camera's menu 76 points in, the
+//! picture 40 in (over the camera's button), the reactions 40 before the
+//! share pill; the panels carry Tailwind's shadow-lg.
 
-use rune::{Align, Color, Cursor, El, Side, SurfaceFit, TextStyle, col, el, icon, row, text};
+use rune::{Align, Color, Cursor, El, Shadow, Side, SurfaceFit, TextStyle, col, el, icon, row, text};
 use teams_model::call::CALL_REACTIONS;
 
 use crate::call::controls::CallPopover;
@@ -20,22 +25,35 @@ use crate::state::Teams;
 
 const HEAD: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
+/// The points along the pills (their keys, and how far along) the
+/// camera's menu, its picture and the reactions hang from.
+pub const CAMERA_AT: (&str, f32) = ("call-pop-camera", 76.0);
+pub const VIDEO_AT: (&str, f32) = ("call-pop-video", 40.0);
+pub const REACTIONS_AT: (&str, f32) = ("call-pop-reactions", -40.0);
+
 /// The open menu over its pill, if one is open.
 pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
     let model = s.m.read();
     let popover = model.call.ui.popover.as_ref()?;
     let (panel, anchor) = match popover {
         CallPopover::Devices(devices) => (devices_menu(call, devices, t), "call-mic-pill"),
-        CallPopover::Camera => (camera_menu(s, t), "call-mic-pill"),
-        CallPopover::Video(preview) => (video_panel(s, call, preview.as_ref().map(|(_, feed)| feed), t), "call-mic-pill"),
-        CallPopover::Reactions => (reactions(s, t), "call-share-pill"),
+        CallPopover::Camera => (camera_menu(s, t), CAMERA_AT.0),
+        CallPopover::Video(preview) => (video_panel(s, call, preview.as_ref().map(|(_, feed)| feed), t), VIDEO_AT.0),
+        CallPopover::Reactions => (reactions(s, t), REACTIONS_AT.0),
     };
     // Up from its pill, 4 points (the GPUI app's `pop_in(.., 0, 4)`).
     Some(panel.on_press(|_: &mut Teams| {}).transition(crate::motion::pop_in(0.0, crate::motion::POP_TRAVEL)).anchored_fit(anchor, Side::Top, Align::Start, 8.0))
 }
 
+/// Tailwind's shadow-lg, which the GPUI app's call panels and the
+/// pre-join lists carry.
+pub(crate) fn shadow_lg(e: El) -> El {
+    e.box_shadow(Shadow { x: 0.0, y: 10.0, blur: 15.0, spread: -3.0, color: Color::BLACK.alpha(0.1), inset: false })
+        .box_shadow(Shadow { x: 0.0, y: 4.0, blur: 6.0, spread: -4.0, color: Color::BLACK.alpha(0.1), inset: false })
+}
+
 fn panel(key: &str, w: f32, t: &Look) -> El {
-    col().key(key).w(w).padding(6.0).gap(1.0).radius(10.0).fill(t.raised).border(1.0, t.border_strong)
+    shadow_lg(col().key(key).w(w).padding(6.0).gap(1.0).radius(10.0).fill(t.raised).border(1.0, t.border_strong))
 }
 
 fn heading(label: &str, t: &Look) -> El {
@@ -84,7 +102,7 @@ fn camera_menu(s: &Teams, t: &Look) -> El {
     let rows = list.into_iter().map(|(id, name)| {
         let chosen = id == selected;
         let key = format!("call-video-bg-{}", id.clone().unwrap_or_default());
-        choice(key, name, chosen, t).on_press(move |s: &mut Teams| s.choose_background_entry(id.clone()))
+        choice(key, name, chosen, t).on_press_tx(move |s: &mut Teams, tx: &mut rune::Tx| s.choose_background_entry(id.clone(), tx))
     });
     let preview = row()
         .key("call-video-preview")

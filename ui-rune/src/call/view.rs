@@ -25,23 +25,27 @@ const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
 const BADGE: TextStyle = TextStyle::new(10.0, 600.0).lh(14.0);
 
 /// What of a call covers the window `size` big: the pre-join screen, or
-/// the call's surface, where the call is drawn in this window; and in the
-/// main window the ringing card at the top.
-pub fn view(s: &Teams, size: [f32; 2]) -> Vec<El> {
+/// the call's surface, where the call is drawn in this window.
+pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
+    if !s.call_drawn_here() {
+        return None;
+    }
     let t = Look::current();
-    let mut out = Vec::new();
-    if s.call_drawn_here() {
-        let m = s.m.read();
-        if let Some(call) = &m.call.call {
-            out.push(surface(s, call, size, &t));
-        } else if let Some(pre) = &m.call.prejoin {
-            out.push(prejoin::view(s, pre, &t));
-        }
+    let m = s.m.read();
+    if let Some(call) = &m.call.call {
+        Some(surface(s, call, size, &t))
+    } else {
+        m.call.prejoin.as_ref().map(|pre| prejoin::view(s, pre, &t))
     }
-    if s.m.win() == crate::host::Win::Main {
-        out.extend(incoming::view(s, &t));
+}
+
+/// The card of a call ringing, at the top of the main window over
+/// everything else (the palette and the layers too).
+pub fn ringing(s: &Teams) -> Option<El> {
+    if s.m.win() != crate::host::Win::Main {
+        return None;
     }
-    out
+    incoming::view(s, &Look::current())
 }
 
 /// The in-call surface.
@@ -91,6 +95,12 @@ fn pill(key: &str, t: &Look) -> El {
     row().key(key).h(44.0).padding(4.0).gap(2.0).items_center().radius(10.0).fill(t.overlay)
 }
 
+/// A point `x` along a pill's top that one of its menus hangs over, as
+/// the GPUI app offsets each from its pill (`popovers::view`).
+fn menu_point(key: &str, x: f32) -> El {
+    el().key(key).pin(Some(x), Some(0.0), None, None).size(0.0, 0.0).inert()
+}
+
 /// A bar button: an icon with a tooltip; `danger` draws it as the muted
 /// microphone (red on its own red tint), `active` as a switched-on state.
 fn button(key: &str, glyph: &'static Icon, tip: &str, danger: bool, active: bool, t: &Look) -> El {
@@ -129,11 +139,14 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         .child(chevron("call-mic-more", "Audio devices", open("devices"), muted, t).on_press(|s: &mut Teams| s.toggle_call_popover("devices")))
         .child(el().w(6.0))
         .child(button("call-video", if cam { &icons::VIDEO } else { &icons::VIDEO_OFF }, if cam { "Turn camera off" } else { "Turn camera on" }, false, false, t).on_press(|s: &mut Teams| s.toggle_camera()))
-        .child(chevron("call-video-more", "Camera options", open("camera") || open("video"), false, t).on_press(|s: &mut Teams| s.toggle_call_popover("camera")));
+        .child(chevron("call-video-more", "Camera options", open("camera") || open("video"), false, t).on_press(|s: &mut Teams| s.toggle_call_popover("camera")))
+        .child(menu_point(popovers::CAMERA_AT.0, popovers::CAMERA_AT.1))
+        .child(menu_point(popovers::VIDEO_AT.0, popovers::VIDEO_AT.1));
     let sharing = call.sharing;
     let share = pill("call-share-pill", t)
         .child(button("call-share", &icons::SCREEN_SHARE, if sharing { "Stop sharing" } else { "Share your screen" }, false, sharing, t).on_press(|s: &mut Teams| s.toggle_share()))
-        .child(button("call-react", &icons::SMILE_PLUS, "React", false, open("reactions"), t).on_press(|s: &mut Teams| s.toggle_call_popover("reactions")));
+        .child(button("call-react", &icons::SMILE_PLUS, "React", false, open("reactions"), t).on_press(|s: &mut Teams| s.toggle_call_popover("reactions")))
+        .child(menu_point(popovers::REACTIONS_AT.0, popovers::REACTIONS_AT.1));
     let leave = col()
         .key("call-leave")
         .size(64.0, 44.0)

@@ -56,7 +56,7 @@ use crate::services::Backend;
 use crate::state::Teams;
 use crate::timers::Timer;
 
-pub use link::{CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, Participant, PeekAt, Peeked, Preview};
+pub use link::{CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, MicLook, Participant, PeekAt, Peeked, Preview};
 pub use prejoin::{DevicePicker, PreJoin};
 
 /// How often a call's state is read while one is up.
@@ -108,12 +108,14 @@ pub struct CallModel {
     /// and the devices it listed as it opened.
     pub device_select: Option<bool>,
     pub listed: Devices,
-    /// The microphone and speaker the last call used (its pre-join
-    /// choice, then any pick during it; `None`: the system's default): a
-    /// call placed to us is answered on them, as the GPUI app's
-    /// `call_mic_device` and `call_speaker_device` keep them.
+    /// The microphone, speaker and camera the last call used (its
+    /// pre-join choice, then any pick during it; `None`: the system's
+    /// default, the first camera): a call placed to us is answered on
+    /// them, as the GPUI app's `call_mic_device`, `call_speaker_device`
+    /// and `call_camera_source` keep them.
     pub mic_device: Option<String>,
     pub speaker_device: Option<String>,
+    pub camera_device: Option<String>,
     /// How many calls have rung here, numbering each ring's timer.
     rings: u64,
     /// Where the camera background's model stands, as the call's tick
@@ -144,6 +146,7 @@ impl Default for CallModel {
             listed: Devices::default(),
             mic_device: None,
             speaker_device: None,
+            camera_device: None,
             rings: 0,
             background_status: link::BackgroundStatus::Off,
         }
@@ -325,6 +328,7 @@ impl Teams {
         m.call.prejoin = Some(pre);
         drop(g);
         self.restart_preview();
+        self.restart_camera_preview();
         self.place_call();
         if self.call_drawn_here() {
             self.call_took_keyboard();
@@ -374,11 +378,13 @@ impl Teams {
         };
         self.m.write().call.mic_device = choice.mic.clone();
         self.m.write().call.speaker_device = choice.speaker.clone();
+        self.m.write().call.camera_device = choice.camera_device.clone();
         // The previews give the devices up before the call opens them: the
         // camera's picture pump first (it holds the preview too), then the
-        // preview, whose drop waits for its capture thread.
+        // previews, whose drops wait for their capture threads.
         drop(pre.video.take());
         drop(pre.preview.take());
+        drop(pre.mic_preview.take());
         let joined = match self.m.read().call.dialer.as_ref() {
             Some(dialer) => dialer.join(&pre.target, &choice),
             None => return,
@@ -525,9 +531,12 @@ impl Teams {
         ring.link.accept();
         let chat = teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, ring.caller_mri.trim_start_matches("8:orgid:"));
         // On the devices the last call used, which the live copy attached
-        // it with (`live::on_live_incoming`).
-        let (mic, speaker) = (self.m.read().call.mic_device.clone(), self.m.read().call.speaker_device.clone());
-        let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic, speaker, camera_device: None, thread: None, record: self.m.read().prefs.record_calls };
+        // it with (`live::on_live_incoming`), its camera when turned on.
+        let (mic, speaker, camera_device) = {
+            let m = self.m.read();
+            (m.call.mic_device.clone(), m.call.speaker_device.clone(), m.call.camera_device.clone())
+        };
+        let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic, speaker, camera_device, thread: None, record: self.m.read().prefs.record_calls };
         // Answered, it opens where a joined call does.
         self.place_call();
         self.install_call(ring.link, ring.caller_name, false, Some(chat), &choice);

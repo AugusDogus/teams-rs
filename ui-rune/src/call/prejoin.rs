@@ -11,7 +11,7 @@ use std::sync::Arc;
 use rune::{Color, Cursor, El, Live, SurfaceFit, TextStyle, col, el, icon, row, text};
 use teams_model::call::Background;
 
-use crate::call::link::{BackgroundStatus, Device, Devices, JoinTarget, Preview, Warmed};
+use crate::call::link::{BackgroundStatus, Device, Devices, JoinTarget, MicLook, Preview, Warmed};
 use crate::call::video::{self, LOCAL_PREVIEW};
 use crate::icons;
 use crate::look::{self, Look};
@@ -65,7 +65,9 @@ pub struct PreJoin {
     pub camera_device: Option<String>,
     pub background: Background,
     pub picker: Option<DevicePicker>,
-    /// The microphone's and the camera's look before joining.
+    /// The microphone's and the camera's looks before joining, each
+    /// started apart.
+    pub mic_preview: Option<Arc<dyn MicLook>>,
     pub preview: Option<Arc<dyn Preview>>,
     /// The camera's picture, pumped into its surface.
     pub video: Option<video::Feed>,
@@ -91,6 +93,7 @@ impl PreJoin {
             camera_device: None,
             background,
             picker: None,
+            mic_preview: None,
             preview: None,
             video: None,
             meter: (0..METER_CELLS).map(|_| Live::new(Color::TRANSPARENT)).collect(),
@@ -103,7 +106,7 @@ impl PreJoin {
     /// by the level, in the accent while it hears speech.
     pub fn tick(&mut self) {
         let t = Look::current();
-        let (level, speaking) = self.preview.as_ref().map(|p| (p.level(), p.speaking())).unwrap_or((0.0, false));
+        let (level, speaking) = self.mic_preview.as_ref().map(|p| (p.level(), p.speaking())).unwrap_or((0.0, false));
         let lit = ((level * METER_CELLS as f32).round() as usize).min(METER_CELLS);
         for (i, cell) in self.meter.iter().enumerate() {
             let on = self.mic_on && i < lit;
@@ -135,21 +138,37 @@ impl PreJoin {
 }
 
 impl Teams {
-    /// Start the previews again for the screen's choices (a device or a
-    /// switch changed): the microphone's while it is on, the camera's
-    /// while it is on.
+    /// Start the microphone's preview again for the screen's choices (its
+    /// switch or its device changed), while it is on: the camera's is left
+    /// as it is (the GPUI app's `restart_preview`).
     pub fn restart_preview(&mut self) {
         let mut g = self.m.write();
         let m = &mut *g;
         let Some(pre) = m.call.prejoin.as_mut() else { return };
-        pre.preview = None;
-        pre.video = None;
+        // The old one stops before the device is opened again.
+        pre.mic_preview = None;
         let Some(dialer) = m.call.dialer.as_ref() else { return };
-        let camera = pre.camera_on.then(|| (pre.camera_device.clone(), pre.background.clone()));
-        pre.preview = dialer.preview(pre.mic_device.clone(), pre.mic_on, camera);
-        if pre.camera_on
-            && let Some(preview) = &pre.preview
-        {
+        pre.mic_preview = pre.mic_on.then(|| dialer.mic_preview(pre.mic_device.clone())).flatten();
+    }
+
+    /// Start the camera's preview again (its switch or its device
+    /// changed), while it is on, its picture pumped into its surface: the
+    /// microphone's is left as it is (the GPUI app's
+    /// `restart_camera_preview`).
+    pub fn restart_camera_preview(&mut self) {
+        let mut g = self.m.write();
+        let m = &mut *g;
+        let Some(pre) = m.call.prejoin.as_mut() else { return };
+        // The pump holds the preview too: both go before the device is
+        // opened again.
+        pre.video = None;
+        pre.preview = None;
+        let Some(dialer) = m.call.dialer.as_ref() else { return };
+        if !pre.camera_on {
+            return;
+        }
+        pre.preview = dialer.camera_preview(pre.camera_device.clone(), pre.background.clone());
+        if let Some(preview) = &pre.preview {
             let feed: Arc<dyn video::FrameFeed> = preview.clone();
             pre.video = Some(video::Feed::start(feed, m.call.wake.clone()));
         }
@@ -173,7 +192,7 @@ impl Teams {
             }
             p.camera_on = !p.camera_on;
         }
-        self.restart_preview();
+        self.restart_camera_preview();
     }
 
     /// A row's list opened, or closed when it was open.
@@ -199,12 +218,17 @@ impl Teams {
                 DevicePicker::Camera => p.camera_device = id,
                 DevicePicker::Background => {
                     drop(m);
-                    self.choose_background_entry(id);
+                    self.set_background_entry(id);
                     return;
                 }
             }
         }
-        self.restart_preview();
+        // Each preview starts again for its own device alone.
+        match which {
+            DevicePicker::Mic => self.restart_preview(),
+            DevicePicker::Camera => self.restart_camera_preview(),
+            DevicePicker::Speaker | DevicePicker::Background => {}
+        }
     }
 
     /// Escape on the screen: an open list closes, else the screen.
@@ -424,10 +448,19 @@ fn picker_list(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], t: &Lo
             .cursor(Cursor::Pointer)
             .child(col().w(14.0).children(chosen.then(|| icon(&icons::CHECK, 14.0).color(t.accent))))
             .child(text(name).font(look::LABEL).color(t.text).truncate().grow(1.0).min_w(0.0))
-            .on_press(move |s: &mut Teams| s.prejoin_pick(which, id.clone()))
+            .on_press_tx(move |s: &mut Teams, tx: &mut rune::Tx| match which {
+                // "Choose a picture…" asks the desktop's file picker.
+                DevicePicker::Background => {
+                    if let Some(p) = s.m.write().call.prejoin.as_mut() {
+                        p.picker = None;
+                    }
+                    s.choose_background_entry(id.clone(), tx);
+                }
+                _ => s.prejoin_pick(which, id.clone()),
+            })
     });
     let anchor = format!("prejoin-dev-{}", which.label());
-    col()
+    crate::call::popovers::shadow_lg(col())
         .key(format!("prejoin-list-{}", which.label()))
         .w(480.0)
         .max_h(240.0)

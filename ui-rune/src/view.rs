@@ -73,7 +73,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(topbar::view(s, &t))
         .child(body)
         // Under the lightbox the notice is the lightbox's, over its
-        // backdrop.
+        // backdrop; under a call's surface, the surface's.
         .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     // The sidebar keeps its width inside a column whose width slides, so
     // its rows don't re-wrap as it folds; the column paints its surface.
@@ -106,9 +106,11 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         None => window.h_full(),
         Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(window.grow(1.0).min_h(0.0)).child(bar),
     };
-    // A call's surface covers the window; the palette replaces nothing:
-    // it floats over them, under the layers; a sidebar row being dragged
-    // has its name over everything.
+    // A call's surface covers the window, the notice over it; the
+    // palette replaces nothing: it floats over them, under the layers; a
+    // call ringing has its card over those, as the GPUI app's global
+    // overlays come last; a sidebar row being dragged has its name over
+    // everything.
     whole
         .children(floating)
         .children(crate::call::view::view(s, [width, height]))
@@ -116,6 +118,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::palette::view(s))
         .children(crate::layers::view(s, [width, height]))
         .children(crate::menus::field::view(s))
+        .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
 }
