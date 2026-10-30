@@ -150,7 +150,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(name.clone()).key("org-name").font(NAME).color(t.text).truncate())
+                .child(t.name(&name).key("org-name").font(NAME).color(t.text).truncate())
                 .children(subtitle.map(|x| text(x).font(LINE).color(t.secondary).truncate()))
                 .child(
                     row()
@@ -329,7 +329,7 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
 /// One person in the chain: a press moves the view to them. The person in
 /// focus gets their office and a way to their profile instead.
 fn org_card(s: &Teams, p: &OrgPerson, focus: bool, t: &Look) -> El {
-    let mut lines = col().grow(1.0).min_w(0.0).gap(1.0).child(text(p.name.clone()).font(CARD_NAME).color(t.text).truncate());
+    let mut lines = col().grow(1.0).min_w(0.0).gap(1.0).child(t.name(&p.name).font(CARD_NAME).color(t.text).truncate());
     if !p.title.is_empty() {
         lines = lines.child(text(p.title.clone()).font(LINE).color(t.secondary).truncate());
     }
@@ -382,7 +382,7 @@ fn works_card(s: &Teams, p: &OrgPerson, t: &Look) -> El {
         .hover(t.overlay)
         .cursor(Cursor::Pointer)
         .child(col().pb(6.0).child(super::avatar(s, &p.name, &p.id, s.m.people.of(&p.id), 48.0, t)))
-        .child(text(p.name.clone()).font(TextStyle::new(13.0, 600.0).lh(20.0)).color(t.text).truncate());
+        .child(t.name(&p.name).font(TextStyle::new(13.0, 600.0).lh(20.0)).color(t.text).truncate());
     if !p.title.is_empty() {
         c = c.child(text(p.title.clone()).font(LINE).color(t.secondary).truncate());
     }

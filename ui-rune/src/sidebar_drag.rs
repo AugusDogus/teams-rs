@@ -12,7 +12,7 @@
 //! sidebar again, an observer's or an offline window's holds it with the
 //! notice and nothing moves.
 
-use rune::{Color, Cx, Drag, El, Phase, Shadow, Tx, el, row, text};
+use rune::{Color, Cx, Drag, El, Phase, Shadow, Tx, el, row};
 use teams_model::{ChatDrop, SideRow};
 
 use crate::look::{self, Look};
@@ -190,7 +190,7 @@ pub fn ghost(s: &Teams, cx: &mut Cx<Teams>) -> Option<El> {
         // Tailwind's shadow-md, as the GPUI app's ghost has.
         .box_shadow(Shadow { x: 0.0, y: 4.0, blur: 6.0, spread: -1.0, color: Color::BLACK.alpha(0.1), inset: false })
         .box_shadow(Shadow { x: 0.0, y: 2.0, blur: 4.0, spread: -2.0, color: Color::BLACK.alpha(0.1), inset: false })
-        .child(text(&drag.label).font(look::LABEL).color(t.text))
+        .child(t.name(&drag.label).font(look::LABEL).color(t.text))
         .pin(Some(x + drag.moved.0), Some(y + drag.moved.1), None, None)
         .inert();
     Some(pill)

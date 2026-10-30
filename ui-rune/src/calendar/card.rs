@@ -63,7 +63,7 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
         .gap(5.0)
         .items_center()
         .child(rsvp_mark(e, hue, t))
-        .child(text(e.subject.clone()).key(format!("{key}-title")).font(ts(11.5, 600.0)).color(t.text).truncate().grow(1.0).shrink().min_w(0.0));
+        .child(t.name(&e.subject).key(format!("{key}-title")).font(ts(11.5, 600.0)).color(t.text).truncate().grow(1.0).shrink().min_w(0.0));
     if rows.start_beside {
         title = title.child(text(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()).font(ts(10.5, 400.0)).color(t.secondary));
     }
@@ -86,7 +86,7 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
         card = card.justify_center();
     }
     if rows.place {
-        card = card.child(text(place).font(ts(10.5, 400.0)).color(t.secondary).truncate().pl(18.0));
+        card = card.child(t.name(&place).font(ts(10.5, 400.0)).color(t.secondary).truncate().pl(18.0));
     }
     if rows.time {
         let avatar = (!e.organizer.is_empty()).then(|| {
@@ -159,9 +159,9 @@ pub fn all_day_chip(s: &Teams, e: &EventVm, before: bool, after: bool, key: &str
     } else {
         chip = chip.child(text("‹").font(ts(11.0, 400.0)).color(t.tertiary));
     }
-    chip = chip.child(text(e.subject.clone()).font(ts(11.0, 400.0)).color(t.text).truncate().shrink().min_w(0.0));
+    chip = chip.child(t.name(&e.subject).font(ts(11.0, 400.0)).color(t.text).truncate().shrink().min_w(0.0));
     if let Some(name) = &e.calendar {
-        chip = chip.child(text(name.clone()).font(ts(11.0, 400.0)).color(t.tertiary).truncate().shrink().min_w(0.0));
+        chip = chip.child(t.name(name).font(ts(11.0, 400.0)).color(t.tertiary).truncate().shrink().min_w(0.0));
     }
     chip = chip.child(el().grow(1.0));
     if after {
@@ -179,7 +179,7 @@ pub fn month_row(s: &Teams, e: &EventVm, key: &str, t: &Look) -> El {
         .radius(2.0)
         .fill(t.sidebar_item)
         .cursor(Cursor::Pointer)
-        .child(text(e.subject.clone()).font(ts(11.0, 400.0)).color(t.secondary).truncate().w_full());
+        .child(t.name(&e.subject).font(ts(11.0, 400.0)).color(t.secondary).truncate().w_full());
     pressable(s, chip, e, key)
 }
 

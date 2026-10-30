@@ -29,8 +29,9 @@ const FILE_NAME: TextStyle = TextStyle::new(13.0, 600.0).lh(17.0);
 
 /// The quoted message a reply answers: its author and a preview of up to
 /// 200 characters, on the inset ground with the accent down its left. The
-/// preview is the message's quote text (`q`).
-pub fn reply_card(reply: &ReplyContext, look: &Look) -> El {
+/// preview is the message's quote text (`q`); in streamer mode the
+/// `known` names in it are drawn as names.
+pub fn reply_card(reply: &ReplyContext, known: &[String], look: &Look) -> El {
     let mut preview: String = reply.preview.chars().take(200).collect();
     if preview.len() < reply.preview.len() {
         preview.push('…');
@@ -52,35 +53,36 @@ pub fn reply_card(reply: &ReplyContext, look: &Look) -> El {
                 .pr(8.0)
                 .py(5.0)
                 .gap(1.0)
-                .child(text(&reply.author).font(QUOTE_NAME).color(look.secondary))
-                .child(
-                    text(preview)
-                        .key("q")
-                        .font(QUOTE_TEXT)
-                        .color(look.secondary)
-                        .wrap()
-                        .selectable(true)
-                        .selection_color(look.selection),
-                ),
+                .child(look.name(&reply.author).font(QUOTE_NAME).color(look.secondary))
+                .child(look.with_names(known, &preview, QUOTE_TEXT, look.secondary, Some("q"))),
         )
 }
 
 /// "↪ Forwarded from <name> · <time>": a press opens the original, when
 /// the service said where it is.
 pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, look: &Look) -> El {
-    let name = names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
     let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
-    let label = if when.is_empty() { format!("↪ Forwarded from {name}") } else { format!("↪ Forwarded from {name} · {when}") };
-    let line = text(label).font(FORWARD).color(look.tertiary);
+    let words = |w: String| text(w).font(FORWARD).color(look.tertiary);
+    let line = match names.get(&fwd.sender_id) {
+        // The name apart, drawn as a name.
+        Some(name) if look.streamer => {
+            row().child(words("↪ Forwarded from ".to_owned())).child(look.name(name).font(FORWARD).color(look.tertiary)).children((!when.is_empty()).then(|| words(format!(" · {when}"))))
+        }
+        name => {
+            let name = name.map_or("someone", String::as_str);
+            words(if when.is_empty() { format!("↪ Forwarded from {name}") } else { format!("↪ Forwarded from {name} · {when}") })
+        }
+    };
     match (fwd.thread_id.clone(), fwd.message_id.clone()) {
         (Some(conv), target) => line.cursor(Cursor::Pointer).on_press_tx(move |s: &mut Teams, tx| s.open_message(&conv, target.as_deref(), tx)),
         (None, _) => line,
     }
 }
 
-/// A channel post's title, over its body.
-pub fn subject(subject: &str, look: &Look) -> El {
-    col().pb(6.0).child(text(subject).font(SUBJECT).color(look.text).wrap())
+/// A channel post's title, over its body, the `known` names in it drawn
+/// as names in streamer mode.
+pub fn subject(subject: &str, known: &[String], look: &Look) -> El {
+    col().pb(6.0).child(look.with_names(known, subject, SUBJECT, look.text, None))
 }
 
 /// The face a reaction key is drawn as: the classic six and the picker's
@@ -184,10 +186,11 @@ fn short_duration(secs: u64) -> String {
 }
 
 /// "Ana added Ben to the chat and shared all chat history": a membership
-/// change as the official client words it, people by `names`, us as "You".
-pub fn member_line(m: &MessageVm, event: &MemberEvent, names: &HashMap<String, String>, me: &str, look: &Look) -> El {
+/// change as the official client words it, people by `names`, us as "You",
+/// the `known` names drawn as names in streamer mode.
+pub fn member_line(m: &MessageVm, event: &MemberEvent, names: &HashMap<String, String>, me: &str, known: &[String], look: &Look) -> El {
     let line = event_line(&icons::USERS, &m.time, look);
-    line.child(text(member_sentence(event, names, me)).font(EVENT).color(look.tertiary).wrap().shrink())
+    line.child(look.with_names(known, &member_sentence(event, names, me), EVENT, look.tertiary, None).shrink())
 }
 
 pub fn member_sentence(event: &MemberEvent, names: &HashMap<String, String>, me: &str) -> String {

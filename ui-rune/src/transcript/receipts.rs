@@ -229,7 +229,7 @@ fn list(people: &[(String, String)], media: &Media, t: &Look) -> El {
                 .px(8.0)
                 .py(3.0)
                 .child(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-                .child(text(name).font(NAME).color(t.text)),
+                .child(t.name(name).font(NAME).color(t.text)),
         );
     }
     col().key("seen-by").pin(None, None, Some(0.0), Some(0.0)).pb(16.0).raise().child(list)

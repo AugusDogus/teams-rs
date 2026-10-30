@@ -106,7 +106,7 @@ pub fn view(s: &Teams) -> Option<El> {
                     .hover(t.overlay_strong)
                     .cursor(Cursor::Pointer)
                     .child(crate::avatar::person(&person.display_name, &person.object_id, picture.as_ref(), 18.0))
-                    .child(text(person.display_name.clone()).font(KEY.lh(16.0)).color(t.text))
+                    .child(t.name(&person.display_name).font(KEY.lh(16.0)).color(t.text))
                     .child(icon(&crate::icons::X, 11.0).color(t.tertiary))
                     .on_press(move |s: &mut Teams| {
                         if ix < s.ui.palette.group_draft.len() {
@@ -163,11 +163,18 @@ pub fn view(s: &Teams) -> Option<El> {
 /// was), its second line with the words searched for in bold, and its
 /// shortcut or time.
 fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El {
-    let mut title = row().gap(4.0).min_w(0.0).child(text(item.title).font(TITLE).color(t.text).truncate().shrink());
+    let named = if item.named { t.name(&item.title) } else { text(item.title) };
+    let mut title = row().gap(4.0).min_w(0.0).child(named.font(TITLE).color(t.text).truncate().shrink());
     if let Some(rest) = item.title_rest {
-        title = title.child(text(rest).font(TITLE).color(t.secondary).truncate().shrink());
+        title = match rest.split_once(' ') {
+            // "in" and the chat's title, a name.
+            Some((word, chat)) if t.streamer => title.child(text(word.to_owned()).font(TITLE).color(t.secondary)).child(t.name(chat).font(TITLE).color(t.secondary).truncate().shrink()),
+            _ => title.child(text(rest).font(TITLE).color(t.secondary).truncate().shrink()),
+        };
     }
-    let subtitle = item.subtitle.map(|sub| {
+    // The names a found message's text holds, scrambled in streamer mode.
+    let subtitle = item.subtitle.map(|sub| if t.streamer { crate::streamer::scramble_names(&sub, &s.known_names(crate::state::Pane::Main)) } else { sub });
+    let subtitle = subtitle.map(|sub| {
         let spans = teams_core::util::term_spans(&sub, query).into_iter().map(|r| Span::new(r.start, r.end).weight(600.0).color(t.text)).collect();
         rich(sub, spans).font(SUBTITLE).color(t.tertiary).truncate().shrink()
     });

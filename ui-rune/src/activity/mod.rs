@@ -339,7 +339,13 @@ impl Teams {
 
     /// Where an activity happened, as its row words it.
     pub fn activity_place(&self, a: &ActivityVm) -> String {
-        a.place(self.m.sidebar.title_of(&a.thread_id))
+        let place = a.place(self.m.sidebar.title_of(&a.thread_id));
+        // A chat's title or a topic is a name in streamer mode; "a chat"
+        // and "a channel" aren't.
+        match self.m.prefs.streamer_mode && !matches!(place.as_str(), "a chat" | "a channel") {
+            true => teams_model::streamer::scramble(&place),
+            false => place,
+        }
     }
 
     /// How row `a` reads after its actor's name, and its reaction's key.

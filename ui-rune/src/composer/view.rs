@@ -87,10 +87,14 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx));
     if rich {
         let (spans, strikes) = decorations(&c.edit.text, t);
-        let (accent, text_color) = (t.accent, t.text);
+        let (accent, text_color, streamer) = (t.accent, t.text, t.streamer);
         field = field.decorations(spans).pill_style(move |id| {
             let glyph: &'static rune::Icon = if id.starts_with("image:") { &icons::IMAGE } else { &icons::USERS };
-            PillStyle::new().bg(accent.alpha(0.16)).fg(text_color).icon(glyph)
+            // A mention's name is the draft's own text, which streamer
+            // mode can't scramble: its chip is drawn without it (the GPUI
+            // app's draws it smudged).
+            let ink = if streamer && !id.starts_with("image:") { text_color.alpha(0.0) } else { text_color };
+            PillStyle::new().bg(accent.alpha(0.16)).fg(ink).icon(glyph)
         });
         // After everything else on the field, which would otherwise lay
         // its own (none) over them.
@@ -225,7 +229,7 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
             let who = row()
                 .min_w(0.0)
                 .gap(4.0)
-                .child(text(&r.author).font(BAR_TITLE).color(t.text))
+                .child(t.name(&r.author).font(BAR_TITLE).color(t.text))
                 .child(text(preview).font(BAR).color(t.secondary).truncate().shrink());
             bar("Replying to", Some(who))
         }
@@ -313,7 +317,7 @@ fn picker(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> Option<El> {
         r = match item {
             PickerItem::Person { id, name } => {
                 let picture = s.m.media.picture(&Pic::Avatar(id.clone()));
-                r.child(crate::avatar::person(name, id, picture.as_ref(), 22.0)).child(text(name).font(ROW).color(t.text).truncate().shrink())
+                r.child(crate::avatar::person(name, id, picture.as_ref(), 22.0)).child(t.name(name).font(ROW).color(t.text).truncate().shrink())
             }
         };
         list = list.child(r.on_press(move |s: &mut Teams| s.pick(pane, ix)));

@@ -346,7 +346,7 @@ fn general(s: &Teams, t: &Look) -> El {
             row_for(
                 Toggle::StreamerMode,
                 "Streamer mode",
-                "Blur people's names and show initials instead of profile pictures, so a stream or recording doesn't reveal who you talk to. Not in this copy yet: it draws names and pictures as they are.",
+                "Blur people's names and show initials instead of profile pictures, so a stream or recording doesn't reveal who you talk to.",
             ),
         ],
     )

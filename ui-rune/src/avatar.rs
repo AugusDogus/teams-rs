@@ -2,12 +2,14 @@
 //! picture once it has come, else a disc of initials on a hue of its own
 //! per person; two or three overlapping discs for a group, each its
 //! member's picture or initials; the calendar glyph for a meeting's chat.
+//! In streamer mode (the look's) a picture is blurred inside its round
+//! frame and initials are a scrambled name's, as are the labels.
 
 use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text};
 use teams_model::ChatVm;
 
 use crate::icons;
-use crate::look::{self, color};
+use crate::look::{self, Look, color};
 use crate::media::{Media, Pic, Picture};
 
 /// How a chat's avatar is drawn, all of what it draws from.
@@ -103,24 +105,39 @@ impl Face {
 }
 
 /// A person's avatar, `size` points across: their picture, round, when
-/// there is one; else their initials on `key`'s hue.
+/// there is one; else their initials on `key`'s hue. In streamer mode the
+/// picture is blurred as the GPUI app's `blurred_avatar` draws it, inside
+/// a frame that keeps its round edge.
 pub fn person(name: &str, key: &str, picture: Option<&Picture>, size: f32) -> El {
+    let t = Look::current();
+    let name = t.shown(name);
+    let r = size / 2.0;
     match picture {
-        Some(picture) => el().role("image").label(name).size(size, size).radius(size / 2.0).pixels_fit(picture.pixels(), SurfaceFit::Fill),
-        None => disc(name, key, size),
+        Some(picture) if t.streamer => el()
+            .role("image")
+            .label(name.into_owned())
+            .size(size, size)
+            .radius(r)
+            .clip_rounded(r)
+            .child(el().size(size, size).pixels_fit(picture.pixels(), SurfaceFit::Fill).blur(t.picture_blur())),
+        Some(picture) => el().role("image").label(name.into_owned()).size(size, size).radius(r).pixels_fit(picture.pixels(), SurfaceFit::Fill),
+        None => {
+            let (bg, fg) = look::avatar(key);
+            initials(&name, size, bg, fg, r, (size * 0.4).max(9.0))
+        }
     }
 }
 
-/// A disc of `name`'s initials on `key`'s hue, `size` points across.
+/// A disc of `name`'s initials (a scrambled name's in streamer mode) on
+/// `key`'s hue, `size` points across.
 pub fn disc(name: &str, key: &str, size: f32) -> El {
-    let (bg, fg) = look::avatar(key);
-    initials(name, size, bg, fg, size / 2.0, (size * 0.4).max(9.0))
+    person(name, key, None, size)
 }
 
 /// A team's rounded square of initials, 20 points across.
 pub fn team_square(name: &str, key: &str) -> El {
     let (bg, fg) = look::avatar(key);
-    initials(name, 20.0, bg, fg, 5.0, 10.0)
+    initials(&Look::current().shown(name), 20.0, bg, fg, 5.0, 10.0)
 }
 
 fn initials(name: &str, size: f32, bg: Color, fg: Color, radius: f32, font: f32) -> El {

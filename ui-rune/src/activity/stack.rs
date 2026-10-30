@@ -18,7 +18,7 @@ use crate::icons;
 use crate::look::Look;
 use crate::media::Pic;
 use crate::reminders::pill;
-use crate::state::Teams;
+use crate::state::{Pane, Teams};
 
 const CARD_H: f32 = 54.0;
 const GAP: f32 = 6.0;
@@ -136,9 +136,16 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
         let picture = s.m.media.picture(&Pic::Avatar(card.actor_id.clone()));
         avatar::person(&card.actor, &card.actor_id, picture.as_ref(), 20.0)
     };
-    let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(text(&card.line).key(format!("activity-line-{}", card.id)).font(LINE).color(t.text).truncate());
+    // In streamer mode the actor leading the line, and a meeting's
+    // subject, are names.
+    let line = match card.line.strip_prefix(card.actor.as_str()) {
+        _ if !t.streamer => text(&card.line),
+        Some(rest) if !card.actor.is_empty() => row().min_w(0.0).child(t.name(&card.actor).font(LINE).color(t.text)).child(text(rest).font(LINE).color(t.text).truncate().shrink()),
+        _ => t.name(&card.line),
+    };
+    let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(line.key(format!("activity-line-{}", card.id)).font(LINE).color(t.text).truncate());
     if !card.preview.is_empty() {
-        words = words.child(text(&card.preview).font(PREVIEW).color(t.tertiary).truncate());
+        words = words.child(text(t.scrubbed(&s.known_names(Pane::Main), &card.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
     }
     // The text ends before a meeting card's buttons.
     if hovered && open && meeting {

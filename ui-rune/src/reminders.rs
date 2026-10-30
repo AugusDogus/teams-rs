@@ -345,7 +345,7 @@ fn alert_row<const N: usize>(a: &MeetingAlert, ringing: bool, line: String, butt
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(text(a.title().to_owned()).font(ts(13.0, 600.0)).color(if ringing { t.text } else { t.secondary }).truncate())
+        .child(t.name(a.title()).font(ts(13.0, 600.0)).color(if ringing { t.text } else { t.secondary }).truncate())
         .child(text(line).font(ts(12.0, 400.0)).color(t.tertiary).truncate());
     let id = a.event_id.clone();
     row()

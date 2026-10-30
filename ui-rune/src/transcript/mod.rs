@@ -67,6 +67,8 @@ struct BookKey {
     conv: String,
     names: usize,
     me: String,
+    /// In streamer mode: the sidebar's rev, which the known names follow.
+    streamer: Option<u64>,
 }
 
 impl Teams {
@@ -86,6 +88,7 @@ impl Teams {
             conv: conv.map(|c| c.id.clone()).unwrap_or_default(),
             names: self.m.sidebar.names.len(),
             me: self.m.me.name.clone(),
+            streamer: self.m.prefs.streamer_mode.then_some(self.m.sidebar.rev),
         };
         let mut books = self.ui.transcript.books.borrow_mut();
         if let Some((k, book)) = &books[pane.ix()]
@@ -94,7 +97,11 @@ impl Teams {
             return book.clone();
         }
         let messages = conv.map(|c| c.messages()).unwrap_or(&[]);
-        let book = Rc::new(CopyBook::new(messages, &self.m.me.name, &self.m.sidebar.names));
+        let book = Rc::new(if key.streamer.is_some() {
+            CopyBook::redacted(messages, &self.m.me.name, &self.m.sidebar.names, &self.known_names(pane))
+        } else {
+            CopyBook::new(messages, &self.m.me.name, &self.m.sidebar.names)
+        });
         books[pane.ix()] = Some((key, book.clone()));
         book
     }

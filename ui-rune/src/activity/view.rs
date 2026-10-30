@@ -16,7 +16,7 @@ use teams_model::vm::rel_time;
 use crate::avatar::{self, Face};
 use crate::look::{self, Look};
 use crate::media::{Pic, Region};
-use crate::state::Teams;
+use crate::state::{Pane, Teams};
 
 /// A feed row's height, the same for every row (the GPUI app's
 /// `ACTIVITY_ROW_H`).
@@ -96,19 +96,20 @@ fn activity_row(s: &Teams, i: usize) -> El {
     let reaction = reaction.map(|k| teams_model::reactions::reaction_key(&k));
     let art = reaction.as_deref().is_some_and(|k| s.m.media.picture(&crate::reactions::reaction_pic(k)).is_some());
     let age = rel_time(&a.when);
-    let version = ((&a.id, a.read, &a.actor, &a.preview), &verb, (&reaction, art, s.m.emoji.rev), &age, picture.is_some(), t.rev);
+    let known = s.known_names(Pane::Main);
+    let version = ((&a.id, a.read, &a.actor, &a.preview), &verb, (&reaction, art, s.m.emoji.rev), &age, picture.is_some(), (t.rev, known.len()));
     memo(key.clone(), version, || {
         let face = reaction.as_deref().map(|k| crate::reactions::chips::face(k, FACE, &s.m.emoji, &s.m.media, &t));
         let line = row()
             .gap(6.0)
             .items_center()
             .min_w(0.0)
-            .child(text(&a.actor).font(ACTOR).color(t.text))
+            .child(t.name(&a.actor).font(ACTOR).color(t.text))
             .child(text(&verb).font(VERB).color(t.secondary).truncate().shrink().min_w(0.0))
             .children(face);
         let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(line);
         if !a.preview.is_empty() {
-            words = words.child(text(&a.preview).font(PREVIEW).color(t.tertiary).truncate());
+            words = words.child(text(t.scrubbed(&known, &a.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
         }
         let id = a.id.clone();
         let inner = row()
@@ -155,9 +156,10 @@ fn followed_section(s: &Teams, t: &Look) -> Option<El> {
         let line = row()
             .gap(6.0)
             .min_w(0.0)
-            .child(text(&f.actor).font(ACTOR).color(t.text))
-            .child(text(format!("replied in {}", f.channel_name)).font(VERB).color(t.secondary).truncate().shrink().min_w(0.0));
-        let words = col().grow(1.0).min_w(0.0).child(line).child(text(&f.preview).font(PREVIEW).color(t.tertiary).truncate());
+            .child(t.name(&f.actor).font(ACTOR).color(t.text))
+            .child(text(format!("replied in {}", t.shown(&f.channel_name))).font(VERB).color(t.secondary).truncate().shrink().min_w(0.0));
+        let preview = t.scrubbed(&s.known_names(Pane::Main), &f.preview).into_owned();
+        let words = col().grow(1.0).min_w(0.0).child(line).child(text(preview).font(PREVIEW).color(t.tertiary).truncate());
         section = section.child(
             row()
                 .key(format!("followed-{}", f.root_id))
@@ -197,9 +199,9 @@ fn unread_tab(s: &Teams, t: &Look) -> El {
 /// An unread chat: the dot, its face, its title and preview, how long ago.
 fn unread_row(s: &Teams, chat: &ChatVm, t: &Look) -> El {
     let (id, title) = (chat.id.clone(), chat.title.clone());
-    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(text(&chat.title).font(look::LABEL_STRONG).color(t.text).truncate());
+    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(t.name(&chat.title).font(look::LABEL_STRONG).color(t.text).truncate());
     if !chat.preview.is_empty() {
-        words = words.child(text(&chat.preview).font(PREVIEW).color(t.tertiary).truncate());
+        words = words.child(text(t.scrubbed(&s.known_names(Pane::Main), &chat.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
     }
     row()
         .key(format!("unread-{}", chat.id))

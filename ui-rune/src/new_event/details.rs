@@ -343,7 +343,7 @@ fn chips(s: &Teams, draft: &NewEventDraft<String>, people: &[Person], optional: 
     for p in people {
         let (label, color) = standing_label(draft.standing(p.email.as_deref()), "", t);
         let id = p.object_id.clone();
-        let mut who = col().child(text(p.display_name.clone()).font(ts(12.5, 400.0)).color(t.text));
+        let mut who = col().child(t.name(&p.display_name).font(ts(12.5, 400.0)).color(t.text));
         if !label.is_empty() {
             who = who.child(text(label).font(ts(10.5, 400.0)).color(color));
         }
@@ -446,7 +446,7 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
                 .clip_rounded(4.0)
                 .inert()
                 .child(el().w(2.0).h_full().fill(t.tertiary))
-                .child(col().px(6.0).child(text(e.subject.clone()).font(ts(11.0, 400.0)).color(t.secondary).truncate())),
+                .child(col().px(6.0).child(t.name(&e.subject).font(ts(11.0, 400.0)).color(t.secondary).truncate())),
         );
     }
     // The event itself.

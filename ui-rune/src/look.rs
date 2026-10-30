@@ -22,8 +22,11 @@ use crate::prefs::Prefs;
 pub struct Look {
     pub dark: bool,
     /// Which look this is: a memo whose rows draw from it hashes it, so a
-    /// change of theme redraws them.
+    /// change of theme, or of streamer mode, redraws them.
     pub rev: u64,
+    /// Streamer mode: names scrambled and blurred, pictures blurred
+    /// (`streamer`).
+    pub streamer: bool,
     /// The chat pane's background (`canvas`).
     pub canvas: Color,
     pub sidebar: Color,
@@ -100,6 +103,7 @@ struct Key {
     choice: Option<String>,
     contrast: u16,
     glass_opacity: u16,
+    streamer: bool,
 }
 
 thread_local! {
@@ -109,8 +113,8 @@ thread_local! {
 
 impl Look {
     /// The look `prefs` choose when the system's appearance is dark or
-    /// not, made once per change of either, and the one
-    /// [`Look::current`] gives until the next.
+    /// not, streamer mode as they have it, made once per change of any,
+    /// and the one [`Look::current`] gives until the next.
     pub fn install(prefs: &Prefs, system_dark: bool) -> Rc<Look> {
         let dark = prefs.theme.is_dark(system_dark);
         let key = Key {
@@ -118,6 +122,7 @@ impl Look {
             choice: if dark { prefs.dark_theme.clone() } else { prefs.light_theme.clone() },
             contrast: prefs.contrast,
             glass_opacity: prefs.glass_opacity,
+            streamer: prefs.streamer_mode,
         };
         CURRENT.with(|current| {
             let mut current = current.borrow_mut();
@@ -128,7 +133,7 @@ impl Look {
             }
             current.1 += 1;
             let theme = model::theme_among(key.choice.as_deref(), dark, &prefs.imported_themes).with_look(prefs.look());
-            let look = Rc::new(Look::of(theme, current.1));
+            let look = Rc::new(Look { streamer: key.streamer, ..Look::of(theme, current.1) });
             current.0 = Some((key, look.clone()));
             look
         })
@@ -147,6 +152,7 @@ impl Look {
         let mut look = Look {
             dark: t.is_dark,
             rev,
+            streamer: false,
             canvas: color(t.canvas),
             sidebar: color(t.sidebar),
             text: color(t.text),

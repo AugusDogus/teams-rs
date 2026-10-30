@@ -176,7 +176,9 @@ pub fn view(s: &Teams, t: &Look) -> El {
         if depth > 0 {
             crumbs = crumbs.child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.ghost));
         }
-        let label = text(&folder.name).font(if last { CRUMB_HERE } else { CRUMB }).color(if last { t.text } else { t.secondary });
+        // The first is the channel, a title like any other in streamer mode.
+        let label = if depth == 0 { t.name(&folder.name) } else { text(&folder.name) };
+        let label = label.font(if last { CRUMB_HERE } else { CRUMB }).color(if last { t.text } else { t.secondary });
         let crumb = row().key(format!("files-crumb-{depth}")).px(6.0).py(3.0).radius(5.0).child(label);
         crumbs = crumbs.child(match last {
             true => crumb,

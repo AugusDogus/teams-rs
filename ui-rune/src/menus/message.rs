@@ -89,8 +89,16 @@ impl Teams {
     }
 
     /// What "Copy message" copies: the message whole, headed by its name
-    /// and time, as a selection over it would copy it.
+    /// and time, as a selection over it would copy it; every name in it
+    /// scrambled in streamer mode, as on the screen.
     pub fn message_copy_text(&self, m: &MessageVm) -> String {
+        if self.m.prefs.streamer_mode {
+            let known = self.known_names(self.ui.layers.msg_menu.as_ref().map_or(crate::state::Pane::Main, |menu| menu.pane));
+            let m = crate::streamer::redacted_message(m, &known);
+            let names = self.m.sidebar.names.iter().map(|(id, n)| (id.clone(), teams_model::streamer::scramble(n))).collect();
+            let me = if self.m.me.name.is_empty() { m.sender.clone() } else { teams_model::streamer::scramble(&self.m.me.name) };
+            return teams_model::copy::message_copy_text(&m, &me, &names);
+        }
         let me = if self.m.me.name.is_empty() { m.sender.as_str() } else { self.m.me.name.as_str() };
         teams_model::copy::message_copy_text(m, me, &self.m.sidebar.names)
     }

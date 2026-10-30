@@ -149,7 +149,7 @@ pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
                 .px(8.0)
                 .py(3.0)
                 .child(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-                .child(text(name).key("reacted-name").font(LIST_NAME).color(t.text)),
+                .child(t.name(name).key("reacted-name").font(LIST_NAME).color(t.text)),
         );
     }
     let panel = crate::float::glass(list.padding(4.0).radius(8.0), t)

@@ -4,8 +4,8 @@
 //! effects, what is written where (an observer's or an offline window's
 //! changes never reach prefs.json; the live copy's do, the fields it
 //! doesn't know kept; an unreadable file is never written over), streamer
-//! mode and the MCP server held, the Add theme dialog, and the window's
-//! shortcuts left alone while the page shows.
+//! mode drawn in the window and the MCP server held, the Add theme
+//! dialog, and the window's shortcuts left alone while the page shows.
 
 use rune::{Color, Key, Mods, Runtime};
 use teams_core::api::Mode;
@@ -260,7 +260,8 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     }
     let p = &rt.state.m.prefs;
     assert!(!p.notifications && !p.composer_rich_text && !p.meeting_window && !p.anonymise_file_names && p.record_calls, "the switches flipped, in the window");
-    assert!(!p.streamer_mode && p.mcp_server, "but the two this copy holds");
+    assert!(p.streamer_mode, "streamer mode too, drawn here at once");
+    assert!(p.mcp_server, "but not the server, which is teams-client's");
     tap(&mut rt, "settings-tab-appearance");
     drag_rail(&mut rt, "contrast", 0.5);
     assert_eq!(rt.state.m.prefs.contrast, 125);
@@ -358,13 +359,12 @@ fn a_prefs_json_that_doesnt_read_is_never_written_over_even_live() {
 }
 
 #[test]
-fn streamer_mode_and_the_mcp_server_stay_as_they_were_with_a_notice() {
+fn streamer_mode_applies_here_and_the_mcp_server_stays_as_it_was_with_a_notice() {
     let mut rt = review(fixtures());
     tap(&mut rt, "open-settings");
     tap_shown(&mut rt, Toggle::StreamerMode.key());
-    assert!(!rt.state.m.prefs.streamer_mode, "this copy draws no streamer mode, so it isn't turned on");
-    assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("Streamer mode isn't in this copy yet")), "{:?}", rt.state.notice_text());
-    assert!(rt.find("notice").is_some(), "the notice shows over the page");
+    assert!(rt.state.m.prefs.streamer_mode, "streamer mode is drawn in this copy, so the switch turns it on");
+    assert!(teams_rune::look::Look::current().streamer, "the window's look draws it from the next frame");
     tap(&mut rt, "settings-tab-agents");
     tap(&mut rt, Toggle::McpServer.key());
     assert!(rt.state.m.prefs.mcp_server, "the server is teams-client's");

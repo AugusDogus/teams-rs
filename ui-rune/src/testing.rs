@@ -117,6 +117,11 @@ pub fn keys(rt: &Runtime<Teams>, prefix: &str) -> Vec<String> {
     rt.elements().into_iter().filter_map(|e| e.key.filter(|k| k.starts_with(prefix))).collect()
 }
 
+/// Every scene `--snap --scene` draws, by name.
+pub fn scenes() -> &'static [(&'static str, fn(&mut Teams))] {
+    crate::scenes::SCENES
+}
+
 /// The window's smallest size, as the app asks for it.
 pub fn min_size() -> Option<(f32, f32)> {
     crate::spec().min_size

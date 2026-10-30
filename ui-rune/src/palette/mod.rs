@@ -78,8 +78,11 @@ pub struct Item {
     pub key: String,
     pub leading: Leading,
     pub title: String,
+    /// Whether the title is a name (a chat's, a person's, a sender's),
+    /// which streamer mode draws as one.
+    pub named: bool,
     /// After the title, quieter: where a found message was ("in Design
-    /// review").
+    /// review", the chat's title a name).
     pub title_rest: Option<String>,
     pub subtitle: Option<String>,
     /// A shortcut or a time, at the right.
@@ -424,6 +427,7 @@ impl Teams {
                         key: format!("sr-s-{key}"),
                         leading: Leading::Dot(*key),
                         title: (*label).to_owned(),
+                        named: false,
                         title_rest: None,
                         subtitle: (current == Some(*key)).then(|| "Current status".to_owned()),
                         trailing: None,
@@ -449,7 +453,8 @@ impl Teams {
                     groups.push(Group { label: chats_label, items: chats });
                 }
                 if !q.is_empty() && !p.people.is_empty() {
-                    groups.push(Group { label: "People", items: p.people.iter().map(|person| person_item(person, Action::OpenPerson(person.clone()))).collect() });
+                    let streamer = self.m.prefs.streamer_mode;
+                    groups.push(Group { label: "People", items: p.people.iter().map(|person| person_item(person, Action::OpenPerson(person.clone()), streamer)).collect() });
                 }
                 if !q.is_empty() && !p.hits.is_empty() {
                     groups.push(Group { label: "Messages", items: p.hits.iter().map(|hit| self.hit_item(hit)).collect() });
@@ -473,7 +478,8 @@ impl Teams {
         let mut picked: Vec<&str> = Vec::new();
         if p.mode == SearchMode::NewGroup {
             if p.group_draft.len() >= 2 {
-                let names = p.group_draft.iter().map(|person| person.display_name.as_str()).collect::<Vec<_>>().join(", ");
+                let streamer = self.m.prefs.streamer_mode;
+                let names = p.group_draft.iter().map(|person| shown(streamer, &person.display_name)).collect::<Vec<_>>().join(", ");
                 let mut items = Vec::new();
                 // The group these people already share comes first; a new
                 // one anyway is the next row down.
@@ -483,6 +489,7 @@ impl Teams {
                         key: "new-group-open".to_owned(),
                         leading: Leading::Badge(&icons::MESSAGE_SQUARE),
                         title: format!("Open the group with {names}"),
+                        named: false,
                         title_rest: None,
                         subtitle: Some("You already share a group with them".to_owned()),
                         trailing: None,
@@ -493,6 +500,7 @@ impl Teams {
                     key: "new-group-create".to_owned(),
                     leading: Leading::Badge(&icons::USERS),
                     title: if existing.is_some() { format!("Start a new group with {names} anyway") } else { format!("New group with {names}") },
+                    named: false,
                     title_rest: None,
                     subtitle: Some(format!("{} people and you; made when you send the first message", p.group_draft.len())),
                     trailing: None,
@@ -521,6 +529,7 @@ impl Teams {
                     key: format!("sr-p-{uid}"),
                     leading: Leading::Person { id: uid.to_owned(), name: c.title.clone() },
                     title: c.title.clone(),
+                    named: true,
                     title_rest: None,
                     subtitle: Some(crate::people::label(self.m.people.of(uid)).to_owned()),
                     trailing: c.last_time.as_deref().and_then(teams_model::vm::rel_time),
@@ -529,7 +538,8 @@ impl Teams {
                 .collect();
             groups.push(Group { label: "Recent people", items });
         } else {
-            let items = p.people.iter().filter(|person| !picked.contains(&person.object_id.as_str())).map(|person| person_item(person, action_for(person.clone()))).collect();
+            let streamer = self.m.prefs.streamer_mode;
+            let items = p.people.iter().filter(|person| !picked.contains(&person.object_id.as_str())).map(|person| person_item(person, action_for(person.clone()), streamer)).collect();
             groups.push(Group { label: "People", items });
         }
     }
@@ -560,6 +570,7 @@ impl Teams {
             key: format!("sr-c-{}", c.id),
             leading: Leading::Chat(c.id.clone()),
             title: c.title.clone(),
+            named: true,
             title_rest: None,
             subtitle: self.chat_description(c),
             trailing: c.last_time.as_deref().and_then(teams_model::vm::rel_time),
@@ -567,11 +578,13 @@ impl Teams {
         }
     }
 
-    /// A chat's second line: what kind of place it is.
+    /// A chat's second line: what kind of place it is, its team's and its
+    /// members' names scrambled in streamer mode.
     fn chat_description(&self, c: &ChatVm) -> Option<String> {
+        let streamer = self.m.prefs.streamer_mode;
         let mut parts: Vec<String> = Vec::new();
         if let Some(team) = self.m.sidebar.teams.iter().find(|t| t.channels.iter().any(|ch| ch.id == c.id)) {
-            parts.push(format!("Channel in {}", team.name));
+            parts.push(format!("Channel in {}", shown(streamer, &team.name)));
         } else if c.is_meeting() {
             parts.push("Meeting chat".to_owned());
         } else if let Some(uid) = &c.user_id {
@@ -579,7 +592,7 @@ impl Teams {
                 parts.push(crate::people::label(Some(availability)).to_owned());
             }
         } else if !c.members_label.is_empty() && c.titled {
-            parts.push(c.members_label.clone());
+            parts.push(c.members_label.split(", ").map(|n| shown(streamer, n)).collect::<Vec<_>>().join(", "));
         } else {
             parts.push(format!("Group · {} members", c.member_ids.len() + 1));
         }
@@ -599,6 +612,7 @@ impl Teams {
             leading: Leading::Person { id: hit.sender_id.clone().unwrap_or_else(|| sender.clone()), name: sender.clone() },
             title_rest: (!chat_title.is_empty() && chat_title != sender).then(|| format!("{to} {chat_title}")),
             title: sender,
+            named: true,
             subtitle: Some(preview.chars().take(120).collect()),
             trailing: hit.time.as_deref().and_then(teams_model::vm::rel_time),
             action: Action::OpenMessage { conv: hit.conversation_id.clone(), msg_id: hit.message_id.clone(), root: hit.parent_id.clone(), title: chat_title },
@@ -624,17 +638,24 @@ impl Teams {
     }
 }
 
-/// A found person's row.
-fn person_item(person: &Person, action: Action) -> Item {
+/// A found person's row, their address scrambled in streamer mode.
+fn person_item(person: &Person, action: Action, streamer: bool) -> Item {
     Item {
         key: format!("sr-p-{}", person.object_id),
         leading: Leading::Person { id: person.object_id.clone(), name: person.display_name.clone() },
         title: person.display_name.clone(),
+        named: true,
         title_rest: None,
-        subtitle: person.email.clone(),
+        subtitle: person.email.as_deref().map(|e| shown(streamer, e)),
         trailing: None,
         action,
     }
+}
+
+/// `name` as a line of plain text may hold it: scrambled in streamer
+/// mode.
+fn shown(streamer: bool, name: &str) -> String {
+    if streamer { teams_model::streamer::scramble(name) } else { name.to_owned() }
 }
 
 /// The root's actions, with their shortcuts.
@@ -655,6 +676,7 @@ fn actions() -> Vec<Item> {
             key: key.to_owned(),
             leading: Leading::Glyph(glyph),
             title: title.to_owned(),
+            named: false,
             title_rest: None,
             subtitle: None,
             trailing: shortcut.map(|k| format!("{PRIMARY}{k}")),

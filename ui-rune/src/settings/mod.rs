@@ -393,11 +393,6 @@ impl Teams {
     /// teams-client's, so an observer's switch for it stays.
     pub fn flip(&mut self, toggle: Toggle, tx: &mut Tx) {
         match toggle {
-            Toggle::StreamerMode => {
-                return self.notify(
-                    "Streamer mode isn't in this copy yet: it draws names and pictures as they are, so the switch was left as it was. Stream or record from teams-client.",
-                );
-            }
             Toggle::McpServer if self.prefs_keep() != Keep::Saved => {
                 return self.notify(
                     "The MCP server is teams-client's, and this copy serves nothing, so the switch was left as it was. Turn the server on or off in teams-client.",

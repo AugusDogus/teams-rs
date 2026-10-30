@@ -203,7 +203,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
             .gap(10.0)
             .items_center()
             .child(face(s, name, id, 28.0))
-            .child(col().grow(1.0).min_w(0.0).child(text(name.to_owned()).font(ts(13.0, 400.0)).color(t.text).truncate()).child(text(label).font(ts(11.0, 400.0)).color(color)));
+            .child(col().grow(1.0).min_w(0.0).child(t.name(name).font(ts(13.0, 400.0)).color(t.text).truncate()).child(text(label).font(ts(11.0, 400.0)).color(color)));
         if removable {
             left = left.child(
                 col()

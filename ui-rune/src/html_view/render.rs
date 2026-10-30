@@ -7,6 +7,8 @@
 //! is selectable and keyed, so a copy can tell which message and piece it
 //! came from (see `transcript::copy`).
 
+use std::ops::Range;
+
 use rune::{Color, Cursor, El, Link, Span, TextStyle, col, el, rich, row, text};
 use teams_model::theme::Rgba;
 
@@ -252,28 +254,45 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
 
 /// A run of text with its marks: bold, italic, underline and strike;
 /// inline code on the code surface; links underlined in the accent and
-/// pressable; mentions in the accent; `<mark>` behind its text.
+/// pressable; mentions in the accent; `<mark>` behind its text. In
+/// streamer mode a run with a mention is drawn word by word instead
+/// ([`inline_words`]).
 fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> El {
+    if cx.look.streamer && inline.marks.iter().any(|(_, m)| matches!(m, Mark::Mention(_))) {
+        return inline_words(inline, style, color, cx);
+    }
+    let key = cx.key();
+    marked(inline, 0..inline.text.len(), style, color, cx).key(key)
+}
+
+/// The text of `inline` within `window` (a byte range of it), its marks
+/// cut to it, selectable.
+fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color, cx: &Ctx) -> El {
     let look = cx.look;
     let accent = look.accent;
     let mut spans = Vec::with_capacity(inline.marks.len());
     let mut strikes = Vec::new();
     let mut links = Vec::new();
     for (range, mark) in &inline.marks {
-        let span = Span::new(range.start, range.end);
+        let (start, end) = (range.start.max(window.start), range.end.min(window.end));
+        if start >= end {
+            continue;
+        }
+        let (start, end) = (start - window.start, end - window.start);
+        let span = Span::new(start, end);
         let span = match mark {
             Mark::Bold => span.weight(BOLD),
             Mark::Italic => span.italic(),
             Mark::Underline => span.underline(color),
             Mark::Strike => {
-                strikes.push((range.start, range.end, None));
+                strikes.push((start, end, None));
                 continue;
             }
             // In the body's own font, as the GPUI app's inline code (a
             // highlight: its colour and ground, no family of its own).
             Mark::Code => span.color(look.code_text).bg(look.code_bg, 2.0),
             Mark::Link(href) => {
-                links.push(Link::new(range.clone(), href.clone()));
+                links.push(Link::new(start..end, href.clone()));
                 span.color(accent).underline(accent)
             }
             Mark::Mention(_) => span.color(accent),
@@ -282,7 +301,7 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
         spans.push(span);
     }
     let has_links = !links.is_empty();
-    let mut e = rich(inline.text.clone(), spans).key(cx.key()).font(style).color(color).strikes(strikes);
+    let mut e = rich(inline.text[window].to_owned(), spans).font(style).color(color).strikes(strikes);
     for link in links {
         e = e.link(link);
     }
@@ -298,6 +317,53 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
     e.selectable(true).selection_color(look.selection)
 }
 
+/// A run with mentions in streamer mode, as the GPUI app's
+/// `redact_mentions` draws it: each mention its scrambled name, blurred,
+/// in the run's flow, which wraps word by word around it. The words keep
+/// their marks; each is keyed after the run (`streamer::word_key`), so a
+/// copy runs them together.
+fn inline_words(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> El {
+    let key = cx.key();
+    let mut mentions: Vec<Range<usize>> = inline.marks.iter().filter(|(_, m)| matches!(m, Mark::Mention(_))).map(|(r, _)| r.clone()).collect();
+    mentions.sort_by_key(|r| r.start);
+    let mut pieces: Vec<(Range<usize>, bool)> = Vec::new();
+    let mut at = 0;
+    for m in mentions {
+        if m.start < at || m.end > inline.text.len() {
+            continue;
+        }
+        words(&inline.text, at..m.start, &mut pieces);
+        pieces.push((m.clone(), true));
+        at = m.end;
+    }
+    words(&inline.text, at..inline.text.len(), &mut pieces);
+    let mut line = row().flex_wrap().min_w(0.0).shrink();
+    for (n, (range, mention)) in pieces.into_iter().enumerate() {
+        let piece = if mention {
+            cx.look.name(&inline.text[range]).font(style).color(cx.look.accent).selectable(true).selection_color(cx.look.selection)
+        } else {
+            marked(inline, range, style, color, cx)
+        };
+        line = line.child(piece.key(crate::streamer::word_key(&key, n)));
+    }
+    line
+}
+
+/// The words of `text` within `range`, each with the whitespace after it.
+fn words(text: &str, range: Range<usize>, out: &mut Vec<(Range<usize>, bool)>) {
+    let mut start = range.start;
+    for (i, c) in text[range.clone()].char_indices() {
+        let end = range.start + i + c.len_utf8();
+        if c.is_whitespace() {
+            out.push((start..end, false));
+            start = end;
+        }
+    }
+    if start < range.end {
+        out.push((start..range.end, false));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +375,12 @@ mod tests {
         assert_eq!(marker(true, 2, 0), "a. ");
         assert_eq!(marker(false, 0, 9), "• ");
         assert_eq!(marker(false, 7, 0), "⁃ ");
+    }
+
+    #[test]
+    fn words_keep_their_spaces() {
+        let mut out = Vec::new();
+        words("ask  them", 0..9, &mut out);
+        assert_eq!(out, vec![(0..4, false), (4..5, false), (5..9, false)]);
     }
 }

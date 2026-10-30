@@ -222,7 +222,7 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
                 .min_w(0.0)
                 .shrink()
                 .gap(1.0)
-                .child(text(name.clone()).key("profile-name").font(NAME).color(t.text).truncate())
+                .child(t.name(&name).key("profile-name").font(NAME).color(t.text).truncate())
                 .children(title.map(|x| text(x).key("profile-title").font(LINE).color(t.secondary).truncate()))
                 .children(department.map(|x| text(x).font(LINE).color(t.tertiary).truncate())),
         );
@@ -352,7 +352,9 @@ pub fn card_body(s: &Teams, c: &PeopleCard, t: &Look) -> El {
             .cursor(Cursor::Pointer)
             .child(if copied { icon(&crate::icons::CHECK, 13.0).color(t.success) } else { icon(&crate::icons::COPY, 13.0).color(t.tertiary) })
             .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.copy_email(&email, tx));
-        contact = contact.child(fact(&crate::icons::SEND, c.email.clone(), false).child(button));
+        // Scrambled in streamer mode, as the name it spells; the button
+        // copies it as it is.
+        contact = contact.child(fact(&crate::icons::SEND, t.shown(&c.email).into_owned(), false).child(button));
     }
     if !c.phone.is_empty() {
         contact = contact.child(fact(&crate::icons::PHONE, c.phone.clone(), false));
@@ -361,7 +363,7 @@ pub fn card_body(s: &Teams, c: &PeopleCard, t: &Look) -> El {
         contact = contact.child(fact(&crate::icons::MAP_PIN, c.office.clone(), false));
     }
     if !c.manager_name.is_empty() {
-        contact = contact.child(fact(&crate::icons::USERS, format!("Reports to {}", c.manager_name), true));
+        contact = contact.child(fact(&crate::icons::USERS, format!("Reports to {}", t.shown(&c.manager_name)), true));
     }
     // Nothing known of their presence or hours (someone from another
     // organisation): no empty box for it.

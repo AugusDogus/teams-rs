@@ -7,7 +7,7 @@
 //!
 //! Removing, leaving, naming and adding are writes, through the gate.
 
-use rune::{Cursor, El, ScrollSpec, col, icon, row, text};
+use rune::{Cursor, El, ScrollSpec, col, icon, row};
 use teams_core::api::Change;
 
 use crate::layers::Layer;
@@ -105,7 +105,7 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
             .py(4.0)
             .radius(6.0)
             .child(crate::avatar::person(name, id, picture.as_ref(), 22.0))
-            .child(text(name.clone()).font(menu::ROW).color(t.text).truncate().shrink().grow(1.0))
+            .child(t.name(name).font(menu::ROW).color(t.text).truncate().shrink().grow(1.0))
             .child(menu::dot(crate::people::color(availability, &t), 8.0));
         if removable {
             let hover_id = id.clone();

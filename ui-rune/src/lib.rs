@@ -55,6 +55,7 @@ mod sidebar_drag;
 mod sidebar_rows;
 mod state;
 mod status;
+pub mod streamer;
 mod sync;
 pub mod testing;
 pub mod threads;

@@ -86,6 +86,9 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     // Each animated one's frames come once, then play by themselves.
     let pictures: Vec<_> = message_pictures(m).iter().map(|p| (media.picture(p), media.missing(p), media.animation(p).is_some())).collect();
     let flash = s.flash_of(pane, &m.id);
+    // The names a quote's, a subject's or a membership line's text is
+    // scanned for in streamer mode (none otherwise).
+    let known = s.known_names(pane);
     let receipt = if m.from_me { s.receipt_shown(pane, i) } else { Default::default() };
     let bar = s.bar_for(pane, m);
     // Everything the row draws comes from these, so they are its version
@@ -104,8 +107,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         &receipt,
         // The hover bar, and the emoji's characters, which reactions are
         // drawn with until their art comes; a post's pill, lit while its
-        // thread is open.
-        (&bar, s.m.emoji.rev, s.thread_root() == Some(m.id.as_str())),
+        // thread is open; the names its text is scanned for.
+        (&bar, s.m.emoji.rev, s.thread_root() == Some(m.id.as_str()), known.len()),
     );
     memo(key, version, || {
         let mut c = col().w_full().items_center().arrives_whole();
@@ -115,20 +118,20 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         if above.unread {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent, "new-messages")));
         }
-        c.child(col().w_full().max_w(MAX_W).child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &t)))
+        c.child(col().w_full().max_w(MAX_W).child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t)))
     })
 }
 
 /// The message itself, its bubble under a jump's `flash` (lit or fading)
 /// when it has one, ours with its `receipt` beside its time, its hover
 /// `bar` over it while it shows.
-fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, t: &Look) -> El {
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look) -> El {
     let names = &s.m.sidebar.names;
     if let Some(call) = &m.call_event {
         return parts::call_line(m, call, t);
     }
     if let Some(event) = &m.member_event {
-        return parts::member_line(m, event, names, &s.m.me.id, t);
+        return parts::member_line(m, event, names, &s.m.me.id, known, t);
     }
     let own = m.from_me;
     let mut content = col().gap(6.0);
@@ -144,7 +147,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         content = content.child(lone_emoji(m, key, media, t));
     } else {
         wide = crate::html_view::wide(&m.html);
-        content = content.child(bubble(pane, m, wide, flash, media, t));
+        content = content.child(bubble(pane, m, wide, flash, media, known, t));
     }
     if wide {
         content = content.w_full();
@@ -232,7 +235,7 @@ fn header(name: &str, time: &str, t: &Look) -> El {
     row()
         .gap(6.0)
         .items_end()
-        .child(text(name).key("hdr").font(NAME).color(t.text).selectable(true).selection_color(t.selection))
+        .child(t.name(name).key("hdr").font(NAME).color(t.text).selectable(true).selection_color(t.selection))
         .child(text(time).key("hdr.time").font(TIME_BY_NAME).color(t.ghost).selectable(true).selection_color(t.selection))
 }
 
@@ -258,7 +261,7 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
 /// previews. A `wide` one fills what holds it (at most 560 pt, as the GPUI
 /// app's `w(560).max_w_full()`); the rest are as wide as their content, to
 /// 560.
-fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, media: &Media, t: &Look) -> El {
+fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, media: &Media, known: &[String], t: &Look) -> El {
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
     let mut b = col().radius(12.0).max_w(BUBBLE_W);
     if wide {
@@ -268,13 +271,13 @@ fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, media: &Me
         b = b.fill(fill).px(12.0).py(8.0);
     }
     if let Some(reply) = &m.reply {
-        b = b.child(parts::reply_card(reply, t));
+        b = b.child(parts::reply_card(reply, known, t));
     }
     if let Some(subject) = &m.subject {
-        b = b.child(parts::subject(subject, t));
+        b = b.child(parts::subject(subject, known, t));
     }
     b = match &m.recording {
-        Some(card) => b.child(recording(card, t)),
+        Some(card) => b.child(recording(card, known, t)),
         None => b.child(body::body(pane, m, media, t, color)),
     };
     for file in &m.files {
@@ -288,8 +291,9 @@ fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, media: &Me
     b
 }
 
-/// A recording's card, until it plays: its title and length.
-fn recording(card: &teams_core::util::RecordingCard, t: &Look) -> El {
+/// A recording's card, until it plays: its title and length, the `known`
+/// names in them drawn as names in streamer mode.
+fn recording(card: &teams_core::util::RecordingCard, known: &[String], t: &Look) -> El {
     let line = match &card.duration {
         Some(d) => format!("{} · {d}", card.title),
         None => card.title.clone(),
@@ -301,7 +305,7 @@ fn recording(card: &teams_core::util::RecordingCard, t: &Look) -> El {
         .fill(t.raised)
         .border(1.0, t.border)
         .child(text("Meeting recording").font(TIME).color(t.tertiary))
-        .child(text(line).key("r").font(NAME).color(t.text).wrap().selectable(true).selection_color(t.selection))
+        .child(t.with_names(known, &line, NAME, t.text, Some("r")))
 }
 
 /// A hash of everything about a message a row draws.

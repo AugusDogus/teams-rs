@@ -106,7 +106,7 @@ fn build_row(s: &Teams, i: usize) -> El {
         SideRow::Team { id, name, expanded, unread, muted } => {
             let (id, expanded, unread, muted) = (id.clone(), *expanded, *unread, *muted);
             memo(key, (name, expanded, unread, muted, t.rev), || {
-                let label = text(name).font(if unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0);
+                let label = t.name(name).font(if unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0);
                 let team = row()
                     .w_full()
                     .h(36.0)
@@ -220,9 +220,15 @@ struct ConvLine {
 impl ConvLine {
     fn of(s: &Teams, chat: &ChatVm, look: u64) -> ConvLine {
         let open = s.ui.shell.view == teams_model::AppView::Chat && s.open_id(Pane::Main) == Some(chat.id.as_str());
+        // In streamer mode the names the window knows of are scrambled in
+        // the last message's line.
+        let preview = match s.m.prefs.streamer_mode {
+            true => crate::streamer::scramble_names(&chat.preview, &s.known_names(Pane::Main)),
+            false => chat.preview.clone(),
+        };
         ConvLine {
             title: chat.title.clone(),
-            preview: chat.preview.clone(),
+            preview,
             media: chat.preview_icon.map(|kind| match kind {
                 PreviewIcon::Image => Media::Image,
                 PreviewIcon::File => Media::File,
@@ -253,7 +259,8 @@ enum Media {
 /// A chat: its avatar, title over its last message, and its age under the
 /// unread dot.
 fn conv_row(t: &Look, line: &ConvLine) -> El {
-    let title = text(&line.title)
+    let title = t
+        .name(&line.title)
         .font(if line.unread { look::ROW_TITLE_UNREAD } else { look::ROW_TITLE })
         .color(t.sidebar_text)
         .truncate()
@@ -314,7 +321,8 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
 fn channel_row(t: &Look, line: &ConvLine) -> El {
     let lit = line.unread && !line.muted;
     let mark = if line.private { icon(&icons::LOCK, 12.0).color(t.ghost) } else { text("#").font(look::LABEL).color(t.ghost) };
-    let name = text(&line.title)
+    let name = t
+        .name(&line.title)
         .font(if lit { look::LABEL_STRONG } else { look::LABEL })
         .color(if lit { t.sidebar_text } else { t.secondary })
         .truncate()

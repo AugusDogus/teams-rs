@@ -409,6 +409,15 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("settings-calls", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Calls)),
     ("settings-agents", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Agents)),
     ("add-theme", crate::settings::scenes::add_theme),
+    // Streamer mode: every name scrambled and blurred, pictures blurred.
+    ("streamer", |s| {
+        *s = pictures();
+        s.m.prefs.streamer_mode = true;
+    }),
+    ("streamer-event", |s| {
+        crate::cal_scenes::event_modal(s);
+        s.m.prefs.streamer_mode = true;
+    }),
 ];
 
 /// [`pictures`] with its first picture open over the window, its full size

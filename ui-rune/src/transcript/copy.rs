@@ -41,6 +41,14 @@ impl CopyBook {
         CopyBook { messages: messages.to_vec(), index, my_name: my_name.to_owned(), names }
     }
 
+    /// [`CopyBook::new`] for streamer mode: every name it copies
+    /// scrambled, the `known` ones in quotes and subjects too.
+    pub fn redacted(messages: &[MessageVm], my_name: &str, names: &HashMap<String, String>, known: &[String]) -> CopyBook {
+        let messages: Vec<MessageVm> = messages.iter().map(|m| crate::streamer::redacted_message(m, known)).collect();
+        let names = names.iter().map(|(id, n)| (id.clone(), teams_model::streamer::scramble(n))).collect();
+        CopyBook::new(&messages, &teams_model::streamer::scramble(my_name), &names)
+    }
+
     fn message(&self, id: &str) -> Option<&MessageVm> {
         self.messages.get(*self.index.get(id)?)
     }
@@ -96,25 +104,45 @@ fn table_row_of(path: &str) -> Option<&str> {
     path.split('/').find(|seg| seg.starts_with(crate::html_view::TABLE_ROW))
 }
 
-/// The texts of one participant, run together: each selected text, and
-/// the table row it is a cell of.
+/// One selected text: what is selected of it, the table row it is a cell
+/// of, and the text it is a word of when streamer mode draws a text word
+/// by word (`streamer::word_key`).
+struct Selected<'a> {
+    text: &'a str,
+    row: Option<&'a str>,
+    word_of: Option<(&'a str, &'a str)>,
+}
+
+/// The path of what holds the element at `path`.
+fn parent_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// The texts of one participant, run together.
 struct Run<'a> {
     at: Option<(&'a str, Part)>,
-    selected: Vec<(&'a str, Option<&'a str>)>,
+    selected: Vec<Selected<'a>>,
     whole: bool,
 }
 
 impl Run<'_> {
     /// The selected texts one per line, the cells of a table's row on one
-    /// line between spaces, as the renderer's plain copy joins them.
+    /// line between spaces, as the renderer's plain copy joins them; the
+    /// words of one text as they were (each holds its own space).
     fn text(&self) -> String {
         let mut out = String::new();
-        for (i, (text, row)) in self.selected.iter().enumerate() {
+        for (i, t) in self.selected.iter().enumerate() {
             if i > 0 {
-                let same_row = row.is_some() && *row == self.selected[i - 1].1;
-                out.push(if same_row { ' ' } else { '\n' });
+                let prev = &self.selected[i - 1];
+                if t.word_of.is_some() && t.word_of == prev.word_of {
+                    // Run on.
+                } else if t.row.is_some() && t.row == prev.row {
+                    out.push(' ');
+                } else {
+                    out.push('\n');
+                }
             }
-            out.push_str(text);
+            out.push_str(t.text);
         }
         out
     }
@@ -125,7 +153,8 @@ impl Run<'_> {
 pub fn copy(book: &CopyBook, sel: &TextSelection) -> Option<String> {
     let mut runs: Vec<Run> = Vec::new();
     for t in sel.texts() {
-        let at = message_of(t.path()).zip(t.key().and_then(part_of));
+        let (key, word) = t.key().map(crate::streamer::unworded).map_or((None, false), |(k, w)| (Some(k), w));
+        let at = message_of(t.path()).zip(key.and_then(part_of));
         let joins = runs.last().is_some_and(|r| r.at.is_some() && r.at == at);
         if !joins {
             runs.push(Run { at, selected: Vec::new(), whole: true });
@@ -133,7 +162,8 @@ pub fn copy(book: &CopyBook, sel: &TextSelection) -> Option<String> {
         let Some(run) = runs.last_mut() else { continue };
         run.whole &= t.is_whole();
         if t.is_selected() {
-            run.selected.push((t.text(), table_row_of(t.path())));
+            let word_of = key.filter(|_| word).map(|k| (parent_of(t.path()), k));
+            run.selected.push(Selected { text: t.text(), row: table_row_of(t.path()), word_of });
         }
     }
     runs.retain(|r| !r.selected.is_empty());
@@ -187,5 +217,15 @@ mod tests {
         assert_eq!(message_of("#3/b0.1"), None);
         assert_eq!(table_row_of("messages/m-17/#0/#2/tr:b0.0.1/#0/b0.4"), Some("tr:b0.0.1"));
         assert_eq!(table_row_of("messages/m-17/#0/#2/b0.1"), None);
+        assert_eq!(crate::streamer::unworded("q~3"), ("q", true));
+        assert_eq!(crate::streamer::unworded("b2.0~1").0, "b2.0");
+        assert_eq!(part_of(crate::streamer::unworded("b2.0~1").0), Some(Part::Body(2)));
+    }
+
+    #[test]
+    fn a_texts_words_run_together_and_the_next_text_takes_a_line() {
+        let word = |text| Selected { text, row: None, word_of: Some(("m-1/#0", "q")) };
+        let run = Run { at: None, selected: vec![word("ask "), word("Xyzw Qrs"), word(" today"), Selected { text: "next", row: None, word_of: None }], whole: true };
+        assert_eq!(run.text(), "ask Xyzw Qrs today\nnext");
     }
 }

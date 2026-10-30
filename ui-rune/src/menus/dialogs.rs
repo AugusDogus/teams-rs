@@ -150,7 +150,7 @@ pub fn rename_view(s: &Teams) -> El {
 pub fn new_section_view(s: &Teams, d: &NewSectionDialog) -> El {
     let t = Look::current();
     let title = s.m.sidebar.title_of(&d.conv).unwrap_or_default();
-    let panel = menu::dialog(&t, 400.0, "New section", Some(format!("{title} will be the first chat in it.")))
+    let panel = menu::dialog(&t, 400.0, "New section", Some(format!("{} will be the first chat in it.", t.shown(title))))
         .child(field(&s.ui.menus.section, "section-field", |s| &mut s.ui.menus.section, Teams::create_section, &t))
         .child(menu::buttons(vec![
             menu::button(&t, "section-cancel", "Cancel", false).on_press(|s: &mut Teams| s.close_layer(Layer::NewSectionDialog)),
@@ -184,7 +184,7 @@ pub fn add_member_view(d: &AddMemberDialog) -> El {
         .child(col().min_w(20.0).center().child(words(&days.to_string())))
         .child(stepper("hist-more", "+").on_press(move |s: &mut Teams| s.set_history(HistoryShare::Days((days + 1).min(365)))))
         .child(words(if days == 1 { "day" } else { "days" }));
-    let panel = menu::dialog(&t, 440.0, format!("Add {} to the chat", d.person.display_name), Some("How much of the chat's history should they see?".to_owned()))
+    let panel = menu::dialog(&t, 440.0, format!("Add {} to the chat", t.shown(&d.person.display_name)), Some("How much of the chat's history should they see?".to_owned()))
         .child(choice("hist-none", words("Don't include chat history"), mode == HistoryShare::None).on_press(|s: &mut Teams| s.set_history(HistoryShare::None)))
         .child(choice("hist-days", days_label, matches!(mode, HistoryShare::Days(_))).on_press(move |s: &mut Teams| {
             if !matches!(s.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(_))) {

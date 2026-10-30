@@ -180,7 +180,7 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
             col()
                 .min_w(0.0)
                 .shrink()
-                .child(text(me.name.clone()).font(rune::TextStyle::new(14.0, 600.0).lh(22.6)).color(t.text).truncate())
+                .child(t.name(&me.name).font(rune::TextStyle::new(14.0, 600.0).lh(22.6)).color(t.text).truncate())
                 .child(text(if note.is_empty() { "No status message".to_owned() } else { note.clone() }).font(menu::NOTE).color(t.secondary).truncate()),
         );
     let mut panel = menu::panel(&t).w(260.0).child(header).child(menu::separator(&t));

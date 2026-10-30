@@ -28,7 +28,12 @@ pub fn view(s: &Teams, t: &Look) -> El {
         AppView::Calendar => s.ui.cal.view.title(s.ui.cal.anchor),
         AppView::Recordings => "Recordings".to_owned(),
     };
-    let title = text(title).key("chat-title").font(look::HEADING).color(t.text);
+    // A chat's title is a name like any other in streamer mode.
+    let title = match shell.view {
+        AppView::Chat => t.name(&title),
+        _ => text(title),
+    };
+    let title = title.key("chat-title").font(look::HEADING).color(t.text);
     // The calendar's title keeps its width beside its controls.
     let (title, extra) = match shell.view {
         AppView::Calendar => (title, Some(crate::calendar::toolbar::controls(s, t))),

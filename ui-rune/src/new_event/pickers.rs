@@ -241,9 +241,9 @@ pub fn suggestions_view(s: &Teams, sug: &Suggestions) -> El {
     let mut list = menu::glass(&t, col().key("ev-suggestions-list").w(360.0).padding(4.0).radius(10.0));
     for p in &sug.people {
         let pick = p.clone();
-        let mut who = col().min_w(0.0).shrink().child(text(p.display_name.clone()).font(ts(13.5, 400.0)).color(t.text).truncate());
+        let mut who = col().min_w(0.0).shrink().child(t.name(&p.display_name).font(ts(13.5, 400.0)).color(t.text).truncate());
         if let Some(email) = &p.email {
-            who = who.child(text(email.clone()).font(ts(11.5, 400.0)).color(t.tertiary).truncate());
+            who = who.child(text(t.shown(email).into_owned()).font(ts(11.5, 400.0)).color(t.tertiary).truncate());
         }
         list = list.child(
             row()

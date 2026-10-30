@@ -1,0 +1,161 @@
+//! Streamer mode, offline on the synthetic fixtures: every scene drawn
+//! with it on holds none of the fixtures' people's names as text or as a
+//! label (a field's text aside: what the user typed), the names drawn are
+//! blurred and the pictures blurred inside their frames, turning it on
+//! redraws rows already drawn, and a copy of the transcript holds the
+//! scrambled names only.
+
+use rune::{Key, KeyEvent, Mods, Runtime};
+use teams_model::streamer::scramble;
+use teams_rune::testing::{self, element, runtime, showcase};
+use teams_rune::{Pane, Teams};
+
+/// Everyone the fixtures and the scenes name.
+const PEOPLE: &[&str] = &[
+    "Lena Hoffmann",
+    "Sam Adeyemi",
+    "Mira Okafor",
+    "Alex Rivera",
+    "Alex Fixture",
+    "Priya Raman",
+    "Tomas Varga",
+    "Tomás Lindqvist",
+    "Jonah Weiss",
+    "Ruth Mbeki",
+    "Theo Grant",
+    "Kenji Watanabe",
+    "Ada Brennan",
+    "Yara Haddad",
+    "Oskar Nyberg",
+    "Nina Petrova",
+    "Leo Brandt",
+    "Felix Moreau",
+];
+
+/// A few frames, for what comes after the first (anchored layers, a
+/// list's rows); some scenes never settle (a spinner turns).
+fn frames(rt: &mut Runtime<Teams>) {
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// Every text and label drawn, by path, but a field's.
+fn words(rt: &Runtime<Teams>) -> Vec<(String, String)> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| e.role != "textbox")
+        .flat_map(|e| [e.text.clone(), e.label.clone()].into_iter().flatten().map(move |w| (e.path.clone(), w)))
+        .collect()
+}
+
+/// The people named in `rt`'s texts and labels, with where.
+fn named(rt: &Runtime<Teams>) -> Vec<String> {
+    words(rt).into_iter().filter_map(|(path, w)| PEOPLE.iter().find(|p| w.contains(**p)).map(|p| format!("{p} in {path}: {w:?}"))).collect()
+}
+
+#[test]
+fn no_scene_in_streamer_mode_holds_a_name() {
+    let mut leaks = Vec::new();
+    for (name, scene) in testing::scenes() {
+        let mut s = testing::fixtures();
+        scene(&mut s);
+        s.m.prefs.streamer_mode = true;
+        let mut rt = runtime(s);
+        frames(&mut rt);
+        leaks.extend(named(&rt).into_iter().map(|leak| format!("{name}: {leak}")));
+    }
+    assert!(leaks.is_empty(), "{} names drawn:\n{}", leaks.len(), leaks.join("\n"));
+}
+
+#[test]
+fn the_scenes_do_name_their_people_with_streamer_mode_off() {
+    // Else the test above would pass on scenes that name nobody.
+    for scene in ["showcase", "pictures", "event-modal", "profile", "members", "search-query"] {
+        let (_, f) = testing::scenes().iter().find(|(n, _)| *n == scene).unwrap_or_else(|| panic!("no scene {scene}"));
+        let mut s = testing::fixtures();
+        f(&mut s);
+        let mut rt = runtime(s);
+        frames(&mut rt);
+        assert!(!named(&rt).is_empty(), "{scene} names somebody");
+    }
+}
+
+#[test]
+fn names_are_blurred_and_pictures_blurred_inside_their_frames() {
+    let (_, streamer) = testing::scenes().iter().find(|(n, _)| *n == "streamer").unwrap_or_else(|| panic!("no streamer scene"));
+    let mut s = testing::fixtures();
+    streamer(&mut s);
+    let mut rt = runtime(s);
+    frames(&mut rt);
+    let title = element(&rt, "chat-title");
+    assert_eq!(title.text.as_deref(), Some(scramble("Fixture showcase").as_str()), "the title scrambled");
+    assert!(title.blur > 0.0, "and blurred: {title:?}");
+    let in_sidebar = |path: &str| path.contains("/sidebar-rows/");
+    let pictures: Vec<_> = rt.elements().into_iter().filter(|e| e.role == "image" && in_sidebar(&e.path)).collect();
+    assert!(!pictures.is_empty(), "the sidebar's people have pictures");
+    let blurred = rt.elements().into_iter().filter(|e| in_sidebar(&e.path) && e.blur >= teams_rune::streamer::PICTURE_BLUR).count();
+    assert!(blurred >= pictures.len(), "each picture blurred: {blurred} of {}", pictures.len());
+    for p in &pictures {
+        assert!(p.label.as_deref().is_some_and(|l| !PEOPLE.iter().any(|n| l.contains(n))), "a picture's label is scrambled: {p:?}");
+    }
+}
+
+#[test]
+fn turning_it_on_redraws_what_was_drawn() {
+    let mut rt = runtime(showcase());
+    frames(&mut rt);
+    assert!(words(&rt).iter().any(|(_, w)| w == "Mira Okafor"), "the sidebar names Mira");
+    rt.update(|s, _| s.m.prefs.streamer_mode = true);
+    frames(&mut rt);
+    assert_eq!(named(&rt), Vec::<String>::new());
+    assert!(words(&rt).iter().any(|(_, w)| *w == scramble("Mira Okafor")), "her row scrambled");
+    rt.update(|s, _| s.m.prefs.streamer_mode = false);
+    frames(&mut rt);
+    assert!(words(&rt).iter().any(|(_, w)| w == "Mira Okafor"), "and back");
+}
+
+#[test]
+fn a_copy_of_the_transcript_holds_only_scrambled_names() {
+    let mut s = showcase();
+    s.m.me = testing::fixture_me();
+    s.m.prefs.streamer_mode = true;
+    let mut rt = runtime(s);
+    frames(&mut rt);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|_, tx| tx.select_all_text("transcript"));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    let text = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(!text.is_empty(), "something was copied");
+    let leaked: Vec<&&str> = PEOPLE.iter().filter(|p| text.contains(**p)).collect();
+    assert!(leaked.is_empty(), "{leaked:?} in {text}");
+    // Headed by the scrambled names, the quote's author and the mention
+    // scrambled too.
+    assert!(text.contains(&scramble("Lena Hoffmann")), "{text}");
+    assert!(text.contains(&format!("> ↩ Replying to **{}**", scramble("Sam Adeyemi"))), "{text}");
+    // Copy message, from its menu, likewise.
+    let messages: Vec<teams_model::MessageVm> = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default();
+    for m in &messages {
+        let copied = rt.state.message_copy_text(m);
+        assert!(!PEOPLE.iter().any(|p| copied.contains(p)), "{copied}");
+    }
+}
+
+#[test]
+fn a_mention_is_its_scrambled_name_blurred_in_its_paragraphs_flow() {
+    let mut s = showcase();
+    s.m.prefs.streamer_mode = true;
+    let mention = "1761663900000";
+    s.jump_to_message(Pane::Main, mention);
+    let mut rt = runtime(s);
+    testing::settle(&mut rt);
+    let row: Vec<_> = rt.elements().into_iter().filter(|e| e.path.contains(&format!("m-{mention}/"))).collect();
+    let name = row.iter().find(|e| e.text.as_deref() == Some(scramble("Lena Hoffmann").as_str())).unwrap_or_else(|| panic!("no scrambled mention in {row:?}"));
+    assert!(name.blur > 0.0, "blurred: {name:?}");
+    let thanks = row.iter().find(|e| e.text.as_deref() == Some("Thanks ")).unwrap_or_else(|| panic!("no word before it"));
+    assert!(thanks.key.as_deref().is_some_and(|k| k.contains('~')), "the words keyed after their paragraph: {thanks:?}");
+    assert!((thanks.rect[1] - name.rect[1]).abs() < 4.0, "on one line: {thanks:?} {name:?}");
+}

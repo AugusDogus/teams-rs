@@ -201,11 +201,15 @@ fn outlined(key: &str, label: &str, t: &Look) -> El {
 
 /// An event's location, in the flyout and the dialog: a link when it is
 /// one (a meeting held elsewhere gives its address as the location), whose
-/// secondary press offers to open or copy it.
+/// secondary press offers to open or copy it; a name, as the GPUI app
+/// hides it, in streamer mode.
 fn location(e: &EventVm, key: &str, t: &Look) -> El {
     let loc = e.location.trim();
     if loc.is_empty() {
         return text("No location added").font(ts(13.0, 400.0)).color(t.tertiary);
+    }
+    if t.streamer {
+        return t.name(loc).key(key).font(ts(13.0, 400.0)).color(t.text).truncate();
     }
     if loc.starts_with("https://") || loc.starts_with("http://") {
         let (open, menu) = (loc.to_owned(), loc.to_owned());
@@ -245,7 +249,7 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
         );
     let mut panel = menu::glass(&t, col().key("event-flyout").w(380.0).padding(16.0).gap(4.0).radius(10.0))
         .child(head)
-        .child(col().pt(4.0).pb(10.0).child(text(e.subject.clone()).key("ev-fly-title").font(ts(18.0, 600.0)).color(t.text).wrap().w_full()));
+        .child(col().pt(4.0).pb(10.0).child(t.name(&e.subject).key("ev-fly-title").font(ts(18.0, 600.0)).color(t.text).wrap().w_full()));
     if e.join_url.is_some() || e.chat_id.is_some() {
         let mut buttons = row().gap(8.0).pb(10.0);
         if e.join_url.is_some() {
@@ -263,14 +267,15 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
     }
     panel = panel.child(line(&icons::CLOCK, when)).child(line(&icons::MAP_PIN, location(e, "ev-where-fly", &t)));
     if !e.organizer.is_empty() {
-        let mut who = col().gap(1.0).child(row().gap(4.0).child(text(e.organizer.clone()).font(ts(13.0, 400.0)).color(t.text)).child(text("invited you.").font(ts(13.0, 400.0)).color(t.text)));
+        let mut who = col().gap(1.0).child(row().gap(4.0).child(t.name(&e.organizer).font(ts(13.0, 400.0)).color(t.text)).child(text("invited you.").font(ts(13.0, 400.0)).color(t.text)));
         if let Some(summary) = s.m.calendar.details.get(&e.id).and_then(cal::response_summary) {
             who = who.child(text(summary).key("ev-fly-summary").font(ts(12.0, 400.0)).color(t.tertiary));
         }
         panel = panel.child(line(&icons::USERS, who));
     }
     if let Some(name) = &e.calendar {
-        panel = panel.child(line(&icons::MAP_PIN, text(format!("Calendar: {name}")).font(ts(13.0, 400.0)).color(t.tertiary)));
+        let calendar = row().child(text("Calendar: ").font(ts(13.0, 400.0)).color(t.tertiary)).child(t.name(name).font(ts(13.0, 400.0)).color(t.tertiary));
+        panel = panel.child(line(&icons::MAP_PIN, calendar));
     }
     panel = panel.child(line(&icons::CHECK, text(resp).key("ev-fly-response").font(ts(13.0, 400.0)).color(if resp_ok { t.accent } else { t.secondary })));
     // The backdrop takes a double click's second press, which lands
@@ -361,9 +366,9 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
         .radius(8.0)
         .fill(t.canvas)
         .border(1.0, t.border)
-        .child(col().pb(8.0).child(text(e.subject.clone()).key("ev-dlg-title").font(ts(20.0, 600.0)).color(t.text).wrap().w_full()));
+        .child(col().pb(8.0).child(t.name(&e.subject).key("ev-dlg-title").font(ts(20.0, 600.0)).color(t.text).wrap().w_full()));
     if !e.organizer.is_empty() {
-        details = details.child(detail_row("Organizer", text(e.organizer.clone()).font(ts(13.5, 400.0)).color(t.text)));
+        details = details.child(detail_row("Organizer", t.name(&e.organizer).font(ts(13.5, 400.0)).color(t.text)));
     }
     details = details
         .child(detail_row("When", when))
@@ -393,8 +398,9 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
             if lines.is_empty() && !e.online {
                 body = body.child(text("No details in the invitation.").font(ts(13.5, 400.0)).color(t.tertiary));
             }
+            let known = s.known_names(crate::state::Pane::Main);
             for (line, strong) in lines {
-                let words = text(line).font(ts(13.5, if strong { 600.0 } else { 400.0 })).color(t.secondary).wrap().w_full();
+                let words = t.with_names(&known, &line, ts(13.5, if strong { 600.0 } else { 400.0 }), t.secondary, None).w_full();
                 body = body.child(if strong { col().pt(6.0).w_full().child(words) } else { words });
             }
         }
@@ -409,7 +415,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     if !e.organizer.is_empty() {
         tracking = tracking
             .child(text("Organizer").font(ts(12.0, 400.0)).color(t.tertiary))
-            .child(row().gap(8.0).items_center().child(avatar::disc(&e.organizer, &e.organizer, 28.0)).child(text(e.organizer.clone()).font(ts(13.0, 400.0)).color(t.text)));
+            .child(row().gap(8.0).items_center().child(avatar::disc(&e.organizer, &e.organizer, 28.0)).child(t.name(&e.organizer).font(ts(13.0, 400.0)).color(t.text)));
     }
     tracking = tracking
         .child(col().pt(4.0).child(text("Attendees").font(ts(12.0, 400.0)).color(t.tertiary)))
@@ -432,7 +438,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
                             .items_center()
                             .py(2.0)
                             .child(avatar::disc(&name, &a.email_address.address, 26.0))
-                            .child(col().min_w(0.0).child(text(name).font(ts(13.0, 400.0)).color(t.text).truncate()).child(text(kind).font(ts(11.0, 400.0)).color(t.tertiary))),
+                            .child(col().min_w(0.0).child(t.name(&name).font(ts(13.0, 400.0)).color(t.text).truncate()).child(text(kind).font(ts(11.0, 400.0)).color(t.tertiary))),
                     );
                 }
             }
@@ -447,7 +453,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
         .px(16.0)
         .items_center()
         .justify_between()
-        .child(row().min_w(0.0).shrink().gap(4.0).child(text(e.subject.clone()).font(ts(13.0, 400.0)).color(t.secondary).truncate().shrink().min_w(0.0)).child(text(suffix).font(ts(13.0, 400.0)).color(t.secondary)))
+        .child(row().min_w(0.0).shrink().gap(4.0).child(t.name(&e.subject).font(ts(13.0, 400.0)).color(t.secondary).truncate().shrink().min_w(0.0)).child(text(suffix).font(ts(13.0, 400.0)).color(t.secondary)))
         .child(
             col()
                 .key("ev-dlg-close")
@@ -500,9 +506,9 @@ pub fn calendars_view(s: &Teams) -> El {
         if shown {
             tick = tick.fill(t.accent).child(icon(&icons::CHECK, 10.0).color(rune::Color::WHITE));
         }
-        let mut names = col().min_w(0.0).shrink().child(text(c.name.clone()).font(ts(13.0, 400.0)).color(if c.is_default_calendar { t.tertiary } else { t.text }).truncate());
+        let mut names = col().min_w(0.0).shrink().child(t.name(&c.name).font(ts(13.0, 400.0)).color(if c.is_default_calendar { t.tertiary } else { t.text }).truncate());
         if !owner.is_empty() && owner != c.name {
-            names = names.child(text(owner).font(ts(11.0, 400.0)).color(t.tertiary).truncate());
+            names = names.child(t.name(&owner).font(ts(11.0, 400.0)).color(t.tertiary).truncate());
         }
         let line = row().key(format!("cal-pick-{}", c.id)).gap(8.0).items_center().px(10.0).py(5.0).radius(6.0).child(tick).child(names);
         panel = panel.child(if c.is_default_calendar {
