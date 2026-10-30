@@ -136,7 +136,7 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Where [`data_dir`] is, without creating it.
-fn data_root() -> PathBuf {
+pub(crate) fn data_root() -> PathBuf {
     if let Some(dirs) = DIRS.get() {
         return dirs.data.clone();
     }
