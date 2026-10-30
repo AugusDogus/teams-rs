@@ -13,6 +13,7 @@ use teams_model::{CallEvent, MemberEvent, MessageVm};
 
 use super::icons;
 use crate::look::Look;
+use crate::media::{Media, Pic};
 use crate::state::Teams;
 
 pub const NAME: TextStyle = crate::look::SENDER.lh(17.0);
@@ -84,11 +85,20 @@ pub fn subject(subject: &str, look: &Look) -> El {
     col().pb(6.0).child(text(subject).font(SUBJECT).color(look.text).wrap())
 }
 
-/// The reactions as chips, read only: the reaction's face, and how many
-/// when more than one; ours edged in the accent.
-pub fn reactions(m: &MessageVm, look: &Look) -> El {
+/// The reactions as chips, read only: the reaction's face (a custom
+/// emoji's art, 15 pt, once it has come), and how many when more than one;
+/// ours edged in the accent.
+pub fn reactions(m: &MessageVm, media: &Media, look: &Look) -> El {
     let mut r = row().gap(4.0);
     for (key, count, mine) in &m.reactions {
+        let art = key.contains(';').then(|| media.picture(&Pic::CustomEmoji(key.clone()))).flatten();
+        let face = match art {
+            // In a slot of the face's line height, so the chip keeps its size.
+            Some(art) => col().h(CHIP_FACE.line_height).center().child(
+                el().role("image").label(key.split(';').next().unwrap_or(key)).size(15.0, 15.0).pixels_fit(art.pixels(), rune::SurfaceFit::Fit),
+            ),
+            None => text(reaction_face(key)).font(CHIP_FACE),
+        };
         let mut chip = row()
             .gap(3.0)
             .items_center()
@@ -97,7 +107,7 @@ pub fn reactions(m: &MessageVm, look: &Look) -> El {
             .radius(10.0)
             .fill(look.sidebar_item)
             .border(1.0, if *mine { look.accent } else { look.border })
-            .child(text(reaction_face(key)).font(CHIP_FACE));
+            .child(face);
         if *count > 1 {
             chip = chip.child(text(count.to_string()).font(CHIP_COUNT).color(look.tertiary));
         }

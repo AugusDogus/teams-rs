@@ -1,0 +1,471 @@
+//! Pictures: people's, messages', emoji art. Each is looked for first in
+//! the GPUI app's image cache (`img/` under its cache directory, read and
+//! never written: this copy writes none of the state it shares), then asked
+//! of the service through teams-core's calls on the tokio runtime
+//! (`load`). Bytes and files go to rune's [`ImageCache`], which decodes on
+//! a worker of its own and wakes the window; the poll then takes what was
+//! decoded, and a view draws a [`Picture`] in place of what stood for it
+//! (initials, a blank box, an emoji's character). A GIF draws its first
+//! frame, still: animation comes later, through `Pixels::set`, rune's
+//! streaming path for frames decoded here (no mip levels, one atlas slot
+//! reused while the size holds, only the windows showing it woken), where
+//! `ImageCache` suits a still picture (decoded and mip-mapped once on its
+//! worker, shared by content, released when the last handle goes).
+//!
+//! Memory is bounded in entries and in decoded bytes: past either bound,
+//! the pictures used longest ago go, except those in view now
+//! ([`Media::show`]). One request per picture is ever on its way, and one
+//! that failed is asked for again only after [`RETRY_AFTER`].
+
+pub mod lightbox;
+mod load;
+
+pub use load::message_pictures;
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use rune::{Image, ImageCache, Pixels, Waker};
+
+use crate::state::Pane;
+
+/// How long after a failed fetch a picture may be asked for again.
+pub const RETRY_AFTER: f64 = 300.0;
+
+/// A picture the window draws, by where it comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Pic {
+    /// A person's profile picture, by object id.
+    Avatar(String),
+    /// A message's picture as the transcript shows it (an AMS object's
+    /// inline view), by object id.
+    Message(String),
+    /// The full-size rendition of one, for the lightbox.
+    FullMessage(String),
+    /// A picture hosted elsewhere (a Giphy GIF), by its URL.
+    Remote(String),
+    /// A Teams emoji's art (the CDN's still 40 px frame), by its key.
+    Emoji(String),
+    /// A tenant's custom emoji's art, by its key (`<name>;<document id>`).
+    CustomEmoji(String),
+}
+
+impl Pic {
+    /// A message's picture: hosted elsewhere when it has a URL, else an
+    /// AMS object. `None` for one without an id.
+    pub fn of_image(im: &teams_model::MsgImage) -> Option<Pic> {
+        match &im.url {
+            Some(url) => Some(Pic::Remote(url.clone())),
+            None if im.id.is_empty() || im.id.starts_with("http") => None,
+            None => Some(Pic::Message(im.id.clone())),
+        }
+    }
+
+    /// The name the GPUI app keeps it under in its image cache, when it
+    /// keeps one (`store::save_image`'s keys).
+    pub fn cache_name(&self) -> Option<String> {
+        match self {
+            Pic::Avatar(uid) => Some(format!("avatar-{uid}")),
+            Pic::Message(oid) => Some(format!("msgimg-{oid}")),
+            Pic::FullMessage(oid) => Some(format!("msgimg-full-{oid}")),
+            // A reaction's art, which for an emoji is the same CDN frame.
+            Pic::Emoji(key) | Pic::CustomEmoji(key) => Some(format!("reaction-{key}")),
+            Pic::Remote(_) => None,
+        }
+    }
+
+    /// How long a cached copy stands before it is fetched again: a week
+    /// for a profile picture (the GPUI app's refresh; the service marks
+    /// them cacheable for 60 days), for ever for the rest (an AMS object
+    /// never changes, nor does emoji art).
+    pub fn fresh_for(&self) -> Option<Duration> {
+        match self {
+            Pic::Avatar(_) => Some(Duration::from_secs(7 * 24 * 3600)),
+            _ => None,
+        }
+    }
+
+    /// Whether the service answering that it has none is the last word
+    /// this session: a person without a picture, a picture with no full
+    /// size, a custom emoji with no art. A message's picture missing from
+    /// its answer is asked for again later, as the GPUI app does.
+    fn none_is_final(&self) -> bool {
+        match self {
+            Pic::Avatar(_) | Pic::FullMessage(_) | Pic::CustomEmoji(_) => true,
+            // An address this copy doesn't follow (see `load::fetch`).
+            Pic::Remote(url) => !url.starts_with("https://"),
+            Pic::Message(_) | Pic::Emoji(_) => false,
+        }
+    }
+}
+
+/// A decoded picture, ready to draw. Equal (and hashed) by its content, so
+/// a memo whose version holds it redraws when the picture changes.
+#[derive(Clone)]
+pub struct Picture(Image);
+
+impl Picture {
+    pub fn pixels(&self) -> &Pixels {
+        self.0.pixels()
+    }
+
+    /// Its size in pixels.
+    pub fn size(&self) -> (f32, f32) {
+        self.0.size().map_or((0.0, 0.0), |[w, h]| (w as f32, h as f32))
+    }
+}
+
+impl PartialEq for Picture {
+    fn eq(&self, other: &Picture) -> bool {
+        self.0.id() == other.0.id()
+    }
+}
+
+impl Eq for Picture {}
+
+impl Hash for Picture {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.0.id().hash(h);
+    }
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({:?})", self.0.size())
+    }
+}
+
+/// How much the store keeps decoded.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub entries: usize,
+    /// Decoded bytes, mip levels included.
+    pub bytes: usize,
+}
+
+impl Limits {
+    /// A long session's worth: every avatar a sidebar shows (64 px each,
+    /// about 22 KB decoded) and a few dozen message pictures.
+    pub const DEFAULT: Limits = Limits { entries: 2048, bytes: 192 << 20 };
+}
+
+/// Where pictures are in view, each region's set replaced as it scrolls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Region {
+    Sidebar,
+    /// My avatar in the sidebar's footer.
+    Chrome,
+    Transcript(Pane),
+    Lightbox,
+}
+
+/// The pictures, as far as they have come.
+pub struct Media {
+    cache: ImageCache,
+    /// The GPUI app's image cache, when this window reads one.
+    dir: Option<PathBuf>,
+    entries: HashMap<Pic, Entry>,
+    /// The entries handed to the decoder, in the order they went.
+    decoding: Vec<Pic>,
+    in_view: HashMap<Region, Vec<Pic>>,
+    limits: Limits,
+    /// Decoded bytes held, mip levels included.
+    bytes: usize,
+    /// Bumped by each use, for which was used longest ago.
+    stamp: u64,
+    /// How many fetches have been asked of the service (offline, where
+    /// none goes out, as well).
+    fetches: u64,
+}
+
+struct Entry {
+    slot: Slot,
+    used: u64,
+}
+
+/// Where a picture is.
+enum Slot {
+    /// Asked of the service (offline, never answered). A cached copy past
+    /// its age keeps drawing meanwhile.
+    Fetching { stale: Option<Shown> },
+    /// Handed to the decoder, from `from`.
+    Decoding { image: Image, from: Origin, stale: Option<Shown> },
+    Ready(Shown),
+    /// Nothing to draw: the service has none (`retry_at` is `None`: not
+    /// asked again this session), or getting it failed (asked again once
+    /// the clock passes `retry_at`).
+    Missing { retry_at: Option<f64> },
+}
+
+#[derive(Clone)]
+struct Shown {
+    picture: Picture,
+    bytes: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// The GPUI app's cache; `refresh` when the copy is past its age.
+    Disk { refresh: bool },
+    Service,
+}
+
+/// What a caller does after [`Media::want`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Want {
+    /// Nothing: it is drawn, on its way, or not to be asked for yet.
+    Nothing,
+    /// Fetch it from the service.
+    Fetch,
+}
+
+impl Media {
+    /// Pictures from the GPUI app's image cache at `dir` (when there is
+    /// one) and the service, decoded by a worker that calls `wake` after
+    /// each picture.
+    pub fn new(wake: Waker, dir: Option<PathBuf>, limits: Limits) -> Media {
+        Media {
+            cache: ImageCache::new(wake),
+            dir,
+            entries: HashMap::new(),
+            decoding: Vec::new(),
+            in_view: HashMap::new(),
+            limits,
+            bytes: 0,
+            stamp: 0,
+            fetches: 0,
+        }
+    }
+
+    /// No window to wake: tests and scenes, which wait for their pictures
+    /// ([`Media::wait_decoding`]).
+    pub fn quiet(dir: Option<PathBuf>, limits: Limits) -> Media {
+        Media::new(Arc::new(|| {}), dir, limits)
+    }
+
+    /// The picture to draw for `pic`, once there is one (a copy past its
+    /// age until the fresh one comes).
+    pub fn picture(&self, pic: &Pic) -> Option<Picture> {
+        match &self.entries.get(pic)?.slot {
+            Slot::Ready(shown) => Some(shown.picture.clone()),
+            Slot::Fetching { stale } | Slot::Decoding { stale, .. } => stale.as_ref().map(|s| s.picture.clone()),
+            Slot::Missing { .. } => None,
+        }
+    }
+
+    /// Whether `pic` couldn't be had (for a box that says so).
+    pub fn missing(&self, pic: &Pic) -> bool {
+        matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Missing { .. }))
+    }
+
+    /// `pic` is wanted at `now` on the clock: from the GPUI app's cache
+    /// when it has it, else from the service, unless it is drawn, on its
+    /// way, or failed too lately to ask again.
+    pub fn want(&mut self, pic: &Pic, now: f64) -> Want {
+        self.stamp += 1;
+        if let Some(entry) = self.entries.get_mut(pic) {
+            entry.used = self.stamp;
+            return match entry.slot {
+                Slot::Missing { retry_at: Some(at) } if now >= at => {
+                    entry.slot = Slot::Fetching { stale: None };
+                    self.fetches += 1;
+                    Want::Fetch
+                }
+                _ => Want::Nothing,
+            };
+        }
+        let cached = self.dir.as_ref().zip(pic.cache_name()).map(|(dir, name)| dir.join(teams_core::store::conv_key(&name)));
+        let on_disk = cached.and_then(|path| Some((std::fs::metadata(&path).ok().filter(|m| m.is_file())?, path)));
+        let slot = match on_disk {
+            Some((meta, path)) => {
+                let age = meta.modified().ok().and_then(|t| t.elapsed().ok());
+                let refresh = pic.fresh_for().is_some_and(|fresh| age.is_none_or(|age| age > fresh));
+                // Read and decoded on the decoder's worker, not here.
+                self.decoding.push(pic.clone());
+                Slot::Decoding { image: self.cache.file(path, 64.0, 1.0), from: Origin::Disk { refresh }, stale: None }
+            }
+            None => {
+                self.fetches += 1;
+                Slot::Fetching { stale: None }
+            }
+        };
+        let fetch = matches!(slot, Slot::Fetching { .. });
+        self.entries.insert(pic.clone(), Entry { slot, used: self.stamp });
+        if fetch { Want::Fetch } else { Want::Nothing }
+    }
+
+    /// The service answered for `pic` at `now`: bytes go to the decoder;
+    /// none, or an error, leave what was drawn (or nothing) and say when
+    /// it may be asked for again. Whether what is drawn changed.
+    pub fn fetched(&mut self, pic: &Pic, result: Result<Option<Vec<u8>>, String>, now: f64) -> bool {
+        self.stamp += 1;
+        let entry = self.entries.entry(pic.clone()).or_insert(Entry { slot: Slot::Fetching { stale: None }, used: self.stamp });
+        // Not on its way (it went from the store and came back, or this is
+        // a test's fixture): only bytes are taken.
+        if !matches!(entry.slot, Slot::Fetching { .. }) && !matches!(result, Ok(Some(_))) {
+            return false;
+        }
+        let stale = match std::mem::replace(&mut entry.slot, Slot::Missing { retry_at: None }) {
+            Slot::Fetching { stale } | Slot::Decoding { stale, .. } => stale,
+            Slot::Ready(shown) => Some(shown),
+            Slot::Missing { .. } => None,
+        };
+        let failed = match result {
+            Ok(Some(bytes)) => {
+                entry.slot = Slot::Decoding { image: self.cache.load(bytes), from: Origin::Service, stale };
+                self.decoding.push(pic.clone());
+                return false;
+            }
+            Ok(None) if pic.none_is_final() => None,
+            Ok(None) => Some("the answer held no picture".to_owned()),
+            Err(why) => Some(why),
+        };
+        if let Some(why) = &failed {
+            log::warn!("picture {pic:?} not loaded: {why}");
+        }
+        match stale {
+            // What was drawn stays.
+            Some(shown) => {
+                entry.slot = Slot::Ready(shown);
+                false
+            }
+            // What stood for it stays, or a box says it couldn't be had.
+            None => {
+                entry.slot = Slot::Missing { retry_at: failed.map(|_| now + RETRY_AFTER) };
+                true
+            }
+        }
+    }
+
+    /// Take what the decoder finished: whether what is drawn changed, and
+    /// the pictures to fetch now (a cached copy that didn't decode, or one
+    /// past its age, drawn meanwhile).
+    pub fn take_decoded(&mut self, now: f64) -> (bool, Vec<Pic>) {
+        let mut changed = false;
+        let mut fetch = Vec::new();
+        let decoding = std::mem::take(&mut self.decoding);
+        for pic in decoding {
+            let Some(entry) = self.entries.get_mut(&pic) else { continue };
+            let Slot::Decoding { image, .. } = &entry.slot else { continue };
+            if !image.is_ready() {
+                self.decoding.push(pic);
+                continue;
+            }
+            let Slot::Decoding { image, from, stale } = std::mem::replace(&mut entry.slot, Slot::Missing { retry_at: None }) else { continue };
+            changed = true;
+            let error = image.error().map(|e| e.to_string());
+            entry.slot = match (error, from) {
+                (None, from) => {
+                    let shown = Shown { bytes: decoded_bytes(&image), picture: Picture(image) };
+                    self.bytes += shown.bytes;
+                    if let Some(old) = &stale {
+                        self.bytes = self.bytes.saturating_sub(old.bytes);
+                    }
+                    if from == (Origin::Disk { refresh: true }) {
+                        fetch.push(pic.clone());
+                        Slot::Fetching { stale: Some(shown) }
+                    } else {
+                        Slot::Ready(shown)
+                    }
+                }
+                // A cached copy that doesn't decode: the service's, then.
+                (Some(why), Origin::Disk { .. }) => {
+                    log::warn!("cached picture {pic:?} didn't decode ({why}); asking the service");
+                    fetch.push(pic.clone());
+                    Slot::Fetching { stale }
+                }
+                (Some(why), Origin::Service) => {
+                    log::warn!("picture {pic:?} didn't decode: {why}");
+                    match stale {
+                        Some(shown) => Slot::Ready(shown),
+                        None => Slot::Missing { retry_at: Some(now + RETRY_AFTER) },
+                    }
+                }
+            };
+        }
+        self.fetches += fetch.len() as u64;
+        if changed {
+            self.trim();
+        }
+        (changed, fetch)
+    }
+
+    /// The pictures `region` shows now, in place of those it showed: kept
+    /// whatever the bounds, until it shows others.
+    pub fn show(&mut self, region: Region, pics: Vec<Pic>) {
+        self.stamp += 1;
+        for pic in &pics {
+            if let Some(entry) = self.entries.get_mut(pic) {
+                entry.used = self.stamp;
+            }
+        }
+        self.in_view.insert(region, pics);
+        self.trim();
+    }
+
+    /// Past either bound, let the pictures used longest ago go (not those
+    /// in view, nor those on their way).
+    fn trim(&mut self) {
+        while self.entries.len() > self.limits.entries || self.bytes > self.limits.bytes {
+            let shown = |pic: &Pic| self.in_view.values().any(|pics| pics.contains(pic));
+            let victim = self
+                .entries
+                .iter()
+                .filter(|(pic, e)| matches!(e.slot, Slot::Ready(_) | Slot::Missing { .. }) && !shown(pic))
+                .min_by_key(|(_, e)| e.used)
+                .map(|(pic, _)| pic.clone());
+            let Some(victim) = victim else { break };
+            if let Some(Entry { slot: Slot::Ready(shown), .. }) = self.entries.remove(&victim) {
+                self.bytes = self.bytes.saturating_sub(shown.bytes);
+            }
+        }
+    }
+
+    /// Block until every picture handed to the decoder is decoded: for
+    /// scenes and tests, whose windows nothing wakes.
+    pub fn wait_decoding(&self) {
+        for pic in &self.decoding {
+            if let Some(Entry { slot: Slot::Decoding { image, .. }, .. }) = self.entries.get(pic) {
+                let _ = image.wait();
+            }
+        }
+    }
+
+    /// How many pictures the store holds, in any state.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The decoded bytes held, mip levels included.
+    pub fn decoded_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// How many fetches have been asked of the service.
+    pub fn fetches(&self) -> u64 {
+        self.fetches
+    }
+
+    /// Whether the store holds `pic` in any state.
+    pub fn holds(&self, pic: &Pic) -> bool {
+        self.entries.contains_key(pic)
+    }
+
+    /// Whether `pic` is on its way: asked of the service, or decoding.
+    pub fn pending(&self, pic: &Pic) -> bool {
+        matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Fetching { .. } | Slot::Decoding { .. }))
+    }
+}
+
+/// What `image` holds decoded: its pixels and the mip levels under them
+/// (a third more).
+fn decoded_bytes(image: &Image) -> usize {
+    image.size().map_or(0, |[w, h]| (w as usize) * (h as usize) * 4 * 4 / 3)
+}

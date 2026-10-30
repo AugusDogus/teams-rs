@@ -2,7 +2,8 @@
 //! `render_header_extra` in `src/ui/app/shell.rs`): the button that brings
 //! a folded sidebar back, the title (the open chat's, or the view's), and
 //! beside a chat's title what the GPUI app has there: a person's presence
-//! with Call and Add people, a channel's Files, a group's member count.
+//! (its dot and label) with Call and Add people, a channel's Files, a
+//! group's member count.
 //! Those buttons need later work and do nothing yet. The window's own
 //! buttons are the system frame's.
 
@@ -51,14 +52,14 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
     if chat.user_id.as_deref().is_some_and(|u| !s.m.me.id.is_empty() && u == s.m.me.id) {
         return None;
     }
-    if chat.user_id.is_some() {
-        // Presence isn't read yet: the GPUI app's look for an unknown one.
+    if let Some(id) = &chat.user_id {
+        let availability = s.m.people.of(id);
         let presence = row()
             .key("dm-presence")
             .gap(6.0)
             .items_center()
-            .child(col().size(8.0, 8.0).radius(4.0).fill(t.ghost))
-            .child(text("Unknown").font(look::SMALL).color(t.tertiary));
+            .child(col().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, t)))
+            .child(text(crate::people::label(availability)).key("dm-presence-label").font(look::SMALL).color(t.tertiary));
         let call = small_button("dm-call-btn", &icons::PHONE, t).ml(6.0);
         let add = small_button("dm-add-people-btn", &icons::USERS, t);
         return Some(row().ml(10.0).gap(6.0).items_center().child(presence).child(call).child(add));

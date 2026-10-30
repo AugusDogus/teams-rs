@@ -1,7 +1,7 @@
 //! The window: the sidebar beside the main pane (its top bar over the open
 //! chat, or over a note for a view not drawn yet), in the user's theme, and
-//! an observer's status bar under them. The sidebar slides as it folds,
-//! and its edge drags.
+//! an observer's status bar under them; a picture's lightbox over it all.
+//! The sidebar slides as it folds, and its edge drags.
 
 use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row, text};
 use teams_model::AppView;
@@ -48,10 +48,11 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children((!shell.collapsed).then(|| resize_handle(shell.sidebar_w)));
     // An observer says so along the bottom; offline (scenes, snaps) there
     // is no bar.
-    match status::view(&s.m.status) {
+    let whole = match status::view(&s.m.status) {
         None => window.h_full(),
         Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(window.grow(1.0).min_h(0.0)).child(bar),
-    }
+    };
+    whole.children(crate::media::lightbox::view(s, [width, height]))
 }
 
 /// The strip along the sidebar's edge that drags it, between the GPUI

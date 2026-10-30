@@ -147,15 +147,17 @@ pub fn glyph_button(key: &str, glyph: &'static rune::Icon, size: f32, tint: rune
     if on { button.fill(t.sidebar_item) } else { button }
 }
 
-/// Settings, and my avatar with its presence dot (unknown until presence
-/// is read).
+/// Settings, and my avatar with its presence dot (the ghost colour until
+/// presence is read).
 fn footer(s: &Teams, t: &Look) -> El {
     let me = &s.m.me;
+    let picture = s.m.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
+    let dot = crate::people::color(s.m.people.mine.as_deref(), t);
     let face = el()
         .key("me-avatar")
         .size(24.0, 24.0)
-        .child(avatar::disc(&me.name, &me.id, 24.0))
-        .child(col().size(10.0, 10.0).radius(5.0).fill(t.ghost).border(2.0, t.canvas).pin(None, None, Some(-2.0), Some(-2.0)));
+        .child(avatar::person(&me.name, &me.id, picture.as_ref(), 24.0))
+        .child(col().key("me-presence").size(10.0, 10.0).radius(5.0).fill(dot).border(2.0, t.canvas).pin(None, None, Some(-2.0), Some(-2.0)));
     let settings = glyph_button("open-settings", &icons::component::SETTINGS, 16.0, t.tertiary, false, t);
     // 44 points with the hairline above, as the GPUI app's bordered row.
     let bar = row().w_full().h(43.0).px(12.0).gap(4.0).items_center().child(settings).child(el().grow(1.0)).child(face);

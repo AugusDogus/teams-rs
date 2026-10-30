@@ -1,22 +1,26 @@
 //! Who is typing in a chat, from the push channel's `Control/Typing` and
 //! `Control/ClearTyping`, worded as the official client words it (the
 //! GPUI app's `typing.rs`, its display only: this copy never says that we
-//! are typing).
+//! are typing). A typist drops out on a timer on the window's poll clock.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use crate::state::Teams;
+use crate::timers::Timer;
 
-/// A typist drops out this long after their last push, as the official
-/// client's `userTimeout` (22 s).
-const TYPIST_TIMEOUT: Duration = Duration::from_secs(22);
+/// A typist drops out this long after their last push (seconds), as the
+/// official client's `userTimeout` (22 s).
+const TYPIST_TIMEOUT: f64 = 22.0;
+/// The timer fires this much after a typist would have timed out, as the
+/// GPUI app's does, so the line is drawn again with them gone.
+const SLACK: f64 = 0.05;
 
 /// Someone composing a message in a chat.
 pub struct Typist {
     pub mri: String,
     pub name: String,
-    pub since: Instant,
+    /// Their last push, on the poll clock.
+    pub since: f64,
 }
 
 /// The typists by conversation.
@@ -26,11 +30,18 @@ pub struct Typing {
 }
 
 impl Typing {
-    /// Who is typing in `conv`, as the official client words it: "Ana is
-    /// typing…", "Ana and Ben are typing…", "Several people are typing…".
-    pub fn line(&self, conv: &str) -> Option<String> {
+    /// How many are listed in `conv`, those timed out too until their
+    /// timer drops them.
+    pub fn typists(&self, conv: &str) -> usize {
+        self.by_conv.get(conv).map_or(0, Vec::len)
+    }
+
+    /// Who is typing in `conv` at `now` on the poll clock, as the official
+    /// client words it: "Ana is typing…", "Ana and Ben are typing…",
+    /// "Several people are typing…".
+    pub fn line(&self, conv: &str, now: f64) -> Option<String> {
         let live: Vec<&str> =
-            self.by_conv.get(conv)?.iter().filter(|t| t.since.elapsed() < TYPIST_TIMEOUT).map(|t| first_name(&t.name)).collect();
+            self.by_conv.get(conv)?.iter().filter(|t| now - t.since < TYPIST_TIMEOUT).map(|t| first_name(&t.name)).collect();
         Some(match live.as_slice() {
             [] => return None,
             [a] => format!("{a} is typing…"),
@@ -59,10 +70,13 @@ impl Teams {
         } else {
             name.to_owned()
         };
+        let now = self.ui.clock.now();
         let list = self.m.typing.by_conv.entry(conv.to_owned()).or_default();
         list.retain(|t| t.mri != mri);
         if active {
-            list.push(Typist { mri: mri.to_owned(), name, since: Instant::now() });
+            list.push(Typist { mri: mri.to_owned(), name, since: now });
+            // Draw again once this typist would have timed out.
+            self.ui.timers.arm(now + TYPIST_TIMEOUT + SLACK, Timer::TypingExpiry);
         }
         if list.is_empty() {
             self.m.typing.by_conv.remove(conv);
@@ -82,12 +96,12 @@ impl Teams {
         changed && !self.panes_showing(conv).is_empty()
     }
 
-    /// Typists whose last push is older than the timeout drop out; whether
-    /// any did.
-    pub fn expire_typists(&mut self) -> bool {
+    /// Typists whose last push is older than the timeout at `now` drop
+    /// out; whether any did.
+    pub fn expire_typists(&mut self, now: f64) -> bool {
         let before: usize = self.m.typing.by_conv.values().map(Vec::len).sum();
         for list in self.m.typing.by_conv.values_mut() {
-            list.retain(|t| t.since.elapsed() < TYPIST_TIMEOUT);
+            list.retain(|t| now - t.since < TYPIST_TIMEOUT);
         }
         self.m.typing.by_conv.retain(|_, list| !list.is_empty());
         let after: usize = self.m.typing.by_conv.values().map(Vec::len).sum();

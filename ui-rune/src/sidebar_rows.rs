@@ -1,9 +1,11 @@
 //! The sidebar's list, as the GPUI app draws it (`src/ui/sidebar.rs`,
-//! `render_side_row`): section headers that fold, chats with their avatar,
-//! title, preview, age and unread dot, teams that open to their channels,
-//! and "Show N more" under Recent. A virtual list, each row built only
-//! while in view and kept by a memo whose version is everything it draws.
-//! As in the GPUI app, a click changes the list at once: nothing slides.
+//! `render_side_row`): section headers that fold, chats with their avatar
+//! (a person's with their presence dot), title, preview, age and unread
+//! dot, teams that open to their channels, and "Show N more" under Recent.
+//! A virtual list, each row built only while in view and kept by a memo
+//! whose version is everything it draws, pictures included; the rows in
+//! view ask for their pictures and presence. As in the GPUI app, a click
+//! changes the list at once: nothing slides.
 
 use std::borrow::Cow;
 
@@ -28,7 +30,8 @@ pub fn list(s: &Teams) -> El {
         .px(10.0)
         .growth(GrowthSpec::default())
         .virtual_rows(s.m.sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
-        .virtual_rows_version(s.m.sidebar.rev);
+        .virtual_rows_version(s.m.sidebar.rev)
+        .on_visible_rows(|s: &mut Teams, rows| s.on_sidebar_rows(rows));
     col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)
 }
 
@@ -141,6 +144,9 @@ struct ConvLine {
     /// Drawn before the preview's text when the last message was media.
     media: Option<Media>,
     face: Face,
+    /// A person's presence, once the service has said: the dot on their
+    /// avatar.
+    presence: Option<String>,
     /// How long ago its last message came ("5m"), when known.
     when: Option<String>,
     unread: bool,
@@ -162,7 +168,8 @@ impl ConvLine {
                 PreviewIcon::File => Media::File,
                 PreviewIcon::Video => Media::Video,
             }),
-            face: Face::of(chat),
+            face: Face::of(chat, &s.m.media),
+            presence: chat.user_id.as_deref().and_then(|id| s.m.people.of(id)).map(str::to_owned),
             when: chat.last_time.as_deref().and_then(teams_model::vm::rel_time),
             unread: chat.unread,
             muted: chat.muted,
@@ -210,6 +217,21 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
     };
     let age = text(line.when.clone().unwrap_or_default()).font(look::AGE).color(t.ghost);
     let side = col().h(36.0).items_end().justify_between().child(if line.unread { dot(t) } else { el() }).child(age);
+    let mut avatar = el().size(32.0, 32.0).child(line.face.el(32.0));
+    // A person's presence, as the official client shows it: a dot ringed
+    // in the row's ground at the avatar's foot.
+    if let Some(availability) = &line.presence {
+        let ring = if line.chosen { t.sidebar_item } else { t.sidebar };
+        avatar = avatar.child(
+            col()
+                .key("presence")
+                .size(11.0, 11.0)
+                .radius(5.5)
+                .fill(crate::people::color(Some(availability), t))
+                .border(2.0, ring)
+                .pin(None, None, Some(-1.0), Some(-1.0)),
+        );
+    }
     let row = row()
         .w_full()
         .h(52.0)
@@ -218,7 +240,7 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
         .items_center()
         .radius(7.0)
         .cursor(Cursor::Pointer)
-        .child(line.face.el(32.0))
+        .child(avatar)
         .child(col().grow(1.0).min_w(0.0).gap(1.0).child(title).child(preview))
         .child(side);
     // The open chat's row keeps its tint; the others light under the pointer.

@@ -134,7 +134,7 @@ pub fn view(s: &Teams, pane: Pane) -> El {
             if s.ui.transcript.far[pane.ix()] && !messages.is_empty() {
                 area = area.child(jump_button(pane, &t));
             }
-            if let Some(line) = s.m.typing.line(&conv.id) {
+            if let Some(line) = s.m.typing.line(&conv.id, s.ui.clock.now()) {
                 area = area.child(
                     hrow().pin(Some(0.0), None, Some(0.0), Some(4.0)).px(30.0).child(text(line).key("typing").font(TYPING).color(t.secondary)),
                 );
@@ -174,11 +174,13 @@ fn washed(t: &Look, times: f32) -> Color {
 }
 
 impl Teams {
-    /// The rows `rows` of `pane`'s transcript are in view: once the reader
-    /// has left its newest and nears the oldest loaded, the page before is
-    /// asked for (only then: a short chat shows its first row from the
-    /// start, and would page its whole history in).
+    /// The rows `rows` of `pane`'s transcript are in view: their pictures
+    /// are wanted, and once the reader has left its newest and nears the
+    /// oldest loaded, the page before is asked for (only then: a short
+    /// chat shows its first row from the start, and would page its whole
+    /// history in).
     fn on_transcript_rows(&mut self, pane: Pane, rows: std::ops::Range<usize>) -> bool {
+        self.want_message_pictures(pane, rows.clone());
         if rows.start < OLDER_WITHIN && !self.ui.at_bottom[pane.ix()] {
             self.load_older(pane);
         }

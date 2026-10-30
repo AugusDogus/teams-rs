@@ -12,12 +12,15 @@
 //! (`--list-scenes` names them).
 
 mod avatar;
+pub mod fixture_art;
 mod fonts;
 mod grain;
 pub mod html_view;
 pub mod icons;
 pub mod look;
+pub mod media;
 pub mod mode;
+pub mod people;
 mod prefs;
 mod scenes;
 mod services;
@@ -28,6 +31,7 @@ mod state;
 mod status;
 mod sync;
 pub mod testing;
+mod timers;
 mod topbar;
 mod transcript;
 mod view;
@@ -37,13 +41,16 @@ use std::sync::Arc;
 use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 
+pub use media::{Limits, Media, Pic, Picture, Region};
 pub use mode::Mode;
+pub use people::{People, Subscription};
 pub use prefs::Prefs;
 pub use shell::Shell;
 pub use services::{Backend, Cache, Online, Services, Write, Writes};
 pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
 pub use status::{Link, Status};
 pub use sync::{ConvNet, Fetch, Older, SyncState};
+pub use timers::{Clock, Timer, Timers};
 pub use transcript::{CopyBook, JUMP_CONTEXT, Jump, TranscriptUi, Typing};
 
 /// The window's title.
@@ -94,9 +101,16 @@ fn spec() -> rune::AppSpec<Teams> {
     }
 }
 
-/// The start of every frame: jumps to a message take their next step.
-fn poll(s: &mut Teams, _: f64, tx: &mut rune::Tx) -> bool {
-    s.advance_jumps(tx)
+/// The start of every frame, with rune's clock `t`: the timers due fire,
+/// the pictures decoded since are taken, jumps to a message take their
+/// next step, and a wake is asked for the next timer.
+fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
+    s.ui.clock.polled(t);
+    let mut changed = s.fire_timers(t);
+    changed |= s.take_decoded_pictures();
+    changed |= s.advance_jumps(tx);
+    s.ui.timers.wake(t, tx);
+    changed
 }
 
 fn app() -> rune::App<Teams> {
@@ -108,16 +122,19 @@ fn app() -> rune::App<Teams> {
 /// couldn't start, such as no display to open the window on.
 pub fn run(mode: Mode) -> Result<(), String> {
     rune::set_app_id("teams-rune");
+    let app = app();
+    let handle = app.handle();
+    let wake: rune::Waker = Arc::new(move || handle.wake());
     match mode {
-        Mode::Offline => app().try_run(),
-        Mode::Observer(session) => run_observer(session),
+        Mode::Offline => app.init(move || boot().windowed(wake)).try_run(),
+        Mode::Observer(session) => run_observer(app, wake, session),
     }
 }
 
 /// The window as an observer: the cache on its first frame, then the
 /// service through an observer's client, its tokens kept in memory (the
 /// session file is never written), from the first frame drawn on.
-fn run_observer(session: Session) -> Result<(), String> {
+fn run_observer(app: rune::App<Teams>, wake: rune::Waker, session: Session) -> Result<(), String> {
     let me = Me { id: session.user_id.clone(), name: session.display_name.clone().unwrap_or_default() };
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -125,11 +142,10 @@ fn run_observer(session: Session) -> Result<(), String> {
         .map_err(|e| format!("couldn't start the network's runtime: {e}; nothing was changed"))?;
     let client = Arc::new(TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session))));
     log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
-    let app = app();
     let handle = app.handle();
-    let online = Online { app: handle.clone(), rt: rt.handle().clone(), client, started: false, push_commands: None };
+    let online = Online { app: handle.clone(), rt: rt.handle().clone(), client, started: false, push_commands: None, push_endpoint: None };
     let result = app
-        .init(move || Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).observer(me, online))
+        .init(move || Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).observer(me, online).windowed(wake))
         .on_ready(move |_| sync::start(&handle))
         .try_run();
     rt.shutdown_background();

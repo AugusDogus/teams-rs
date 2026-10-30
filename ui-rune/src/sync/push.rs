@@ -31,6 +31,8 @@ struct Burst {
     reload: [bool; Pane::COUNT],
     /// An open chat's typing line changed.
     typing: bool,
+    /// Someone's presence changed.
+    presence: bool,
 }
 
 impl Teams {
@@ -53,7 +55,7 @@ impl Teams {
         for pane in Pane::ALL.into_iter().filter(|p| burst.reload[p.ix()]) {
             self.load_messages(pane, true);
         }
-        burst.rows || burst.typing || burst.reload.iter().any(|r| *r)
+        burst.rows || burst.typing || burst.presence || burst.reload.iter().any(|r| *r)
     }
 
     fn on_push(&mut self, ev: TrouterEvent, burst: &mut Burst) {
@@ -96,20 +98,22 @@ impl Teams {
                 burst.reads += 1;
                 burst.rows |= self.note_read_elsewhere(&conv, last_read_id);
             }
-            PushKind::Connected { .. } => {
+            PushKind::Connected { surl } => {
                 // Whatever was sent while the channel was down is only to be
-                // had by asking.
+                // had by asking; presence is subscribed to afresh.
                 log::info!("push channel connected: asking what changed meanwhile");
                 self.m.status.pushes_on();
                 burst.other += 1;
                 burst.rows = true;
                 burst.updates = true;
+                self.on_push_channel(surl);
             }
             PushKind::Typing { sender_mri, sender_name, active } => {
                 burst.typing |= self.note_typing(&conv, &sender_mri, &sender_name, active);
             }
-            // Presence dots are drawn later.
-            PushKind::Presence(_) => {}
+            PushKind::Presence(people) => {
+                burst.presence |= self.on_presence_pushed(people);
+            }
         }
     }
 

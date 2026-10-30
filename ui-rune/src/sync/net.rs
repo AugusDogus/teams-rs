@@ -1,7 +1,7 @@
 //! Starting an observer's network once its window has drawn: the push
 //! channel (reporting the user inactive on every connect, and registering
-//! no presence endpoint), the 3 s poll, the cold `/updates` and the open
-//! chat's newest page. Nothing here runs offline or headless.
+//! no presence endpoint), the 3 s poll, the cold `/updates`, the open
+//! chat's newest page and presence. Nothing here runs offline or headless.
 
 use std::time::Duration;
 
@@ -34,6 +34,7 @@ impl Teams {
         let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
         online.push_commands = Some(commands);
         let epid = uuid::Uuid::new_v4().to_string();
+        online.push_endpoint = Some(epid.clone());
         online.rt.spawn(run_trouter(online.client.tokens().clone(), epid, push_tx, command_rx, ActivityReporting::NeverActive));
         let app = online.app.clone();
         online.rt.spawn(async move {
@@ -43,7 +44,12 @@ impl Teams {
                 while let Ok(ev) = push_rx.try_recv() {
                     batch.push(ev);
                 }
-                app.update_if(move |s, _| s.on_pushes(batch));
+                app.update_if(move |s, tx| {
+                    let changed = s.on_pushes(batch);
+                    // A typist's timeout, armed by the burst, wakes the poll.
+                    s.ui.timers.wake(s.ui.clock.now(), tx);
+                    changed
+                });
             }
         });
 
@@ -60,6 +66,7 @@ impl Teams {
         for pane in Pane::ALL {
             self.load_messages(pane, false);
         }
+        self.refresh_presence();
         true
     }
 }

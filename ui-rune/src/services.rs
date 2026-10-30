@@ -44,6 +44,9 @@ pub struct Online {
     /// The push channel's commands, held so the channel stays open. Never
     /// sent: an observer never reports the user's activity.
     pub push_commands: Option<tokio::sync::mpsc::UnboundedSender<teams_core::realtime::Command>>,
+    /// The push channel's endpoint id, once it runs: presence
+    /// subscriptions name it.
+    pub push_endpoint: Option<String>,
 }
 
 impl Services {
@@ -129,5 +132,14 @@ impl Cache {
     /// The name a channel's cached replies (by root) are kept under.
     pub fn threads_file(conv_id: &str) -> String {
         format!("threads-{}.json", store::conv_key(conv_id))
+    }
+
+    /// Where the GPUI app keeps the pictures it fetched (`img/`), for a
+    /// cache on disk; read, never written.
+    pub fn images_dir(&self) -> Option<PathBuf> {
+        match self {
+            Cache::Disk(dir) => Some(dir.join("img")),
+            Cache::Fixtures(_) => None,
+        }
     }
 }

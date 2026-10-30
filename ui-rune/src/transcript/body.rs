@@ -1,9 +1,10 @@
 //! A message's body as the GPUI app lays it out: its text in the pieces
-//! `split_code_blocks` gives, each picture where the text has it (a sized
-//! placeholder until pictures load), and what each piece copies as within
-//! a selection spanning messages.
+//! `split_code_blocks` gives, each picture where the text has it (a box of
+//! its size until it loads, then the picture, pressed to open it in the
+//! lightbox), and what each piece copies as within a selection spanning
+//! messages.
 
-use rune::{Color, El, TextStyle, col, text};
+use rune::{Color, Cursor, El, SurfaceFit, TextStyle, col, icon, text};
 use teams_core::util::{BodySegment, html_to_markdown, split_code_blocks};
 use teams_model::copy::image_placeholder;
 use teams_model::html::split_pictures;
@@ -11,6 +12,8 @@ use teams_model::{MessageVm, MsgImage};
 
 use crate::html_view::{self, Ctx};
 use crate::look::Look;
+use crate::media::{Media, Pic};
+use crate::state::Teams;
 
 /// A picture's label, and a code block's header.
 const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
@@ -44,7 +47,7 @@ pub fn segments(html: &str) -> Vec<Segment> {
 /// pictures' labels `i<k>`. Pictures the text has no place for follow it.
 /// An image-only message has no text: its pictures are drawn bare, by the
 /// row.
-pub fn body(m: &MessageVm, look: &Look, color: Color) -> El {
+pub fn body(m: &MessageVm, media: &Media, look: &Look, color: Color) -> El {
     let mut c = col().gap(6.0);
     let mut placed = vec![false; m.images.len()];
     for (n, segment) in segments(&m.html).into_iter().enumerate() {
@@ -54,7 +57,7 @@ pub fn body(m: &MessageVm, look: &Look, color: Color) -> El {
             Segment::Picture(k) => match m.images.get(k) {
                 Some(im) => {
                     placed[k] = true;
-                    picture(im, k, m.images.len(), look)
+                    picture(im, k, m.images.len(), media, look)
                 }
                 None => continue,
             },
@@ -62,16 +65,16 @@ pub fn body(m: &MessageVm, look: &Look, color: Color) -> El {
         c = c.child(piece);
     }
     for (k, im) in m.images.iter().enumerate().filter(|(k, _)| !placed[*k]) {
-        c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), look)));
+        c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), media, look)));
     }
     c
 }
 
 /// The pictures of an image-only message, bare.
-pub fn bare_pictures(m: &MessageVm, look: &Look) -> El {
+pub fn bare_pictures(m: &MessageVm, media: &Media, look: &Look) -> El {
     let mut c = col().gap(6.0);
     for (k, im) in m.images.iter().enumerate() {
-        c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), look)));
+        c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), media, look)));
     }
     c
 }
@@ -89,25 +92,40 @@ pub fn image_only(m: &MessageVm) -> bool {
 /// The widest a picture is drawn in a bubble, and the tallest.
 const PICTURE_MAX: (f32, f32) = (380.0, 320.0);
 
-/// A picture's place: its declared size fitted into 380 by 320 (else 380
-/// by 240), as the GPUI app reserves it before the bytes arrive, with what
-/// it copies as for its label.
-fn picture(im: &MsgImage, k: usize, count: usize, look: &Look) -> El {
-    let (w, h) = match im.w.zip(im.h).filter(|(w, h)| *w > 0.0 && *h > 0.0) {
-        Some((w, h)) => {
-            let scale = (PICTURE_MAX.0 / w).min(PICTURE_MAX.1 / h).min(1.0);
-            (w * scale, h * scale)
-        }
-        None => (PICTURE_MAX.0, 240.0),
+/// A picture: its declared size (else, once it has come, its own) fitted
+/// into 380 by 320, or 380 by 240 when neither is known, as the GPUI app
+/// reserves its place before the bytes arrive, so its coming moves nothing
+/// that declared a size. Until then the box shows what the picture copies
+/// as; that label stays over the picture, unseen, for a selection. A
+/// message's own picture opens in the lightbox when pressed; one hosted
+/// elsewhere that couldn't be had says so.
+fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look) -> El {
+    let pic = Pic::of_image(im);
+    let loaded = pic.as_ref().and_then(|p| media.picture(p));
+    let fit = |(w, h): (f32, f32)| {
+        let scale = (PICTURE_MAX.0 / w).min(PICTURE_MAX.1 / h).min(1.0);
+        (w * scale, h * scale)
     };
-    col()
-        .w(w)
-        .h(h)
-        .mt(4.0)
-        .radius(8.0)
-        .fill(look.sidebar_item)
-        .center()
-        .child(text(image_placeholder(k, count)).key(format!("i{k}")).font(SMALL).color(look.tertiary).selectable(true).selection_color(look.selection))
+    let declared = im.w.zip(im.h).filter(|(w, h)| *w > 0.0 && *h > 0.0);
+    let own = loaded.as_ref().map(|p| p.size()).filter(|(w, h)| *w > 0.0 && *h > 0.0);
+    let (w, h) = declared.or(own).map(fit).unwrap_or((PICTURE_MAX.0, 240.0));
+    let label = text(image_placeholder(k, count)).key(format!("i{k}")).font(SMALL).selectable(true).selection_color(look.selection);
+    let frame = col().key(format!("pic{k}")).w(w).h(h).mt(4.0).radius(8.0).fill(look.sidebar_item).center();
+    match (loaded, pic) {
+        (Some(picture), pic) => {
+            let shown = frame.role("image").pixels_fit(picture.pixels(), SurfaceFit::Fit).child(label.color(Color::TRANSPARENT));
+            match pic {
+                Some(Pic::Message(oid)) => shown.cursor(Cursor::Pointer).on_press(move |s: &mut Teams| s.open_lightbox(&oid)),
+                _ => shown,
+            }
+        }
+        (None, Some(pic @ Pic::Remote(_))) if media.missing(&pic) => frame
+            .gap(6.0)
+            .child(icon(&crate::icons::IMAGE, 20.0).color(look.tertiary))
+            .child(text("Couldn't load this GIF").font(SMALL).color(look.tertiary))
+            .child(label.color(Color::TRANSPARENT).pin(Some(0.0), Some(0.0), None, None)),
+        (None, _) => frame.child(label.color(look.tertiary)),
+    }
 }
 
 /// What piece `n` of `m` copies as within a selection spanning messages:

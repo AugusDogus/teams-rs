@@ -1,0 +1,134 @@
+//! The window's clock and its short timers, on rune's poll clock (plan
+//! §2.5): a handler arms a timer at a time on that clock, and the poll,
+//! which rune runs at the start of every frame with the clock, fires the
+//! ones due and asks for a wake at the next. Headless (tests, `--snap`)
+//! the clock is virtual, so a test steps past a timer with
+//! `Runtime::frame`.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use rune::Tx;
+
+use crate::state::Teams;
+
+/// The poll clock, as of the last poll.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Clock {
+    /// The clock at the last poll, in seconds since the first frame.
+    polled: f64,
+    /// When that poll ran, for a window whose clock follows the wall: a
+    /// handler between frames (a push landing while the window idles)
+    /// reads the clock as it is then, not as the last frame left it.
+    /// `None` headless, where the clock moves only with the frames.
+    wall: Option<Instant>,
+}
+
+impl Clock {
+    /// A clock that moves with the frames alone: tests and scenes.
+    pub fn frames() -> Clock {
+        Clock::default()
+    }
+
+    /// A window's clock, which follows the wall between frames.
+    pub fn wall() -> Clock {
+        Clock { polled: 0.0, wall: Some(Instant::now()) }
+    }
+
+    /// A poll ran at `t`.
+    pub fn polled(&mut self, t: f64) {
+        self.polled = t;
+        if self.wall.is_some() {
+            self.wall = Some(Instant::now());
+        }
+    }
+
+    /// The clock now, in seconds since the first frame.
+    pub fn now(&self) -> f64 {
+        self.polled + self.wall.map_or(0.0, |at| at.elapsed().as_secs_f64())
+    }
+}
+
+/// What a timer does when it fires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timer {
+    /// A typist may have timed out: the typing lines drop whoever has.
+    TypingExpiry,
+}
+
+/// The armed timers, by when they fire.
+#[derive(Default)]
+pub struct Timers {
+    /// By (due, in milliseconds on the clock; the order they were armed).
+    due: BTreeMap<(u64, u64), Timer>,
+    seq: u64,
+}
+
+impl Timers {
+    /// Fire `timer` at `at` on the clock.
+    pub fn arm(&mut self, at: f64, timer: Timer) {
+        self.seq += 1;
+        self.due.insert((ms(at), self.seq), timer);
+    }
+
+    /// The timers due by `now`, taken out, earliest first.
+    pub fn take_due(&mut self, now: f64) -> Vec<Timer> {
+        let later = self.due.split_off(&(ms(now) + 1, 0));
+        std::mem::replace(&mut self.due, later).into_values().collect()
+    }
+
+    /// Ask rune to poll again when the next timer is due, `now` being the
+    /// clock (from the poll, where asking again each frame adds no polls).
+    pub fn wake(&self, now: f64, tx: &mut Tx) {
+        if let Some(&(at, _)) = self.due.keys().next() {
+            tx.wake_after(Duration::from_millis(at.saturating_sub(ms(now))));
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.due.is_empty()
+    }
+}
+
+impl Teams {
+    /// Fire the timers due at `now`: whether the view changed.
+    pub fn fire_timers(&mut self, now: f64) -> bool {
+        let mut changed = false;
+        for timer in self.ui.timers.take_due(now) {
+            changed |= match timer {
+                Timer::TypingExpiry => self.expire_typists(now),
+            };
+        }
+        changed
+    }
+}
+
+/// A time on the clock in whole milliseconds, rounded up so a timer never
+/// fires before its time.
+fn ms(t: f64) -> u64 {
+    (t.max(0.0) * 1000.0).ceil() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timers_fire_once_when_due_in_order() {
+        let mut timers = Timers::default();
+        timers.arm(22.05, Timer::TypingExpiry);
+        timers.arm(10.0, Timer::TypingExpiry);
+        assert!(timers.take_due(9.999).is_empty());
+        assert_eq!(timers.take_due(10.0), vec![Timer::TypingExpiry]);
+        assert!(timers.take_due(22.0).is_empty());
+        assert_eq!(timers.take_due(30.0), vec![Timer::TypingExpiry]);
+        assert!(timers.is_empty());
+    }
+
+    #[test]
+    fn a_clock_of_frames_stands_still_between_them() {
+        let mut clock = Clock::frames();
+        clock.polled(4.5);
+        assert_eq!(clock.now(), 4.5);
+    }
+}

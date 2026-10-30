@@ -75,6 +75,31 @@ pub fn showcase() -> Teams {
     s
 }
 
+/// [`showcase`] signed in, as a window shows it once pictures and presence
+/// have come: synthetic portraits for most of its people (Ada, Kenji and
+/// the rest keep their initials, as people without a picture do), its two
+/// pictures, the lone emoji's art, and presence on a few.
+pub fn pictures() -> Teams {
+    use crate::fixture_art::{emoji, landscape, portrait};
+    use crate::media::Pic;
+    let mut s = showcase();
+    s.m.me = crate::testing::fixture_me();
+    let people = ["fx-me", "fx-sam", "fx-mira", "fx-lena", "fx-tomas", "fx-priya", "fx-jonah", "fx-ruth"];
+    for id in people {
+        s.on_picture(&Pic::Avatar(id.to_owned()), Ok(Some(portrait(id, 64))));
+    }
+    s.on_picture(&Pic::Message("fx-img-1".to_owned()), Ok(Some(landscape("fx-img-1", 600, 300))));
+    s.on_picture(&Pic::Message("fx-img-2".to_owned()), Ok(Some(landscape("fx-img-2", 240, 160))));
+    s.on_picture(&Pic::Emoji("laugh".to_owned()), Ok(Some(emoji(40))));
+    for (id, availability) in [("fx-mira", "Available"), ("fx-tomas", "Busy"), ("fx-priya", "Away"), ("fx-jonah", "OutOfOffice"), ("fx-sam", "Offline")] {
+        s.m.people.presence.insert(id.to_owned(), availability.to_owned());
+    }
+    s.m.people.mine = Some("Available".to_owned());
+    s.m.media.wait_decoding();
+    s.take_decoded_pictures();
+    s
+}
+
 pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("default", |s| *s = signed_in()),
     ("chat", |s| {
@@ -116,5 +141,15 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("showcase-top", |s| {
         *s = showcase();
         s.jump_to_message(Pane::Main, "1761577200000");
+    }),
+    ("pictures", |s| *s = pictures()),
+    // The first picture open over the window, its full size come.
+    ("lightbox", |s| {
+        *s = pictures();
+        let full = crate::media::Pic::FullMessage("fx-img-1".to_owned());
+        s.on_picture(&full, Ok(Some(crate::fixture_art::landscape("fx-img-1", 1200, 600))));
+        s.m.media.wait_decoding();
+        s.take_decoded_pictures();
+        s.open_lightbox("fx-img-1");
     }),
 ];

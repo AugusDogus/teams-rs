@@ -1,46 +1,85 @@
-//! Round avatars as the GPUI app draws them before a picture arrives
-//! (`src/ui/look.rs`): a disc of initials on a hue of its own per person,
-//! two or three overlapping discs for a group, the calendar glyph for a
-//! meeting's chat. Pictures come later, in place of the initials.
+//! Round avatars as the GPUI app draws them (`src/ui/look.rs`): a person's
+//! picture once it has come, else a disc of initials on a hue of its own
+//! per person; two or three overlapping discs for a group, each its
+//! member's picture or initials; the calendar glyph for a meeting's chat.
 
-use rune::{Color, El, TextStyle, col, el, icon, text};
+use rune::{Color, El, SurfaceFit, TextStyle, col, el, icon, text};
 use teams_model::ChatVm;
 
 use crate::icons;
 use crate::look::{self, color};
+use crate::media::{Media, Pic, Picture};
 
 /// How a chat's avatar is drawn, all of what it draws from.
 #[derive(Clone, Hash, PartialEq)]
 pub enum Face {
-    /// One disc: the initials of `name`, on `key`'s hue.
-    One { name: String, key: String },
+    /// One disc: a person's picture, or the initials of `name` on `key`'s
+    /// hue.
+    One(Disc),
     /// A group's members, front first: two or three discs.
-    Group(Vec<(String, String)>),
+    Group(Vec<Disc>),
     Meeting,
+}
+
+/// One person's disc.
+#[derive(Clone, Hash, PartialEq)]
+pub struct Disc {
+    pub name: String,
+    /// What its hue is keyed by: a person's id where there is one.
+    pub key: String,
+    pub picture: Option<Picture>,
+}
+
+impl Disc {
+    fn el(&self, size: f32) -> El {
+        person(&self.name, &self.key, self.picture.as_ref(), size)
+    }
 }
 
 impl Face {
     /// A chat's face: a meeting's glyph; a group with known members as
     /// those members (their names from `members_label`, in their ids'
-    /// order); else the chat's title on its person's hue (the chat's own
-    /// when it has no person).
-    pub fn of(chat: &ChatVm) -> Face {
+    /// order); else the chat's title, with its person's picture when it
+    /// has one and it has come, on its person's hue (the chat's own when
+    /// it has no person).
+    pub fn of(chat: &ChatVm, media: &Media) -> Face {
+        let picture = |id: &str| media.picture(&Pic::Avatar(id.to_owned()));
         if chat.is_meeting() {
             return Face::Meeting;
         }
         if chat.user_id.is_none() && chat.member_ids.len() >= 2 {
             let names: Vec<&str> = chat.members_label.split(", ").collect();
-            let shown = chat.member_ids.len().min(3);
-            let members = (0..shown).map(|i| (names.get(i).copied().unwrap_or("?").to_owned(), chat.member_ids[i].clone())).collect();
+            let members = Face::people(chat)
+                .into_iter()
+                .enumerate()
+                .map(|(i, id)| Disc { name: names.get(i).copied().unwrap_or("?").to_owned(), picture: picture(&id), key: id })
+                .collect();
             return Face::Group(members);
         }
-        Face::One { name: chat.title.clone(), key: chat.user_id.clone().unwrap_or_else(|| chat.id.clone()) }
+        Face::One(Disc {
+            name: chat.title.clone(),
+            key: chat.user_id.clone().unwrap_or_else(|| chat.id.clone()),
+            picture: chat.user_id.as_deref().and_then(picture),
+        })
+    }
+
+    /// The people whose pictures a chat's face draws: its person, or a
+    /// group's first two or three members.
+    pub fn people(chat: &ChatVm) -> Vec<String> {
+        if chat.is_meeting() {
+            return Vec::new();
+        }
+        match &chat.user_id {
+            Some(id) => vec![id.clone()],
+            None if chat.member_ids.len() >= 2 => chat.member_ids.iter().take(3).cloned().collect(),
+            None => Vec::new(),
+        }
     }
 
     /// The avatar, `size` points across.
     pub fn el(&self, size: f32) -> El {
         match self {
-            Face::One { name, key } => disc(name, key, size),
+            Face::One(disc) => disc.el(size),
             Face::Meeting => {
                 let glyph = icon(&icons::MEETING, size * 0.55).color(color(teams_model::theme::Rgba::hsla(0.66, 0.75, 0.82, 1.)));
                 col().size(size, size).radius(size / 2.0).fill(color(teams_model::theme::Rgba::hsla(0.66, 0.5, 0.57, 0.28))).center().child(glyph)
@@ -48,7 +87,7 @@ impl Face {
             Face::Group(members) if members.len() >= 3 => {
                 // Three discs: two above, one below between them.
                 let d = size * 0.58;
-                let at = |i: usize| disc(&members[i].0, &members[i].1, d);
+                let at = |i: usize| members[i].el(d);
                 el().size(size, size)
                     .child(at(1).pin(Some(0.0), Some(0.0), None, None))
                     .child(at(2).pin(None, Some(0.0), Some(0.0), None))
@@ -56,10 +95,19 @@ impl Face {
             }
             Face::Group(members) => {
                 let d = size * 0.68;
-                let at = |i: usize| members.get(i).map(|(name, key)| disc(name, key, d)).unwrap_or_else(el);
+                let at = |i: usize| members.get(i).map(|m| m.el(d)).unwrap_or_else(el);
                 el().size(size, size).child(at(1).pin(None, Some(0.0), Some(0.0), None)).child(at(0).pin(Some(0.0), None, None, Some(0.0)))
             }
         }
+    }
+}
+
+/// A person's avatar, `size` points across: their picture, round, when
+/// there is one; else their initials on `key`'s hue.
+pub fn person(name: &str, key: &str, picture: Option<&Picture>, size: f32) -> El {
+    match picture {
+        Some(picture) => el().role("image").label(name).size(size, size).radius(size / 2.0).pixels_fit(picture.pixels(), SurfaceFit::Fill),
+        None => disc(name, key, size),
     }
 }
 

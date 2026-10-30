@@ -151,12 +151,13 @@ crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
 crates/slimcv/       the official web client's camera segmentation: a port of its module in Rust, and the module on Wasmtime
 crates/matting*/     the camera's person matting before it (and its NVIDIA helper)
 ui-rune/             teams-rune: the UI on rune, beside the GPUI app until it
-                     takes over. An observer: it reads the GPUI app's cache and
-                     session, then the service (TeamsClient::new_observer, its
-                     writes refused; pushes report the user inactive), writes
-                     none of the shared files and logs to teams-rune.log;
-                     headless runs and TEAMS_OFFLINE=1 stay on the cache. No
-                     session: it exits. A workspace of its own with its own
+                     takes over. An observer: it reads the GPUI app's cache
+                     (img/'s pictures too) and session, then the service
+                     (TeamsClient::new_observer, its writes refused; pushes
+                     report the user inactive), writes none of the shared
+                     files and logs to teams-rune.log; headless runs and
+                     TEAMS_OFFLINE=1 stay on the cache. No session: it
+                     exits. A workspace of its own with its own
                      Cargo.lock, which the root excludes, so `cargo build`
                      skips it: `scripts/remote-build.sh --rune [test]`
 ```

@@ -37,6 +37,10 @@ pub struct Model {
     pub status: Status,
     /// Who is typing where, from the push channel.
     pub typing: crate::transcript::Typing,
+    /// The pictures: people's, messages', emoji art.
+    pub media: crate::media::Media,
+    /// People's presence.
+    pub people: crate::people::People,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -67,6 +71,12 @@ pub struct WinUi {
     /// The transcripts' own state: jumps under way, the jump button, what
     /// a copy reads.
     pub transcript: crate::transcript::TranscriptUi,
+    /// The poll clock, as of the last poll.
+    pub clock: crate::timers::Clock,
+    /// Timers on that clock, which the poll fires.
+    pub timers: crate::timers::Timers,
+    /// The picture open over the window.
+    pub lightbox: Option<crate::media::lightbox::Lightbox>,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -88,7 +98,7 @@ pub struct Sidebar {
 }
 
 /// A chat pane. The meeting's and a thread's panes join the main one later.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pane {
     Main,
 }
@@ -165,6 +175,7 @@ impl Teams {
         let (sidebar, selected) = Sidebar::from_cache(&cache);
         let prefs: crate::prefs::Prefs = cache.load("prefs.json").unwrap_or_default();
         let shell = crate::shell::Shell::new(&prefs);
+        let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
         let mut s = Teams {
             m: Model {
                 me: Me::default(),
@@ -174,8 +185,19 @@ impl Teams {
                 sync: SyncState::default(),
                 status: Status::Offline,
                 typing: Default::default(),
+                media,
+                people: Default::default(),
             },
-            ui: WinUi { recent_shown: RECENT_PAGE, focused: false, at_bottom: [true; Pane::COUNT], shell, transcript: Default::default() },
+            ui: WinUi {
+                recent_shown: RECENT_PAGE,
+                focused: false,
+                at_bottom: [true; Pane::COUNT],
+                shell,
+                transcript: Default::default(),
+                clock: crate::timers::Clock::frames(),
+                timers: Default::default(),
+                lightbox: None,
+            },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
         };
         s.refresh_sidebar();
@@ -192,6 +214,14 @@ impl Teams {
         self.m.me = me;
         self.m.status = Status::Observer(crate::status::Link::default());
         self.svc.backend = Backend::Online(online);
+        self
+    }
+
+    /// This window drawn on screen: its pictures wake it as they decode
+    /// (`wake`), and its clock follows the wall between frames.
+    pub fn windowed(mut self, wake: rune::Waker) -> Teams {
+        self.m.media = crate::media::Media::new(wake, self.svc.cache.images_dir(), crate::media::Limits::DEFAULT);
+        self.ui.clock = crate::timers::Clock::wall();
         self
     }
 

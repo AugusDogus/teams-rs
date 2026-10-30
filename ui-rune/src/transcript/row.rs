@@ -15,6 +15,7 @@ use teams_model::vm::day_label;
 use super::body::{self, image_only};
 use super::parts::{self, NAME, TIME};
 use crate::look::Look;
+use crate::media::{Media, Pic, message_pictures};
 use crate::state::{Pane, Teams};
 
 /// The widest a message's column is drawn.
@@ -72,6 +73,10 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let above = above(s, pane, i);
     let names = &s.m.sidebar.names;
     let t = Look::current();
+    // Its pictures as far as they have come: each one loaded, or not to be
+    // had.
+    let media = &s.m.media;
+    let pictures: Vec<_> = message_pictures(m).iter().map(|p| (media.picture(p), media.missing(p))).collect();
     // Everything the row draws comes from these, so they are its version
     // (the look's too: a theme changed redraws it).
     let version = (
@@ -83,6 +88,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         names.len(),
         &s.m.me.id,
         t.rev,
+        pictures,
     );
     memo(key, version, || {
         let mut c = col().w_full().items_center().arrives_whole();
@@ -108,18 +114,16 @@ fn message(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
     let own = m.from_me;
     let mut content = col().gap(6.0);
     content = if own { content.items_end() } else { content.items_start() };
+    let media = &s.m.media;
     if image_only(m) {
-        content = content.child(body::bare_pictures(m, t));
-    } else if m.standalone_emoji.is_some() {
-        let face = teams_core::util::html_to_text(&m.html);
-        content = content.child(
-            col().size(40.0, 40.0).center().child(text(face).key("e").font(BIG_EMOJI).selectable(true).selection_color(t.selection)),
-        );
+        content = content.child(body::bare_pictures(m, media, t));
+    } else if let Some(key) = &m.standalone_emoji {
+        content = content.child(lone_emoji(m, key, media, t));
     } else {
-        content = content.child(bubble(m, t));
+        content = content.child(bubble(m, media, t));
     }
     let root = m.thread_root.as_deref() == Some(m.id.as_str());
-    let reactions = (!m.reactions.is_empty()).then(|| parts::reactions(m, t));
+    let reactions = (!m.reactions.is_empty()).then(|| parts::reactions(m, media, t));
     let pill = root.then(|| parts::thread_pill(replies, t));
     let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
     if own {
@@ -137,7 +141,8 @@ fn message(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
         c = c.child(text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.selection));
         return row().w_full().justify_end().child(c);
     }
-    let avatar = crate::avatar::disc(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), 32.0);
+    let picture = m.sender_id.as_ref().and_then(|id| media.picture(&Pic::Avatar(id.clone())));
+    let avatar = crate::avatar::person(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), picture.as_ref(), 32.0);
     let mut c = col().pt(12.0).items_start().gap(3.0).grow(1.0).shrink().child(header(&m.sender, &m.time, t));
     if let Some(f) = forwarded {
         c = c.child(f);
@@ -163,8 +168,22 @@ fn header(name: &str, time: &str, t: &Look) -> El {
         .child(text(time).key("hdr.time").font(TIME_BY_NAME).color(t.ghost).selectable(true).selection_color(t.selection))
 }
 
+/// A message that is one emoji: its art in a 40 pt slot once it has come
+/// (the GPUI app's still CDN frame), its character until then; the same
+/// size either way. The character stays over the art, unseen, for a
+/// selection to copy.
+fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
+    let face = teams_core::util::html_to_text(&m.html);
+    let glyph = text(face).key("e").font(BIG_EMOJI).selectable(true).selection_color(t.selection);
+    let slot = col().size(40.0, 40.0).center();
+    match media.picture(&Pic::Emoji(key.to_owned())) {
+        Some(art) => slot.key("emoji-art").role("image").pixels(art.pixels()).child(glyph.color(Color::TRANSPARENT)),
+        None => slot.child(glyph),
+    }
+}
+
 /// The bubble: the quoted reply, the subject, the body, files.
-fn bubble(m: &MessageVm, t: &Look) -> El {
+fn bubble(m: &MessageVm, media: &Media, t: &Look) -> El {
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
     let mut b = col().radius(12.0);
     b = if crate::html_view::wide(&m.html) { b.w(BUBBLE_W) } else { b.max_w(BUBBLE_W) };
@@ -179,7 +198,7 @@ fn bubble(m: &MessageVm, t: &Look) -> El {
     }
     b = match &m.recording {
         Some(card) => b.child(recording(card, t)),
-        None => b.child(body::body(m, t, color)),
+        None => b.child(body::body(m, media, t, color)),
     };
     for file in &m.files {
         b = b.child(parts::file_chip(file, t));

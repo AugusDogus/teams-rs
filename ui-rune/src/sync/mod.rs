@@ -7,6 +7,7 @@
 
 mod messages;
 mod net;
+mod presence;
 mod push;
 mod updates;
 
@@ -118,12 +119,15 @@ pub enum Older {
 }
 
 /// How often the poll ticks, and so the GPUI app's schedule: the open chat
-/// every 5 ticks (15 s), the sidebar every 10 (30 s).
+/// every 5 ticks (15 s), the sidebar every 10 (30 s), presence every 20
+/// (60 s).
 pub const TICK: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl Teams {
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI
-    /// app's: the open conversations every 15 s, the sidebar every 30 s.
+    /// app's: the open conversations every 15 s, the sidebar every 30 s,
+    /// the presence of the people in view every 60 s. Typists time out on
+    /// the window's own timers.
     pub fn on_tick(&mut self) -> bool {
         let n = self.m.sync.ticks;
         self.m.sync.ticks += 1;
@@ -135,7 +139,9 @@ impl Teams {
         if n.is_multiple_of(10) {
             self.load_updates(true);
         }
-        // A typist whose pushes stopped drops out of the typing line.
-        self.expire_typists()
+        if n.is_multiple_of(20) {
+            self.refresh_presence();
+        }
+        false
     }
 }
