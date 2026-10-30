@@ -9,6 +9,10 @@
 #   scripts/remote-build.sh --bin api-probe  # debug build of one binary
 #   scripts/remote-build.sh --rune           # the rune app (ui-rune/), release
 #   scripts/remote-build.sh --rune test      # its tests
+#   scripts/remote-build.sh --rune test --features calls   # with calls
+#   scripts/remote-build.sh --rune update -p ort --precise 2.0.0-rc.13
+#                                            # cargo update there; the
+#                                            # lockfile comes back
 # `--rune` (anywhere among the arguments) builds ui-rune/, a workspace of
 # its own, instead of the root one: its target/ is ui-rune/target on both
 # sides, and the Cargo.lock cargo writes there comes back with it.
@@ -39,8 +43,10 @@ set -- "${ARGS[@]}"
 # `scripts/remote-build.sh test <cargo test args>` runs the tests there
 # instead (the image has ffprobe for the ones that want it); nothing is
 # fetched back.
+# `update <cargo update args>` changes the lockfile there (it comes back,
+# as after any build); nothing is fetched back either.
 CMD=build
-if [ "${1:-}" = test ]; then CMD=test; shift; fi
+case "${1:-}" in test|update) CMD="$1"; shift ;; esac
 ARGS=("$@")
 if [ "$CMD" = build ] && [ ${#ARGS[@]} -eq 0 ]; then ARGS=(--release); fi
 PROFILE=debug
@@ -84,12 +90,13 @@ else
   rsync -az --info=stats0 "$HOST:$DIR/Cargo.lock" "$ROOT/Cargo.lock"
 fi
 if [ "$STATUS" != 0 ]; then exit "$STATUS"; fi
-if [ "$CMD" = test ]; then exit 0; fi
+if [ "$CMD" != build ]; then exit 0; fi
 
 if [ "$RUNE" = 1 ]; then
   echo "== fetch ui-rune/target/$PROFILE"
   mkdir -p "$ROOT/ui-rune/target/$PROFILE"
-  rsync -az --info=stats0 --include='teams-rune' --exclude='*' \
+  # The shared objects staged beside it come too (Dawn, with `calls`).
+  rsync -az --info=stats0 --include='teams-rune' --include='*.so' --exclude='*' \
     "$HOST:$DIR/ui-rune/target/$PROFILE/" "$ROOT/ui-rune/target/$PROFILE/"
   ls -l --time-style=+%H:%M "$ROOT/ui-rune/target/$PROFILE/teams-rune" | awk '{print $5, $6, $7}'
   exit 0
