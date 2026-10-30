@@ -143,6 +143,8 @@ pub struct WinUi {
     pub call: crate::call::controls::CallUi,
     /// The meeting recordings' recaps: their transcripts, the search.
     pub recaps: crate::recap::Recaps,
+    /// The Recordings view: the calls recorded on this computer.
+    pub recordings: crate::recordings::RecordingsUi,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -307,6 +309,7 @@ impl Teams {
                 settings: Default::default(),
                 call: Default::default(),
                 recaps: Default::default(),
+                recordings: crate::recordings::RecordingsUi::of(&cache),
             },
             svc: Services {
                 backend: Backend::Offline,
@@ -341,10 +344,11 @@ impl Teams {
     /// This window drawn on screen: its pictures wake it as they decode
     /// (`wake`), and its clock follows the wall between frames.
     pub fn windowed(mut self, wake: rune::Waker) -> Teams {
-        self.m.media = crate::media::Media::new(wake, self.svc.cache.images_dir(), crate::media::Limits::DEFAULT);
+        self.m.media = crate::media::Media::new(wake.clone(), self.svc.cache.images_dir(), crate::media::Limits::DEFAULT);
         self.ui.clock = crate::timers::Clock::wall();
         // The calendar on the system's clock, and the reminders' dev hook.
         self.ui.cal = crate::calendar::CalUi::system();
+        self.ui.recordings.wake_with(wake);
         self.debug_meeting_alert();
         self
     }

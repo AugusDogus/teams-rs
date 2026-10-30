@@ -1,0 +1,211 @@
+//! The Recordings view over invented recordings (written to a temporary
+//! directory as the recorder writes calls) with a fake player whose clock
+//! is moved by hand: the cards newest first with where each transcript
+//! is; opening one (its stage, tiles and transcript) and Back; the
+//! transcript and the tiles following the player's clock, a line's time
+//! playing from there; the transcription queue's states on the cards and
+//! the open recording; Transcribe held where this copy writes no files;
+//! the player stopping when the view is left; teams-call's own players
+//! (a recording's, and the synthetic clip's pictures as NV12).
+#![cfg(feature = "calls")]
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use rune::Runtime;
+use teams_call::transcribe::Progress;
+use teams_model::AppView;
+use teams_rune::rec_scenes::{CLIP, recording_at, recordings};
+use teams_rune::testing::{self, element, keys, settle, tap};
+use teams_rune::video::{FakeClock, Source, VideoPlayer};
+use teams_rune::Teams;
+
+const DESIGN: &str = "2026-10-28 09.30 Fixture design sync";
+const STANDUP: &str = "2026-10-27 14.00 Fixture standup";
+const ONE_ON_ONE: &str = "2026-10-21 11.15 Fixture 1_1";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let path = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect()
+}
+
+/// A card's status line.
+fn status(rt: &Runtime<Teams>, id: &str) -> String {
+    let card = element(rt, &format!("rec-{id}")).path;
+    rt.elements().into_iter().find(|e| e.path.starts_with(&card) && e.key.as_deref() == Some("rec-status")).and_then(|e| e.text).unwrap_or_default()
+}
+
+fn ticks(rt: &mut Runtime<Teams>, n: usize) {
+    for _ in 0..n {
+        rt.frame(0.1);
+    }
+}
+
+fn lit(rt: &Runtime<Teams>) -> Vec<String> {
+    let Some(e) = rt.state.recording(DESIGN).cloned() else { return Vec::new() };
+    rt.state.recording_tiles(&e, rt.state.recording_at(DESIGN)).into_iter().filter(|t| t.ring).map(|t| t.name).collect()
+}
+
+fn playing(at: Duration) -> (Runtime<Teams>, FakeClock) {
+    let (s, clock) = recording_at(at);
+    let mut rt = testing::runtime(s);
+    ticks(&mut rt, 2);
+    (rt, clock)
+}
+
+#[test]
+fn the_cards_list_the_recordings_newest_first_with_their_transcripts() {
+    let rt = shown(recordings());
+    assert_eq!(keys(&rt, "rec-2026"), [format!("rec-{DESIGN}"), format!("rec-{STANDUP}"), format!("rec-{ONE_ON_ONE}")]);
+    let card = texts_in(&rt, &format!("rec-{DESIGN}"));
+    assert_eq!(card[0], "Fixture design sync");
+    assert!(card[1].ends_with("· 0:06 · 3 people"), "{card:?}");
+    assert_eq!(status(&rt, DESIGN), "Transcript ready");
+    assert_eq!(status(&rt, STANDUP), "No transcript yet");
+    assert!(rt.state.m.media.picture(&teams_rune::Pic::Local(rt.state.ui.recordings.root.join(DESIGN).join("share.png").to_string_lossy().into_owned())).is_some(), "the share's picture drawn");
+}
+
+#[test]
+fn a_card_opens_its_recording_and_back_goes_to_the_cards() {
+    let mut rt = shown(recordings());
+    tap(&mut rt, &format!("rec-{DESIGN}"));
+    rt.update(|s, _| s.wait_talk(DESIGN));
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.recordings.open.as_deref(), Some(DESIGN));
+    assert!(rt.find("recording").is_some() && rt.find("recordings-grid").is_none());
+    assert_eq!(keys(&rt, "rec-cue-"), ["rec-cue-0", "rec-cue-1", "rec-cue-2"]);
+    assert_eq!(keys(&rt, "rec-tile-"), ["rec-tile-Alex Fixture", "rec-tile-Mira Fixture", "rec-tile-Sam Fixture"], "us first");
+    // teams-call's player, paused at the start.
+    let player = rt.state.recording_player(DESIGN).map(|v| v.shown);
+    assert!(player.is_some_and(|s| !s.playing && s.duration_ms == 6_000), "{player:?}");
+    assert_eq!(element(&rt, "video-time").text.as_deref(), Some("0:00 / 0:06"));
+    tap(&mut rt, "rec-back");
+    settle(&mut rt);
+    assert!(rt.state.ui.recordings.open.is_none() && rt.find("recordings-grid").is_some());
+    assert!(rt.state.ui.layers.video_player.is_none(), "the player stopped");
+    // One without a transcript, and one whose transcript has nothing.
+    tap(&mut rt, &format!("rec-{STANDUP}"));
+    settle(&mut rt);
+    assert!(texts_in(&rt, "rec-transcript").iter().any(|t| t.starts_with("No transcript yet.")));
+    assert!(rt.find("rec-transcribe").is_some());
+    tap(&mut rt, "rec-back");
+    tap(&mut rt, &format!("rec-{ONE_ON_ONE}"));
+    settle(&mut rt);
+    assert!(texts_in(&rt, "rec-transcript").contains(&"Nothing was said that the model could make out.".to_owned()));
+}
+
+#[test]
+fn the_transcript_and_the_tiles_follow_the_players_clock() {
+    let (mut rt, clock) = playing(Duration::ZERO);
+    assert_eq!(rt.state.recording_cue(DESIGN), None, "nothing lit before it plays");
+    clock.set(|c| {
+        c.playing = true;
+        c.position = Duration::from_millis(2_500);
+    });
+    ticks(&mut rt, 1);
+    assert_eq!(rt.state.recording_cue(DESIGN), Some(1));
+    assert_eq!(rt.state.ui.recordings.followed, Some(1), "brought to the top");
+    assert_eq!(lit(&rt), ["Alex Fixture"], "we were talking");
+    clock.set(|c| c.position = Duration::from_millis(4_600));
+    ticks(&mut rt, 1);
+    assert_eq!(rt.state.recording_cue(DESIGN), Some(2));
+    assert_eq!(lit(&rt), ["Sam Fixture"], "the dominant speaker, while the others' sound was on");
+    assert_eq!(element(&rt, "video-time").text.as_deref(), Some("0:04 / 0:06"));
+    clock.set(|c| c.position = Duration::from_millis(500));
+    ticks(&mut rt, 1);
+    assert_eq!(lit(&rt), ["Mira Fixture"]);
+    // A line's time plays from there.
+    clock.set(|c| c.playing = false);
+    tap(&mut rt, "rec-seek-2");
+    let state = clock.state();
+    assert_eq!((state.seeks.last().copied(), state.playing), (Some(Duration::from_secs(4)), true));
+}
+
+#[test]
+fn the_cards_and_the_open_recording_follow_the_transcription_queue() {
+    let mut s = recordings();
+    let queue: Rc<RefCell<HashMap<PathBuf, Progress>>> = Rc::default();
+    let read = queue.clone();
+    s.ui.recordings.queue_of = Rc::new(move |dir| read.borrow().get(dir).cloned());
+    let dir = s.ui.recordings.root.join(STANDUP);
+    let mut rt = shown(s);
+    let set = |rt: &mut Runtime<Teams>, p: Option<Progress>| {
+        match p {
+            Some(p) => queue.borrow_mut().insert(dir.clone(), p),
+            None => queue.borrow_mut().remove(&dir),
+        };
+        ticks(rt, 5);
+    };
+    set(&mut rt, Some(Progress::Queued));
+    assert_eq!(status(&rt, STANDUP), "Waiting to transcribe");
+    set(&mut rt, Some(Progress::Downloading(3 << 20, 487 << 20)));
+    assert_eq!(status(&rt, STANDUP), "Fetching the speech model, 3 of 487 MB");
+    set(&mut rt, Some(Progress::Transcribing(40)));
+    assert_eq!(status(&rt, STANDUP), "Transcribing, 40%");
+    // Open, the header says where it is in place of Transcribe.
+    tap(&mut rt, &format!("rec-{STANDUP}"));
+    ticks(&mut rt, 2);
+    assert_eq!(element(&rt, "rec-progress").text.as_deref(), Some("Transcribing, 40%"));
+    assert!(rt.find("rec-transcribe").is_none());
+    assert!(texts_in(&rt, "rec-transcript").contains(&"The transcript shows here when it is made.".to_owned()));
+    set(&mut rt, Some(Progress::Failed("the speech model didn't come".into())));
+    assert!(texts_in(&rt, "rec-transcribe").contains(&"Try again".to_owned()));
+    assert!(texts_in(&rt, "rec-transcript").contains(&"the speech model didn't come".to_owned()));
+    // Written: the transcript is read as the queue lets it go.
+    let written = rt.state.ui.recordings.root.join(STANDUP).join("transcript.vtt");
+    std::fs::write(&written, "WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\n<v Mira Fixture>Short one today.</v>\n").unwrap_or_else(|e| panic!("{e}"));
+    set(&mut rt, None);
+    assert_eq!(keys(&rt, "rec-cue-"), ["rec-cue-0"]);
+    assert!(texts_in(&rt, "rec-transcribe").contains(&"Transcribe again".to_owned()));
+    tap(&mut rt, "rec-back");
+    ticks(&mut rt, 1);
+    assert_eq!(status(&rt, STANDUP), "Transcript ready");
+}
+
+#[test]
+fn transcribe_is_held_where_this_copy_writes_no_files() {
+    let mut rt = shown(recordings());
+    tap(&mut rt, &format!("rec-{STANDUP}"));
+    settle(&mut rt);
+    tap(&mut rt, "rec-transcribe");
+    let notice = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(notice.starts_with("Transcribing wasn't started") && notice.contains("writes no files"), "{notice}");
+    assert!(rt.state.ui.recordings.queue.is_empty(), "nothing queued");
+    assert!(!rt.state.ui.recordings.root.join(STANDUP).join("transcript.vtt").exists());
+}
+
+#[test]
+fn leaving_the_view_stops_the_recording_playing() {
+    let (mut rt, _clock) = playing(Duration::from_secs(1));
+    assert!(rt.state.recording_player(DESIGN).is_some());
+    rt.update(|s, _| s.show_view(AppView::Chat));
+    ticks(&mut rt, 5);
+    assert!(rt.state.ui.layers.video_player.is_none());
+    assert!(!rt.state.ui.recordings.ticking, "its tick stopped too");
+}
+
+#[test]
+fn the_synthetic_clip_plays_its_pictures_to_the_surface_as_nv12() {
+    let v = VideoPlayer::new(Source::Recording(String::new()), String::new(), None, true);
+    let mut player = teams_rune::video::player::open_bytes(CLIP.to_vec(), &v.surface, &v.pictured).unwrap_or_else(|e| panic!("{e}"));
+    player.set_muted(true);
+    let started = std::time::Instant::now();
+    while v.pictured.last() == 0 && started.elapsed() < Duration::from_secs(5) {
+        assert_eq!(player.error(), None);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(v.pictured.last() > 0, "a picture reached the surface");
+    assert_eq!(v.surface.last_error(), None);
+    assert!((2_900..=3_100).contains(&(player.duration().as_millis() as u64)), "{:?}", player.duration());
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(player.position() >= Duration::from_millis(300), "the clock moved: {:?}", player.position());
+}

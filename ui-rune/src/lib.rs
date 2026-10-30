@@ -50,6 +50,11 @@ pub mod profile;
 pub mod reactions;
 pub mod rec_scenes;
 pub mod recap;
+#[cfg(feature = "calls")]
+pub mod recordings;
+#[cfg(not(feature = "calls"))]
+#[path = "recordings/without.rs"]
+pub mod recordings;
 pub mod reminders;
 mod scenes;
 mod seams;
@@ -195,6 +200,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     s.update_badge();
     changed |= s.sync_live_meeting();
     changed |= s.video_poll(tx);
+    changed |= s.recordings_poll(tx);
     s.ui.timers.wake(t, tx);
     changed
 }

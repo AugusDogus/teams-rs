@@ -448,12 +448,15 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("call-video", crate::call::scenes::call_video),
     // Videos and recordings (`rec_scenes`): a video's card, playing in
     // it (its first picture, paused) and over the window, playing on (for
-    // a window's `--native --trace`), and a meeting recording's recap.
+    // a window's `--native --trace`), a meeting recording's recap, the
+    // Recordings view and a recording open in it.
     ("video-card", crate::rec_scenes::scene_video_card),
     ("video-inline", crate::rec_scenes::scene_video_inline),
     ("video-over", crate::rec_scenes::scene_video_over),
     ("video-playing", crate::rec_scenes::scene_video_playing),
     ("recap", crate::rec_scenes::scene_recap),
+    ("recordings", crate::rec_scenes::scene_recordings),
+    ("recording", crate::rec_scenes::scene_recording),
 ];
 
 /// [`pictures`] with its first picture open over the window, its full size

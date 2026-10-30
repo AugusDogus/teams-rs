@@ -211,7 +211,9 @@ fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Activity"));
     tap(&mut rt, "act-recordings");
     assert!(rt.state.ui.shell.view == AppView::Recordings, "the view is {}", stringify!(Recordings));
-    assert!(rt.find("view-placeholder").is_some());
+    // Drawn with the calls feature (M14: none recorded in the fixtures),
+    // a note without it.
+    assert!(rt.find("view-placeholder").is_some() || rt.find("recordings-empty").is_some());
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Recordings"));
     tap(&mut rt, &format!("c-{MIRA}"));
     assert!(rt.state.ui.shell.view == AppView::Chat, "the view is {}", stringify!(Chat));

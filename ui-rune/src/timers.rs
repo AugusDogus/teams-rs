@@ -83,6 +83,8 @@ pub enum Timer {
     Ring,
     /// A running meeting's clock beside its chat's title.
     MeetingClock,
+    /// The Recordings view follows the transcription queue.
+    Recordings,
 }
 
 /// The armed timers, by when they fire.
@@ -143,6 +145,7 @@ impl Teams {
                 Timer::CallTick => self.call_tick_due(),
                 Timer::Ring => self.ring_again(),
                 Timer::MeetingClock => self.tick_meeting_clock(),
+                Timer::Recordings => self.tick_recordings(),
             };
         }
         changed

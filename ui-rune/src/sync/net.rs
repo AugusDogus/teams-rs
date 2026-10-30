@@ -92,6 +92,7 @@ impl Teams {
         // MCP server where this copy may serve (`mcp::place`).
         self.start_desktop();
         self.start_mcp();
+        self.recordings_started();
         true
     }
 }

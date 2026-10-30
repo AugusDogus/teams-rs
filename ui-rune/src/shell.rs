@@ -104,6 +104,9 @@ impl Teams {
         if self.ui.shell.view == AppView::Calendar {
             self.calendar_shown();
         }
+        if self.ui.shell.view == AppView::Recordings {
+            self.recordings_shown();
+        }
         for pane in Pane::ALL {
             self.composer_mut(pane).edit.focused = false;
             self.m.media.show_animations(crate::media::Region::Transcript(pane), Vec::new());

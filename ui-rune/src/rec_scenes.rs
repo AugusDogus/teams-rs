@@ -1,12 +1,13 @@
 //! Scenes and test states of recordings and video playback: the notes
 //! chat with a message sharing a video (a synthetic clip, a test pattern
 //! and a tone, `tests/fixtures/test-clip.mp4`) and one with a meeting's
-//! recording.
+//! recording; the Recordings view over invented recordings
+//! (`recordings::write_fixture`, written under the temporary directory).
 
 use std::time::Duration;
 
 use teams_core::util::FileCard;
-use teams_model::MessageVm;
+use teams_model::{AppView, MessageVm};
 
 use crate::media::Pic;
 use crate::state::{History, Pane, Teams};
@@ -151,4 +152,53 @@ pub fn scene_video_playing(s: &mut Teams) {
 
 pub fn scene_recap(s: &mut Teams) {
     *s = recap();
+}
+
+/// The Recordings view over the invented recordings.
+#[cfg(feature = "calls")]
+pub fn recordings() -> Teams {
+    let mut s = crate::scenes::fixtures();
+    s.m.me = crate::testing::fixture_me();
+    match crate::recordings::fixture_root("scene") {
+        Ok(root) => s.ui.recordings.root = root,
+        Err(e) => log::warn!("the fixture recordings weren't written: {e}"),
+    }
+    s.show_view(AppView::Recordings);
+    s.m.media.wait_decoding();
+    s.take_decoded_pictures();
+    s
+}
+
+/// [`recordings`] with the design sync open, paused `at` into it on a fake
+/// player: who talked when read, and the player's clock.
+#[cfg(feature = "calls")]
+pub fn recording_at(at: Duration) -> (Teams, FakeClock) {
+    let mut s = recordings();
+    let id = s.ui.recordings.entries.iter().find(|e| e.title == "Fixture design sync").map(|e| e.id.clone()).unwrap_or_default();
+    let (player, clock) = Fake::new(Duration::from_secs(6));
+    clock.set(|c| c.position = at);
+    s.open_recording_with(&id, Ok(player));
+    s.wait_talk(&id);
+    (s, clock)
+}
+
+#[cfg(feature = "calls")]
+pub fn scene_recordings(s: &mut Teams) {
+    *s = recordings();
+}
+
+#[cfg(feature = "calls")]
+pub fn scene_recording(s: &mut Teams) {
+    *s = recording_at(Duration::from_millis(4_500)).0;
+}
+
+#[cfg(not(feature = "calls"))]
+pub fn scene_recordings(s: &mut Teams) {
+    *s = crate::scenes::fixtures();
+    s.show_view(AppView::Recordings);
+}
+
+#[cfg(not(feature = "calls"))]
+pub fn scene_recording(s: &mut Teams) {
+    scene_recordings(s);
 }

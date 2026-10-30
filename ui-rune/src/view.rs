@@ -1,16 +1,16 @@
 //! The window: the sidebar beside the main pane (its top bar over the open
 //! chat with its thread beside it, a channel's Files tab, the Activity
-//! view, or a note for a view not drawn yet), in the user's theme, and
+//! view, the calendar or the Recordings view), in the user's theme, and
 //! an observer's status bar under them; the notice over the main pane's
 //! foot; the search palette and the open layers (menus, dialogs, a
 //! picture's lightbox) over it all, and a dragged sidebar row's name over
 //! them.
 //! The sidebar slides as it folds, and its edge drags.
 
-use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row, text};
+use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row};
 use teams_model::AppView;
 
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::state::{Pane, Teams};
 use crate::{grain, sidebar, status, topbar};
 
@@ -34,7 +34,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         AppView::Chat => crate::threads::chat_area(s, width - shown),
         AppView::Activity => crate::activity::view(s, &t),
         AppView::Calendar => crate::calendar::view(s, cx),
-        view => not_yet(view, &t),
+        AppView::Recordings => crate::recordings::view(s, width - shown),
     };
     let main = col()
         .key("main")
@@ -101,7 +101,6 @@ pub(crate) fn resize_handle(width: f32) -> El {
         })
 }
 
-/// A view this build doesn't draw yet.
 /// How far up the main pane's foot the notice sits: over the composer
 /// when the open chat shows one, and over the composer's own toast (a
 /// send that failed) while that shows, as the composer's toast sits over
@@ -117,15 +116,4 @@ fn notice_foot(s: &Teams, cx: &mut Cx<Teams>) -> f32 {
         None => 0.0,
     };
     composer + GAP + toast
-}
-
-fn not_yet(view: AppView, t: &Look) -> El {
-    let what = match view {
-        AppView::Activity => "Activity",
-        AppView::Calendar => "The calendar",
-        AppView::Recordings => "Recordings",
-        AppView::Chat => "This view",
-    };
-    let note = text(format!("{what} isn't drawn in this build yet; teams-client has it.")).font(look::NOTE).color(t.tertiary);
-    col().key("view-placeholder").w_full().grow(1.0).min_h(0.0).center().child(note)
 }
