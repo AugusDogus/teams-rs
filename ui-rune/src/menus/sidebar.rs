@@ -39,7 +39,7 @@ pub enum SubMenu {
 
 /// What a channel or a team announces (the GPUI app's, as prefs.json
 /// keeps it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum NotifyLevel {
     /// Every post and reply.
     All,

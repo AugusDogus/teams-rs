@@ -28,6 +28,9 @@ pub struct Model {
     pub me: Me,
     /// What this window reads of the GPUI app's prefs.json.
     pub prefs: crate::prefs::Prefs,
+    /// What prefs.json was when the window started (one unreadable is
+    /// never written over).
+    pub prefs_file: crate::prefs::PrefsFile,
     pub sidebar: Sidebar,
     /// By [`Pane`].
     pub panes: [PaneModel; Pane::COUNT],
@@ -227,7 +230,7 @@ impl Teams {
     /// main pane.
     pub fn from_cache(cache: Cache, open: Option<String>) -> Teams {
         let (sidebar, selected) = Sidebar::from_cache(&cache);
-        let prefs: crate::prefs::Prefs = cache.load("prefs.json").unwrap_or_default();
+        let (prefs, prefs_file) = crate::prefs::Prefs::read(&cache);
         let shell = crate::shell::Shell::new(&prefs);
         let prefs_thread_w = prefs.thread_panel_w;
         let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
@@ -239,6 +242,7 @@ impl Teams {
             m: Model {
                 me: Me::default(),
                 prefs,
+                prefs_file,
                 sidebar,
                 panes: Default::default(),
                 sync: SyncState::default(),

@@ -1,24 +1,35 @@
-//! What this window reads of the GPUI app's `prefs.json`: the theme (the
+//! The GPUI app's `prefs.json` as this window reads it: the theme (the
 //! appearance, the palette chosen for each, the imported themes, contrast
 //! and glass), the sidebar's and the thread panel's widths, the mutes and
 //! notification levels set on this computer, the fonts chosen, whether
-//! the user is always to count as here, and the composer's formatting and
-//! attachment names.
-//! Read once, as the cache is, and never written: a width dragged here
-//! lasts as long as the window.
+//! the user is always to count as here, the composer's formatting and
+//! attachment names, the shared calendars shown, and the rest of what
+//! Settings shows. Every other field the file holds (the GPUI app's own,
+//! or a newer one's) is kept as it was read, in `extra`, so a write puts
+//! back everything it didn't change.
+//!
+//! Read once, at start. Only the live copy writes it, and only over a file
+//! it could read (`write`); an observer's or an offline window's changes
+//! last as long as the window.
 
 use std::collections::HashMap;
 
 use teams_model::theme::{ImportedTheme, Look, ThemePreference};
+
+use crate::services::Cache;
 
 /// The GPUI app's sidebar width, when prefs.json names none.
 pub const SIDEBAR_W: f32 = 280.0;
 /// The GPUI app's thread panel width, when prefs.json names none.
 pub const THREAD_PANEL_W: f32 = 400.0;
 
+/// The preferences' file in the cache.
+pub const FILE: &str = "prefs.json";
+
 /// The fields of the GPUI app's `Prefs` this window uses, under the same
-/// names and with the same defaults; the rest of the file is left alone.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+/// names, with the same defaults and written the same way, and the rest of
+/// the file in `extra`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub theme: ThemePreference,
@@ -56,8 +67,37 @@ pub struct Prefs {
     pub anonymise_file_names: bool,
     /// The shared calendars ticked to show (the default one always shows).
     pub shown_calendars: Vec<String>,
-    /// Meetings' reminders join the sidebar's stack.
+    /// Meetings and calls in a window of their own.
+    pub meeting_window: bool,
+    /// Names smudged and pictures as initials, for a stream or recording.
+    pub streamer_mode: bool,
+    /// A desktop notification for each new message elsewhere.
+    pub notifications: bool,
+    /// A desktop notification when a meeting's reminder comes due.
     pub meeting_reminders: bool,
+    /// Teams' sound with each notification.
+    pub notification_sound: bool,
+    /// The GPUI app serves MCP to agents on this machine while it runs.
+    pub mcp_server: bool,
+    /// Calls recorded on this computer (the GPUI app's, off by default).
+    pub record_calls: bool,
+    /// How long a panel takes to slide open or closed, in ms (0: at once).
+    pub panel_animation_ms: u16,
+    /// The microphone and the speaker a call starts on, when present;
+    /// `None` is the system's default.
+    pub mic_device: Option<PreferredDevice>,
+    pub speaker_device: Option<PreferredDevice>,
+    /// Every other field of the file, as it was read.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// An audio device chosen in the settings: its backend id, and its name
+/// for showing the choice while the device is away (the GPUI app's).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreferredDevice {
+    pub id: String,
+    pub name: String,
 }
 
 impl Default for Prefs {
@@ -81,7 +121,17 @@ impl Default for Prefs {
             composer_rich_text: true,
             anonymise_file_names: true,
             shown_calendars: Vec::new(),
+            meeting_window: true,
+            streamer_mode: false,
+            notifications: true,
             meeting_reminders: true,
+            notification_sound: true,
+            mcp_server: true,
+            record_calls: false,
+            panel_animation_ms: teams_model::motion::PANEL_MS,
+            mic_device: None,
+            speaker_device: None,
+            extra: serde_json::Map::new(),
         }
     }
 }
@@ -102,5 +152,220 @@ impl Prefs {
     /// The contrast and glass the palette is drawn with.
     pub fn look(&self) -> Look {
         Look { contrast: self.contrast, glass_opacity: self.glass_opacity }
+    }
+
+    /// The preferences in `cache`, and what its file was. One there but
+    /// unreadable leaves the defaults in force, and is never written over.
+    pub fn read(cache: &Cache) -> (Prefs, PrefsFile) {
+        let read = match cache.read(FILE) {
+            Ok(None) => (Prefs::default(), PrefsFile::Missing),
+            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
+                Ok(prefs) => (prefs, PrefsFile::Read),
+                Err(e) => (Prefs::default(), PrefsFile::Unreadable(format!("it doesn't parse as preferences ({e})"))),
+            },
+            Err(e) => (Prefs::default(), PrefsFile::Unreadable(format!("it couldn't be read ({e})"))),
+        };
+        if let PrefsFile::Unreadable(why) = &read.1 {
+            log::warn!("prefs: {FILE} is there but {why}: drawing with the defaults, and the file is never written over");
+        }
+        read
+    }
+}
+
+/// What prefs.json was when the window started.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PrefsFile {
+    /// Read: the window's preferences are the file's.
+    #[default]
+    Read,
+    /// Not there: the defaults, which a write makes the file.
+    Missing,
+    /// There, but not read, and why: written over, it would lose whatever
+    /// it holds, so it never is.
+    Unreadable(String),
+}
+
+/// Why a write of prefs.json didn't happen.
+#[derive(Debug)]
+pub enum WriteError {
+    /// This process writes none of the files it shares
+    /// (`TEAMS_NO_PERSIST`, or a read-only copy).
+    NotPersisting,
+    /// The file was there but unreadable at start, so it is left alone.
+    Unreadable(String),
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteError::NotPersisting => write!(f, "this process writes none of the files it shares with teams-client (TEAMS_NO_PERSIST or a read-only copy)"),
+            WriteError::Unreadable(why) => write!(f, "{FILE} was there but unreadable when this window started ({why}), so it is left as it is"),
+            WriteError::Io(e) => write!(f, "{FILE} couldn't be written ({e}); the file is as it was"),
+        }
+    }
+}
+
+/// Write `prefs` to `cache`'s prefs.json, whole or not at all: the live
+/// copy's save, never over a file `file` says was unreadable, and never
+/// from a process that doesn't persist. Fixtures in memory take the new
+/// text, as a file would.
+pub fn write(cache: &mut Cache, file: &PrefsFile, prefs: &Prefs) -> Result<(), WriteError> {
+    if let PrefsFile::Unreadable(why) = file {
+        return Err(WriteError::Unreadable(why.clone()));
+    }
+    let bytes = serde_json::to_vec(prefs).map_err(|e| WriteError::Io(std::io::Error::other(e)))?;
+    match cache {
+        Cache::Disk(dir) => {
+            if !teams_core::store::persists() {
+                return Err(WriteError::NotPersisting);
+            }
+            teams_core::store::write_atomic(&dir.join(FILE), &bytes).map_err(WriteError::Io)
+        }
+        Cache::Fixtures(files) => {
+            files.insert(FILE.to_owned(), String::from_utf8_lossy(&bytes).into_owned());
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    /// A prefs.json as the GPUI app writes it, every field of its `Prefs`
+    /// (with invented values), and one a newer app might add.
+    fn gpui_file() -> Value {
+        json!({
+            "theme": "Dark",
+            "light_theme": "builtin:ocean:light",
+            "dark_theme": null,
+            "imported_themes": [{"id": "imported:fx-1", "name": "Fixture Night", "dark": true, "colors": {"background": "#1e1e2e"}}],
+            "meeting_window": false,
+            "read_receipts": false,
+            "streamer_mode": true,
+            "shown_calendars": ["fx-calendar-1", "fx-calendar-2"],
+            "notifications": true,
+            "meeting_reminders": false,
+            "notification_sound": true,
+            "always_active": true,
+            "thread_panel_w": 412.5,
+            "sidebar_w": 300.0,
+            "call_panel_w": 360.0,
+            "anonymise_file_names": false,
+            "composer_rich_text": true,
+            "mcp_server": true,
+            "record_calls": false,
+            "video_volume": 0.35,
+            "contrast": 120,
+            "glass_opacity": 70,
+            "panel_animation_ms": 150,
+            "ui_font": "Fixture Sans",
+            "mono_font": null,
+            "camera_background": {"kind": "image", "path": "/home/fixture/Pictures/fixture-room.png"},
+            "mic_device": {"id": "fx-usb-mic", "name": "Fixture USB Microphone"},
+            "mutes": {"19:fx-builds@thread.tacv2": null, "team:fx-team": 1893456000},
+            "notify_levels": {"19:fx-eng@thread.tacv2": "Mentions"},
+            "speaker_device": null,
+            "a_newer_field": {"nested": [1, 2.5, "three"], "on": true}
+        })
+    }
+
+    fn reread(prefs: &Prefs) -> Value {
+        serde_json::to_vec(prefs).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn a_file_with_fields_this_copy_doesnt_know_reads_and_writes_back_the_same() {
+        let file = gpui_file();
+        let prefs: Prefs = serde_json::from_value(file.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(prefs.theme, ThemePreference::Dark);
+        assert_eq!(prefs.mic_device.as_ref().map(|d| d.name.as_str()), Some("Fixture USB Microphone"));
+        assert_eq!(prefs.panel_animation_ms, 150);
+        assert_eq!((prefs.thread_panel_w, prefs.shown_calendars.len()), (412.5, 2));
+        for unknown in ["call_panel_w", "video_volume", "camera_background", "a_newer_field"] {
+            assert!(prefs.extra.contains_key(unknown), "{unknown} is kept");
+        }
+        assert_eq!(reread(&prefs), file, "written back, the file says what it said");
+    }
+
+    #[test]
+    fn a_setting_changed_changes_only_its_own_field() {
+        let file = gpui_file();
+        let mut prefs: Prefs = serde_json::from_value(file.clone()).unwrap_or_else(|e| panic!("{e}"));
+        prefs.contrast = 150;
+        prefs.theme = ThemePreference::Light;
+        let mut want = file;
+        want["contrast"] = json!(150);
+        want["theme"] = json!("Light");
+        assert_eq!(reread(&prefs), want);
+    }
+
+    #[test]
+    fn an_older_file_reads_with_the_gpui_apps_defaults() {
+        let prefs: Prefs = serde_json::from_str(r#"{"theme":"Light"}"#).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(Prefs { theme: ThemePreference::Light, ..Prefs::default() }, prefs);
+        assert!(prefs.meeting_window && prefs.notifications && prefs.mcp_server && !prefs.record_calls && !prefs.streamer_mode);
+        assert_eq!((prefs.contrast, prefs.glass_opacity, prefs.panel_animation_ms), (100, 80, 200));
+    }
+
+    /// A directory of its own under the system's temporary one, removed
+    /// when dropped.
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir = std::env::temp_dir().join(format!("teams-rune-prefs-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn read_modify_write_on_disk_keeps_every_unknown_field() {
+        let dir = TempDir::new("rmw");
+        let text = serde_json::to_string_pretty(&gpui_file()).unwrap_or_default();
+        std::fs::write(dir.0.join(FILE), &text).unwrap_or_else(|e| panic!("{e}"));
+        let mut cache = Cache::Disk(dir.0.clone());
+        let (mut prefs, file) = Prefs::read(&cache);
+        assert_eq!(file, PrefsFile::Read);
+        prefs.streamer_mode = false;
+        write(&mut cache, &file, &prefs).unwrap_or_else(|e| panic!("{e}"));
+        let written: Value = serde_json::from_slice(&std::fs::read(dir.0.join(FILE)).unwrap_or_default()).unwrap_or(Value::Null);
+        let mut want = gpui_file();
+        want["streamer_mode"] = json!(false);
+        assert_eq!(written, want);
+        let names: Vec<String> = std::fs::read_dir(&dir.0).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, [FILE], "written whole, nothing left beside it");
+    }
+
+    #[test]
+    fn a_file_that_doesnt_parse_is_never_written_over() {
+        let dir = TempDir::new("unreadable");
+        let broken = br#"{"theme": "Dark", "contrast": "#;
+        std::fs::write(dir.0.join(FILE), broken).unwrap_or_else(|e| panic!("{e}"));
+        let mut cache = Cache::Disk(dir.0.clone());
+        let (prefs, file) = Prefs::read(&cache);
+        assert_eq!(prefs, Prefs::default(), "the defaults stand in");
+        assert!(matches!(file, PrefsFile::Unreadable(_)), "{file:?}");
+        assert!(matches!(write(&mut cache, &file, &prefs), Err(WriteError::Unreadable(_))));
+        assert_eq!(std::fs::read(dir.0.join(FILE)).ok().as_deref(), Some(&broken[..]), "the file is as it was");
+    }
+
+    #[test]
+    fn no_file_is_missing_and_fixtures_take_a_write() {
+        let mut cache = Cache::Fixtures(HashMap::new());
+        let (prefs, file) = Prefs::read(&cache);
+        assert_eq!(file, PrefsFile::Missing);
+        write(&mut cache, &file, &Prefs { contrast: 130, ..prefs }).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cache.load::<Prefs>(FILE).map(|p| p.contrast), Some(130));
     }
 }

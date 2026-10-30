@@ -87,7 +87,7 @@ pub use notice::{Held, Notice};
 pub use palette::{Palette, SearchMode};
 pub use profile::{Cards, OrgModal, OrgTab, ProfileCard};
 pub use people::{People, Subscription};
-pub use prefs::Prefs;
+pub use prefs::{PreferredDevice, Prefs, PrefsFile, WriteError, write as write_prefs};
 pub use reminders::{RemindersModel, SnoozeMenu};
 pub use shell::Shell;
 pub use services::{Backend, Cache, Online, Role, Services, Write, Writes};

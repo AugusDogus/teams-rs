@@ -4128,6 +4128,7 @@ dependencies = [
  "serde_json",
  "teams-core",
  "url",
+ "uuid",
  "zip 2.6.1",
 ]
 

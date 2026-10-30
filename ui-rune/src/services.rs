@@ -149,7 +149,7 @@ impl Writes {
 }
 
 /// Where the cached sidebar and transcripts are read from. Nothing is ever
-/// written to either.
+/// written to either, but the live copy's prefs.json (`prefs::write`).
 pub enum Cache {
     /// A directory of cache files: the GPUI app's (teams-core's
     /// `store::cache_root`, `~/.cache/teams-client`). Only read, never
@@ -169,6 +169,19 @@ impl Cache {
         match self {
             Cache::Disk(dir) => serde_json::from_slice(&std::fs::read(dir.join(name)).ok()?).ok(),
             Cache::Fixtures(files) => serde_json::from_str(files.get(name)?).ok(),
+        }
+    }
+
+    /// The cache file `name`'s bytes: `None` when there is no such file,
+    /// an error when it is there but couldn't be read.
+    pub fn read(&self, name: &str) -> std::io::Result<Option<Vec<u8>>> {
+        match self {
+            Cache::Disk(dir) => match std::fs::read(dir.join(name)) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e),
+            },
+            Cache::Fixtures(files) => Ok(files.get(name).map(|text| text.clone().into_bytes())),
         }
     }
 
