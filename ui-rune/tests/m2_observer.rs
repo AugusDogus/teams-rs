@@ -1,5 +1,5 @@
-//! The observer's data path, offline: `/updates` payloads, pages and write
-//! refusals fed through the named methods the network calls, over the
+//! The observer's data path, offline: pushes, `/updates` payloads, pages and
+//! write refusals fed through the named methods the network calls, over the
 //! synthetic fixtures. Nothing here reaches the network (the backend is
 //! offline, so nothing the methods ask for goes out).
 
@@ -7,6 +7,7 @@ use rune::Runtime;
 use serde_json::json;
 use teams_core::api::Refused;
 use teams_core::api::models::{MessagesPage, PostsResponse, UpdatesResponse};
+use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
 use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, keys, settle, tap};
 use teams_rune::{Link, Older, Pane, Status, Teams, Write};
 use teams_model::SideRow;
@@ -22,6 +23,19 @@ fn window() -> Runtime<Teams> {
     let mut state = fixtures();
     state.m.me = fixture_me();
     testing::runtime(state)
+}
+
+fn push(conv: &str, id: i64, from: &str, html: &str) -> TrouterEvent {
+    let message = PushMessage {
+        id: id.to_string(),
+        sender_name: "Someone".to_owned(),
+        sender_mri: format!("8:orgid:{from}"),
+        content: html.to_owned(),
+        message_type: "RichText/Html".to_owned(),
+        mentions: Vec::new(),
+        reply_to: None,
+    };
+    TrouterEvent { conversation_id: conv.to_owned(), kind: PushKind::Message(message) }
 }
 
 fn updates(value: serde_json::Value) -> UpdatesResponse {
@@ -63,6 +77,84 @@ fn recent_rows(rt: &Runtime<Teams>) -> Vec<String> {
 
 fn chat(rt: &Runtime<Teams>, id: &str) -> teams_model::ChatVm {
     rt.state.m.sidebar.find(id).cloned().unwrap_or_else(|| panic!("{id} isn't listed"))
+}
+
+/// How far the transcript's content ends below its viewport's bottom.
+fn below_bottom(rt: &Runtime<Teams>) -> f32 {
+    let viewport = element(rt, "transcript").rect;
+    let content = element(rt, "messages").rect;
+    (content[1] + content[3]) - (viewport[1] + viewport[3])
+}
+
+#[test]
+fn a_new_message_moves_its_chat_to_the_top_as_unread() {
+    let mut rt = window();
+    assert_ne!(recent_rows(&rt).first().map(String::as_str), Some(TOMAS));
+    assert!(!chat(&rt, TOMAS).unread);
+    rt.update_if(|s, _| s.on_pushes(vec![push(TOMAS, NEW_ID, "fx-tomas", "<p>Are we still on for Friday?</p>")]));
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(recent_rows(&rt).first().map(String::as_str), Some(TOMAS), "first in Recent");
+    let row = chat(&rt, TOMAS);
+    assert!(row.unread, "unread");
+    assert_eq!(row.preview, "Are we still on for Friday?");
+    assert_eq!(row.last_id.as_deref(), Some(NEW_ID.to_string().as_str()));
+    // And it draws there: right under Recent's heading.
+    let heading = element(&rt, "h-__recent").rect;
+    let drawn = element(&rt, &format!("c-{TOMAS}")).rect;
+    assert!((drawn[1] - (heading[1] + heading[3])).abs() < 1.0, "under the heading: {drawn:?} vs {heading:?}");
+}
+
+#[test]
+fn our_own_message_and_one_in_the_focused_open_chat_stay_read() {
+    let mut rt = window();
+    rt.update_if(|s, _| s.on_pushes(vec![push(TOMAS, NEW_ID, "fx-me", "<p>On my way</p>")]));
+    assert!(!chat(&rt, TOMAS).unread, "ours");
+    assert_eq!(chat(&rt, TOMAS).preview, "You: On my way");
+
+    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    rt.state.on_focus(true);
+    rt.update_if(|s, _| s.on_pushes(vec![push(DESIGN_REVIEW, NEW_ID + 1, "fx-lena", "<p>Pushed</p>")]));
+    assert!(!chat(&rt, DESIGN_REVIEW).unread, "seen in the open chat");
+}
+
+#[test]
+fn an_open_chat_appends_a_pushed_message_and_stays_at_the_bottom() {
+    let mut rt = window();
+    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    settle(&mut rt);
+    assert!(below_bottom(&rt).abs() < 0.5, "at the bottom: {}", below_bottom(&rt));
+    let before = rt.state.m.panes[0].conv.as_ref().map_or(0, |c| c.messages().len());
+
+    rt.update_if(|s, _| s.on_pushes(vec![push(DESIGN_REVIEW, NEW_ID, "fx-lena", "<p>One more thing before Friday</p>")]));
+    settle(&mut rt);
+
+    let conv = rt.state.m.panes[0].conv.as_ref().unwrap_or_else(|| panic!("nothing open"));
+    assert_eq!(conv.messages().len(), before + 1);
+    let key = format!("m-{NEW_ID}");
+    assert_eq!(conv.messages().last().map(|m| format!("m-{}", m.id)), Some(key.clone()), "last");
+    let viewport = element(&rt, "transcript").rect;
+    let row = element(&rt, &key).rect;
+    assert!(row[1] >= viewport[1] && row[1] + row[3] <= viewport[1] + viewport[3] + 0.5, "it shows: {row:?} in {viewport:?}");
+    assert!(below_bottom(&rt).abs() < 0.5, "still at the bottom: {}", below_bottom(&rt));
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains(&key)).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "One more thing before Friday"), "{texts:?}");
+
+    // The same message from the service (the refresh after the burst)
+    // doesn't show twice.
+    rt.update_if(|s, _| s.on_pushes(vec![push(DESIGN_REVIEW, NEW_ID, "fx-lena", "<p>One more thing before Friday</p>")]));
+    assert_eq!(rt.state.m.panes[0].conv.as_ref().map_or(0, |c| c.messages().len()), before + 1);
+}
+
+#[test]
+fn a_read_elsewhere_clears_the_badge_once_it_covers_the_last_message() {
+    let mut rt = window();
+    rt.update_if(|s, _| s.on_pushes(vec![push(TOMAS, NEW_ID, "fx-tomas", "<p>Hi</p>")]));
+    let read = |id: i64| TrouterEvent { conversation_id: TOMAS.to_owned(), kind: PushKind::Read { last_read_id: id } };
+    rt.update_if(|s, _| s.on_pushes(vec![read(NEW_ID - 1)]));
+    assert!(chat(&rt, TOMAS).unread, "read up to an older one");
+    rt.update_if(|s, _| s.on_pushes(vec![read(NEW_ID)]));
+    assert!(!chat(&rt, TOMAS).unread, "read up to the last");
 }
 
 #[test]
@@ -212,9 +304,9 @@ fn a_channel_shows_its_roots_with_their_reply_counts() {
 }
 
 #[test]
-fn offline_the_network_start_asks_for_nothing() {
+fn offline_the_poll_and_the_network_start_ask_for_nothing() {
     let mut rt = window();
     tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
-    assert!(!rt.update_if(|s, _| s.start_network()));
+    assert!(!rt.update_if(|s, _| s.on_tick() | s.start_network()));
     assert_eq!(rt.state.m.sync.updates.fetch, teams_rune::Fetch::Idle, "nothing on its way");
 }

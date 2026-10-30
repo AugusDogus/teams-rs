@@ -1,9 +1,20 @@
-//! Starting an observer's network once its window has drawn: the cold
-//! `/updates` and the open chat's newest page. Nothing here runs offline or
-//! headless.
+//! Starting an observer's network once its window has drawn: the push
+//! channel (reporting the user inactive on every connect, and registering
+//! no presence endpoint), the 3 s poll, the cold `/updates` and the open
+//! chat's newest page. Nothing here runs offline or headless.
 
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use teams_core::realtime::{ActivityReporting, TrouterEvent, run_trouter};
+
+use super::TICK;
 use crate::services::Backend;
 use crate::state::{Pane, Teams};
+
+/// How long a burst of pushes is gathered after its first, so it lands as
+/// one state update.
+const BURST: Duration = Duration::from_millis(30);
 
 impl Teams {
     /// Start the network, once: what `App::on_ready` calls after the first
@@ -14,7 +25,37 @@ impl Teams {
             return false;
         }
         online.started = true;
-        log::info!("observer: starting the network (writes refused)");
+        log::info!("observer: starting the network (pushes report the user inactive, no presence endpoint, writes refused)");
+
+        // The push channel. Its commands are held and never sent: an
+        // observer's connection reports the user inactive whatever it is
+        // told, and this copy tells it nothing.
+        let (push_tx, mut push_rx) = futures::channel::mpsc::unbounded::<TrouterEvent>();
+        let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
+        online.push_commands = Some(commands);
+        let epid = uuid::Uuid::new_v4().to_string();
+        online.rt.spawn(run_trouter(online.client.tokens().clone(), epid, push_tx, command_rx, ActivityReporting::NeverActive));
+        let app = online.app.clone();
+        online.rt.spawn(async move {
+            while let Some(first) = push_rx.next().await {
+                let mut batch = vec![first];
+                tokio::time::sleep(BURST).await;
+                while let Ok(ev) = push_rx.try_recv() {
+                    batch.push(ev);
+                }
+                app.update_if(move |s, _| s.on_pushes(batch));
+            }
+        });
+
+        // The poll that backs the pushes up, on the GPUI app's schedule.
+        let app = online.app.clone();
+        online.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(TICK).await;
+                app.update_if(|s, _| s.on_tick());
+            }
+        });
+
         self.load_updates(false);
         for pane in Pane::ALL {
             self.load_messages(pane, false);

@@ -2,8 +2,8 @@
 //! one until it takes over. It reads what the GPUI app cached (the sidebar,
 //! the open chat's messages) for its first frame; then, as an observer
 //! beside that app, it reads the service with the session the app saved:
-//! the sidebar from `/updates`, the open chat's pages, a channel's posts.
-//! It writes none of the state it shares with the app,
+//! the sidebar from `/updates`, the open chat's pages, a channel's posts,
+//! the push channel. It writes none of the state it shares with the app,
 //! and the service refuses its writes (`TeamsClient::new_observer`).
 //! Headless runs, scenes and `TEAMS_OFFLINE=1` stay offline, on the cache.
 //!
@@ -66,7 +66,7 @@ fn spec() -> rune::AppSpec<Teams> {
 }
 
 fn app() -> rune::App<Teams> {
-    rune::App::new(spec())
+    rune::App::new(spec()).on_focus(|s, focused, _| s.on_focus(focused))
 }
 
 /// Opens the window and returns when it closes, or renders headless for
@@ -93,7 +93,7 @@ fn run_observer(session: Session) -> Result<(), String> {
     log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
     let app = app();
     let handle = app.handle();
-    let online = Online { app: handle.clone(), rt: rt.handle().clone(), client, started: false };
+    let online = Online { app: handle.clone(), rt: rt.handle().clone(), client, started: false, push_commands: None };
     let result = app
         .init(move || Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).observer(me, online))
         .on_ready(move |_| sync::start(&handle))

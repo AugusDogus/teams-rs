@@ -53,6 +53,9 @@ impl Me {
 pub struct WinUi {
     /// How many of Recent's chats the sidebar lists before "Show more".
     pub recent_shown: usize,
+    /// Whether the window has the keyboard focus: a message arriving in the
+    /// open chat is seen then, and doesn't mark it unread.
+    pub focused: bool,
     /// By [`Pane`]: whether its transcript shows its newest message.
     pub at_bottom: [bool; Pane::COUNT],
 }
@@ -149,7 +152,7 @@ impl Teams {
         let (sidebar, selected) = Sidebar::from_cache(&cache);
         let mut s = Teams {
             m: Model { me: Me::default(), sidebar, panes: Default::default(), sync: SyncState::default(), status: Status::Offline },
-            ui: WinUi { recent_shown: RECENT_PAGE, at_bottom: [true; Pane::COUNT] },
+            ui: WinUi { recent_shown: RECENT_PAGE, focused: false, at_bottom: [true; Pane::COUNT] },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
         };
         s.refresh_sidebar();
@@ -228,6 +231,11 @@ impl Teams {
 
     pub fn refresh_sidebar(&mut self) {
         self.m.sidebar.refresh(self.ui.recent_shown);
+    }
+
+    /// The window gained or lost the keyboard focus.
+    pub fn on_focus(&mut self, focused: bool) {
+        self.ui.focused = focused;
     }
 }
 

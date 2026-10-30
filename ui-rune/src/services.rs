@@ -41,6 +41,9 @@ pub struct Online {
     pub client: Arc<TeamsClient>,
     /// Whether the network has started (after the first frame).
     pub started: bool,
+    /// The push channel's commands, held so the channel stays open. Never
+    /// sent: an observer never reports the user's activity.
+    pub push_commands: Option<tokio::sync::mpsc::UnboundedSender<teams_core::realtime::Command>>,
 }
 
 impl Services {

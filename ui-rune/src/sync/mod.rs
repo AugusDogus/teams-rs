@@ -1,11 +1,13 @@
 //! Keeping the window in step with the service, as the GPUI app does
 //! (`src/ui/app/sync.rs`, `threads.rs`): the sidebar from `/updates` (a
-//! cold refresh, then deltas), the open chat's pages and a channel's
-//! posts. Every result arrives through a named method (`on_updates`,
-//! `on_page`, ...), which tests call with fixtures.
+//! cold refresh, then deltas), the open chat's pages, a channel's posts,
+//! the push channel's events, and the poll that backs them up. Every
+//! result arrives through a named method (`on_updates`, `on_page`,
+//! `on_pushes`, ...), which tests call with fixtures.
 
 mod messages;
 mod net;
+mod push;
 mod updates;
 
 use std::collections::{HashMap, HashSet};
@@ -13,6 +15,8 @@ use std::time::Instant;
 
 pub use messages::OLDER_WITHIN;
 pub use net::start;
+
+use crate::state::{Pane, Teams};
 
 /// Where the window is with the service.
 #[derive(Default)]
@@ -28,6 +32,8 @@ pub struct SyncState {
     pub read_marked: HashMap<String, i64>,
     /// The people whose profiles were asked for this session.
     pub names_asked: HashSet<String>,
+    /// The poll's count of 3 s ticks.
+    pub ticks: u64,
 }
 
 #[derive(Default)]
@@ -96,4 +102,26 @@ pub enum Older {
     Next(String),
     /// On its way.
     Loading,
+}
+
+/// How often the poll ticks, and so the GPUI app's schedule: the open chat
+/// every 5 ticks (15 s), the sidebar every 10 (30 s).
+pub const TICK: std::time::Duration = std::time::Duration::from_secs(3);
+
+impl Teams {
+    /// The poll that backs the push channel up, every [`TICK`] as the GPUI
+    /// app's: the open conversations every 15 s, the sidebar every 30 s.
+    pub fn on_tick(&mut self) -> bool {
+        let n = self.m.sync.ticks;
+        self.m.sync.ticks += 1;
+        if n.is_multiple_of(5) {
+            for pane in Pane::ALL {
+                self.load_messages(pane, true);
+            }
+        }
+        if n.is_multiple_of(10) {
+            self.load_updates(true);
+        }
+        false
+    }
 }
