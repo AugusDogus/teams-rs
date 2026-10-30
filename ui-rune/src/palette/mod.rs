@@ -1,0 +1,658 @@
+//! The search palette (the GPUI app's `search.rs`): Ctrl+K opens it on
+//! the actions and the recent chats; typing finds actions, chats and
+//! channels by title, people (`search_users`) and messages
+//! (`search_messages`, a read sent as a POST), and a leading `>` keeps to
+//! the actions. Its submenus narrow it: New chat (Ctrl+N) to people, New
+//! group to several people, Set status, Forward to chats, Add people to
+//! people for a group. Up and Down move the highlight, Return runs it,
+//! Backspace in an empty field steps a submenu back, Escape closes it. It
+//! isn't a layer: Escape reaches it after the layers, as in the GPUI app.
+
+mod view;
+
+use rune::{Icon, Key, KeyEvent, TextEdit, Tx};
+use teams_core::api::models::{MessageHit, Person};
+use teams_model::{AppView, ChatVm};
+
+use crate::icons;
+use crate::state::{Pane, Teams};
+
+pub use view::view;
+
+/// What the palette is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchMode {
+    /// Actions, chats, people and messages.
+    All,
+    /// People, to start a chat with (New chat).
+    People,
+    /// Chats; picking one forwards this message id to it.
+    Forward(String),
+    /// The statuses, as a submenu.
+    Status,
+    /// People to add to this group chat.
+    AddMember(String),
+    /// People to make a new group of, several picked before it is made.
+    NewGroup,
+}
+
+/// The palette's state (the GPUI app's `search_*` fields).
+pub struct Palette {
+    pub open: bool,
+    pub mode: SearchMode,
+    /// What is typed.
+    pub field: TextEdit,
+    /// The highlighted row, among all the groups' rows.
+    pub ix: usize,
+    /// The people found for the query.
+    pub people: Vec<Person>,
+    /// The messages found for it.
+    pub hits: Vec<MessageHit>,
+    /// The searches on their way for it.
+    pub in_flight: u8,
+    /// The people picked for a new group.
+    pub group_draft: Vec<Person>,
+    /// The conversation a forward comes from.
+    pub forward_from: Option<String>,
+}
+
+impl Default for Palette {
+    fn default() -> Palette {
+        Palette {
+            open: false,
+            mode: SearchMode::All,
+            field: TextEdit::new(""),
+            ix: 0,
+            people: Vec::new(),
+            hits: Vec::new(),
+            in_flight: 0,
+            group_draft: Vec::new(),
+            forward_from: None,
+        }
+    }
+}
+
+/// One row of the palette, as data: the view draws it.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub key: String,
+    pub leading: Leading,
+    pub title: String,
+    /// After the title, quieter: where a found message was ("in Design
+    /// review").
+    pub title_rest: Option<String>,
+    pub subtitle: Option<String>,
+    /// A shortcut or a time, at the right.
+    pub trailing: Option<String>,
+    pub action: Action,
+}
+
+/// What stands before a row's title.
+#[derive(Clone, Debug)]
+pub enum Leading {
+    /// A chat's or channel's avatar.
+    Chat(String),
+    /// A person's avatar: their id and name.
+    Person { id: String, name: String },
+    /// An action's glyph.
+    Glyph(&'static Icon),
+    /// A glyph on an accent disc (a new group's rows).
+    Badge(&'static Icon),
+    /// A presence dot.
+    Dot(&'static str),
+}
+
+pub struct Group {
+    pub label: &'static str,
+    pub items: Vec<Item>,
+}
+
+/// What choosing a row does.
+#[derive(Clone, Debug)]
+pub enum Action {
+    OpenChat { id: String, title: String },
+    /// A found message: its chat, landed on it; a channel reply's post.
+    OpenMessage { conv: String, msg_id: String, root: Option<String>, title: String },
+    OpenPerson(Person),
+    AddMember(Person),
+    /// Into the new group's draft (the palette stays open).
+    PickForGroup(Person),
+    /// The group of the draft and me.
+    CreateGroup,
+    NewMeeting,
+    ForwardTo { conv: String, msg_id: String },
+    Submenu(SearchMode),
+    Calendar,
+    Activity,
+    Settings,
+    ToggleTheme,
+    SetStatus(&'static str),
+}
+
+/// The shortcut prefix shown beside an action.
+const PRIMARY: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+
+impl Teams {
+    /// Ctrl+K: the palette at its root.
+    pub fn open_search(&mut self) {
+        self.open_palette(SearchMode::All);
+    }
+
+    /// Ctrl+N, and the sidebar's New chat: the palette narrowed to people.
+    pub fn open_new_chat(&mut self) {
+        self.open_palette(SearchMode::People);
+    }
+
+    /// The palette open in `mode`, its field empty and focused.
+    pub fn open_palette(&mut self, mode: SearchMode) {
+        self.ui.palette.open = true;
+        self.enter_search_mode(mode);
+    }
+
+    /// Whether the palette is open (Escape's second step).
+    pub fn search_open(&self) -> bool {
+        self.ui.palette.open
+    }
+
+    /// Close the palette, as it was before it opened.
+    pub fn close_search(&mut self) {
+        self.ui.palette = Palette::default();
+    }
+
+    /// Change what the palette is for, from the root or back to it, with
+    /// an empty field.
+    pub fn enter_search_mode(&mut self, mode: SearchMode) {
+        let p = &mut self.ui.palette;
+        p.mode = mode;
+        p.group_draft.clear();
+        p.field = TextEdit::new("");
+        p.field.focused = true;
+        p.people.clear();
+        p.hits.clear();
+        p.in_flight = 0;
+        p.ix = 0;
+    }
+
+    /// Forward (the message menu's): the palette on the chats to forward
+    /// message `msg_id` of `pane`'s chat to.
+    pub fn start_forward(&mut self, pane: Pane, msg_id: &str) {
+        let from = self.open_id(pane).map(str::to_owned);
+        self.open_palette(SearchMode::Forward(msg_id.to_owned()));
+        self.ui.palette.forward_from = from;
+    }
+
+    /// The field's text changed: the highlight back on the first row, and
+    /// people and messages looked up for it.
+    pub fn palette_changed(&mut self, tx: &mut Tx) {
+        self.ui.palette.ix = 0;
+        tx.scroll_to_y("palette-results", 0.0);
+        if matches!(self.ui.palette.mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_) | SearchMode::NewGroup) {
+            self.run_people_search();
+        }
+    }
+
+    /// Look up people and messages for the query (two letters at least).
+    /// An answer to an earlier query is dropped when it lands late.
+    pub fn run_people_search(&mut self) {
+        let q = self.ui.palette.field.text.trim().to_owned();
+        self.ui.palette.in_flight = 0;
+        if q.chars().count() < 2 {
+            return;
+        }
+        let (asked, query) = (q.clone(), q.clone());
+        // The picker's own search, whose results are accounts a chat can
+        // take; an address it doesn't know is looked up as one.
+        let people = self.svc.spawn(
+            move |client| async move {
+                let people = client.search_users(&query).await?;
+                if people.is_empty() && query.contains('@') {
+                    return client.accounts_by_email(std::slice::from_ref(&query)).await;
+                }
+                Ok(people)
+            },
+            move |s: &mut Teams, result, _| s.on_people_found(&asked, result),
+        );
+        let (asked, query) = (q.clone(), q);
+        let messages = self.svc.spawn(move |client| async move { client.search_messages(&query).await }, move |s: &mut Teams, result, _| {
+            s.on_messages_found(&asked, result)
+        });
+        self.ui.palette.in_flight = u8::from(people) + u8::from(messages);
+    }
+
+    /// People found for `asked`. Whether the view changed.
+    pub fn on_people_found(&mut self, asked: &str, result: anyhow::Result<Vec<Person>>) -> bool {
+        let p = &mut self.ui.palette;
+        if !p.open || p.field.text.trim() != asked {
+            return false;
+        }
+        p.in_flight = p.in_flight.saturating_sub(1);
+        match result {
+            Ok(people) => p.people = people,
+            Err(e) => log::warn!("palette: people search: {e:#}"),
+        }
+        true
+    }
+
+    /// Messages found for `asked`. Whether the view changed.
+    pub fn on_messages_found(&mut self, asked: &str, result: anyhow::Result<Vec<MessageHit>>) -> bool {
+        let p = &mut self.ui.palette;
+        if !p.open || p.field.text.trim() != asked {
+            return false;
+        }
+        p.in_flight = p.in_flight.saturating_sub(1);
+        match result {
+            Ok(hits) => p.hits = hits,
+            Err(e) => log::warn!("palette: message search: {e:#}"),
+        }
+        true
+    }
+
+    /// A key in the palette's field, before its editor: Up and Down move
+    /// the highlight, Return runs it, Backspace in an empty field takes
+    /// back the last person picked for a group or steps back to the root,
+    /// Escape goes up the window's chain.
+    pub fn palette_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let n = self.palette_groups().iter().map(|g| g.items.len()).sum::<usize>();
+        let p = &mut self.ui.palette;
+        match ev.key {
+            Key::Up => {
+                p.ix = p.ix.saturating_sub(1);
+                self.follow_palette_selection(true, tx);
+            }
+            Key::Down => {
+                p.ix = (p.ix + 1).min(n.saturating_sub(1));
+                self.follow_palette_selection(false, tx);
+            }
+            Key::Enter => self.run_highlighted_palette_item(tx),
+            Key::Backspace if p.field.text.is_empty() && p.mode == SearchMode::NewGroup && !p.group_draft.is_empty() => {
+                p.group_draft.pop();
+            }
+            Key::Backspace if p.field.text.is_empty() && p.mode != SearchMode::All => self.enter_search_mode(SearchMode::All),
+            Key::Escape => return self.escape(tx),
+            _ => return false,
+        }
+        tx.instant();
+        true
+    }
+
+    /// Keep the highlighted row in view after the arrow keys move it, and,
+    /// stepping up onto a group's first row, the group's label over it.
+    fn follow_palette_selection(&self, up: bool, tx: &mut Tx) {
+        let mut flat = 0;
+        for (g, group) in self.palette_groups().iter().enumerate() {
+            let ix = self.ui.palette.ix;
+            if ix < flat + group.items.len() {
+                let within = ix - flat;
+                match (within == 0 && up, group.items.get(within)) {
+                    (true, _) => tx.scroll_into_view(format!("palette-group-{g}")),
+                    (false, Some(item)) => tx.scroll_into_view(item.key.clone()),
+                    (false, None) => {}
+                }
+                return;
+            }
+            flat += group.items.len();
+        }
+    }
+
+    /// Return: run the highlighted row.
+    pub fn run_highlighted_palette_item(&mut self, tx: &mut Tx) {
+        let ix = self.ui.palette.ix;
+        let action = self.palette_groups().into_iter().flat_map(|g| g.items).nth(ix).map(|item| item.action);
+        if let Some(action) = action {
+            self.run_palette_action(action, tx);
+        }
+    }
+
+    /// Choose a row: what it opens opens in the main pane.
+    pub fn run_palette_action(&mut self, action: Action, tx: &mut Tx) {
+        tx.instant();
+        match action {
+            Action::OpenChat { id, title } => {
+                self.close_search();
+                self.show_chat_titled(&id, Some(title), tx);
+            }
+            Action::OpenMessage { conv, msg_id, root, title } => {
+                self.close_search();
+                // A channel shows its posts: a reply lands on its post.
+                let in_channel = conv.ends_with("@thread.tacv2") || conv.ends_with("@thread.skype");
+                let target = if in_channel { root.unwrap_or(msg_id) } else { msg_id };
+                self.show_chat_titled(&conv, Some(title), tx);
+                self.jump_to_message(Pane::Main, &target);
+                self.advance_jumps(tx);
+            }
+            Action::OpenPerson(person) => {
+                self.close_search();
+                self.open_person_chat(&person, tx);
+            }
+            Action::AddMember(person) => {
+                if let SearchMode::AddMember(conv) = self.ui.palette.mode.clone() {
+                    self.close_search();
+                    self.open_add_member_dialog(conv, person);
+                }
+            }
+            Action::PickForGroup(person) => {
+                let p = &mut self.ui.palette;
+                if !p.group_draft.iter().any(|q| q.object_id == person.object_id) {
+                    p.group_draft.push(person);
+                }
+                // Back to an empty field for the next name, the mode kept.
+                p.field = TextEdit::new("");
+                p.field.focused = true;
+                p.people.clear();
+                p.hits.clear();
+                p.ix = 0;
+            }
+            Action::CreateGroup => {
+                let picked = std::mem::take(&mut self.ui.palette.group_draft);
+                self.close_search();
+                self.start_group_draft(picked, tx);
+            }
+            Action::NewMeeting => {
+                self.close_search();
+                self.show_view(AppView::Calendar);
+                self.open_new_event();
+            }
+            Action::ForwardTo { conv, msg_id } => {
+                let from = self.ui.palette.forward_from.clone();
+                self.close_search();
+                self.forward_to(from, &conv, &msg_id);
+            }
+            Action::Submenu(mode) => self.enter_search_mode(mode),
+            Action::Calendar => {
+                self.close_search();
+                self.show_view(AppView::Calendar);
+            }
+            Action::Activity => {
+                self.close_search();
+                self.show_view(AppView::Activity);
+            }
+            Action::Settings => {
+                self.close_search();
+                self.open_settings();
+            }
+            Action::ToggleTheme => {
+                self.close_search();
+                self.toggle_theme();
+            }
+            Action::SetStatus(key) => {
+                self.close_search();
+                self.set_my_availability(key, crate::menus::PresenceDuration::UntilReset);
+            }
+        }
+    }
+
+    /// Switch the theme between light and dark: kept in prefs.json.
+    pub fn toggle_theme(&mut self) {
+        let why = self.held_setting();
+        self.hold("Switching the theme", why);
+    }
+
+    /// What the palette lists for its mode and query: the groups in order,
+    /// as T3 Code's command palette. Empty at the root: actions and the
+    /// recent chats; typing searches actions, chats, people and messages,
+    /// and a leading `>` keeps to actions.
+    pub fn palette_groups(&self) -> Vec<Group> {
+        let p = &self.ui.palette;
+        let raw = p.field.text.trim();
+        let actions_only = raw.starts_with('>');
+        let q = raw.trim_start_matches('>').trim().to_lowercase();
+        let limit = if q.is_empty() { 12 } else { 8 };
+        let chats_label = if q.is_empty() { "Recent chats" } else { "Chats" };
+        let mut groups = Vec::new();
+        match &p.mode {
+            SearchMode::Forward(msg_id) => {
+                let items = self
+                    .chats_matching(&q, limit)
+                    .iter()
+                    .map(|c| self.chat_item(c, Action::ForwardTo { conv: c.id.clone(), msg_id: msg_id.clone() }))
+                    .collect();
+                groups.push(Group { label: chats_label, items });
+            }
+            SearchMode::People | SearchMode::AddMember(_) | SearchMode::NewGroup => self.people_groups(&q, &mut groups),
+            SearchMode::Status => {
+                let current = self.m.people.mine.as_deref();
+                let items = crate::menus::AVAILABILITIES
+                    .iter()
+                    .filter(|(_, label)| q.is_empty() || label.to_lowercase().contains(&q))
+                    .map(|(key, label)| Item {
+                        key: format!("sr-s-{key}"),
+                        leading: Leading::Dot(*key),
+                        title: (*label).to_owned(),
+                        title_rest: None,
+                        subtitle: (current == Some(*key)).then(|| "Current status".to_owned()),
+                        trailing: None,
+                        action: Action::SetStatus(*key),
+                    })
+                    .collect();
+                groups.push(Group { label: "Set status", items });
+            }
+            SearchMode::All => {
+                let items: Vec<Item> = actions().into_iter().filter(|item| q.is_empty() || item.title.to_lowercase().contains(&q)).collect();
+                if !items.is_empty() {
+                    groups.push(Group { label: "Actions", items });
+                }
+                if actions_only {
+                    return groups;
+                }
+                let chats: Vec<Item> = self
+                    .chats_matching(&q, limit)
+                    .iter()
+                    .map(|c| self.chat_item(c, Action::OpenChat { id: c.id.clone(), title: c.title.clone() }))
+                    .collect();
+                if !chats.is_empty() {
+                    groups.push(Group { label: chats_label, items: chats });
+                }
+                if !q.is_empty() && !p.people.is_empty() {
+                    groups.push(Group { label: "People", items: p.people.iter().map(|person| person_item(person, Action::OpenPerson(person.clone()))).collect() });
+                }
+                if !q.is_empty() && !p.hits.is_empty() {
+                    groups.push(Group { label: "Messages", items: p.hits.iter().map(|hit| self.hit_item(hit)).collect() });
+                }
+            }
+        }
+        groups
+    }
+
+    /// People modes: a new group's making once two are picked (one would
+    /// be a 1:1), then the recent 1:1 chats' people with an empty query,
+    /// else the people found, the picked left out.
+    fn people_groups(&self, q: &str, groups: &mut Vec<Group>) {
+        let p = &self.ui.palette;
+        let mode = p.mode.clone();
+        let action_for = move |person: Person| match &mode {
+            SearchMode::AddMember(_) => Action::AddMember(person),
+            SearchMode::NewGroup => Action::PickForGroup(person),
+            _ => Action::OpenPerson(person),
+        };
+        let mut picked: Vec<&str> = Vec::new();
+        if p.mode == SearchMode::NewGroup {
+            if p.group_draft.len() >= 2 {
+                let names = p.group_draft.iter().map(|person| person.display_name.as_str()).collect::<Vec<_>>().join(", ");
+                let mut items = Vec::new();
+                // The group these people already share comes first; a new
+                // one anyway is the next row down.
+                let existing = self.existing_group_of(&p.group_draft);
+                if let Some((id, title)) = existing.clone() {
+                    items.push(Item {
+                        key: "new-group-open".to_owned(),
+                        leading: Leading::Badge(&icons::MESSAGE_SQUARE),
+                        title: format!("Open the group with {names}"),
+                        title_rest: None,
+                        subtitle: Some("You already share a group with them".to_owned()),
+                        trailing: None,
+                        action: Action::OpenChat { id, title },
+                    });
+                }
+                items.push(Item {
+                    key: "new-group-create".to_owned(),
+                    leading: Leading::Badge(&icons::USERS),
+                    title: if existing.is_some() { format!("Start a new group with {names} anyway") } else { format!("New group with {names}") },
+                    title_rest: None,
+                    subtitle: Some(format!("{} people and you; made when you send the first message", p.group_draft.len())),
+                    trailing: None,
+                    action: Action::CreateGroup,
+                });
+                groups.push(Group { label: "New group", items });
+            }
+            picked = p.group_draft.iter().map(|person| person.object_id.as_str()).chain(std::iter::once(self.m.me.id.as_str())).collect();
+        }
+        if q.is_empty() {
+            // The people of the recent 1:1 chats, newest first.
+            let mut seen: Vec<&str> = Vec::new();
+            let items = self
+                .m
+                .sidebar
+                .recent
+                .iter()
+                .filter_map(|c| c.user_id.as_deref().map(|uid| (uid, c)))
+                .filter(|(uid, _)| {
+                    let new = !picked.contains(uid) && !seen.contains(uid);
+                    seen.push(*uid);
+                    new
+                })
+                .take(12)
+                .map(|(uid, c)| Item {
+                    key: format!("sr-p-{uid}"),
+                    leading: Leading::Person { id: uid.to_owned(), name: c.title.clone() },
+                    title: c.title.clone(),
+                    title_rest: None,
+                    subtitle: Some(crate::people::label(self.m.people.of(uid)).to_owned()),
+                    trailing: c.last_time.as_deref().and_then(teams_model::vm::rel_time),
+                    action: action_for(Person { object_id: uid.to_owned(), display_name: c.title.clone(), email: None }),
+                })
+                .collect();
+            groups.push(Group { label: "Recent people", items });
+        } else {
+            let items = p.people.iter().filter(|person| !picked.contains(&person.object_id.as_str())).map(|person| person_item(person, action_for(person.clone()))).collect();
+            groups.push(Group { label: "People", items });
+        }
+    }
+
+    /// Chats and channels whose title has `q` (all of the recent ones when
+    /// it is empty), newest first, without repeats.
+    fn chats_matching(&self, q: &str, limit: usize) -> Vec<&ChatVm> {
+        let sidebar = &self.m.sidebar;
+        let mut seen: Vec<&str> = Vec::new();
+        sidebar
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(sidebar.recent.iter())
+            .chain(sidebar.teams.iter().flat_map(|t| t.channels.iter()))
+            .filter(|c| q.is_empty() || c.title.to_lowercase().contains(q))
+            .filter(|c| {
+                let new = !seen.contains(&c.id.as_str());
+                seen.push(&c.id);
+                new
+            })
+            .take(limit)
+            .collect()
+    }
+
+    fn chat_item(&self, c: &ChatVm, action: Action) -> Item {
+        Item {
+            key: format!("sr-c-{}", c.id),
+            leading: Leading::Chat(c.id.clone()),
+            title: c.title.clone(),
+            title_rest: None,
+            subtitle: self.chat_description(c),
+            trailing: c.last_time.as_deref().and_then(teams_model::vm::rel_time),
+            action,
+        }
+    }
+
+    /// A chat's second line: what kind of place it is.
+    fn chat_description(&self, c: &ChatVm) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(team) = self.m.sidebar.teams.iter().find(|t| t.channels.iter().any(|ch| ch.id == c.id)) {
+            parts.push(format!("Channel in {}", team.name));
+        } else if c.is_meeting() {
+            parts.push("Meeting chat".to_owned());
+        } else if let Some(uid) = &c.user_id {
+            if let Some(availability) = self.m.people.of(uid) {
+                parts.push(crate::people::label(Some(availability)).to_owned());
+            }
+        } else if !c.members_label.is_empty() && c.titled {
+            parts.push(c.members_label.clone());
+        } else {
+            parts.push(format!("Group · {} members", c.member_ids.len() + 1));
+        }
+        if self.open_id(Pane::Main) == Some(c.id.as_str()) {
+            parts.push("Current chat".to_owned());
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    fn hit_item(&self, hit: &MessageHit) -> Item {
+        let preview = teams_core::util::html_to_text(&hit.preview).replace('\n', " ");
+        let chat_title = self.m.sidebar.title_of(&hit.conversation_id).map(str::to_owned).unwrap_or_else(|| hit.to.clone());
+        let sender = if hit.sender.is_empty() { "Message".to_owned() } else { hit.sender.clone() };
+        let to = if hit.conversation_id.ends_with("@unq.gbl.spaces") { "to" } else { "in" };
+        Item {
+            key: format!("sr-m-{}-{}", hit.conversation_id, hit.message_id),
+            leading: Leading::Person { id: hit.sender_id.clone().unwrap_or_else(|| sender.clone()), name: sender.clone() },
+            title_rest: (!chat_title.is_empty() && chat_title != sender).then(|| format!("{to} {chat_title}")),
+            title: sender,
+            subtitle: Some(preview.chars().take(120).collect()),
+            trailing: hit.time.as_deref().and_then(teams_model::vm::rel_time),
+            action: Action::OpenMessage { conv: hit.conversation_id.clone(), msg_id: hit.message_id.clone(), root: hit.parent_id.clone(), title: chat_title },
+        }
+    }
+
+    /// The unnamed group of exactly `people` and me, if one is listed.
+    pub fn existing_group_of(&self, people: &[Person]) -> Option<(String, String)> {
+        let sidebar = &self.m.sidebar;
+        sidebar
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(sidebar.recent.iter())
+            .find(|c| {
+                c.user_id.is_none()
+                    && !c.titled
+                    && !c.is_meeting()
+                    && c.member_ids.len() == people.len()
+                    && c.member_ids.iter().all(|id| people.iter().any(|p| p.object_id == *id))
+            })
+            .map(|c| (c.id.clone(), c.title.clone()))
+    }
+}
+
+/// A found person's row.
+fn person_item(person: &Person, action: Action) -> Item {
+    Item {
+        key: format!("sr-p-{}", person.object_id),
+        leading: Leading::Person { id: person.object_id.clone(), name: person.display_name.clone() },
+        title: person.display_name.clone(),
+        title_rest: None,
+        subtitle: person.email.clone(),
+        trailing: None,
+        action,
+    }
+}
+
+/// The root's actions, with their shortcuts.
+fn actions() -> Vec<Item> {
+    let theme = if crate::look::Look::current().dark { "Switch to the light theme" } else { "Switch to the dark theme" };
+    let list: [(&str, &str, &'static Icon, Option<&str>, Action); 8] = [
+        ("pal-act-new", "New chat", &icons::SQUARE_PEN, Some("N"), Action::Submenu(SearchMode::People)),
+        ("pal-act-new-group", "New group", &icons::USERS, None, Action::Submenu(SearchMode::NewGroup)),
+        ("pal-act-calendar", "Calendar", &icons::component::CALENDAR, Some("4"), Action::Calendar),
+        ("pal-act-activity", "Activity", &icons::component::BELL, Some("1"), Action::Activity),
+        ("pal-act-meeting", "New meeting", &icons::MEETING, None, Action::NewMeeting),
+        ("pal-act-status", "Set status…", &icons::CLOCK, None, Action::Submenu(SearchMode::Status)),
+        ("pal-act-theme", theme, &icons::APPEARANCE, None, Action::ToggleTheme),
+        ("pal-act-settings", "Open settings", &icons::component::SETTINGS, Some(","), Action::Settings),
+    ];
+    list.into_iter()
+        .map(|(key, title, glyph, shortcut, action)| Item {
+            key: key.to_owned(),
+            leading: Leading::Glyph(glyph),
+            title: title.to_owned(),
+            title_rest: None,
+            subtitle: None,
+            trailing: shortcut.map(|k| format!("{PRIMARY}{k}")),
+            action,
+        })
+        .collect()
+}

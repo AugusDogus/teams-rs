@@ -87,6 +87,8 @@ pub struct WinUi {
     /// The floating layers open over the window (the lightbox, and the
     /// menus, pickers and dialogs as they are drawn).
     pub layers: crate::layers::Layers,
+    /// The search palette.
+    pub palette: crate::palette::Palette,
     /// The notice, and the fields the dialogs type into.
     pub menus: crate::menus::MenusUi,
 }
@@ -215,6 +217,7 @@ impl Teams {
                 clock: crate::timers::Clock::frames(),
                 timers: Default::default(),
                 layers: Default::default(),
+                palette: Default::default(),
                 menus: Default::default(),
             },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },

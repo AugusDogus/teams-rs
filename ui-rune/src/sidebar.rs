@@ -2,8 +2,8 @@
 //! (the fold button and "Teams"), the filter field with New chat beside
 //! it, the Calendar row with the Activity bell, Recordings, the list of
 //! chats and teams ([`crate::sidebar_rows`]), and the footer (Settings and
-//! my avatar, which opens my presence's menu). New chat is drawn but does
-//! nothing yet; Settings is M11's.
+//! my avatar, which opens my presence's menu). New chat opens the palette
+//! on people; Settings is M11's.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text, text_input};
 use teams_model::AppView;
@@ -111,7 +111,7 @@ fn filter_row(s: &Teams, t: &Look) -> El {
         .child(icon(&icons::component::SEARCH, 15.0).color(t.tertiary))
         .child(field)
         .children(clear);
-    let new_chat = glyph_button("act-new", &icons::SQUARE_PEN, 15.0, t.secondary, false, t);
+    let new_chat = glyph_button("act-new", &icons::SQUARE_PEN, 15.0, t.secondary, false, t).on_press(|s: &mut Teams| s.open_new_chat());
     row().w_full().px(10.0).pb(6.0).gap(4.0).items_center().child(search).child(new_chat)
 }
 

@@ -68,6 +68,17 @@ impl Teams {
         shell.view = target;
     }
 
+    /// Show `view` (the GPUI app's `show_activity`, `show_chat`,
+    /// `show_calendar`: a shortcut, the palette), noting the view it was
+    /// opened from for its sidebar button.
+    pub fn show_view(&mut self, view: AppView) {
+        let shell = &mut self.ui.shell;
+        if view != AppView::Chat && shell.view != view {
+            shell.prev_view = shell.view;
+        }
+        shell.view = view;
+    }
+
     /// Fold the sidebar away, or bring it back, sliding.
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool, tx: &mut Tx) {
         self.ui.shell.collapsed = collapsed;
@@ -187,16 +198,32 @@ fn adjacent_key(ev: &KeyEvent) -> Option<bool> {
 }
 
 /// The window's keys (`AppSpec::on_key`), as the GPUI app's root takes
-/// them: Ctrl+E focuses the sidebar's filter, Alt+Up/Down walk the
-/// sidebar's conversations, Escape closes one thing (`escape.rs`).
+/// them, the official client's shortcuts (Ctrl on Linux, Cmd on macOS):
+/// Ctrl+E focuses the sidebar's filter, Ctrl+K opens the search palette,
+/// Ctrl+N a new chat, Ctrl+1 Activity, Ctrl+2 the chat, Ctrl+4 the
+/// calendar, Ctrl+, settings; Alt+Up/Down walk the sidebar's
+/// conversations, Escape closes one thing (`escape.rs`).
 pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if ev.is_command('e') && !ev.mods.shift && !ev.mods.alt {
-        if s.ui.shell.collapsed {
-            s.set_sidebar_collapsed(false, tx);
+    if !ev.mods.shift && !ev.mods.alt {
+        let shortcut = ['e', 'k', 'n', '1', '2', '4', ','].into_iter().find(|&c| ev.is_command(c));
+        if let Some(c) = shortcut {
+            match c {
+                'e' => {
+                    if s.ui.shell.collapsed {
+                        s.set_sidebar_collapsed(false, tx);
+                    }
+                    s.ui.shell.filter.focused = true;
+                }
+                'k' => s.open_search(),
+                'n' => s.open_new_chat(),
+                '1' => s.show_view(AppView::Activity),
+                '2' => s.show_view(AppView::Chat),
+                '4' => s.show_view(AppView::Calendar),
+                _ => s.open_settings(),
+            }
+            tx.instant();
+            return true;
         }
-        s.ui.shell.filter.focused = true;
-        tx.instant();
-        return true;
     }
     if let Some(next) = adjacent_key(ev) {
         s.select_adjacent(next, tx);

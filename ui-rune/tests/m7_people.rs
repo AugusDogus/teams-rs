@@ -6,7 +6,7 @@
 use rune::{Key, Mods, Runtime};
 use teams_core::api::{OrgChart, OrgPerson, PeopleCard};
 use teams_rune::testing::{self, element, fixture_me, fixtures, press, settle, tap};
-use teams_rune::{Held, HistoryShare, Layer, OrgTab, Pane, PresenceSub, Teams};
+use teams_rune::{Held, HistoryShare, Layer, OrgTab, Pane, PresenceSub, SearchMode, Teams};
 
 const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
 /// Lena's last message in the design review.
@@ -85,6 +85,13 @@ fn the_member_count_lists_the_group_and_its_changes_are_held() {
     tap(&mut rt, "members-leave");
     settle(&mut rt);
     assert_eq!(notice(&rt), Held::Offline.notice("Leaving a chat"));
+
+    // Add people: the palette on people for this group.
+    tap(&mut rt, "members-count");
+    tap(&mut rt, "members-add");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.palette.mode, SearchMode::AddMember(DESIGN_REVIEW.to_owned()));
+    assert!(rt.state.ui.layers.members_menu.is_none());
 }
 
 #[test]

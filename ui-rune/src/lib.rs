@@ -27,6 +27,7 @@ mod menu;
 pub mod menus;
 pub mod mode;
 mod notice;
+pub mod palette;
 pub mod people;
 mod prefs;
 pub mod profile;
@@ -59,6 +60,7 @@ pub use menus::{
 };
 pub use mode::Mode;
 pub use notice::{Held, Notice};
+pub use palette::{Palette, SearchMode};
 pub use profile::{Cards, OrgModal, OrgTab, ProfileCard};
 pub use people::{People, Subscription};
 pub use prefs::Prefs;

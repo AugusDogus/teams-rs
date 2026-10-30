@@ -5,7 +5,7 @@
 
 use rune::{ElementInfo, Key, Mods, Runtime};
 use teams_rune::testing::{self, element, fixture_me, fixtures, settle, showcase, tap};
-use teams_rune::{Held, Layer, MenuTarget, Pane, Teams};
+use teams_rune::{DurationDraft, Escape, Held, Layer, MenuTarget, Pane, PresenceDuration, SearchMode, Teams, VideoPlayer};
 
 const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
 /// Our message in the showcase, with a link in it.
@@ -221,6 +221,20 @@ fn the_message_menu_copies_what_was_selected_as_the_transcript_copies_it() {
 }
 
 #[test]
+fn forward_opens_the_palette_on_the_chats() {
+    let mut rt = shown(showcase());
+    reveal(&mut rt, FIRST);
+    let first = message_text(&rt, FIRST, "b0.0").rect;
+    secondary(&mut rt, first[0] + 4.0, first[1] + first[3] / 2.0);
+    tap(&mut rt, "msg-menu-forward");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.palette.mode, SearchMode::Forward(FIRST.to_owned()));
+    assert!(rt.state.ui.palette.open && rt.find("palette-crumb").is_some());
+    let groups = rt.state.palette_groups();
+    assert_eq!(groups.iter().map(|g| g.label).collect::<Vec<_>>(), ["Recent chats"]);
+}
+
+#[test]
 fn a_secondary_press_on_a_link_opens_its_menu() {
     let mut rt = shown(showcase());
     let clipboard = rune::clipboard::memory();
@@ -251,4 +265,42 @@ fn a_secondary_press_on_a_link_opens_its_menu() {
     assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned()]);
     rt.update(|s, _| s.open_link_menu("mention:0", (300.0, 300.0)));
     assert!(rt.state.ui.layers.link_menu.is_none(), "a mention is no link");
+}
+
+#[test]
+fn escape_peels_every_layer_m7_draws_in_the_stacks_order_then_the_palette() {
+    let mut rt = shown(chat());
+    let ruth = teams_core::api::models::Person { object_id: "fx-ruth".into(), display_name: "Ruth Mbeki".into(), email: None };
+    rt.update(move |s, _| {
+        s.open_search();
+        s.m.cards.orgs.insert("fx-lena".to_owned(), Default::default());
+        s.open_org_modal("fx-lena", "Lena Hoffmann", teams_rune::OrgTab::Organization);
+        s.open_rename_dialog(DESIGN_REVIEW);
+        s.open_new_section_dialog(DESIGN_REVIEW);
+        s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), ruth.clone());
+        s.open_members_menu(Pane::Main);
+        s.open_profile("fx-lena", "Lena Hoffmann", "pa-1793185380031");
+        s.open_sidebar_menu(DESIGN_REVIEW, MenuTarget::Chat, false, (150.0, 214.0));
+        s.open_msg_menu(Pane::Main, "1793185380031", (700.0, 380.0), None);
+        s.open_link_menu("https://example.com/x", (500.0, 300.0));
+        s.open_presence_menu();
+        s.ui.layers.duration_dialog = Some(DurationDraft { availability: "Busy", reset_after: PresenceDuration::Minutes(30) });
+        // M8's and M14's over and under them.
+        s.open_lightbox("fx-img-1");
+        s.ui.layers.video_player = Some(VideoPlayer { inline: false });
+    });
+    settle(&mut rt);
+    let expected: Vec<Escape> = Layer::STACK.into_iter().filter(|&l| rt.state.ui.layers.is_open(l)).map(Escape::Layer).chain([Escape::Search]).collect();
+    // M7's eleven, M8's lightbox and M14's player, then the palette.
+    assert_eq!(expected.len(), 14, "{expected:?}");
+    let mut closed = Vec::new();
+    while let Some(target) = rt.state.escape_target() {
+        escape(&mut rt);
+        assert_ne!(rt.state.escape_target(), Some(target.clone()), "{target:?} closed");
+        closed.push(target);
+        assert!(closed.len() <= expected.len(), "{closed:?}");
+    }
+    assert_eq!(closed, expected);
+    assert!(!rt.state.ui.palette.open && rt.find("palette").is_none());
+    rt.update(|s, tx| assert!(!s.escape(tx), "nothing left: Escape goes on"));
 }

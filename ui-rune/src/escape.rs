@@ -18,7 +18,8 @@
 //!
 //! The contexts not drawn yet are never open: each has a seam below,
 //! named after the GPUI app's field and function, for its milestone to
-//! fill in. The dialogs' fields hand Escape here too.
+//! fill in. The palette's own field hands Escape here too
+//! (`Teams::palette_key`), as do the menus' and dialogs' fields.
 
 use rune::Tx;
 
@@ -83,14 +84,8 @@ impl Teams {
         true
     }
 
-    // The seams. Each is never open until its milestone draws it.
-
-    /// The search palette (`search_open`, `close_search`): M7.
-    fn search_open(&self) -> bool {
-        false
-    }
-
-    fn close_search(&mut self) {}
+    // The seams. Each is never open until its milestone draws it. The
+    // search palette's are `palette.rs`'s (`search_open`, `close_search`).
 
     /// A channel's Files panel (`chat!().channel_files`): M9.
     fn channel_files_open(&self, _pane: Pane) -> bool {

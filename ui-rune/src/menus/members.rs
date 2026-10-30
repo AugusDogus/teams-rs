@@ -59,6 +59,22 @@ impl Teams {
             true
         });
     }
+
+    /// Add people to `conv` (the GPUI app's `open_add_people`): a 1:1
+    /// can't take a third, so as the official client does a new group of
+    /// the pair and whoever is picked is made instead, the palette opening
+    /// on the new group's pick with the other person in it.
+    pub fn open_add_people(&mut self, conv: &str) {
+        self.ui.layers.members_menu = None;
+        let other = self.m.sidebar.find(conv).and_then(|c| c.user_id.clone().map(|uid| (uid, c.title.clone())));
+        match other {
+            Some((uid, name)) => {
+                self.open_palette(crate::palette::SearchMode::NewGroup);
+                self.ui.palette.group_draft.push(teams_core::api::models::Person { object_id: uid, display_name: name, email: None });
+            }
+            None => self.open_palette(crate::palette::SearchMode::AddMember(conv.to_owned())),
+        }
+    }
 }
 
 /// The members, under the member count.
