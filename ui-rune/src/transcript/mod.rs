@@ -29,7 +29,7 @@ pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, FLASH, Flash, Jump};
 pub use parts::reaction_face;
 pub use receipts::{Reads, Receipt, receipt};
-pub use typing::Typing;
+pub use typing::{Typing, TypingLine};
 
 use crate::look::{self, Look};
 use crate::state::{History, Pane, Teams};

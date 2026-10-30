@@ -1,6 +1,6 @@
 //! Streamer mode, offline on the synthetic fixtures: every scene drawn
-//! with it on holds none of the fixtures' people's names as text or as a
-//! label (a field's text aside: what the user typed), the names drawn are
+//! with it on holds none of the fixtures' people's names as text, label,
+//! tooltip or key (a field's text aside: what the user typed), the names drawn are
 //! blurred and the pictures blurred inside their frames, turning it on
 //! redraws rows already drawn, and a copy of the transcript holds the
 //! scrambled names only.
@@ -17,6 +17,8 @@ const PEOPLE: &[&str] = &[
     "Mira Okafor",
     "Alex Rivera",
     "Alex Fixture",
+    "Mira Fixture",
+    "Sam Fixture",
     "Priya Raman",
     "Tomas Varga",
     "Tomás Lindqvist",
@@ -40,12 +42,16 @@ fn frames(rt: &mut Runtime<Teams>) {
     }
 }
 
-/// Every text and label drawn, by path, but a field's.
+/// Every text, label, tooltip and key drawn, by path, but a field's text:
+/// all of them are in what `--tree` prints (a key in every path under
+/// it).
 fn words(rt: &Runtime<Teams>) -> Vec<(String, String)> {
     rt.elements()
         .into_iter()
-        .filter(|e| e.role != "textbox")
-        .flat_map(|e| [e.text.clone(), e.label.clone()].into_iter().flatten().map(move |w| (e.path.clone(), w)))
+        .flat_map(|e| {
+            let text = (e.role != "textbox").then(|| e.text.clone()).flatten();
+            [text, e.label.clone(), e.help.clone(), e.key.clone()].into_iter().flatten().map(move |w| (e.path.clone(), w))
+        })
         .collect()
 }
 
@@ -99,6 +105,21 @@ fn names_are_blurred_and_pictures_blurred_inside_their_frames() {
     for p in &pictures {
         assert!(p.label.as_deref().is_some_and(|l| !PEOPLE.iter().any(|n| l.contains(n))), "a picture's label is scrambled: {p:?}");
     }
+}
+
+#[test]
+fn the_typing_line_draws_first_names_as_names() {
+    // A first name alone isn't among the known names, so the line draws
+    // each typist apart, scrambled and blurred.
+    let mut s = showcase();
+    s.m.prefs.streamer_mode = true;
+    let mut rt = runtime(s);
+    frames(&mut rt);
+    let path = element(&rt, "typing").path;
+    let pieces: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&path) && e.text.is_some()).collect();
+    let line: String = pieces.iter().filter_map(|e| e.text.clone()).collect();
+    assert_eq!(line, format!("{} is typing…", scramble("Sam")));
+    assert!(pieces.first().is_some_and(|e| e.blur > 0.0), "the name blurred: {:?}", pieces.first());
 }
 
 #[test]

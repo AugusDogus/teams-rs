@@ -113,7 +113,7 @@ pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Side
 pub use status::{Link, Status};
 pub use sync::{ConvNet, Fetch, Older, SyncState};
 pub use timers::{Clock, Timer, Timers};
-pub use transcript::{CopyBook, FLASH, Flash, JUMP_CONTEXT, Jump, Reads, Receipt, TranscriptUi, Typing, receipt};
+pub use transcript::{CopyBook, FLASH, Flash, JUMP_CONTEXT, Jump, Reads, Receipt, TranscriptUi, Typing, TypingLine, receipt};
 
 /// The window's title.
 pub const TITLE: &str = "Microsoft Teams (rune)";

@@ -36,18 +36,43 @@ impl Typing {
         self.by_conv.get(conv).map_or(0, Vec::len)
     }
 
-    /// Who is typing in `conv` at `now` on the poll clock, as the official
-    /// client words it: "Ana is typing…", "Ana and Ben are typing…",
-    /// "Several people are typing…".
-    pub fn line(&self, conv: &str, now: f64) -> Option<String> {
+    /// Who is typing in `conv` at `now` on the poll clock, by first name.
+    pub fn line(&self, conv: &str, now: f64) -> Option<TypingLine> {
         let live: Vec<&str> =
             self.by_conv.get(conv)?.iter().filter(|t| now - t.since < TYPIST_TIMEOUT).map(|t| first_name(&t.name)).collect();
         Some(match live.as_slice() {
             [] => return None,
-            [a] => format!("{a} is typing…"),
-            [a, b] => format!("{a} and {b} are typing…"),
-            _ => "Several people are typing…".to_owned(),
+            [a] => TypingLine::One(a.to_string()),
+            [a, b] => TypingLine::Two(a.to_string(), b.to_string()),
+            _ => TypingLine::Several,
         })
+    }
+}
+
+/// Who the typing line names: one or two people by first name, or
+/// several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TypingLine {
+    One(String),
+    Two(String, String),
+    Several,
+}
+
+impl TypingLine {
+    /// The line in pieces, as the official client words it ("Ana is
+    /// typing…", "Ana and Ben are typing…", "Several people are
+    /// typing…"): each a name (`true`) or words between them.
+    pub fn pieces(&self) -> Vec<(bool, &str)> {
+        match self {
+            TypingLine::One(a) => vec![(true, a), (false, " is typing…")],
+            TypingLine::Two(a, b) => vec![(true, a), (false, " and "), (true, b), (false, " are typing…")],
+            TypingLine::Several => vec![(false, "Several people are typing…")],
+        }
+    }
+
+    /// The whole line as text.
+    pub fn words(&self) -> String {
+        self.pieces().into_iter().map(|(_, w)| w).collect()
     }
 }
 

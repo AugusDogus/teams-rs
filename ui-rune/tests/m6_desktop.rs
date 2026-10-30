@@ -15,8 +15,9 @@ use std::time::Duration;
 use teams_core::api::Mode;
 use teams_core::api::models::ChannelNotifySettings;
 use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
-use teams_desktop::notify::{Clicked, Notification, Notifier};
+use teams_desktop::notify::{Clicked, Notification, Notifier, Picture};
 use teams_model::AppView;
+use teams_model::streamer::scramble;
 use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENTS, NOTES};
 use teams_rune::{Pane, Teams};
 
@@ -138,6 +139,22 @@ fn the_live_copy_announces_a_message_elsewhere_and_withdraws_it_when_its_chat_is
     assert_eq!(record.take(), [Asked::Dismiss(DESIGN_REVIEW.into())]);
     s.on_focus(true);
     assert_eq!(record.take(), [], "only on coming back");
+}
+
+#[test]
+fn in_streamer_mode_a_notification_names_nobody_and_shows_no_face() {
+    let record = Record::default();
+    let mut s = window(Mode::Live, &record);
+    s.m.prefs.streamer_mode = true;
+    let mut msg = message(NOW, SOMEONE, &[]);
+    msg.content = "<p>Ask Fixture Person about it</p>".into();
+    s.on_pushes(pushed(DESIGN_REVIEW, msg));
+    let asked = record.take();
+    let [Asked::Show(shown)] = asked.as_slice() else { panic!("one notification: {asked:?}") };
+    let (person, chat) = (scramble("Fixture Person"), scramble("Design review"));
+    assert_eq!(shown.title, format!("{person} in {chat}"));
+    assert_eq!(shown.body, format!("Ask {person} about it"));
+    assert!(!matches!(shown.image, Some(Picture::Rgba(_))), "the app's icon, never the sender's picture");
 }
 
 /// A channel of the fixtures' team that isn't muted (Incidents is).

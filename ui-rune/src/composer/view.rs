@@ -15,6 +15,7 @@ use crate::icons;
 use crate::look::{self, Look, color};
 use crate::media::Pic;
 use crate::state::{Pane, Teams};
+use crate::transcript::TypingLine;
 
 /// The transcript column's cap, which the box keeps to.
 pub const MAX_W: f32 = 900.0;
@@ -40,16 +41,27 @@ pub fn key_path(pane: Pane) -> String {
     format!("{}/composer", pane.key())
 }
 
+/// The typing line: one text, or in streamer mode its names apart,
+/// scrambled and blurred as names are drawn (the GPUI app's
+/// `typing_line` leaves them in the clear).
+fn typing_line(line: &TypingLine, t: &Look) -> El {
+    if !t.streamer {
+        return text(line.words()).key("typing").font(TYPING).color(t.secondary);
+    }
+    row().key("typing").children(line.pieces().into_iter().map(|(name, words)| {
+        let piece = if name { t.name(words) } else { text(words) };
+        piece.font(TYPING).color(t.secondary)
+    }))
+}
+
 /// `pane`'s composer, its open conversation's, to pin over the foot of the
 /// transcript; the typing line (`typing`) floats over it.
-pub fn view(s: &Teams, pane: Pane, typing: Option<String>, t: &Look) -> El {
+pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look) -> El {
     let c = s.composer(pane);
     let mut column = col().key("composer").w_full();
     if let Some(line) = typing {
         column = column.child(
-            row().pin(Some(0.0), Some(-18.0), Some(0.0), None).justify_center().child(
-                row().w_full().max_w(MAX_W).px(30.0).child(text(line).key("typing").font(TYPING).color(t.secondary)),
-            ),
+            row().pin(Some(0.0), Some(-18.0), Some(0.0), None).justify_center().child(row().w_full().max_w(MAX_W).px(30.0).child(typing_line(&line, t))),
         );
     }
     if !c.staged.is_empty() {

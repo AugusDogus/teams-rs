@@ -19,6 +19,7 @@ use rune::Runtime;
 use teams_call::transcribe::Progress;
 use teams_model::AppView;
 use teams_rune::rec_scenes::{CLIP, recording_at, recordings};
+use teams_rune::recordings::card_key;
 use teams_rune::testing::{self, element, keys, settle, tap};
 use teams_rune::video::{FakeClock, Source, VideoPlayer};
 use teams_rune::Teams;
@@ -40,7 +41,7 @@ fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
 
 /// A card's status line.
 fn status(rt: &Runtime<Teams>, id: &str) -> String {
-    let card = element(rt, &format!("rec-{id}")).path;
+    let card = element(rt, &card_key(id)).path;
     rt.elements().into_iter().find(|e| e.path.starts_with(&card) && e.key.as_deref() == Some("rec-status")).and_then(|e| e.text).unwrap_or_default()
 }
 
@@ -65,8 +66,8 @@ fn playing(at: Duration) -> (Runtime<Teams>, FakeClock) {
 #[test]
 fn the_cards_list_the_recordings_newest_first_with_their_transcripts() {
     let rt = shown(recordings());
-    assert_eq!(keys(&rt, "rec-2026"), [format!("rec-{DESIGN}"), format!("rec-{STANDUP}"), format!("rec-{ONE_ON_ONE}")]);
-    let card = texts_in(&rt, &format!("rec-{DESIGN}"));
+    assert_eq!(keys(&rt, "rec-card-"), [card_key(DESIGN), card_key(STANDUP), card_key(ONE_ON_ONE)]);
+    let card = texts_in(&rt, &card_key(DESIGN));
     assert_eq!(card[0], "Fixture design sync");
     assert!(card[1].ends_with("· 0:06 · 3 people"), "{card:?}");
     assert_eq!(status(&rt, DESIGN), "Transcript ready");
@@ -77,13 +78,15 @@ fn the_cards_list_the_recordings_newest_first_with_their_transcripts() {
 #[test]
 fn a_card_opens_its_recording_and_back_goes_to_the_cards() {
     let mut rt = shown(recordings());
-    tap(&mut rt, &format!("rec-{DESIGN}"));
+    tap(&mut rt, &card_key(DESIGN));
     rt.update(|s, _| s.wait_talk(DESIGN));
     settle(&mut rt);
     assert_eq!(rt.state.ui.recordings.open.as_deref(), Some(DESIGN));
     assert!(rt.find("recording").is_some() && rt.find("recordings-grid").is_none());
     assert_eq!(keys(&rt, "rec-cue-"), ["rec-cue-0", "rec-cue-1", "rec-cue-2"]);
-    assert_eq!(keys(&rt, "rec-tile-"), ["rec-tile-Alex Fixture", "rec-tile-Mira Fixture", "rec-tile-Sam Fixture"], "us first");
+    assert_eq!(keys(&rt, "rec-tile-"), ["rec-tile-0", "rec-tile-1", "rec-tile-2"]);
+    let named: Vec<String> = (0..3).flat_map(|n| texts_in(&rt, &format!("rec-tile-{n}"))).filter(|t| t.ends_with("Fixture")).collect();
+    assert_eq!(named, ["Alex Fixture", "Mira Fixture", "Sam Fixture"], "us first");
     // teams-call's player, paused at the start.
     let player = rt.state.recording_player(DESIGN).map(|v| v.shown);
     assert!(player.is_some_and(|s| !s.playing && s.duration_ms == 6_000), "{player:?}");
@@ -93,12 +96,12 @@ fn a_card_opens_its_recording_and_back_goes_to_the_cards() {
     assert!(rt.state.ui.recordings.open.is_none() && rt.find("recordings-grid").is_some());
     assert!(rt.state.ui.layers.video_player.is_none(), "the player stopped");
     // One without a transcript, and one whose transcript has nothing.
-    tap(&mut rt, &format!("rec-{STANDUP}"));
+    tap(&mut rt, &card_key(STANDUP));
     settle(&mut rt);
     assert!(texts_in(&rt, "rec-transcript").iter().any(|t| t.starts_with("No transcript yet.")));
     assert!(rt.find("rec-transcribe").is_some());
     tap(&mut rt, "rec-back");
-    tap(&mut rt, &format!("rec-{ONE_ON_ONE}"));
+    tap(&mut rt, &card_key(ONE_ON_ONE));
     settle(&mut rt);
     assert!(texts_in(&rt, "rec-transcript").contains(&"Nothing was said that the model could make out.".to_owned()));
 }
@@ -152,7 +155,7 @@ fn the_cards_and_the_open_recording_follow_the_transcription_queue() {
     set(&mut rt, Some(Progress::Transcribing(40)));
     assert_eq!(status(&rt, STANDUP), "Transcribing, 40%");
     // Open, the header says where it is in place of Transcribe.
-    tap(&mut rt, &format!("rec-{STANDUP}"));
+    tap(&mut rt, &card_key(STANDUP));
     ticks(&mut rt, 2);
     assert_eq!(element(&rt, "rec-progress").text.as_deref(), Some("Transcribing, 40%"));
     assert!(rt.find("rec-transcribe").is_none());
@@ -174,7 +177,7 @@ fn the_cards_and_the_open_recording_follow_the_transcription_queue() {
 #[test]
 fn transcribe_is_held_where_this_copy_writes_no_files() {
     let mut rt = shown(recordings());
-    tap(&mut rt, &format!("rec-{STANDUP}"));
+    tap(&mut rt, &card_key(STANDUP));
     settle(&mut rt);
     tap(&mut rt, "rec-transcribe");
     let notice = rt.state.notice_text().unwrap_or_default().to_owned();

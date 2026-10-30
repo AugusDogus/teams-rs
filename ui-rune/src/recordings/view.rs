@@ -52,6 +52,17 @@ pub fn view(s: &Teams, width: f32) -> El {
     col().key("recordings-grid").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(grid)
 }
 
+/// A recording's card's key: its id hashed. The id is its directory's
+/// name, which is named for the call's title (a direct call's is the
+/// other person's name), and a key is printed in the element tree, so it
+/// carries no name, in streamer mode or out of it.
+pub fn card_key(id: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    format!("rec-card-{:016x}", h.finish())
+}
+
 /// When a recording started, as a card says it ("Oct 28, 9:30 AM").
 fn started(e: &Entry) -> String {
     chrono::DateTime::parse_from_rfc3339(&e.started).map(|d| d.with_timezone(&chrono::Local).format("%b %-d, %-I:%M %p").to_string()).unwrap_or_default()
@@ -78,7 +89,7 @@ fn card(s: &Teams, e: &Entry, t: &Look) -> El {
     let failed = matches!(progress, Some(Progress::Failed(_)));
     let id = e.id.clone();
     col()
-        .key(format!("rec-{}", e.id))
+        .key(card_key(&e.id))
         .w(260.0)
         .radius(10.0)
         .clip_rounded(10.0)
@@ -157,7 +168,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     if let Some(v) = share {
         stage = stage.child(col().w_full().grow(1.0).min_h(0.0).child(el().key("rec-share").role("image").w_full().h_full().native_surface(&v.surface, SurfaceFit::Fit)));
     }
-    let tiles: Vec<El> = tiles.iter().map(|tile| tile_view(s, tile, &layout, t)).collect();
+    let tiles: Vec<El> = tiles.iter().enumerate().map(|(n, tile)| tile_view(s, n, tile, &layout, t)).collect();
     stage = stage.child(grid(tiles, layout.cols)).on_press(|s: &mut Teams| s.toggle_video());
     let controls = match (player, &r.player_error) {
         (Some(v), _) => crate::video::controls(v.shown, false, s.m.prefs.video_volume, t),
@@ -277,9 +288,10 @@ fn grid(tiles: Vec<El>, cols: usize) -> El {
     grid
 }
 
-/// A person's tile, lit while they talk (the GPUI app's `call_tile`, with
-/// no video: a recording has none).
-fn tile_view(s: &Teams, tile: &Tile, layout: &Layout, t: &Look) -> El {
+/// A person's tile, the `n`th, lit while they talk (the GPUI app's
+/// `call_tile`, with no video: a recording has none). Keyed by its place,
+/// not the name it shows.
+fn tile_view(s: &Teams, n: usize, tile: &Tile, layout: &Layout, t: &Look) -> El {
     let picture = tile.user_id.as_ref().and_then(|id| s.m.media.picture(&Pic::Avatar(id.clone())));
     let avatar = crate::avatar::person(&tile.name, tile.user_id.as_deref().unwrap_or(&tile.name), picture.as_ref(), layout.avatar);
     let font = if layout.small { TILE_NAME_SMALL } else { TILE_NAME };
@@ -288,7 +300,7 @@ fn tile_view(s: &Teams, tile: &Tile, layout: &Layout, t: &Look) -> El {
         label = label.child(text("(You)").font(font).color(t.secondary));
     }
     col()
-        .key(format!("rec-tile-{}", tile.name))
+        .key(format!("rec-tile-{n}"))
         .size(layout.w, layout.w * 0.62)
         .radius(12.0)
         .fill(t.canvas)

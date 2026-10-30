@@ -195,14 +195,29 @@ impl Teams {
     /// Show the notification for `msg` (tagged with its conversation, so a
     /// newer one replaces it and a click knows where to go), with the
     /// sender's picture when it is cached, else the app's icon, and the
-    /// sound when that is on.
+    /// sound when that is on. In streamer mode the banner, drawn on the
+    /// screen being shared, names nobody as the window doesn't: the
+    /// sender's and the chat's names scrambled, the names the window knows
+    /// of scrambled in the message, the app's icon for the picture.
     fn show_notification(&mut self, conv: &str, msg: &PushMessage) {
-        let (title, body) = teams_model::notify::text(self.m.sidebar.find(conv), msg);
+        let chat = self.m.sidebar.find(conv);
+        let streamer = self.m.prefs.streamer_mode;
+        let (title, body) = if streamer {
+            let (title, body) = teams_model::notify::text_shown(chat, msg, teams_model::streamer::scramble);
+            let mut known = (*self.known_names(Pane::Main)).clone();
+            known.push(msg.sender_name.clone());
+            known.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+            known.dedup();
+            (title, crate::streamer::scramble_names(&body, &known))
+        } else {
+            teams_model::notify::text(chat, msg)
+        };
         // GNOME draws the entry's icon desaturated in the banner's header;
         // only a picture given with the notification shows in colour.
         let image = msg
             .sender_mri
             .strip_prefix("8:orgid:")
+            .filter(|_| !streamer)
             .and_then(|uid| store::load_image(&format!("avatar-{uid}")))
             .and_then(|bytes| teams_desktop::notify::avatar(&bytes))
             .map(Picture::Rgba)

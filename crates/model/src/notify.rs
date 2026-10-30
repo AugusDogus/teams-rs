@@ -154,9 +154,15 @@ pub fn decide(conv_id: &str, msg: &PushMessage, facts: &Facts<'_>) -> Decision {
 /// has it: the sender, "in" the chat's name for any but a 1:1; the
 /// message as one line of text, cut at 160 characters.
 pub fn text(chat: Option<&ChatVm>, msg: &PushMessage) -> (String, String) {
-    let sender = if msg.sender_name.is_empty() { "Someone".to_owned() } else { msg.sender_name.clone() };
+    text_shown(chat, msg, str::to_owned)
+}
+
+/// [`text`], with the sender's name and the chat's as `shown` gives them
+/// (streamer mode's scrambled stand-ins).
+pub fn text_shown(chat: Option<&ChatVm>, msg: &PushMessage, shown: impl Fn(&str) -> String) -> (String, String) {
+    let sender = if msg.sender_name.is_empty() { "Someone".to_owned() } else { shown(&msg.sender_name) };
     let title = match chat {
-        Some(c) if c.user_id.is_none() => format!("{sender} in {}", c.title),
+        Some(c) if c.user_id.is_none() => format!("{sender} in {}", shown(&c.title)),
         _ => sender,
     };
     let mut body: String = teams_core::util::html_to_text(&msg.content).trim().replace('\n', " ");

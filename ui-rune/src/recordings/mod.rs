@@ -31,7 +31,7 @@ use teams_core::util::{VttCue, parse_vtt};
 use teams_model::AppView;
 
 pub use fixture::{FIXTURE_ME, fixture_root, write_fixture};
-pub use view::view;
+pub use view::{card_key, view};
 
 use crate::media::{Pic, Region};
 use crate::notice::Held;
