@@ -72,7 +72,11 @@ impl Teams {
                 }
                 conv.net.failed = None;
                 let fresh = build_message_list(&my_id, page.messages);
+                let count = fresh.len();
                 merge_page(conv, delta, fresh);
+                if !delta {
+                    log::info!("{conv_id}: newest page loaded ({count} messages from the service, {} shown)", conv.messages().len());
+                }
                 self.m.panes[pane.ix()].rev += 1;
                 self.after_messages(pane);
             }

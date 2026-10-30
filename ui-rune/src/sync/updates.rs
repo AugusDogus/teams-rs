@@ -47,8 +47,8 @@ impl Teams {
         let again = self.m.sync.updates.fetch.landed();
         let changed = match result {
             Ok(updates) => {
-                self.apply_updates(cold, updates);
-                self.m.status.refreshed();
+                let kept = self.apply_updates(cold, updates);
+                self.m.status.refreshed(kept);
                 true
             }
             Err(e) => {
@@ -63,7 +63,9 @@ impl Teams {
         changed
     }
 
-    fn apply_updates(&mut self, cold: bool, updates: UpdatesResponse) {
+    /// Apply a response; whether it was a partial one, kept out of a
+    /// populated sidebar.
+    fn apply_updates(&mut self, cold: bool, updates: UpdatesResponse) -> bool {
         let u = &mut self.m.sync.updates;
         if let Some(token) = updates.metadata.sync_token.clone() {
             u.token = Some(token);
@@ -79,7 +81,8 @@ impl Teams {
         let sidebar = &self.m.sidebar;
         let have_sidebar = !sidebar.folders.is_empty() || !sidebar.recent.is_empty();
         let partial = updates.metadata.is_partial_data || (updates.chats.is_empty() && updates.teams.is_empty());
-        if partial && have_sidebar {
+        let kept = partial && have_sidebar;
+        if kept {
             log::warn!(
                 "partial /updates payload ({} chats, {} teams, isPartialData={}, hasMoreChats={}): keeping the sidebar as is",
                 updates.chats.len(),
@@ -102,6 +105,7 @@ impl Teams {
         self.retitle_panes();
         self.refresh_sidebar();
         self.resolve_profiles();
+        kept
     }
 
     /// A cold refresh: the sidebar built afresh from the whole payload.

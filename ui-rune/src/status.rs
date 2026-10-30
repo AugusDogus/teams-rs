@@ -19,8 +19,12 @@ pub enum Status {
 /// How an observer stands with the service.
 #[derive(Default)]
 pub struct Link {
-    /// When the sidebar last came back from `/updates` (local time).
+    /// When the sidebar was last rebuilt or updated from `/updates` (local
+    /// time).
     pub refreshed: Option<String>,
+    /// When `/updates` last answered with a partial list, which leaves the
+    /// sidebar as it was; cleared by the next whole one.
+    pub partial: Option<String>,
     /// The last refresh failed, with what it said; cleared by the next one
     /// that lands.
     pub failed: Option<String>,
@@ -29,10 +33,16 @@ pub struct Link {
 }
 
 impl Status {
-    /// A refresh landed now.
-    pub fn refreshed(&mut self) {
+    /// A refresh landed now: applied, or `partial` and so kept out.
+    pub fn refreshed(&mut self, partial: bool) {
         if let Status::Observer(link) = self {
-            link.refreshed = Some(now());
+            let at = Some(now());
+            if partial {
+                link.partial = at;
+            } else {
+                link.refreshed = at;
+                link.partial = None;
+            }
             link.failed = None;
         }
     }
@@ -54,13 +64,16 @@ impl Status {
     pub fn line(&self) -> Option<String> {
         let Status::Observer(link) = self else { return None };
         let mut parts = vec!["Observer, read-only".to_owned()];
-        match (&link.failed, &link.refreshed) {
+        match (&link.failed, link.refreshed.is_some() || link.partial.is_some()) {
             (Some(failed), _) => parts.push(format!("offline: {failed}")),
-            (None, Some(_)) => parts.push("online".to_owned()),
-            (None, None) => parts.push("connecting".to_owned()),
+            (None, true) => parts.push("online".to_owned()),
+            (None, false) => parts.push("connecting".to_owned()),
         }
         if let Some(at) = &link.refreshed {
             parts.push(format!("refreshed {at}"));
+        }
+        if let Some(at) = &link.partial {
+            parts.push(format!("partial list at {at}, sidebar kept"));
         }
         if link.pushes {
             parts.push("pushes on".to_owned());

@@ -160,6 +160,7 @@ fn a_read_elsewhere_clears_the_badge_once_it_covers_the_last_message() {
 #[test]
 fn a_partial_updates_payload_never_empties_a_populated_sidebar() {
     let mut rt = window();
+    rt.state.m.status = Status::Observer(Link::default());
     let before = rt.state.m.sidebar.rows.clone();
     assert!(before.len() > 20);
 
@@ -170,6 +171,8 @@ fn a_partial_updates_payload_never_empties_a_populated_sidebar() {
     assert!(rt.find(&format!("c-{MIRA}")).is_some());
     // Not a real cold refresh: the next is cold again.
     assert!(rt.state.m.sync.updates.token.is_none() && rt.state.m.sync.updates.cold_at.is_none());
+    let line = element(&rt, "status-text").text.unwrap_or_default();
+    assert!(line.contains("online") && line.contains("partial list at") && !line.contains("refreshed"), "{line}");
 
     // Flagged partial, with one chat: that chat is folded in, the rest kept.
     let flagged = json!({"chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID, true)], "teams": [], "metadata": {"isPartialData": true}});
@@ -204,7 +207,7 @@ fn a_cold_refresh_rebuilds_the_sidebar_and_a_failed_one_keeps_it() {
     assert_eq!(chat(&rt, TOMAS).title, "Tomás Lindqvist");
     assert_eq!(rt.state.m.sync.updates.token.as_deref(), Some("t2"));
     let line = element(&rt, "status-text").text.unwrap_or_default();
-    assert!(line.contains("online") && line.contains("refreshed") && !line.contains("offline"), "{line}");
+    assert!(line.contains("online") && line.contains("refreshed") && !line.contains("offline") && !line.contains("partial"), "{line}");
 }
 
 #[test]
