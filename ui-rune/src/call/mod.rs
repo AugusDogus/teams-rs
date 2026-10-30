@@ -360,7 +360,7 @@ impl Teams {
             self.hold("Joining a meeting", why);
             return;
         }
-        let Some(pre) = self.m.call.prejoin.take() else { return };
+        let Some(mut pre) = self.m.call.prejoin.take() else { return };
         let choice = JoinChoice {
             title: pre.title.clone(),
             muted: !pre.mic_on,
@@ -370,8 +370,11 @@ impl Teams {
             camera_device: pre.camera_device.clone(),
             thread: None,
         };
-        // The previews give the devices up before the call opens them.
-        drop(pre.preview);
+        // The previews give the devices up before the call opens them: the
+        // camera's picture pump first (it holds the preview too), then the
+        // preview, whose drop waits for its capture thread.
+        drop(pre.video.take());
+        drop(pre.preview.take());
         let Some(dialer) = self.m.call.dialer.as_ref() else { return };
         match dialer.join(&pre.target, &choice) {
             Ok(link) => {

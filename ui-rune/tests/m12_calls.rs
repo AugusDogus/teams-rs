@@ -91,6 +91,9 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     settle(&mut rt);
     assert!(rt.find("prejoin-list-Microphone").is_none());
     assert_eq!(rt.state.m.call.prejoin.as_ref().and_then(|p| p.mic_device.as_deref()), Some("fx-headset-mic"));
+    // The camera on: its preview's picture is pumped into a surface.
+    tap(&mut rt, "prejoin-camera");
+    assert!(rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.camera_on && p.video.is_some()));
     // Escape closes an open list first, the screen next.
     rt.update(|s, _| s.prejoin_toggle_picker(DevicePicker::Speaker));
     testing::press(&mut rt, Key::Escape, Mods::default());
@@ -102,9 +105,12 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     assert_eq!(choices.len(), 1);
     let (target, choice) = &choices[0];
     assert_eq!(target, &JoinTarget::Link(MEETING_URL.to_owned()));
-    assert_eq!((choice.muted, choice.mic.as_deref(), choice.camera.is_some()), (false, Some("fx-headset-mic"), false));
+    assert_eq!((choice.muted, choice.mic.as_deref(), choice.camera.is_some()), (false, Some("fx-headset-mic"), true));
     assert!(rt.find("call-surface").is_some() && rt.find("prejoin-card").is_none());
     assert_eq!(element(&rt, "call-clock").text.as_deref(), Some("Connecting…"));
+    // Every preview was let go before the join (the camera free for the
+    // call to open), its picture's pump with it.
+    assert_eq!(dialer.held_at_join.lock().map(|h| h.clone()).unwrap_or_default(), vec![0]);
 }
 
 #[test]

@@ -324,6 +324,9 @@ pub struct FakeDialer {
     pub previews: Mutex<Vec<Arc<FakePreview>>>,
     /// The roster each call joins into.
     pub roster: Vec<Participant>,
+    /// At each join, how many of its previews something else still held
+    /// (a device the call couldn't then open).
+    pub held_at_join: Mutex<Vec<usize>>,
 }
 
 impl FakeDialer {
@@ -366,6 +369,10 @@ impl Dialer for FakeDialer {
         Some(preview)
     }
     fn join(&self, target: &JoinTarget, choice: &JoinChoice) -> Result<Arc<dyn CallLink>, String> {
+        let held = self.previews.lock().map(|p| p.iter().filter(|p| Arc::strong_count(p) > 1).count()).unwrap_or(0);
+        if let Ok(mut h) = self.held_at_join.lock() {
+            h.push(held);
+        }
         let call = FakeCall::new(CallStatus::Connecting, self.roster.clone(), choice.thread.clone());
         if let Ok(mut j) = self.joined.lock() {
             j.push((target.clone(), choice.clone(), call.clone()));
