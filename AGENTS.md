@@ -63,7 +63,11 @@ the real cache read-only; with `--remote` it renders in the build container
 on lavapipe with no cache, the place for scenes. `scripts/rune-xshot.sh
 out.png` shoots a real window on an Xvfb of its own (`RUNE_XDISPLAY`, default
 `:98`; a display in use is refused), under `/tmp/teams-live-run.lock`, and
-stops only what it started; `RUNE_XDO` drives it between two grabs.
+stops only what it started; `RUNE_XDO` drives it between two grabs, or
+`RUNE_AGAIN=secs` takes the second grab later with no input. It runs offline
+unless `RUNE_ONLINE=1`, which makes it an observer on the network beside the
+running app (one at a time, by that lock); `RUNE_STRACE=file` runs it under
+`strace -f` for its file syscalls, to show what it opened for writing.
 
 **Every headless instance must run with `TEAMS_NO_PERSIST=1`** (the scripts
 set it). It shares `~/.cache/teams-client` with the user's running app, and
@@ -147,8 +151,12 @@ crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
 crates/slimcv/       the official web client's camera segmentation: a port of its module in Rust, and the module on Wasmtime
 crates/matting*/     the camera's person matting before it (and its NVIDIA helper)
 ui-rune/             teams-rune: the UI on rune, beside the GPUI app until it
-                     takes over; offline for now (reads the GPUI app's cache,
-                     writes nothing). A workspace of its own with its own
+                     takes over. An observer: it reads the GPUI app's cache and
+                     session, then the service (TeamsClient::new_observer, its
+                     writes refused; pushes report the user inactive), writes
+                     none of the shared files and logs to teams-rune.log;
+                     headless runs and TEAMS_OFFLINE=1 stay on the cache. No
+                     session: it exits. A workspace of its own with its own
                      Cargo.lock, which the root excludes, so `cargo build`
                      skips it: `scripts/remote-build.sh --rune [test]`
 ```

@@ -14,10 +14,18 @@
 #                             is no window manager), so the points of a
 #                             --tree at scale 1 are screen coordinates.
 #   RUNE_XDO_WAIT=2           seconds between those and the second grab
+#   RUNE_AGAIN=60             without RUNE_XDO: a second grab (out-after.png)
+#                             this many seconds after the first, no input
+#   RUNE_ONLINE=1             leave TEAMS_OFFLINE unset: the app reads the
+#                             service as an observer beside the GPUI app
+#                             (the reason for the live-run lock)
+#   RUNE_STRACE=/tmp/x/trace  run the app under strace -f, its file
+#                             syscalls (%file) written there
 # The app runs with WAYLAND_DISPLAY unset (winit and rune's GPU pick would
 # otherwise reach the user's session) and TEAMS_NO_PERSIST=1, under the
 # live-run lock the networked test instances share.
-# Requires: Xvfb, ffmpeg, flock (and xdotool for RUNE_XDO).
+# Requires: Xvfb, ffmpeg, flock (and xdotool for RUNE_XDO, strace for
+# RUNE_STRACE).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DPY="${RUNE_XDISPLAY:-:98}"
@@ -49,6 +57,13 @@ mkdir -p "$LOGS"
 XVFB=""
 APP=""
 stop() {
+  # Under strace, $APP is strace, which ignores the signal while it traces:
+  # the app it runs is stopped instead, and strace ends with it.
+  if [ -n "$APP" ] && [ -n "${RUNE_STRACE:-}" ]; then
+    for child in $(cat "/proc/$APP/task/$APP/children" 2>/dev/null); do kill "$child" 2>/dev/null; done
+    wait "$APP" 2>/dev/null
+    APP=""
+  fi
   [ -n "$APP" ] && kill "$APP" 2>/dev/null && wait "$APP" 2>/dev/null
   [ -n "$XVFB" ] && kill "$XVFB" 2>/dev/null && wait "$XVFB" 2>/dev/null
 }
@@ -76,8 +91,12 @@ if ! flock -w 60 9; then
   echo "rune-xshot: another test instance has held /tmp/teams-live-run.lock for a minute; try again when it's done" >&2
   exit 1
 fi
-env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET DISPLAY="$DPY" \
-  TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 TEAMS_NO_NOTIFY=1 \
+OFFLINE=(TEAMS_OFFLINE=1)
+[ -n "${RUNE_ONLINE:-}" ] && OFFLINE=()
+WRAP=()
+[ -n "${RUNE_STRACE:-}" ] && WRAP=(strace -f -qq --seccomp-bpf -e trace=%file -o "$RUNE_STRACE")
+"${WRAP[@]}" env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET DISPLAY="$DPY" \
+  "${OFFLINE[@]}" TEAMS_NO_PERSIST=1 TEAMS_NO_NOTIFY=1 \
   "$BIN" "$@" >"$LOGS/app.log" 2>&1 &
 APP=$!
 sleep "$WAIT"
@@ -102,6 +121,14 @@ if [ -n "${RUNE_XDO:-}" ]; then
   sleep "${RUNE_XDO_WAIT:-2}"
   if ! kill -0 "$APP" 2>/dev/null; then
     echo "rune-xshot: the app exited after xdotool ${XDO[*]}; its log ($LOGS/app.log):" >&2
+    tail -20 "$LOGS/app.log" >&2
+    exit 1
+  fi
+  grab "${OUT%.png}-after.png"
+elif [ -n "${RUNE_AGAIN:-}" ]; then
+  sleep "$RUNE_AGAIN"
+  if ! kill -0 "$APP" 2>/dev/null; then
+    echo "rune-xshot: the app exited before the second grab; its log ($LOGS/app.log):" >&2
     tail -20 "$LOGS/app.log" >&2
     exit 1
   fi
