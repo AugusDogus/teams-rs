@@ -17,7 +17,7 @@ pub const MENU_TEXT: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 /// `el` on the glass, or the Kit's floating surface while glass is off
 /// ([`crate::menu::glass`]).
 pub fn glass(el: El, t: &Look) -> El {
-    crate::menu::glass(t, el)
+    crate::chrome::floating(t, el)
 }
 
 /// `panel` over a transparent backdrop the size of the window, as the

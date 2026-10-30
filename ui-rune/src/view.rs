@@ -31,8 +31,10 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // takes its place; the window stays laid out under it, out of reach,
     // so its lists keep their places (rune forgets a scroll position
     // whose element leaves the tree).
+    // What kit overlays the views build (a Select's or a Combobox's list,
+    // a PopupList) go into, mounted over everything else (`chrome`).
     let settings = s.ui.settings.page.map(|page| crate::settings::page(s, page, &t, cx, [width, height]));
-    let (settings, floating) = match settings {
+    let (settings, mut floating) = match settings {
         Some((page, floating)) => (Some(page), floating),
         None => (None, Vec::new()),
     };
@@ -54,7 +56,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         AppView::Calendar => Some(crate::calendar::view(s, cx)),
         AppView::Recordings => Some(crate::recordings::view(s, width - shown)),
     };
-    let chat = crate::threads::chat_area(s, width - shown);
+    let chat = crate::threads::chat_area(s, width - shown, &mut floating);
     let chat = if over.is_some() { chat.opacity(0.0).inert() } else { chat };
     let body = col()
         .key("views")
@@ -69,7 +71,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .min_w(0.0)
         .h_full()
         .fill(t.canvas)
-        .child(topbar::view(s, &t))
+        .child(topbar::view(s, &t, &mut floating))
         .child(body)
         // Under the lightbox the notice is the lightbox's, over its
         // backdrop; under a call's surface, the surface's.
@@ -108,10 +110,11 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // palette replaces nothing: it floats over them, under the layers; a
     // call ringing has its card over those, as the GPUI app's global
     // overlays come last; a sidebar row being dragged has its name over
-    // everything, and an autoscroll's cursor layer is over that.
+    // everything, an autoscroll's cursor layer is over that, and the kit
+    // overlays the views built over that.
+    let call = crate::call::view::view(s, [width, height], &mut floating);
     whole
-        .children(floating)
-        .children(crate::call::view::view(s, [width, height]))
+        .children(call)
         .children((covered && s.ui.layers.lightbox.is_none()).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten())
         .children(crate::palette::view(s))
         .children(crate::layers::view(s, [width, height]))
@@ -120,6 +123,8 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
         .children(crate::autoscroll::overlay(s))
+        // Last, over all of it, as `rune_kit::root` mounts them.
+        .children(floating)
 }
 
 /// The strip along the sidebar's edge that drags it, between the GPUI

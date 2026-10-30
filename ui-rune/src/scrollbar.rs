@@ -257,13 +257,17 @@ pub fn track(s: &Teams, surface: Surface) -> Option<El> {
     let t = Look::current();
     let active = bar.active();
     let width = if active { THUMB_W_ACTIVE } else { THUMB_W };
-    let color = if active { t.tertiary } else { t.ghost.alpha(t.ghost.a * 0.55) };
+    // On the Kit's tokens (rune-kit has no scrollbar: gap G12): the thumb
+    // its strong edge, under the pointer its faint ink over a track lit as
+    // a hovered row is.
+    let k = &t.kit;
+    let color = if active { k.c.text_faint } else { k.c.border_strong };
     let key = surface.track_key();
     let thumb = el().key(format!("{key}-thumb")).radius(width / 2.0).fill(color).live_rect(&bar.thumb).live_opacity(&bar.opacity).inert();
+    let track = el().key(key).pin(None, Some(0.0), Some(0.0), Some(0.0)).w(TRACK_W);
+    let track = if active { track.fill(k.c.hover) } else { track };
     Some(
-        el().key(key)
-            .pin(None, Some(0.0), Some(0.0), Some(0.0))
-            .w(TRACK_W)
+        track
             .child(thumb)
             .on_hover_change(move |s: &mut Teams, inside, _| s.scrollbar_hovered(surface, inside))
             .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.scrollbar_drag(surface, d, tx)),

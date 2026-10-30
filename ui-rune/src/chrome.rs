@@ -1,0 +1,274 @@
+//! The chrome the lanes share, on rune-kit's tokens (kit-plan §8.1 step 5,
+//! as the user's decisions of 2026-10-30 have it): menus, dialogs and
+//! notices stay ours, drawn as the kit draws its own, each a stand-in for
+//! the kit component that lacks something (`docs/app.md`'s Rune gaps),
+//! swapped for it at the rune bump that covers it. Lanes use these and
+//! don't edit them.
+//!
+//! - Surfaces: [`floating`] (menus, pickers, cards, notices) and
+//!   [`overlay`] (dialogs, the palette) take glass while it is on, else
+//!   the Kit's opaque surfaces; [`raised`] and [`raised_in`] are the
+//!   kit's popover recipe and its entrance, copied (rune-kit keeps them
+//!   crate-private).
+//! - [`menu`], [`menu_item`], [`menu_row`], [`menu_check`],
+//!   [`menu_separator`] and [`menu_heading`]: a menu as rune_kit::Menu
+//!   draws its rows.
+//! - [`Dialog`]: a dialog as rune_kit::Dialog draws one, closed by the
+//!   close it is given (each overlay clears its own state).
+//! - [`notice_pill`] and [`rise`]: deadbolt's status pill.
+//! - [`keeps_focus`]: a kit button that must not take the keyboard.
+//! - [`filled`]: a solid danger or success button (the call bar's Leave,
+//!   Decline and Accept), which the kit has no variant for.
+//! - [`instant`]: no motion at all.
+//!
+//! Kit overlays a view builds (a Select's list, a Combobox's, a PopupList)
+//! go in the `floating` Vec its caller hands it, which the window mounts
+//! last (`view::root`, `call::window::root`); a layer's own go in as the
+//! last children of the full-window El the layer returns.
+
+use rune::{Align, Color, El, Icon, Shadow, Side, Transition, Vec2, col, el, icon, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
+use teams_model::theme::Glass;
+
+use crate::look::{self, Look};
+use crate::state::Teams;
+
+/// No motion: whole the frame it mounts, gone the frame after it leaves.
+pub fn instant() -> Transition {
+    Transition::none()
+}
+
+/// `e` on what menus, pickers, cards and notices float on: frosted glass
+/// while glass is on, else the Kit's floating surface (a kit Menu's: the
+/// first layer under the floating elevation), opaque and unblurred.
+pub fn floating(t: &Look, e: El) -> El {
+    if t.glass { on_glass(e, &t.theme.glass_surface()) } else { t.kit.elevate(e.fill(t.kit.c.layer_01), &t.kit.elevation.floating) }
+}
+
+/// `e` on what a dialog and the palette sit on: the dialog glass while
+/// glass is on, else the Kit's dialog surface (the first layer under the
+/// overlay elevation).
+pub fn overlay(t: &Look, e: El) -> El {
+    if t.glass { on_glass(e, &t.theme.dialog_glass()) } else { t.kit.elevate(e.fill(t.kit.c.layer_01), &t.kit.elevation.overlay) }
+}
+
+/// `e` on `glass`: its surface and outline over what is behind blurred,
+/// its shadows, and in the dark a hair of light along its top.
+fn on_glass(e: El, glass: &Glass) -> El {
+    let mut e = e.fill(look::color(glass.surface)).border(1.0, look::color(glass.outline)).backdrop_blur(glass.blur);
+    for s in glass.shadows() {
+        e = e.box_shadow(Shadow { x: s.x, y: s.y, blur: s.blur, spread: s.spread, color: look::color(s.color), inset: s.inset });
+    }
+    e
+}
+
+/// The kit's raised surface (a Popover's or HoverCard's): its raised fill,
+/// a half-strength edge and the medium shadow, `radius` round. Copied from
+/// rune-kit's `overlay::raised`, which is crate-private (gap G7).
+pub fn raised(k: &Kit, e: El, radius: f32) -> El {
+    k.elevate(e.radius(radius).fill(k.c.surface_raised).border(1.0, k.alpha(k.c.std_border, 0.5)), &k.elevation.md)
+}
+
+/// `content` beside the element keyed `anchor` (drawn before it), on
+/// `side`, `gap` points off, fitted to the window above or below it, with
+/// the kit's overlay entrance: a fade and a 0.96 scale from the anchor's
+/// side on the overlay spring. Copied from rune-kit's `anchor_at` (G7),
+/// whose Popover anchors only to a trigger it wraps (G6).
+pub fn raised_in(k: &Kit, content: El, anchor: &str, side: Side, align: Align, gap: f32) -> El {
+    let along = match align {
+        Align::Start => 0.0,
+        Align::Center => 0.5,
+        Align::End => 1.0,
+    };
+    let origin = match side {
+        Side::Top => Vec2::new(along, 1.0),
+        Side::Bottom => Vec2::new(along, 0.0),
+        Side::Left => Vec2::new(1.0, along),
+        Side::Right => Vec2::new(0.0, along),
+    };
+    let placed = if matches!(side, Side::Top | Side::Bottom) { content.anchored_fit(anchor, side, align, gap) } else { content.anchored(anchor, side, align, gap) };
+    placed.transition(Transition::scale_anchor(0.96, origin)).motion(k.motion.overlay)
+}
+
+/// A menu's panel (rune_kit::Menu's surface, a stand-in for it: G1 to G5)
+/// on [`floating`]: 2 points around its rows, 6 round. A press on it is
+/// its own, not what is under it.
+pub fn menu(t: &Look) -> El {
+    floating(t, col().role("menu").padding(2.0).radius(6.0).items_stretch()).on_press(|_: &mut Teams| {})
+}
+
+/// A menu row keyed `key` with nothing in it yet, for one of other things
+/// (a face and a name, a dot and two lines): 28 points, lit under the
+/// pointer and while pressed as the kit's rows are. Handlers go on it.
+pub fn menu_row(t: &Look, key: impl Into<String>) -> El {
+    t.kit.interactive(row().key(key).role("menuitem").h(28.0).pl(12.0).pr(6.0).gap(8.0).radius(4.0).center_y())
+}
+
+/// A menu row with its label (and an icon before it), as a kit
+/// `MenuItem`: the label in the kit's compact type.
+pub fn menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>, label: impl Into<String>) -> El {
+    let k = &t.kit;
+    let label = label.into();
+    menu_row(t, key)
+        .label(label.clone())
+        .children(glyph.map(|g| icon(g, 14.0).color(k.c.icon_base)))
+        .child(text(label).font(k.ty.ui_compact).color(k.c.text_base).truncate().grow(1.0).shrink())
+}
+
+/// A kit `MenuItem`'s check at a row's end: shown while `on`, its room
+/// kept while not.
+pub fn menu_check(t: &Look, on: bool) -> El {
+    el().size(16.0, 16.0).center().child(icon(t.kit.glyph.check_small, 14.0).color(t.kit.c.icon_base).opacity(if on { 1.0 } else { 0.0 }))
+}
+
+/// The line between a menu's groups.
+pub fn menu_separator(t: &Look) -> El {
+    el().h(1.0).mt(2.0).mb(2.0).ml(-2.0).mr(-2.0).fill(t.kit.c.border_muted)
+}
+
+/// A heading over a menu's group of rows.
+pub fn menu_heading(t: &Look, label: impl Into<String>) -> El {
+    row().h(28.0).px(12.0).center_y().child(text(label.into()).font(t.kit.ty.small_medium).color(t.kit.c.text_faint))
+}
+
+/// A dialog as rune_kit::Dialog draws one (a stand-in: G14, no header or
+/// footer slots and no height cap with a scrolling body; and the kit's
+/// builds nothing until `.open(true)`): the scrim over the window and the
+/// panel centred on it, its title (and description) over its body with a
+/// Close button, all fading on the kit's overlay spring. Escape, Close
+/// and a press off the panel (unless [`Dialog::keep`]) call `close`, which
+/// clears the dialog's own state: [`Teams::dismiss_top_layer`] for a
+/// layer, its own close for one that isn't.
+pub struct Dialog {
+    key: String,
+    title: String,
+    description: Option<String>,
+    width: f32,
+    close: fn(&mut Teams),
+    keep: bool,
+    body: Vec<El>,
+    floating: Vec<El>,
+}
+
+impl Dialog {
+    pub fn new(key: impl Into<String>, title: impl Into<String>, close: fn(&mut Teams)) -> Dialog {
+        Dialog { key: key.into(), title: title.into(), description: None, width: 480.0, close, keep: false, body: Vec::new(), floating: Vec::new() }
+    }
+
+    /// The line under the title.
+    pub fn description(mut self, d: impl Into<String>) -> Dialog {
+        self.description = Some(d.into());
+        self
+    }
+
+    /// The panel's widest (480 points by default, as the kit's).
+    pub fn width(mut self, w: f32) -> Dialog {
+        self.width = w;
+        self
+    }
+
+    /// A press off the panel doesn't close it (a form with typing in it).
+    pub fn keep(mut self) -> Dialog {
+        self.keep = true;
+        self
+    }
+
+    pub fn child(mut self, e: El) -> Dialog {
+        self.body.push(e);
+        self
+    }
+
+    pub fn children(mut self, es: impl IntoIterator<Item = El>) -> Dialog {
+        self.body.extend(es);
+        self
+    }
+
+    /// Kit overlays the body built (a Select's list), mounted over it.
+    pub fn floating(mut self, es: impl IntoIterator<Item = El>) -> Dialog {
+        self.floating.extend(es);
+        self
+    }
+
+    /// The whole window's El: the scrim, the panel keyed `KEY-dialog`, and
+    /// what floats over it.
+    pub fn build(self, t: &Look) -> El {
+        let k = &t.kit;
+        let close = self.close;
+        let dismiss = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").on_press(close).build(k);
+        let dismiss = dismiss.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0);
+        let title_font = if self.description.is_some() { rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0) } else { k.ty.ui_medium.lh(16.0) };
+        let mut title = col().grow(1.0).gap(4.0).child(text(self.title.clone()).key("dialog-title").font(title_font).color(k.c.text_base));
+        if let Some(d) = self.description {
+            title = title.child(text(d).font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full());
+        }
+        let panel = overlay(
+            t,
+            col().key(format!("{}-dialog", self.key)).role("dialog").label(self.title).w_full().max_w(self.width).radius(6.0),
+        )
+        .child(row().key("header").w_full().padding(16.0).items_start().child(title).child(dismiss))
+        .child(col().key("body").w_full().children(self.body))
+        .modal(!self.keep, close);
+        // Over glass, what is behind is blurred as well (T3 Code's backdrop).
+        let scrim = el().key(format!("{}-scrim", self.key)).absolute(0.0, 0.0).w_full().h_full().fill(t.scrim);
+        let scrim = if t.glass { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };
+        el().key(format!("{}-layer", self.key))
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .transition(Transition::opacity())
+            .motion(k.motion.overlay)
+            .child(scrim)
+            .child(el().absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(panel))
+            .children(self.floating)
+    }
+}
+
+/// A notice that rises 12 points into place with a fade and leaves the
+/// way it came (deadbolt's `rise`).
+pub fn rise() -> Transition {
+    Transition::offset(0.0, 12.0).combined(Transition::opacity())
+}
+
+/// deadbolt's status pill (a stand-in for rune_kit::Toast: G15): `pill`
+/// keyed `key`, role status, centred in its row, padded and 8 round on
+/// [`floating`], rising in.
+pub fn notice_pill(t: &Look, key: impl Into<String>, pill: El) -> El {
+    floating(t, pill.key(key).role("status").self_center().px(14.0).py(10.0).radius(t.kit.radius.lg)).transition(rise())
+}
+
+/// A kit button built (`Button::build`, `IconButton::build`) that must
+/// not take the keyboard: out of the Tab order, and a press on it leaves
+/// the focused field (the composer, the filter) focused. rune focuses a
+/// pressed focusable element whatever `preserve_focus_on_press` says, so
+/// both are needed; a press with nothing focused moves nothing either, so
+/// Space after a click on Mute reaches the window's keys, not the button.
+pub fn keeps_focus(e: El) -> El {
+    e.focusable(false).preserve_focus_on_press(true)
+}
+
+/// A solid button's tone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// Red, white ink: a call's Leave and Decline.
+    Danger,
+    /// Green, white ink: a call's Accept.
+    Success,
+}
+
+/// A solid button in `tone` with `label` (and an icon before it), a kit
+/// Large push button's size (28 points, 14 across, the large radius), lit
+/// under the pointer and while pressed as the kit's contrast buttons are.
+/// rune-kit has no filled danger or success variant (G13). Unkeyed and out
+/// of the Tab order: the caller keys it and gives it its press.
+pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, tone: Tone) -> El {
+    let fill = match tone {
+        Tone::Danger => k.c.danger.icon,
+        Tone::Success => k.c.success.icon,
+    };
+    let ink = Color::WHITE;
+    let label = label.into();
+    let face = row().h(28.0).px(14.0).gap(6.0).center().radius(k.radius.lg).role("button").label(label.clone()).fill(fill);
+    k.interactive_with(face, k.on(k.c.contrast_hover, fill), k.on(k.c.contrast_pressed, fill))
+        .children(glyph.map(|g| icon(g, 16.0).color(ink)))
+        .child(text(label).font(k.ty.ui_medium).color(ink))
+}

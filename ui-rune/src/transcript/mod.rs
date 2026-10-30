@@ -107,7 +107,9 @@ impl Teams {
     }
 }
 
-pub fn view(s: &Teams, pane: Pane) -> El {
+/// `pane`'s transcript and its composer; kit overlays they build go into
+/// `floating`.
+pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
     let t = Look::current();
     let p = &s.m.read().panes[pane.ix()];
     let column = col().key(pane.key()).w_full().grow(1.0).min_h(0.0);
@@ -171,7 +173,7 @@ pub fn view(s: &Teams, pane: Pane) -> El {
         }
     };
     let typing = s.m.read().typing.line(&conv.id, s.ui.clock.now());
-    let composer = crate::composer::view(s, pane, typing, &t).pin(Some(0.0), None, Some(0.0), Some(0.0));
+    let composer = crate::composer::view(s, pane, typing, &t, floating).pin(Some(0.0), None, Some(0.0), Some(0.0));
     // Files dropped on the pane stage on its composer; while they are
     // dragged over it, its drop zone over everything.
     column

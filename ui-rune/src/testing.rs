@@ -48,6 +48,18 @@ pub fn meeting_runtime(state: Teams) -> Runtime<Teams> {
     rt
 }
 
+/// `state` drawn by `view` instead of the window's (the shared chrome on
+/// its own), in the window's size and fonts, sRGB blending and keys, on a
+/// dark system, after its first frame.
+pub fn runtime_of(state: Teams, view: fn(&Teams, &mut rune::Cx<Teams>) -> rune::El) -> Runtime<Teams> {
+    let spec = crate::spec();
+    let mut rt = Runtime::with_text(state, view, spec.size, Env::new(true, 1.0), TextSystem::new(spec.fonts, spec.families));
+    rt.on_key = spec.on_key;
+    rt.set_srgb_blend(true);
+    rt.frame(0.0);
+    rt
+}
+
 /// Every scene `--window meeting --snap --scene` draws, by name.
 pub fn meeting_scenes() -> &'static [(&'static str, fn(&mut Teams))] {
     crate::call::scenes::MEETING_SCENES
@@ -153,6 +165,26 @@ pub fn at_rest(rt: &mut Runtime<Teams>, secs: f64) {
 /// The element keyed `key`, which must be built.
 pub fn element(rt: &Runtime<Teams>, key: &str) -> ElementInfo {
     rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+/// The element whose role is `role` and whose accessible label is
+/// `label`, if one is built: how a test reaches a kit component's part,
+/// whose keys are the kit's own and positional (a Select's options, a
+/// SegmentedControl's segments: gap G1), or a control by what it says.
+pub fn find_label(rt: &Runtime<Teams>, role: &str, label: &str) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|e| e.role == role && e.label.as_deref() == Some(label))
+}
+
+/// A click in the middle of the element [`find_label`] finds, and the
+/// frame after it.
+pub fn tap_label(rt: &mut Runtime<Teams>, role: &str, label: &str) {
+    let e = find_label(rt, role, label).unwrap_or_else(|| panic!("no {role} labelled {label:?}"));
+    let [x, y, w, h] = e.rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
 }
 
 /// The keys of the elements built whose keys start with `prefix`, in

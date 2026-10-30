@@ -264,7 +264,11 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Vec<El> {
     layers.chain(crate::reactions::new_emoji::view(s)).collect()
 }
 
-/// `layer`'s view, while open; a layer not drawn yet has none.
+/// `layer`'s view, while open; a layer not drawn yet has none. Each is
+/// one El over the whole window (a popover's backdrop, a dialog's scrim,
+/// `chrome::Dialog::build`), mounted at the window's root after
+/// everything else: kit overlays a layer builds (a Select's list) go in as
+/// that El's last children, so they draw over it unclipped.
 fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
     match layer {
         // M7.

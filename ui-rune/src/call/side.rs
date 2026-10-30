@@ -42,7 +42,8 @@ pub enum NotesState {
 }
 
 /// The panel `which` beside the stage.
-pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look) -> El {
+/// Kit overlays it builds go into `floating`.
+pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &mut Vec<El>) -> El {
     let (title, close_key) = match which {
         CallSide::Chat => ("Chat", "call-chat-close"),
         CallSide::People => ("Participants", "call-people-close"),
@@ -69,7 +70,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look) -> El {
         .child(el().grow(1.0))
         .child(close);
     let body = match which {
-        CallSide::Chat => chat(s, t),
+        CallSide::Chat => chat(s, t, floating),
         CallSide::People => crate::call::people::view(s, call, t),
         CallSide::Notes => notes(s, t),
     };
@@ -94,9 +95,9 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look) -> El {
 
 /// The meeting pane's transcript and composer, or that the call has no
 /// chat yet.
-fn chat(s: &Teams, t: &Look) -> El {
+fn chat(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     match s.open_id(Pane::Meeting) {
-        Some(_) => crate::transcript::view(s, Pane::Meeting),
+        Some(_) => crate::transcript::view(s, Pane::Meeting, floating),
         None => col().padding(14.0).child(text("This call has no chat yet.").key("call-chat-none").font(NOTE).color(t.tertiary)),
     }
 }

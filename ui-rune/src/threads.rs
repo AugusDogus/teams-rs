@@ -272,10 +272,11 @@ impl Teams {
 /// laid out at its own width but neither drawn nor taking input, so it
 /// keeps where it was scrolled to (rune lets a viewport's scroll go with
 /// its node) and a jump in it lands; the GPUI app's lists keep theirs.
-pub fn chat_area(s: &Teams, area_w: f32) -> El {
+/// Kit overlays its panes build go into `floating`.
+pub fn chat_area(s: &Teams, area_w: f32, floating: &mut Vec<El>) -> El {
     let t = Look::current();
     let area = row().key("chat-area").w_full().grow(1.0).min_h(0.0).on_layout(|s: &mut Teams, r| s.ui.chat_area_w = r[2]);
-    let main = col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main));
+    let main = col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main, floating));
     // The panel's slot is there while no thread is open, of no width, so the
     // panel slides open from the area's edge, riding its slot's leading
     // edge at its own width (`Teams::thread_slides_open`), as the sidebar
@@ -284,11 +285,11 @@ pub fn chat_area(s: &Teams, area_w: f32) -> El {
     let area = match s.thread_root() {
         None => area.child(main).child(slot.w(0.0)),
         Some(root) if takes_the_area(area_w, s.ui.thread_w) => {
-            area.child(covered(main)).child(slot.w(area_w).pin(Some(0.0), Some(0.0), None, Some(0.0)).child(panel(s, &root, area_w, Placement::Whole, &t)))
+            area.child(covered(main)).child(slot.w(area_w).pin(Some(0.0), Some(0.0), None, Some(0.0)).child(panel(s, &root, area_w, Placement::Whole, &t, floating)))
         }
         Some(root) => {
             let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
-            area.child(main).child(slot.w(s.ui.thread_w).child(panel(s, &root, s.ui.thread_w, Placement::Beside { cap }, &t)))
+            area.child(main).child(slot.w(s.ui.thread_w).child(panel(s, &root, s.ui.thread_w, Placement::Beside { cap }, &t, floating)))
         }
     };
     // The same tree whatever is over it (rune's nodes are known by their
@@ -318,7 +319,7 @@ enum Placement {
 /// composer. Beside the channel it has a hairline and a handle on its left
 /// edge; taking the whole area, neither. Keyed by its post, so another
 /// thread's opens at its own newest reply.
-fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look) -> El {
+fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look, floating: &mut Vec<El>) -> El {
     let following = s.thread_followed();
     let follow = row()
         .key("thread-follow")
@@ -354,7 +355,7 @@ fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look) -> E
         .h_full()
         .child(header)
         .child(el().w_full().h(1.0).fill(t.border))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(transcript::view(s, Pane::Thread)));
+        .child(col().w_full().grow(1.0).min_h(0.0).child(transcript::view(s, Pane::Thread, floating)));
     let p = row().key(format!("thread-{root}")).w(width).h_full();
     // Keyed, so the thread's transcript is the same node beside the
     // channel or over it, and keeps its place as the window crosses over.

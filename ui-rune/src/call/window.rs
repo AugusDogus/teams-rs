@@ -172,11 +172,15 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         return root;
     }
     let foot = if s.m.read().call.call.is_some() { super::view::BAR_H + 12.0 } else { 12.0 };
-    root.children(super::view::view(s, size))
+    // Kit overlays the call builds, mounted over everything (`chrome`).
+    let mut floating = Vec::new();
+    let call = super::view::view(s, size, &mut floating);
+    root.children(call)
         .children(crate::palette::view(s))
         .children(crate::layers::view(s, size))
         .children(crate::menus::field::view(s))
         .children(crate::notice::view(s, foot))
+        .children(floating)
         .on_drop_files(|s: &mut Teams, files, _| s.drop_files(Pane::Meeting, files))
         .on_drop_hover(|s: &mut Teams, over, _| s.light_drop_zone(Pane::Meeting, over))
 }

@@ -57,8 +57,10 @@ fn typing_line(line: &TypingLine, t: &Look) -> El {
 }
 
 /// `pane`'s composer, its open conversation's, to pin over the foot of the
-/// transcript; the typing line (`typing`) floats over it.
-pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look) -> El {
+/// transcript; the typing line (`typing`) floats over it. Kit overlays
+/// it builds (a PopupList of mentions) go into `_floating`, mounted over
+/// the window (`chrome`).
+pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, _floating: &mut Vec<El>) -> El {
     let c = s.composer(pane);
     let mut column = col().key("composer").w_full();
     if let Some(line) = typing {

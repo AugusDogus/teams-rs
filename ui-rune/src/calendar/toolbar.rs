@@ -52,8 +52,9 @@ pub fn lead(t: &Look) -> El {
 
 /// The controls at the bar's right, after the space that moves the
 /// window, as the official client and Google's have them: the views, New
-/// and the Calendars button.
-pub fn trail(s: &Teams, t: &Look) -> El {
+/// and the Calendars button. Kit overlays they build go into `_floating`,
+/// mounted over the window (`chrome`).
+pub fn trail(s: &Teams, t: &Look, _floating: &mut Vec<El>) -> El {
     let c = &s.ui.cal;
     // The views as one segmented control, the one shown raised in it.
     let mut views = row().key("cal-views").padding(2.0).gap(2.0).radius(8.0).fill(t.overlay);

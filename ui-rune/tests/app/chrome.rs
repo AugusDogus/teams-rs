@@ -1,0 +1,128 @@
+//! The shared chrome (`chrome.rs`) on its own, drawn by views of the
+//! test's: a dialog closes through the close it was given, by Escape, its
+//! Close button and a press off its panel (not with `keep`); a kit button
+//! made to keep the keyboard leaves the focused field focused, where a
+//! plain one takes it; a filled button and the menu rows say what they
+//! are; and `testing::find_label` reaches a control by its role and label.
+
+use rune::{Cx, El, Key, Mods, Runtime, TextEdit, col, text, text_input};
+use rune_kit::{Button, ButtonVariant};
+use teams_rune::Teams;
+use teams_rune::chrome::{self, Dialog, Tone};
+use teams_rune::look::{self, Look};
+use teams_rune::testing::{self, find_label, no_cache, press, tap, tap_label};
+
+fn closed(s: &mut Teams) {
+    s.notify("closed");
+}
+
+fn with_dialog(_: &Teams, cx: &mut Cx<Teams>) -> El {
+    let t = Look::install(&Default::default(), cx.system_dark());
+    let dialog = Dialog::new("fx", "Fixture dialog", closed).description("A dialog of the test's own.").child(text("Body").key("fx-body"));
+    col().key("root").w_full().h_full().child(text("Behind").key("behind")).child(dialog.build(&t))
+}
+
+fn with_kept_dialog(_: &Teams, cx: &mut Cx<Teams>) -> El {
+    let t = Look::install(&Default::default(), cx.system_dark());
+    col().key("root").w_full().h_full().child(Dialog::new("fx", "Fixture dialog", closed).keep().build(&t))
+}
+
+fn closes(rt: &Runtime<Teams>) -> bool {
+    rt.state.notice_text() == Some("closed")
+}
+
+#[test]
+fn a_dialog_closes_by_its_own_close_on_escape_close_and_a_press_off_it() {
+    let mut rt = testing::runtime_of(no_cache(), with_dialog);
+    let panel = find_label(&rt, "dialog", "Fixture dialog").unwrap_or_else(|| panic!("the dialog, by its role and title"));
+    assert_eq!(panel.key.as_deref(), Some("fx-dialog"));
+    assert!(rt.find("fx-body").is_some() && rt.find("fx-scrim").is_some());
+    assert_eq!(panel.fill, Look::current().kit.c.layer_01, "glass off: the Kit's first layer");
+    assert!(!closes(&rt));
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(closes(&rt), "Escape");
+
+    let mut rt = testing::runtime_of(no_cache(), with_dialog);
+    tap_label(&mut rt, "button", "Close");
+    assert!(closes(&rt), "its Close button");
+
+    let mut rt = testing::runtime_of(no_cache(), with_dialog);
+    rt.pointer_down(4.0, 4.0);
+    rt.pointer_up(4.0, 4.0);
+    rt.frame(1.0 / 60.0);
+    assert!(closes(&rt), "a press off the panel");
+
+    let mut rt = testing::runtime_of(no_cache(), with_kept_dialog);
+    rt.pointer_down(4.0, 4.0);
+    rt.pointer_up(4.0, 4.0);
+    rt.frame(1.0 / 60.0);
+    assert!(!closes(&rt), "kept: a press off it leaves it");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(closes(&rt), "but Escape closes it");
+}
+
+/// The filter, focused, and two kit buttons that count their presses in
+/// the notice: one made to keep the keyboard, one plain.
+fn field_and_buttons(s: &Teams, cx: &mut Cx<Teams>) -> El {
+    let t = Look::install(&Default::default(), cx.system_dark());
+    let count = |s: &mut Teams, which: &str| {
+        let n = s.notice_text().and_then(|n| n.strip_prefix(which)).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        s.notify(format!("{which}{}", n + 1));
+    };
+    let quiet = chrome::keeps_focus(Button::new("Quiet").variant(ButtonVariant::GhostMuted).on_press(move |s: &mut Teams| count(s, "quiet ")).build(&t.kit).key("quiet"));
+    let plain = Button::new("Plain").variant(ButtonVariant::GhostMuted).on_press(move |s: &mut Teams| count(s, "plain ")).build(&t.kit).key("plain");
+    let field = text_input(&s.ui.shell.filter, look::LABEL).key("fx-field").w(200.0).on_edit(|s: &mut Teams| &mut s.ui.shell.filter);
+    col().key("root").w_full().h_full().gap(8.0).child(field).child(quiet).child(plain)
+}
+
+#[test]
+fn a_button_that_keeps_focus_leaves_the_field_focused_and_space_to_the_window() {
+    let mut s = no_cache();
+    s.ui.shell.filter = TextEdit::new("");
+    s.ui.shell.filter.focused = true;
+    let mut rt = testing::runtime_of(s, field_and_buttons);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("fx-field") && e.focused), "the field has the keyboard");
+    let quiet = find_label(&rt, "button", "Quiet").unwrap_or_else(|| panic!("the quiet button"));
+    assert!(!quiet.focusable, "out of the Tab order");
+    tap(&mut rt, "quiet");
+    assert_eq!(rt.state.notice_text(), Some("quiet 1"), "pressed");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("fx-field") && e.focused), "the field keeps the keyboard");
+    press(&mut rt, Key::Text("x".into()), Mods::default());
+    assert_eq!(rt.state.ui.shell.filter.text, "x", "typing still reaches the field");
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(rt.state.notice_text(), Some("quiet 1"), "Space types, it never presses the button");
+
+    // A plain kit button takes the keyboard on a press (what keeps_focus
+    // is for), and Space then presses it again.
+    tap(&mut rt, "plain");
+    assert_eq!(rt.state.notice_text(), Some("plain 1"));
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("fx-field") && e.focused), "the field lost the keyboard");
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(rt.state.notice_text(), Some("plain 2"), "Space pressed the focused button");
+}
+
+fn filled_and_menu(_: &Teams, cx: &mut Cx<Teams>) -> El {
+    let t = Look::install(&Default::default(), cx.system_dark());
+    let leave = chrome::filled(&t.kit, "Leave", None, Tone::Danger).key("fx-leave").on_press(|s: &mut Teams| s.notify("left"));
+    let accept = chrome::filled(&t.kit, "Accept", None, Tone::Success).key("fx-accept");
+    let menu = chrome::menu(&t).key("fx-menu").child(chrome::menu_heading(&t, "Fixture group")).child(chrome::menu_item(&t, "fx-item", None, "Fixture item").child(chrome::menu_check(&t, true))).child(chrome::menu_separator(&t));
+    let pill = chrome::notice_pill(&t, "fx-notice", text("Saved"));
+    col().key("root").w_full().h_full().gap(8.0).child(leave).child(accept).child(menu).child(pill)
+}
+
+#[test]
+fn the_filled_buttons_menu_rows_and_notice_pill_are_on_the_kits_tokens() {
+    let mut rt = testing::runtime_of(no_cache(), filled_and_menu);
+    let k = &Look::current().kit;
+    let leave = find_label(&rt, "button", "Leave").unwrap_or_else(|| panic!("Leave, by its label"));
+    assert_eq!(leave.fill, k.c.danger.icon, "filled red");
+    assert!(!leave.focusable, "out of the Tab order unless its caller says");
+    assert_eq!(find_label(&rt, "button", "Accept").map(|e| e.fill), Some(k.c.success.icon), "filled green");
+    tap(&mut rt, "fx-leave");
+    assert_eq!(rt.state.notice_text(), Some("left"));
+    let item = find_label(&rt, "menuitem", "Fixture item").unwrap_or_else(|| panic!("the menu row, by its label"));
+    assert_eq!(item.rect[3], 28.0, "the kit's 28 point rows");
+    assert_eq!(testing::element(&rt, "fx-menu").fill, k.c.layer_01);
+    assert_eq!(testing::element(&rt, "fx-notice").role, "status");
+}

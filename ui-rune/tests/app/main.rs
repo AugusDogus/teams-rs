@@ -4,6 +4,7 @@
 //! one per file. A new file is one `mod` line below; its fixtures stay in
 //! `tests/fixtures`.
 
+mod chrome;
 mod m10_cal_cards;
 mod m10_calendar;
 mod m10_cal_ranges;

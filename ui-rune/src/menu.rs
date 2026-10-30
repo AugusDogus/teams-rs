@@ -14,8 +14,7 @@
 //! the GPUI app's does "for snappiness" (rune tells a secondary press only
 //! at its release, so that one closes it then).
 
-use rune::{Align, Color, Cursor, Drag, El, Icon, Phase, Shadow, Side, TextStyle, Tx, col, el, icon, row, text};
-use teams_model::theme::Glass;
+use rune::{Align, Color, Cursor, Drag, El, Icon, Phase, Side, TextStyle, Tx, col, el, icon, row, text};
 
 use crate::look::{self, Look};
 use crate::state::Teams;
@@ -38,26 +37,15 @@ pub enum Place {
     By { key: String, side: Side, align: Align, gap: f32 },
 }
 
-/// `e` on what menus, pickers and cards float on: the glass while it is
-/// on, else the Kit's floating surface (a kit Menu's: its first layer
-/// under the floating elevation), opaque and unblurred.
+/// `e` on what menus, pickers and cards float on ([`crate::chrome::floating`]).
 pub fn glass(t: &Look, e: El) -> El {
-    if t.glass { on_glass(e, &t.theme.glass_surface()) } else { t.kit.elevate(e.fill(t.kit.c.layer_01), &t.kit.elevation.floating) }
+    crate::chrome::floating(t, e)
 }
 
-/// `e` on what a dialog and the search palette sit on: the dialog glass
-/// while glass is on, else the Kit's dialog surface (its first layer
-/// under the overlay elevation).
+/// `e` on what a dialog and the search palette sit on
+/// ([`crate::chrome::overlay`]).
 pub fn dialog_glass(t: &Look, e: El) -> El {
-    if t.glass { on_glass(e, &t.theme.dialog_glass()) } else { t.kit.elevate(e.fill(t.kit.c.layer_01), &t.kit.elevation.overlay) }
-}
-
-fn on_glass(e: El, glass: &Glass) -> El {
-    let mut e = e.fill(look::color(glass.surface)).border(1.0, look::color(glass.outline)).backdrop_blur(glass.blur);
-    for s in glass.shadows() {
-        e = e.box_shadow(Shadow { x: s.x, y: s.y, blur: s.blur, spread: s.spread, color: look::color(s.color), inset: s.inset });
-    }
-    e
+    crate::chrome::overlay(t, e)
 }
 
 /// The panel: padded, on the glass, keeping a press inside it from the

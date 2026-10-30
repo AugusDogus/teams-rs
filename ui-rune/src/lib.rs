@@ -19,6 +19,7 @@ mod avatar;
 pub mod cal_scenes;
 pub mod calendar;
 pub mod call;
+pub mod chrome;
 pub mod composer;
 pub mod desktop;
 mod downloads;

@@ -25,15 +25,16 @@ const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
 const BADGE: TextStyle = TextStyle::new(10.0, 600.0).lh(14.0);
 
 /// What of a call covers the window `size` big: the pre-join screen, or
-/// the call's surface, where the call is drawn in this window.
-pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
+/// the call's surface, where the call is drawn in this window. Kit
+/// overlays it builds go into `floating`, which its window mounts last.
+pub fn view(s: &Teams, size: [f32; 2], floating: &mut Vec<El>) -> Option<El> {
     if !s.call_drawn_here() {
         return None;
     }
     let t = Look::current();
     let m = s.m.read();
     if let Some(call) = &m.call.call {
-        Some(surface(s, call, size, &t))
+        Some(surface(s, call, size, &t, floating))
     } else {
         m.call.prejoin.as_ref().map(|pre| prejoin::view(s, pre, &t))
     }
@@ -49,7 +50,7 @@ pub fn ringing(s: &Teams) -> Option<El> {
 }
 
 /// The in-call surface.
-fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look) -> El {
+fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mut Vec<El>) -> El {
     let header = row()
         .key("call-header")
         .w_full()
@@ -64,7 +65,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look) -> El {
         // view runs again when the state changes the words).
         .child(text(call.clock.get().to_string()).key("call-clock").font(look::SMALL).color(t.tertiary).min_w(72.0).live_text(&call.clock))
         .child(el().grow(1.0));
-    let side = s.m.read().call.ui.side.map(|which| side::view(s, call, which, t));
+    let side = s.m.read().call.ui.side.map(|which| side::view(s, call, which, t, floating));
     let panel_w = if side.is_some() { s.m.read().call.ui.panel_w } else { 0.0 };
     let middle = row()
         .key("call-middle")

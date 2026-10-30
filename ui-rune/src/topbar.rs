@@ -21,7 +21,9 @@ use crate::look::{self, Look};
 use crate::sidebar::glyph_button;
 use crate::state::{Pane, Teams};
 
-pub fn view(s: &Teams, t: &Look) -> El {
+/// The bar over the main pane. Kit overlays its controls build go into
+/// `floating`, mounted over the window (`chrome`).
+pub fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let shell = &s.ui.shell;
     let model = s.m.read();
     let chat = match shell.view {
@@ -47,7 +49,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         AppView::Calendar => (title, None),
         _ => (title.truncate().shrink(), chat.and_then(|c| model.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t))),
     };
-    let (lead, trail) = if calendar { (Some(crate::calendar::toolbar::lead(t)), Some(crate::calendar::toolbar::trail(s, t))) } else { (None, None) };
+    let (lead, trail) = if calendar { (Some(crate::calendar::toolbar::lead(t)), Some(crate::calendar::toolbar::trail(s, t, floating))) } else { (None, None) };
     // A load the reader waits on that has run past the delay: the GPUI
     // app's 14 pt spinner after the title and what is beside it.
     let loading = (shell.view == AppView::Chat && s.conv_loading(Pane::Main)).then(|| crate::motion::spinner(s, "header-loading", 14.0, t.tertiary).ml(10.0));
