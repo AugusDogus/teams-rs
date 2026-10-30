@@ -15,6 +15,7 @@ use crate::state::{Pane, Teams};
 use crate::{grain, sidebar, status, topbar};
 
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
+    s.tell_sibling();
     let t = Look::install(&s.m.read().prefs, cx.system_dark());
     // Animations stand still while motion is reduced.
     s.m.read().media.note_reduced_motion(cx.is_reduced_motion());
@@ -60,7 +61,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(sidebar::view(s, &t));
     // Under a call's surface (or its pre-join screen) the window takes
     // neither the pointer nor the keyboard.
-    let covered = s.call_shown();
+    let covered = s.call_drawn_here();
     let (slot, main) = if covered { (slot.inert(), main.inert()) } else { (slot, main) };
     let window = row()
         .key("root")

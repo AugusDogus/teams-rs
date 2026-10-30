@@ -71,6 +71,15 @@ fn no_scene_in_streamer_mode_holds_a_name() {
         frames(&mut rt);
         leaks.extend(named(&rt).into_iter().map(|leak| format!("{name}: {leak}")));
     }
+    // The meeting window's, in that window.
+    for (name, scene) in testing::meeting_scenes() {
+        let mut s = testing::fixtures();
+        scene(&mut s);
+        s.m.write().prefs.streamer_mode = true;
+        let mut rt = testing::meeting_runtime(s);
+        frames(&mut rt);
+        leaks.extend(named(&rt).into_iter().map(|leak| format!("meeting window {name}: {leak}")));
+    }
     assert!(leaks.is_empty(), "{} names drawn:\n{}", leaks.len(), leaks.join("\n"));
 }
 

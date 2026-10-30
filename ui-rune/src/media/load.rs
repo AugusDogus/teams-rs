@@ -63,8 +63,9 @@ impl Teams {
 
     /// The poll's last part for pictures: the PNGs made for Copy image go
     /// on the clipboard, and the animations in view play, the frame timer
-    /// armed for the next frame due. Only while the window has the
-    /// keyboard focus and motion isn't reduced do they move, as gpui's.
+    /// armed for the next frame due. Only while one of the app's windows
+    /// has the keyboard focus and motion isn't reduced do they move, as
+    /// gpui's.
     pub fn play_media(&mut self, tx: &mut rune::Tx) {
         let copies = self.m.write().media.take_copies();
         for copied in copies {
@@ -72,7 +73,7 @@ impl Teams {
             self.on_png_for_copy(copied.full, copied.result, tx);
         }
         let now = self.ui.clock.now();
-        let playing = self.ui.focused && !self.m.read().media.reduced_motion();
+        let playing = self.any_window_focused() && !self.m.read().media.reduced_motion();
         let due = {
             let mut m = self.m.write();
             m.media.anims.advance(now, playing).filter(|due| m.media.anims.arm(*due, now))
@@ -174,6 +175,11 @@ impl Teams {
                 continue;
             }
             self.ui.transcript.playing[pane.ix()] = drawn;
+            // A call's chat gone to the other window plays there: that
+            // window says what of it plays.
+            if !drawn && pane == Pane::Meeting && self.call_chat_open() && !self.call_drawn_here() {
+                continue;
+            }
             let playing = if drawn { self.transcript_animations(pane) } else { Vec::new() };
             self.m.write().media.show_animations(Region::Transcript(pane), playing);
             changed = true;

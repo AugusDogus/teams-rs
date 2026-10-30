@@ -165,7 +165,7 @@ fn a_shared_screen_takes_the_stage_letterboxed_and_the_tiles_go_to_a_strip() {
     rt.pointer_move(x, y);
     rt.wheel_event(rune::WheelEvent::new(0.0, 100.0).at(x, y));
     settle(&mut rt);
-    let view = rt.state.ui.call.share_view;
+    let view = rt.state.m.read().call.ui.share_view;
     assert!(view.zoomed(), "zoomed");
     let zoomed = element(&rt, "share-picture").rect;
     assert!(zoomed[2] > picture[2] && (zoomed[0] + zoomed[2] / 2.0 - x).abs() < 1.0, "grown about the pointer: {zoomed:?}");
@@ -258,7 +258,7 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     let mut rt = shown(s);
     tap(&mut rt, "call-people-count");
     settle(&mut rt);
-    assert_eq!(rt.state.ui.call.side, Some(CallSide::People));
+    assert_eq!(rt.state.m.read().call.ui.side, Some(CallSide::People));
     assert_eq!(element(&rt, "call-people-count-line").text.as_deref(), Some("In this meeting (4)"));
     assert_eq!(keys(&rt, "call-person-").len(), 4);
     let w0 = element(&rt, "call-side-participants").rect[2];
@@ -268,21 +268,21 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     assert!((element(&rt, "call-side-participants").rect[2] - 440.0).abs() < 0.5);
     assert_eq!(rt.state.m.read().prefs.call_panel_w, 440.0, "kept as a setting when the drag ends");
     drag(&mut rt, "call-side-resize", -900.0);
-    assert_eq!(rt.state.ui.call.panel_w, 640.0);
+    assert_eq!(rt.state.m.read().call.ui.panel_w, 640.0);
     drag(&mut rt, "call-side-resize", 900.0);
-    assert_eq!(rt.state.ui.call.panel_w, 300.0);
+    assert_eq!(rt.state.m.read().call.ui.panel_w, 300.0);
     // The chat's switch takes the people's place; the chat is the
     // meeting's, in the meeting pane, the main pane as it was.
     let main = rt.state.open_id(Pane::Main);
     tap(&mut rt, "call-chat");
     settle(&mut rt);
-    assert_eq!(rt.state.ui.call.side, Some(CallSide::Chat));
+    assert_eq!(rt.state.m.read().call.ui.side, Some(CallSide::Chat));
     assert_eq!(rt.state.open_id(Pane::Meeting).as_deref(), Some(calls::MEETING_THREAD));
     assert_eq!(rt.state.open_id(Pane::Main), main);
     assert!(rt.state.composer(Pane::Meeting).edit.focused, "its box takes the keyboard");
     tap(&mut rt, "call-chat-close");
     settle(&mut rt);
-    assert_eq!(rt.state.ui.call.side, None);
+    assert_eq!(rt.state.m.read().call.ui.side, None);
     // Messages to it from others while closed are counted on its button.
     rt.update(|s, _| {
         s.note_call_chat_push(calls::MEETING_THREAD, "8:orgid:fx-mira");
@@ -462,9 +462,11 @@ fn a_synthetic_source_feeds_every_tile_its_own_surface() {
     let mut rt = shown(s);
     assert_eq!(keys(&rt, "call-tile-video-").len(), 6, "six tiles draw video");
     assert_eq!(rt.surfaces.len(), 6, "one surface each");
-    let board = &rt.state.ui.call.video;
+    let model = rt.state.m.read();
+    let board = &model.call.ui.video;
     assert_eq!(board.slots.len(), 6);
     assert!(board.slots.values().all(|v| v.size == (640, 360) && v.surface.last_error().is_none()));
+    drop(model);
     // A source going takes its tile back to the face.
     call.with(|c| c.source = None);
     run_for(&mut rt, 0.1);

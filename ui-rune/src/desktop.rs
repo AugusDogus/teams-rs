@@ -243,6 +243,11 @@ impl Teams {
     /// Withdraw `conv`'s notification: it was opened, read elsewhere, or
     /// the window came back to it.
     pub fn dismiss_notification(&self, conv: &str) {
+        // The notifier is the main window's: the meeting's asks it.
+        if self.m.win() != crate::host::Win::Main {
+            let conv = conv.to_owned();
+            return self.in_main(move |s, _| s.dismiss_notification(&conv));
+        }
         if !self.desktop_live() {
             return;
         }
@@ -333,7 +338,7 @@ impl Teams {
     pub fn user_present(&self) -> bool {
         match self.svc.desktop.machine_idle {
             Some(idle) => idle < IDLE_TIMEOUT,
-            None => self.ui.focused,
+            None => self.any_window_focused(),
         }
     }
 

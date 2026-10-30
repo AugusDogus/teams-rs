@@ -109,6 +109,10 @@ impl Teams {
         }
         for pane in Pane::ALL {
             self.composer_mut(pane).edit.focused = false;
+            // A call's chat in the meeting window plays on there.
+            if pane == Pane::Meeting && !self.call_drawn_here() {
+                continue;
+            }
             self.m.write().media.show_animations(crate::media::Region::Transcript(pane), Vec::new());
         }
     }

@@ -1,6 +1,7 @@
-//! The window's state: the model (what Teams holds, as the cache had it and
-//! the service tells it since), the UI's own state, and the services. One
-//! state per window.
+//! A window's state: a handle on the model (what Teams holds, as the cache
+//! had it and the service tells it since), which the app's windows share
+//! (`host.rs`), the window's own UI state, and its services. One state per
+//! window.
 
 use std::collections::HashMap;
 
@@ -22,7 +23,7 @@ pub struct Teams {
     pub svc: Services,
 }
 
-/// What Teams holds, as far as this window knows it.
+/// What Teams holds, as far as the app knows it.
 pub struct Model {
     /// Who is signed in; empty offline.
     pub me: Me,
@@ -75,6 +76,8 @@ pub struct Model {
     pub previews: crate::viewers::Previews,
     /// The call, its pre-join screen, a call ringing.
     pub call: crate::call::CallModel,
+    /// The app's windows: the main one and the meeting's, their focus.
+    pub windows: crate::windows::Windows,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -139,8 +142,14 @@ pub struct WinUi {
     pub new_event: crate::new_event::NewEventUi,
     /// The settings page, while it shows, and its fields.
     pub settings: crate::settings::SettingsUi,
-    /// The call surface's menus, side panel and video.
-    pub call: crate::call::controls::CallUi,
+    /// Where this window stands with a call drawn in it: whether its tick
+    /// is armed here, whether it has taken the call up.
+    pub call_here: crate::call::window::Here,
+    /// The window beside this one: what of its changes this one has drawn,
+    /// what of its own that one has been told.
+    pub sibling: crate::windows::Sibling,
+    /// This window's wake (its `AppSpec::setup`'s; none headless).
+    pub wake: Option<rune::Waker>,
     /// The meeting recordings' recaps: their transcripts, the search.
     pub recaps: crate::recap::Recaps,
     /// The Recordings view: the calls recorded on this computer.
@@ -167,6 +176,10 @@ pub struct Sidebar {
     /// Bumped whenever `rows` is rebuilt, so the list knows its keys may
     /// have changed.
     pub rev: u64,
+    /// How many of Recent's chats the main window lists, and its filter,
+    /// as the rows were last made: the meeting window rebuilds the rows
+    /// (a name it learned) as the main window lists them.
+    pub listed: (usize, String),
 }
 
 /// A chat pane: the main one, a channel post's thread in the panel beside
@@ -254,8 +267,7 @@ impl Teams {
     pub fn from_cache(cache: Cache, open: Option<String>) -> Teams {
         let (sidebar, selected) = Sidebar::from_cache(&cache);
         let (prefs, prefs_file) = crate::prefs::Prefs::read(&cache);
-        let shell = crate::shell::Shell::new(&prefs);
-        let prefs_thread_w = prefs.thread_panel_w;
+        let ui = WinUi::fresh(&prefs, &cache);
         let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
         let read_horizons = cache.load("read-horizons.json").unwrap_or_default();
         let compose = crate::composer::ComposeModel::from_cache(&cache);
@@ -284,33 +296,9 @@ impl Teams {
                 reminders: Default::default(),
                 previews: Default::default(),
                 call: Default::default(),
+                windows: Default::default(),
             }),
-            ui: WinUi {
-                recent_shown: RECENT_PAGE,
-                focused: false,
-                at_bottom: [true; Pane::COUNT],
-                shell,
-                transcript: Default::default(),
-                clock: crate::timers::Clock::frames(),
-                timers: Default::default(),
-                layers: Default::default(),
-                palette: Default::default(),
-                menus: Default::default(),
-                composer: Default::default(),
-                reacts: Default::default(),
-                gifs: Default::default(),
-                thread_w: crate::threads::resting_width(prefs_thread_w),
-                chat_area_w: 0.0,
-                side_drag: None,
-                files: None,
-                activity: Default::default(),
-                cal: Default::default(),
-                new_event: Default::default(),
-                settings: Default::default(),
-                call: Default::default(),
-                recaps: Default::default(),
-                recordings: crate::recordings::RecordingsUi::of(&cache),
-            },
+            ui,
             svc: Services {
                 backend: Backend::Offline,
                 offline_mode: teams_core::api::Mode::Observer,
@@ -444,10 +432,16 @@ impl Teams {
         self.refresh_sidebar();
     }
 
+    /// The sidebar's rows made again, as the main window lists them.
     pub fn refresh_sidebar(&mut self) {
+        let listed = match self.m.win() {
+            crate::host::Win::Main => (self.ui.recent_shown, self.ui.shell.filter_text().to_owned()),
+            crate::host::Win::Meeting => self.m.read().sidebar.listed.clone(),
+        };
         let mut m = self.m.write();
         let m = &mut *m;
-        m.sidebar.refresh(self.ui.recent_shown, self.ui.shell.filter_text(), &m.prefs);
+        m.sidebar.refresh(listed.0, &listed.1, &m.prefs);
+        m.sidebar.listed = listed;
     }
 
     /// The window gained or lost the keyboard focus: the live copy tells
@@ -455,10 +449,57 @@ impl Teams {
     /// window with a chat open answers that chat's notification, as
     /// clicking it would have.
     pub fn on_focus(&mut self, focused: bool) {
+        let win = self.m.win();
         let was = std::mem::replace(&mut self.ui.focused, focused);
+        self.m.write().windows.focused[win.ix()] = focused;
+        // The meeting window's focus counts as the user's being here, as
+        // the GPUI app's `CallWindow` has it; the main window tells.
+        if win != crate::host::Win::Main {
+            return self.in_main(|s, _| s.report_activity(false));
+        }
         self.report_activity(false);
         if focused && !was && let Some(open) = self.open_id(Pane::Main) {
             self.dismiss_notification(&open);
+        }
+    }
+
+    /// Whether one of the app's windows has the keyboard focus: this one,
+    /// or the other (the GPUI app's `any_window_active`).
+    pub fn any_window_focused(&self) -> bool {
+        self.ui.focused || self.m.read().windows.focused[self.m.win().other().ix()]
+    }
+}
+
+impl WinUi {
+    /// A window's own state as it opens, under `prefs`, over `cache`.
+    pub fn fresh(prefs: &crate::prefs::Prefs, cache: &Cache) -> WinUi {
+        WinUi {
+            recent_shown: RECENT_PAGE,
+            focused: false,
+            at_bottom: [true; Pane::COUNT],
+            shell: crate::shell::Shell::new(prefs),
+            transcript: Default::default(),
+            clock: crate::timers::Clock::frames(),
+            timers: Default::default(),
+            layers: Default::default(),
+            palette: Default::default(),
+            menus: Default::default(),
+            composer: Default::default(),
+            reacts: Default::default(),
+            gifs: Default::default(),
+            thread_w: crate::threads::resting_width(prefs.thread_panel_w),
+            chat_area_w: 0.0,
+            side_drag: None,
+            files: None,
+            activity: Default::default(),
+            cal: Default::default(),
+            new_event: Default::default(),
+            settings: Default::default(),
+            call_here: Default::default(),
+            sibling: Default::default(),
+            wake: None,
+            recaps: Default::default(),
+            recordings: crate::recordings::RecordingsUi::of(cache),
         }
     }
 }
@@ -493,7 +534,17 @@ impl Sidebar {
             }
         }
         let selected = snap.selected.map(|id| (id, snap.selected_title));
-        let sidebar = Sidebar { folders, recent, teams: snap.teams, folder_order: Vec::new(), names: snap.names, expanded: snap.expanded, rows: Vec::new(), rev: 0 };
+        let sidebar = Sidebar {
+            folders,
+            recent,
+            teams: snap.teams,
+            folder_order: Vec::new(),
+            names: snap.names,
+            expanded: snap.expanded,
+            rows: Vec::new(),
+            rev: 0,
+            listed: (RECENT_PAGE, String::new()),
+        };
         (sidebar, selected)
     }
 

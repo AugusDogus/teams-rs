@@ -82,7 +82,7 @@ pub fn stage_slot(board: &Board) -> Option<usize> {
 /// The stage: the shared screen when there is one, the tiles, the share's
 /// starting line; `size` is the window's, `panel_w` the side panel's.
 pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look) -> El {
-    let board = &s.ui.call.video;
+    let board = &s.m.read().call.ui.video;
     let tiles = tiles(s, call, board);
     let stage = stage_slot(board);
     let layout = TileLayout::new(tiles.len(), stage.is_some(), None);
@@ -135,12 +135,12 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
 /// The shared screen in `slot`, letterboxed in what the surface leaves
 /// it, zoomed and panned as the viewer has it.
 fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2], panel_w: f32, t: &Look) -> El {
-    let board = &s.ui.call.video;
+    let board = &s.m.read().call.ui.video;
     let Some(video) = board.slots.get(&slot) else { return el() };
     let (stage_w, stage_h) = share_stage((size[0], size[1]), panel_w, strip_w);
     let (fw, fh) = (video.size.0 as f32, video.size.1 as f32);
     let scale = letterbox((fw, fh), (stage_w, stage_h));
-    let view = s.ui.call.share_view;
+    let view = s.m.read().call.ui.share_view;
     let (w, h) = (fw * scale * view.zoom, fh * scale * view.zoom);
     // Centred in the stage, then panned.
     let left = (stage_w - w) / 2.0 + view.pan.0;
@@ -174,8 +174,8 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
             tx.instant();
         })
         .on_double_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            let at = s.ui.call.share_pressed_at;
-            s.ui.call.share_view.toggle(at, origin, boxed);
+            let at = s.m.read().call.ui.share_pressed_at;
+            s.m.write().call.ui.share_view.toggle(at, origin, boxed);
             tx.instant();
         });
     el().key("share-stage")
@@ -203,10 +203,12 @@ impl Teams {
     /// where it landed in the stage (the picture's `origin` there plus the
     /// press in it), for a double click.
     fn share_drag(&mut self, d: &Drag, origin: (f32, f32)) {
-        let view = &mut self.ui.call.share_view;
+        let mut g = self.m.write();
+        let ui = &mut g.call.ui;
+        let view = &mut ui.share_view;
         match d.phase {
             Phase::Down => {
-                self.ui.call.share_pressed_at = (origin.0 + d.x, origin.1 + d.y);
+                ui.share_pressed_at = (origin.0 + d.x, origin.1 + d.y);
                 if view.zoomed() {
                     view.begin_drag((0.0, 0.0));
                 }

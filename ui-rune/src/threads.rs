@@ -70,8 +70,9 @@ impl Teams {
     /// under a thread taking the whole area; the thread's while one is
     /// open; a call's chat while its panel is open beside the stage.
     pub fn transcript_drawn(&self, pane: Pane) -> bool {
-        if pane == Pane::Meeting {
-            return self.call_chat_shown();
+        // The meeting window draws a call's chat, and nothing else.
+        if pane == Pane::Meeting || self.m.win() != crate::host::Win::Main {
+            return pane == Pane::Meeting && self.call_chat_shown();
         }
         if self.ui.shell.view != AppView::Chat || self.ui.settings.page.is_some() || self.ui.files.is_some() {
             return false;

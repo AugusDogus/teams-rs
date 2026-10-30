@@ -48,7 +48,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look) -> El {
         CallSide::People => ("Participants", "call-people-close"),
         CallSide::Notes => ("Notes", "call-notes-close"),
     };
-    let read_only = which == CallSide::Notes && s.ui.call.notes.as_ref().is_some_and(|n| matches!(n.state, NotesState::Ready(_)));
+    let read_only = which == CallSide::Notes && s.m.read().call.ui.notes.as_ref().is_some_and(|n| matches!(n.state, NotesState::Ready(_)));
     let close = col()
         .key(close_key)
         .padding(4.0)
@@ -83,7 +83,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look) -> El {
         .child(col().w_full().grow(1.0).min_h(0.0).child(body));
     row()
         .key(format!("call-side-{}", title.to_lowercase()))
-        .w(s.ui.call.panel_w)
+        .w(s.m.read().call.ui.panel_w)
         .h_full()
         .child(el().w(1.0).h_full().fill(t.border))
         .child(panel)
@@ -103,7 +103,7 @@ fn chat(s: &Teams, t: &Look) -> El {
 
 fn notes(s: &Teams, t: &Look) -> El {
     let note = |msg: String| col().px(14.0).py(12.0).child(text(msg).key("call-notes-note").font(NOTE).color(t.secondary).wrap().w_full());
-    match s.ui.call.notes.as_ref().map(|n| &n.state) {
+    match s.m.read().call.ui.notes.as_ref().map(|n| &n.state) {
         None | Some(NotesState::Loading) => note("Loading notes…".to_owned()),
         Some(NotesState::Absent) => note("This meeting has no notes.".to_owned()),
         Some(NotesState::Failed(e)) => note(format!("Couldn't load the notes: {e}")),
@@ -121,9 +121,9 @@ fn resize_handle() -> El {
         .pin(Some(-4.0), Some(0.0), None, Some(0.0))
         .cursor(Cursor::ResizeColumn)
         .on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| match d.phase {
-            Phase::Down => d.data = s.ui.call.panel_w,
+            Phase::Down => d.data = s.m.read().call.ui.panel_w,
             Phase::Move => s.drag_call_side(d.data, d.dx),
-            Phase::Up if d.cancelled() => s.ui.call.panel_w = d.data,
+            Phase::Up if d.cancelled() => s.m.write().call.ui.panel_w = d.data,
             Phase::Up => s.call_side_drag_ended(),
         })
 }
@@ -168,16 +168,23 @@ impl Teams {
         self.ui.transcript.rows[Pane::Meeting.ix()] = 0..0;
     }
 
-    /// Whether the meeting pane is drawn: in a call, its chat's panel open.
+    /// Whether the call's chat panel is open, in whichever window draws it.
+    pub fn call_chat_open(&self) -> bool {
+        let m = self.m.read();
+        m.call.call.is_some() && m.call.ui.side == Some(CallSide::Chat)
+    }
+
+    /// Whether the meeting pane is drawn in this window: in a call drawn
+    /// here, its chat's panel open.
     pub fn call_chat_shown(&self) -> bool {
-        self.m.read().call.call.is_some() && self.ui.call.side == Some(CallSide::Chat)
+        self.call_chat_open() && self.call_drawn_here()
     }
 
     /// A message pushed to `conv` by `sender`: while the chat's panel is
     /// closed, one from someone else to the call's chat is counted on its
     /// button (the GPUI app's `note_call_chat_push`).
     pub fn note_call_chat_push(&mut self, conv: &str, sender: &str) {
-        if self.call_chat_shown() || self.call_chat_conv().as_deref() != Some(conv) || sender == self.m.read().me.mri() {
+        if self.call_chat_open() || self.call_chat_conv().as_deref() != Some(conv) || sender == self.m.read().me.mri() {
             return;
         }
         if let Some(call) = self.m.write().call.call.as_mut() {
@@ -188,7 +195,7 @@ impl Teams {
     /// Read the meeting's notes page, unless already read for this thread.
     pub fn load_call_notes(&mut self) {
         let Some(thread) = self.call_chat_conv() else { return };
-        if self.ui.call.notes.as_ref().is_some_and(|n| n.thread == thread) {
+        if self.m.read().call.ui.notes.as_ref().is_some_and(|n| n.thread == thread) {
             return;
         }
         let found = self.m.read().sidebar.find(&thread).map(|c| (c.meeting_ical_uid.clone(), c.meeting_organizer_id.clone()));
@@ -196,10 +203,10 @@ impl Teams {
             // The chat list from before the uid was kept lacks it until
             // the next sync; nothing was looked up, so say that.
             let state = NotesState::Failed("the meeting's calendar id isn't known yet; it comes with the next chat sync".into());
-            self.ui.call.notes = Some(CallNotes { thread, state });
+            self.m.write().call.ui.notes = Some(CallNotes { thread, state });
             return;
         };
-        self.ui.call.notes = Some(CallNotes { thread: thread.clone(), state: NotesState::Loading });
+        self.m.write().call.ui.notes = Some(CallNotes { thread: thread.clone(), state: NotesState::Loading });
         let (for_thread, offline) = (thread.clone(), thread.clone());
         let asked = self.svc.spawn(
             move |client| async move {
@@ -212,13 +219,14 @@ impl Teams {
             move |s: &mut Teams, result: anyhow::Result<Option<String>>, _| s.on_call_notes(&for_thread, result),
         );
         if !asked {
-            self.ui.call.notes = Some(CallNotes { thread: offline, state: NotesState::Failed("this window is offline".into()) });
+            self.m.write().call.ui.notes = Some(CallNotes { thread: offline, state: NotesState::Failed("this window is offline".into()) });
         }
     }
 
     /// The meeting's notes page as read, for `thread`.
     pub fn on_call_notes(&mut self, thread: &str, result: anyhow::Result<Option<String>>) -> bool {
-        let Some(notes) = self.ui.call.notes.as_mut().filter(|n| n.thread == thread) else { return false };
+        let mut g = self.m.write();
+        let Some(notes) = g.call.ui.notes.as_mut().filter(|n| n.thread == thread) else { return false };
         notes.state = match result {
             Ok(Some(page)) => NotesState::Ready(page),
             Ok(None) => NotesState::Absent,

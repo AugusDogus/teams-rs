@@ -245,3 +245,82 @@ pub fn call_background(s: &mut Teams) {
     synthetic_video(&mut t, &call, (640, 360));
     *s = t;
 }
+
+/// The meeting window's scenes (`--window meeting --scene NAME`): each a
+/// call in the meeting window, drawn in its own state.
+pub const MEETING_SCENES: &[(&str, fn(&mut Teams))] = &[("meeting-prejoin", meeting_prejoin), ("meeting-call", meeting_call), ("meeting-chat", meeting_chat)];
+
+/// `s`, a window of an app with a meeting window, where the calls it
+/// joins open.
+pub fn with_meeting_window(mut s: Teams) -> Teams {
+    s.m.write().windows.meeting = Some(crate::windows::WindowLink::default());
+    s
+}
+
+/// The meeting's pre-join screen, in the meeting window: the main
+/// window's state, and the meeting window's beside it.
+pub fn prejoin_apart() -> (Teams, Teams, Arc<FakeDialer>) {
+    let (s, dialer) = calling(4);
+    let mut s = with_meeting_window(s);
+    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    let meeting = s.meeting_sibling(crate::windows::unattached());
+    (s, meeting, dialer)
+}
+
+/// In a call with `n` people, in the meeting window: the main window's
+/// state, the meeting window's beside it (the call taken up there).
+pub fn call_apart(n: usize) -> (Teams, Teams, Arc<FakeCall>) {
+    let (s, dialer) = calling(n);
+    let mut s = with_meeting_window(s);
+    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    let mut meeting = s.meeting_sibling(crate::windows::unattached());
+    meeting.join_from_prejoin();
+    let call = dialer.calls().pop().unwrap_or_default();
+    call.with(|c| {
+        c.status = Some(CallStatus::Connected);
+        c.thread = Some(MEETING_THREAD.to_owned());
+    });
+    meeting.sync_call_home();
+    meeting.tick_call();
+    (s, meeting, call)
+}
+
+fn meeting_prejoin(s: &mut Teams) {
+    let (_, mut meeting, _) = prejoin_apart();
+    meeting.sync_call_home();
+    *s = meeting;
+}
+
+fn meeting_call(s: &mut Teams) {
+    *s = call_apart(4).1;
+}
+
+/// The call's chat open beside the stage in the meeting window: the
+/// design review's fixture transcript stands in for the meeting's.
+fn meeting_chat(s: &mut Teams) {
+    let (_, mut meeting, call) = call_apart(3);
+    call.with(|c| c.thread = Some(crate::scenes::DESIGN_REVIEW.to_owned()));
+    meeting.toggle_call_side(CallSide::Chat);
+    *s = meeting;
+}
+
+/// The main window while its call is in the meeting window: the design
+/// review open in its chat view, six people's synthetic video and the
+/// call's chat panel open over there. A windowed run of this scene opens
+/// the meeting window with it (`Teams::take_windows`).
+pub fn call_elsewhere(s: &mut Teams) {
+    let (mut t, dialer) = calling(6);
+    t = with_meeting_window(t);
+    t.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    t.join_from_prejoin();
+    let call = dialer.calls().pop().unwrap_or_default();
+    call.with(|c| {
+        c.status = Some(CallStatus::Connected);
+        c.thread = Some(crate::scenes::DESIGN_REVIEW.to_owned());
+    });
+    t.tick_call();
+    synthetic_video(&mut t, &call, (640, 360));
+    t.toggle_call_side(CallSide::Chat);
+    t.open(crate::state::Pane::Main, crate::scenes::DESIGN_REVIEW, None);
+    *s = t;
+}

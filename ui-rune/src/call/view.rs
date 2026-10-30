@@ -25,16 +25,22 @@ const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
 const BADGE: TextStyle = TextStyle::new(10.0, 600.0).lh(14.0);
 
 /// What of a call covers the window `size` big: the pre-join screen, or
-/// the call's surface; and the ringing card at the top.
+/// the call's surface, where the call is drawn in this window; and in the
+/// main window the ringing card at the top.
 pub fn view(s: &Teams, size: [f32; 2]) -> Vec<El> {
     let t = Look::current();
     let mut out = Vec::new();
-    if let Some(call) = &s.m.read().call.call {
-        out.push(surface(s, call, size, &t));
-    } else if let Some(pre) = &s.m.read().call.prejoin {
-        out.push(prejoin::view(s, pre, &t));
+    if s.call_drawn_here() {
+        let m = s.m.read();
+        if let Some(call) = &m.call.call {
+            out.push(surface(s, call, size, &t));
+        } else if let Some(pre) = &m.call.prejoin {
+            out.push(prejoin::view(s, pre, &t));
+        }
     }
-    out.extend(incoming::view(s, &t));
+    if s.m.win() == crate::host::Win::Main {
+        out.extend(incoming::view(s, &t));
+    }
     out
 }
 
@@ -54,8 +60,8 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look) -> El {
         // view runs again when the state changes the words).
         .child(text(call.clock.get().to_string()).key("call-clock").font(look::SMALL).color(t.tertiary).min_w(72.0).live_text(&call.clock))
         .child(el().grow(1.0));
-    let side = s.ui.call.side.map(|which| side::view(s, call, which, t));
-    let panel_w = if side.is_some() { s.ui.call.panel_w } else { 0.0 };
+    let side = s.m.read().call.ui.side.map(|which| side::view(s, call, which, t));
+    let panel_w = if side.is_some() { s.m.read().call.ui.panel_w } else { 0.0 };
     let middle = row()
         .key("call-middle")
         .w_full()
@@ -115,7 +121,7 @@ fn chevron(key: &str, tip: &str, open: bool, danger: bool, t: &Look) -> El {
 /// The control bar: the controls centred between two equal halves, the
 /// side panels' switches riding the right one.
 fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
-    let open = |kind: &str| s.ui.call.popover.as_ref().is_some_and(|p| p.kind() == kind);
+    let open = |kind: &str| s.m.read().call.ui.popover.as_ref().is_some_and(|p| p.kind() == kind);
     let muted = call.muted;
     let cam = call.camera;
     let av = pill("call-mic-pill", t)
@@ -157,9 +163,9 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
 /// panel's lit, and the chat's and notes' faded while the call has no
 /// chat yet.
 fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
-    let side = s.ui.call.side;
+    let side = s.m.read().call.ui.side;
     let has_chat = s.call_chat_conv().is_some();
-    let count = stage::tiles(s, call, &s.ui.call.video).len();
+    let count = stage::tiles(s, call, &s.m.read().call.ui.video).len();
     let people_open = side == Some(CallSide::People);
     let people = row()
         .key("call-people-count")
@@ -198,11 +204,11 @@ fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
 impl Teams {
     /// The side panel's width now, while one is open.
     pub fn call_side_w(&self) -> Option<f32> {
-        self.ui.call.side.map(|_| self.ui.call.panel_w)
+        self.m.read().call.ui.side.map(|_| self.m.read().call.ui.panel_w)
     }
 
     /// Whether the open menu is `kind`'s (tests).
     pub fn call_popover(&self) -> Option<&'static str> {
-        self.ui.call.popover.as_ref().map(CallPopover::kind)
+        self.m.read().call.ui.popover.as_ref().map(CallPopover::kind)
     }
 }

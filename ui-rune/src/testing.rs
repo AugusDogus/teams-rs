@@ -36,6 +36,23 @@ pub fn runtime_sized(state: Teams, size: (f32, f32)) -> Runtime<Teams> {
     runtime_at(state, size, true)
 }
 
+/// `state`, the meeting window's, in a runtime of that window's size, as
+/// the app builds it (its view, poll and keys), after its first frame.
+pub fn meeting_runtime(state: Teams) -> Runtime<Teams> {
+    let spec = crate::meeting_spec();
+    let mut rt = Runtime::with_text(state, spec.view, spec.size, Env::new(true, 1.0), TextSystem::new(spec.fonts, spec.families));
+    rt.poll = spec.poll;
+    rt.on_key = spec.on_key;
+    rt.set_srgb_blend(true);
+    rt.frame(0.0);
+    rt
+}
+
+/// Every scene `--window meeting --snap --scene` draws, by name.
+pub fn meeting_scenes() -> &'static [(&'static str, fn(&mut Teams))] {
+    crate::call::scenes::MEETING_SCENES
+}
+
 fn runtime_at(state: Teams, size: (f32, f32), system_dark: bool) -> Runtime<Teams> {
     let spec = crate::spec();
     let mut rt = Runtime::with_text(state, spec.view, size, Env::new(system_dark, 1.0), TextSystem::new(spec.fonts, spec.families));

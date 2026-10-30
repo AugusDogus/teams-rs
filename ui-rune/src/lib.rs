@@ -77,6 +77,7 @@ mod transcript;
 pub mod video;
 mod view;
 pub mod viewers;
+pub mod windows;
 
 use std::sync::Arc;
 
@@ -161,12 +162,17 @@ fn spec() -> rune::AppSpec<Teams> {
 /// The window's spec with the fonts chosen in the GPUI app's prefs.json,
 /// read for them alone (a scene reads nothing: the defaults).
 fn app_spec() -> rune::AppSpec<Teams> {
-    let chosen = if rune::tooling::Args::parse().scene.is_some() {
+    spec_with(&chosen_fonts())
+}
+
+/// The fonts chosen in the GPUI app's prefs.json, read for them alone (a
+/// scene reads nothing: the defaults).
+fn chosen_fonts() -> fonts::Chosen {
+    if rune::tooling::Args::parse().scene.is_some() {
         fonts::Chosen::default()
     } else {
         Cache::Disk(teams_core::store::cache_root()).load::<Prefs>("prefs.json").map(|p| fonts::Chosen::of(&p)).unwrap_or_default()
-    };
-    spec_with(&chosen)
+    }
 }
 
 fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
@@ -178,36 +184,81 @@ fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
         min_size: Some(shell::MIN_SIZE),
         on_key: Some(shell::on_key),
         poll: Some(poll),
-        // The window's wake, for the call's video pumps.
-        setup: Some(|s: &mut Teams, wake| s.call_setup(wake)),
+        // The window's wake, for the call's video pumps; and the windows
+        // `run` made.
+        setup: Some(|s: &mut Teams, wake| s.window_setup(wake)),
         ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root)
     }
 }
 
-/// The start of every frame, with rune's clock `t`: the timers due fire,
-/// the pictures decoded since are taken, copied pictures go on the
-/// clipboard and the animations in view play (a transcript's only while
-/// it is drawn), jumps to a message take
-/// their next step, and a wake is asked for the next timer.
+/// The meeting window's spec (the GPUI app's: "Teams meeting", 1000 by
+/// 680, no smaller than 640 by 440), in the default fonts (tests); the app
+/// gives it the main window's.
+pub fn meeting_spec() -> rune::AppSpec<Teams> {
+    meeting_spec_with(&fonts::Chosen::default())
+}
+
+fn meeting_spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
+    let font = fonts::ui_font(chosen);
+    rune::AppSpec {
+        scenes: call::scenes::MEETING_SCENES,
+        fonts: font.files,
+        families: font.families,
+        min_size: Some((640.0, 440.0)),
+        on_key: Some(call::window::on_key),
+        poll: Some(poll),
+        setup: Some(|s: &mut Teams, wake| s.window_setup(wake)),
+        ..rune::AppSpec::new(MEETING_TITLE, (1000.0, 680.0), windows::first_meeting_state, call::window::root)
+    }
+}
+
+/// The meeting window's title.
+pub const MEETING_TITLE: &str = "Teams meeting";
+
+/// The start of every frame of either window, with rune's clock `t`: what
+/// the other window changed is drawn here; the timers due fire, the
+/// pictures decoded since are taken, copied pictures go on the clipboard
+/// and the animations in view play (a transcript's only while it is
+/// drawn), jumps to a message take their next step, a call drawn here is
+/// taken up, and a wake is asked for the next timer. The calendar, the
+/// badge, a running meeting's peek and the recordings are the main
+/// window's.
 fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     s.ui.clock.polled(t);
-    let mut changed = s.fire_timers(t);
+    let now = s.ui.clock.now();
+    let heard = s.heard_sibling();
+    let mut changed = s.fire_timers(now);
     changed |= s.take_decoded_pictures();
     changed |= s.sync_transcript_animations();
     s.play_media(tx);
     changed |= s.advance_jumps(tx);
-    changed |= s.calendar_poll(tx);
-    // The launcher badge follows the unread counts (the live copy's).
-    s.update_badge();
-    changed |= s.sync_live_meeting();
+    changed |= s.meeting_window_failed();
+    changed |= s.sync_call_home();
+    let main = s.m.win() == host::Win::Main;
+    if main {
+        changed |= s.calendar_poll(tx);
+        // The launcher badge follows the unread counts (the live copy's).
+        s.update_badge();
+        changed |= s.sync_live_meeting();
+    }
     changed |= s.video_poll(tx);
-    changed |= s.recordings_poll(tx);
-    s.ui.timers.wake(t, tx);
-    changed
+    if main {
+        changed |= s.recordings_poll(tx);
+    }
+    s.after_poll(changed, tx);
+    s.ui.timers.wake(now, tx);
+    changed || heard
 }
 
+/// The app: the main window, which keeps the app running while a call is
+/// up after it is closed (`windows::main_closed`), and the meeting's,
+/// made when a call first opens in it.
 fn app() -> rune::App<Teams> {
-    rune::App::new(app_spec()).on_focus(|s, focused, _| s.on_focus(focused))
+    let mut app = rune::App::new(app_spec()).keep_running().on_close(windows::main_closed).on_focus(|s, focused, _| s.on_focus(focused));
+    let meeting = rune::App::new(meeting_spec_with(&chosen_fonts())).windowless().on_close(windows::meeting_closed).on_focus(|s, focused, _| s.on_focus(focused));
+    let (meeting, _) = app.window(rune::WindowSpec::from_app("meeting", meeting));
+    windows::made(app.handle(), meeting);
+    app
 }
 
 /// Opens the window and returns when it closes, or renders headless for

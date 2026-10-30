@@ -102,17 +102,19 @@ impl Teams {
             call.camera = !call.camera;
             call.camera
         };
-        if matches!(self.ui.call.popover, Some(CallPopover::Video(_))) {
-            self.ui.call.popover = Some(CallPopover::Video(None));
+        if matches!(self.m.read().call.ui.popover, Some(CallPopover::Video(_))) {
+            self.m.write().call.ui.popover = Some(CallPopover::Video(None));
         }
         if let Some(link) = self.link() {
             link.set_camera(on.then_some(background));
         }
         if !on {
-            self.ui.call.popover = match self.ui.call.popover.take() {
+            let old = self.m.write().call.ui.popover.take();
+            let next = match old {
                 Some(CallPopover::Video(_)) => Some(CallPopover::Video(self.panel_preview())),
                 other => other,
             };
+            self.m.write().call.ui.popover = next;
         }
     }
 
@@ -145,16 +147,16 @@ impl Teams {
         call.link.react(name);
         call.reaction = Some((name.to_owned(), until));
         drop(m);
-        self.ui.call.popover = None;
+        self.m.write().call.ui.popover = None;
     }
 
     /// Open the bar's menu `which`, or close it when it is the one open.
     pub fn toggle_call_popover(&mut self, which: &'static str) {
-        if self.ui.call.popover.as_ref().is_some_and(|p| p.kind() == which) {
-            self.ui.call.popover = None;
+        if self.m.read().call.ui.popover.as_ref().is_some_and(|p| p.kind() == which) {
+            self.m.write().call.ui.popover = None;
             return;
         }
-        self.ui.call.popover = match which {
+        self.m.write().call.ui.popover = match which {
             "devices" => Some(CallPopover::Devices(self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default())),
             "camera" => Some(CallPopover::Camera),
             "reactions" => Some(CallPopover::Reactions),
@@ -168,12 +170,12 @@ impl Teams {
 
     /// A press on the surface off the menus: the open one closes.
     pub fn close_call_popover(&mut self) {
-        self.ui.call.popover = None;
+        self.m.write().call.ui.popover = None;
     }
 
     /// A device picked from the microphone's menu.
     pub fn pick_call_device(&mut self, which: DevicePicker, id: Option<String>) {
-        self.ui.call.popover = None;
+        self.m.write().call.ui.popover = None;
         if self.m.read().call.call.is_none() {
             return;
         }
@@ -201,7 +203,7 @@ impl Teams {
     /// fetched first under their terms (the GPUI app's matting setup
     /// dialog, which this copy doesn't have yet: the notice says so).
     pub fn choose_background_entry(&mut self, id: Option<String>) {
-        self.ui.call.popover = None;
+        self.m.write().call.ui.popover = None;
         match Background::from_entry(id.as_deref()) {
             Some(background) => self.set_camera_background(background),
             None => self.hold("Choosing a background picture", crate::notice::Held::NotYet),
@@ -223,7 +225,7 @@ impl Teams {
                 preview.set_background(background.clone());
             }
         }
-        if let Some(CallPopover::Video(Some((preview, _)))) = &self.ui.call.popover {
+        if let Some(CallPopover::Video(Some((preview, _)))) = &self.m.read().call.ui.popover {
             preview.set_background(background.clone());
         }
         if let Some(link) = self.link() {
@@ -244,17 +246,17 @@ impl Teams {
     /// Open the panel `side` beside the stage, or close it when it is the
     /// one open; the chat's count of what arrived clears as it opens.
     pub fn toggle_call_side(&mut self, side: CallSide) {
-        if self.ui.call.side == Some(side) {
-            self.ui.call.side = None;
+        if self.m.read().call.ui.side == Some(side) {
+            self.m.write().call.ui.side = None;
             if side == CallSide::Chat {
                 self.call_chat_closed();
             }
             return;
         }
-        if self.ui.call.side == Some(CallSide::Chat) {
+        if self.m.read().call.ui.side == Some(CallSide::Chat) {
             self.call_chat_closed();
         }
-        self.ui.call.side = Some(side);
+        self.m.write().call.ui.side = Some(side);
         match side {
             CallSide::Chat => {
                 if let Some(call) = self.m.write().call.call.as_mut() {
@@ -278,12 +280,13 @@ impl Teams {
     /// A drag of the side panel's edge `dx` points from where it began,
     /// when it was `w0` wide.
     pub fn drag_call_side(&mut self, w0: f32, dx: f32) {
-        self.ui.call.panel_w = SidePanel::CallSide.dragged(w0, dx, None);
+        self.m.write().call.ui.panel_w = SidePanel::CallSide.dragged(w0, dx, None);
     }
 
     /// The drag ended: the width is kept as a setting is.
     pub fn call_side_drag_ended(&mut self) {
-        self.m.write().prefs.call_panel_w = self.ui.call.panel_w;
+        let width = self.m.read().call.ui.panel_w;
+        self.m.write().prefs.call_panel_w = width;
         self.prefs_changed();
     }
 
@@ -291,7 +294,7 @@ impl Teams {
     /// Shift): M mutes, O turns the camera, H hangs up; and on the
     /// pre-join screen Enter joins. Whether `ev` was one.
     pub fn call_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.m.read().call.prejoin.is_some() && ev.key == Key::Enter && !ev.mods.shift && !ev.mods.cmd && !ev.mods.alt {
+        if self.m.read().call.prejoin.is_some() && self.call_drawn_here() && ev.key == Key::Enter && !ev.mods.shift && !ev.mods.cmd && !ev.mods.alt {
             self.join_from_prejoin();
             tx.instant();
             return true;
@@ -312,12 +315,12 @@ impl Teams {
     /// The wheel over the shared screen, the pointer at `at` in the stage
     /// at `origin` `size` big (the stage's own points): zoom about it.
     pub fn share_wheel(&mut self, dy: f32, at: (f32, f32), origin: (f32, f32), size: (f32, f32)) {
-        self.ui.call.share_view.wheel(dy, at, origin, size);
+        self.m.write().call.ui.share_view.wheel(dy, at, origin, size);
     }
 
     pub fn share_pinch(&mut self, delta: f32, at: (f32, f32), origin: (f32, f32), size: (f32, f32)) {
-        let zoom = self.ui.call.share_view.zoom * (1.0 + delta);
-        self.ui.call.share_view.set_zoom(zoom, Some(at), origin, size);
+        let zoom = self.m.read().call.ui.share_view.zoom * (1.0 + delta);
+        self.m.write().call.ui.share_view.set_zoom(zoom, Some(at), origin, size);
     }
 }
 

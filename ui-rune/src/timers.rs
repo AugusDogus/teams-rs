@@ -22,6 +22,9 @@ pub struct Clock {
     /// reads the clock as it is then, not as the last frame left it.
     /// `None` headless, where the clock moves only with the frames.
     wall: Option<Instant>,
+    /// What this clock read at its window's first frame: another
+    /// window's clock, continued.
+    base: f64,
 }
 
 impl Clock {
@@ -32,12 +35,20 @@ impl Clock {
 
     /// A window's clock, which follows the wall between frames.
     pub fn wall() -> Clock {
-        Clock { polled: 0.0, wall: Some(Instant::now()) }
+        Clock { polled: 0.0, wall: Some(Instant::now()), base: 0.0 }
+    }
+
+    /// A clock for another window, reading as this one does now and going
+    /// on from there (its own polls count from its first frame): the
+    /// times the windows keep in the model they share are on one clock.
+    pub fn continued(&self) -> Clock {
+        let base = self.now();
+        Clock { polled: base, wall: self.wall.map(|_| Instant::now()), base }
     }
 
     /// A poll ran at `t`.
     pub fn polled(&mut self, t: f64) {
-        self.polled = t;
+        self.polled = self.base + t;
         if self.wall.is_some() {
             self.wall = Some(Instant::now());
         }

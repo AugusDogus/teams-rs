@@ -1,14 +1,16 @@
-//! Calls in the main window, as the GPUI app's (`src/ui/app/calls.rs`,
-//! `call_chat.rs`, `call_notes.rs`, the call parts of `app.rs` and
-//! `sync.rs`): a meeting's link or a person's Call opens the pre-join
-//! screen (devices, the microphone's meter, the camera's preview and its
-//! background), Join now joins, and the call's surface covers the window:
+//! Calls, as the GPUI app's (`src/ui/app/calls.rs`, `call_chat.rs`,
+//! `call_notes.rs`, the call parts of `app.rs` and `sync.rs`): a meeting's
+//! link or a person's Call opens the pre-join screen (devices, the
+//! microphone's meter, the camera's preview and its background), Join now
+//! joins, and the call's surface covers the window it is drawn in (the
+//! meeting's own, or the main window: `window.rs`):
 //! a header with its title and clock, the stage (a grid of tiles, or a
 //! shared screen with the tiles in a strip under it), the control bar
 //! (mute, camera, share, react, leave, each with its menu) and the side
 //! panel beside the stage (the meeting's chat, its people, its notes),
 //! whose edge drags (`SidePanel::CallSide`). A call placed to us rings in
-//! a card at the top of the window until answered, declined or given up.
+//! a card at the top of the main window until answered, declined or given
+//! up.
 //!
 //! Everything that joins, rings back, accepts or starts media goes only
 //! in the live copy, through teams-call (`live.rs`, the `calls` feature):
@@ -39,6 +41,7 @@ pub mod side;
 pub mod stage;
 pub mod video;
 pub mod view;
+pub mod window;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -80,10 +83,15 @@ pub struct CallModel {
     pub dialer: Option<Box<dyn Dialer>>,
     /// Teams' call sounds and what was played.
     pub sounds: Sounds,
-    /// The window's wake, for the video pumps' threads (none headless).
+    /// The wake of the window the call is drawn in, for the video pumps'
+    /// threads and surfaces (none headless), and where it points.
     pub wake: Option<rune::Waker>,
-    /// Whether the call's tick is armed.
-    pub ticking: bool,
+    pub wake_to: window::CallWake,
+    /// The window the call (or its pre-join screen) is drawn in.
+    pub home: crate::host::Win,
+    /// The call surface's menus, side panel and video, in whichever
+    /// window draws it.
+    pub ui: controls::CallUi,
     /// Sounds the tick found due, played once it lets the call go.
     sounds_due: Vec<CallSound>,
     /// The main pane's running meeting, as of its rev, and the clock
@@ -122,7 +130,9 @@ impl Default for CallModel {
             dialer: None,
             sounds: Sounds::default(),
             wake: None,
-            ticking: false,
+            wake_to: Default::default(),
+            home: crate::host::Win::Main,
+            ui: Default::default(),
             sounds_due: Vec::new(),
             live_meeting: None,
             live_meeting_rev: None,
@@ -315,13 +325,16 @@ impl Teams {
         m.call.prejoin = Some(pre);
         drop(g);
         self.restart_preview();
-        self.call_took_keyboard();
-        self.start_call_tick();
+        self.place_call();
+        if self.call_drawn_here() {
+            self.call_took_keyboard();
+            self.start_call_tick();
+        }
     }
 
     /// The surface covers the window: the boxes under it let the keyboard
     /// go, so nothing typed lands in a chat nobody sees.
-    fn call_took_keyboard(&mut self) {
+    pub(crate) fn call_took_keyboard(&mut self) {
         for pane in crate::state::Pane::ALL {
             self.composer_mut(pane).edit.focused = false;
         }
@@ -331,6 +344,7 @@ impl Teams {
     /// Leave the pre-join screen without joining.
     pub fn cancel_prejoin(&mut self) {
         self.m.write().call.prejoin = None;
+        self.call_left_window();
         self.return_keyboard();
     }
 
@@ -380,7 +394,9 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("joining failed: {e}");
-                self.notify(format!("Couldn't join: {e}. Nothing was joined; try again."));
+                // The pre-join screen went: its window with it.
+                self.call_left_window();
+                self.notify_main(format!("Couldn't join: {e}. Nothing was joined; try again."));
             }
         }
     }
@@ -388,8 +404,9 @@ impl Teams {
     /// Make `link` the call the surface shows.
     fn install_call(&mut self, link: Arc<dyn CallLink>, title: String, is_meeting: bool, chat_direct: Option<String>, choice: &JoinChoice) {
         let status = link.status();
-        self.ui.call = Default::default();
-        self.ui.call.panel_w = self.m.read().prefs.call_panel_w.clamp(SidePanel::CallSide.bounds().0, SidePanel::CallSide.bounds().1);
+        self.m.write().call.ui = Default::default();
+        let width = self.m.read().prefs.call_panel_w.clamp(SidePanel::CallSide.bounds().0, SidePanel::CallSide.bounds().1);
+        self.m.write().call.ui.panel_w = width;
         let me_id = self.m.read().me.mri();
         self.m.write().call.call = Some(ActiveCall {
             link: link.clone(),
@@ -414,8 +431,10 @@ impl Teams {
             video: None,
         });
         self.start_video();
-        self.call_took_keyboard();
-        self.start_call_tick();
+        if self.call_drawn_here() {
+            self.call_took_keyboard();
+            self.start_call_tick();
+        }
         self.tick_call();
     }
 
@@ -439,8 +458,9 @@ impl Teams {
 
     /// The call went (left here, or ended there): what lived with it goes.
     fn call_closed(&mut self) {
-        self.ui.call = Default::default();
+        self.m.write().call.ui = Default::default();
         self.close_call_chat();
+        self.call_left_window();
         self.return_keyboard();
     }
 
@@ -508,6 +528,8 @@ impl Teams {
         // it with (`live::on_live_incoming`).
         let (mic, speaker) = (self.m.read().call.mic_device.clone(), self.m.read().call.speaker_device.clone());
         let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic, speaker, camera_device: None, thread: None, record: self.m.read().prefs.record_calls };
+        // Answered, it opens where a joined call does.
+        self.place_call();
         self.install_call(ring.link, ring.caller_name, false, Some(chat), &choice);
     }
 
@@ -534,11 +556,10 @@ impl Teams {
     }
 
     /// Read the call's state every [`TICK`] while anything of a call is up.
-    fn start_call_tick(&mut self) {
-        if self.m.read().call.ticking {
+    pub(crate) fn start_call_tick(&mut self) {
+        if std::mem::replace(&mut self.ui.call_here.ticking, true) {
             return;
         }
-        self.m.write().call.ticking = true;
         let at = self.ui.clock.now() + TICK;
         self.ui.timers.arm(at, Timer::CallTick);
     }
@@ -617,12 +638,19 @@ impl Teams {
     /// The tick's timer: the tick, then the next while anything of a call
     /// is up.
     pub fn call_tick_due(&mut self) -> bool {
+        // A call drawn in the other window ticks there; a ring alone, in
+        // the window it rings in.
+        let ours = self.call_up() && (!self.call_shown() || self.m.read().call.home == self.m.win());
+        if !ours {
+            self.ui.call_here.ticking = false;
+            return false;
+        }
         let changed = self.tick_call();
         if self.call_up() {
             let at = self.ui.clock.now() + TICK;
             self.ui.timers.arm(at, Timer::CallTick);
         } else {
-            self.m.write().call.ticking = false;
+            self.ui.call_here.ticking = false;
         }
         changed
     }
@@ -643,7 +671,7 @@ impl Teams {
     fn call_ended_there(&mut self) -> bool {
         let Some(call) = self.m.write().call.call.take() else { return false };
         if let CallStatus::Failed(e) = &call.status {
-            self.notify(format!("Call failed: {e}"));
+            self.notify_main(format!("Call failed: {e}"));
         }
         self.play_call_sound(CallSound::CallEnded);
         self.call_closed();
@@ -655,27 +683,39 @@ impl Teams {
     pub fn sync_call_video(&mut self) -> bool {
         let board = self.m.read().call.call.as_ref().and_then(|c| c.video.as_ref()).map(|f| f.snapshot());
         let board = board.unwrap_or_default();
-        if board.rev == self.ui.call.video.rev && board.slots.len() == self.ui.call.video.slots.len() {
+        if board.rev == self.m.read().call.ui.video.rev && board.slots.len() == self.m.read().call.ui.video.slots.len() {
             return false;
         }
         // The next share starts fitted.
         if stage::stage_slot(&board).is_none() {
-            self.ui.call.share_view.reset();
+            self.m.write().call.ui.share_view.reset();
         }
-        self.ui.call.video = board;
+        self.m.write().call.ui.video = board;
         true
     }
 
-    /// The window's wake, for the video pumps (`AppSpec::setup`): a feed
-    /// already running (a scene's) goes on on its own thread.
+    /// The window's wake (`AppSpec::setup`): the call's video wakes this
+    /// window while the call is drawn here, and a feed already running (a
+    /// scene's) goes on on its own thread.
     pub fn call_setup(&mut self, wake: rune::Waker) {
-        if let Some(feed) = self.m.write().call.call.as_mut().and_then(|c| c.video.as_mut()) {
-            feed.go_threaded(wake.clone());
+        self.ui.wake = Some(wake.clone());
+        let me = self.m.win();
+        let mut g = self.m.write();
+        let m = &mut *g;
+        if m.call.home == me {
+            m.call.wake_to.set(wake);
         }
-        if let Some(feed) = self.m.write().call.prejoin.as_mut().and_then(|p| p.video.as_mut()) {
-            feed.go_threaded(wake.clone());
+        if m.call.wake.is_some() {
+            return;
         }
-        self.m.write().call.wake = Some(wake);
+        let waker = m.call.wake_to.waker();
+        if let Some(feed) = m.call.call.as_mut().and_then(|c| c.video.as_mut()) {
+            feed.go_threaded(waker.clone());
+        }
+        if let Some(feed) = m.call.prejoin.as_mut().and_then(|p| p.video.as_mut()) {
+            feed.go_threaded(waker.clone());
+        }
+        m.call.wake = Some(waker);
     }
 }
 

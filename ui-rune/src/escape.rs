@@ -50,7 +50,12 @@ impl Teams {
         // else the main one. The Files tab and the thread are the main
         // pane's; the thread closes from either (in the GPUI app, from the
         // main pane only, the thread's own keyboard closing nothing).
-        let pane = if self.composer(Pane::Thread).edit.focused && self.thread_open() {
+        // The meeting window has only the call's chat, and what is open
+        // over it.
+        let meeting = self.m.win() != crate::host::Win::Main;
+        let pane = if meeting {
+            Pane::Meeting
+        } else if self.composer(Pane::Thread).edit.focused && self.thread_open() {
             Pane::Thread
         } else if self.composer(Pane::Meeting).edit.focused && self.call_chat_shown() {
             // A call's chat beside its stage: its own edit, reply or
@@ -63,7 +68,7 @@ impl Teams {
             Some(Escape::Layer(layer))
         } else if self.search_open() {
             Some(Escape::Search)
-        } else if self.channel_files_open(Pane::Main) {
+        } else if !meeting && self.channel_files_open(Pane::Main) {
             Some(Escape::ChannelFiles(Pane::Main))
         } else if self.ui.layers.video_player.as_ref().is_some_and(|v| matches!(v.source, crate::video::Source::Share { .. })) {
             // Over the window it was a layer; this is the inline one (a
@@ -71,7 +76,7 @@ impl Teams {
             Some(Escape::InlineVideo)
         } else if self.in_compose_context(pane) {
             Some(Escape::ComposeContext(pane))
-        } else if self.thread_open() {
+        } else if !meeting && self.thread_open() {
             Some(Escape::OpenThread(Pane::Main))
         } else {
             None

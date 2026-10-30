@@ -8,8 +8,8 @@
 //! ([`Shared::write`], which takes the handle mutably). Inside one window
 //! the borrow checker keeps the two apart, as for a field; the windows
 //! take turns on the UI thread, so neither ever finds the other's borrow
-//! open. Each handle counts its window's writes, which is how the other
-//! window learns that what it drew has changed (`Teams::heard_sibling`).
+//! open. Each handle counts its window's writes; a window that changed the
+//! model announces it, and the other draws again (`windows.rs`).
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::rc::Rc;
@@ -51,12 +51,15 @@ struct Inner {
     model: RefCell<Model>,
     /// By [`Win`]: how many times its handle lent the model out to change.
     writes: [Cell<u64>; Win::COUNT],
+    /// By [`Win`]: how many times it announced a change the other window
+    /// draws.
+    changes: [Cell<u64>; Win::COUNT],
 }
 
 impl Shared {
     /// The main window's handle on `model`.
     pub fn new(model: Model) -> Shared {
-        Shared { inner: Rc::new(Inner { model: RefCell::new(model), writes: Default::default() }), win: Win::Main }
+        Shared { inner: Rc::new(Inner { model: RefCell::new(model), writes: Default::default(), changes: Default::default() }), win: Win::Main }
     }
 
     /// The model, to read.
@@ -84,6 +87,17 @@ impl Shared {
     /// How many writes window `win` has made.
     pub fn writes_by(&self, win: Win) -> u64 {
         self.inner.writes[win.ix()].get()
+    }
+
+    /// This window changed what the other one draws.
+    pub fn announce(&self) {
+        let changes = &self.inner.changes[self.win.ix()];
+        changes.set(changes.get() + 1);
+    }
+
+    /// How many changes window `win` has announced.
+    pub fn changes_by(&self, win: Win) -> u64 {
+        self.inner.changes[win.ix()].get()
     }
 
     /// Whether `other` is a handle on this same model.

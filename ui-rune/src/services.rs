@@ -126,6 +126,31 @@ impl Services {
     pub fn live(&self) -> bool {
         matches!(&self.backend, Backend::Online(online) if online.role == Role::Live)
     }
+
+    /// The meeting window's services beside these: the same client on the
+    /// same runtime, its results coming back through `app` (that
+    /// window's), the same cache read. The push channel, the notifier, the
+    /// badge and the MCP server stay this window's; its network is already
+    /// running, so the meeting window starts none.
+    pub fn sibling(&self, app: AppHandle<Teams>) -> Services {
+        let backend = match &self.backend {
+            Backend::Offline => Backend::Offline,
+            Backend::Online(online) => {
+                let mut sibling = Online::new(app, online.rt.clone(), online.client.clone(), online.role.clone());
+                sibling.started = true;
+                sibling.push_endpoint = online.push_endpoint.clone();
+                Backend::Online(sibling)
+            }
+        };
+        Services {
+            backend,
+            offline_mode: self.offline_mode,
+            cache: self.cache.clone(),
+            writes: Writes::default(),
+            desktop: Default::default(),
+            mcp: Default::default(),
+        }
+    }
 }
 
 /// A kind of write the window asks the client for. An observer's client
@@ -156,6 +181,7 @@ impl Writes {
 
 /// Where the cached sidebar and transcripts are read from. Nothing is ever
 /// written to either, but the live copy's prefs.json (`prefs::write`).
+#[derive(Clone)]
 pub enum Cache {
     /// A directory of cache files: the GPUI app's (teams-core's
     /// `store::cache_root`, `~/.cache/teams-client`). Only read, never

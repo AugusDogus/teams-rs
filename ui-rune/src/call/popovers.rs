@@ -22,7 +22,8 @@ const HEAD: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
 /// The open menu over its pill, if one is open.
 pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
-    let popover = s.ui.call.popover.as_ref()?;
+    let model = s.m.read();
+    let popover = model.call.ui.popover.as_ref()?;
     let (panel, anchor) = match popover {
         CallPopover::Devices(devices) => (devices_menu(call, devices, t), "call-mic-pill"),
         CallPopover::Camera => (camera_menu(s, t), "call-mic-pill"),
@@ -104,7 +105,7 @@ fn camera_menu(s: &Teams, t: &Look) -> El {
 fn video_panel(s: &Teams, call: &ActiveCall, preview: Option<&crate::call::video::Feed>, t: &Look) -> El {
     let sending = call.camera;
     let surface = if sending {
-        s.ui.call.video.slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone())
+        s.m.read().call.ui.video.slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone())
     } else {
         preview.and_then(|feed| feed.snapshot().slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone()))
     };
