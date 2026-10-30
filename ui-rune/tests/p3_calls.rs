@@ -192,3 +192,41 @@ fn the_backgrounds_model_stops_on_the_way_out_with_none_running() {
     teams_rune::call::live::stop_matting();
     teams_rune::call::live::stop_matting();
 }
+
+#[test]
+fn the_react_pickers_faces_are_wanted_as_it_opens_and_play_once_their_strips_are_in() {
+    use teams_rune::call::faces::{self, FLOAT_FACE, PICKER_FACE};
+    let (s, _) = calls::call_of(2);
+    let mut rt = shown(s);
+    // Animations play while the window has the focus.
+    rt.update(|s, _| s.ui.focused = true);
+    rt.update(|s, _| s.toggle_call_popover("reactions"));
+    settle(&mut rt);
+    // Each reaction's two strips asked for once (offline nothing goes out).
+    for size in [PICKER_FACE, FLOAT_FACE] {
+        assert!(!rt.state.m.media.anims.want_strip(&faces::pic("applause", size)), "already wanted at {size}");
+    }
+    let still = element(&rt, "call-react-applause");
+    // Its 50 pixel strip in: the picker's face plays it.
+    rt.update(|s, _| {
+        s.m.media.strip_fetched(&faces::pic("applause", PICKER_FACE), Ok(testing::art::emoji_strip(50, 8)));
+        s.m.media.wait_decoding();
+        s.take_decoded_pictures();
+    });
+    settle(&mut rt);
+    assert!(rt.state.m.media.animation(&faces::pic("applause", PICKER_FACE)).is_some(), "its frames are in");
+    let path = element(&rt, "call-react-applause").path;
+    let face = rt.elements().into_iter().find(|e| e.path.starts_with(&path) && e.role == "image" && e.label.as_deref() == Some("applause"));
+    assert!(face.is_some_and(|f| (f.rect[2] - PICKER_FACE).abs() < 0.5), "drawn from its strip, {PICKER_FACE} points");
+    assert_eq!(element(&rt, "call-react-applause").rect, still.rect, "in the same cell");
+    let first = rt.state.m.media.anims.frame(&faces::pic("applause", PICKER_FACE));
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_ne!(rt.state.m.media.anims.frame(&faces::pic("applause", PICKER_FACE)), first, "it plays while the picker shows");
+    // Sent: the float's face is the 100 pixel strip's, still until it is in.
+    tap(&mut rt, "call-react-applause");
+    settle(&mut rt);
+    assert!(rt.find("call-reaction-float").is_some());
+    assert!(rt.state.m.media.animation(&faces::pic("applause", FLOAT_FACE)).is_none());
+}

@@ -286,5 +286,6 @@ async fn fetch(client: &TeamsClient, pic: &Pic) -> anyhow::Result<Option<Vec<u8>
         Pic::Local(_) => Ok(None),
         // Through the shares API, up to the cap: none over it.
         Pic::SharedFile(url) => client.share_file(url, teams_model::preview::PreviewKind::Image.cap()).await.map(|(_, bytes)| bytes),
+        Pic::CallReaction(name, px) => client.fetch_public(&crate::call::faces::strip_url(name, *px)).await.map(Some),
     }
 }

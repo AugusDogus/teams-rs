@@ -148,6 +148,7 @@ impl Teams {
         call.reaction = Some((name.to_owned(), until));
         drop(m);
         self.m.write().call.ui.popover = None;
+        self.sync_call_reaction_faces();
     }
 
     /// Open the bar's menu `which`, or close it when it is the one open.
@@ -166,11 +167,19 @@ impl Teams {
             }
             _ => None,
         };
+        // The reactions' faces, animated (their strips wanted as it opens).
+        if which == "reactions" {
+            self.want_call_reaction_faces();
+        }
     }
 
     /// A press on the surface off the menus: the open one closes.
     pub fn close_call_popover(&mut self) {
+        let reactions = self.m.read().call.ui.popover.as_ref().is_some_and(|p| p.kind() == "reactions");
         self.m.write().call.ui.popover = None;
+        if reactions {
+            self.sync_call_reaction_faces();
+        }
     }
 
     /// A device picked from the microphone's menu.

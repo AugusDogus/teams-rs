@@ -28,6 +28,7 @@
 
 pub mod controls;
 pub mod devices;
+pub mod faces;
 pub mod incoming;
 pub mod link;
 #[cfg(feature = "calls")]
@@ -465,6 +466,7 @@ impl Teams {
     /// The call went (left here, or ended there): what lived with it goes.
     fn call_closed(&mut self) {
         self.m.write().call.ui = Default::default();
+        self.m.write().media.show_animations(crate::media::Region::CallReactions, Vec::new());
         self.close_call_chat();
         self.call_left_window();
         self.return_keyboard();
@@ -580,6 +582,7 @@ impl Teams {
         let now = self.ui.clock.now();
         let mut changed = false;
         let mut faces: Vec<String> = Vec::new();
+        let mut faces_changed = false;
         if let Some(pre) = self.m.write().call.prejoin.as_mut() {
             pre.tick();
         }
@@ -617,6 +620,7 @@ impl Teams {
             if call.reaction.as_ref().is_some_and(|(_, until)| now >= *until) {
                 call.reaction = None;
                 changed = true;
+                faces_changed = true;
             }
             call.clock.set(status_line(&call.status, call.is_meeting, call.connected_at.map(|t| (now - t).max(0.0) as u64)));
             changed |= call.light_rings();
@@ -631,6 +635,10 @@ impl Teams {
         }
         for face in faces {
             self.want_picture(&crate::media::Pic::Avatar(face));
+        }
+        // The float's face stops playing as it goes.
+        if faces_changed {
+            self.sync_call_reaction_faces();
         }
         // A meeting's chat comes once the call knows its thread.
         if self.call_chat_shown() && self.open_id(crate::state::Pane::Meeting).is_none() && self.call_chat_conv().is_some() {

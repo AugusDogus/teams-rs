@@ -78,6 +78,9 @@ pub enum Pic {
     /// through the shares API, at most teams-model's cap for a picture
     /// (none over it).
     SharedFile(String),
+    /// A call reaction's animated strip, by the reaction and its frames'
+    /// size in pixels (`call::faces`).
+    CallReaction(String, u32),
 }
 
 impl Pic {
@@ -100,6 +103,8 @@ impl Pic {
             Pic::FullMessage(oid) => Some(format!("msgimg-full-{oid}")),
             // A reaction's art, which for an emoji is the same CDN frame.
             Pic::Emoji(key) | Pic::CustomEmoji(key) | Pic::Reaction(key) => Some(format!("reaction-{key}")),
+            // The GPUI app's key for a call reaction's strip.
+            Pic::CallReaction(name, px) => Some(format!("callreact-{name}@{px}_anim_f")),
             // The GPUI app keeps a recording's thumbnail as a message's.
             Pic::RecordingThumb(oid) => Some(format!("msgimg-{oid}")),
             Pic::Remote(_) | Pic::LinkThumb(_) | Pic::VideoPoster(_) | Pic::Local(_) | Pic::SharedFile(_) => None,
@@ -127,7 +132,7 @@ impl Pic {
             Pic::Avatar(_) | Pic::FullMessage(_) | Pic::CustomEmoji(_) | Pic::VideoPoster(_) | Pic::Local(_) | Pic::SharedFile(_) => true,
             // An address this copy doesn't follow (see `load::fetch`).
             Pic::Remote(url) => !url.starts_with("https://"),
-            Pic::Message(_) | Pic::Emoji(_) | Pic::Reaction(_) | Pic::LinkThumb(_) | Pic::RecordingThumb(_) => false,
+            Pic::Message(_) | Pic::Emoji(_) | Pic::Reaction(_) | Pic::LinkThumb(_) | Pic::RecordingThumb(_) | Pic::CallReaction(..) => false,
         }
     }
 }
@@ -203,6 +208,8 @@ pub enum Region {
     Calendar,
     /// The Recordings view's cards and a recorded call's tiles.
     Recordings,
+    /// A call's reaction faces: the React picker's and the one floating.
+    CallReactions,
 }
 
 /// The pictures, as far as they have come.

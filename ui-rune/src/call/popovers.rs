@@ -161,7 +161,7 @@ fn reactions(s: &Teams, t: &Look) -> El {
             .center()
             .hover(t.overlay)
             .cursor(Cursor::Pointer)
-            .child(crate::reactions::chips::face(name, 24.0, &s.m.read().emoji, &s.m.read().media, t))
+            .child(crate::call::faces::face(s, name, crate::call::faces::PICKER_FACE, t))
             .on_press(move |s: &mut Teams| s.react_on_call(name))
     });
     crate::menu::glass(t, row().key("call-reactions").padding(6.0).gap(4.0).radius(12.0)).children(faces)
@@ -176,6 +176,6 @@ pub fn float(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
             .key("call-reaction-float")
             .pin(Some(24.0), None, None, Some(24.0))
             .transition(crate::motion::pop_in(0.0, 12.0))
-            .child(crate::reactions::chips::face(name, 56.0, &s.m.read().emoji, &s.m.read().media, t)),
+            .child(crate::call::faces::face(s, name, crate::call::faces::FLOAT_FACE, t)),
     )
 }
