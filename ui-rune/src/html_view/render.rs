@@ -236,7 +236,9 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
                 strikes.push((range.start, range.end, None));
                 continue;
             }
-            Mark::Code => span.mono().size(style.size - 1.0).color(look.msg.code_text).bg(look.msg.code_bg, 2.0),
+            // In the body's own font, as the GPUI app's inline code (a
+            // highlight: its colour and ground, no family of its own).
+            Mark::Code => span.color(look.msg.code_text).bg(look.msg.code_bg, 2.0),
             Mark::Link(href) => {
                 links.push(Link::new(range.clone(), href.clone()));
                 span.color(accent).underline(accent)
