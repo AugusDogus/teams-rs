@@ -1,0 +1,220 @@
+//! The call's stage, as the GPUI app's `render_call_overlay` and
+//! `call_tile` draw it: a tile per person in the call (us first), in rows
+//! of teams-model's [`TileLayout`] columns, centred; each a rounded card
+//! with their video, or their face and name, their name in a pill over the
+//! video, a mark while their microphone is off, ringed in the accent while
+//! they talk (a `Live` the call's tick sets, so talking never runs the
+//! view). With a screen shared (someone else's, or ours as sent) the
+//! screen takes the stage, letterboxed (`teams_model::call::share_stage`
+//! and `letterbox`), the wheel or a pinch zooming about the pointer, a
+//! drag panning and a double click toggling the fit and twice it, and the
+//! tiles go to a strip of small ones under it.
+
+use rune::{Color, Cursor, Drag, El, Live, Phase, SurfaceFit, TextStyle, Tx, col, el, icon, row, text};
+use teams_model::call::{TILE_GAP, TileLayout, letterbox, share_stage};
+
+use crate::call::video::{Board, LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE, SlotVideo};
+use crate::call::{ActiveCall, ME};
+use crate::icons;
+use crate::look::{self, Look};
+use crate::media::Pic;
+use crate::state::Teams;
+
+const SHARER: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+
+/// One person on the stage.
+pub struct Tile<'a> {
+    pub name: String,
+    /// Their participant id (or a stand-in), for the avatar's hue and the
+    /// tile's key.
+    pub id: String,
+    /// Their user object id, for the avatar's picture.
+    pub user_id: Option<String>,
+    pub is_me: bool,
+    pub muted: bool,
+    pub ring: Option<&'a Live<f32>>,
+    pub video: Option<&'a SlotVideo>,
+}
+
+/// The tiles of `call`, us first: our own tile while the roster doesn't
+/// have us yet, then everyone active.
+pub fn tiles<'a>(s: &Teams, call: &'a ActiveCall, board: &'a Board) -> Vec<Tile<'a>> {
+    let mut people: Vec<_> = call.roster.iter().filter(|p| p.active).collect();
+    people.sort_by_key(|p| !call.is_me(p));
+    let mut out = Vec::new();
+    if !people.iter().any(|p| call.is_me(p)) {
+        out.push(Tile {
+            name: s.m.me.name.clone(),
+            id: s.m.me.id.clone(),
+            user_id: Some(s.m.me.id.clone()),
+            is_me: true,
+            muted: call.muted,
+            ring: call.rings.get(ME),
+            video: board.slots.get(&LOCAL_PREVIEW),
+        });
+    }
+    for p in people {
+        let is_me = call.is_me(p);
+        // Remote video sits on the slot subscribed for them; our own tile
+        // shows the local preview, or our other device's camera when it's
+        // the one sending.
+        let slot = p.video_slot.and_then(|slot| board.slots.get(&slot));
+        let video = if is_me { board.slots.get(&LOCAL_PREVIEW).or(slot) } else { slot };
+        out.push(Tile {
+            name: p.name.clone(),
+            id: p.id.clone(),
+            user_id: p.user_id().map(str::to_owned),
+            is_me,
+            // Our mute is what we set; theirs is what the roster reports.
+            muted: if is_me { call.muted } else { p.muted },
+            ring: call.rings.get(if is_me { ME } else { p.id.as_str() }),
+            video,
+        });
+    }
+    out
+}
+
+/// The slot on the stage: someone else's screen, else ours as sent.
+pub fn stage_slot(board: &Board) -> Option<usize> {
+    [REMOTE_SHARE, LOCAL_SHARE].into_iter().find(|s| board.slots.contains_key(s))
+}
+
+/// The stage: the shared screen when there is one, the tiles, the share's
+/// starting line; `size` is the window's, `panel_w` the side panel's.
+pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look) -> El {
+    let board = &s.ui.call.video;
+    let tiles = tiles(s, call, board);
+    let stage = stage_slot(board);
+    let layout = TileLayout::new(tiles.len(), stage.is_some(), None);
+    let mut col_ = col().key("call-stage").grow(1.0).min_w(0.0).h_full().clip_rounded(0.0).items_center().justify_center().gap(16.0).padding(24.0);
+    if let Some(slot) = stage {
+        col_ = col_.child(share(s, call, slot, layout.w, size, panel_w, t));
+    } else if call.sharing {
+        col_ = col_.child(text("Starting your screen share…").key("call-share-starting").font(look::SMALL).color(t.secondary));
+    }
+    let rows = layout.rows(tiles.len());
+    let mut tiles = tiles.into_iter();
+    let grid = col().key("call-grid").gap(TILE_GAP).items_center().children(rows.into_iter().map(|n| row().gap(TILE_GAP).children(tiles.by_ref().take(n).map(|tile| tile_el(s, tile, &layout, t)))));
+    col_.child(grid)
+}
+
+/// One tile, as the GPUI app's `call_tile`.
+pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
+    let Tile { name, id, user_id, is_me, muted, ring, video } = tile;
+    // Kept inside the tile: a long name is cut short, "(You)" stays.
+    let mut label = row().gap(4.0).items_center().min_w(0.0).child(text(name.clone()).font(if layout.small { look::META } else { look::LABEL }).color(t.text).truncate().shrink());
+    if is_me {
+        label = label.child(text("(You)").font(if layout.small { look::META } else { look::LABEL }).color(t.secondary));
+    }
+    let label = row().max_w(layout.w - 20.0).px(6.0).gap(6.0).items_center().child(label).children(muted.then(|| icon(&icons::MIC_OFF, 13.0).key(format!("call-tile-muted-{id}")).color(t.danger)));
+    let base = el().key(format!("call-tile-{id}")).size(layout.w, layout.h()).radius(12.0).fill(t.canvas).border(2.0, t.border).clip_rounded(12.0);
+    let body = match video {
+        Some(v) => base
+            // Inside the tile's border, carrying its inner radius.
+            .child(el().key(format!("call-tile-video-{id}")).pin(Some(2.0), Some(2.0), Some(2.0), Some(2.0)).radius(10.0).native_surface(&v.surface, SurfaceFit::Fill))
+            .child(row().pin(Some(10.0), None, None, Some(8.0)).py(3.0).radius(6.0).fill(Color::BLACK.alpha(0.55)).child(label)),
+        None => {
+            let picture = user_id.as_ref().and_then(|u| s.m.media.picture(&Pic::Avatar(u.clone())));
+            let face = crate::avatar::person(&name, &id, picture.as_ref(), layout.avatar);
+            let inner = col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().gap(if layout.small { 4.0 } else { 10.0 }).child(face).child(label);
+            base.child(inner)
+        }
+    };
+    // The ring over the hairline, lit while they talk.
+    let lit = el().key(format!("call-tile-ring-{id}")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(12.0).border(2.0, t.accent).inert();
+    let lit = match ring {
+        Some(live) => lit.live_opacity(live),
+        None => lit.opacity(0.0),
+    };
+    body.child(lit)
+}
+
+/// The shared screen in `slot`, letterboxed in what the surface leaves
+/// it, zoomed and panned as the viewer has it.
+fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2], panel_w: f32, t: &Look) -> El {
+    let board = &s.ui.call.video;
+    let Some(video) = board.slots.get(&slot) else { return el() };
+    let (stage_w, stage_h) = share_stage((size[0], size[1]), panel_w, strip_w);
+    let (fw, fh) = (video.size.0 as f32, video.size.1 as f32);
+    let scale = letterbox((fw, fh), (stage_w, stage_h));
+    let view = s.ui.call.share_view;
+    let (w, h) = (fw * scale * view.zoom, fh * scale * view.zoom);
+    // Centred in the stage, then panned.
+    let left = (stage_w - w) / 2.0 + view.pan.0;
+    let top = (stage_h - h) / 2.0 + view.pan.1;
+    // Whose screen this is: ours as sent, or the one in the roster with a
+    // share source.
+    let sharer = if slot == LOCAL_SHARE {
+        "You are sharing your screen".to_owned()
+    } else {
+        call.roster.iter().find(|p| !call.is_me(p) && p.share_source.is_some()).map(|p| format!("{} is sharing", p.name)).unwrap_or_else(|| "Shared screen".to_owned())
+    };
+    let cursor = if view.dragging() {
+        Cursor::Grabbing
+    } else if view.zoomed() {
+        Cursor::Grab
+    } else {
+        Cursor::Default
+    };
+    // The wheel's and a press's points are the stage's own (from its
+    // top-left), so the box zoomed in is the stage at the origin.
+    let (origin, boxed) = ((0.0, 0.0), (stage_w, stage_h));
+    let picture = el()
+        .key("share-picture")
+        .size(w, h)
+        .pin(Some(left), Some(top), None, None)
+        .radius(12.0)
+        .native_surface(&video.surface, SurfaceFit::Fill)
+        .cursor(cursor)
+        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| {
+            s.share_drag(d, (left, top));
+            tx.instant();
+        })
+        .on_double_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            let at = s.ui.call.share_pressed_at;
+            s.ui.call.share_view.toggle(at, origin, boxed);
+            tx.instant();
+        });
+    el().key("share-stage")
+        .w(stage_w)
+        .h(stage_h)
+        .radius(12.0)
+        .fill(Color::BLACK)
+        .clip_rounded(12.0)
+        .on_wheel(move |s: &mut Teams, e, tx| {
+            s.share_wheel(e.dy, (e.x, e.y), origin, boxed);
+            tx.instant();
+            true
+        })
+        .on_magnify(move |s: &mut Teams, e, tx| {
+            s.share_pinch(e.delta, (e.x, e.y), origin, boxed);
+            tx.instant();
+            true
+        })
+        .child(picture)
+        .child(row().key("share-sharer").pin(Some(10.0), Some(10.0), None, None).px(8.0).py(3.0).radius(6.0).fill(t.overlay_strong).child(text(sharer).key("share-sharer-text").font(SHARER).color(t.text)))
+}
+
+impl Teams {
+    /// A drag on the shared screen: it pans while zoomed; a press notes
+    /// where it landed in the stage (the picture's `origin` there plus the
+    /// press in it), for a double click.
+    fn share_drag(&mut self, d: &Drag, origin: (f32, f32)) {
+        let view = &mut self.ui.call.share_view;
+        match d.phase {
+            Phase::Down => {
+                self.ui.call.share_pressed_at = (origin.0 + d.x, origin.1 + d.y);
+                if view.zoomed() {
+                    view.begin_drag((0.0, 0.0));
+                }
+            }
+            Phase::Move => {
+                view.drag_to((d.dx, d.dy));
+            }
+            Phase::Up => {
+                view.end_drag();
+                view.dragged = false;
+            }
+        }
+    }
+}

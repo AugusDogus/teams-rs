@@ -1,0 +1,380 @@
+//! Calls in the main window, over a stand-in that connects to nothing
+//! (`call::link::FakeDialer`, `FakeCall`): the gate (an observer and an
+//! offline window join nothing), the pre-join screen, the stage's tiles
+//! laid out as the GPUI app's for 1 to 9 people, a shared screen, the
+//! controls and their shortcuts, the side panel and its edge, a call
+//! ringing and its repeat, a call ended from the other side, and video
+//! from a synthetic source on the tiles' surfaces.
+
+use rune::{Key, Mods, Runtime};
+use teams_model::call::TileLayout;
+use teams_rune::call::controls::CallSide;
+use teams_rune::call::link::{Asked, CallStatus, JoinTarget};
+use teams_rune::call::{CallSound, DevicePicker};
+use teams_rune::testing::calls::{self, MEETING_URL};
+use teams_rune::testing::{self, element, fixtures, keys, settle, tap};
+use teams_rune::{Held, Pane, Teams};
+
+const CTRL_SHIFT: Mods = Mods { shift: true, cmd: true, alt: false, ctrl: true, logo: false };
+
+fn shown(s: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    rt
+}
+
+/// Frames until the clock reads `t`.
+fn run_to(rt: &mut Runtime<Teams>, t: f64) {
+    while rt.state.ui.clock.now() < t {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// Frames for `secs` seconds of the clock, 60 a second.
+fn run_for(rt: &mut Runtime<Teams>, secs: f64) {
+    for _ in 0..(secs * 60.0).round() as usize {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn tiles(rt: &Runtime<Teams>) -> Vec<testing_rect::Tile> {
+    keys(rt, "call-tile-").into_iter().filter(|k| !k.contains("-video-") && !k.contains("-ring-") && !k.contains("-muted-")).map(|k| testing_rect::Tile { rect: element(rt, &k).rect, key: k }).collect()
+}
+
+mod testing_rect {
+    pub struct Tile {
+        pub key: String,
+        pub rect: [f32; 4],
+    }
+}
+
+#[test]
+fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
+    // Offline, with no way to join: the notice, no pre-join screen.
+    let mut s = fixtures();
+    s.start_call(MEETING_URL, None);
+    assert!(s.m.call.prejoin.is_none());
+    assert_eq!(s.notice_text(), Some(Held::Offline.notice("Joining a meeting").as_str()));
+    // An observer beside teams-client, a stand-in dialer in place: the
+    // gate holds before anything reaches it, so no preview or join starts.
+    let (with_dialer, dialer) = calls::calling(3);
+    let (mut s, _runtime) = testing::as_observer(with_dialer);
+    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    s.start_direct_call("fx-mira", None);
+    assert!(s.m.call.prejoin.is_none() && s.m.call.call.is_none());
+    assert_eq!(s.notice_text(), Some(Held::Observer.notice("Calling someone").as_str()));
+    assert!(dialer.previews.lock().map(|p| p.is_empty()).unwrap_or(false), "no microphone or camera was opened");
+    assert!(dialer.calls().is_empty(), "nothing was joined");
+    // A ring in an observer's window (as a test can put one there) neither
+    // rings nor is answered.
+    let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
+    s.on_incoming_call("fx-call".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), ring.clone());
+    s.accept_incoming();
+    assert!(s.m.call.incoming.is_none() && s.m.call.call.is_none());
+    assert!(ring.asked().is_empty());
+}
+
+#[test]
+fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
+    let (s, dialer) = calls::prejoin();
+    let mut rt = shown(s);
+    assert_eq!(element(&rt, "prejoin-title").text.as_deref(), Some("Fixture stand-up"));
+    assert!(!rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.mic_on), "the microphone starts off, as the GPUI app's");
+    tap(&mut rt, "prejoin-mic");
+    assert!(rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.mic_on));
+    assert_eq!(dialer.previews.lock().map(|p| p.len()).unwrap_or(0), 2, "the preview restarts for the switch");
+    // A row's list: open, pick, closed.
+    tap(&mut rt, "prejoin-dev-Microphone");
+    settle(&mut rt);
+    assert!(rt.find("prejoin-list-Microphone").is_some());
+    tap(&mut rt, "prejoin-opt-Microphone-fx-headset-mic");
+    settle(&mut rt);
+    assert!(rt.find("prejoin-list-Microphone").is_none());
+    assert_eq!(rt.state.m.call.prejoin.as_ref().and_then(|p| p.mic_device.as_deref()), Some("fx-headset-mic"));
+    // Escape closes an open list first, the screen next.
+    rt.update(|s, _| s.prejoin_toggle_picker(DevicePicker::Speaker));
+    testing::press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.picker.is_none()), "the list closed, the screen stays");
+    // Enter joins with what was chosen.
+    testing::press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    let choices = dialer.choices();
+    assert_eq!(choices.len(), 1);
+    let (target, choice) = &choices[0];
+    assert_eq!(target, &JoinTarget::Link(MEETING_URL.to_owned()));
+    assert_eq!((choice.muted, choice.mic.as_deref(), choice.camera.is_some()), (false, Some("fx-headset-mic"), false));
+    assert!(rt.find("call-surface").is_some() && rt.find("prejoin-card").is_none());
+    assert_eq!(element(&rt, "call-clock").text.as_deref(), Some("Connecting…"));
+}
+
+#[test]
+fn tiles_are_laid_out_as_the_gpui_apps_for_one_to_nine_people() {
+    for n in 1..=9 {
+        let (s, _) = calls::call_of(n);
+        let rt = shown(s);
+        let tiles = tiles(&rt);
+        assert_eq!(tiles.len(), n, "{n} people, {n} tiles: {:?}", tiles.iter().map(|t| &t.key).collect::<Vec<_>>());
+        let layout = TileLayout::new(n, false, None);
+        for t in &tiles {
+            assert!((t.rect[2] - layout.w).abs() < 0.5 && (t.rect[3] - layout.h()).abs() < 0.5, "{n}: a tile {:?} is the layout's {}x{}", t.rect, layout.w, layout.h());
+        }
+        // Rows of the layout's columns, top first, each row centred on the
+        // stage.
+        let mut ys: Vec<f32> = tiles.iter().map(|t| t.rect[1]).collect();
+        ys.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        let per_row: Vec<usize> = ys.iter().map(|y| tiles.iter().filter(|t| (t.rect[1] - y).abs() < 0.5).count()).collect();
+        assert_eq!(per_row, layout.rows(n), "{n} people");
+        let stage = element(&rt, "call-stage").rect;
+        let centre = stage[0] + stage[2] / 2.0;
+        let last: Vec<&testing_rect::Tile> = tiles.iter().filter(|t| (t.rect[1] - ys[ys.len() - 1]).abs() < 0.5).collect();
+        let (left, right) = (last[0].rect[0], last[last.len() - 1].rect[0] + layout.w);
+        assert!(((left + right) / 2.0 - centre).abs() < 1.0, "{n}: the last row is centred");
+    }
+    // Us first, then the others; muted marks on those muted.
+    let (s, _) = calls::call_of(4);
+    let rt = shown(s);
+    assert_eq!(tiles(&rt)[0].key, "call-tile-8:orgid:fx-me");
+    assert!(rt.find("call-tile-muted-8:orgid:fx-lena").is_some() && rt.find("call-tile-muted-8:orgid:fx-mira").is_none());
+}
+
+#[test]
+fn a_shared_screen_takes_the_stage_letterboxed_and_the_tiles_go_to_a_strip() {
+    let (mut s, call) = calls::call_of(4);
+    calls::share_from(&mut s, &call);
+    let mut rt = shown(s);
+    let stage = element(&rt, "share-stage").rect;
+    let picture = element(&rt, "share-picture").rect;
+    // 16:9 in the stage, as wide or as tall as it, centred.
+    assert!((picture[2] / picture[3] - 16.0 / 9.0).abs() < 0.01, "{picture:?}");
+    assert!(((picture[2] - stage[2]).abs() < 0.5) || ((picture[3] - stage[3]).abs() < 0.5), "fitted: {picture:?} in {stage:?}");
+    assert!((picture[0] + picture[2] / 2.0 - (stage[0] + stage[2] / 2.0)).abs() < 1.0);
+    assert_eq!(element(&rt, "share-sharer-text").text.as_deref(), Some("Mira Okafor is sharing"));
+    let strip = TileLayout::new(4, true, None);
+    for t in tiles(&rt) {
+        assert!((t.rect[2] - strip.w).abs() < 0.5, "a strip tile {:?}", t.rect);
+    }
+    // The wheel over it zooms the share (not the tiles' column under it),
+    // and the picture grows about the pointer.
+    let (x, y) = (stage[0] + stage[2] / 2.0, stage[1] + stage[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.wheel_event(rune::WheelEvent::new(0.0, 100.0).at(x, y));
+    settle(&mut rt);
+    let view = rt.state.ui.call.share_view;
+    assert!(view.zoomed(), "zoomed");
+    let zoomed = element(&rt, "share-picture").rect;
+    assert!(zoomed[2] > picture[2] && (zoomed[0] + zoomed[2] / 2.0 - x).abs() < 1.0, "grown about the pointer: {zoomed:?}");
+}
+
+#[test]
+fn the_controls_change_the_call_and_say_so_on_the_bar() {
+    let (s, call) = calls::call_of(3);
+    let mut rt = shown(s);
+    // Joined muted (the pre-join screen's microphone starts off): our
+    // tile says so until the microphone's button turns it on.
+    assert!(rt.find("call-tile-muted-8:orgid:fx-me").is_some(), "our tile says the microphone is off");
+    tap(&mut rt, "call-mic");
+    assert!(rt.state.m.call.call.as_ref().is_some_and(|c| !c.muted));
+    settle(&mut rt);
+    assert!(rt.find("call-tile-muted-8:orgid:fx-me").is_none());
+    tap(&mut rt, "call-video");
+    tap(&mut rt, "call-share");
+    settle(&mut rt);
+    assert_eq!(call.asked(), vec![Asked::Muted(false), Asked::Camera(Some(teams_model::call::Background::Off)), Asked::Share(true)]);
+    // A share whose picker was cancelled: the button gives up two
+    // seconds after it was asked for.
+    let asked = rt.state.m.call.call.as_ref().and_then(|c| c.share_asked).unwrap_or_default();
+    call.with(|c| c.sharing = false);
+    run_to(&mut rt, asked + 1.8);
+    assert!(rt.state.m.call.call.as_ref().is_some_and(|c| c.sharing), "still starting");
+    run_to(&mut rt, asked + 2.2);
+    assert!(rt.state.m.call.call.as_ref().is_some_and(|c| !c.sharing), "given up");
+    // The microphone's menu: a device picked goes to the call.
+    tap(&mut rt, "call-mic-more");
+    settle(&mut rt);
+    assert_eq!(rt.state.call_popover(), Some("devices"));
+    tap(&mut rt, "call-dev-Microphone-fx-usb-mic");
+    settle(&mut rt);
+    assert_eq!(rt.state.call_popover(), None);
+    assert_eq!(call.asked().last(), Some(&Asked::Devices(Some("fx-usb-mic".into()), None)));
+    // One menu at a time; a press off it closes it.
+    tap(&mut rt, "call-video-more");
+    tap(&mut rt, "call-react");
+    settle(&mut rt);
+    assert_eq!(rt.state.call_popover(), Some("reactions"));
+    tap(&mut rt, "call-react-heart");
+    settle(&mut rt);
+    assert_eq!(call.asked().last(), Some(&Asked::React("heart".into())));
+    assert!(rt.find("call-reaction-float").is_some());
+    let until = rt.state.m.call.call.as_ref().and_then(|c| c.reaction.as_ref().map(|r| r.1)).unwrap_or_default();
+    let sent = until - teams_rune::call::REACTION_SHOWN;
+    assert!(rt.state.ui.clock.now() - sent < 1.0, "sent when pressed");
+    run_to(&mut rt, until - 0.1);
+    assert!(rt.find("call-reaction-float").is_some());
+    run_to(&mut rt, until + 0.1);
+    assert!(rt.find("call-reaction-float").is_none(), "the reaction floats three seconds");
+    tap(&mut rt, "call-mic-more");
+    tap(&mut rt, "call-stage");
+    settle(&mut rt);
+    assert_eq!(rt.state.call_popover(), None, "a press on the stage closes the menu");
+    // Leave: the call is left, the meeting's leaving sound, the surface gone.
+    tap(&mut rt, "call-leave");
+    settle(&mut rt);
+    assert_eq!(call.asked().last(), Some(&Asked::Leave));
+    assert!(rt.find("call-surface").is_none());
+    assert_eq!(rt.state.m.call.sounds.played.last(), Some(&CallSound::MeetingLeave));
+}
+
+#[test]
+fn the_shortcuts_mute_turn_the_camera_and_hang_up_only_in_a_call() {
+    let (s, call) = calls::call_of(2);
+    let mut rt = shown(s);
+    // Joined with the microphone off, as the pre-join screen starts it.
+    assert!(rt.state.m.call.call.as_ref().is_some_and(|c| c.muted));
+    testing::press(&mut rt, Key::Command('m'), CTRL_SHIFT);
+    testing::press(&mut rt, Key::Command('o'), CTRL_SHIFT);
+    testing::press(&mut rt, Key::Command('m'), CTRL_SHIFT);
+    assert_eq!(call.asked(), vec![Asked::Muted(false), Asked::Camera(Some(teams_model::call::Background::Off)), Asked::Muted(true)]);
+    // Without Shift, Ctrl+M is nobody's here.
+    testing::press(&mut rt, Key::Command('m'), Mods { shift: false, ..CTRL_SHIFT });
+    assert_eq!(call.asked().len(), 3);
+    testing::press(&mut rt, Key::Command('h'), CTRL_SHIFT);
+    settle(&mut rt);
+    assert_eq!(call.asked().last(), Some(&Asked::Leave));
+    assert!(rt.state.m.call.call.is_none());
+    // With no call, they do nothing.
+    testing::press(&mut rt, Key::Command('h'), CTRL_SHIFT);
+    assert_eq!(call.asked().len(), 4);
+}
+
+#[test]
+fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
+    let (s, _) = calls::call_of(4);
+    let mut rt = shown(s);
+    tap(&mut rt, "call-people-count");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.call.side, Some(CallSide::People));
+    assert_eq!(element(&rt, "call-people-count-line").text.as_deref(), Some("In this meeting (4)"));
+    assert_eq!(keys(&rt, "call-person-").len(), 4);
+    let w0 = element(&rt, "call-side-participants").rect[2];
+    assert!((w0 - 380.0).abs() < 0.5, "the GPUI app's width at first: {w0}");
+    // Left widens it; past its limit it stops at 640.
+    drag(&mut rt, "call-side-resize", -60.0);
+    assert!((element(&rt, "call-side-participants").rect[2] - 440.0).abs() < 0.5);
+    assert_eq!(rt.state.m.prefs.call_panel_w, 440.0, "kept as a setting when the drag ends");
+    drag(&mut rt, "call-side-resize", -900.0);
+    assert_eq!(rt.state.ui.call.panel_w, 640.0);
+    drag(&mut rt, "call-side-resize", 900.0);
+    assert_eq!(rt.state.ui.call.panel_w, 300.0);
+    // The chat's switch takes the people's place; the chat is the
+    // meeting's, in the meeting pane, the main pane as it was.
+    let main = rt.state.open_id(Pane::Main).map(str::to_owned);
+    tap(&mut rt, "call-chat");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.call.side, Some(CallSide::Chat));
+    assert_eq!(rt.state.open_id(Pane::Meeting), Some(calls::MEETING_THREAD));
+    assert_eq!(rt.state.open_id(Pane::Main).map(str::to_owned), main);
+    assert!(rt.state.composer(Pane::Meeting).edit.focused, "its box takes the keyboard");
+    tap(&mut rt, "call-chat-close");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.call.side, None);
+    // Messages to it from others while closed are counted on its button.
+    rt.update(|s, _| {
+        s.note_call_chat_push(calls::MEETING_THREAD, "8:orgid:fx-mira");
+        s.note_call_chat_push(calls::MEETING_THREAD, "8:orgid:fx-me");
+        s.note_call_chat_push("19:elsewhere@thread.v2", "8:orgid:fx-mira");
+    });
+    settle(&mut rt);
+    assert_eq!(element(&rt, "call-chat-unseen-count").text.as_deref(), Some("1"), "one from someone else to the call's chat");
+}
+
+#[test]
+fn a_ringing_call_rings_again_after_its_tone_until_answered_or_given_up() {
+    let (s, call) = calls::ringing();
+    let mut rt = shown(s);
+    assert_eq!(element(&rt, "incoming-caller").text.as_deref(), Some("Mira Okafor"));
+    assert_eq!(rt.state.m.call.sounds.played, vec![CallSound::Ring]);
+    // It rang at 0 on the clock: again after the tone (3 s until its
+    // sound has loaded) and the 0.6 s gap.
+    run_to(&mut rt, 3.5);
+    assert_eq!(rt.state.m.call.sounds.played.len(), 1);
+    run_to(&mut rt, 3.65);
+    assert_eq!(rt.state.m.call.sounds.played.len(), 2, "rang again at 3.6 s");
+    run_to(&mut rt, 7.25);
+    assert_eq!(rt.state.m.call.sounds.played.len(), 3);
+    // The caller gives up: the card goes, the ring stops.
+    call.with(|c| c.status = Some(CallStatus::Ended));
+    run_for(&mut rt, 0.2);
+    assert!(rt.find("incoming-call").is_none());
+    run_for(&mut rt, 4.0);
+    assert_eq!(rt.state.m.call.sounds.played.len(), 3);
+
+    // Answered: the call's surface, its chat the 1:1.
+    let (s, call) = calls::ringing();
+    let mut rt = shown(s);
+    tap(&mut rt, "incoming-accept");
+    settle(&mut rt);
+    assert_eq!(call.asked(), vec![Asked::Accept]);
+    assert!(rt.find("call-surface").is_some() && rt.find("incoming-call").is_none());
+    assert_eq!(rt.state.call_chat_conv().as_deref(), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
+    // Declined.
+    let (s, call) = calls::ringing();
+    let mut rt = shown(s);
+    tap(&mut rt, "incoming-decline");
+    settle(&mut rt);
+    assert_eq!(call.asked(), vec![Asked::Reject]);
+    assert!(rt.find("incoming-call").is_none());
+}
+
+#[test]
+fn a_call_ended_or_failed_there_takes_the_surface_down_and_says_so() {
+    let (s, call) = calls::call_of(3);
+    let mut rt = shown(s);
+    run_for(&mut rt, 1.1);
+    assert_eq!(element(&rt, "call-clock").text.as_deref(), Some("0:01"));
+    assert_eq!(rt.state.m.call.sounds.played, vec![CallSound::MeetingJoin]);
+    call.with(|c| c.status = Some(CallStatus::Failed("the media never connected".into())));
+    run_for(&mut rt, 0.1);
+    settle(&mut rt);
+    assert!(rt.find("call-surface").is_none());
+    assert_eq!(rt.state.notice_text(), Some("Call failed: the media never connected"));
+    assert_eq!(rt.state.m.call.sounds.played.last(), Some(&CallSound::CallEnded));
+}
+
+#[test]
+fn a_synthetic_source_feeds_every_tile_its_own_surface() {
+    let (mut s, call) = calls::call_of(6);
+    calls::synthetic_video(&mut s, &call, (640, 360));
+    let mut rt = shown(s);
+    assert_eq!(keys(&rt, "call-tile-video-").len(), 6, "six tiles draw video");
+    assert_eq!(rt.surfaces.len(), 6, "one surface each");
+    let board = &rt.state.ui.call.video;
+    assert_eq!(board.slots.len(), 6);
+    assert!(board.slots.values().all(|v| v.size == (640, 360) && v.surface.last_error().is_none()));
+    // A source going takes its tile back to the face.
+    call.with(|c| c.source = None);
+    run_for(&mut rt, 0.1);
+    settle(&mut rt);
+    assert!(keys(&rt, "call-tile-video-").is_empty());
+}
+
+#[test]
+fn a_running_meetings_chat_shows_its_clock_and_join_held_offline() {
+    let mut s = fixtures();
+    s.m.me = testing::fixture_me();
+    let mut rt = shown(s);
+    rt.update(|s, _| s.start_live_call(MEETING_URL));
+    assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Joining a meeting").as_str()));
+}
+
+/// A drag of the edge keyed `key` by `dx`, in ten steps.
+fn drag(rt: &mut Runtime<Teams>, key: &str, dx: f32) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x + dx * step as f32 / 10.0, y);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x + dx, y);
+    settle(rt);
+}

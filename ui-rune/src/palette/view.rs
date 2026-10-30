@@ -34,6 +34,7 @@ pub fn view(s: &Teams) -> Option<El> {
         SearchMode::Forward(_) => Some("Forward to"),
         SearchMode::Status => Some("Set status"),
         SearchMode::AddMember(_) => Some("Add people"),
+        SearchMode::AddToCall => Some("Add to call"),
     };
 
     let mut rows = col().key("palette-rows").w_full().padding(6.0).gap(1.0);
@@ -48,7 +49,7 @@ pub fn view(s: &Teams) -> Option<El> {
             flat += 1;
         }
     }
-    let people_mode = matches!(p.mode, SearchMode::People | SearchMode::AddMember(_) | SearchMode::NewGroup);
+    let people_mode = matches!(p.mode, SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup);
     if total == 0 && p.in_flight > 0 {
         rows = rows.child(row().key("palette-searching").padding(16.0).gap(8.0).items_center().child(spinner(13.0, &t)).child(text("Searching…").font(menu::ROW).color(t.tertiary)));
     } else if total == 0 {

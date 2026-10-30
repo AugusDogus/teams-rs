@@ -1,0 +1,306 @@
+//! The call's controls, as the GPUI app's bar has them: mute, the camera,
+//! the screen share, a reaction, leave; each pill's menu (the microphone's
+//! devices, the camera's backgrounds and its preview, the reactions), one
+//! open at a time; the side panel's switches (the people, a meeting's
+//! notes, the chat), one panel at a time; and the shortcuts while a call
+//! runs: Ctrl+Shift+M mutes, Ctrl+Shift+O turns the camera, Ctrl+Shift+H
+//! hangs up.
+
+use std::sync::Arc;
+
+use rune::{Key, KeyEvent, Tx};
+use teams_model::call::Background;
+use teams_model::resize::SidePanel;
+use teams_model::zoom::ZoomPan;
+
+use crate::call::link::{Devices, Preview};
+use crate::call::video::{self, Board};
+use crate::call::{CallLink, DevicePicker, REACTION_SHOWN};
+use crate::state::Teams;
+
+/// How far the shared screen zooms past its fit (the GPUI app's 8x).
+pub const SHARE_MAX_ZOOM: f32 = 8.0;
+
+/// The call surface's own state.
+pub struct CallUi {
+    /// The panel beside the stage.
+    pub side: Option<CallSide>,
+    /// The bar's menu open.
+    pub popover: Option<CallPopover>,
+    /// The side panel's width: prefs.json's, then as dragged.
+    pub panel_w: f32,
+    /// The viewer's look at a shared screen.
+    pub share_view: ZoomPan,
+    /// Where a press on the shared screen landed, for its double click.
+    pub share_pressed_at: (f32, f32),
+    /// The video's sources as the window last copied them.
+    pub video: Board,
+    /// The meeting's notes, once asked for.
+    pub notes: Option<crate::call::side::CallNotes>,
+}
+
+impl Default for CallUi {
+    fn default() -> Self {
+        CallUi { side: None, popover: None, panel_w: crate::call::CALL_PANEL_W, share_view: ZoomPan::new(SHARE_MAX_ZOOM), share_pressed_at: (0., 0.), video: Board::default(), notes: None }
+    }
+}
+
+/// Which panel is beside the stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallSide {
+    Chat,
+    People,
+    Notes,
+}
+
+/// Which of the bar's menus is open.
+pub enum CallPopover {
+    /// The microphone's chevron: the microphones and speakers, as listed
+    /// when it opened.
+    Devices(Devices),
+    /// The camera's chevron: the backgrounds, and the preview.
+    Camera,
+    /// The camera's picture over the bar: what the call sends, or with the
+    /// camera off a private look through it nobody else sees.
+    Video(Option<(Arc<dyn Preview>, video::Feed)>),
+    /// The reactions.
+    Reactions,
+}
+
+impl CallPopover {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            CallPopover::Devices(_) => "devices",
+            CallPopover::Camera => "camera",
+            CallPopover::Video(_) => "video",
+            CallPopover::Reactions => "reactions",
+        }
+    }
+}
+
+impl Teams {
+    fn link(&self) -> Option<Arc<dyn CallLink>> {
+        self.m.call.call.as_ref().map(|c| c.link.clone())
+    }
+
+    /// Mute or unmute.
+    pub fn toggle_mute(&mut self) {
+        let Some(call) = self.m.call.call.as_mut() else { return };
+        call.muted = !call.muted;
+        call.link.set_muted(call.muted);
+    }
+
+    /// Turn the camera on or off. The preview over the bar, when open,
+    /// follows it: the private look gives the camera up before the call
+    /// opens it, and takes it back when the camera goes off.
+    pub fn toggle_camera(&mut self) {
+        let background = self.camera_background();
+        let Some(call) = self.m.call.call.as_mut() else { return };
+        call.camera = !call.camera;
+        let on = call.camera;
+        if matches!(self.ui.call.popover, Some(CallPopover::Video(_))) {
+            self.ui.call.popover = Some(CallPopover::Video(None));
+        }
+        if let Some(link) = self.link() {
+            link.set_camera(on.then_some(background));
+        }
+        if !on {
+            self.ui.call.popover = match self.ui.call.popover.take() {
+                Some(CallPopover::Video(_)) => Some(CallPopover::Video(self.panel_preview())),
+                other => other,
+            };
+        }
+    }
+
+    /// A private look through the camera, under the chosen background.
+    fn panel_preview(&self) -> Option<(Arc<dyn Preview>, video::Feed)> {
+        let call = self.m.call.call.as_ref()?;
+        let preview = self.m.call.dialer.as_ref()?.preview(None, false, Some((call.camera_device.clone(), self.camera_background())))?;
+        let feed: Arc<dyn video::FrameFeed> = preview.clone();
+        Some((preview, video::Feed::start(feed, self.m.call.wake.clone())))
+    }
+
+    /// Start sharing the screen (the desktop's picker chooses the source),
+    /// or stop.
+    pub fn toggle_share(&mut self) {
+        let now = self.ui.clock.now();
+        let Some(call) = self.m.call.call.as_mut() else { return };
+        call.sharing = !call.sharing;
+        call.share_asked = Some(now);
+        call.link.set_screen_share(call.sharing);
+    }
+
+    /// Send a reaction, and float it over the stage for a moment.
+    pub fn react_on_call(&mut self, name: &str) {
+        let until = self.ui.clock.now() + REACTION_SHOWN;
+        let Some(call) = self.m.call.call.as_mut() else { return };
+        call.link.react(name);
+        call.reaction = Some((name.to_owned(), until));
+        self.ui.call.popover = None;
+    }
+
+    /// Open the bar's menu `which`, or close it when it is the one open.
+    pub fn toggle_call_popover(&mut self, which: &'static str) {
+        if self.ui.call.popover.as_ref().is_some_and(|p| p.kind() == which) {
+            self.ui.call.popover = None;
+            return;
+        }
+        self.ui.call.popover = match which {
+            "devices" => Some(CallPopover::Devices(self.m.call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default())),
+            "camera" => Some(CallPopover::Camera),
+            "reactions" => Some(CallPopover::Reactions),
+            "video" => {
+                let sending = self.m.call.call.as_ref().is_some_and(|c| c.camera);
+                Some(CallPopover::Video(if sending { None } else { self.panel_preview() }))
+            }
+            _ => None,
+        };
+    }
+
+    /// A press on the surface off the menus: the open one closes.
+    pub fn close_call_popover(&mut self) {
+        self.ui.call.popover = None;
+    }
+
+    /// A device picked from the microphone's menu.
+    pub fn pick_call_device(&mut self, which: DevicePicker, id: Option<String>) {
+        self.ui.call.popover = None;
+        let Some(call) = self.m.call.call.as_mut() else { return };
+        match which {
+            DevicePicker::Mic => call.mic = id,
+            DevicePicker::Speaker => call.speaker = id,
+            DevicePicker::Camera => return,
+            DevicePicker::Background => {
+                self.choose_background_entry(id);
+                return;
+            }
+        }
+        call.link.set_devices(call.mic.clone(), call.speaker.clone());
+    }
+
+    /// A background entry picked, on the pre-join screen or in a call:
+    /// none, blur, the picture in use or another (chosen from the
+    /// desktop's picker). It is kept as a setting and put on the camera
+    /// wherever it runs. The camera's matting weights, when missing, are
+    /// fetched first under their terms (the GPUI app's matting setup
+    /// dialog, which this copy doesn't have yet: the notice says so).
+    pub fn choose_background_entry(&mut self, id: Option<String>) {
+        self.ui.call.popover = None;
+        match Background::from_entry(id.as_deref()) {
+            Some(background) => self.set_camera_background(background),
+            None => self.hold("Choosing a background picture", crate::notice::Held::NotYet),
+        }
+    }
+
+    /// Keep `background` and put it on the camera wherever it runs: the
+    /// pre-join preview, the call's preview, the call.
+    pub fn set_camera_background(&mut self, background: Background) {
+        if background != Background::Off && !self.matting_ready() {
+            self.hold("Setting up the camera's background", crate::notice::Held::NotYet);
+            return;
+        }
+        self.m.prefs.camera_background = background.clone();
+        self.prefs_changed();
+        if let Some(p) = self.m.call.prejoin.as_mut() {
+            p.background = background.clone();
+            if let Some(preview) = &p.preview {
+                preview.set_background(background.clone());
+            }
+        }
+        if let Some(CallPopover::Video(Some((preview, _)))) = &self.ui.call.popover {
+            preview.set_background(background.clone());
+        }
+        if let Some(link) = self.link() {
+            link.set_background(background);
+        }
+    }
+
+    /// Whether the camera's matting weights are here: elsewhere than in a
+    /// live copy with calls, a background is only a setting.
+    fn matting_ready(&self) -> bool {
+        true
+    }
+
+    /// Open the panel `side` beside the stage, or close it when it is the
+    /// one open; the chat's count of what arrived clears as it opens.
+    pub fn toggle_call_side(&mut self, side: CallSide) {
+        if self.ui.call.side == Some(side) {
+            self.ui.call.side = None;
+            if side == CallSide::Chat {
+                self.call_chat_closed();
+            }
+            return;
+        }
+        if self.ui.call.side == Some(CallSide::Chat) {
+            self.call_chat_closed();
+        }
+        self.ui.call.side = Some(side);
+        match side {
+            CallSide::Chat => {
+                if let Some(call) = self.m.call.call.as_mut() {
+                    call.chat_unseen = 0;
+                }
+                self.open_call_chat();
+            }
+            CallSide::Notes => self.load_call_notes(),
+            CallSide::People => {}
+        }
+    }
+
+    /// The conversation a call's chat is: a direct call's 1:1 chat, or the
+    /// meeting's thread once the call knows it.
+    pub fn call_chat_conv(&self) -> Option<String> {
+        let call = self.m.call.call.as_ref()?;
+        call.chat_direct.clone().or_else(|| call.link.thread_id())
+    }
+
+    /// A drag of the side panel's edge `dx` points from where it began,
+    /// when it was `w0` wide.
+    pub fn drag_call_side(&mut self, w0: f32, dx: f32) {
+        self.ui.call.panel_w = SidePanel::CallSide.dragged(w0, dx, None);
+    }
+
+    /// The drag ended: the width is kept as a setting is.
+    pub fn call_side_drag_ended(&mut self) {
+        self.m.prefs.call_panel_w = self.ui.call.panel_w;
+        self.prefs_changed();
+    }
+
+    /// The shortcuts while a call runs (Ctrl on Linux, Cmd on macOS, with
+    /// Shift): M mutes, O turns the camera, H hangs up; and on the
+    /// pre-join screen Enter joins. Whether `ev` was one.
+    pub fn call_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.m.call.prejoin.is_some() && ev.key == Key::Enter && !ev.mods.shift && !ev.mods.cmd && !ev.mods.alt {
+            self.join_from_prejoin();
+            tx.instant();
+            return true;
+        }
+        if self.m.call.call.is_none() || !ev.mods.shift || ev.mods.alt {
+            return false;
+        }
+        let Some(c) = ['m', 'o', 'h'].into_iter().find(|&c| shifted_command(ev, c)) else { return false };
+        match c {
+            'm' => self.toggle_mute(),
+            'o' => self.toggle_camera(),
+            _ => self.end_call(),
+        }
+        tx.instant();
+        true
+    }
+
+    /// The wheel over the shared screen, the pointer at `at` in the stage
+    /// at `origin` `size` big (the stage's own points): zoom about it.
+    pub fn share_wheel(&mut self, dy: f32, at: (f32, f32), origin: (f32, f32), size: (f32, f32)) {
+        self.ui.call.share_view.wheel(dy, at, origin, size);
+    }
+
+    pub fn share_pinch(&mut self, delta: f32, at: (f32, f32), origin: (f32, f32), size: (f32, f32)) {
+        let zoom = self.ui.call.share_view.zoom * (1.0 + delta);
+        self.ui.call.share_view.set_zoom(zoom, Some(at), origin, size);
+    }
+}
+
+/// Whether `ev` is the command key with Shift and `c`.
+fn shifted_command(ev: &KeyEvent, c: char) -> bool {
+    ev.mods.shift && ev.is_command(c)
+}

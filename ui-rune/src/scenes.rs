@@ -429,6 +429,23 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         crate::cal_scenes::event_modal(s);
         s.m.prefs.streamer_mode = true;
     }),
+    // Calls, joined through a stand-in that connects to nothing
+    // (`call::scenes`): the pre-join screen, calls of 1 to 9, a shared
+    // screen, the side panels, the bar's menus, a ring, and six tiles fed
+    // a synthetic NV12 source.
+    ("call-prejoin", crate::call::scenes::prejoin_scene),
+    ("call-1", crate::call::scenes::call_1),
+    ("call-2", crate::call::scenes::call_2),
+    ("call-4", crate::call::scenes::call_4),
+    ("call-6", crate::call::scenes::call_6),
+    ("call-9", crate::call::scenes::call_9),
+    ("call-share", crate::call::scenes::call_share),
+    ("call-people", crate::call::scenes::call_people),
+    ("call-chat", crate::call::scenes::call_chat),
+    ("call-devices", crate::call::scenes::call_devices),
+    ("call-reactions", crate::call::scenes::call_reactions),
+    ("call-incoming", crate::call::scenes::call_incoming),
+    ("call-video", crate::call::scenes::call_video),
 ];
 
 /// [`pictures`] with its first picture open over the window, its full size

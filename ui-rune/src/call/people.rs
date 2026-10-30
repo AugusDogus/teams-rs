@@ -1,0 +1,119 @@
+//! The people in the call, as the GPUI app's participants pane
+//! (`render_call_people_panel`, `open_add_to_call`, `add_to_call`): Add
+//! people for a direct call (it moves onto a group chat), then "In this
+//! meeting (N)" and everyone in it, us first, each with their face, name
+//! and whether their microphone is off. Bringing someone in is a change
+//! on the service (a group chat made, or the person added to the one
+//! carrying the call), through the write gate, then the add on the call.
+
+use rune::{Cursor, El, TextStyle, col, icon, row, text};
+use teams_core::api::Change;
+use teams_core::api::models::Person;
+
+use crate::call::ActiveCall;
+use crate::icons;
+use crate::look::{self, Look};
+use crate::media::Pic;
+use crate::state::Teams;
+
+const HEAD: TextStyle = TextStyle::new(12.0, 400.0).lh(17.0);
+
+/// The list.
+pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
+    let mut people: Vec<_> = call.roster.iter().filter(|p| p.active).collect();
+    people.sort_by_key(|p| (!call.is_me(p), p.name.to_lowercase()));
+    let in_roster = people.iter().any(|p| call.is_me(p));
+    let count = people.len() + usize::from(!in_roster);
+    let person = |id: &str, name: &str, is_me: bool, muted: bool| {
+        let user = id.strip_prefix("8:orgid:").unwrap_or(id).to_owned();
+        let picture = s.m.media.picture(&Pic::Avatar(user.clone()));
+        let mut label = row().grow(1.0).min_w(0.0).gap(4.0).items_center().child(text(name.to_owned()).font(look::LABEL).color(t.text).truncate().shrink());
+        if is_me {
+            label = label.child(text("(You)").font(look::LABEL).color(t.secondary));
+        }
+        row()
+            .key(format!("call-person-{id}"))
+            .px(14.0)
+            .py(6.0)
+            .gap(10.0)
+            .items_center()
+            .child(crate::avatar::person(name, &user, picture.as_ref(), 32.0))
+            .child(label)
+            .child(icon(if muted { &icons::MIC_OFF } else { &icons::MIC }, 14.0).color(if muted { t.danger } else { t.tertiary }))
+    };
+    let mut list = col().key("call-people").w_full().py(6.0);
+    // Bring someone in (a direct call: it moves onto a group chat).
+    if !call.is_meeting {
+        list = list.child(
+            row()
+                .key("call-add-people")
+                .mx(8.0)
+                .px(6.0)
+                .py(6.0)
+                .gap(10.0)
+                .items_center()
+                .radius(6.0)
+                .hover(t.overlay)
+                .cursor(Cursor::Pointer)
+                .child(col().size(32.0, 32.0).radius(16.0).fill(t.inset).center().child(icon(&icons::CIRCLE_PLUS, 16.0).color(t.secondary)))
+                .child(text("Add people").font(look::LABEL).color(t.text))
+                .on_press(|s: &mut Teams| s.open_palette(crate::palette::SearchMode::AddToCall)),
+        );
+    }
+    list = list.child(col().px(14.0).py(6.0).child(text(format!("In this meeting ({count})")).key("call-people-count-line").font(HEAD).color(t.tertiary)));
+    if !in_roster {
+        list = list.child(person(&s.m.me.mri(), &s.m.me.name, true, call.muted));
+    }
+    for p in people {
+        let is_me = call.is_me(p);
+        list = list.child(person(&p.id, &p.name, is_me, if is_me { call.muted } else { p.muted }));
+    }
+    col().w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(list)
+}
+
+impl Teams {
+    /// Bring `person` into the call, as the web client does: a group chat
+    /// for everyone in it (made now for a 1:1 call, or the one the call
+    /// already moved onto) and the add on the call itself.
+    pub fn add_to_call(&mut self, person: Person) {
+        let Some(call) = self.m.call.call.as_ref() else { return };
+        let me = self.m.me.mri();
+        let mut members: Vec<String> = call.roster.iter().filter(|p| p.active && p.id != me).map(|p| p.id.trim_start_matches("8:orgid:").to_owned()).collect();
+        // A 1:1 call's chat is the pair's; a group thread carries the call
+        // once it has more people.
+        let group = self.call_chat_conv().filter(|c| c.ends_with("@thread.v2"));
+        if members.is_empty()
+            && let Some(other) = call.chat_direct.as_deref().and_then(|c| c.strip_prefix("19:")).and_then(|c| c.split('@').next())
+        {
+            members.extend(teams_model::call::pair_ids(other).into_iter().filter(|id| *id != self.m.me.id));
+        }
+        let mut all = vec![self.m.me.id.clone()];
+        all.extend(members);
+        all.push(person.object_id.clone());
+        let (added, name) = (person.object_id.clone(), person.display_name.clone());
+        let went = self.write(
+            "Adding someone to the call",
+            Change::Other,
+            move |client| async move {
+                match group {
+                    Some(thread) => {
+                        client.add_members(&thread, std::slice::from_ref(&added), 0).await?;
+                        Ok(thread)
+                    }
+                    None => client.create_group_chat(&all).await,
+                }
+            },
+            move |s: &mut Teams, result: anyhow::Result<String>, _| {
+                let Ok(thread) = result else { return true };
+                if let Some(call) = s.m.call.call.as_mut() {
+                    call.link.add_participant(format!("8:orgid:{}", person.object_id), thread.clone());
+                    call.chat_direct = Some(thread);
+                }
+                true
+            },
+        );
+        if went {
+            self.notify(format!("Adding {name} to the call…"));
+        }
+    }
+}

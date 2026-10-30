@@ -1,0 +1,193 @@
+//! Calls for scenes and tests, from invented people: a window that joins
+//! calls through a [`FakeDialer`] (judging as the live copy, offline), and
+//! a call joined through it the way the window joins one (the pre-join
+//! screen, then Join now), connected with `n` people in it, a screen
+//! shared, its side panels open, a call ringing, and a synthetic video
+//! source feeding every tile NV12 (`video::TestPattern`).
+
+use std::sync::Arc;
+
+use teams_core::api::Mode;
+
+use crate::call::link::{CallStatus, Device, Devices, FakeCall, FakeDialer, Participant};
+use crate::call::video::{Frame, LOCAL_PREVIEW, REMOTE_SHARE, TestPattern};
+use crate::call::{CallLink, controls::CallSide};
+use crate::state::Teams;
+
+/// The fixtures' meeting link.
+pub const MEETING_URL: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx-standup%40thread.v2/0";
+/// The meeting's chat.
+pub const MEETING_THREAD: &str = "19:meeting_fx-standup@thread.v2";
+
+/// The invented people a call has, after us.
+const PEOPLE: [(&str, &str); 8] = [
+    ("fx-mira", "Mira Okafor"),
+    ("fx-lena", "Lena Hoffmann"),
+    ("fx-tomas", "Tomas Varga"),
+    ("fx-priya", "Priya Raman"),
+    ("fx-sam", "Sam Adeyemi"),
+    ("fx-jonah", "Jonah Park"),
+    ("fx-ruth", "Ruth Alvarez"),
+    ("fx-kenji", "Kenji Mori"),
+];
+
+/// The fixtures' devices.
+pub fn fixture_devices() -> Devices {
+    let d = |id: &str, name: &str| Device { id: id.to_owned(), name: name.to_owned() };
+    Devices {
+        inputs: vec![d("fx-usb-mic", "Fixture USB Microphone"), d("fx-headset-mic", "Fixture Headset")],
+        outputs: vec![d("fx-speakers", "Fixture Speakers"), d("fx-headset", "Fixture Headset")],
+        cameras: vec![d("0", "Fixture Camera")],
+    }
+}
+
+/// Us and `n - 1` of the invented people, all in the call, each others'
+/// microphone off when `i` is odd.
+pub fn roster(s: &Teams, n: usize) -> Vec<Participant> {
+    let me = Participant { id: s.m.me.mri(), name: s.m.me.name.clone(), active: true, video_slot: None, share_source: None, dominant: false, muted: false };
+    let others = PEOPLE.iter().cycle().take(n.saturating_sub(1)).enumerate().map(|(i, (id, name))| Participant {
+        id: format!("8:orgid:{id}"),
+        name: (*name).to_owned(),
+        active: true,
+        video_slot: None,
+        share_source: None,
+        dominant: false,
+        muted: i % 2 == 1,
+    });
+    std::iter::once(me).chain(others).collect()
+}
+
+/// The fixtures' window signed in, joining calls through a stand-in that
+/// joins into `n` people, judged as the live copy.
+pub fn calling(n: usize) -> (Teams, Arc<FakeDialer>) {
+    let mut s = crate::scenes::fixtures();
+    s.m.me = crate::testing::fixture_me();
+    s.svc.offline_mode = Mode::Live;
+    let dialer = Arc::new(FakeDialer { devices: fixture_devices(), roster: roster(&s, n), ..FakeDialer::default() });
+    s.m.call.dialer = Some(Box::new(dialer.clone()));
+    (s, dialer)
+}
+
+/// The meeting's pre-join screen.
+pub fn prejoin() -> (Teams, Arc<FakeDialer>) {
+    let (mut s, dialer) = calling(4);
+    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    (s, dialer)
+}
+
+/// In a call with `n` people.
+pub fn call_of(n: usize) -> (Teams, Arc<FakeCall>) {
+    let (mut s, dialer) = calling(n);
+    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    s.join_from_prejoin();
+    let call = dialer.calls().pop().unwrap_or_default();
+    call.with(|c| {
+        c.status = Some(CallStatus::Connected);
+        c.thread = Some(MEETING_THREAD.to_owned());
+    });
+    s.tick_call();
+    (s, call)
+}
+
+/// A screen shared by the first other person, 1600 by 900.
+pub fn share_from(s: &mut Teams, call: &FakeCall) {
+    call.with(|c| {
+        if let Some(p) = c.roster.get_mut(1) {
+            p.share_source = Some(7);
+        }
+        c.frames.push((REMOTE_SHARE, Frame { width: 1600, height: 900, seq: 1, pixels: TestPattern::draw(3, 1, 1600, 900) }));
+    });
+    s.tick_call();
+}
+
+/// Every tile's video from a synthetic source: ours and each other's
+/// camera on its own slot, `w` by `h`, at 30 frames a second.
+pub fn synthetic_video(s: &mut Teams, call: &FakeCall, (w, h): (u32, u32)) {
+    let mut slots = vec![(LOCAL_PREVIEW, w, h)];
+    call.with(|c| {
+        for (i, p) in c.roster.iter_mut().enumerate().skip(1) {
+            p.video_slot = Some(i);
+            slots.push((i, w, h));
+        }
+        c.source = Some(Arc::new(TestPattern::new(slots.clone())));
+    });
+    if let Some(active) = s.m.call.call.as_mut() {
+        active.camera = true;
+    }
+    s.tick_call();
+}
+
+/// A call from Mira ringing.
+pub fn ringing() -> (Teams, Arc<FakeCall>) {
+    let (mut s, _) = calling(2);
+    let call = FakeCall::new(CallStatus::Ringing, Vec::new(), None);
+    let link: Arc<dyn CallLink> = call.clone();
+    s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Mira Okafor".to_owned(), link);
+    (s, call)
+}
+
+/// The scenes, by name (`scenes::SCENES` lists them).
+pub fn prejoin_scene(s: &mut Teams) {
+    *s = prejoin().0;
+}
+
+pub fn call_1(s: &mut Teams) {
+    *s = call_of(1).0;
+}
+pub fn call_2(s: &mut Teams) {
+    *s = call_of(2).0;
+}
+pub fn call_4(s: &mut Teams) {
+    *s = call_of(4).0;
+}
+pub fn call_6(s: &mut Teams) {
+    *s = call_of(6).0;
+}
+pub fn call_9(s: &mut Teams) {
+    *s = call_of(9).0;
+}
+
+pub fn call_share(s: &mut Teams) {
+    let (mut t, call) = call_of(4);
+    share_from(&mut t, &call);
+    *s = t;
+}
+
+pub fn call_people(s: &mut Teams) {
+    let (mut t, _) = call_of(5);
+    t.toggle_call_side(CallSide::People);
+    *s = t;
+}
+
+/// The call's chat open beside the stage: the design review's fixture
+/// transcript stands in for the meeting's.
+pub fn call_chat(s: &mut Teams) {
+    let (mut t, call) = call_of(3);
+    call.with(|c| c.thread = Some(crate::scenes::DESIGN_REVIEW.to_owned()));
+    t.toggle_call_side(CallSide::Chat);
+    *s = t;
+}
+
+pub fn call_devices(s: &mut Teams) {
+    let (mut t, _) = call_of(2);
+    t.toggle_call_popover("devices");
+    *s = t;
+}
+
+pub fn call_reactions(s: &mut Teams) {
+    let (mut t, _) = call_of(2);
+    t.toggle_call_popover("reactions");
+    *s = t;
+}
+
+pub fn call_incoming(s: &mut Teams) {
+    *s = ringing().0;
+}
+
+/// Six tiles fed a 1280x720 synthetic source each (the windowed
+/// measurement's scene).
+pub fn call_video(s: &mut Teams) {
+    let (mut t, call) = call_of(6);
+    synthetic_video(&mut t, &call, (1280, 720));
+    *s = t;
+}

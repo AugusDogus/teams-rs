@@ -17,6 +17,7 @@ pub mod activity;
 mod avatar;
 pub mod cal_scenes;
 pub mod calendar;
+pub mod call;
 pub mod composer;
 pub mod desktop;
 mod escape;
@@ -167,6 +168,8 @@ fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
         min_size: Some(shell::MIN_SIZE),
         on_key: Some(shell::on_key),
         poll: Some(poll),
+        // The window's wake, for the call's video pumps.
+        setup: Some(|s: &mut Teams, wake| s.call_setup(wake)),
         ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root)
     }
 }
@@ -186,6 +189,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     changed |= s.calendar_poll(tx);
     // The launcher badge follows the unread counts (the live copy's).
     s.update_badge();
+    changed |= s.sync_live_meeting();
     s.ui.timers.wake(t, tx);
     changed
 }

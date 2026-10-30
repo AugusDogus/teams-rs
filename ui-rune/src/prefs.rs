@@ -87,6 +87,11 @@ pub struct Prefs {
     /// `None` is the system's default.
     pub mic_device: Option<PreferredDevice>,
     pub speaker_device: Option<PreferredDevice>,
+    /// The width of the panel beside a call's stage (its chat, people or
+    /// notes).
+    pub call_panel_w: f32,
+    /// What the camera does with the room behind the caller.
+    pub camera_background: teams_model::call::Background,
     /// Every other field of the file, as it was read.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -131,6 +136,8 @@ impl Default for Prefs {
             panel_animation_ms: teams_model::motion::PANEL_MS,
             mic_device: None,
             speaker_device: None,
+            call_panel_w: crate::call::CALL_PANEL_W,
+            camera_background: teams_model::call::Background::Off,
             extra: serde_json::Map::new(),
         }
     }
@@ -284,7 +291,9 @@ mod tests {
         assert_eq!(prefs.mic_device.as_ref().map(|d| d.name.as_str()), Some("Fixture USB Microphone"));
         assert_eq!(prefs.panel_animation_ms, 150);
         assert_eq!((prefs.thread_panel_w, prefs.shown_calendars.len()), (412.5, 2));
-        for unknown in ["call_panel_w", "video_volume", "camera_background", "a_newer_field"] {
+        assert_eq!(prefs.call_panel_w, 360.0);
+        assert_eq!(prefs.camera_background, teams_model::call::Background::Image("/home/fixture/Pictures/fixture-room.png".into()));
+        for unknown in ["video_volume", "a_newer_field"] {
             assert!(prefs.extra.contains_key(unknown), "{unknown} is kept");
         }
         assert_eq!(reread(&prefs), file, "written back, the file says what it said");

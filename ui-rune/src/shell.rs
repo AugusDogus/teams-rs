@@ -242,6 +242,10 @@ fn adjacent_key(ev: &KeyEvent) -> Option<bool> {
 /// calendar, Ctrl+, settings; Alt+Up/Down walk the sidebar's
 /// conversations, Escape closes one thing (`escape.rs`).
 pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // A call's own, ahead of the rest (`call/controls.rs`).
+    if s.call_key(ev, tx) {
+        return true;
+    }
     // The settings page takes none of them, as the GPUI app's.
     if s.settings_open() {
         return s.settings_key(ev);

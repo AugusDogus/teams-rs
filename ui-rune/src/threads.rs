@@ -68,14 +68,18 @@ impl Teams {
     /// Whether `pane`'s transcript is drawn: the chat view's, not under
     /// the channel's Files tab or the settings page; the channel's not
     /// under a thread taking the whole area; the thread's while one is
-    /// open.
+    /// open; a call's chat while its panel is open beside the stage.
     pub fn transcript_drawn(&self, pane: Pane) -> bool {
+        if pane == Pane::Meeting {
+            return self.call_chat_shown();
+        }
         if self.ui.shell.view != AppView::Chat || self.ui.settings.page.is_some() || self.ui.files.is_some() {
             return false;
         }
         match pane {
             Pane::Main => !(self.thread_open() && takes_the_area(self.ui.chat_area_w, self.ui.thread_w)),
             Pane::Thread => self.thread_root().is_some(),
+            Pane::Meeting => self.call_chat_shown(),
         }
     }
 

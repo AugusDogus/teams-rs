@@ -249,7 +249,11 @@ fn a_channel_link_opens_here_and_anything_else_outside() {
     rt.update(|s, tx| s.open_link(chat, tx));
     rt.update(|s, tx| s.open_link(message, tx));
     settle(&mut rt);
-    assert_eq!(rt.take_url_requests(), vec![meeting.to_owned(), "https://example.com/build/42".to_owned(), chat.to_owned(), message.to_owned()]);
+    // A meeting's link is joined here (its pre-join screen) where the
+    // window joins calls, never in the browser; offline, the notice says
+    // why not.
+    assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned(), chat.to_owned(), message.to_owned()]);
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Joining a meeting").as_str()));
     assert_eq!(rt.state.open_id(Pane::Main), Some(channel), "still the channel");
 }
 

@@ -92,6 +92,7 @@ impl Teams {
                     burst.reload[pane.ix()] = true;
                     self.append_pushed(*pane, &msg);
                 }
+                self.note_call_chat_push(&conv, &msg.sender_mri);
                 burst.rows |= self.note_pushed_message(&conv, &msg, !showing.is_empty());
                 burst.updates = true;
                 self.maybe_notify(&conv, msg, !showing.is_empty());

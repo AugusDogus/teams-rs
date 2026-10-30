@@ -5,8 +5,9 @@
 //! what starts when. Under the pointer the stack fans out and a meeting's
 //! card offers Snooze (new Outlook's choices), Join and Dismiss; the card
 //! itself opens the event. Snoozing and dismissing are this window's own;
-//! Join goes where the GPUI app's goes, the meeting's pre-join screen,
-//! which this copy doesn't have yet, so it says so (`Teams::start_call`).
+//! Join goes where the GPUI app's goes, the meeting's pre-join screen
+//! (`Teams::start_call`), where this window joins calls; elsewhere the
+//! notice says why not.
 //! A card leaves on its own five minutes into its meeting.
 //!
 //! The reminders' tick and lines are `teams_model::reminders`'s; the
@@ -232,8 +233,8 @@ impl Teams {
     pub fn on_reminder_event(&mut self, join: bool, result: anyhow::Result<GraphEvent>) -> bool {
         let Ok(event) = result else { return false };
         let vm = teams_model::vm::build_event_from_graph(event, None);
-        match vm.join_url.as_ref().filter(|_| join) {
-            Some(_) => self.start_call(),
+        match vm.join_url.clone().filter(|_| join) {
+            Some(url) => self.start_call(&url, Some(vm.subject.clone())),
             None => {
                 self.show_view(teams_model::AppView::Calendar);
                 self.open_event(vm);

@@ -1,8 +1,10 @@
 //! A link pressed in a message, as the GPUI app's `on_link` takes it: a
 //! channel link to a channel in the sidebar opens it here; a meeting link
-//! goes to the browser through `xdg-open` (rune's `open_url` on Linux)
-//! until calls arrive; anything else, chat and message links included,
-//! opens in the browser. A mention's link is inert.
+//! opens its pre-join screen where this window joins calls, the notice
+//! saying why not elsewhere (`call::Teams::start_call`; never the browser,
+//! which would join outside the window's gate); anything else, chat and
+//! message links included, opens in the browser. A mention's link is
+//! inert.
 
 use rune::Tx;
 use teams_model::vm::{channel_from_link, is_meeting_link};
@@ -13,6 +15,10 @@ impl Teams {
     /// A link in a message was pressed.
     pub fn open_link(&mut self, href: &str, tx: &mut Tx) {
         if href.starts_with("mention:") {
+            return;
+        }
+        if is_meeting_link(href) {
+            self.start_call(href, None);
             return;
         }
         if !is_meeting_link(href)

@@ -77,6 +77,12 @@ pub enum Timer {
     /// true) has paused: the lookup of this sequence number goes, if it
     /// is still the latest.
     AttendeeSearch(u64, bool),
+    /// The call's tick: its state, roster and talk read.
+    CallTick,
+    /// A ringing call's tone has played out: it rings again.
+    Ring,
+    /// A running meeting's clock beside its chat's title.
+    MeetingClock,
 }
 
 /// The armed timers, by when they fire.
@@ -134,6 +140,9 @@ impl Teams {
                 Timer::CalNow => self.tick_calendar_clock(),
                 Timer::Reminders => self.tick_reminders(),
                 Timer::AttendeeSearch(seq, optional) => self.attendee_search_due(seq, optional),
+                Timer::CallTick => self.call_tick_due(),
+                Timer::Ring => self.ring_again(),
+                Timer::MeetingClock => self.tick_meeting_clock(),
             };
         }
         changed

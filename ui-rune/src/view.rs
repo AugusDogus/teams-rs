@@ -58,22 +58,28 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .clip_rounded(0.0)
         .child(grain::layer(shell.sidebar_w, height))
         .child(sidebar::view(s, &t));
+    // Under a call's surface (or its pre-join screen) the window takes
+    // neither the pointer nor the keyboard.
+    let covered = s.call_shown();
+    let (slot, main) = if covered { (slot.inert(), main.inert()) } else { (slot, main) };
     let window = row()
         .key("root")
         .w_full()
         .fill(t.canvas)
         .child(slot)
         .child(main)
-        .children((!shell.collapsed).then(|| resize_handle(shell.sidebar_w)));
+        .children((!shell.collapsed && !covered).then(|| resize_handle(shell.sidebar_w)));
     // An observer says so along the bottom; offline (scenes, snaps) there
     // is no bar.
     let whole = match status::view(&s.m.status) {
         None => window.h_full(),
         Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(window.grow(1.0).min_h(0.0)).child(bar),
     };
-    // The palette replaces nothing: it floats over the window, under the
-    // layers; a sidebar row being dragged has its name over everything.
+    // A call's surface covers the window; the palette replaces nothing:
+    // it floats over them, under the layers; a sidebar row being dragged
+    // has its name over everything.
     whole
+        .children(crate::call::view::view(s, [width, height]))
         .children(crate::palette::view(s))
         .children(crate::layers::view(s, [width, height]))
         .children(crate::mcp::approval_card(s))

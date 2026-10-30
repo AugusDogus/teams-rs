@@ -5,8 +5,9 @@
 //! (its dot and label) with Call and Add people, a channel's Files, a
 //! group's member count, which opens its members, and Add people, which
 //! opens the palette on a new group; a channel's Files opens its Files tab
-//! (`files.rs`). Call needs later work and does nothing yet. The window's
-//! own buttons are the system frame's.
+//! (`files.rs`). Call calls the person (its pre-join screen, `call/`); a
+//! meeting chat whose call is running has its clock and Join beside the
+//! member count. The window's own buttons are the system frame's.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text};
 use teams_model::{AppView, ChatVm};
@@ -64,7 +65,8 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
             .items_center()
             .child(col().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, t)))
             .child(text(crate::people::label(availability)).key("dm-presence-label").font(look::SMALL).color(t.tertiary));
-        let call = small_button("dm-call-btn", &icons::PHONE, t).ml(6.0);
+        let (person, name) = (id.clone(), chat.title.clone());
+        let call = small_button("dm-call-btn", &icons::PHONE, t).ml(6.0).on_press(move |s: &mut Teams| s.start_direct_call(&person, Some(name.clone())));
         let conv = chat.id.clone();
         let add = small_button("dm-add-people-btn", &icons::USERS, t).on_press(move |s: &mut Teams| s.open_add_people(&conv));
         return Some(row().ml(10.0).gap(6.0).items_center().child(presence).child(call).child(add));
@@ -76,7 +78,24 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
     if chat.member_ids.len() < 2 {
         return None;
     }
-    Some(labelled("members-count", &icons::USERS, 14.0, format!("{}", chat.member_ids.len() + 1), t).on_press(|s: &mut Teams| s.open_members_menu(Pane::Main)))
+    let members = labelled("members-count", &icons::USERS, 14.0, format!("{}", chat.member_ids.len() + 1), t).on_press(|s: &mut Teams| s.open_members_menu(Pane::Main));
+    // A meeting chat whose call is running: how long it's been on, and a
+    // Join (the pre-join screen, not the call itself).
+    let join = s.m.call.live_meeting.as_ref().and(chat.meeting_join_url.clone()).map(|url| {
+        let clock = text(s.m.call.meeting_clock.get().to_string()).key("meeting-clock").font(look::SMALL).color(t.tertiary).min_w(52.0).live_text(&s.m.call.meeting_clock);
+        let join = row()
+            .key("join-meeting")
+            .px(12.0)
+            .h(26.0)
+            .radius(7.0)
+            .items_center()
+            .fill(t.accent)
+            .cursor(Cursor::Pointer)
+            .child(text("Join").font(look::LABEL_STRONG).color(rune::Color::WHITE))
+            .on_press(move |s: &mut Teams| s.start_live_call(&url));
+        row().ml(10.0).gap(8.0).items_center().child(clock).child(join)
+    });
+    Some(row().items_center().children(join).child(members))
 }
 
 /// A 24 pt icon button.

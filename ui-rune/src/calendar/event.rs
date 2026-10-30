@@ -22,7 +22,6 @@ use crate::icons;
 use crate::layers::Layer;
 use crate::look::Look;
 use crate::menu::{self, Place};
-use crate::notice::Held;
 use crate::state::Teams;
 
 /// An event's flyout, while open: the event, the element it hangs beside,
@@ -98,19 +97,21 @@ impl Teams {
     }
 
     /// Join from an event: the layer it was pressed in closes and the
-    /// meeting is joined (the GPUI app's `start_call`).
-    fn join_event(&mut self, from: Layer) {
-        self.close_layer(from);
-        self.start_call();
-    }
-
-    /// The GPUI app's `start_call` for a meeting's link: its pre-join
-    /// screen. This copy places no calls yet, so the notice says so and
-    /// nothing else happens: the link isn't handed to the browser, which
-    /// would join the meeting on this desktop outside the window's gate
+    /// meeting's pre-join screen opens (the GPUI app's `start_call`, named
+    /// for the event), or the notice says why this window doesn't join
+    /// (`call::Teams::start_call`). The link is never handed to the
+    /// browser, which would join on this desktop outside the window's gate
     /// (an observer's too).
-    pub(crate) fn start_call(&mut self) {
-        self.hold("Joining a meeting", self.held(Change::Other).unwrap_or(Held::NotYet));
+    fn join_event(&mut self, from: Layer) {
+        let event = match from {
+            Layer::EventFlyout => self.ui.layers.event_flyout.as_ref().map(|f| &f.event),
+            _ => self.ui.layers.event_modal.as_ref().map(|m| &m.event),
+        };
+        let join = event.and_then(|e| e.join_url.clone().map(|url| (url, e.subject.clone())));
+        self.close_layer(from);
+        if let Some((url, subject)) = join {
+            self.start_call(&url, Some(subject));
+        }
     }
 
     /// Open the meeting's chat from an event.

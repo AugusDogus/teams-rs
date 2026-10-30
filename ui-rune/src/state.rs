@@ -73,6 +73,8 @@ pub struct Model {
     pub reminders: crate::reminders::RemindersModel,
     /// What shared files' cards show of them, by link.
     pub previews: crate::viewers::Previews,
+    /// The call, its pre-join screen, a call ringing.
+    pub call: crate::call::CallModel,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -137,6 +139,8 @@ pub struct WinUi {
     pub new_event: crate::new_event::NewEventUi,
     /// The settings page, while it shows, and its fields.
     pub settings: crate::settings::SettingsUi,
+    /// The call surface's menus, side panel and video.
+    pub call: crate::call::controls::CallUi,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -161,18 +165,19 @@ pub struct Sidebar {
     pub rev: u64,
 }
 
-/// A chat pane: the main one, and a channel post's thread in the panel
-/// beside it (the chain's own conversation, `<channel>;messageid=<root>`).
-/// The meeting's joins them later.
+/// A chat pane: the main one, a channel post's thread in the panel beside
+/// it (the chain's own conversation, `<channel>;messageid=<root>`), and a
+/// call's chat in the panel beside its stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pane {
     Main,
     Thread,
+    Meeting,
 }
 
 impl Pane {
-    pub const COUNT: usize = 2;
-    pub const ALL: [Pane; Pane::COUNT] = [Pane::Main, Pane::Thread];
+    pub const COUNT: usize = 3;
+    pub const ALL: [Pane; Pane::COUNT] = [Pane::Main, Pane::Thread, Pane::Meeting];
 
     pub fn ix(self) -> usize {
         self as usize
@@ -184,6 +189,7 @@ impl Pane {
         match self {
             Pane::Main => "pane-main",
             Pane::Thread => "pane-thread",
+            Pane::Meeting => "pane-meeting",
         }
     }
 
@@ -273,6 +279,7 @@ impl Teams {
                 calendar: Default::default(),
                 reminders: Default::default(),
                 previews: Default::default(),
+                call: Default::default(),
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
@@ -296,6 +303,7 @@ impl Teams {
                 cal: Default::default(),
                 new_event: Default::default(),
                 settings: Default::default(),
+                call: Default::default(),
             },
             svc: Services {
                 backend: Backend::Offline,

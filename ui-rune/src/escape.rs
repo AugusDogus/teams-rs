@@ -50,7 +50,15 @@ impl Teams {
         // else the main one. The Files tab and the thread are the main
         // pane's; the thread closes from either (in the GPUI app, from the
         // main pane only, the thread's own keyboard closing nothing).
-        let pane = if self.composer(Pane::Thread).edit.focused && self.thread_open() { Pane::Thread } else { Pane::Main };
+        let pane = if self.composer(Pane::Thread).edit.focused && self.thread_open() {
+            Pane::Thread
+        } else if self.composer(Pane::Meeting).edit.focused && self.call_chat_shown() {
+            // A call's chat beside its stage: its own edit, reply or
+            // attachments.
+            Pane::Meeting
+        } else {
+            Pane::Main
+        };
         if let Some(layer) = self.ui.layers.top() {
             Some(Escape::Layer(layer))
         } else if self.search_open() {

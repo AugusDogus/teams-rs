@@ -34,6 +34,8 @@ pub enum SearchMode {
     AddMember(String),
     /// People to make a new group of, several picked before it is made.
     NewGroup,
+    /// People to bring into the call.
+    AddToCall,
 }
 
 /// The palette's state (the GPUI app's `search_*` fields).
@@ -118,6 +120,7 @@ pub enum Action {
     OpenMessage { conv: String, msg_id: String, root: Option<String>, title: String },
     OpenPerson(Person),
     AddMember(Person),
+    AddToCall(Person),
     /// Into the new group's draft (the palette stays open).
     PickForGroup(Person),
     /// The group of the draft and me.
@@ -191,7 +194,7 @@ impl Teams {
     pub fn palette_changed(&mut self, tx: &mut Tx) {
         self.ui.palette.ix = 0;
         tx.scroll_to_y("palette-results", 0.0);
-        if matches!(self.ui.palette.mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_) | SearchMode::NewGroup) {
+        if matches!(self.ui.palette.mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup) {
             self.run_people_search();
         }
     }
@@ -335,6 +338,10 @@ impl Teams {
                     self.open_add_member_dialog(conv, person);
                 }
             }
+            Action::AddToCall(person) => {
+                self.close_search();
+                self.add_to_call(person);
+            }
             Action::PickForGroup(person) => {
                 let p = &mut self.ui.palette;
                 if !p.group_draft.iter().any(|q| q.object_id == person.object_id) {
@@ -417,7 +424,7 @@ impl Teams {
                     .collect();
                 groups.push(Group { label: chats_label, items });
             }
-            SearchMode::People | SearchMode::AddMember(_) | SearchMode::NewGroup => self.people_groups(&q, &mut groups),
+            SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup => self.people_groups(&q, &mut groups),
             SearchMode::Status => {
                 let current = self.m.people.mine.as_deref();
                 let items = crate::menus::AVAILABILITIES
@@ -472,6 +479,7 @@ impl Teams {
         let mode = p.mode.clone();
         let action_for = move |person: Person| match &mode {
             SearchMode::AddMember(_) => Action::AddMember(person),
+            SearchMode::AddToCall => Action::AddToCall(person),
             SearchMode::NewGroup => Action::PickForGroup(person),
             _ => Action::OpenPerson(person),
         };

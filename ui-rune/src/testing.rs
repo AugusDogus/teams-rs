@@ -15,6 +15,7 @@ pub use crate::panel_scenes::{
     thread, with_activity,
 };
 pub use crate::cal_scenes as calendar;
+pub use crate::call::scenes as calls;
 pub use crate::scenes::{
     DESIGN_REVIEW, NOTES, NOTES_GIF, SHOWCASE, composer, emoji_picker, fixture_gifs, fixtures, lightbox, no_cache, notes, notes_shown, pictures, reacted, showcase,
 };
@@ -125,6 +126,18 @@ pub fn scenes() -> &'static [(&'static str, fn(&mut Teams))] {
 /// The window's smallest size, as the app asks for it.
 pub fn min_size() -> Option<(f32, f32)> {
     crate::spec().min_size
+}
+
+/// `state` online as an observer beside teams-client, as `run` makes one,
+/// with a session of invented ids: nothing here starts the network (the
+/// runtime returned is the client's, kept alive with it).
+pub fn as_observer(state: Teams) -> (Teams, tokio::runtime::Runtime) {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap_or_else(|e| panic!("a runtime for the observer: {e}"));
+    let session = teams_core::auth::Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Alex Fixture".into()) };
+    let client = teams_core::api::TeamsClient::new_observer(std::sync::Arc::new(teams_core::auth::TokenManager::ephemeral(session)));
+    let app = rune::App::new(crate::spec()).handle();
+    let online = crate::services::Online::new(app, runtime.handle().clone(), std::sync::Arc::new(client), crate::services::Role::Observer { live_refused: None });
+    (state.online(fixture_me(), online), runtime)
 }
 
 /// Press `key` with `mods` held, and the frame after it.
