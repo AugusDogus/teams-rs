@@ -1,11 +1,13 @@
 //! The Month view, as the GPUI app's `render_month_grid`: the weekdays'
 //! names over six weeks of days from the Sunday on or before the month's
 //! first, each day with its date (today's bold in the accent) and its
-//! first three events, then "+N more"; days outside the month faint.
+//! first three events, the user's own calendar's first (a department
+//! calendar's PTO would otherwise fill every cell ahead of their
+//! meetings), then "+N more"; days outside the month faint.
 
 use chrono::{Datelike, Duration, NaiveDate};
 use rune::{El, col, row, text};
-use teams_model::calendar::{MONTH_CELL_EVENTS, WEEKDAYS};
+use teams_model::calendar::{self as cal, MONTH_CELL_EVENTS, WEEKDAYS};
 
 use super::ts;
 use crate::look::Look;
@@ -37,7 +39,8 @@ fn cell(s: &Teams, day: NaiveDate, month: u32, today: NaiveDate, t: &Look) -> El
     let date = text(day.format("%-d").to_string()).key(format!("cal-mday-{day}"));
     let date = if day == today { date.font(ts(12.0, 700.0)).color(t.accent) } else { date.font(ts(12.0, 400.0)).color(t.secondary) };
     let mut cell = col().key(format!("cal-cell-{day}")).grow(1.0).min_w(0.0).h_full().padding(4.0).gap(2.0).border(1.0, t.border).clip_rounded(0.0).child(date);
-    let events = s.events_on(day);
+    let m = s.m.read();
+    let events = cal::month_cell_events(&m.calendar.events, day);
     for e in events.iter().take(MONTH_CELL_EVENTS) {
         cell = cell.child(super::card::month_row(s, e, &format!("evm-{}-{day}", e.id), t));
     }

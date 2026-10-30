@@ -1,9 +1,9 @@
 //! The calendar's fixtures and scenes (`--scene calendar`, ...): a week of
 //! invented meetings around the fixtures' Wednesday, October 28 2026 at
 //! 10:20 (overlapping ones, the user's own, a shared calendar's, all-day
-//! ones running past the week's edges), Outlook's usual working week, the
-//! calendars to tick, and the layers each scene opens. The people and
-//! meetings are made up.
+//! ones running past the week's edges, a cancelled one), Outlook's usual
+//! working week, the calendars to tick, and the layers each scene opens.
+//! The people and meetings are made up.
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use teams_core::api::client::GraphReminder;
@@ -83,7 +83,12 @@ pub fn own_events() -> Vec<EventVm> {
         online(event("fx-ev-standup-mon", "Fixture standup", at(mon, 9, 0), at(mon, 9, 15)), "fx-standup"),
         review,
         answered(event("fx-ev-roadmap", "Roadmap sync", at(mon, 10, 30), at(mon, 11, 30)), "TentativelyAccepted"),
-        answered(event("fx-ev-lunch", "Lunch talk", at(mon, 12, 0), at(mon, 13, 0)), "NotResponded"),
+        {
+            // Called off by its organizer, still on the calendar.
+            let mut e = answered(event("fx-ev-lunch", "Lunch talk", at(mon, 12, 0), at(mon, 13, 0)), "NotResponded");
+            e.cancelled = true;
+            e
+        },
         online(event("fx-ev-standup", "Fixture standup", at(d, 9, 0), at(d, 9, 15)), "fx-standup"),
         mine(event("fx-ev-pairing", "Pairing", at(d, 10, 0), at(d, 10, 45))),
         online(event("fx-ev-customer", "Customer call", at(d, 13, 0), at(d, 14, 0)), "fx-customer"),
@@ -108,6 +113,8 @@ pub fn shared_events() -> Vec<EventVm> {
     holiday.calendar = Some("Fixture Engineering".to_owned());
     holiday.calendar_id = Some("fx-cal-eng".to_owned());
     let mut deploy = event("fx-ev-deploy", "Deploy window", at(d - Duration::days(1), 16, 0), at(d - Duration::days(1), 17, 0));
+    // Organized by the calendar itself, as a department's PTO is.
+    deploy.organizer = "Fixture Engineering".to_owned();
     deploy.calendar = Some("Fixture Engineering".to_owned());
     deploy.calendar_id = Some("fx-cal-eng".to_owned());
     vec![holiday, deploy]

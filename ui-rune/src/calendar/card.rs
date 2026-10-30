@@ -1,17 +1,20 @@
 //! An event as the grids draw it, and the presses on it (the GPUI app's
 //! `event_block`, `allday_chip` and the month's rows): a card in its day
-//! column with its RSVP mark and title, then as its height allows its
-//! place, its time and the organizer's picture; a bar in the all-day band;
-//! a row in a month's day. A press opens the event's flyout beside where it
+//! column, its calendar's colour down its leading edge, read top down as
+//! its height allows (its RSVP mark and title, then its time and the
+//! organizer's picture, then its place); a bar in the all-day band in its
+//! calendar's colour; a row in a month's day, an all-day event a bar in
+//! that colour and a timed one its colour's dot and start. A cancelled
+//! event is struck through over no fill (`teams_model::calendar::CardTint`). A press opens the event's flyout beside where it
 //! landed, a second press its dialog; one of the user's own events moves
 //! with the pointer from its body and stretches from its top or bottom
 //! edge, and a secondary press opens its menu. A move or stretch let go
 //! goes through the write gate: an observer's snaps back and says so.
 
-use rune::{Color, Cursor, Drag, El, Phase, PointerPress, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, Drag, El, Phase, PointerPress, TextStyle, Tx, col, el, icon, row, text};
 use teams_core::api::Change;
 use teams_model::EventVm;
-use teams_model::calendar::{self as cal, CalDrag, Placement, Released, RsvpMark};
+use teams_model::calendar::{self as cal, CalDrag, CardTint, Placement, Released, RsvpMark};
 
 use super::{Press, ts};
 use crate::avatar;
@@ -38,6 +41,25 @@ fn hue(e: &EventVm, t: &Look) -> Color {
     if e.calendar.is_some() { t.success } else { t.accent }
 }
 
+/// The overlay that brings a fill of `hue` at opacity `fill` to `hover`
+/// under the pointer: rune draws a hover over the fill, where the GPUI app
+/// swaps the fill for a stronger one.
+fn hover_over(hue: Color, fill: f32, hover: f32) -> Color {
+    hue.alpha(((hover - fill) / (1.0 - fill)).max(0.0))
+}
+
+/// An event's title in `font` (a name in streamer mode), struck through
+/// in the tertiary colour when the event is cancelled.
+fn title_text(e: &EventVm, font: TextStyle, t: &Look) -> El {
+    let title = t.name(&e.subject).font(font);
+    if e.cancelled { title.color(t.tertiary).strike(0, t.shown(&e.subject).len(), None) } else { title.color(t.text) }
+}
+
+/// A line under a card's title (its time, its place).
+fn detail(words: El, t: &Look) -> El {
+    words.font(ts(10.5, 400.0)).color(t.secondary).truncate().shrink().min_w(0.0).pl(18.0)
+}
+
 /// The mark before an event's title.
 fn rsvp_mark(e: &EventVm, hue: Color, t: &Look) -> El {
     let ring = col().size(13.0, 13.0).radius(6.5).center();
@@ -54,7 +76,7 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
     let key = format!("evb-{}", e.id);
     let ours = s.event_is_ours(e);
     let hue = hue(e, t);
-    let (fill, edge) = if active { (hue.alpha(0.30), hue.alpha(0.95)) } else { (hue.alpha(0.15), hue.alpha(0.42)) };
+    let tint = CardTint::timed(e, active);
     let place = cal::card_place(e);
     let rows = at.rows(!place.is_empty());
     let mut title = row()
@@ -63,7 +85,7 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
         .gap(5.0)
         .items_center()
         .child(rsvp_mark(e, hue, t))
-        .child(t.name(&e.subject).key(format!("{key}-title")).font(ts(11.5, 600.0)).color(t.text).truncate().grow(1.0).shrink().min_w(0.0));
+        .child(title_text(e, ts(11.5, 600.0), t).key(format!("{key}-title")).truncate().grow(1.0).shrink().min_w(0.0));
     if rows.start_beside {
         title = title.child(text(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()).font(ts(10.5, 400.0)).color(t.secondary));
     }
@@ -73,31 +95,37 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .clip_rounded(6.0)
-        .radius(6.0)
-        .fill(fill)
-        .border(1.0, edge)
-        .hover(hue.alpha(0.08))
+        .clip_rounded(5.0)
+        .radius(5.0)
+        .fill(hue.alpha(tint.fill))
+        .hover(hover_over(hue, tint.fill, tint.hover))
         .cursor(Cursor::Pointer)
-        .px(6.0)
+        .pl(8.0)
+        .pr(5.0)
         .py(if rows.one_row { 2.0 } else { 4.0 })
+        .gap(1.0)
+        // The calendar's colour down the card's leading edge.
+        .child(el().key(format!("{key}-edge")).pin(Some(0.0), Some(0.0), None, Some(0.0)).w(3.0).fill(hue.alpha(tint.bar)).inert())
         .child(title);
+    if let Some(outline) = tint.outline {
+        card = card.border(1.0, hue.alpha(outline));
+    }
     if rows.one_row {
         card = card.justify_center();
     }
-    if rows.place {
-        card = card.child(t.name(&place).font(ts(10.5, 400.0)).color(t.secondary).truncate().pl(18.0));
-    }
     if rows.time {
-        let avatar = (!e.organizer.is_empty()).then(|| {
+        // A shared calendar's own events (the department's PTO) are
+        // organized by the calendar itself: its picture says nothing.
+        let avatar = at.shows_organizer(e).then(|| {
             let m = s.m.read();
             let id = m.calendar.organizer_ids.get(&e.organizer);
             let picture = id.and_then(|id| m.media.picture(&Pic::Avatar(id.clone())));
             avatar::person(&e.organizer, id.map_or(e.organizer.as_str(), String::as_str), picture.as_ref(), 16.0)
         });
-        card = card
-            .child(el().grow(1.0))
-            .child(row().w_full().gap(4.0).items_center().child(text(cal::card_range(e, at.room)).font(ts(10.5, 400.0)).color(t.secondary).truncate().grow(1.0).shrink().min_w(0.0).pl(18.0)).children(avatar));
+        card = card.child(row().w_full().gap(4.0).items_center().child(detail(text(cal::card_range(e, at.room)), t).key(format!("{key}-time")).grow(1.0)).children(avatar));
+    }
+    if rows.place {
+        card = card.child(detail(t.name(&place), t).key(format!("{key}-place")));
     }
     // Where the card sits in the columns' row: its lane's box, the card
     // inset in it so neighbours never touch.
@@ -141,46 +169,50 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
     row().pin(Some(left), Some(top), None, None).size(colw * lane_w, height).px(2.0).child(card)
 }
 
-/// An all-day bar: the subject, its calendar when it isn't the user's,
-/// and a mark at an edge where it runs on past the days shown.
+/// An all-day bar: the subject in its calendar's colour (as the timed
+/// cards have it), and a mark at an edge where it runs on past the days
+/// shown.
 pub fn all_day_chip(s: &Teams, e: &EventVm, before: bool, after: bool, key: &str, t: &Look) -> El {
+    let hue = hue(e, t);
+    let tint = CardTint::all_day(e);
     let mut chip = row()
         .key(key)
         .w_full()
         .h_full()
-        .px(4.0)
+        .pl(if before { 4.0 } else { 8.0 })
+        .pr(4.0)
         .gap(4.0)
         .items_center()
         .radius(4.0)
         .clip_rounded(4.0)
-        .fill(t.accent.alpha(0.18))
+        .fill(hue.alpha(tint.fill))
+        .hover(hover_over(hue, tint.fill, tint.hover))
         .cursor(Cursor::Pointer);
-    if !before {
-        chip = chip.child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(2.0).fill(t.accent));
-    } else {
+    if before {
         chip = chip.child(text("‹").font(ts(11.0, 400.0)).color(t.tertiary));
+    } else {
+        chip = chip.child(el().key(format!("{key}-edge")).pin(Some(0.0), Some(0.0), None, Some(0.0)).w(3.0).fill(hue.alpha(tint.bar)).inert());
     }
-    chip = chip.child(t.name(&e.subject).font(ts(11.0, 400.0)).color(t.text).truncate().shrink().min_w(0.0));
-    if let Some(name) = &e.calendar {
-        chip = chip.child(t.name(name).font(ts(11.0, 400.0)).color(t.tertiary).truncate().shrink().min_w(0.0));
-    }
-    chip = chip.child(el().grow(1.0));
+    chip = chip.child(title_text(e, ts(11.0, 400.0), t).truncate().shrink().min_w(0.0)).child(el().grow(1.0));
     if after {
         chip = chip.child(text("›").font(ts(11.0, 400.0)).color(t.tertiary));
     }
     pressable(s, chip, e, key)
 }
 
-/// A row in a month's day.
+/// A row in a month's day, as Google's month reads (and the GPUI app's):
+/// an all-day event a bar in its calendar's colour, a timed one its
+/// colour's dot and start before the subject.
 pub fn month_row(s: &Teams, e: &EventVm, key: &str, t: &Look) -> El {
-    let chip = col()
-        .key(key)
-        .w_full()
-        .px(4.0)
-        .radius(2.0)
-        .fill(t.sidebar_item)
-        .cursor(Cursor::Pointer)
-        .child(t.name(&e.subject).font(ts(11.0, 400.0)).color(t.secondary).truncate().w_full());
+    let hue = hue(e, t);
+    let fill = if e.all_day { 0.18 } else { 0.0 };
+    let mut chip = row().key(key).w_full().gap(4.0).items_center().px(4.0).radius(2.0).fill(hue.alpha(fill)).hover(hover_over(hue, fill, 0.26)).cursor(Cursor::Pointer);
+    if !e.all_day {
+        let start = e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default();
+        let start = if e.cancelled { text(start.clone()).strike(0, start.len(), None) } else { text(start) };
+        chip = chip.child(el().size(6.0, 6.0).radius(3.0).fill(hue)).child(start.font(ts(11.0, 400.0)).color(t.secondary));
+    }
+    chip = chip.child(title_text(e, ts(11.0, 400.0), t).truncate().shrink().min_w(0.0));
     pressable(s, chip, e, key)
 }
 
