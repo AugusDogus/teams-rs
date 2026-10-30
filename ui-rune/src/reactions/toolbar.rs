@@ -62,7 +62,13 @@ impl Teams {
         let buttons = top.len() + 3 + usize::from(m.from_me);
         let bar_w = buttons as f32 * BUTTON + buttons.saturating_sub(1) as f32 + 8.0;
         let from_right = m.from_me || hover.width.unwrap_or(f32::MAX) >= bar_w;
-        let faces = top.into_iter().map(|k| (m.reactions.iter().any(|(r, _, mine)| *r == k && *mine), k)).map(|(mine, k)| (k, mine)).collect();
+        let faces = top
+            .into_iter()
+            .map(|k| {
+                let mine = m.reactions.iter().any(|(r, _, mine)| *r == k && *mine);
+                (k, mine)
+            })
+            .collect();
         Some(Bar { faces, own: m.from_me, from_right })
     }
 

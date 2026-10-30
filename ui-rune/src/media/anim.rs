@@ -180,6 +180,9 @@ pub struct Anims {
     stamp: u64,
     /// When the frame timer is armed for, if it is.
     armed: Option<f64>,
+    /// How many played at the last advance, for the log's word when that
+    /// changes.
+    playing: usize,
 }
 
 struct Anim {
@@ -211,7 +214,7 @@ struct Play {
 
 impl Anims {
     pub fn new(limits: Limits) -> Anims {
-        Anims { entries: HashMap::new(), in_view: HashMap::new(), limits, bytes: 0, stamp: 0, armed: None }
+        Anims { entries: HashMap::new(), in_view: HashMap::new(), limits, bytes: 0, stamp: 0, armed: None, playing: 0 }
     }
 
     /// `pic`'s bytes came: a GIF or WebP is decoded on `worker`, unless
@@ -258,6 +261,7 @@ impl Anims {
         match result {
             Ok(decoded) => {
                 let (w, h) = (decoded.width, decoded.height);
+                log::info!("an animation is ready: {} frames, {w}x{h}, {} KiB", decoded.frames.len(), decoded.bytes() >> 10);
                 anim.pixels.set(w, h, decoded.frames[0].0.clone());
                 self.bytes += decoded.bytes();
                 anim.state = State::Ready { kind, source, play: Play { decoded, at: 0, since: None } };
@@ -325,12 +329,14 @@ impl Anims {
     pub fn advance(&mut self, now: f64, playing: bool) -> Option<f64> {
         let shown: HashSet<&Pic> = self.in_view.values().flatten().collect();
         let mut next: Option<f64> = None;
+        let mut played = 0;
         for (pic, anim) in &mut self.entries {
             let State::Ready { play, .. } = &mut anim.state else { continue };
             if !playing || !shown.contains(pic) {
                 play.since = None;
                 continue;
             }
+            played += 1;
             let frames = &play.decoded.frames;
             let total: f64 = frames.iter().map(|(_, d)| d).sum();
             let mut since = *play.since.get_or_insert(now);
@@ -350,6 +356,10 @@ impl Anims {
             play.since = Some(since);
             let due = since + frames[at].1;
             next = Some(next.map_or(due, |n: f64| n.min(due)));
+        }
+        if played != self.playing {
+            log::info!("animations playing: {played} (were {})", self.playing);
+            self.playing = played;
         }
         next
     }
