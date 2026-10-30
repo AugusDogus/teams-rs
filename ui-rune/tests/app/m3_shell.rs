@@ -189,20 +189,21 @@ fn the_sidebars_edge_drags_between_the_gpui_apps_limits_folds_past_half_the_narr
 
 #[test]
 fn a_double_click_on_the_edge_returns_the_gpui_apps_width_which_the_live_copy_keeps() {
-    // The user's own width, which the pane rounds to a whole point: kept
-    // as read until it changes, so nothing is written at the start.
+    // A saved width with a fraction, which the pane rounds to a whole
+    // point: kept as read until it changes, so nothing is written at the
+    // start.
     let dir = std::env::temp_dir().join(format!("teams-rune-m3-reset-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
     let fixtures_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     std::fs::copy(fixtures_dir.join("sidebar.json"), dir.join("sidebar.json")).unwrap_or_else(|e| panic!("{e}"));
-    let prefs = br#"{"theme":"Dark","sidebar_w":338.19922}"#;
+    let prefs = br#"{"theme":"Dark","sidebar_w":312.4}"#;
     std::fs::write(dir.join("prefs.json"), prefs).unwrap_or_else(|e| panic!("{e}"));
     let mut s = Teams::from_cache(Cache::Disk(dir.clone()), None);
     s.svc.offline_mode = teams_core::api::Mode::Live;
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     testing::at_rest(&mut rt, 0.5);
-    assert_eq!(rt.state.ui.shell.sidebar_w(), 338.0);
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 312.0);
     assert_eq!(std::fs::read(dir.join("prefs.json")).ok().as_deref(), Some(&prefs[..]), "nothing written while nothing changed");
     // A double-click on the grip: the GPUI app's 280, kept.
     let (x, y) = rt.find("sidebar-grip").unwrap_or_else(|| panic!("no resize grip"));
