@@ -149,3 +149,29 @@ fn a_chat_in_recent_and_a_click_drag_nothing() {
     assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
     assert!(rt.state.ui.side_drag.is_none() && rt.state.notice_text().is_none());
 }
+
+#[test]
+fn the_ghost_rides_the_pointer_from_where_the_row_was_picked_up_in_a_scrolled_list() {
+    // rune reads a virtual row where it draws (3fb959f), so the ghost
+    // starts on its row however far the list is scrolled, and moves as the
+    // pointer has.
+    let mut rt = shown(testing::sidebar_of(60));
+    let (x, y) = rt.find("sidebar").unwrap_or_else(|| panic!("no sidebar list"));
+    for _ in 0..3 {
+        rt.wheel(x, y, -200.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let rows = testing::element(&rt, "sidebar-rows").rect;
+    assert!(rows[1] < testing::element(&rt, "sidebar").rect[1] - 200.0, "scrolled: {rows:?}");
+    // Two chats in view, the first dragged onto the second.
+    let visible: Vec<String> = testing::keys(&rt, "c-").into_iter().filter(|k| rt.find(k).is_some_and(|(_, ky)| ky > 200.0 && ky < 600.0)).collect();
+    let (from, onto) = (visible[0].clone(), visible[1].clone());
+    let row = testing::element(&rt, &from).rect;
+    let (sx, sy) = rt.find(&from).unwrap_or_default();
+    drag_onto(&mut rt, &from, &onto);
+    let ghost = testing::element(&rt, "side-drag-ghost").rect;
+    let (px, py) = rt.pointer().unwrap_or_default();
+    let want = (row[0] + px - sx, row[1] + py - sy);
+    assert!((ghost[0] - want.0).abs() < 1.0 && (ghost[1] - want.1).abs() < 1.0, "the ghost at {ghost:?}, its row picked up at {row:?}, so {want:?}");
+}
