@@ -1,6 +1,7 @@
-//! The status line: what kind of copy this window is, whether it reaches
-//! the service, and when the sidebar was last refreshed, so an observer
-//! beside the GPUI app is never taken for it.
+//! The status line: what kind of copy this window is (and why it isn't
+//! live when it was asked to be), whether it reaches the service, and when
+//! the sidebar was last refreshed, so an observer beside the GPUI app is
+//! never taken for it.
 
 use rune::{El, col, el, row, text};
 
@@ -14,11 +15,16 @@ pub enum Status {
     /// An observer beside the GPUI app: it reads the service and changes
     /// nothing there.
     Observer(Link),
+    /// The one live copy.
+    Live(Link),
 }
 
-/// How an observer stands with the service.
+/// How an online window stands with the service.
 #[derive(Default)]
 pub struct Link {
+    /// Why this copy is an observer though `TEAMS_RUNE_LIVE=1` asked for
+    /// live.
+    pub live_refused: Option<String>,
     /// When the sidebar was last rebuilt or updated from `/updates` (local
     /// time).
     pub refreshed: Option<String>,
@@ -33,9 +39,17 @@ pub struct Link {
 }
 
 impl Status {
+    /// How the window stands with the service, when it is online.
+    fn link_mut(&mut self) -> Option<&mut Link> {
+        match self {
+            Status::Offline => None,
+            Status::Observer(link) | Status::Live(link) => Some(link),
+        }
+    }
+
     /// A refresh landed now: applied, or `partial` and so kept out.
     pub fn refreshed(&mut self, partial: bool) {
-        if let Status::Observer(link) = self {
+        if let Some(link) = self.link_mut() {
             let at = Some(now());
             if partial {
                 link.partial = at;
@@ -49,21 +63,24 @@ impl Status {
 
     /// A refresh failed now.
     pub fn failed(&mut self, error: &anyhow::Error) {
-        if let Status::Observer(link) = self {
+        if let Some(link) = self.link_mut() {
             link.failed = Some(format!("{} at {}", short(error), now()));
         }
     }
 
     pub fn pushes_on(&mut self) {
-        if let Status::Observer(link) = self {
+        if let Some(link) = self.link_mut() {
             link.pushes = true;
         }
     }
 
     /// The line's text, when one shows.
     pub fn line(&self) -> Option<String> {
-        let Status::Observer(link) = self else { return None };
-        let mut parts = vec!["Observer, read-only".to_owned()];
+        let (mut parts, link) = match self {
+            Status::Offline => return None,
+            Status::Observer(link) => (vec!["Observer, read-only".to_owned()], link),
+            Status::Live(link) => (vec!["Live".to_owned()], link),
+        };
         match (&link.failed, link.refreshed.is_some() || link.partial.is_some()) {
             (Some(failed), _) => parts.push(format!("offline: {failed}")),
             (None, true) => parts.push("online".to_owned()),
@@ -77,6 +94,9 @@ impl Status {
         }
         if link.pushes {
             parts.push("pushes on".to_owned());
+        }
+        if let Some(why) = &link.live_refused {
+            parts.push(format!("not live: {why}"));
         }
         Some(parts.join(" · "))
     }

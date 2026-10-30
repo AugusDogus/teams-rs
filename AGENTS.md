@@ -157,7 +157,11 @@ ui-rune/             teams-rune: the UI on rune, beside the GPUI app until it
                      report the user inactive), writes none of the shared
                      files and logs to teams-rune.log; headless runs and
                      TEAMS_OFFLINE=1 stay on the cache. No session: it
-                     exits. A workspace of its own with its own
+                     exits. TEAMS_RUNE_LIVE=1 asks for the live copy
+                     (writes taken, sign-in when no session), granted
+                     only with no teams-client running and the live
+                     lock had; test runs never set it.
+                     A workspace of its own with its own
                      Cargo.lock, which the root excludes, so `cargo build`
                      skips it: `scripts/remote-build.sh --rune [test]`
 ```

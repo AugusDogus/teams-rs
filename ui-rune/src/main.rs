@@ -1,6 +1,7 @@
 fn main() {
     // First, before anything else runs: this copy shares the GPUI app's
-    // cache, drafts and session, and writes none of them.
+    // cache, drafts and session, and writes none of them unless it becomes
+    // the live copy (`mode::decide`, holding the live lock).
     teams_core::store::set_read_only(true);
     // Its own log, teams-rune.log beside the GPUI app's teams.log.
     teams_core::logging::init_at("teams-rune.log", teams_rune::LOG_TARGETS);

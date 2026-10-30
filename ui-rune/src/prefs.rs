@@ -1,7 +1,7 @@
 //! What this window reads of the GPUI app's `prefs.json`: the theme (the
 //! appearance, the palette chosen for each, the imported themes, contrast
-//! and glass), the sidebar's width, the mutes set on this computer and the
-//! fonts chosen.
+//! and glass), the sidebar's width, the mutes set on this computer, the
+//! fonts chosen and whether the user is always to count as here.
 //! Read once, as the cache is, and never written: a width dragged here
 //! lasts as long as the window.
 
@@ -34,6 +34,9 @@ pub struct Prefs {
     /// (`None`: the system's sans-serif, and DejaVu Sans Mono).
     pub ui_font: Option<String>,
     pub mono_font: Option<String>,
+    /// Tell the service this computer is in use even when it has sat idle
+    /// (the live copy's activity).
+    pub always_active: bool,
 }
 
 impl Default for Prefs {
@@ -50,6 +53,7 @@ impl Default for Prefs {
             mutes: HashMap::new(),
             ui_font: None,
             mono_font: None,
+            always_active: false,
         }
     }
 }

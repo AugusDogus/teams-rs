@@ -8,8 +8,8 @@ use rune::Tx;
 use teams_model::sidebar::SidebarTree;
 use teams_model::{ChatVm, FolderVm, MessageVm, SideRow, TeamVm};
 
-use crate::services::{Backend, Cache, Services, Writes};
-use crate::status::Status;
+use crate::services::{Backend, Cache, Role, Services, Writes};
+use crate::status::{Link, Status};
 use crate::sync::{ConvNet, SyncState};
 
 /// How many of Recent's chats show at first, and how many more each
@@ -217,11 +217,15 @@ impl Teams {
         s
     }
 
-    /// This window as an observer: signed in as `me`, reading the service
-    /// through `online` once its network starts (after the first frame).
-    pub fn observer(mut self, me: Me, online: crate::services::Online) -> Teams {
+    /// This window online, as an observer or the live copy (`online.role`):
+    /// signed in as `me`, reading the service through `online` once its
+    /// network starts (after the first frame).
+    pub fn online(mut self, me: Me, online: crate::services::Online) -> Teams {
         self.m.me = me;
-        self.m.status = Status::Observer(crate::status::Link::default());
+        self.m.status = match &online.role {
+            Role::Observer { live_refused } => Status::Observer(Link { live_refused: live_refused.clone(), ..Link::default() }),
+            Role::Live => Status::Live(Link::default()),
+        };
         self.svc.backend = Backend::Online(online);
         self
     }
@@ -307,9 +311,11 @@ impl Teams {
         self.m.sidebar.refresh(self.ui.recent_shown, self.ui.shell.filter_text(), &self.m.prefs);
     }
 
-    /// The window gained or lost the keyboard focus.
+    /// The window gained or lost the keyboard focus: the live copy tells
+    /// the push channel whether the user is here.
     pub fn on_focus(&mut self, focused: bool) {
         self.ui.focused = focused;
+        self.report_activity(false);
     }
 }
 

@@ -1,7 +1,9 @@
-//! Starting an observer's network once its window has drawn: the push
-//! channel (reporting the user inactive on every connect, and registering
-//! no presence endpoint), the 3 s poll, the cold `/updates`, the open
-//! chat's newest page and presence. Nothing here runs offline or headless.
+//! Starting the network once the window has drawn: the push channel, the
+//! 3 s poll, the cold `/updates`, the open chat's newest page and
+//! presence. An observer's push channel reports the user inactive on every
+//! connect, and it registers no presence endpoint; the live copy's says
+//! whether the user is here, and it registers one (`live.rs`). Nothing
+//! here runs offline or headless.
 
 use std::time::Duration;
 
@@ -9,7 +11,7 @@ use futures::StreamExt as _;
 use teams_core::realtime::{ActivityReporting, TrouterEvent, run_trouter};
 
 use super::TICK;
-use crate::services::Backend;
+use crate::services::{Backend, Role};
 use crate::state::{Pane, Teams};
 
 /// How long a burst of pushes is gathered after its first, so it lands as
@@ -25,17 +27,26 @@ impl Teams {
             return false;
         }
         online.started = true;
-        log::info!("observer: starting the network (pushes report the user inactive, no presence endpoint, writes refused)");
-
-        // The push channel. Its commands are held and never sent: an
-        // observer's connection reports the user inactive whatever it is
-        // told, and this copy tells it nothing.
+        // The push channel. An observer's commands are held and never
+        // sent: its connection reports the user inactive whatever it is
+        // told. The live copy's reports the user here until told
+        // otherwise, as the GPUI app's.
+        let reporting = match online.role {
+            Role::Observer { .. } => {
+                log::info!("observer: starting the network (pushes report the user inactive, no presence endpoint, writes refused)");
+                ActivityReporting::NeverActive
+            }
+            Role::Live => {
+                log::info!("live: starting the network (pushes report whether the user is here, a presence endpoint, writes taken)");
+                ActivityReporting::Commanded { initial_active: true }
+            }
+        };
         let (push_tx, mut push_rx) = futures::channel::mpsc::unbounded::<TrouterEvent>();
         let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
         online.push_commands = Some(commands);
         let epid = uuid::Uuid::new_v4().to_string();
         online.push_endpoint = Some(epid.clone());
-        online.rt.spawn(run_trouter(online.client.tokens().clone(), epid, push_tx, command_rx, ActivityReporting::NeverActive));
+        online.rt.spawn(run_trouter(online.client.tokens().clone(), epid, push_tx, command_rx, reporting));
         let app = online.app.clone();
         online.rt.spawn(async move {
             while let Some(first) = push_rx.next().await {
@@ -61,6 +72,11 @@ impl Teams {
                 app.update_if(|s, _| s.on_tick());
             }
         });
+
+        // The live copy: whether the user is here as the window stands,
+        // and this copy as a presence endpoint (each only when live).
+        self.report_activity(false);
+        self.register_presence_endpoint();
 
         self.load_updates(false);
         for pane in Pane::ALL {

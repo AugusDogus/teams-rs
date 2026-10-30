@@ -6,6 +6,8 @@
 //! the push channel. It writes none of the state it shares with the app,
 //! and the service refuses its writes (`TeamsClient::new_observer`).
 //! Headless runs, scenes and `TEAMS_OFFLINE=1` stay offline, on the cache.
+//! `TEAMS_RUNE_LIVE=1` asks for the live copy instead, which writes, when
+//! no teams-client runs and the live lock is had (`mode`).
 //!
 //! `teams-rune` opens the window, with the chat `TEAMS_OPEN` names open if
 //! set; `teams-rune --snap out.png --scene chat` renders a scene headless
@@ -50,7 +52,7 @@ pub use mode::Mode;
 pub use people::{People, Subscription};
 pub use prefs::Prefs;
 pub use shell::Shell;
-pub use services::{Backend, Cache, Online, Services, Write, Writes};
+pub use services::{Backend, Cache, Online, Role, Services, Write, Writes};
 pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
 pub use status::{Link, Status};
 pub use sync::{ConvNet, Fetch, Older, SyncState};
@@ -148,25 +150,42 @@ pub fn run(mode: Mode) -> Result<(), String> {
     let wake: rune::Waker = Arc::new(move || handle.wake());
     match mode {
         Mode::Offline => app.init(move || boot().windowed(wake)).try_run(),
-        Mode::Observer(session) => run_observer(app, wake, session),
+        Mode::Observer { session, live_refused } => {
+            let me = me_of(&session);
+            // Its tokens kept in memory: session.json is never written.
+            let client = TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session)));
+            log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
+            run_online(app, wake, me, client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) })
+        }
+        Mode::Live { session, lock } => {
+            let me = me_of(&session);
+            // A rotated refresh token is saved to session.json.
+            let client = TeamsClient::new(Arc::new(TokenManager::new(session)));
+            log::info!("live: the client takes writes ({:?}), rotated tokens saved", client.mode());
+            let result = run_online(app, wake, me, client, Role::Live);
+            // Held until the window has closed.
+            drop(lock);
+            result
+        }
     }
 }
 
-/// The window as an observer: the cache on its first frame, then the
-/// service through an observer's client, its tokens kept in memory (the
-/// session file is never written), from the first frame drawn on.
-fn run_observer(app: rune::App<Teams>, wake: rune::Waker, session: Session) -> Result<(), String> {
-    let me = Me { id: session.user_id.clone(), name: session.display_name.clone().unwrap_or_default() };
+/// Who `session` signed in.
+fn me_of(session: &Session) -> Me {
+    Me { id: session.user_id.clone(), name: session.display_name.clone().unwrap_or_default() }
+}
+
+/// The window online as `role`: the cache on its first frame, then the
+/// service through `client`, from the first frame drawn on.
+fn run_online(app: rune::App<Teams>, wake: rune::Waker, me: Me, client: TeamsClient, role: Role) -> Result<(), String> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("couldn't start the network's runtime: {e}; nothing was changed"))?;
-    let client = Arc::new(TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session))));
-    log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
     let handle = app.handle();
-    let online = Online { app: handle.clone(), rt: rt.handle().clone(), client, started: false, push_commands: None, push_endpoint: None };
+    let online = Online::new(handle.clone(), rt.handle().clone(), Arc::new(client), role);
     let result = app
-        .init(move || Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).observer(me, online).windowed(wake))
+        .init(move || Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).online(me, online).windowed(wake))
         .on_ready(move |_| sync::start(&handle))
         .try_run();
     rt.shutdown_background();

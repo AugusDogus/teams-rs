@@ -125,6 +125,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
         s.m.status = crate::status::Status::Observer(crate::status::Link {
+            live_refused: None,
             refreshed: Some("12:00:00".to_owned()),
             partial: None,
             failed: None,

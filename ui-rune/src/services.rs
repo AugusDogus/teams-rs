@@ -1,6 +1,6 @@
-//! What the window reaches outside itself: the backend (offline, or an
-//! observer's client on the network) and the cache conversations are first
-//! read from.
+//! What the window reaches outside itself: the backend (offline, or a
+//! client on the network, an observer's or the live copy's) and the cache
+//! conversations are first read from.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -27,26 +27,52 @@ pub enum Backend {
     /// It doesn't: everything shown comes from the cache. Scenes, `--snap`,
     /// `--tree`, `TEAMS_OFFLINE=1` and every test run this way.
     Offline,
-    /// It reads the service as an observer beside the GPUI app.
+    /// It reads the service, as an observer beside the GPUI app or as the
+    /// live copy.
     Online(Online),
 }
 
-/// The network side of an observer window.
+/// The network side of an online window.
 pub struct Online {
     /// Results come back to the window through it.
     pub app: AppHandle<Teams>,
     pub rt: tokio::runtime::Handle,
-    /// An observer's client (`TeamsClient::new_observer`): it reads, and
-    /// refuses every write but those to the notes chat.
+    /// An observer's client (`TeamsClient::new_observer`), which reads and
+    /// refuses every write but those to the notes chat; or the live copy's
+    /// (`TeamsClient::new`).
     pub client: Arc<TeamsClient>,
+    /// Which copy this is.
+    pub role: Role,
     /// Whether the network has started (after the first frame).
     pub started: bool,
-    /// The push channel's commands, held so the channel stays open. Never
-    /// sent: an observer never reports the user's activity.
+    /// The push channel's commands, held so the channel stays open. An
+    /// observer never sends one; the live copy says whether the user is
+    /// here.
     pub push_commands: Option<tokio::sync::mpsc::UnboundedSender<teams_core::realtime::Command>>,
     /// The push channel's endpoint id, once it runs: presence
-    /// subscriptions name it.
+    /// subscriptions and the live copy's presence endpoint name it.
     pub push_endpoint: Option<String>,
+    /// What the live copy last told the push channel of the user's being
+    /// here.
+    pub activity_reported: Option<bool>,
+}
+
+impl Online {
+    /// An online window's network before it starts.
+    pub fn new(app: AppHandle<Teams>, rt: tokio::runtime::Handle, client: Arc<TeamsClient>, role: Role) -> Online {
+        Online { app, rt, client, role, started: false, push_commands: None, push_endpoint: None, activity_reported: None }
+    }
+}
+
+/// Which copy an online window is (`crate::Mode`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Beside the GPUI app: it reads the service and changes nothing
+    /// there, nor in the state it shares. `live_refused` is why it isn't
+    /// live when `TEAMS_RUNE_LIVE=1` asked it to be.
+    Observer { live_refused: Option<String> },
+    /// The one live copy, holding the live lock.
+    Live,
 }
 
 impl Services {
@@ -70,6 +96,11 @@ impl Services {
 
     pub fn online(&self) -> bool {
         matches!(self.backend, Backend::Online(_))
+    }
+
+    /// Whether this is the live copy.
+    pub fn live(&self) -> bool {
+        matches!(&self.backend, Backend::Online(online) if online.role == Role::Live)
     }
 }
 

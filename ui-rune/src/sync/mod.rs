@@ -5,6 +5,7 @@
 //! result arrives through a named method (`on_updates`, `on_page`,
 //! `on_pushes`, ...), which tests call with fixtures.
 
+mod live;
 mod messages;
 mod net;
 mod presence;
@@ -14,6 +15,7 @@ mod updates;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+pub use live::HEARTBEAT_TICKS;
 pub use messages::OLDER_WITHIN;
 pub use net::start;
 
@@ -148,7 +150,8 @@ impl Teams {
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI
     /// app's: the open conversations every 15 s, the sidebar every 30 s,
     /// the presence of the people in view every 60 s, with a subscription
-    /// for whoever is new. Typists time out on the window's own timers.
+    /// for whoever is new, and the live copy's heartbeat every five
+    /// minutes. Typists time out on the window's own timers.
     pub fn on_tick(&mut self) -> bool {
         let n = self.m.sync.ticks;
         self.m.sync.ticks += 1;
@@ -163,6 +166,10 @@ impl Teams {
         if n.is_multiple_of(20) {
             self.refresh_presence();
             self.subscribe_presence(false);
+        }
+        if n.is_multiple_of(HEARTBEAT_TICKS) && n > 0 {
+            self.register_presence_endpoint();
+            self.report_activity(true);
         }
         false
     }
