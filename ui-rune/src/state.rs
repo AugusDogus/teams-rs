@@ -50,6 +50,9 @@ pub struct Model {
     /// The signed-in user's tenant (empty offline): a channel's link names
     /// it.
     pub tenant: String,
+    /// What the composers keep across chat switches: drafts, what each
+    /// chat staged, channels' rosters, the emoji table.
+    pub compose: crate::composer::ComposeModel,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -91,6 +94,8 @@ pub struct WinUi {
     pub palette: crate::palette::Palette,
     /// The notice, and the fields the dialogs type into.
     pub menus: crate::menus::MenusUi,
+    /// By [`Pane`]: its composer.
+    pub composer: [crate::composer::Composer; Pane::COUNT],
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -193,6 +198,7 @@ impl Teams {
         let shell = crate::shell::Shell::new(&prefs);
         let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
         let read_horizons = cache.load("read-horizons.json").unwrap_or_default();
+        let compose = crate::composer::ComposeModel::from_cache(&cache);
         let mut s = Teams {
             m: Model {
                 me: Me::default(),
@@ -207,6 +213,7 @@ impl Teams {
                 read_horizons,
                 cards: Default::default(),
                 tenant: String::new(),
+                compose,
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
@@ -219,6 +226,7 @@ impl Teams {
                 layers: Default::default(),
                 palette: Default::default(),
                 menus: Default::default(),
+                composer: Default::default(),
             },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
         };
@@ -258,7 +266,8 @@ impl Teams {
     /// (its "New messages" line is drawn wherever it falls). A reused
     /// viewport keeps its offset otherwise (only a new one opens at its
     /// end). The conversation already open is left where the reader is,
-    /// as the GPUI app's `select_conversation` leaves it.
+    /// as the GPUI app's `select_conversation` leaves it. Either way the
+    /// composer takes the keyboard, ready to type into.
     pub fn select(&mut self, pane: Pane, id: &str, tx: &mut Tx) {
         self.select_titled(pane, id, None, tx);
     }
@@ -266,6 +275,7 @@ impl Teams {
     /// [`Teams::select`], titled `title` when the sidebar doesn't list it
     /// (a person's new 1:1, a found message's chat).
     pub fn select_titled(&mut self, pane: Pane, id: &str, title: Option<String>, tx: &mut Tx) {
+        self.focus_composer(pane);
         if self.open_id(pane) == Some(id) {
             return;
         }
@@ -280,8 +290,10 @@ impl Teams {
 
     /// Open conversation `id` in `pane` with the messages (and a channel's
     /// replies) the cache holds for it. Its title is the sidebar's, else
-    /// `title`, else the id.
+    /// `title`, else the id. The composer keeps the chat left's draft and
+    /// takes this one's.
     pub fn open(&mut self, pane: Pane, id: &str, title: Option<String>) {
+        self.stash_composer(pane);
         let sidebar_title = self.m.sidebar.title_of(id).map(str::to_owned);
         let title = [sidebar_title, title].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());
         let history = match self.svc.cache.load::<Vec<MessageVm>>(&Cache::messages_file(id)) {
@@ -301,6 +313,7 @@ impl Teams {
         self.ui.transcript.jumps[pane.ix()] = None;
         self.ui.transcript.flash[pane.ix()] = None;
         self.ui.transcript.seen_by[pane.ix()] = None;
+        self.restore_composer(pane);
     }
 
     /// The conversation open in `pane`, if any.

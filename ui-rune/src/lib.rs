@@ -14,6 +14,7 @@
 //! (`--list-scenes` names them).
 
 mod avatar;
+pub mod composer;
 mod escape;
 pub mod fixture_art;
 mod fonts;
@@ -52,6 +53,7 @@ use std::sync::Arc;
 use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 
+pub use composer::{ComposeModel, Composer, EmojiTable, Note, Picker, PickerItem, PickerKind, Sending, Staged, Toast};
 pub use escape::Escape;
 pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
 pub use media::{Limits, Media, Pic, Picture, Region};

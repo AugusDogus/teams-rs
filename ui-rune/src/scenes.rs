@@ -104,6 +104,38 @@ pub fn pictures() -> Teams {
     s
 }
 
+/// The design review signed in, its people named, its composer empty.
+pub fn compose() -> Teams {
+    let mut s = signed_in();
+    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+    }
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s
+}
+
+/// [`compose`] with a draft in its
+/// composer as the GPUI app's box draws one: markdown styled as it will
+/// go, a picked person as a chip, a staged picture with its token, and a
+/// reply to Lena quoted over the box.
+pub fn composer() -> Teams {
+    let mut s = compose();
+    let lena = s.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().rev().find(|m| m.sender_id.as_deref() == Some("fx-lena")).map(|m| m.id.clone()));
+    if let Some(id) = lena {
+        s.start_reply(Pane::Main, &id);
+    }
+    let c = s.composer_mut(Pane::Main);
+    c.mentions.push(teams_core::util::Mention { name: "Sam Adeyemi".into(), mri: "8:orgid:fx-sam".into() });
+    c.set_text("@Sam Adeyemi the **spacing** looks _right_ now, see `tokens.json` and ~~the old one~~ ");
+    let shot = rune::ClipboardImage::from_png(crate::fixture_art::landscape("fx-shot", 320, 180));
+    if let Some(image) = shot {
+        s.paste_into_composer(Pane::Main, &rune::ClipboardContent::new("").with_image(image));
+    }
+    s.m.media.wait_decoding();
+    s.take_decoded_pictures();
+    s
+}
+
 pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("default", |s| *s = signed_in()),
     ("chat", |s| {
@@ -149,6 +181,45 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.jump_to_message(Pane::Main, "1761577200000");
     }),
     ("pictures", |s| *s = pictures()),
+    // For a script to type into (tests/fixtures/scripts/composer.json).
+    ("compose", |s| *s = compose()),
+    ("composer", |s| *s = composer()),
+    // The mention picker open over the box on "@"; the plain box beside.
+    ("composer-picker", |s| {
+        *s = composer();
+        s.cancel_compose_context(Pane::Main);
+        let c = s.composer_mut(Pane::Main);
+        c.mentions.clear();
+        c.set_text("thanks @");
+        s.restyle_composer(Pane::Main);
+        s.update_picker(Pane::Main);
+    }),
+    ("composer-plain", |s| {
+        *s = composer();
+        s.set_composer_rich_text(false);
+    }),
+    // A send this copy may not make: the note says so, the text stays.
+    ("composer-refused", |s| {
+        *s = composer();
+        s.cancel_compose_context(Pane::Main);
+        let c = s.composer_mut(Pane::Main);
+        c.set_text("Ship it");
+        c.note = Some(crate::composer::Note::Refused(crate::composer::read_only_note()));
+    }),
+    // A send that failed: its row says Not sent, the toast offers Retry.
+    ("composer-failed", |s| {
+        *s = composer();
+        s.cancel_compose_context(Pane::Main);
+        s.composer_mut(Pane::Main).set_text("This one won't go");
+        s.send_now(Pane::Main);
+        let pending = match &s.composer(Pane::Main).sending {
+            Some(crate::composer::Sending::Message { outgoing, .. }) => Some(outgoing.pending_id.clone()),
+            _ => None,
+        };
+        if let Some(id) = pending {
+            s.on_sent(Pane::Main, &id, Err(anyhow::anyhow!("message send returned 503")));
+        }
+    }),
     // The first picture open over the window, its full size come.
     ("lightbox", |s| {
         *s = pictures();

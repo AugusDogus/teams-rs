@@ -62,6 +62,8 @@ pub enum Timer {
     NoticeOver,
     /// A card's copy button has shown its tick long enough.
     CopiedOver,
+    /// The pane's composer toast may have shown long enough.
+    ToastOver(crate::state::Pane),
 }
 
 /// The armed timers, by when they fire.
@@ -109,6 +111,7 @@ impl Teams {
                 Timer::LoadingShown => self.m.sync.updates.loading_since.is_some(),
                 Timer::NoticeOver => self.notice_over(now),
                 Timer::CopiedOver => self.copied_over(now),
+                Timer::ToastOver(pane) => self.toast_over(pane, now),
             };
         }
         changed

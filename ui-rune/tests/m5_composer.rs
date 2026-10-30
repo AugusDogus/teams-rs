@@ -1,0 +1,331 @@
+//! The composer, offline on the synthetic fixtures: what the client would
+//! answer is fed through the named methods the network calls (`on_sent`,
+//! `on_edited`). A send shows a pending row at once; one the client
+//! refuses gives the box its text back and says why; one that fails offers
+//! Retry; drafts and staged pictures stay with their chat across switches;
+//! Up in an empty box edits our last message; Backspace after a chip edits
+//! the chip; the plain box draws no chips; a pasted picture is staged with
+//! its token at the caret; Escape lets a reply go; a delete asks first.
+
+use rune::{ClipboardContent, ClipboardImage, Key, Mods, Runtime};
+use teams_core::api::Refused;
+use teams_rune::testing::{self, DESIGN_REVIEW, art, element, fixture_me, fixtures, press, settle, tap};
+use teams_rune::composer::Context;
+use teams_rune::{Pane, PickerItem, Teams};
+
+const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
+/// Our newest message in the design review.
+const MINE_IN_REVIEW: &str = "1793184720027";
+
+const SHIFT: Mods = Mods { shift: true, cmd: false, alt: false, ctrl: false, logo: false };
+
+/// The fixtures signed in, the design review's people named, `chat` open
+/// with its composer focused.
+fn composing(chat: &str) -> Runtime<Teams> {
+    let mut s = fixtures();
+    s.m.me = fixture_me();
+    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+    }
+    s.open(Pane::Main, chat, None);
+    s.focus_composer(Pane::Main);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    rt
+}
+
+fn typed(rt: &mut Runtime<Teams>, text: &str) {
+    for c in text.chars() {
+        press(rt, Key::Text(c.to_string()), Mods::default());
+    }
+}
+
+fn text(rt: &Runtime<Teams>) -> String {
+    rt.state.composer(Pane::Main).edit.text.clone()
+}
+
+fn messages(rt: &Runtime<Teams>) -> Vec<teams_model::MessageVm> {
+    rt.state.m.panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default()
+}
+
+fn pending(rt: &Runtime<Teams>) -> Option<String> {
+    messages(rt).into_iter().find(|m| m.pending).map(|m| m.id)
+}
+
+fn hint(rt: &Runtime<Teams>) -> String {
+    element(rt, "composer-hint").text.unwrap_or_default()
+}
+
+/// The receipt label under the message keyed `m-<id>`.
+fn receipt_under(rt: &Runtime<Teams>, id: &str) -> Option<String> {
+    let row = element(rt, &format!("m-{id}")).path;
+    let receipt = rt.elements().into_iter().find(|e| e.path.starts_with(&row) && e.key.as_deref() == Some("receipt"))?;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&receipt.path)).find_map(|e| e.text)
+}
+
+#[test]
+fn enter_sends_shift_enter_breaks_the_line_and_the_send_shows_a_pending_row() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "first");
+    press(&mut rt, Key::Enter, SHIFT);
+    typed(&mut rt, "second");
+    assert_eq!(text(&rt), "first\nsecond", "Shift+Enter breaks the line");
+    assert!(element(&rt, "composer-hint").text_color.is_some_and(|c| c.a > 0.0), "the hint shows once there is text");
+    let before = messages(&rt).len();
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(text(&rt), "", "the box empties");
+    let after = messages(&rt);
+    assert_eq!(after.len(), before + 1);
+    let row = after.last().cloned().unwrap_or_else(|| panic!("no row"));
+    assert!(row.pending && row.from_me, "ours, on its way");
+    assert!(row.html.contains("first") && row.html.contains("second"), "as the markdown sends: {}", row.html);
+    assert_eq!(receipt_under(&rt, &row.id).as_deref(), Some("Sending"));
+    assert!(rt.state.composer(Pane::Main).sending.is_some());
+    // The service's copy settles it: the next page brings ours.
+    rt.update_if(|s, _| s.on_sent(Pane::Main, &row.id, Ok(DESIGN_REVIEW.to_owned())));
+    assert!(rt.state.composer(Pane::Main).sending.is_none());
+}
+
+#[test]
+fn a_send_the_client_refuses_keeps_the_text_and_says_why() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "not for this chat");
+    press(&mut rt, Key::Enter, Mods::default());
+    let id = pending(&rt).unwrap_or_else(|| panic!("no pending row"));
+    let refused = Refused { what: "sending a message", conv: Some(DESIGN_REVIEW.to_owned()) };
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &id, Err(refused.into())));
+    settle(&mut rt);
+    assert_eq!(text(&rt), "not for this chat", "the text is back in the box");
+    assert!(pending(&rt).is_none(), "and its row gone");
+    assert!(hint(&rt).starts_with("Read-only copy"), "the box says why: {}", hint(&rt));
+    assert_eq!(rt.state.m.compose.drafts.get(DESIGN_REVIEW), Some("not for this chat"), "and it is the chat's draft again");
+}
+
+#[test]
+fn a_send_that_fails_offers_retry_and_its_row_says_not_sent() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "flaky");
+    press(&mut rt, Key::Enter, Mods::default());
+    let id = pending(&rt).unwrap_or_else(|| panic!("no pending row"));
+    let failed = id.clone();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &failed, Err(anyhow::anyhow!("message send returned 503"))));
+    settle(&mut rt);
+    assert!(element(&rt, "toast-text").text.unwrap_or_default().starts_with("Send failed"));
+    assert!(rt.find("toast-retry").is_some(), "Retry is offered");
+    assert_eq!(receipt_under(&rt, &id).as_deref(), Some("Not sent"));
+    // Waiting doesn't take it away while it offers Retry.
+    for _ in 0..600 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("toast-retry").is_some());
+    tap(&mut rt, "toast-retry");
+    assert!(rt.find("toast").is_none(), "Retry sends it again");
+    assert_eq!(receipt_under(&rt, &id).as_deref(), Some("Sending"));
+}
+
+#[test]
+fn a_draft_and_its_staged_picture_stay_with_their_chat_across_switches() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "half a thought");
+    rt.paste_content(ClipboardContent::new("").with_image(ClipboardImage::from_png(art::portrait("fx-paste", 32)).unwrap_or_else(|| panic!("a png"))));
+    settle(&mut rt);
+    assert_eq!(text(&rt), "half a thought[image 1]");
+    tap(&mut rt, &format!("c-{MIRA}"));
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main), Some(MIRA));
+    assert_eq!(text(&rt), "", "the other chat's box is its own");
+    assert!(rt.state.composer(Pane::Main).staged.is_empty());
+    typed(&mut rt, "for Mira");
+    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    settle(&mut rt);
+    assert_eq!(text(&rt), "half a thought[image 1]", "the draft is back");
+    assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 1, "and its picture");
+    tap(&mut rt, &format!("c-{MIRA}"));
+    settle(&mut rt);
+    assert_eq!(text(&rt), "for Mira");
+}
+
+#[test]
+fn drafts_saved_by_the_gpui_app_are_read_at_start_and_never_written_here() {
+    let mut s = fixtures();
+    s.m.compose.drafts = teams_model::drafts::Drafts::new([(MIRA.to_owned(), "from yesterday".to_owned())].into());
+    s.open(Pane::Main, MIRA, None);
+    s.focus_composer(Pane::Main);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    assert_eq!(text(&rt), "from yesterday", "the draft is in the box");
+    typed(&mut rt, " and today");
+    assert_eq!(rt.state.m.compose.drafts.get(MIRA), Some("from yesterday and today"), "kept as it is typed");
+    // Not the live copy: persisting writes nothing, so the change is still
+    // this window's alone.
+    rt.update(|s, _| s.persist_drafts());
+    assert!(rt.state.m.compose.drafts.is_dirty());
+}
+
+#[test]
+fn up_in_an_empty_box_edits_our_last_message() {
+    let mut rt = composing(DESIGN_REVIEW);
+    press(&mut rt, Key::Up, Mods::default());
+    settle(&mut rt);
+    let c = rt.state.composer(Pane::Main);
+    assert!(matches!(&c.context, Context::Edit(e) if e.id == MINE_IN_REVIEW), "our newest message is being edited");
+    let ours = messages(&rt).into_iter().find(|m| m.id == MINE_IN_REVIEW).unwrap_or_else(|| panic!("ours"));
+    assert_eq!(text(&rt), teams_core::util::message_markdown(&ours.html));
+    assert!(rt.find("compose-context").is_some(), "the bar says so");
+    // With text in the box, Up is the editor's.
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "x");
+    press(&mut rt, Key::Up, Mods::default());
+    assert!(matches!(rt.state.composer(Pane::Main).context, Context::New));
+    // Escape lets the edit go, the box empty again.
+    let mut rt = composing(DESIGN_REVIEW);
+    press(&mut rt, Key::Up, Mods::default());
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(matches!(rt.state.composer(Pane::Main).context, Context::New));
+    assert_eq!(text(&rt), "");
+}
+
+#[test]
+fn a_picked_person_is_a_chip_that_backspace_trims_then_takes_out() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "hi @le");
+    let picker = rt.state.composer(Pane::Main).picker.clone().unwrap_or_else(|| panic!("the picker opens"));
+    assert_eq!(picker.items, vec![PickerItem::Person { id: "fx-lena".into(), name: "Lena Hoffmann".into() }]);
+    assert!(rt.find("pick-0").is_some(), "and is drawn");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(text(&rt), "hi @Lena Hoffmann ", "Enter puts her in");
+    assert!(rt.state.composer(Pane::Main).picker.is_none());
+    let pills: Vec<_> = rt.state.composer(Pane::Main).edit.pills().map(|(r, id)| (r, id.to_owned())).collect();
+    assert_eq!(pills, vec![(3..17, "mention:8:orgid:fx-lena".to_owned())], "drawn as a chip");
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert_eq!(text(&rt), "hi @Lena Hoffmann", "the space first");
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert_eq!(text(&rt), "hi @Lena", "then the name to its first word");
+    let pills: Vec<_> = rt.state.composer(Pane::Main).edit.pills().map(|(r, _)| r).collect();
+    assert_eq!(pills, vec![3..8], "still a chip, for her");
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert_eq!(text(&rt), "hi ", "then the chip");
+    // Sent, a chip is a mention.
+    typed(&mut rt, "@sa");
+    press(&mut rt, Key::Tab, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    let row = messages(&rt).into_iter().find(|m| m.pending).unwrap_or_else(|| panic!("sent"));
+    assert!(row.html.contains("Sam Adeyemi"), "{}", row.html);
+}
+
+#[test]
+fn the_plain_box_draws_no_chips_and_the_rich_one_does() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "@mi");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 1);
+    rt.update(|s, _| s.set_composer_rich_text(false));
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 0, "plain: no chips");
+    assert_eq!(text(&rt), "@Mira Okafor ", "the text as it was");
+    typed(&mut rt, "**bold**");
+    assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 0);
+    rt.update(|s, _| s.set_composer_rich_text(true));
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 1, "rich again: the chip is back");
+    // Plain or not, she is mentioned when it goes.
+    rt.update(|s, _| s.set_composer_rich_text(false));
+    press(&mut rt, Key::Enter, Mods::default());
+    let row = messages(&rt).into_iter().find(|m| m.pending).unwrap_or_else(|| panic!("sent"));
+    assert!(row.html.contains("Mira Okafor") && row.html.contains("<strong>bold</strong>"), "{}", row.html);
+}
+
+#[test]
+fn a_pasted_picture_is_staged_with_its_token_at_the_caret() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "look ");
+    rt.paste_content(ClipboardContent::new("").with_image(ClipboardImage::from_png(art::portrait("fx-paste", 48)).unwrap_or_else(|| panic!("a png"))));
+    rt.state.m.media.wait_decoding();
+    settle(&mut rt);
+    let c = rt.state.composer(Pane::Main);
+    assert_eq!(c.staged.images.len(), 1);
+    assert_eq!(c.staged.images[0].dims, Some((48.0, 48.0)));
+    assert_eq!(text(&rt), "look [image 1]");
+    assert!(rt.find("staged-img-0").is_some(), "its thumbnail is drawn");
+    // Backspace after its chip takes it out, picture and all.
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert!(rt.state.composer(Pane::Main).staged.is_empty());
+    assert_eq!(text(&rt), "look");
+    // Text with markup comes in as markdown.
+    rt.paste_content(ClipboardContent::new("see docs").with_html("<p>see <a href=\"https://x.dev\">docs</a></p>"));
+    settle(&mut rt);
+    assert_eq!(text(&rt), "looksee [docs](https://x.dev)");
+}
+
+#[test]
+fn a_pasted_picture_goes_with_the_message_and_its_row_draws_it() {
+    let mut rt = composing(DESIGN_REVIEW);
+    rt.paste_content(ClipboardContent::new("").with_image(ClipboardImage::from_png(art::landscape("fx-paste", 60, 30)).unwrap_or_else(|| panic!("a png"))));
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, Mods::default());
+    rt.state.m.media.wait_decoding();
+    settle(&mut rt);
+    let row = messages(&rt).into_iter().find(|m| m.pending).unwrap_or_else(|| panic!("sent"));
+    assert_eq!(row.images.len(), 1);
+    assert_eq!((row.images[0].w, row.images[0].h), (Some(60.0), Some(30.0)));
+    assert!(rt.state.composer(Pane::Main).staged.is_empty());
+}
+
+#[test]
+fn escape_lets_a_reply_go_and_a_delete_asks_first() {
+    let mut rt = composing(DESIGN_REVIEW);
+    let theirs = messages(&rt).into_iter().rev().find(|m| !m.from_me).map(|m| m.id).unwrap_or_default();
+    rt.update(move |s, _| s.start_reply(Pane::Main, &theirs));
+    settle(&mut rt);
+    assert!(rt.find("compose-context").is_some(), "the reply's bar");
+    typed(&mut rt, "agreed");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("compose-context").is_none(), "Escape lets the reply go");
+    assert_eq!(text(&rt), "agreed", "the text stays");
+
+    rt.update(|s, _| s.request_delete(Pane::Main, MINE_IN_REVIEW));
+    settle(&mut rt);
+    assert!(messages(&rt).iter().any(|m| m.id == MINE_IN_REVIEW), "nothing goes before the confirm");
+    tap(&mut rt, "cancel-delete");
+    assert!(rt.find("confirm-delete").is_none());
+    rt.update(|s, _| s.request_delete(Pane::Main, MINE_IN_REVIEW));
+    settle(&mut rt);
+    tap(&mut rt, "confirm-delete");
+    settle(&mut rt);
+    assert!(!messages(&rt).iter().any(|m| m.id == MINE_IN_REVIEW), "confirmed, it goes");
+    // Someone else's can't be asked for.
+    let theirs = messages(&rt).into_iter().rev().find(|m| !m.from_me).map(|m| m.id).unwrap_or_default();
+    rt.update(move |s, _| s.request_delete(Pane::Main, &theirs));
+    assert!(rt.state.composer(Pane::Main).confirm_delete.is_none());
+}
+
+#[test]
+fn an_emoji_query_offers_the_catalog_and_custom_emoji() {
+    use teams_core::api::models::{EmojiCatalog, EmojiCategory, Emoticon};
+    let mut s = fixtures();
+    let e = |id: &str, unicode: Option<&str>, shortcut: &str| Emoticon {
+        id: id.into(),
+        description: id.into(),
+        shortcuts: vec![shortcut.into()],
+        unicode: unicode.map(str::to_owned),
+        ..Emoticon::default()
+    };
+    let cat = |es: Vec<Emoticon>| Some(EmojiCatalog { categories: vec![EmojiCategory { emoticons: es, ..EmojiCategory::default() }] });
+    s.m.compose.emoji = teams_rune::EmojiTable::new(cat(vec![e("party", Some("🥳"), "(party)")]), cat(vec![e("partyparrot;fx-doc", None, "partyparrot")]));
+    s.open(Pane::Main, MIRA, None);
+    s.focus_composer(Pane::Main);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    typed(&mut rt, "yay :par");
+    let items = rt.state.composer(Pane::Main).picker.as_ref().map(|p| p.items.len());
+    assert_eq!(items, Some(2), "the custom one and the catalog's");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(text(&rt), "yay :partyparrot: ");
+    assert_eq!(rt.state.composer(Pane::Main).edit.pills().map(|(_, id)| id.to_owned()).collect::<Vec<_>>(), vec!["emoji:partyparrot;fx-doc".to_owned()], "a text chip");
+    typed(&mut rt, ":par");
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(text(&rt), "yay :partyparrot: 🥳 ");
+    assert_eq!(rt.state.composer(Pane::Main).emoji.get("🥳").map(String::as_str), Some("party"), "the one picked is kept for the send");
+}

@@ -17,6 +17,7 @@ use std::time::Instant;
 
 pub use live::HEARTBEAT_TICKS;
 pub use messages::OLDER_WITHIN;
+pub(crate) use messages::preview_of_message;
 pub use net::start;
 
 use crate::state::{Pane, Teams};
@@ -171,6 +172,8 @@ impl Teams {
             self.register_presence_endpoint();
             self.report_activity(true);
         }
+        // The live copy's drafts, when any changed (an observer's never).
+        self.persist_drafts();
         false
     }
 }

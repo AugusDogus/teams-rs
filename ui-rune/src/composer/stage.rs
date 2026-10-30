@@ -1,0 +1,271 @@
+//! What goes with the next message besides its text, as the GPUI app's
+//! composer stages it: pictures and files pasted, attached through the
+//! file picker (one per pick: the desktop's portal picks one) or, where
+//! the clipboard holds a file list, pasted as files. A picture puts its
+//! `[image N]` token in the text at the caret, where it goes in the
+//! message; each staged thing goes out under a made-up name while its
+//! mask is lit (the GPUI app's `anonymise_file_names` for new ones).
+//! Their thumbnails come through the image loader.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rune::{ClipboardContent, FileDialogOptions, FileDialogResult, Tx};
+use teams_core::util::{anonymised_file_name, image_token, renumber_image_tokens};
+use teams_model::composer::{html_has_markup, link_over_selection};
+
+use super::Note;
+use crate::media::{Pic, Region};
+use crate::state::{Pane, Teams};
+
+/// Past this, a file is refused here (Graph takes larger ones through an
+/// upload session, but staging them would tie the app up).
+const MAX_FILE: u64 = 250 * 1024 * 1024;
+
+/// The pictures and files staged for the next message.
+#[derive(Clone, Debug, Default)]
+pub struct Staged {
+    pub images: Vec<StagedImage>,
+    pub files: Vec<StagedFile>,
+}
+
+impl Staged {
+    pub fn is_empty(&self) -> bool {
+        self.images.is_empty() && self.files.is_empty()
+    }
+}
+
+/// A picture staged to send.
+#[derive(Clone, Debug)]
+pub struct StagedImage {
+    /// Its thumbnail's key in the image loader.
+    pub id: String,
+    pub bytes: Arc<[u8]>,
+    pub dims: Option<(f32, f32)>,
+    pub name: StagedName,
+}
+
+/// Any other file staged to send: it goes to OneDrive, then into the
+/// message as a file card.
+#[derive(Clone, Debug)]
+pub struct StagedFile {
+    pub bytes: Arc<[u8]>,
+    pub name: StagedName,
+}
+
+/// A staged thing's name: its own, the made-up one it goes out under when
+/// anonymised (settled when staged, so the strip's label holds still), and
+/// which it goes out under.
+#[derive(Clone, Debug)]
+pub struct StagedName {
+    pub own: String,
+    pub anon: String,
+    pub anonymise: bool,
+}
+
+impl StagedName {
+    fn new(own: String, anonymise: bool) -> StagedName {
+        let anon = anonymised_file_name(&own);
+        StagedName { own, anon, anonymise }
+    }
+
+    /// The name it is uploaded under.
+    pub fn upload(&self) -> &str {
+        if self.anonymise { &self.anon } else { &self.own }
+    }
+}
+
+/// A picture's size in pixels, from its header.
+fn dimensions(bytes: &[u8]) -> Option<(f32, f32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok().map(|(w, h)| (w as f32, h as f32))
+}
+
+fn is_picture(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"))
+}
+
+impl Teams {
+    /// Stage `bytes` as a picture named `name` on `pane`'s composer.
+    fn stage_image(&mut self, pane: Pane, bytes: Vec<u8>, name: String) {
+        let dims = dimensions(&bytes);
+        let anonymise = self.m.prefs.anonymise_file_names;
+        let c = self.composer_mut(pane);
+        c.staged_seq += 1;
+        let id = format!("staged-{}-{}", pane.ix(), c.staged_seq);
+        c.staged.images.push(StagedImage { id, bytes: bytes.into(), dims, name: StagedName::new(name, anonymise) });
+    }
+
+    /// Stage the files at `paths`: pictures (by their extension) and other
+    /// files each to their strip. Those that can't be read, or are over
+    /// 250 MB, are named in the line under the box.
+    pub fn stage_files(&mut self, pane: Pane, paths: &[PathBuf]) {
+        let first = self.composer(pane).staged.images.len();
+        let mut skipped: Vec<String> = Vec::new();
+        for path in paths {
+            let name = path.file_name().and_then(|n| n.to_str()).map(str::to_owned).unwrap_or_else(|| "file".into());
+            let too_big = std::fs::metadata(path).map(|m| m.len() > MAX_FILE).unwrap_or(false);
+            let Some(bytes) = (!too_big).then(|| std::fs::read(path).ok()).flatten() else {
+                skipped.push(name);
+                continue;
+            };
+            if is_picture(path) {
+                self.stage_image(pane, bytes, name);
+            } else {
+                let anonymise = self.m.prefs.anonymise_file_names;
+                self.composer_mut(pane).staged.files.push(StagedFile { bytes: bytes.into(), name: StagedName::new(name, anonymise) });
+            }
+        }
+        if !skipped.is_empty() {
+            self.composer_mut(pane).note = Some(Note::Problem(format!(
+                "Couldn't stage {}: unreadable, or over 250 MB (the limit here for now). Nothing else changed.",
+                skipped.join(", ")
+            )));
+        }
+        self.insert_image_tokens(pane, first);
+        self.show_staged(pane);
+    }
+
+    /// Put the tokens of the pictures staged from `first` on into the text
+    /// at the caret, one line each (an edit's kept pictures holding the
+    /// first numbers).
+    fn insert_image_tokens(&mut self, pane: Pane, first: usize) {
+        let c = self.composer_mut(pane);
+        let count = c.staged.images.len();
+        if first >= count {
+            return;
+        }
+        let kept = c.kept_images();
+        let tokens: Vec<String> = (first + 1..=count).map(|n| image_token(kept + n)).collect();
+        c.edit.insert(&tokens.join("\n"));
+        self.composer_changed(pane);
+    }
+
+    /// Take staged picture `ix` off the strip, and its token out of the
+    /// text (the later pictures' tokens counting one lower).
+    pub fn remove_staged_image(&mut self, pane: Pane, ix: usize) {
+        let c = self.composer_mut(pane);
+        if ix >= c.staged.images.len() {
+            return;
+        }
+        c.staged.images.remove(ix);
+        let removed = c.kept_images() + ix + 1;
+        let text = c.edit.text.clone();
+        let renumbered = renumber_image_tokens(&text, removed);
+        if renumbered != text {
+            // The caret stays where the token was (a space beside it may
+            // have gone with it).
+            let at = text.bytes().zip(renumbered.bytes()).take_while(|(a, b)| a == b).count().min(renumbered.len());
+            c.set_text(&renumbered);
+            c.edit.set_caret(at);
+        }
+        self.composer_changed(pane);
+        self.show_staged(pane);
+    }
+
+    /// Take staged file `ix` off the strip.
+    pub fn remove_staged_file(&mut self, pane: Pane, ix: usize) {
+        let staged = &mut self.composer_mut(pane).staged;
+        if ix < staged.files.len() {
+            staged.files.remove(ix);
+        }
+    }
+
+    /// Flip whether staged picture or file `ix` goes out under its made-up
+    /// name.
+    pub fn toggle_anonymise(&mut self, pane: Pane, file: bool, ix: usize) {
+        let staged = &mut self.composer_mut(pane).staged;
+        let name = if file { staged.files.get_mut(ix).map(|f| &mut f.name) } else { staged.images.get_mut(ix).map(|i| &mut i.name) };
+        if let Some(name) = name {
+            name.anonymise = !name.anonymise;
+        }
+    }
+
+    /// The staged pictures' thumbnails, handed to the image loader (as it
+    /// would a fetched picture's bytes) and kept while staged.
+    pub(crate) fn show_staged(&mut self, pane: Pane) {
+        let images: Vec<(Pic, Vec<u8>)> = self.composer(pane).staged.images.iter().map(|i| (Pic::Message(i.id.clone()), i.bytes.to_vec())).collect();
+        let pics: Vec<Pic> = images.iter().map(|(p, _)| p.clone()).collect();
+        for (pic, bytes) in images {
+            if self.m.media.picture(&pic).is_none() {
+                self.on_picture(&pic, Ok(Some(bytes)));
+            }
+        }
+        self.m.media.show(Region::Staged(pane), pics);
+    }
+
+    /// A paste into `pane`'s box, before its editor (the GPUI app's
+    /// `paste_into_composer`): a URL over selected text makes it a link,
+    /// copied HTML with markup comes in as markdown, a picture is staged
+    /// at the caret, and files are staged; plain text is the editor's.
+    /// Whether it was taken.
+    pub fn paste_into_composer(&mut self, pane: Pane, content: &ClipboardContent) -> bool {
+        if self.open_id(pane).is_none() {
+            return false;
+        }
+        let c = self.composer_mut(pane);
+        if content.image().is_none() && content.files().is_empty() {
+            let selected = c.edit.selected().to_owned();
+            if let Some(link) = link_over_selection(&selected, content.text()) {
+                c.edit.insert(&link);
+                self.composer_changed(pane);
+                return true;
+            }
+            if let Some(markdown) = content.html().filter(|h| html_has_markup(h)).map(teams_core::util::html_to_markdown).filter(|md| !md.trim().is_empty()) {
+                c.edit.insert(&markdown);
+                self.composer_changed(pane);
+                return true;
+            }
+            return false;
+        }
+        if let Some(image) = content.image() {
+            let first = self.composer(pane).staged.images.len();
+            self.stage_image(pane, image.png().to_vec(), "image.png".into());
+            self.insert_image_tokens(pane, first);
+            self.show_staged(pane);
+        }
+        if !content.files().is_empty() {
+            self.stage_files(pane, content.files());
+        }
+        true
+    }
+
+    /// The attach button: the file picker, its pick staged like a paste.
+    pub fn attach(&mut self, pane: Pane, tx: &mut Tx) {
+        if self.open_id(pane).is_none() {
+            return;
+        }
+        let options = FileDialogOptions { title: "Attach".into(), ..Default::default() };
+        tx.open_file(options, move |s: &mut Teams, result, _| s.on_attach_picked(pane, result));
+    }
+
+    /// The file picker's answer.
+    pub fn on_attach_picked(&mut self, pane: Pane, result: FileDialogResult) {
+        match result {
+            Ok(Some(path)) => self.stage_files(pane, &[path]),
+            Ok(None) => {}
+            Err(e) => {
+                log::warn!("attach: the file picker didn't open: {e}");
+                self.composer_mut(pane).note = Some(Note::Problem(format!("The file picker didn't open ({e}); nothing was staged. A file can be pasted instead.")));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_goes_out_as_itself_or_made_up_keeping_its_extension() {
+        let named = StagedName::new("holiday.png".into(), false);
+        assert_eq!(named.upload(), "holiday.png");
+        let anon = StagedName::new("holiday.png".into(), true);
+        assert!(anon.upload().ends_with(".png") && anon.upload() != "holiday.png");
+    }
+
+    #[test]
+    fn pictures_are_known_by_their_extension() {
+        assert!(is_picture(Path::new("/tmp/a.JPG")));
+        assert!(!is_picture(Path::new("/tmp/a.pdf")));
+    }
+}

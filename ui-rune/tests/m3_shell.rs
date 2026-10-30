@@ -88,7 +88,9 @@ fn up_down_enter_and_escape_in_the_filter() {
     assert_eq!(open_id(&rt).as_deref(), Some(RELEASE), "Enter opens it");
     assert_eq!(rt.state.ui.shell.filter.text, "", "and clears the filter");
     assert!(rt.find("h-__recent").is_some(), "the whole list is back");
+    assert!(!filter_focused(&rt), "the chat's composer takes the keyboard, as the GPUI app's select_conversation gives it");
 
+    press(&mut rt, Key::Command('e'), CTRL);
     typed(&mut rt, "zz");
     assert!(listed(&rt).is_empty(), "nothing matches");
     press(&mut rt, Key::Escape, Mods::default());
@@ -123,11 +125,16 @@ fn alt_up_and_down_walk_the_sidebars_chats() {
     assert_eq!(open_id(&rt).as_deref(), Some(order[2].as_str()));
     press(&mut rt, Key::Up, ALT);
     assert_eq!(open_id(&rt).as_deref(), Some(order[1].as_str()));
-    // From the filter field too, where the editor would take plain arrows.
+    // From the filter field too, where the editor would take plain arrows;
+    // the chat opened takes the keyboard, as in the GPUI app.
     press(&mut rt, Key::Command('e'), CTRL);
+    assert!(filter_focused(&rt));
     press(&mut rt, Key::Down, ALT);
     assert_eq!(open_id(&rt).as_deref(), Some(order[2].as_str()));
-    assert!(filter_focused(&rt));
+    assert!(!filter_focused(&rt));
+    // And from the composer, which leaves plain arrows to its editor.
+    press(&mut rt, Key::Up, ALT);
+    assert_eq!(open_id(&rt).as_deref(), Some(order[1].as_str()));
 }
 
 /// Drag the sidebar's edge `dx` points.

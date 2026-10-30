@@ -39,6 +39,8 @@ pub struct Reads {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Receipt {
     Sending,
+    /// Ours whose send failed, until Retry or the toast's close.
+    Failed,
     Sent,
     Seen,
 }
@@ -47,6 +49,7 @@ impl Receipt {
     fn label(self) -> &'static str {
         match self {
             Receipt::Sending => "Sending",
+            Receipt::Failed => "Not sent",
             Receipt::Sent => "Sent",
             Receipt::Seen => "Seen",
         }
@@ -167,7 +170,12 @@ impl Teams {
         let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return Shown::default() };
         let messages = conv.messages();
         let Some(m) = messages.get(i) else { return Shown::default() };
-        let receipt = receipt(messages, i, conv.reads.until);
+        let mut receipt = receipt(messages, i, conv.reads.until);
+        // A pending row whose send failed and isn't being retried.
+        let c = self.composer(pane);
+        if receipt == Some(Receipt::Sending) && c.sending.is_none() && c.failed.as_ref().is_some_and(|f| f.pending_id == m.id) {
+            receipt = Some(Receipt::Failed);
+        }
         let seen_by = if receipt == Some(Receipt::Seen) { self.seen_by(pane, m) } else { Vec::new() };
         let open = !seen_by.is_empty() && self.ui.transcript.seen_by[pane.ix()].as_deref() == Some(m.id.as_str());
         Shown { receipt, seen_by, open }
@@ -180,7 +188,11 @@ impl Teams {
 pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &Look) -> El {
     let foot = row().gap(6.0).items_center().child(time);
     let Some(receipt) = shown.receipt else { return foot };
-    let color = if receipt == Receipt::Seen { t.accent } else { t.ghost };
+    let color = match receipt {
+        Receipt::Seen => t.accent,
+        Receipt::Failed => t.danger,
+        _ => t.ghost,
+    };
     let mut label = col().key("receipt").child(text(receipt.label()).font(LABEL).color(color));
     if !shown.seen_by.is_empty() {
         let id = msg.to_owned();

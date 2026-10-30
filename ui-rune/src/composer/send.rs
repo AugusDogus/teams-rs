@@ -1,0 +1,481 @@
+//! Sending, editing and deleting, as the GPUI app's composer does
+//! (`send_current_message`, `show_pending_message`, `send_payload`,
+//! `retry_failed_send`, `start_edit`, `start_reply`, `delete_own_message`):
+//! a message shows at once as a pending row, which the service's copy
+//! replaces when the next page lands; a send that fails offers Retry in a
+//! toast, its row marked "Not sent". A send, edit or delete the client
+//! refuses (an observer's, anywhere but the notes chat) is caught before
+//! anything changes and said under the box, the text left where it was;
+//! should the client refuse one anyway, the box gets it back.
+//!
+//! Delete asks first: the message's entry point (M7's menu, M8's hover
+//! bar) calls [`Teams::request_delete`], and the bar over the box
+//! confirms it.
+
+use rune::Tx;
+use teams_core::api::{Change, Refused};
+use teams_core::util::{compose_html_mentions, message_markdown};
+use teams_model::composer::{ReplyTo, image_tokens_to_slots};
+use teams_model::html::{custom_emoji_to_teams_markup, emoji_picks_in, emoji_to_teams_markup, lift_pictures};
+use teams_model::send::{Outgoing, OutgoingImage, deliver, deliver_edit, draft_members, pending_id, pending_image_id, pending_message};
+
+use super::{Context, Editing, Note, Staged, TOAST_FOR, Toast, Unsent};
+use crate::media::Pic;
+use crate::state::{History, Pane, Teams};
+use crate::timers::Timer;
+
+/// A send, edit or delete on its way from a composer.
+#[derive(Clone)]
+pub enum Sending {
+    /// A message: what went (kept for Retry), and what the box held, for
+    /// a refusal to put back (none on a Retry).
+    Message { outgoing: Outgoing, unsent: Option<Unsent> },
+    /// An edit of our message `id`, and what the box held.
+    Edit { id: String, unsent: Unsent },
+}
+
+/// What the line under the box says when this copy may not send here.
+pub fn read_only_note() -> String {
+    "Read-only copy: an observer beside teams-client sends only to your notes chat. Nothing was sent; your text is still here.".to_owned()
+}
+
+impl Teams {
+    /// Why the client would refuse `what` in `conv` (an observer's gate:
+    /// a message anywhere but the notes chat, and anything else, files and
+    /// new groups included, everywhere), before anything is asked of it.
+    fn refusal(&self, conv: &str, what: &'static str, other: bool) -> Option<Refused> {
+        if !self.svc.permits(Change::Message(conv)) {
+            return Some(Refused { what, conv: Some(conv.to_owned()) });
+        }
+        (other && !self.svc.permits(Change::Other)).then_some(Refused { what, conv: None })
+    }
+
+    /// The refusal said under `pane`'s box, and the whole of it logged.
+    fn say_refused(&mut self, pane: Pane, refused: &Refused) {
+        log::warn!("composer: {refused}");
+        self.composer_mut(pane).note = Some(Note::Refused(read_only_note()));
+    }
+
+    /// Whether `pane`'s conversation takes messages from this copy (an
+    /// observer's only the notes chat).
+    pub fn can_send_here(&self, pane: Pane) -> bool {
+        self.open_id(pane).is_some_and(|conv| self.svc.permits(Change::Message(conv)))
+    }
+
+    /// Enter in the box, or its send button: the message goes as the
+    /// official client sends it, shown at once as pending, and the
+    /// transcript goes to its foot. With nothing in the box, an edit
+    /// emptied out asks to delete its message.
+    pub fn send(&mut self, pane: Pane, tx: &mut Tx) {
+        if self.send_now(pane) {
+            tx.scroll_to_bottom(pane.transcript_key());
+        }
+    }
+
+    /// [`Teams::send`] without its scroll: whether a message was shown
+    /// pending.
+    pub fn send_now(&mut self, pane: Pane) -> bool {
+        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return false };
+        let c = self.composer(pane);
+        if c.sending.is_some() {
+            return false;
+        }
+        if !c.has_content() {
+            if let Context::Edit(e) = &c.context {
+                let id = e.id.clone();
+                self.request_delete(pane, &id);
+            }
+            return false;
+        }
+        let editing = matches!(c.context, Context::Edit(_));
+        let what = if editing { "editing a message" } else { "sending a message" };
+        let other = !c.staged.files.is_empty() || draft_members(&conv).is_some();
+        if let Some(refused) = self.refusal(&conv, what, other) {
+            self.say_refused(pane, &refused);
+            return false;
+        }
+        let custom = &self.m.compose.emoji.custom;
+        let c = &mut self.ui.composer[pane.ix()];
+        let unsent = Unsent { text: c.edit.text.clone(), mentions: c.mentions.clone(), emoji: c.emoji.clone(), staged: c.staged.clone(), context: c.context.clone() };
+        // Sending ends this typing spell; the next keystroke tells again.
+        c.typing_sent = None;
+        // A picture's token becomes a slot: an edit's kept pictures first,
+        // then the staged ones the upload fills in.
+        let text = image_tokens_to_slots(c.text(), c.kept_images() + c.staged.images.len());
+        let (body, mentions) = if text.is_empty() { (String::new(), None) } else { compose_html_mentions(&text, &c.mentions) };
+        // Emoji go out as the official clients' pictures.
+        let body = custom_emoji_to_teams_markup(&emoji_to_teams_markup(&body, &c.emoji), custom);
+        c.mentions.clear();
+        c.emoji.clear();
+        c.picker = None;
+        c.note = None;
+        c.confirm_delete = None;
+        c.set_text("");
+        let staged = std::mem::take(&mut c.staged);
+        let images: Vec<OutgoingImage> = staged.images.iter().map(|i| (i.bytes.to_vec(), i.name.upload().to_owned(), i.dims)).collect();
+        let html = match std::mem::take(&mut c.context) {
+            Context::Edit(Editing { id, images: kept }) => {
+                c.sending = Some(Sending::Edit { id: id.clone(), unsent });
+                self.restyle_composer(pane);
+                let (conv_id, edit_id) = (conv.clone(), id.clone());
+                self.svc.spawn(
+                    move |client| async move { deliver_edit(&client, &conv_id, &edit_id, body, mentions, kept, images).await },
+                    move |s: &mut Teams, result, _| s.on_edited(pane, &id, result),
+                );
+                return false;
+            }
+            // The quote block official clients render as a reply card.
+            Context::Reply(r) => r.quote(&body),
+            Context::New => body,
+        };
+        let files: Vec<(Vec<u8>, String)> = staged.files.iter().map(|f| (f.bytes.to_vec(), f.name.upload().to_owned())).collect();
+        let pending = self.show_pending(pane, &html, &images, &files);
+        let outgoing = Outgoing { conv_id: conv.clone(), html, images, files, mentions, pending_id: pending };
+        self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: Some(unsent) });
+        self.m.compose.drafts.forget(&conv);
+        self.restyle_composer(pane);
+        self.deliver(pane, outgoing);
+        true
+    }
+
+    /// Hand `outgoing` to the client; its answer comes to
+    /// [`Teams::on_sent`]. Offline nothing goes, and the row stays pending.
+    fn deliver(&mut self, pane: Pane, outgoing: Outgoing) {
+        let my_id = self.m.me.id.clone();
+        let pending = outgoing.pending_id.clone();
+        let Outgoing { conv_id, html, images, files, mentions, .. } = outgoing;
+        let files = files.into_iter().map(|(bytes, name)| (bytes, name, None)).collect();
+        self.svc.spawn(
+            move |client| async move { deliver(&client, &my_id, conv_id, html, images, files, mentions).await },
+            move |s: &mut Teams, result, _| s.on_sent(pane, &pending, result),
+        );
+    }
+
+    /// Put the message just sent into `pane`'s transcript at once, marked
+    /// pending (the GPUI app's `show_pending_message`), its pictures
+    /// handed to the image loader under their pending ids. Its id.
+    fn show_pending(&mut self, pane: Pane, html: &str, images: &[OutgoingImage], files: &[(Vec<u8>, String)]) -> String {
+        let now = chrono::Utc::now();
+        let id = pending_id(now.timestamp_millis());
+        let dims: Vec<Option<(f32, f32)>> = images.iter().map(|(_, _, d)| *d).collect();
+        for (n, (bytes, ..)) in images.iter().enumerate() {
+            self.on_picture(&Pic::Message(pending_image_id(&id, n)), Ok(Some(bytes.clone())));
+        }
+        let names: Vec<String> = files.iter().map(|(_, name)| name.clone()).collect();
+        let row = pending_message(&id, (&self.m.me.id, &self.m.me.name), now, html, &dims, &names);
+        if let Some(conv) = self.conv_mut(pane) {
+            match &mut conv.history {
+                History::Known(messages) => messages.push(row),
+                History::NotCached => conv.history = History::Known(vec![row]),
+            }
+        }
+        self.m.panes[pane.ix()].rev += 1;
+        id
+    }
+
+    /// The client's answer to the message shown as `pending`: the
+    /// conversation it went to, or why not. Gone, the page is asked for
+    /// again (its copy replaces the pending row); refused, the box gets its
+    /// text back and says why; failed, the toast offers Retry.
+    pub fn on_sent(&mut self, pane: Pane, pending: &str, result: anyhow::Result<String>) -> bool {
+        let c = self.composer_mut(pane);
+        let Some(Sending::Message { outgoing, unsent }) = c.sending.take_if(|s| matches!(s, Sending::Message { outgoing, .. } if outgoing.pending_id == pending)) else {
+            return false;
+        };
+        match result {
+            Ok(sent_to) => {
+                c.failed = None;
+                if sent_to != outgoing.conv_id {
+                    self.m.compose.drafts.rename(&outgoing.conv_id, &sent_to);
+                }
+                self.load_messages(pane, false);
+            }
+            Err(e) if e.downcast_ref::<Refused>().is_some() => {
+                self.drop_pending(pane, pending);
+                if let Some(unsent) = unsent {
+                    self.put_back(pane, &outgoing.conv_id, unsent);
+                }
+                let refused = e.downcast_ref::<Refused>().cloned();
+                if let Some(refused) = refused {
+                    self.say_refused(pane, &refused);
+                }
+            }
+            Err(e) => {
+                log::warn!("send to {} failed: {e:#}", outgoing.conv_id);
+                let text = format!("Send failed: {}", crate::status::short(&e));
+                let c = self.composer_mut(pane);
+                c.failed = Some(outgoing);
+                self.show_toast(pane, text);
+            }
+        }
+        true
+    }
+
+    /// The toast's Retry: the failed send goes again, as it was.
+    pub fn retry_failed_send(&mut self, pane: Pane) {
+        let c = self.composer_mut(pane);
+        if c.sending.is_some() {
+            return;
+        }
+        let Some(outgoing) = c.failed.take() else { return };
+        c.toast = None;
+        c.sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: None });
+        self.deliver(pane, outgoing);
+    }
+
+    /// The toast's close: it goes, and a failed send is given up, its row
+    /// with it.
+    pub fn close_toast(&mut self, pane: Pane) {
+        let c = self.composer_mut(pane);
+        c.toast = None;
+        if let Some(failed) = c.failed.take() {
+            self.drop_pending(pane, &failed.pending_id);
+        }
+    }
+
+    /// Show `text` in `pane`'s toast for a while.
+    fn show_toast(&mut self, pane: Pane, text: String) {
+        let now = self.ui.clock.now();
+        self.composer_mut(pane).toast = Some(Toast { text, at: now });
+        self.ui.timers.arm(now + TOAST_FOR + 0.05, Timer::ToastOver(pane));
+    }
+
+    /// The toast's timer: it goes once its time is up, unless it offers
+    /// Retry. Whether it went.
+    pub fn toast_over(&mut self, pane: Pane, now: f64) -> bool {
+        let c = self.composer_mut(pane);
+        let over = c.failed.is_none() && c.toast.as_ref().is_some_and(|t| now - t.at >= TOAST_FOR);
+        if over {
+            c.toast = None;
+        }
+        over
+    }
+
+    fn drop_pending(&mut self, pane: Pane, pending: &str) {
+        if let Some(conv) = self.conv_mut(pane)
+            && let History::Known(messages) = &mut conv.history
+        {
+            messages.retain(|m| m.id != pending);
+        }
+        self.m.panes[pane.ix()].rev += 1;
+    }
+
+    /// What the box held before a send the client refused, back in it
+    /// (when the box is still on that conversation and holds nothing new),
+    /// and in the drafts.
+    fn put_back(&mut self, pane: Pane, conv: &str, unsent: Unsent) {
+        if !matches!(unsent.context, Context::Edit(_)) {
+            self.m.compose.drafts.note(conv, &unsent.text);
+        }
+        if self.open_id(pane) != Some(conv) || !self.composer(pane).edit.text.trim().is_empty() {
+            return;
+        }
+        let c = self.composer_mut(pane);
+        c.set_text(&unsent.text);
+        c.mentions = unsent.mentions;
+        c.emoji = unsent.emoji;
+        c.staged = unsent.staged;
+        c.context = unsent.context;
+        self.restyle_composer(pane);
+        self.show_staged(pane);
+    }
+
+    /// The client's answer to the edit of our message `id`.
+    pub fn on_edited(&mut self, pane: Pane, id: &str, result: anyhow::Result<()>) -> bool {
+        let c = self.composer_mut(pane);
+        let Some(Sending::Edit { unsent, .. }) = c.sending.take_if(|s| matches!(s, Sending::Edit { id: sent, .. } if sent == id)) else { return false };
+        match result {
+            Ok(()) => self.load_messages(pane, true),
+            Err(e) => match e.downcast_ref::<Refused>().cloned() {
+                Some(refused) => {
+                    if let Some(conv) = self.open_id(pane).map(str::to_owned) {
+                        self.put_back(pane, &conv, unsent);
+                    }
+                    self.say_refused(pane, &refused);
+                }
+                None => {
+                    log::warn!("edit of {id} failed: {e:#}");
+                    self.show_toast(pane, format!("Edit failed: {}", crate::status::short(&e)));
+                }
+            },
+        }
+        true
+    }
+
+    /// Edit our message `id` in `pane`'s box (the GPUI app's `start_edit`):
+    /// its markdown in the box (quotes as `> ` lines, every blank line
+    /// kept), its pictures as `[image N]` tokens that go back as they were
+    /// (or out, when the token is), its emoji the ones it was sent with.
+    pub fn start_edit(&mut self, pane: Pane, id: &str) {
+        let Some(m) = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id)) else { return };
+        if !m.from_me {
+            return;
+        }
+        let (html, images) = lift_pictures(&m.html, &m.images);
+        let text = message_markdown(&html);
+        let picks = emoji_picks_in(&m.html);
+        let c = self.composer_mut(pane);
+        c.context = Context::Edit(Editing { id: id.to_owned(), images });
+        c.emoji = picks;
+        c.staged.images.clear();
+        c.picker = None;
+        c.set_text(&text);
+        c.edit.focused = true;
+        self.restyle_composer(pane);
+        self.show_staged(pane);
+    }
+
+    /// Reply to message `id` (the GPUI app's `start_reply`): quoted over
+    /// the box, which takes the keyboard. In a channel, replying is
+    /// answering the post's thread, which the thread pane (M9) opens; this
+    /// build doesn't draw it yet, so a channel post isn't quoted.
+    pub fn start_reply(&mut self, pane: Pane, id: &str) {
+        let me = (self.m.me.id.clone(), self.m.me.name.clone());
+        let Some(m) = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id)) else { return };
+        if let Some(root) = &m.thread_root {
+            log::info!("reply to {id}: its thread ({root}) is answered in the thread pane, which this build doesn't draw yet");
+            return;
+        }
+        let reply = ReplyTo::to(m, (&me.0, &me.1));
+        let c = self.composer_mut(pane);
+        if matches!(c.context, Context::Edit(_)) {
+            c.set_text("");
+            c.emoji.clear();
+        }
+        c.context = Context::Reply(reply);
+        c.edit.focused = true;
+    }
+
+    /// Whether `pane`'s composer has an edit, a reply, a staged attachment
+    /// or a delete waiting for its confirm: Escape's step before the open
+    /// thread.
+    pub fn in_compose_context(&self, pane: Pane) -> bool {
+        let c = self.composer(pane);
+        !matches!(c.context, Context::New) || !c.staged.is_empty() || c.confirm_delete.is_some()
+    }
+
+    /// The edit, reply or staged attachments let go (the GPUI app's
+    /// `cancel_compose_context`), and a delete asked for: an edit's text
+    /// leaves the box, the chat's draft from before it coming back.
+    pub fn cancel_compose_context(&mut self, pane: Pane) {
+        let draft = self.open_id(pane).and_then(|conv| self.m.compose.drafts.get(conv)).unwrap_or_default().to_owned();
+        let c = self.composer_mut(pane);
+        if c.confirm_delete.take().is_some() {
+            return;
+        }
+        if matches!(std::mem::take(&mut c.context), Context::Edit(_)) {
+            c.set_text(&draft);
+            c.emoji.clear();
+        }
+        c.staged = Staged::default();
+        self.restyle_composer(pane);
+        self.show_staged(pane);
+    }
+
+    /// Ask to delete our message `id`: the bar over the box asks first.
+    pub fn request_delete(&mut self, pane: Pane, id: &str) {
+        let ours = self.m.panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == id && m.from_me && !m.pending));
+        if ours {
+            self.composer_mut(pane).confirm_delete = Some(id.to_owned());
+        }
+    }
+
+    /// The bar's Delete: the message asked about goes (soft deleted, as the
+    /// official client deletes), dropped here at once, the sidebar's row
+    /// following the transcript's newest left (the GPUI app's
+    /// `delete_own_message`).
+    pub fn confirm_delete(&mut self, pane: Pane) {
+        let Some(id) = self.composer_mut(pane).confirm_delete.take() else { return };
+        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
+        if let Some(refused) = self.refusal(&conv, "deleting a message", false) {
+            return self.say_refused(pane, &refused);
+        }
+        if matches!(&self.composer(pane).context, Context::Edit(e) if e.id == id) {
+            self.cancel_compose_context(pane);
+        }
+        if let Some(c) = self.conv_mut(pane)
+            && let History::Known(messages) = &mut c.history
+        {
+            messages.retain(|m| m.id != id);
+        }
+        self.m.panes[pane.ix()].rev += 1;
+        self.sidebar_row_after_delete(pane, &conv);
+        let (conv_id, msg) = (conv.clone(), id.clone());
+        self.svc.spawn(
+            move |client| async move { client.delete_message(&conv_id, &msg).await },
+            move |s: &mut Teams, result, _| s.on_deleted(pane, &conv, &id, result),
+        );
+    }
+
+    /// The bar's Cancel.
+    pub fn cancel_delete(&mut self, pane: Pane) {
+        self.composer_mut(pane).confirm_delete = None;
+    }
+
+    /// The sidebar row of `conv` shows the transcript's newest message
+    /// left, or nothing.
+    fn sidebar_row_after_delete(&mut self, pane: Pane, conv: &str) {
+        let newest = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().last()).map(|m| (crate::sync::preview_of_message(m), m.id.clone(), m.iso.clone()));
+        for c in self.m.sidebar.rows_of_mut(conv) {
+            match &newest {
+                Some((p, last_id, iso)) => {
+                    c.preview = p.text.clone();
+                    c.preview_icon = p.icon;
+                    c.last_id = Some(last_id.clone());
+                    if !iso.is_empty() {
+                        c.last_time = Some(iso.clone());
+                    }
+                }
+                None => {
+                    c.preview.clear();
+                    c.preview_icon = None;
+                    c.last_id = None;
+                }
+            }
+        }
+        self.m.sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+        self.refresh_sidebar();
+    }
+
+    /// The client's answer to the delete of `id`: the page and the sidebar
+    /// are asked for again either way; a failure says so.
+    pub fn on_deleted(&mut self, pane: Pane, conv: &str, id: &str, result: anyhow::Result<()>) -> bool {
+        match result {
+            Ok(()) => {}
+            Err(e) if e.downcast_ref::<Refused>().is_some() => {
+                log::warn!("delete of {id} in {conv}: {e:#}");
+                self.composer_mut(pane).note = Some(Note::Refused(read_only_note()));
+            }
+            Err(e) => {
+                log::warn!("delete of {id} in {conv} failed: {e:#}");
+                self.show_toast(pane, format!("Delete failed: {}", crate::status::short(&e)));
+            }
+        }
+        self.load_messages(pane, true);
+        self.load_updates(true);
+        true
+    }
+
+    /// The composer changed: tell the chat we are typing, no more than
+    /// once every 20 s, as the official client does, where the client
+    /// takes it (an observer's, only in the notes chat).
+    pub(crate) fn maybe_send_typing(&mut self, pane: Pane) {
+        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
+        let now = self.ui.clock.now();
+        let c = self.composer(pane);
+        let last = c.typing_sent.as_ref().map(|(to, at)| (to.as_str(), std::time::Duration::from_secs_f64((now - at).max(0.0))));
+        if !teams_model::typing::notify_due(&conv, &c.edit.text, last) || !self.svc.permits(Change::Message(&conv)) {
+            return;
+        }
+        self.composer_mut(pane).typing_sent = Some((conv.clone(), now));
+        self.svc.spawn(
+            move |client| async move { client.send_typing(&conv).await.map_err(|e| (conv, e)) },
+            |_: &mut Teams, result, _| {
+                if let Err((conv, e)) = result {
+                    log::debug!("typing notification for {conv} failed: {e:#}");
+                }
+                false
+            },
+        );
+    }
+}

@@ -76,6 +76,10 @@ impl Teams {
                 let newest = |c: &OpenConv| c.messages().last().map(|m| m.id.clone());
                 let before = newest(conv);
                 merge_page(conv, delta, fresh);
+                // Ours shown as pending go once the service has them.
+                if let History::Known(messages) = &mut conv.history {
+                    teams_model::send::settle_pending(messages);
+                }
                 let newer = newest(conv) != before;
                 if !delta {
                     log::info!("{conv_id}: newest page loaded ({count} messages from the service, {} shown)", conv.messages().len());
@@ -337,7 +341,7 @@ fn merge_page(conv: &mut OpenConv, delta: bool, mut fresh: Vec<MessageVm>) {
 /// A sidebar preview for a transcript message. The transcript strips a
 /// message's pictures out of its HTML, so an image-only message's are put
 /// back into the reckoning.
-fn preview_of_message(msg: &MessageVm) -> Preview {
+pub(crate) fn preview_of_message(msg: &MessageVm) -> Preview {
     let no_text = html_to_text(&msg.html).trim().is_empty();
     if no_text && msg.images.is_empty() {
         if let Some(file) = msg.files.first() {

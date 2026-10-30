@@ -9,8 +9,10 @@
 //! - A focused field. rune gives it the key before the window's keys, and
 //!   would take Escape only to blur. The sidebar's filter clears, then
 //!   leaves (`Teams::filter_key`), as the GPUI app's capture does. The
-//!   composer (M5) closes its @mention picker first, as the GPUI app's
-//!   capture does, and otherwise hands Escape to [`Teams::escape`].
+//!   composer closes its picker first, as the GPUI app's capture does,
+//!   and otherwise hands Escape to [`Teams::escape`]
+//!   (`Teams::composer_key`), whose step for it is its edit, reply,
+//!   attachments or delete asked for (`composer/send.rs`).
 //! - The active modal. rune gives it Escape before the window's keys too;
 //!   a layer drawn as one dismisses through `Teams::dismiss_top_layer`.
 //! - Otherwise the window's keys (`shell::on_key`), which call
@@ -93,14 +95,6 @@ impl Teams {
     }
 
     fn close_channel_files(&mut self, _pane: Pane) {}
-
-    /// The composer's edit, reply or attachments (`chat!().editing_msg`,
-    /// `composing_reply`, `pending_images`; `cancel_compose_context`): M5.
-    fn in_compose_context(&self, _pane: Pane) -> bool {
-        false
-    }
-
-    fn cancel_compose_context(&mut self, _pane: Pane) {}
 
     /// The thread panel (`chat!().open_thread`; `set_open_thread(None)`):
     /// M9.

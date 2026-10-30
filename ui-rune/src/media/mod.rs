@@ -160,6 +160,9 @@ pub enum Region {
     Chrome,
     Transcript(Pane),
     Lightbox,
+    /// The composer's picker rows' art, and its staged pictures.
+    Picker(Pane),
+    Staged(Pane),
 }
 
 /// The pictures, as far as they have come.

@@ -2,9 +2,10 @@
 //! them (`row`), in a virtual list anchored to the bottom, one memo per
 //! message, under the top bar. Nearing the top of what is loaded
 //! asks for the page before it. Far from the bottom, a round button goes
-//! back to the newest message; the typing line floats over the list's
-//! foot. The transcript is one selection, copied in the GPUI app's format
-//! (`copy`).
+//! back to the newest message. The composer floats over the list's foot
+//! (`crate::composer`), the typing line over it, and the list keeps its
+//! height clear below the last message, as the GPUI app's does. The
+//! transcript is one selection, copied in the GPUI app's format (`copy`).
 
 mod body;
 mod copy;
@@ -20,7 +21,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, icon, row as hrow, text};
+use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, col, el, icon, row as hrow, text};
 use teams_model::theme::Rgba;
 
 pub use copy::CopyBook;
@@ -36,7 +37,6 @@ use crate::sync::OLDER_WITHIN;
 const ROW_H: f32 = 64.0;
 /// How far above its end the list stands before the jump button shows.
 const FAR: f32 = 200.0;
-const TYPING: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 /// The transcripts' state that only the window holds.
 #[derive(Default)]
@@ -100,6 +100,9 @@ pub fn view(s: &Teams, pane: Pane) -> El {
     let Some(conv) = &p.conv else {
         return column.center().child(text("Pick a chat to read it").font(look::NOTE).color(t.tertiary));
     };
+    // The composer's height, a frame behind (settled in the same commit),
+    // kept clear below the last message.
+    let composer_h = rune::memo::layout_size(&crate::composer::key_path(pane)).map_or(0.0, |[_, h]| h);
     let body = match &conv.history {
         History::NotCached => {
             let note = match (&conv.net.failed, s.svc.online()) {
@@ -119,7 +122,7 @@ pub fn view(s: &Teams, pane: Pane) -> El {
                 .key("messages")
                 .w_full()
                 .px(20.0)
-                .pb(24.0)
+                .pb(composer_h + 24.0)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     messages.len(),
@@ -144,22 +147,19 @@ pub fn view(s: &Teams, pane: Pane) -> El {
             // Unkeyed, so the viewport's key path stays `pane-main/transcript`.
             let mut area = col().w_full().grow(1.0).min_h(0.0).child(list);
             if s.ui.transcript.far[pane.ix()] && !messages.is_empty() {
-                area = area.child(jump_button(pane, &t));
-            }
-            if let Some(line) = s.m.typing.line(&conv.id, s.ui.clock.now()) {
-                area = area.child(
-                    hrow().pin(Some(0.0), None, Some(0.0), Some(4.0)).px(30.0).child(text(line).key("typing").font(TYPING).color(t.secondary)),
-                );
+                area = area.child(jump_button(pane, composer_h, &t));
             }
             area
         }
     };
-    column.child(body)
+    let typing = s.m.typing.line(&conv.id, s.ui.clock.now());
+    let composer = crate::composer::view(s, pane, typing, &t).pin(Some(0.0), None, Some(0.0), Some(0.0));
+    column.child(body).child(composer).children(crate::composer::toast(s, pane, composer_h + 12.0, &t))
 }
 
 /// The round button back to the newest message, centred over the list's
-/// foot.
-fn jump_button(pane: Pane, t: &Look) -> El {
+/// foot, above the composer (`composer_h` tall).
+fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
     let button = el()
         .key("jump-to-latest")
         .size(34.0, 34.0)
@@ -175,7 +175,7 @@ fn jump_button(pane: Pane, t: &Look) -> El {
         .press(washed(t, 2.5))
         .child(icon(&icons::CHEVRON_DOWN, 16.0).color(t.secondary))
         .on_press_tx(move |_: &mut Teams, tx| tx.scroll_to_bottom(pane.transcript_key()));
-    hrow().pin(Some(0.0), None, Some(0.0), Some(10.0)).justify_center().child(button)
+    hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().child(button)
 }
 
 /// The raised colour under the overlay's wash `times` over, flattened

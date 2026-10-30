@@ -98,6 +98,17 @@ impl Services {
         matches!(self.backend, Backend::Online(_))
     }
 
+    /// Whether the client takes `change`: an observer's refuses every one
+    /// but a message in the notes chat (teams-core's gate, judged before
+    /// anything is asked of it). Offline nothing goes out, and nothing is
+    /// refused.
+    pub fn permits(&self, change: teams_core::api::Change<'_>) -> bool {
+        match &self.backend {
+            Backend::Online(online) => online.client.mode().permits(change),
+            Backend::Offline => true,
+        }
+    }
+
     /// Whether this is the live copy.
     pub fn live(&self) -> bool {
         matches!(&self.backend, Backend::Online(online) if online.role == Role::Live)

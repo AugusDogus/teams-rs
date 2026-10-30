@@ -1,8 +1,8 @@
 //! What this window reads of the GPUI app's `prefs.json`: the theme (the
 //! appearance, the palette chosen for each, the imported themes, contrast
 //! and glass), the sidebar's width, the mutes and notification levels set
-//! on this computer, the fonts chosen and whether the user is always to
-//! count as here.
+//! on this computer, the fonts chosen, whether the user is always to
+//! count as here, and the composer's formatting and attachment names.
 //! Read once, as the cache is, and never written: a width dragged here
 //! lasts as long as the window.
 
@@ -44,6 +44,11 @@ pub struct Prefs {
     /// Whether the others see how far the user has read (a read mark sent
     /// with "Mark as read").
     pub read_receipts: bool,
+    /// The composer styles its markdown and draws chips; off, plain text.
+    pub composer_rich_text: bool,
+    /// Attachments staged go out under made-up names (each one's mask can
+    /// say otherwise).
+    pub anonymise_file_names: bool,
 }
 
 impl Default for Prefs {
@@ -63,6 +68,8 @@ impl Default for Prefs {
             always_active: false,
             notify_levels: HashMap::new(),
             read_receipts: true,
+            composer_rich_text: true,
+            anonymise_file_names: true,
         }
     }
 }
