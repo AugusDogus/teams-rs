@@ -1,0 +1,99 @@
+//! Keeping the window in step with the service, as the GPUI app does
+//! (`src/ui/app/sync.rs`, `threads.rs`): the sidebar from `/updates` (a
+//! cold refresh, then deltas), the open chat's pages and a channel's
+//! posts. Every result arrives through a named method (`on_updates`,
+//! `on_page`, ...), which tests call with fixtures.
+
+mod messages;
+mod net;
+mod updates;
+
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+pub use messages::OLDER_WITHIN;
+pub use net::start;
+
+/// Where the window is with the service.
+#[derive(Default)]
+pub struct SyncState {
+    /// The sidebar's `/updates`.
+    pub updates: UpdatesSync,
+    /// The newest message id known per conversation, from pushes and
+    /// polls: a poll's newer one is a message no push announced.
+    pub newest_seen: HashMap<String, i64>,
+    /// How far each conversation was read here (a message id): a delta
+    /// that lags the read still says unread, and what was read here stays
+    /// read.
+    pub read_marked: HashMap<String, i64>,
+    /// The people whose profiles were asked for this session.
+    pub names_asked: HashSet<String>,
+}
+
+#[derive(Default)]
+pub struct UpdatesSync {
+    /// The last response's `metadata.syncToken`: the next one is a delta.
+    pub token: Option<String>,
+    /// When the last cold refresh landed; one is due every 30 minutes.
+    pub cold_at: Option<Instant>,
+    pub fetch: Fetch,
+}
+
+/// A request that is asked for again rather than twice at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fetch {
+    #[default]
+    Idle,
+    /// On its way.
+    Busy,
+    /// On its way, and asked for again meanwhile: once it lands, another
+    /// goes (silently).
+    BusyThenAgain,
+}
+
+impl Fetch {
+    /// Ask for it: whether to send now (otherwise it goes again once the
+    /// one on its way lands).
+    pub fn ask(&mut self) -> bool {
+        match self {
+            Fetch::Idle => true,
+            Fetch::Busy | Fetch::BusyThenAgain => {
+                *self = Fetch::BusyThenAgain;
+                false
+            }
+        }
+    }
+
+    /// It landed: whether it was asked for again meanwhile.
+    pub fn landed(&mut self) -> bool {
+        std::mem::take(self) == Fetch::BusyThenAgain
+    }
+}
+
+/// An open conversation's loads from the service.
+#[derive(Default)]
+pub struct ConvNet {
+    /// The newest page, a delta, or a channel's posts.
+    pub fetch: Fetch,
+    /// The last page's `syncState`: a silent refresh asks only for what
+    /// changed since.
+    pub sync: Option<String>,
+    /// The history before what is loaded.
+    pub older: Older,
+    /// The message it was last marked read up to.
+    pub read_sent: Option<i64>,
+    /// Why its first page didn't load, when it didn't.
+    pub failed: Option<String>,
+}
+
+/// The page of history before what is loaded.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Older {
+    /// None known: no page has landed yet, or the history ends there.
+    #[default]
+    None,
+    /// The service's link to it.
+    Next(String),
+    /// On its way.
+    Loading,
+}

@@ -56,7 +56,7 @@ fn open_id(rt: &Runtime<Teams>) -> Option<String> {
 /// The open chat's newest message's row key.
 fn newest_key(rt: &Runtime<Teams>) -> String {
     match rt.state.m.panes[Pane::Main.ix()].conv.as_ref().map(|c| &c.history) {
-        Some(History::Cached(messages)) => format!("m-{}", messages.last().map(|m| m.id.as_str()).unwrap_or("none")),
+        Some(History::Known(messages)) => format!("m-{}", messages.last().map(|m| m.id.as_str()).unwrap_or("none")),
         _ => panic!("the open chat has no cached messages"),
     }
 }

@@ -16,6 +16,18 @@ teams-core = { path = "../crates/core" }
 teams-model = { path = "../crates/model" }
 serde = "1"
 serde_json = "1"
+# The network, in an observer beside the GPUI app: teams-core's client and
+# push channel run on tokio, and their results reach the window through
+# rune's AppHandle.
+anyhow = "1"
+chrono = "0.4"
+futures = "0.3"
+log = "0.4"
+# The TLS crypto provider the process installs before any request: ring,
+# as the GPUI app pins it.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+uuid = { version = "1", features = ["v4"] }
 
 # A workspace of its own, which the root one excludes: rune's dependencies
 # and gpui's never share a Cargo.lock or a target/.

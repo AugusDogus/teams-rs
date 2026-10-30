@@ -4030,12 +4030,19 @@ dependencies = [
 name = "teams-rune"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "chrono",
+ "futures",
+ "log",
  "rune",
  "rune-kit",
+ "rustls",
  "serde",
  "serde_json",
  "teams-core",
  "teams-model",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

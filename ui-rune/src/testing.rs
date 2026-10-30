@@ -3,11 +3,11 @@
 //! offline, from fixtures.
 
 use rune::text::TextSystem;
-use rune::{Env, Runtime};
+use rune::{ElementInfo, Env, Runtime};
 use teams_model::{ChatVm, FolderVm, SidebarSnapshot};
 
 use crate::services::Cache;
-use crate::state::Teams;
+use crate::state::{Me, Teams};
 
 pub use crate::scenes::{DESIGN_REVIEW, fixtures, no_cache};
 
@@ -57,4 +57,40 @@ pub fn sidebar_of(n: usize) -> Teams {
 /// The id of [`sidebar_of`]'s chat `i`.
 pub fn chat_id(i: usize) -> String {
     format!("19:fx-many-{i:04}@thread.v2")
+}
+
+/// The signed-in user the fixtures' messages and pushes are told from.
+pub fn fixture_me() -> Me {
+    Me { id: "fx-me".to_owned(), name: "Alex Fixture".to_owned() }
+}
+
+/// A click in the middle of the element keyed `key`, and the frame after
+/// it.
+pub fn tap(rt: &mut Runtime<Teams>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+/// Frames until nothing moves.
+pub fn settle(rt: &mut Runtime<Teams>) {
+    for _ in 0..300 {
+        if !rt.frame(1.0 / 60.0) {
+            return;
+        }
+    }
+    panic!("never settled");
+}
+
+/// The element keyed `key`, which must be built.
+pub fn element(rt: &Runtime<Teams>, key: &str) -> ElementInfo {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+/// The keys of the elements built whose keys start with `prefix`, in
+/// order.
+pub fn keys(rt: &Runtime<Teams>, prefix: &str) -> Vec<String> {
+    rt.elements().into_iter().filter_map(|e| e.key.filter(|k| k.starts_with(prefix))).collect()
 }

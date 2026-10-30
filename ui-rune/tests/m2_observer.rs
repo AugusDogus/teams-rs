@@ -1,0 +1,220 @@
+//! The observer's data path, offline: `/updates` payloads, pages and write
+//! refusals fed through the named methods the network calls, over the
+//! synthetic fixtures. Nothing here reaches the network (the backend is
+//! offline, so nothing the methods ask for goes out).
+
+use rune::Runtime;
+use serde_json::json;
+use teams_core::api::Refused;
+use teams_core::api::models::{MessagesPage, PostsResponse, UpdatesResponse};
+use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, keys, settle, tap};
+use teams_rune::{Link, Older, Pane, Status, Teams, Write};
+use teams_model::SideRow;
+
+const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
+const TOMAS: &str = "19:fx-me_fx-tomas@unq.gbl.spaces";
+const BUILDS: &str = "19:fx-eng-builds@thread.tacv2";
+/// Newer than every fixture message (2026-10-29, ids are send times in ms).
+const NEW_ID: i64 = 1_793_300_000_000;
+
+/// The fixtures' window, signed in as the fixtures' user.
+fn window() -> Runtime<Teams> {
+    let mut state = fixtures();
+    state.m.me = fixture_me();
+    testing::runtime(state)
+}
+
+fn updates(value: serde_json::Value) -> UpdatesResponse {
+    serde_json::from_value(value).unwrap_or_else(|e| panic!("an /updates payload: {e}"))
+}
+
+/// A 1:1 chat with `who` (`name`) as `/updates` names it, its last message
+/// `id`.
+fn chat_json(conv: &str, who: &str, name: &str, id: i64, read: bool) -> serde_json::Value {
+    json!({
+        "id": conv, "isRead": read, "isOneOnOne": true,
+        "members": [{"mri": "8:orgid:fx-me"}, {"mri": format!("8:orgid:{who}")}],
+        "lastMessage": {
+            "id": id.to_string(), "content": "<p>See you there</p>", "imDisplayName": name,
+            "composeTime": "2026-10-29T10:00:00.000Z", "messageType": "RichText/Html", "from": format!("8:orgid:{who}")
+        }
+    })
+}
+
+fn message_json(id: i64, who: &str, text: &str) -> serde_json::Value {
+    json!({
+        "id": id.to_string(), "type": "Message", "messagetype": "RichText/Html",
+        "from": format!("https://x/v1/users/ME/contacts/8:orgid:{who}"), "imdisplayname": "Mira Okafor",
+        "content": format!("<p>{text}</p>"), "composetime": "2026-10-29T10:00:00.000Z"
+    })
+}
+
+fn page(messages: Vec<serde_json::Value>) -> MessagesPage {
+    let messages = serde_json::from_value(json!(messages)).unwrap_or_else(|e| panic!("messages: {e}"));
+    MessagesPage { messages, sync_state: Some("https://x/sync".to_owned()), backward_link: Some("https://x/older".to_owned()) }
+}
+
+/// The chat rows in Recent, in order.
+fn recent_rows(rt: &Runtime<Teams>) -> Vec<String> {
+    let rows = &rt.state.m.sidebar.rows;
+    let start = rows.iter().position(|r| matches!(r, SideRow::Section { key, .. } if key == "__recent")).unwrap_or(rows.len());
+    rows[start..].iter().filter_map(|r| if let SideRow::Conv(c) = r { Some(c.id.clone()) } else { None }).collect()
+}
+
+fn chat(rt: &Runtime<Teams>, id: &str) -> teams_model::ChatVm {
+    rt.state.m.sidebar.find(id).cloned().unwrap_or_else(|| panic!("{id} isn't listed"))
+}
+
+#[test]
+fn a_partial_updates_payload_never_empties_a_populated_sidebar() {
+    let mut rt = window();
+    let before = rt.state.m.sidebar.rows.clone();
+    assert!(before.len() > 20);
+
+    // Plainly partial: no chats and no teams, though not flagged.
+    rt.update_if(|s, _| s.on_updates(true, Ok(updates(json!({"chats": [], "teams": [], "metadata": {"syncToken": "t1"}})))));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.m.sidebar.rows == before, "the sidebar is as it was");
+    assert!(rt.find(&format!("c-{MIRA}")).is_some());
+    // Not a real cold refresh: the next is cold again.
+    assert!(rt.state.m.sync.updates.token.is_none() && rt.state.m.sync.updates.cold_at.is_none());
+
+    // Flagged partial, with one chat: that chat is folded in, the rest kept.
+    let flagged = json!({"chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID, true)], "teams": [], "metadata": {"isPartialData": true}});
+    rt.update_if(|s, _| s.on_updates(true, Ok(updates(flagged))));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.m.sidebar.recent.len(), 24, "every chat kept");
+    assert_eq!(rt.state.m.sidebar.teams.len(), 2, "and the teams");
+    assert_eq!(chat(&rt, MIRA).preview, "See you there", "the chat it named is folded in");
+    assert!(!chat(&rt, MIRA).unread);
+}
+
+#[test]
+fn a_cold_refresh_rebuilds_the_sidebar_and_a_failed_one_keeps_it() {
+    let mut rt = window();
+    rt.state.m.status = Status::Observer(Link::default());
+    rt.update_if(|s, _| s.on_updates(true, Err(anyhow::anyhow!("updates request failed"))));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(&format!("c-{MIRA}")).is_some(), "kept");
+    let line = element(&rt, "status-text").text.unwrap_or_default();
+    assert!(line.starts_with("Observer, read-only") && line.contains("offline: updates request failed"), "{line}");
+
+    let cold = json!({
+        "chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID, false), chat_json(TOMAS, "fx-tomas", "Tomás Lindqvist", NEW_ID - 5, true)],
+        "teams": [],
+        "conversationFolders": {"conversationFolders": [], "conversationFolderOrder": []},
+        "metadata": {"syncToken": "t2"}
+    });
+    rt.update_if(|s, _| s.on_updates(true, Ok(updates(cold))));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(recent_rows(&rt), vec![MIRA.to_owned(), TOMAS.to_owned()], "the service's list");
+    assert_eq!(chat(&rt, MIRA).title, "Mira Okafor", "titled from the name its last message came with");
+    assert_eq!(chat(&rt, TOMAS).title, "Tomás Lindqvist");
+    assert_eq!(rt.state.m.sync.updates.token.as_deref(), Some("t2"));
+    let line = element(&rt, "status-text").text.unwrap_or_default();
+    assert!(line.contains("online") && line.contains("refreshed") && !line.contains("offline"), "{line}");
+}
+
+#[test]
+fn offline_there_is_no_status_bar() {
+    let rt = window();
+    assert!(rt.find("status").is_none());
+}
+
+#[test]
+fn a_refused_read_mark_leaves_the_chat_read_here_and_is_not_asked_again() {
+    let mut rt = window();
+    assert!(chat(&rt, MIRA).unread);
+    tap(&mut rt, &format!("c-{MIRA}"));
+    assert!(!chat(&rt, MIRA).unread, "opening it reads it here");
+    let cached = rt.state.m.panes[0].conv.as_ref().map_or(0, |c| c.messages().len());
+    assert!(cached > 0);
+
+    // Its newest page lands: the chat is marked read up to it.
+    let messages = vec![message_json(NEW_ID - 20, "fx-mira", "Earlier"), message_json(NEW_ID - 10, "fx-mira", "Newest")];
+    rt.update_if(|s, _| s.on_page(Pane::Main, MIRA, false, Ok(page(messages))));
+    settle(&mut rt);
+    assert!(rt.find(&format!("m-{}", NEW_ID - 10)).is_some(), "the page shows");
+    assert_eq!(rt.state.m.sync.read_marked.get(MIRA), Some(&(NEW_ID - 10)));
+    let conv = rt.state.m.panes[0].conv.as_ref().unwrap_or_else(|| panic!("nothing open"));
+    assert_eq!(conv.net.read_sent, Some(NEW_ID - 10));
+    assert_eq!(conv.net.older, Older::Next("https://x/older".to_owned()));
+
+    // The observer's client refuses it.
+    let refused = Refused { what: "marking a chat read", conv: None };
+    rt.update_if(|s, _| s.on_read_mark(MIRA, NEW_ID - 10, Err(refused.into())));
+    assert!(!rt.state.svc.writes.allowed(Write::ReadMark), "not asked for again");
+    assert!(!chat(&rt, MIRA).unread, "still read here");
+
+    // A delta that lags the read still says unread: it stays read.
+    let lagging = json!({"chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID - 10, false)], "metadata": {}});
+    rt.update_if(|s, _| s.on_updates(false, Ok(updates(lagging))));
+    assert!(!chat(&rt, MIRA).unread, "what was read here stays read");
+    // A newer message is unread again.
+    let newer = json!({"chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID, false)], "metadata": {}});
+    rt.update_if(|s, _| s.on_updates(false, Ok(updates(newer))));
+    assert!(chat(&rt, MIRA).unread, "a newer message");
+
+    // The next page marks nothing more: the gate refused read marks.
+    let messages = vec![message_json(NEW_ID - 10, "fx-mira", "Newest"), message_json(NEW_ID, "fx-mira", "Newer")];
+    rt.update_if(|s, _| s.on_page(Pane::Main, MIRA, false, Ok(page(messages))));
+    assert_eq!(rt.state.m.sync.read_marked.get(MIRA), Some(&NEW_ID), "read here up to it");
+    assert!(!rt.state.svc.writes.allowed(Write::ReadMark));
+    // The cached history and the earlier message kept under the service's
+    // newest window, the newer one added.
+    let conv = rt.state.m.panes[0].conv.as_ref().unwrap_or_else(|| panic!("nothing open"));
+    let ids: Vec<&str> = conv.messages().iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids.len(), cached + 3, "{ids:?}");
+    assert_eq!(ids[cached..], [(NEW_ID - 20).to_string(), (NEW_ID - 10).to_string(), NEW_ID.to_string()].each_ref().map(String::as_str));
+}
+
+#[test]
+fn an_older_page_goes_in_above_without_moving_what_the_reader_sees() {
+    let mut rt = window();
+    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    settle(&mut rt);
+    let (x, y) = rt.find("transcript").unwrap_or_else(|| panic!("no transcript"));
+    for _ in 0..60 {
+        rt.wheel(x, y, 400.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let oldest = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().first()).map(|m| format!("m-{}", m.id)).unwrap_or_default();
+    let at = element(&rt, &oldest).rect[1];
+    assert!(at >= element(&rt, "transcript").rect[1] - 0.5, "the oldest shows");
+
+    let older: Vec<serde_json::Value> = (1..=3).map(|i| message_json(1_793_000_000_000 + i, "fx-lena", &format!("Older {i}"))).collect();
+    let older = page(older);
+    rt.update_if(|s, _| s.on_older(Pane::Main, DESIGN_REVIEW, Ok(older)));
+    settle(&mut rt);
+    let conv = rt.state.m.panes[0].conv.as_ref().unwrap_or_else(|| panic!("nothing open"));
+    assert_eq!(conv.messages().first().map(|m| m.id.as_str()), Some("1793000000001"), "in above");
+    assert_eq!(conv.net.older, Older::Next("https://x/older".to_owned()), "and the next older page named");
+    let moved = element(&rt, &oldest).rect[1] - at;
+    assert!(moved.abs() < 0.5, "the row the reader saw moved {moved}");
+}
+
+#[test]
+fn a_channel_shows_its_roots_with_their_reply_counts() {
+    let mut rt = window();
+    let posts: PostsResponse = serde_json::from_value(json!({"posts": [
+        {"id": "1793100000000", "message": message_json(1_793_100_000_000, "fx-lena", "Build 412 is red"),
+         "replies": {"messages": [message_json(1_793_100_100_000, "fx-tomas", "Looking"), message_json(1_793_100_200_000, "fx-lena", "Fixed")]}},
+        {"id": "1793200000000", "message": message_json(1_793_200_000_000, "fx-tomas", "Release branch cut")}
+    ]}))
+    .unwrap_or_else(|e| panic!("posts: {e}"));
+    rt.update(|s, _| s.open(Pane::Main, BUILDS, None));
+    rt.update_if(|s, _| s.on_channel_posts(Pane::Main, BUILDS, Ok(posts)));
+    settle(&mut rt);
+    assert_eq!(keys(&rt, "m-"), vec!["m-1793100000000".to_owned(), "m-1793200000000".to_owned()], "roots only");
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("m-1793100000000")).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "2 replies"), "{texts:?}");
+}
+
+#[test]
+fn offline_the_network_start_asks_for_nothing() {
+    let mut rt = window();
+    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    assert!(!rt.update_if(|s, _| s.start_network()));
+    assert_eq!(rt.state.m.sync.updates.fetch, teams_rune::Fetch::Idle, "nothing on its way");
+}

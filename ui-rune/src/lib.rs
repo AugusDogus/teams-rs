@@ -1,51 +1,103 @@
 //! The Teams client on rune (github.com/anomalyco/rune), beside the GPUI
-//! one until it takes over. For now it is offline: it reads what the GPUI
-//! app cached (the sidebar, and the open chat's messages) and never reaches
-//! Teams or writes anything.
+//! one until it takes over. It reads what the GPUI app cached (the sidebar,
+//! the open chat's messages) for its first frame; then, as an observer
+//! beside that app, it reads the service with the session the app saved:
+//! the sidebar from `/updates`, the open chat's pages, a channel's posts.
+//! It writes none of the state it shares with the app,
+//! and the service refuses its writes (`TeamsClient::new_observer`).
+//! Headless runs, scenes and `TEAMS_OFFLINE=1` stay offline, on the cache.
 //!
 //! `teams-rune` opens the window, with the chat `TEAMS_OPEN` names open if
 //! set; `teams-rune --snap out.png --scene chat` renders a scene headless
 //! (`--list-scenes` names them).
 
 mod look;
+pub mod mode;
 mod scenes;
 mod services;
 mod sidebar;
 mod state;
+mod status;
+mod sync;
 pub mod testing;
 mod transcript;
 mod view;
 
-pub use services::{Backend, Cache, Services};
-pub use state::{History, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
+use std::sync::Arc;
+
+use teams_core::api::TeamsClient;
+use teams_core::auth::{Session, TokenManager};
+
+pub use mode::Mode;
+pub use services::{Backend, Cache, Online, Services, Write, Writes};
+pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
+pub use status::{Link, Status};
+pub use sync::{ConvNet, Fetch, Older, SyncState};
 
 /// The window's title.
 pub const TITLE: &str = "Microsoft Teams (rune)";
+
+/// The crates whose lines go to `teams-rune.log` (at info, unless
+/// `RUST_LOG` says otherwise).
+pub const LOG_TARGETS: &[&str] = &["teams_rune", "teams_core", "teams_call", "teams_model", "teams_desktop", "teams_mcp"];
 
 /// The UI font and the monospace one, each with Noto Color Emoji named
 /// next: rune's own fallback list puts DejaVu Sans ahead of the colour
 /// font, which would draw bare emoji such as 😂 or ☕ in monochrome.
 const FAMILIES: (&str, &str) = ("Inter, Noto Color Emoji", "Inter, Noto Color Emoji");
 
-/// The window's first state: the GPUI app's cache, read only, with the chat
-/// `TEAMS_OPEN` names open (else the one it had open). A scene replaces it
-/// with fixtures, so for one the cache isn't read at all.
+/// The window's first state offline: the GPUI app's cache, read only, with
+/// the chat `TEAMS_OPEN` names open (else the one it had open). A scene
+/// replaces it with fixtures, so for one the cache isn't read at all.
 fn boot() -> Teams {
     if rune::tooling::Args::parse().scene.is_some() {
         return scenes::no_cache();
     }
-    let open = std::env::var("TEAMS_OPEN").ok().filter(|id| !id.is_empty());
-    Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open)
+    Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start())
+}
+
+/// The chat `TEAMS_OPEN` names.
+fn open_at_start() -> Option<String> {
+    std::env::var("TEAMS_OPEN").ok().filter(|id| !id.is_empty())
 }
 
 fn spec() -> rune::AppSpec<Teams> {
     rune::AppSpec { scenes: scenes::SCENES, families: FAMILIES, ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root) }
 }
 
+fn app() -> rune::App<Teams> {
+    rune::App::new(spec())
+}
+
 /// Opens the window and returns when it closes, or renders headless for
 /// rune's tooling arguments (`--snap`, `--tree`, ...). An error is why it
 /// couldn't start, such as no display to open the window on.
-pub fn run() -> Result<(), String> {
+pub fn run(mode: Mode) -> Result<(), String> {
     rune::set_app_id("teams-rune");
-    rune::App::new(spec()).try_run()
+    match mode {
+        Mode::Offline => app().try_run(),
+        Mode::Observer(session) => run_observer(session),
+    }
+}
+
+/// The window as an observer: the cache on its first frame, then the
+/// service through an observer's client, its tokens kept in memory (the
+/// session file is never written), from the first frame drawn on.
+fn run_observer(session: Session) -> Result<(), String> {
+    let me = Me { id: session.user_id.clone(), name: session.display_name.clone().unwrap_or_default() };
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("couldn't start the network's runtime: {e}; nothing was changed"))?;
+    let client = Arc::new(TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session))));
+    log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
+    let app = app();
+    let handle = app.handle();
+    let online = Online { app: handle.clone(), rt: rt.handle().clone(), client, started: false };
+    let result = app
+        .init(move || Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).observer(me, online))
+        .on_ready(move |_| sync::start(&handle))
+        .try_run();
+    rt.shutdown_background();
+    result
 }

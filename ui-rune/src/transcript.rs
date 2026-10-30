@@ -1,6 +1,7 @@
-//! A pane's transcript: the open chat's cached messages as plain text
-//! (sender, time, the body's text), in a virtual list anchored to the
-//! bottom, one memo per message.
+//! A pane's transcript: the open chat's messages as plain text (sender,
+//! time, the body's text; a channel's roots with their reply counts), in a
+//! virtual list anchored to the bottom, one memo per message. Nearing the
+//! top of what is loaded asks for the page before it.
 
 use std::borrow::Cow;
 
@@ -10,6 +11,7 @@ use teams_model::MessageVm;
 
 use crate::look::{self, Look};
 use crate::state::{History, Pane, Teams};
+use crate::sync::OLDER_WITHIN;
 
 /// The list's estimate for a message not yet built.
 const ROW_H: f32 = 64.0;
@@ -30,14 +32,22 @@ pub fn view(s: &Teams, pane: Pane) -> El {
         .child(text(&conv.title).key("chat-title").font(look::HEADING).color(t.text).truncate().shrink());
     let body = match &conv.history {
         History::NotCached => {
-            let note = "No messages cached for this chat: teams-client hasn't opened it on this computer.";
+            let note = match (&conv.net.failed, s.svc.online()) {
+                (Some(failed), _) => format!("This chat's messages didn't load: {failed}"),
+                (None, true) => "Loading messages…".to_owned(),
+                (None, false) => "No messages cached for this chat: teams-client hasn't opened it on this computer.".to_owned(),
+            };
             col().key("transcript-note").w_full().grow(1.0).center().child(text(note).font(look::NOTE).color(t.tertiary))
         }
-        History::Cached(messages) => {
+        History::Known(messages) => {
+            // Room below the newest message, none above the oldest: with
+            // padding on top, a page prepended while the reader is at the
+            // very top moves what they read (rune re-anchors on the new row
+            // whose bottom shows in that padding, by its estimated height).
             let rows = col()
                 .key("messages")
                 .w_full()
-                .py(8.0)
+                .pb(8.0)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     messages.len(),
@@ -45,13 +55,15 @@ pub fn view(s: &Teams, pane: Pane) -> El {
                     move |s: &Teams, i| Cow::Owned(message_key(s, pane, i)),
                     move |s: &Teams, i| build_message(s, pane, i),
                 )
-                .virtual_rows_version(p.rev);
+                .virtual_rows_version(p.rev)
+                .on_visible_rows(move |s: &mut Teams, rows| s.on_transcript_rows(pane, rows));
             col()
                 .key("transcript")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec { stick_bottom: true })
+                .on_at_bottom(move |s: &mut Teams, at| s.ui.at_bottom[pane.ix()] = at)
                 .selection_group(true)
                 .child(rows)
         }
@@ -60,9 +72,19 @@ pub fn view(s: &Teams, pane: Pane) -> El {
 }
 
 fn messages(s: &Teams, pane: Pane) -> &[MessageVm] {
-    match s.m.panes[pane.ix()].conv.as_ref().map(|c| &c.history) {
-        Some(History::Cached(messages)) => messages,
-        _ => &[],
+    s.m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[])
+}
+
+impl Teams {
+    /// The rows `rows` of `pane`'s transcript are in view: once the reader
+    /// has left its newest and nears the oldest loaded, the page before is
+    /// asked for (only then: a short chat shows its first row from the
+    /// start, and would page its whole history in).
+    fn on_transcript_rows(&mut self, pane: Pane, rows: std::ops::Range<usize>) -> bool {
+        if rows.start < OLDER_WITHIN && !self.ui.at_bottom[pane.ix()] {
+            self.load_older(pane);
+        }
+        false
     }
 }
 
@@ -81,9 +103,11 @@ fn build_message(s: &Teams, pane: Pane, i: usize) -> El {
     let Some(m) = messages(s, pane).get(i) else {
         return col().key(key);
     };
+    // A channel root's replies, counted under it.
+    let replies = s.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.threads.get(&m.id)).map_or(0, Vec::len);
     // Everything the row draws comes from these, so they are its version.
     let what = (m.call_event.as_ref().map(|c| c.ended), m.member_event.as_ref().map(|e| e.added), m.recording.is_some());
-    let version = (&m.sender, &m.time, &m.html, what, m.images.len(), m.files.len());
+    let version = (&m.sender, &m.time, &m.html, what, m.images.len(), m.files.len(), replies);
     memo(key, version, || {
         let t = Look::current();
         let meta = row()
@@ -91,14 +115,19 @@ fn build_message(s: &Teams, pane: Pane, i: usize) -> El {
             .items_center()
             .child(text(&m.sender).font(look::SENDER).color(t.text).truncate().shrink())
             .child(text(&m.time).font(look::META).color(t.tertiary));
-        col()
+        let row = col()
             .w_full()
             .px(20.0)
             .py(6.0)
             .gap(2.0)
             .arrives_whole()
             .child(meta)
-            .child(text(body_text(m)).font(look::BODY).color(t.text).wrap().w_full().selectable(true))
+            .child(text(body_text(m)).font(look::BODY).color(t.text).wrap().w_full().selectable(true));
+        match replies {
+            0 => row,
+            1 => row.child(text("1 reply").font(look::META).color(t.accent)),
+            n => row.child(text(format!("{n} replies")).font(look::META).color(t.accent)),
+        }
     })
 }
 

@@ -1,0 +1,331 @@
+//! An open conversation's messages from the service: a chat's newest page
+//! (then deltas), merged with what the cache had as the GPUI app merges
+//! them; older pages as the reader nears the top; a channel's posts as its
+//! roots and their replies; and the read mark, which goes through the
+//! write gate (an observer's client refuses it). The GPUI app's
+//! `load_messages`, `load_older_messages`, `load_channel_posts`,
+//! `sync_sidebar_row_from_transcript` and `mark_open_conversation_read`.
+
+use teams_core::api::Refused;
+use teams_core::api::models::{MessagesPage, PostsResponse};
+use teams_core::util::{Preview, PreviewIcon, html_to_text};
+use teams_model::MessageVm;
+use teams_model::vm::{build_message_list, build_thread_view, merge_message_delta};
+
+use super::{Fetch, Older};
+use crate::services::Write;
+use crate::state::{History, OpenConv, Pane, Teams};
+
+/// A page's size, as the GPUI app asks.
+const PAGE: u32 = 50;
+
+/// The transcript asks for older history once its first visible row is
+/// this close to the oldest loaded (about two screens of headroom).
+pub const OLDER_WITHIN: usize = 15;
+
+impl Teams {
+    /// Load `pane`'s conversation from the service: a chat's newest page
+    /// (`silent`: only what changed since the last, when one landed), or a
+    /// channel's posts. One at a time; asked again meanwhile, it goes again.
+    pub fn load_messages(&mut self, pane: Pane, silent: bool) {
+        let Some(id) = self.open_id(pane).map(str::to_owned) else { return };
+        if let Some(team) = self.m.sidebar.team_of(&id).map(str::to_owned) {
+            return self.load_channel_posts(pane, id, team);
+        }
+        let Some(conv) = self.conv_mut(pane) else { return };
+        if !conv.net.fetch.ask() {
+            return;
+        }
+        let delta = if silent { conv.net.sync.clone() } else { None };
+        let is_delta = delta.is_some();
+        let conv_id = id.clone();
+        let sent = self.svc.spawn(
+            move |client| async move {
+                match delta {
+                    Some(url) => client.get_messages_delta(&url).await,
+                    None => client.get_messages_page(&id, PAGE).await,
+                }
+            },
+            move |s: &mut Teams, result, _| s.on_page(pane, &conv_id, is_delta, result),
+        );
+        if let Some(conv) = self.conv_mut(pane).filter(|_| sent) {
+            conv.net.fetch = Fetch::Busy;
+        }
+    }
+
+    /// A page of `conv_id`'s messages for `pane` (`delta`: only what
+    /// changed since the last). A conversation left meanwhile ignores it.
+    pub fn on_page(&mut self, pane: Pane, conv_id: &str, delta: bool, result: anyhow::Result<MessagesPage>) -> bool {
+        let my_id = self.m.me.id.clone();
+        let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
+        let again = conv.net.fetch.landed();
+        match result {
+            Ok(page) => {
+                if let Some(sync) = page.sync_state {
+                    conv.net.sync = Some(sync);
+                }
+                // A full page names the page before it; a delta knows
+                // nothing of history and leaves ours alone, as does an
+                // older page still on its way.
+                if !delta && conv.net.older != Older::Loading {
+                    conv.net.older = page.backward_link.map_or(Older::None, Older::Next);
+                }
+                conv.net.failed = None;
+                let fresh = build_message_list(&my_id, page.messages);
+                merge_page(conv, delta, fresh);
+                self.m.panes[pane.ix()].rev += 1;
+                self.after_messages(pane);
+            }
+            Err(e) => {
+                log::warn!("messages of {conv_id} not loaded: {e:#}");
+                conv.net.failed = Some(crate::status::short(&e));
+            }
+        }
+        // Loading the chat reads it, an error too (the service takes the
+        // mark for a chat it no longer shows us), once per newest message.
+        self.mark_open_read(pane);
+        if again {
+            self.load_messages(pane, true);
+        }
+        true
+    }
+
+    /// The reader is near the top of what is loaded: ask for the page of
+    /// history before it.
+    pub fn load_older(&mut self, pane: Pane) {
+        let Some(conv) = self.conv_mut(pane) else { return };
+        // Nothing before it, or already on its way.
+        let Older::Next(url) = conv.net.older.clone() else { return };
+        let conv_id = conv.id.clone();
+        let sent = self.svc.spawn(
+            move |client| async move { client.get_messages_delta(&url).await },
+            move |s: &mut Teams, result, _| s.on_older(pane, &conv_id, result),
+        );
+        if let Some(conv) = self.conv_mut(pane).filter(|_| sent) {
+            conv.net.older = Older::Loading;
+        }
+    }
+
+    /// The page before what `pane` has of `conv_id`: what isn't there yet
+    /// goes in above.
+    pub fn on_older(&mut self, pane: Pane, conv_id: &str, result: anyhow::Result<MessagesPage>) -> bool {
+        let my_id = self.m.me.id.clone();
+        let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
+        let page = match result {
+            Ok(page) => page,
+            Err(e) => {
+                log::warn!("older messages of {conv_id} not loaded: {e:#}");
+                conv.net.older = Older::None;
+                return false;
+            }
+        };
+        let older = build_message_list(&my_id, page.messages);
+        // The next older page, or the start of the history.
+        conv.net.older = match page.backward_link {
+            Some(url) if !older.is_empty() => Older::Next(url),
+            _ => Older::None,
+        };
+        let mut messages = match std::mem::replace(&mut conv.history, History::NotCached) {
+            History::Known(messages) => messages,
+            History::NotCached => Vec::new(),
+        };
+        let new: Vec<MessageVm> = older.into_iter().filter(|m| !messages.iter().any(|e| e.id == m.id)).collect();
+        let added = new.len();
+        messages.extend(new);
+        messages.sort_by_key(|m| m.id.parse::<i64>().unwrap_or(i64::MAX));
+        conv.history = History::Known(messages);
+        if added == 0 {
+            return false;
+        }
+        self.m.panes[pane.ix()].rev += 1;
+        self.learn_names_from_messages(pane);
+        true
+    }
+
+    fn load_channel_posts(&mut self, pane: Pane, id: String, team: String) {
+        let Some(conv) = self.conv_mut(pane) else { return };
+        if !conv.net.fetch.ask() {
+            return;
+        }
+        let conv_id = id.clone();
+        let sent = self.svc.spawn(
+            move |client| async move { client.get_channel_posts(&id, &team).await },
+            move |s: &mut Teams, result, _| s.on_channel_posts(pane, &conv_id, result),
+        );
+        if let Some(conv) = self.conv_mut(pane).filter(|_| sent) {
+            conv.net.fetch = Fetch::Busy;
+        }
+    }
+
+    /// A channel's posts for `pane`: its roots in the order they were
+    /// posted, each root's replies beside them (the thread view the GPUI
+    /// app builds).
+    pub fn on_channel_posts(&mut self, pane: Pane, conv_id: &str, result: anyhow::Result<PostsResponse>) -> bool {
+        let my_id = self.m.me.id.clone();
+        let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
+        let again = conv.net.fetch.landed();
+        let changed = match result {
+            Ok(page) => {
+                conv.net.failed = None;
+                let (roots, threads, _follows) = build_thread_view(&my_id, page.posts);
+                let changed = !matches!(&conv.history, History::Known(m) if *m == roots) || threads != conv.threads;
+                if changed {
+                    conv.history = History::Known(roots);
+                    conv.threads = threads;
+                    self.m.panes[pane.ix()].rev += 1;
+                    self.learn_names_from_messages(pane);
+                }
+                self.mark_open_read(pane);
+                changed
+            }
+            Err(e) => {
+                log::warn!("posts of {conv_id} not loaded: {e:#}");
+                conv.net.failed = Some(crate::status::short(&e));
+                true
+            }
+        };
+        if again {
+            self.load_messages(pane, true);
+        }
+        changed
+    }
+
+    /// After a page: the sidebar row follows the transcript, and the
+    /// senders' names are learned.
+    fn after_messages(&mut self, pane: Pane) {
+        self.sync_sidebar_row_from_transcript(pane);
+        self.learn_names_from_messages(pane);
+    }
+
+    /// The conversation's sidebar row follows the transcript's newest
+    /// settled message when that is newer than what the row shows (the
+    /// notes chat never gets a last message from the service).
+    fn sync_sidebar_row_from_transcript(&mut self, pane: Pane) {
+        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
+        let Some(newest) = conv.messages().iter().rev().find(|m| !m.pending && m.call_event.is_none() && m.member_event.is_none()) else {
+            return;
+        };
+        let newest_ms = newest.id.parse::<i64>().unwrap_or(0);
+        let preview = preview_of_message(newest);
+        let (conv_id, id, iso) = (conv.id.clone(), newest.id.clone(), newest.iso.clone());
+        let mut changed = false;
+        for c in self.m.sidebar.rows_of_mut(&conv_id) {
+            if newest_ms > c.last_id.as_deref().and_then(|l| l.parse::<i64>().ok()).unwrap_or(0) {
+                c.preview = preview.text.clone();
+                c.preview_icon = preview.icon;
+                c.last_id = Some(id.clone());
+                if !iso.is_empty() {
+                    c.last_time = Some(iso.clone());
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            self.m.sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+            self.refresh_sidebar();
+        }
+    }
+
+    /// See [`Teams::learn_names`]: the senders of `pane`'s messages.
+    fn learn_names_from_messages(&mut self, pane: Pane) {
+        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
+        let pairs: Vec<(String, String)> = conv.messages().iter().filter_map(|m| Some((m.sender_id.clone()?, m.sender.clone()))).collect();
+        let before = self.m.sidebar.names.len();
+        self.learn_names(pairs);
+        if self.m.sidebar.names.len() != before {
+            self.refresh_sidebar();
+        }
+    }
+
+    /// Mark `pane`'s conversation read up to its newest message (the
+    /// rendered one or the one the sidebar names, whichever is newer), once
+    /// per message. What is read here stays read in the sidebar; the mark
+    /// itself goes through the write gate, which an observer's client
+    /// refuses: after the first refusal it isn't asked for again.
+    pub fn mark_open_read(&mut self, pane: Pane) {
+        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
+        let rendered = conv.messages().last().and_then(|m| m.id.parse::<i64>().ok());
+        let listed = self.m.sidebar.find(&conv.id).and_then(|c| c.last_id.as_deref()?.parse::<i64>().ok());
+        let Some(id) = rendered.max(listed) else { return };
+        let conv_id = conv.id.clone();
+        if conv.net.read_sent == Some(id) {
+            return;
+        }
+        if let Some(conv) = self.conv_mut(pane) {
+            conv.net.read_sent = Some(id);
+        }
+        let marked = self.m.sync.read_marked.entry(conv_id.clone()).or_default();
+        *marked = (*marked).max(id);
+        if !self.svc.writes.allowed(Write::ReadMark) {
+            return;
+        }
+        let conv = conv_id.clone();
+        self.svc.spawn(
+            move |client| async move { client.set_consumption_horizon(&conv_id, id).await },
+            move |s: &mut Teams, result, _| s.on_read_mark(&conv, id, result),
+        );
+    }
+
+    /// The answer to a read mark. A refusal (an observer's) was logged by
+    /// the gate; read marks aren't asked for again this session. Nothing
+    /// else changes: the chat stays read here.
+    pub fn on_read_mark(&mut self, conv: &str, id: i64, result: anyhow::Result<()>) -> bool {
+        match result {
+            Ok(()) => {}
+            Err(e) if e.downcast_ref::<Refused>().is_some() => self.svc.writes.refuse(Write::ReadMark),
+            Err(e) => log::warn!("read mark for {conv} up to {id} not sent: {e:#}"),
+        }
+        false
+    }
+
+    pub(crate) fn conv_mut(&mut self, pane: Pane) -> Option<&mut OpenConv> {
+        self.m.panes[pane.ix()].conv.as_mut()
+    }
+}
+
+/// Fold a page into what `conv` has, as the GPUI app does: a delta into
+/// the loaded list; a full page, the service's sliding newest-50 window,
+/// over its overlap, keeping the older history already loaded (replacing
+/// it whole would shift what the reader looks at) and ours still on their
+/// way at the end.
+fn merge_page(conv: &mut OpenConv, delta: bool, mut fresh: Vec<MessageVm>) {
+    let mut existing = match std::mem::replace(&mut conv.history, History::NotCached) {
+        History::Known(messages) => messages,
+        History::NotCached => Vec::new(),
+    };
+    if delta {
+        fresh = merge_message_delta(std::mem::take(&mut existing), fresh);
+    }
+    let merged = if existing.is_empty() {
+        fresh
+    } else if let Some(first) = fresh.first().and_then(|m| m.id.parse::<i64>().ok()) {
+        let (pending, older): (Vec<MessageVm>, Vec<MessageVm>) = existing.into_iter().partition(|m| m.pending);
+        let mut merged: Vec<MessageVm> = older.into_iter().filter(|m| m.id.parse::<i64>().is_ok_and(|v| v < first)).collect();
+        merged.extend(fresh);
+        merged.extend(pending);
+        merged
+    } else if !fresh.is_empty() {
+        fresh
+    } else {
+        existing
+    };
+    conv.history = History::Known(merged);
+}
+
+/// A sidebar preview for a transcript message. The transcript strips a
+/// message's pictures out of its HTML, so an image-only message's are put
+/// back into the reckoning.
+fn preview_of_message(msg: &MessageVm) -> Preview {
+    let no_text = html_to_text(&msg.html).trim().is_empty();
+    if no_text && msg.images.is_empty() {
+        if let Some(file) = msg.files.first() {
+            let prefix = if msg.from_me { "You: " } else { "" };
+            return Preview { icon: Some(PreviewIcon::File), text: format!("{prefix}{}", file.name) };
+        }
+    }
+    if no_text && !msg.images.is_empty() {
+        let placeholders: String = msg.images.iter().map(|_| "<img>").collect();
+        return Preview::line(&placeholders, msg.from_me);
+    }
+    Preview::line(&msg.html, msg.from_me)
+}

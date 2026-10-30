@@ -1,0 +1,352 @@
+//! The sidebar from `/updates`: a cold refresh rebuilds it whole (once at
+//! start and every 30 minutes), deltas fold the chats that changed into it,
+//! and a partial payload never replaces it. The GPUI app's `load_updates`,
+//! `merge_sidebar_delta`, `learn_names*`, `retitle_chats` and
+//! `resolve_profiles`.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use teams_core::api::models::{Chat, Profile, UpdatesResponse};
+use teams_core::util::PreviewIcon;
+use teams_model::ChatVm;
+use teams_model::vm::{build_chat_vm, build_sidebar, members_label, merge_chat_delta};
+
+use crate::state::{Pane, Teams};
+
+/// A cold refresh is due this long after the last.
+const COLD_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// How old a message a poll turns up may be and still count as one no push
+/// announced: past this it was seen elsewhere long since.
+const MISSED_WINDOW_MS: i64 = 10 * 60 * 1000;
+
+impl Teams {
+    /// Ask for `/updates`: cold when `silent` is false, when there is no
+    /// sync token yet or the last cold one is 30 minutes old, else a delta.
+    /// One at a time: asked for while one is on its way, a delta follows it.
+    pub fn load_updates(&mut self, silent: bool) {
+        let u = &mut self.m.sync.updates;
+        if !u.fetch.ask() {
+            return;
+        }
+        let cold = !silent || u.token.is_none() || u.cold_at.is_none_or(|t| t.elapsed() > COLD_EVERY);
+        let token = if cold { None } else { u.token.clone() };
+        log::debug!("updates: {}", if cold { "cold refresh" } else { "delta" });
+        let sent = self.svc.spawn(
+            move |client| async move { client.list_updates(token.as_deref()).await },
+            move |s: &mut Teams, result, _| s.on_updates(cold, result),
+        );
+        if sent {
+            self.m.sync.updates.fetch = super::Fetch::Busy;
+        }
+    }
+
+    /// An `/updates` response (`cold`: asked for without a sync token).
+    pub fn on_updates(&mut self, cold: bool, result: anyhow::Result<UpdatesResponse>) -> bool {
+        let again = self.m.sync.updates.fetch.landed();
+        let changed = match result {
+            Ok(updates) => {
+                self.apply_updates(cold, updates);
+                self.m.status.refreshed();
+                true
+            }
+            Err(e) => {
+                log::warn!("sidebar not refreshed ({}): {e:#}", if cold { "cold" } else { "delta" });
+                self.m.status.failed(&e);
+                true
+            }
+        };
+        if again {
+            self.load_updates(true);
+        }
+        changed
+    }
+
+    fn apply_updates(&mut self, cold: bool, updates: UpdatesResponse) {
+        let u = &mut self.m.sync.updates;
+        if let Some(token) = updates.metadata.sync_token.clone() {
+            u.token = Some(token);
+        }
+        if cold {
+            u.cold_at = Some(Instant::now());
+        }
+        self.note_missed(&updates.chats);
+        // A partial payload (the service says so, or it plainly lacks the
+        // chats and teams) never replaces a sidebar we have: folder items
+        // would point at chats it didn't send. What came in is folded in,
+        // and a cold refresh is tried again later.
+        let sidebar = &self.m.sidebar;
+        let have_sidebar = !sidebar.folders.is_empty() || !sidebar.recent.is_empty();
+        let partial = updates.metadata.is_partial_data || (updates.chats.is_empty() && updates.teams.is_empty());
+        if partial && have_sidebar {
+            log::warn!(
+                "partial /updates payload ({} chats, {} teams, isPartialData={}, hasMoreChats={}): keeping the sidebar as is",
+                updates.chats.len(),
+                updates.teams.len(),
+                updates.metadata.is_partial_data,
+                updates.metadata.has_more_chats
+            );
+            if cold {
+                let u = &mut self.m.sync.updates;
+                u.cold_at = None;
+                u.token = None;
+            }
+            self.merge_sidebar_delta(&updates);
+        } else if !cold && updates.conversation_folders.conversation_folders.is_empty() {
+            // A delta carries no folder tree, only the chats that changed.
+            self.merge_sidebar_delta(&updates);
+        } else {
+            self.rebuild_sidebar(updates);
+        }
+        self.retitle_panes();
+        self.refresh_sidebar();
+        self.resolve_profiles();
+    }
+
+    /// A cold refresh: the sidebar built afresh from the whole payload.
+    fn rebuild_sidebar(&mut self, updates: UpdatesResponse) {
+        self.learn_names_from_updates(&updates);
+        let me = self.m.me.clone();
+        let (mut folders, recent, teams) = build_sidebar(&me.id, &me.name, &self.m.sidebar.names, updates);
+        // `/updates` never fills some chats' last message (the notes chat):
+        // keep the preview and time the cache (or the last build) had, or
+        // they blank on every refresh.
+        let previous: HashMap<String, (String, Option<PreviewIcon>, Option<String>)> = self
+            .m
+            .sidebar
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .filter(|c| !c.preview.is_empty())
+            .map(|c| (c.id.clone(), (c.preview.clone(), c.preview_icon, c.last_time.clone())))
+            .collect();
+        for c in folders.iter_mut().flat_map(|f| f.chats.iter_mut()).filter(|c| c.preview.is_empty()) {
+            if let Some((preview, icon, last_time)) = previous.get(&c.id) {
+                c.preview = preview.clone();
+                c.preview_icon = *icon;
+                c.last_time = last_time.clone();
+            }
+        }
+        // The open chat's row survives a list that lacks it (a group just
+        // made: the service lists it a while after).
+        let kept = self.open_id(Pane::Main).and_then(|id| self.m.sidebar.find(id)).cloned();
+        let sidebar = &mut self.m.sidebar;
+        sidebar.folders = folders;
+        sidebar.recent = recent;
+        sidebar.teams = teams;
+        if let Some(row) = kept.filter(|row| sidebar.find(&row.id).is_none()) {
+            sidebar.recent.insert(0, row);
+        }
+    }
+
+    /// A delta: the chats it names updated in place (or new ones at the top
+    /// of Recent until the next cold refresh places them), and the read
+    /// state and last post of the channels it names.
+    fn merge_sidebar_delta(&mut self, updates: &UpdatesResponse) {
+        self.learn_names_from_updates(updates);
+        let me = self.m.me.clone();
+        let my_mri = me.mri();
+        for c in &updates.chats {
+            let mut fresh = build_chat_vm(&my_mri, &me.name, c, &self.m.sidebar.names);
+            // A delta made before our read mark reached the service says
+            // unread of a chat read here: what was read here stays read.
+            if fresh.unread && self.marked_read_through(&c.id, fresh.last_id.as_deref()) {
+                fresh.unread = false;
+            }
+            let sidebar = &mut self.m.sidebar;
+            merge_chat_delta(&mut sidebar.folders, &mut sidebar.recent, fresh, !c.listed());
+        }
+        let channels = updates.teams.iter().flat_map(|t| t.channels.iter().chain(t.available_channels.iter())).chain(updates.channels.iter());
+        for fresh in channels {
+            let last_id = fresh.last_message.as_ref().and_then(|m| m.id.clone());
+            let read_here = self.marked_read_through(&fresh.id, last_id.as_deref());
+            for c in self.m.sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()).filter(|c| c.id == fresh.id) {
+                c.unread = !fresh.is_message_read && !read_here;
+                c.muted = fresh.is_muted;
+                if let Some(m) = fresh.last_message.as_ref().filter(|m| m.id.is_some()) {
+                    c.last_id = m.id.clone();
+                    c.last_time = m.compose_time.clone().or_else(|| c.last_time.clone());
+                }
+            }
+        }
+    }
+
+    /// Whether `conv` was read here up to `last_id` (its last message) or
+    /// beyond.
+    pub fn marked_read_through(&self, conv: &str, last_id: Option<&str>) -> bool {
+        let Some(marked) = self.m.sync.read_marked.get(conv) else { return false };
+        last_id.and_then(|id| id.parse::<i64>().ok()).is_none_or(|last| last <= *marked)
+    }
+
+    /// Each open conversation takes its title from the sidebar.
+    fn retitle_panes(&mut self) {
+        for pane in Pane::ALL {
+            let Some(id) = self.open_id(pane).map(str::to_owned) else { continue };
+            let Some(title) = self.m.sidebar.title_of(&id).filter(|t| !t.is_empty()).map(str::to_owned) else { continue };
+            if let Some(conv) = self.m.panes[pane.ix()].conv.as_mut() {
+                conv.title = title;
+            }
+        }
+    }
+
+    /// Record each chat's newest message; one newer than what was known,
+    /// recent and from someone else is a message no push announced (the
+    /// GPUI app notifies for it; this copy only logs it).
+    fn note_missed(&mut self, chats: &[Chat]) {
+        let now = chrono::Utc::now().timestamp_millis();
+        for (conv, id) in newly_arrived(&self.m.sync.newest_seen, chats, &self.m.me.mri(), now) {
+            log::info!("poll found a message no push announced in {conv} (sent {} s ago)", (now - id) / 1000);
+        }
+        for c in chats {
+            if let Some(id) = c.last_message.as_ref().and_then(|m| m.id.as_deref()).and_then(|i| i.parse::<i64>().ok()) {
+                let seen = self.m.sync.newest_seen.entry(c.id.clone()).or_default();
+                *seen = (*seen).max(id);
+            }
+        }
+    }
+
+    /// Names that come with each chat's last message: the only source for
+    /// people the directory no longer resolves. Fills gaps only.
+    fn learn_names_from_updates(&mut self, updates: &UpdatesResponse) {
+        let pairs: Vec<(String, String)> = updates
+            .chats
+            .iter()
+            .filter_map(|c| c.last_message.as_ref())
+            .filter_map(|m| Some((m.from.as_deref()?.strip_prefix("8:orgid:")?.to_owned(), m.im_display_name.clone()?)))
+            .collect();
+        self.learn_names(pairs);
+    }
+
+    /// See [`Teams::learn_names_from_updates`]: names, by object id, that
+    /// came with messages.
+    pub fn learn_names(&mut self, pairs: impl IntoIterator<Item = (String, String)>) {
+        let mut learned = false;
+        for (id, name) in pairs {
+            let name = name.trim();
+            if id.is_empty() || name.is_empty() || id == self.m.me.id || self.m.sidebar.names.contains_key(&id) {
+                continue;
+            }
+            self.m.sidebar.names.insert(id, name.to_owned());
+            learned = true;
+        }
+        if learned {
+            self.retitle_chats();
+        }
+    }
+
+    /// The names known applied to chat titles: a 1:1 partner's, a group's
+    /// members' (unless the group is named).
+    fn retitle_chats(&mut self) {
+        let sidebar = &mut self.m.sidebar;
+        let (names, my_id) = (&sidebar.names, &self.m.me.id);
+        let apply = |c: &mut ChatVm| {
+            // The notes chat keeps "<name> (You)".
+            if c.user_id.as_deref() == Some(my_id.as_str()) {
+                return;
+            }
+            if let Some(name) = c.user_id.as_ref().and_then(|u| names.get(u)) {
+                c.title = name.clone();
+            } else if let Some(label) = members_label(&c.member_ids, names) {
+                if !c.titled {
+                    c.title = label.clone();
+                }
+                c.members_label = label;
+            }
+        };
+        sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).for_each(apply);
+        sidebar.recent.iter_mut().for_each(apply);
+    }
+
+    /// Ask for the names of the people the chats name and the cache
+    /// doesn't, once a session each (a lookup: it changes nothing).
+    pub fn resolve_profiles(&mut self) {
+        let sidebar = &self.m.sidebar;
+        let mut ids: Vec<String> = Vec::new();
+        for c in sidebar.folders.iter().flat_map(|f| &f.chats).chain(&sidebar.recent) {
+            for uid in c.user_id.iter().chain(&c.member_ids) {
+                if !sidebar.names.contains_key(uid) && *uid != self.m.me.id && self.m.sync.names_asked.insert(uid.clone()) {
+                    ids.push(uid.clone());
+                }
+            }
+        }
+        if ids.is_empty() {
+            return;
+        }
+        let mris: Vec<String> = ids.iter().map(|id| format!("8:orgid:{id}")).collect();
+        self.svc.spawn(move |client| async move { client.fetch_profile_details(&mris).await }, |s: &mut Teams, result, _| s.on_profiles(result));
+    }
+
+    /// Profiles, by MRI.
+    pub fn on_profiles(&mut self, result: anyhow::Result<HashMap<String, Profile>>) -> bool {
+        let profiles = match result {
+            Ok(profiles) => profiles,
+            Err(e) => {
+                log::warn!("profiles not resolved: {e:#}");
+                return false;
+            }
+        };
+        for (mri, profile) in profiles {
+            if let Some(id) = mri.strip_prefix("8:orgid:") {
+                self.m.sidebar.names.insert(id.to_owned(), profile.name);
+            }
+        }
+        self.retitle_chats();
+        self.retitle_panes();
+        self.refresh_sidebar();
+        true
+    }
+}
+
+/// The chats whose last message is newer than the newest known for them,
+/// from someone else and within the window: `(conversation, message id)`.
+/// A chat with no record yet is only being learned.
+pub(crate) fn newly_arrived(seen: &HashMap<String, i64>, chats: &[Chat], my_mri: &str, now_ms: i64) -> Vec<(String, i64)> {
+    chats
+        .iter()
+        .filter_map(|c| {
+            let last = c.last_message.as_ref()?;
+            let id: i64 = last.id.as_deref()?.parse().ok()?;
+            let known = *seen.get(&c.id)?;
+            if id <= known || now_ms - id > MISSED_WINDOW_MS {
+                return None;
+            }
+            // The sender's MRI ends the contacts URL a last message names;
+            // without one it can't be told from our own.
+            let from = last.from.as_deref().filter(|f| !f.is_empty())?;
+            let sender = from.rsplit('/').next().unwrap_or(from);
+            (sender != my_mri).then(|| (c.id.clone(), id))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat(id: &str, msg_id: i64, from: &str) -> Chat {
+        let json = serde_json::json!({
+            "id": id,
+            "lastMessage": {"id": msg_id.to_string(), "content": "hi", "imDisplayName": "Ana", "from": from, "messageType": "Text"}
+        });
+        serde_json::from_value(json).unwrap_or_else(|e| panic!("a chat: {e}"))
+    }
+
+    #[test]
+    fn a_poll_finds_only_what_is_newer_recent_and_from_someone_else() {
+        let now = 1_000_000_000_000i64;
+        let mut seen = HashMap::new();
+        for id in ["19:a", "19:b", "19:c"] {
+            seen.insert(id.to_owned(), now - 60_000);
+        }
+        seen.insert("19:old".to_owned(), now - 60 * 60_000);
+        let chats = vec![
+            chat("19:a", now - 30_000, "https://x/users/ME/contacts/8:orgid:ana"),
+            chat("19:b", now - 90_000, "https://x/users/ME/contacts/8:orgid:ana"),
+            chat("19:c", now - 30_000, "8:orgid:me"),
+            chat("19:new", now - 30_000, "8:orgid:ana"),
+            chat("19:old", now - 30 * 60_000, "8:orgid:ana"),
+        ];
+        assert_eq!(newly_arrived(&seen, &chats, "8:orgid:me", now), vec![("19:a".to_owned(), now - 30_000)]);
+    }
+}
