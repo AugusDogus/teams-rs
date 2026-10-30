@@ -1,0 +1,165 @@
+//! A video shared in a message, offline over the synthetic fixtures with a
+//! fake player (its clock moved by hand): the card's tile with its poster,
+//! a press playing it there (offline, the tile says nothing was fetched),
+//! the controls (play and pause, the time following the player's clock,
+//! seeking, mute, loudness kept as a setting is), Space, moving it over
+//! the window and Escape closing it, a failed player saying why, the
+//! video pausing once it can't be seen, and Download held where this copy
+//! writes no files.
+
+use std::time::Duration;
+
+use rune::{Key, Mods, Runtime};
+use teams_model::AppView;
+use teams_rune::rec_scenes::{VIDEO_MSG, VIDEO_URL, notes_with_media, video_file, video_inline_fake, video_source};
+use teams_rune::testing::{self, element, press, settle, tap};
+use teams_rune::video::{CardState, FakeClock, Phase};
+use teams_rune::{Layer, Pane, Teams};
+
+const CARD: &str = "file-1761751000000-0";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+/// A few frames, a tenth of a second apart (the player's tick).
+fn ticks(rt: &mut Runtime<Teams>, n: usize) {
+    for _ in 0..n {
+        rt.frame(0.1);
+    }
+}
+
+fn time(rt: &Runtime<Teams>) -> String {
+    element(rt, "video-time").text.unwrap_or_default()
+}
+
+fn playing(state: (Teams, FakeClock)) -> (Runtime<Teams>, FakeClock) {
+    let (s, clock) = state;
+    let mut rt = testing::runtime(s);
+    ticks(&mut rt, 3);
+    (rt, clock)
+}
+
+#[test]
+fn a_video_file_shows_as_its_tile_and_a_press_plays_it_there() {
+    let mut rt = shown(notes_with_media());
+    assert!(rt.find(CARD).is_some() && rt.find("video-tile").is_some(), "the card and its tile");
+    assert!(rt.state.m.media.picture(&teams_rune::Pic::VideoPoster(VIDEO_URL.to_owned())).is_some(), "its poster drawn");
+    assert_eq!(rt.state.video_card_state(&video_file()), CardState::Tile);
+    tap(&mut rt, CARD);
+    settle(&mut rt);
+    // Offline, nothing is fetched: the tile says so over the poster.
+    let status = element(&rt, "video-status");
+    assert!(rt.find("video-status").is_some() && rt.find("video-tile").is_none());
+    let line = rt.elements().into_iter().filter(|e| e.path.starts_with(&status.path)).filter_map(|e| e.text).collect::<String>();
+    assert!(line.contains("offline") && line.contains("browser"), "{line}");
+    assert!(matches!(rt.state.video_card_state(&video_file()), CardState::Failed(_)));
+    // The player comes (as the file would): it plays in the card.
+    let (player, clock) = teams_rune::video::Fake::new(Duration::from_secs(3));
+    clock.set(|c| c.playing = true);
+    assert!(rt.update_if(|s, _| s.video_ready(&video_source(), Ok(player))));
+    ticks(&mut rt, 2);
+    assert!(rt.find("inline-video").is_some() && rt.find("video-controls").is_some() && rt.find("video-expand").is_some());
+    assert!(matches!(rt.state.video_card_state(&video_file()), CardState::Playing(s) if s.playing));
+}
+
+#[test]
+fn the_time_follows_the_players_clock_and_the_controls_play_pause_seek_and_mute() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::ZERO, false));
+    assert_eq!(time(&rt), "0:00 / 0:03");
+    tap(&mut rt, "video-play");
+    assert!(clock.state().playing, "play");
+    // The player's thread moves its clock; the controls follow it.
+    clock.set(|c| c.position = Duration::from_millis(1_600));
+    ticks(&mut rt, 1);
+    assert_eq!(time(&rt), "0:01 / 0:03");
+    assert_eq!(rt.state.ui.layers.video_player.as_ref().map(|v| v.shown.position_ms), Some(1_600));
+    tap(&mut rt, "video-play");
+    assert!(!clock.state().playing, "pause");
+    // A press on the bar's middle seeks to its middle.
+    tap(&mut rt, "video-scrub");
+    let to = clock.state().seeks.last().copied().unwrap_or_default();
+    assert!((to.as_millis() as i64 - 1_500).abs() <= 100, "sought to {to:?}");
+    tap(&mut rt, "video-mute");
+    assert!(clock.state().muted);
+    tap(&mut rt, "video-mute");
+    assert!(!clock.state().muted);
+}
+
+#[test]
+fn the_loudness_is_set_along_its_slider_and_kept_as_a_setting_is() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::ZERO, false));
+    rt.update(|s, _| {
+        if let Some(p) = s.ui.layers.video_player.as_mut().and_then(|v| v.playback()) {
+            p.set_muted(true);
+        }
+    });
+    tap(&mut rt, "video-volume");
+    let level = clock.state().volume;
+    assert!((level - 0.5).abs() < 0.05, "half way: {level}");
+    assert!((rt.state.m.prefs.video_volume - level).abs() < f32::EPSILON, "in the window's prefs");
+    assert!(!clock.state().muted, "turned up, it unmutes");
+}
+
+#[test]
+fn space_plays_and_pauses_the_video_pressed_last() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), false));
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert!(clock.state().playing);
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert!(!clock.state().playing);
+}
+
+#[test]
+fn it_moves_over_the_window_and_escape_closes_it() {
+    let (mut rt, _clock) = playing(video_inline_fake(Duration::from_secs(1), false));
+    tap(&mut rt, "video-expand");
+    ticks(&mut rt, 2);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::VideoPlayer));
+    assert!(rt.find("video-panel").is_some() && rt.find("video-open").is_some() && rt.find("video-dl").is_some());
+    assert_eq!(rt.state.video_card_state(&video_file()), CardState::Over, "its card shows the tile again");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.ui.layers.video_player.is_none(), "closed");
+    // Inline, Escape closes it too, after the layers.
+    let (mut rt, _clock) = playing(video_inline_fake(Duration::from_secs(1), true));
+    assert_eq!(rt.state.escape_target(), Some(teams_rune::Escape::InlineVideo));
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.ui.layers.video_player.is_none());
+}
+
+#[test]
+fn a_player_that_fails_says_why() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
+    clock.set(|c| c.error = Some("not a video file the player recognises".into()));
+    ticks(&mut rt, 1);
+    let failed = rt.state.ui.layers.video_player.as_ref().map(|v| matches!(&v.phase, Phase::Failed(why) if why.contains("recognises")));
+    assert_eq!(failed, Some(true));
+    assert!(rt.find("video-status").is_some());
+}
+
+#[test]
+fn a_video_that_cant_be_seen_pauses() {
+    // Another view over the chat.
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
+    rt.update(|s, _| s.show_view(AppView::Calendar));
+    ticks(&mut rt, 1);
+    assert!(!clock.state().playing, "paused under the calendar");
+    // Its row out of the transcript's view.
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
+    assert!(clock.state().playing, "in view, it plays on");
+    let at = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().position(|m| m.id == VIDEO_MSG)).unwrap_or(0);
+    rt.update(|s, _| s.ui.transcript.rows[Pane::Main.ix()] = 0..at);
+    rt.frame(0.1);
+    assert!(!clock.state().playing, "paused once its row isn't among those in view");
+}
+
+#[test]
+fn download_is_held_where_this_copy_writes_no_files() {
+    let mut rt = shown(notes_with_media());
+    tap(&mut rt, "file-dl-1761751000000-0");
+    let notice = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(notice.starts_with("fixture-clip.mp4 wasn't saved") && notice.contains("offline"), "{notice}");
+    assert!(rt.state.ui.layers.video_player.is_none(), "the press was the button's, not the card's");
+}

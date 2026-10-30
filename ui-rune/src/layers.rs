@@ -103,11 +103,11 @@ pub struct Layers {
 
     // M14: recordings and video.
     /// A video playing (`video_player`): over the window, or inline in
-    /// the transcript, where it isn't a layer and Escape reaches it after
-    /// the layers.
+    /// the transcript (or the Recordings view), where it isn't a layer and
+    /// Escape reaches it after the layers.
     pub video_player: Option<VideoPlayer>,
     /// A recording's recap (`recap`).
-    pub recap: Option<NotYet>,
+    pub recap: Option<crate::recap::Recap>,
 }
 
 /// The emoji grid while open: the GPUI app's `reaction_picker`, whose
@@ -131,12 +131,7 @@ pub enum PickerFor {
     Composer,
 }
 
-/// A video playing; M14 adds the player.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VideoPlayer {
-    /// In the transcript (a recording's tile), not over the window.
-    pub inline: bool,
-}
+pub use crate::video::VideoPlayer;
 
 impl Layers {
     /// Whether `layer` is open (the GPUI app's `layer_open`).
@@ -245,6 +240,7 @@ impl Teams {
             Layer::ProfileCard => self.ui.menus.profile_hover = Default::default(),
             Layer::NewEventForm => self.new_event_closed(),
             Layer::AddThemeDialog => self.ui.settings.theme_search.focused = false,
+            Layer::Recap => self.ui.recaps.search.focused = false,
             _ => {}
         }
     }
@@ -311,7 +307,11 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         // M11.
         Layer::AddThemeDialog => s.ui.layers.add_theme_dialog.as_ref().map(|d| crate::settings::add_theme_view(s, d)),
 
-        // M12, M14.
-        Layer::MattingSetup | Layer::VideoPlayer | Layer::Recap => None,
+        // M12.
+        Layer::MattingSetup => None,
+
+        // M14.
+        Layer::VideoPlayer => crate::video::layer_view(s),
+        Layer::Recap => crate::recap::view(s, size),
     }
 }

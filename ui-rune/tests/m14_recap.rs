@@ -1,0 +1,89 @@
+//! A meeting's recording in the chat and its recap, offline over the
+//! synthetic fixtures: the message's card with View recap, the Transcript
+//! chip and the thumbnail; the recap over the window, its transcript read
+//! from the service (offline, it says nothing was read; fed by hand, its
+//! lines, searched by words or speaker); Play here over it, Escape closing
+//! the video first; the downloads held where this copy writes no files.
+
+use rune::{Key, Mods, Runtime};
+use teams_rune::rec_scenes::{RECORDING_MSG, RECORDING_URL, notes_with_media, recap};
+use teams_rune::recap::Load;
+use teams_rune::testing::{self, element, keys, press, settle, tap};
+use teams_rune::{Layer, Teams};
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let path = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect()
+}
+
+#[test]
+fn the_card_opens_the_recap_whose_transcript_says_why_it_isnt_there_offline() {
+    let mut rt = shown(notes_with_media());
+    let card = format!("rec-card-{RECORDING_MSG}");
+    assert!(rt.find(&card).is_some());
+    let words = texts_in(&rt, &card);
+    assert!(words.contains(&"Fixture sync".to_owned()) && words.contains(&"View recap".to_owned()) && words.contains(&"Transcript".to_owned()), "{words:?}");
+    assert!(words.iter().any(|w| w.ends_with("· 1:05")), "when and how long: {words:?}");
+    // Each of its three opens the recap.
+    for part in ["rec-recap-", "rec-chip-", "rec-tile-"] {
+        tap(&mut rt, &format!("{part}{RECORDING_MSG}"));
+        settle(&mut rt);
+        assert_eq!(rt.state.ui.layers.top(), Some(Layer::Recap), "{part}");
+        let r = rt.state.ui.layers.recap.clone().expect("open");
+        assert_eq!(r.card.href, RECORDING_URL);
+        assert!(matches!(r.transcript, Load::Failed(ref why) if why.contains("offline")), "{:?}", r.transcript);
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(rt.state.ui.layers.recap.is_none());
+    }
+}
+
+#[test]
+fn the_transcript_read_lists_its_lines_and_the_search_finds_words_or_a_speaker() {
+    let mut rt = shown(recap());
+    assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-0", "recap-cue-1", "recap-cue-2"]);
+    let first = texts_in(&rt, "recap-cue-0");
+    // Their initials (no picture of them is known), name, time and words.
+    assert_eq!(first, ["MF", "Mira Fixture", "0:00:03", "Morning, the build is green again."]);
+    rt.update(|s, _| s.ui.recaps.search.replace_text("friday"));
+    settle(&mut rt);
+    assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-1"]);
+    rt.update(|s, _| s.ui.recaps.search.replace_text("sam"));
+    settle(&mut rt);
+    assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-2"]);
+    rt.update(|s, _| s.ui.recaps.search.replace_text("monday"));
+    settle(&mut rt);
+    assert!(keys(&rt, "recap-cue-").is_empty());
+    assert!(texts_in(&rt, "recap-transcript").contains(&"Nothing matches.".to_owned()));
+    // Read once: opened again, it isn't asked for again.
+    press(&mut rt, Key::Escape, Mods::default());
+    tap(&mut rt, &format!("rec-recap-{RECORDING_MSG}"));
+    assert_eq!(rt.state.ui.layers.recap.as_ref().map(|r| r.transcript.clone()), Some(Load::Loaded));
+}
+
+#[test]
+fn play_here_plays_it_over_the_recap_and_escape_closes_the_video_first() {
+    let mut rt = shown(recap());
+    tap(&mut rt, "recap-play");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::VideoPlayer));
+    assert!(rt.find("video-panel").is_some());
+    press(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::Recap), "the video closed, the recap stays");
+}
+
+#[test]
+fn downloads_are_held_where_this_copy_writes_no_files() {
+    let mut rt = shown(recap());
+    tap(&mut rt, "recap-dl-video");
+    let notice = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(notice.contains("wasn't saved") && notice.contains("Fixture sync.mp4"), "{notice}");
+    tap(&mut rt, "recap-dl-vtt");
+    let notice = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(notice.contains("Fixture sync.vtt wasn't saved"), "{notice}");
+}

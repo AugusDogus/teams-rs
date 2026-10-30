@@ -61,6 +61,14 @@ pub enum Pic {
     /// A link preview's picture, through the service's thumbnail rendition,
     /// by the picture's URL.
     LinkThumb(String),
+    /// A shared video's poster (OneDrive's thumbnail of it), by its link.
+    VideoPoster(String),
+    /// A meeting recording's thumbnail (an AMS object's thumbnail
+    /// rendition), by object id.
+    RecordingThumb(String),
+    /// A picture on this computer, by its path (a recorded call's shared
+    /// screen): read, never fetched.
+    Local(String),
 }
 
 impl Pic {
@@ -83,7 +91,9 @@ impl Pic {
             Pic::FullMessage(oid) => Some(format!("msgimg-full-{oid}")),
             // A reaction's art, which for an emoji is the same CDN frame.
             Pic::Emoji(key) | Pic::CustomEmoji(key) | Pic::Reaction(key) => Some(format!("reaction-{key}")),
-            Pic::Remote(_) | Pic::LinkThumb(_) => None,
+            // The GPUI app keeps a recording's thumbnail as a message's.
+            Pic::RecordingThumb(oid) => Some(format!("msgimg-{oid}")),
+            Pic::Remote(_) | Pic::LinkThumb(_) | Pic::VideoPoster(_) | Pic::Local(_) => None,
         }
     }
 
@@ -104,10 +114,10 @@ impl Pic {
     /// its answer is asked for again later, as the GPUI app does.
     fn none_is_final(&self) -> bool {
         match self {
-            Pic::Avatar(_) | Pic::FullMessage(_) | Pic::CustomEmoji(_) => true,
+            Pic::Avatar(_) | Pic::FullMessage(_) | Pic::CustomEmoji(_) | Pic::VideoPoster(_) | Pic::Local(_) => true,
             // An address this copy doesn't follow (see `load::fetch`).
             Pic::Remote(url) => !url.starts_with("https://"),
-            Pic::Message(_) | Pic::Emoji(_) | Pic::Reaction(_) | Pic::LinkThumb(_) => false,
+            Pic::Message(_) | Pic::Emoji(_) | Pic::Reaction(_) | Pic::LinkThumb(_) | Pic::RecordingThumb(_) => false,
         }
     }
 }
@@ -181,6 +191,8 @@ pub enum Region {
     Activity,
     /// The calendar's organizers.
     Calendar,
+    /// The Recordings view's cards and a recorded call's tiles.
+    Recordings,
 }
 
 /// The pictures, as far as they have come.
@@ -277,6 +289,11 @@ impl Media {
         }
     }
 
+    /// What wakes the window (a video's pictures wake it too).
+    pub fn waker(&self) -> Waker {
+        self.wake.clone()
+    }
+
     /// No window to wake: tests and scenes, which wait for their pictures
     /// ([`Media::wait_decoding`]).
     pub fn quiet(dir: Option<PathBuf>, limits: Limits) -> Media {
@@ -314,7 +331,10 @@ impl Media {
                 _ => Want::Nothing,
             };
         }
-        let cached = self.dir.as_ref().zip(pic.cache_name()).map(|(dir, name)| dir.join(teams_core::store::conv_key(&name)));
+        let cached = match pic {
+            Pic::Local(path) => Some(PathBuf::from(path)),
+            _ => self.dir.as_ref().zip(pic.cache_name()).map(|(dir, name)| dir.join(teams_core::store::conv_key(&name))),
+        };
         let on_disk = cached.and_then(|path| Some((std::fs::metadata(&path).ok().filter(|m| m.is_file())?, path)));
         let slot = match on_disk {
             Some((meta, path)) => {
@@ -324,6 +344,8 @@ impl Media {
                 self.decoding.push(pic.clone());
                 Slot::Decoding { image: self.cache.file(path, 64.0, 1.0), from: Origin::Disk { refresh }, stale: None }
             }
+            // A file on this computer that isn't there: nothing to draw.
+            None if matches!(pic, Pic::Local(_)) => Slot::Missing { retry_at: None },
             None => {
                 self.fetches += 1;
                 Slot::Fetching { stale: None }

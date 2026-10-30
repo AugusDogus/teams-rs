@@ -20,6 +20,7 @@ pub mod calendar;
 pub mod call;
 pub mod composer;
 pub mod desktop;
+mod downloads;
 mod escape;
 pub mod files;
 pub mod fixture_art;
@@ -47,6 +48,8 @@ pub mod people;
 mod prefs;
 pub mod profile;
 pub mod reactions;
+pub mod rec_scenes;
+pub mod recap;
 pub mod reminders;
 mod scenes;
 mod seams;
@@ -65,6 +68,7 @@ pub mod threads;
 mod timers;
 mod topbar;
 mod transcript;
+pub mod video;
 mod view;
 pub mod viewers;
 
@@ -190,6 +194,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     // The launcher badge follows the unread counts (the live copy's).
     s.update_badge();
     changed |= s.sync_live_meeting();
+    changed |= s.video_poll(tx);
     s.ui.timers.wake(t, tx);
     changed
 }

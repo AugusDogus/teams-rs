@@ -81,6 +81,8 @@ pub struct Prefs {
     pub mcp_server: bool,
     /// Calls recorded on this computer (the GPUI app's, off by default).
     pub record_calls: bool,
+    /// The video player's loudness, 0 to 1.
+    pub video_volume: f32,
     /// How long a panel takes to slide open or closed, in ms (0: at once).
     pub panel_animation_ms: u16,
     /// The microphone and the speaker a call starts on, when present;
@@ -133,6 +135,7 @@ impl Default for Prefs {
             notification_sound: true,
             mcp_server: true,
             record_calls: false,
+            video_volume: 1.0,
             panel_animation_ms: teams_model::motion::PANEL_MS,
             mic_device: None,
             speaker_device: None,
@@ -293,7 +296,8 @@ mod tests {
         assert_eq!((prefs.thread_panel_w, prefs.shown_calendars.len()), (412.5, 2));
         assert_eq!(prefs.call_panel_w, 360.0);
         assert_eq!(prefs.camera_background, teams_model::call::Background::Image("/home/fixture/Pictures/fixture-room.png".into()));
-        for unknown in ["video_volume", "a_newer_field"] {
+        assert_eq!(prefs.video_volume, 0.35);
+        for unknown in ["a_newer_field"] {
             assert!(prefs.extra.contains_key(unknown), "{unknown} is kept");
         }
         assert_eq!(reread(&prefs), file, "written back, the file says what it said");

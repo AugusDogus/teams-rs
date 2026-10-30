@@ -46,12 +46,19 @@ fn escape_closes_the_topmost_layer_first_then_the_next() {
     rt.update(|s, tx| assert!(!s.escape(tx), "with nothing open, Escape closes nothing and goes on"));
 }
 
+/// A video shared in a message, playing in its card (`inline`) or over
+/// the window.
+fn video(inline: bool) -> VideoPlayer {
+    let source = teams_rune::video::Source::Share { url: "https://fx.sharepoint.com/fx-clip.mp4".into(), pane: Pane::Main, msg: "fx".into() };
+    VideoPlayer::new(source, "fx-clip.mp4".into(), None, inline)
+}
+
 #[test]
 fn a_layer_over_the_lightbox_closes_before_it() {
     let mut rt = shown();
     rt.update(|s, _| {
         s.open_lightbox("fx-img-2");
-        s.ui.layers.video_player = Some(VideoPlayer { inline: false });
+        s.ui.layers.video_player = Some(video(false));
     });
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::VideoPlayer));
@@ -66,7 +73,7 @@ fn a_layer_over_the_lightbox_closes_before_it() {
 fn an_inline_video_isnt_a_layer_and_closes_after_the_layers() {
     let mut rt = shown();
     rt.update(|s, _| {
-        s.ui.layers.video_player = Some(VideoPlayer { inline: true });
+        s.ui.layers.video_player = Some(video(true));
         s.ui.layers.reaction_picker = Some(picker());
     });
     assert_eq!(rt.state.escape_target(), Some(Escape::Layer(Layer::ReactionPicker)));

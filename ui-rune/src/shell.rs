@@ -278,5 +278,9 @@ pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Escape {
         return s.escape(tx);
     }
+    // Space plays and pauses the video pressed last (no field had it).
+    if matches!(&ev.key, Key::Text(t) if t == " ") && !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.alt {
+        return s.video_key();
+    }
     false
 }

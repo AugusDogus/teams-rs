@@ -318,7 +318,8 @@ fn escape_peels_every_layer_m7_draws_in_the_stacks_order_then_the_palette() {
         s.ui.layers.duration_dialog = Some(DurationDraft { availability: "Busy", reset_after: PresenceDuration::Minutes(30) });
         // M8's and M14's over and under them.
         s.open_lightbox("fx-img-1");
-        s.ui.layers.video_player = Some(VideoPlayer { inline: false });
+        let source = teams_rune::video::Source::Share { url: "https://fx.sharepoint.com/fx-clip.mp4".into(), pane: Pane::Main, msg: "fx".into() };
+        s.ui.layers.video_player = Some(VideoPlayer::new(source, "fx-clip.mp4".into(), None, false));
     });
     settle(&mut rt);
     let expected: Vec<Escape> = Layer::STACK.into_iter().filter(|&l| rt.state.ui.layers.is_open(l)).map(Escape::Layer).chain([Escape::Search]).collect();

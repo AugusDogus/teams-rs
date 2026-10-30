@@ -65,8 +65,9 @@ impl Teams {
             Some(Escape::Search)
         } else if self.channel_files_open(Pane::Main) {
             Some(Escape::ChannelFiles(Pane::Main))
-        } else if self.ui.layers.video_player.is_some() {
-            // Over the window it was a layer; this is the inline one.
+        } else if self.ui.layers.video_player.as_ref().is_some_and(|v| matches!(v.source, crate::video::Source::Share { .. })) {
+            // Over the window it was a layer; this is the inline one (a
+            // recording playing in the Recordings view stays).
             Some(Escape::InlineVideo)
         } else if self.in_compose_context(pane) {
             Some(Escape::ComposeContext(pane))

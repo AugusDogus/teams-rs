@@ -141,6 +141,8 @@ pub struct WinUi {
     pub settings: crate::settings::SettingsUi,
     /// The call surface's menus, side panel and video.
     pub call: crate::call::controls::CallUi,
+    /// The meeting recordings' recaps: their transcripts, the search.
+    pub recaps: crate::recap::Recaps,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -304,6 +306,7 @@ impl Teams {
                 new_event: Default::default(),
                 settings: Default::default(),
                 call: Default::default(),
+                recaps: Default::default(),
             },
             svc: Services {
                 backend: Backend::Offline,
