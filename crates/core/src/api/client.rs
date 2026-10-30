@@ -2331,14 +2331,34 @@ impl TeamsClient {
         if info.size > cap {
             return Ok((info, None));
         }
-        trace_request("GET", &info.download_url);
-        let resp = self.http.get(&info.download_url).send().await.with_context(|| format!("downloading {}", info.name))?;
+        let bytes = self.fetch_download(&info.download_url, &info.name, info.size, cap).await?;
+        Ok((info, Some(bytes)))
+    }
+
+    /// The bytes behind a pre-authenticated download link (the shares
+    /// API's `@content.downloadUrl`, a credential while it lasts), read
+    /// into one buffer made `size` long up front (the item's size, as the
+    /// shares API gives it); more than `cap` bytes is refused. `name` names
+    /// the file in errors, which never carry the link: a request's error
+    /// is stripped of its URL, and a refusal names the file and the
+    /// status.
+    pub async fn fetch_download(&self, url: &str, name: &str, size: u64, cap: u64) -> Result<Vec<u8>> {
+        trace_request("GET", url);
+        let mut resp = self.http.get(url).send().await.map_err(reqwest::Error::without_url).with_context(|| format!("downloading {name}"))?;
         let status = resp.status();
         if !status.is_success() {
-            bail!("downloading {} returned {status}", info.name);
+            bail!("downloading {name} returned {status}");
         }
-        let bytes = resp.bytes().await.with_context(|| format!("reading {}", info.name))?.to_vec();
-        Ok((info, Some(bytes)))
+        let mut bytes = Vec::new();
+        // A size the service misstates is only a guess at the buffer.
+        let _ = bytes.try_reserve_exact(usize::try_from(size.min(cap)).unwrap_or(0));
+        while let Some(chunk) = resp.chunk().await.map_err(reqwest::Error::without_url).with_context(|| format!("reading {name}"))? {
+            if bytes.len() as u64 + chunk.len() as u64 > cap {
+                bail!("{name} came to more than {cap} bytes, the most read here");
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
     }
 
     /// OneDrive's rendered thumbnail of a shared item (a video's poster, a
@@ -2411,11 +2431,13 @@ impl TeamsClient {
         Ok(text)
     }
 
-    /// Download a pre-authorised URL to `path`, streaming; returns bytes written.
+    /// Download a pre-authorised URL to `path`, streaming; returns bytes
+    /// written. Its errors never carry the URL, which is a credential
+    /// while it lasts.
     pub async fn download_to_file(&self, url: &str, path: &std::path::Path) -> Result<u64> {
         use tokio::io::AsyncWriteExt as _;
         trace_request("GET", url);
-        let mut resp = self.http.get(url).send().await.context("download request failed")?;
+        let mut resp = self.http.get(url).send().await.map_err(reqwest::Error::without_url).context("download request failed")?;
         if !resp.status().is_success() {
             bail!("download returned {}", resp.status());
         }
@@ -2425,7 +2447,7 @@ impl TeamsClient {
         let mut written = 0u64;
         let mut next_mark = 8 << 20;
         loop {
-            let chunk = match resp.chunk().await {
+            let chunk = match resp.chunk().await.map_err(reqwest::Error::without_url) {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => break,
                 Err(e) => {

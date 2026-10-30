@@ -1,11 +1,13 @@
-//! A text file's or a workbook's card in a message, as the GPUI app's
+//! A shared file's card in a message, as the GPUI app's
 //! `render_file_cards` draws one: the file's name and kind (or how its
-//! preview stands) over what it shows of the file, its first eight lines as
-//! code or its first sheet's first rows, in a box of the same size while it
-//! loads, so nothing jumps; the download button beside the name. A press
-//! opens the file over the window ([`Teams::open_file_card`]).
+//! preview stands) beside Save to Downloads; under them, for a text file
+//! its first eight lines as code, for a workbook its first sheet's first
+//! rows, for a picture the picture in a 360 by 240 box, each in a box of
+//! the same size while it loads, so nothing jumps. A file of any other
+//! kind has the header alone, narrower. A press opens the file
+//! ([`Teams::open_file_card`]).
 
-use rune::{Cursor, El, TextStyle, col, icon, row, text};
+use rune::{Cursor, El, SurfaceFit, TextStyle, col, el, icon, row, text};
 use teams_core::util::FileCard;
 
 use super::{FilePreview, Previews};
@@ -15,6 +17,9 @@ use crate::state::Teams;
 
 /// The preview's height (the GPUI app's `TEXT_H`).
 pub const PREVIEW_H: f32 = 214.0;
+/// A picture's box (the GPUI app's `IMAGE_W` and `IMAGE_H`).
+pub const PICTURE_W: f32 = 360.0;
+pub const PICTURE_H: f32 = 240.0;
 /// The lines a text file's card shows.
 const CARD_LINES: usize = 8;
 
@@ -24,21 +29,22 @@ const NOTE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 /// What a message's file cards draw from, for its row's memo: the
 /// previews' rev when it has files (they change seldom: once as each
-/// file comes).
+/// file comes; a picture's coming is in the row's pictures).
 pub fn version(previews: &Previews, files: &[FileCard]) -> u64 {
     if files.is_empty() { 0 } else { previews.rev }
 }
 
 /// `file`'s card, the `n`th of message `msg`'s files.
-pub fn card(file: &FileCard, n: usize, msg: &str, previews: &Previews, t: &Look) -> El {
-    let preview = previews.get(&file.url);
+pub fn card(s: &Teams, file: &FileCard, n: usize, msg: &str, t: &Look) -> El {
+    let preview = s.file_preview(file);
     let ext = file.ext.to_uppercase();
-    let kind = match preview {
+    let kind = match &preview {
         Some(FilePreview::Loading) => "Loading preview…".to_owned(),
         Some(FilePreview::Unavailable(why)) => format!("{ext} · {why}"),
         _ if file.ext.is_empty() => "File".to_owned(),
         _ => ext,
     };
+    let saved = file.clone();
     let download = col()
         .key(format!("file-dl-{msg}-{n}"))
         .size(26.0, 26.0)
@@ -47,7 +53,8 @@ pub fn card(file: &FileCard, n: usize, msg: &str, previews: &Previews, t: &Look)
         .hover(t.overlay)
         .cursor(Cursor::Pointer)
         .child(icon(&icons::DOWNLOAD, 14.0).color(t.secondary))
-        .on_press(|s: &mut Teams| s.download_file());
+        .help("Save to Downloads")
+        .on_press(move |s: &mut Teams| s.download_shared_file(&saved));
     let header = row()
         .w_full()
         .gap(10.0)
@@ -55,17 +62,19 @@ pub fn card(file: &FileCard, n: usize, msg: &str, previews: &Previews, t: &Look)
         .child(icon(&icons::FILE, 22.0).color(t.accent))
         .child(col().grow(1.0).min_w(0.0).shrink().child(text(&file.name).font(NAME).color(t.text).truncate()).child(text(kind).font(KIND).color(t.tertiary).truncate()))
         .child(download);
-    let shown = match preview {
-        Some(FilePreview::Text { lines, .. }) => text_lines(file, lines, n, t),
-        Some(FilePreview::Sheet(book)) => super::sheet::card_grid(book, t),
-        Some(FilePreview::Unavailable(why)) => skeleton(why, t),
-        _ => skeleton("Loading preview…", t),
-    };
+    let picture = super::is_picture(file);
+    let shown = preview.map(|preview| match preview {
+        FilePreview::Text { lines, .. } => text_lines(file, &lines, n, t),
+        FilePreview::Sheet(book) => super::sheet::card_grid(&book, t),
+        FilePreview::Picture(p) => picture_box(t).key(format!("file-picture-{msg}-{n}")).role("image").child(el().w_full().h_full().pixels_fit(p.pixels(), SurfaceFit::Fit)),
+        FilePreview::Unavailable(why) => skeleton(&why, picture, t),
+        FilePreview::Loading => skeleton("Loading preview…", picture, t),
+    });
     let opened = file.clone();
     col()
         .key(format!("file-{msg}-{n}"))
         .mt(6.0)
-        .w(400.0)
+        .w(if shown.is_some() { 400.0 } else { 300.0 })
         .shrink()
         .min_w(0.0)
         .gap(8.0)
@@ -77,8 +86,13 @@ pub fn card(file: &FileCard, n: usize, msg: &str, previews: &Previews, t: &Look)
         .hover(t.overlay)
         .cursor(Cursor::Pointer)
         .child(header)
-        .child(shown)
+        .children(shown)
         .on_press_tx(move |s: &mut Teams, tx| s.open_file_card(&opened, tx))
+}
+
+/// A picture's box.
+fn picture_box(t: &Look) -> El {
+    col().size(PICTURE_W, PICTURE_H).radius(6.0).clip_rounded(6.0).fill(t.inset)
 }
 
 /// A text file's first lines as code, "…" under them when there are more.
@@ -91,8 +105,9 @@ fn text_lines(file: &FileCard, lines: &[String], n: usize, t: &Look) -> El {
     col().w_full().h(PREVIEW_H).clip_rounded(8.0).child(crate::html_view::code_block(language, &shown, t, format!("f{n}")))
 }
 
-/// The preview's box with `label` in it: while it loads, or why it can't
-/// show.
-fn skeleton(label: &str, t: &Look) -> El {
-    col().w_full().h(PREVIEW_H).radius(6.0).fill(t.inset).center().child(text(label).font(NOTE).color(t.tertiary).wrap().px(12.0))
+/// The preview's box (a `picture`'s, or a text file's and a workbook's)
+/// with `label` in it: while it loads, or why it can't show.
+fn skeleton(label: &str, picture: bool, t: &Look) -> El {
+    let boxed = if picture { picture_box(t) } else { col().w_full().h(PREVIEW_H).radius(6.0).fill(t.inset) };
+    boxed.center().child(text(label).font(NOTE).color(t.tertiary).wrap().px(12.0))
 }

@@ -38,6 +38,11 @@ use crate::state::Pane;
 /// How long after a failed fetch a picture may be asked for again.
 pub const RETRY_AFTER: f64 = 300.0;
 
+/// How long after a picture on this computer wasn't there it is looked
+/// for again (a call being recorded writes its shared screen's picture
+/// only once the share begins).
+pub const LOCAL_RETRY: f64 = 5.0;
+
 /// A picture the window draws, by where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pic {
@@ -69,6 +74,10 @@ pub enum Pic {
     /// A picture on this computer, by its path (a recorded call's shared
     /// screen): read, never fetched.
     Local(String),
+    /// A picture shared as a file in a message, by its link: fetched
+    /// through the shares API, at most teams-model's cap for a picture
+    /// (none over it).
+    SharedFile(String),
 }
 
 impl Pic {
@@ -93,7 +102,7 @@ impl Pic {
             Pic::Emoji(key) | Pic::CustomEmoji(key) | Pic::Reaction(key) => Some(format!("reaction-{key}")),
             // The GPUI app keeps a recording's thumbnail as a message's.
             Pic::RecordingThumb(oid) => Some(format!("msgimg-{oid}")),
-            Pic::Remote(_) | Pic::LinkThumb(_) | Pic::VideoPoster(_) | Pic::Local(_) => None,
+            Pic::Remote(_) | Pic::LinkThumb(_) | Pic::VideoPoster(_) | Pic::Local(_) | Pic::SharedFile(_) => None,
         }
     }
 
@@ -114,7 +123,8 @@ impl Pic {
     /// its answer is asked for again later, as the GPUI app does.
     fn none_is_final(&self) -> bool {
         match self {
-            Pic::Avatar(_) | Pic::FullMessage(_) | Pic::CustomEmoji(_) | Pic::VideoPoster(_) | Pic::Local(_) => true,
+            // A shared picture over the cap.
+            Pic::Avatar(_) | Pic::FullMessage(_) | Pic::CustomEmoji(_) | Pic::VideoPoster(_) | Pic::Local(_) | Pic::SharedFile(_) => true,
             // An address this copy doesn't follow (see `load::fetch`).
             Pic::Remote(url) => !url.starts_with("https://"),
             Pic::Message(_) | Pic::Emoji(_) | Pic::Reaction(_) | Pic::LinkThumb(_) | Pic::RecordingThumb(_) => false,
@@ -315,6 +325,12 @@ impl Media {
         matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Missing { .. }))
     }
 
+    /// Whether the service has none for `pic`, which isn't asked for again
+    /// this session (rather than a fetch that failed).
+    pub fn none_there(&self, pic: &Pic) -> bool {
+        matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Missing { retry_at: None }))
+    }
+
     /// `pic` is wanted at `now` on the clock: from the GPUI app's cache
     /// when it has it, else from the service, unless it is drawn, on its
     /// way, or failed too lately to ask again.
@@ -322,14 +338,16 @@ impl Media {
         self.stamp += 1;
         if let Some(entry) = self.entries.get_mut(pic) {
             entry.used = self.stamp;
-            return match entry.slot {
-                Slot::Missing { retry_at: Some(at) } if now >= at => {
-                    entry.slot = Slot::Fetching { stale: None };
-                    self.fetches += 1;
-                    Want::Fetch
-                }
-                _ => Want::Nothing,
-            };
+            if !matches!(entry.slot, Slot::Missing { retry_at: Some(at) } if now >= at) {
+                return Want::Nothing;
+            }
+            if !matches!(pic, Pic::Local(_)) {
+                entry.slot = Slot::Fetching { stale: None };
+                self.fetches += 1;
+                return Want::Fetch;
+            }
+            // A file on this computer is looked for again, below.
+            self.entries.remove(pic);
         }
         let cached = match pic {
             Pic::Local(path) => Some(PathBuf::from(path)),
@@ -344,8 +362,9 @@ impl Media {
                 self.decoding.push(pic.clone());
                 Slot::Decoding { image: self.cache.file(path, 64.0, 1.0), from: Origin::Disk { refresh }, stale: None }
             }
-            // A file on this computer that isn't there: nothing to draw.
-            None if matches!(pic, Pic::Local(_)) => Slot::Missing { retry_at: None },
+            // A file on this computer that isn't there (yet): nothing to
+            // draw until it is.
+            None if matches!(pic, Pic::Local(_)) => Slot::Missing { retry_at: Some(now + LOCAL_RETRY) },
             None => {
                 self.fetches += 1;
                 Slot::Fetching { stale: None }

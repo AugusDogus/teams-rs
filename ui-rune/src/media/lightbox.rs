@@ -1,6 +1,7 @@
 //! A message's picture over the whole window (the GPUI app's
 //! `render_lightbox`): the full-size rendition once it comes, the inline
-//! one until then, fitted into 92% of the window and never enlarged, on a
+//! one until then (a picture shared as a file: the file), fitted into 92%
+//! of the window and never enlarged, on a
 //! dark backdrop. The wheel (or a pinch) zooms about the pointer up to
 //! twenty times the fit, a drag pans, a click on the picture toggles the
 //! fit and twice it about the click, as the GPUI app's does (teams-model's
@@ -21,11 +22,35 @@ pub const MAX_ZOOM: f32 = 20.0;
 /// What of the window a picture is fitted into.
 const FIT: f32 = 0.92;
 
+/// What the lightbox, and a picture's menu, are for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Viewed {
+    /// A message's picture, by its AMS object id: its full size asked for.
+    Message(String),
+    /// A picture shared as a file, by its link (the GPUI app's
+    /// `file:<url>`).
+    File(String),
+}
+
+impl Viewed {
+    /// What is drawn, best first: the full size, then the inline one.
+    fn pics(&self) -> Vec<Pic> {
+        match self {
+            Viewed::Message(oid) => vec![Pic::FullMessage(oid.clone()), Pic::Message(oid.clone())],
+            Viewed::File(url) => vec![Pic::SharedFile(url.clone())],
+        }
+    }
+
+    /// The picture to draw, the best there is.
+    fn picture(&self, media: &super::Media) -> Option<super::Picture> {
+        self.pics().iter().find_map(|p| media.picture(p))
+    }
+}
+
 /// The picture open in the lightbox.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lightbox {
-    /// Its AMS object id.
-    pub oid: String,
+    pub of: Viewed,
     /// How it is zoomed and panned.
     pub view: ZoomPan,
     /// Where the press now held on the picture went down, in window points
@@ -33,11 +58,21 @@ pub struct Lightbox {
     pub pressed_at: (f32, f32),
 }
 
+impl Lightbox {
+    /// A message picture's object id, when it shows one.
+    pub fn oid(&self) -> Option<&str> {
+        match &self.of {
+            Viewed::Message(oid) => Some(oid),
+            Viewed::File(_) => None,
+        }
+    }
+}
+
 /// A picture's menu (the GPUI app's `image_menu`): over the lightbox or a
 /// message's picture, at the right click.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageMenu {
-    pub oid: String,
+    pub of: Viewed,
     /// Where it opens, in window points.
     pub at: (f32, f32),
 }
@@ -55,10 +90,17 @@ impl Teams {
     /// Open message picture `oid` in the lightbox, fitted, asking for its
     /// full size.
     pub fn open_lightbox(&mut self, oid: &str) {
-        let (inline, full) = (Pic::Message(oid.to_owned()), Pic::FullMessage(oid.to_owned()));
-        self.want_picture(&full);
-        self.m.media.show(Region::Lightbox, vec![inline, full]);
-        self.ui.layers.lightbox = Some(Lightbox { oid: oid.to_owned(), view: ZoomPan::new(MAX_ZOOM), pressed_at: (0.0, 0.0) });
+        self.open_lightbox_on(Viewed::Message(oid.to_owned()));
+    }
+
+    /// Open `viewed` in the lightbox, fitted, asking for what it draws.
+    pub fn open_lightbox_on(&mut self, viewed: Viewed) {
+        let pics = viewed.pics();
+        for pic in &pics {
+            self.want_picture(pic);
+        }
+        self.m.media.show(Region::Lightbox, pics);
+        self.ui.layers.lightbox = Some(Lightbox { of: viewed, view: ZoomPan::new(MAX_ZOOM), pressed_at: (0.0, 0.0) });
     }
 
     /// The lightbox closed (`Teams::close_layer`): its pictures may go.
@@ -68,10 +110,8 @@ impl Teams {
 
     /// The picture's size as drawn from (the full size once it is here),
     /// or the GPUI app's guess before any is.
-    fn lightbox_picture_size(&self, oid: &str) -> (f32, f32) {
-        let media = &self.m.media;
-        let picture = media.picture(&Pic::FullMessage(oid.to_owned())).or_else(|| media.picture(&Pic::Message(oid.to_owned())));
-        match picture.map(|p| p.size()) {
+    fn lightbox_picture_size(&self, viewed: &Viewed) -> (f32, f32) {
+        match viewed.picture(&self.m.media).map(|p| p.size()) {
             Some((w, h)) if w > 0.0 && h > 0.0 => (w, h),
             _ => (1280.0, 960.0),
         }
@@ -122,9 +162,39 @@ impl Teams {
 
     /// Open the menu of message picture `oid` at `at`.
     pub fn open_image_menu(&mut self, oid: &str, at: (f32, f32)) {
+        self.open_image_menu_on(Viewed::Message(oid.to_owned()), at);
+    }
+
+    /// Open the menu of `viewed` at `at`.
+    pub fn open_image_menu_on(&mut self, viewed: Viewed, at: (f32, f32)) {
         self.close_layer(Layer::ReactionPicker);
         self.close_layer(Layer::MsgMenu);
-        self.ui.layers.image_menu = Some(ImageMenu { oid: oid.to_owned(), at });
+        self.ui.layers.image_menu = Some(ImageMenu { of: viewed, at });
+    }
+
+    /// Copy `viewed`: a message's picture as [`Teams::copy_image`] does, a
+    /// picture shared as a file fetched again (the pictures keep it
+    /// decoded only), up to its cap.
+    pub fn copy_viewed(&mut self, viewed: &Viewed) {
+        let url = match viewed {
+            Viewed::Message(oid) => return self.copy_image(oid),
+            Viewed::File(url) => url.clone(),
+        };
+        let key = url.clone();
+        let asked = self.svc.spawn(
+            move |client| async move {
+                match client.share_file(&url, teams_model::preview::PreviewKind::Image.cap()).await? {
+                    (_, Some(bytes)) => Ok(bytes),
+                    (_, None) => Err(anyhow::anyhow!("it is too big to copy here")),
+                }
+            },
+            move |s: &mut Teams, result: anyhow::Result<Vec<u8>>, _| s.on_image_for_copy(&key, result.map(|bytes| (bytes, true)).map_err(|e| format!("{e:#}"))),
+        );
+        if asked {
+            self.notify("Fetching the image…");
+        } else {
+            self.notify("Couldn't copy the image: this window is offline.");
+        }
     }
 
     /// Copy message picture `oid` at its full size: from the GPUI app's
@@ -190,8 +260,7 @@ impl Teams {
 /// The lightbox over a window `size` points large, while one is open.
 pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.lightbox.as_ref()?;
-    let media = &s.m.media;
-    let picture = media.picture(&Pic::FullMessage(open.oid.clone())).or_else(|| media.picture(&Pic::Message(open.oid.clone())));
+    let picture = open.of.picture(&s.m.media);
     let mut backdrop = col()
         .key("lightbox")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -215,7 +284,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         backdrop = backdrop.cursor(Cursor::Grabbing);
     }
     if let Some(picture) = picture {
-        let ((w, h), (left, top)) = placed(&open.view, s.lightbox_picture_size(&open.oid), size);
+        let ((w, h), (left, top)) = placed(&open.view, s.lightbox_picture_size(&open.of), size);
         let cursor = if open.view.dragging() {
             Cursor::Grabbing
         } else if open.view.zoomed() {
@@ -223,7 +292,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         } else {
             Cursor::Pointer
         };
-        let oid = open.oid.clone();
+        let viewed = open.of.clone();
         let image = el()
             .key("lightbox-img")
             .role("image")
@@ -240,7 +309,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
                 s.lightbox_click(size);
                 tx.instant();
             })
-            .on_secondary_press(move |s: &mut Teams, p: PointerPress, _| s.open_image_menu(&oid, (p.x, p.y)));
+            .on_secondary_press(move |s: &mut Teams, p: PointerPress, _| s.open_image_menu_on(viewed.clone(), (p.x, p.y)));
         backdrop = backdrop.child(image);
     }
     Some(backdrop.children(crate::notice::view(s, 12.0)))
@@ -250,11 +319,11 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
 pub fn menu_view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.image_menu.as_ref()?;
     let t = Look::current();
-    let oid = open.oid.clone();
+    let viewed = open.of.clone();
     let copy = crate::float::menu_row("image-menu-copy", "Copy image", &t).on_press_tx(move |s: &mut Teams, tx| {
         tx.instant();
         s.close_layer(Layer::ImageMenu);
-        s.copy_image(&oid);
+        s.copy_viewed(&viewed);
     });
     // At the click, kept inside the window.
     const W: f32 = 150.0;

@@ -9,9 +9,9 @@
 
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime, WheelEvent};
 use teams_model::sheet::Workbook;
-use teams_rune::Teams;
+use teams_rune::{Teams, Viewed};
 use teams_rune::testing::{element, runtime, settle, tap};
-use teams_rune::viewers::scenes::{PLAN_URL, SHARED_MSG, SHEET_URL, plan_text, shared};
+use teams_rune::viewers::scenes::{PICTURE_MSG, PICTURE_URL, PLAN_URL, SHARED_MSG, SHEET_URL, picture_and_pdf, plan_text, shared};
 use teams_rune::viewers::{Fetched, FilePreview};
 
 fn card_key(n: usize) -> String {
@@ -187,9 +187,41 @@ fn a_card_says_why_it_shows_nothing_and_offline_nothing_is_asked() {
 }
 
 #[test]
-fn download_isnt_in_this_copy_and_says_so() {
+fn every_shared_file_has_a_card_with_save_and_a_picture_shows_and_opens_in_the_lightbox() {
+    let mut rt = runtime(picture_and_pdf());
+    settle(&mut rt);
+    let card = |n: usize| format!("file-{PICTURE_MSG}-{n}");
+    // Any other kind: its name and kind beside Save, nothing under them.
+    assert_eq!(texts_under(&rt, &card(1)), ["fixture-brief.pdf", "PDF"]);
+    assert!(rt.find(&format!("file-dl-{PICTURE_MSG}-1")).is_some());
+    // A picture, in its box.
+    let picture = element(&rt, &format!("file-picture-{PICTURE_MSG}-0"));
+    assert_eq!((picture.rect[2], picture.rect[3]), (360.0, 240.0));
+    assert_eq!(texts_under(&rt, &card(0)), ["fixture-diagram.png", "PNG"]);
+    tap(&mut rt, &card(0));
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.lightbox.as_ref().map(|l| l.of.clone()), Some(Viewed::File(PICTURE_URL.to_owned())));
+    assert!(rt.find("lightbox-img").is_some(), "the picture over the window");
+}
+
+#[test]
+fn download_saves_the_file_where_this_copy_writes_files_and_is_held_elsewhere() {
+    // The card's button and both viewers' Download save the file they
+    // show, as the GPUI app's download_file_card; offline nothing is
+    // fetched and the notice says so, naming the file.
     let mut rt = shown();
     tap(&mut rt, &format!("file-dl-{SHARED_MSG}-0"));
-    assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("Saving a file to Downloads isn't in this copy yet")), "{:?}", rt.state.notice_text());
+    let notice = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(notice.starts_with("rollout-plan.md wasn't saved") && notice.contains("offline"), "{notice}");
     assert!(rt.state.ui.layers.text_viewer.is_none(), "the card's press isn't the button's");
+    tap(&mut rt, &card_key(0));
+    settle(&mut rt);
+    tap(&mut rt, "text-viewer-dl");
+    assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("rollout-plan.md wasn't saved")), "{:?}", rt.state.notice_text());
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    tap(&mut rt, &card_key(1));
+    settle(&mut rt);
+    tap(&mut rt, "sheet-viewer-dl");
+    assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("capacity.xlsx wasn't saved")), "{:?}", rt.state.notice_text());
 }

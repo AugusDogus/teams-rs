@@ -90,7 +90,7 @@ pub use files::{FilesPanel, Folder, Listing};
 pub use gate::MessageWrite;
 pub use gifs::{GifPicker, GifUi};
 pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
-pub use media::lightbox::{ImageMenu, Lightbox};
+pub use media::lightbox::{ImageMenu, Lightbox, Viewed};
 pub use media::{Limits, Media, Pic, Picture, Region};
 pub use menu::Place;
 pub use menus::{

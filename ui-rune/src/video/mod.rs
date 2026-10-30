@@ -22,11 +22,10 @@
 //! has one; the live copy keeps it in the cache for the next time, as the
 //! GPUI app does. Download writes to Downloads: only the live copy does it.
 //!
-//! A video stops when it can't be seen: its row scrolled out of the
-//! transcript, or the transcript not drawn (another view, the Files tab),
-//! pauses it. While the window doesn't draw its tile (hidden, minimised),
-//! its pictures stop going to the surface; the sound carries on, as a
-//! player's does.
+//! A video plays on until the user stops or closes it, as the GPUI app's
+//! does, its row scrolled away or another view over it: while nothing
+//! draws its tile (that, or the window hidden or minimised), its pictures
+//! stop going to the surface; the sound carries on, as a player's does.
 
 #[cfg(feature = "calls")]
 pub mod player;
@@ -407,9 +406,8 @@ impl Teams {
 
     /// The poll's part: what a video's controls draw follows its player,
     /// read ten times a second while it plays; a player that failed says
-    /// why; one that can't be seen pauses. Whether the view changed.
+    /// why. Whether the view changed.
     pub fn video_poll(&mut self, tx: &mut Tx) -> bool {
-        self.pause_unseen_video();
         let Some(v) = self.ui.layers.video_player.as_mut() else { return false };
         let mut changed = false;
         if let Phase::Ready(p) = &v.phase
@@ -435,23 +433,6 @@ impl Teams {
         changed
     }
 
-    /// A video in a message pauses once it can't be seen: its pane's
-    /// transcript not drawn, or its row not among those its list last said
-    /// were in view (none said yet: before its first layout).
-    fn pause_unseen_video(&mut self) {
-        let Some(Source::Share { pane, msg, .. }) = self.ui.layers.video_player.as_ref().filter(|v| v.inline).map(|v| v.source.clone()) else { return };
-        let rows = self.ui.transcript.rows[pane.ix()].clone();
-        let messages = self.m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or_default();
-        let row_in_view = rows.is_empty() || messages.get(rows).is_some_and(|ms| ms.iter().any(|m| m.id == msg));
-        let in_view = self.transcript_drawn(pane) && row_in_view;
-        if in_view {
-            return;
-        }
-        if let Some(p) = self.ui.layers.video_player.as_mut().and_then(|v| v.playback()).filter(|p| p.is_playing()) {
-            log::debug!("video out of view: paused");
-            p.pause();
-        }
-    }
 }
 
 /// What a tile says offline, where nothing is fetched.
@@ -468,7 +449,8 @@ pub fn cache_name(url: &str, ext: &str) -> String {
 /// The video shared at `url`: the GPUI app's copy in its cache (`name`
 /// under `video/`, read only) when it has one, else fetched through the
 /// shares API; `keep` (the live copy) keeps it there for the next time, as
-/// the GPUI app does.
+/// the GPUI app does, and an observer reads it into one buffer of its
+/// size. No error carries the download link.
 async fn fetch(client: &TeamsClient, url: &str, name: &str, keep: bool) -> anyhow::Result<Vec<u8>> {
     let cached = teams_core::store::cache_root().join("video").join(name);
     if let Ok(bytes) = tokio::fs::read(&cached).await
@@ -482,7 +464,7 @@ async fn fetch(client: &TeamsClient, url: &str, name: &str, keep: bool) -> anyho
         client.download_to_file(&info.download_url, &path).await?;
         return Ok(tokio::fs::read(&path).await?);
     }
-    client.fetch_public(&info.download_url).await
+    client.fetch_download(&info.download_url, &info.name, info.size, u64::MAX).await
 }
 
 /// A player for the file in `bytes`, its pictures going to `surface`

@@ -1,6 +1,7 @@
 //! The viewers' scenes, from invented files: a message in the notes chat
-//! sharing a text file and a workbook, both come; the text file open over
-//! the window; the workbook open, its cells scrolled sideways.
+//! sharing a text file and a workbook, both come; another sharing a
+//! picture, come, and a PDF; the text file open over the window; the
+//! workbook open, its cells scrolled sideways.
 
 use std::rc::Rc;
 
@@ -9,14 +10,21 @@ use teams_model::MessageVm;
 use teams_model::sheet::{Sheet, Workbook};
 
 use super::{FilePreview, SheetViewer, TextViewer};
+use crate::media::Pic;
 use crate::state::{History, Pane, Teams};
 
 /// The shared text file's link (nothing serves it).
 pub const PLAN_URL: &str = "https://fixture.sharepoint.com/:t:/s/eng/rollout-plan.md";
 /// The shared workbook's.
 pub const SHEET_URL: &str = "https://fixture.sharepoint.com/:x:/s/eng/capacity.xlsx";
+/// The shared picture's.
+pub const PICTURE_URL: &str = "https://fixture.sharepoint.com/:i:/s/eng/fixture-diagram.png";
+/// The shared PDF's.
+pub const BRIEF_URL: &str = "https://fixture.sharepoint.com/:b:/s/eng/fixture-brief.pdf";
 /// The message sharing them.
 pub const SHARED_MSG: &str = "1761751000000";
+/// The message sharing the picture and the PDF.
+pub const PICTURE_MSG: &str = "1761751060000";
 
 /// The text file: an invented rollout plan.
 pub fn plan_text() -> String {
@@ -77,6 +85,32 @@ pub fn shared() -> Teams {
     s.m.previews.insert(PLAN_URL, FilePreview::Text { text: Rc::from(text), lines, truncated: false });
     s.m.previews.insert(SHEET_URL, FilePreview::Sheet(Rc::new(capacity())));
     s
+}
+
+/// The notes chat with a message sharing a picture, come, and a PDF.
+pub fn picture_and_pdf() -> Teams {
+    let mut s = crate::scenes::notes();
+    let message = serde_json::json!({
+        "id": PICTURE_MSG, "sender": "Alex Fixture", "sender_id": "fx-me", "html": "<p>The diagram and the brief.</p>",
+        "time": "Oct 29, 9:21 AM", "iso": "2025-10-29T14:21:00.000Z", "from_me": true, "reactions": [], "images": [],
+        "files": [
+            {"name": "fixture-diagram.png", "ext": "png", "url": PICTURE_URL},
+            {"name": "fixture-brief.pdf", "ext": "pdf", "url": BRIEF_URL},
+        ],
+    });
+    if let Ok(m) = serde_json::from_value::<MessageVm>(message)
+        && let Some(conv) = s.m.panes[Pane::Main.ix()].conv.as_mut()
+        && let History::Known(messages) = &mut conv.history
+    {
+        messages.push(m);
+    }
+    s.m.panes[Pane::Main.ix()].rev += 1;
+    crate::scenes::with_pictures(s, vec![(Pic::SharedFile(PICTURE_URL.to_owned()), crate::fixture_art::landscape("fx-diagram", 960, 540))])
+}
+
+/// A picture's and a PDF's cards.
+pub fn picture_cards_scene(s: &mut Teams) {
+    *s = picture_and_pdf();
 }
 
 /// The shared files' cards.

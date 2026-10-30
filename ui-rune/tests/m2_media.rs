@@ -193,7 +193,7 @@ fn a_messages_picture_fills_the_box_kept_for_it_and_opens_in_the_lightbox() {
 
     let at = frame(&rt).rect;
     click(&mut rt, at);
-    assert_eq!(rt.state.ui.layers.lightbox.as_ref().map(|l| l.oid.as_str()), Some("fx-img-2"));
+    assert_eq!(rt.state.ui.layers.lightbox.as_ref().and_then(|l| l.oid()), Some("fx-img-2"));
     assert!(rt.state.m.media.holds(&Pic::FullMessage("fx-img-2".to_owned())), "its full size is asked for");
     let shown = element(&rt, "lightbox-img");
     assert_eq!([shown.rect[2], shown.rect[3]], [240.0, 160.0], "the inline one meanwhile, never enlarged");

@@ -209,6 +209,7 @@ pub fn message_pictures(m: &MessageVm) -> Vec<Pic> {
     pics.extend(m.reactions.iter().map(|(key, ..)| crate::reactions::reaction_pic(key)));
     pics.extend(m.links.iter().filter_map(|l| l.picture_url()).map(Pic::LinkThumb));
     pics.extend(m.files.iter().filter(|f| crate::video::is_video(&f.ext) && !f.url.is_empty()).map(|f| Pic::VideoPoster(f.url.clone())));
+    pics.extend(m.files.iter().filter(|f| crate::viewers::is_picture(f) && !f.url.is_empty()).map(|f| Pic::SharedFile(f.url.clone())));
     pics.extend(m.recording.as_ref().and_then(|r| r.thumbnail_id.clone()).map(Pic::RecordingThumb));
     pics
 }
@@ -238,5 +239,7 @@ async fn fetch(client: &TeamsClient, pic: &Pic) -> anyhow::Result<Option<Vec<u8>
         Pic::VideoPoster(url) => client.share_item_thumbnail(url).await,
         Pic::RecordingThumb(oid) => client.fetch_object_thumbnail(oid).await,
         Pic::Local(_) => Ok(None),
+        // Through the shares API, up to the cap: none over it.
+        Pic::SharedFile(url) => client.share_file(url, teams_model::preview::PreviewKind::Image.cap()).await.map(|(_, bytes)| bytes),
     }
 }

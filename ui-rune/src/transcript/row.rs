@@ -271,7 +271,7 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
 /// app's `w(560).max_w_full()`); the rest are as wide as their content, to
 /// 560.
 fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, known: &[String], t: &Look) -> El {
-    let (media, previews) = (&s.m.media, &s.m.previews);
+    let media = &s.m.media;
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
     let mut b = col().radius(12.0).max_w(BUBBLE_W);
     if wide {
@@ -290,17 +290,16 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         Some(card) => b.child(crate::recap::card(m, card, media, known, t)),
         None => b.child(body::body(pane, m, media, t, color)),
     };
-    // A video plays in its card (pending, it has no link yet); a text
-    // file's or a workbook's card shows it; any other file, or one still
-    // going up, is a chip.
+    // A video plays in its card; any other file has a card (a text
+    // file's, a workbook's or a picture's showing it); one still going up
+    // (no link yet) is a chip.
     for (n, file) in m.files.iter().enumerate() {
-        b = b.child(if crate::video::is_video(&file.ext) && !file.url.is_empty() {
+        b = b.child(if file.url.is_empty() {
+            parts::file_chip(file, t)
+        } else if crate::video::is_video(&file.ext) {
             crate::video::card(s, pane, &m.id, n, file, t)
         } else {
-            match crate::viewers::shown_kind(file) {
-                Some(_) if !file.url.is_empty() => crate::viewers::card::card(file, n, &m.id, previews, t),
-                _ => parts::file_chip(file, t),
-            }
+            crate::viewers::card::card(s, file, n, &m.id, t)
         });
     }
     b = b.children(super::link_cards::cards(pane, m, media, t));

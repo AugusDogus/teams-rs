@@ -4,8 +4,8 @@
 //! the controls (play and pause, the time following the player's clock,
 //! seeking, mute, loudness kept as a setting is), Space, moving it over
 //! the window and Escape closing it, a failed player saying why, the
-//! video pausing once it can't be seen, and Download held where this copy
-//! writes no files.
+//! video playing on where it can't be seen, and Download held where this
+//! copy writes no files.
 
 use std::time::Duration;
 
@@ -140,19 +140,20 @@ fn a_player_that_fails_says_why() {
 }
 
 #[test]
-fn a_video_that_cant_be_seen_pauses() {
+fn a_video_plays_on_where_it_cant_be_seen_until_stopped() {
+    // As the GPUI app's: only the user stops it (its pictures stop going
+    // to a surface nobody draws, `video::player`; the sound goes on).
     // Another view over the chat.
     let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
     rt.update(|s, _| s.show_view(AppView::Calendar));
     ticks(&mut rt, 1);
-    assert!(!clock.state().playing, "paused under the calendar");
+    assert!(clock.state().playing, "it plays on under the calendar");
     // Its row out of the transcript's view.
     let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
-    assert!(clock.state().playing, "in view, it plays on");
     let at = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().position(|m| m.id == VIDEO_MSG)).unwrap_or(0);
     rt.update(|s, _| s.ui.transcript.rows[Pane::Main.ix()] = 0..at);
-    rt.frame(0.1);
-    assert!(!clock.state().playing, "paused once its row isn't among those in view");
+    ticks(&mut rt, 1);
+    assert!(clock.state().playing, "and with its row out of view");
 }
 
 #[test]

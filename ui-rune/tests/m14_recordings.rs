@@ -76,6 +76,21 @@ fn the_cards_list_the_recordings_newest_first_with_their_transcripts() {
 }
 
 #[test]
+fn a_shares_picture_written_after_the_listing_shows_at_a_later_one() {
+    // A call being recorded lists before its share begins; the recorder
+    // writes the share's picture at its first keyframe.
+    let mut rt = shown(recordings());
+    let root = rt.state.ui.recordings.root.clone();
+    let pic = teams_rune::Pic::Local(root.join(STANDUP).join("share.png").to_string_lossy().into_owned());
+    assert!(rt.state.m.media.picture(&pic).is_none(), "no share yet");
+    std::fs::copy(root.join(DESIGN).join("share.png"), root.join(STANDUP).join("share.png")).unwrap_or_else(|e| panic!("{e}"));
+    ticks(&mut rt, 60);
+    rt.update(|s, _| s.m.media.wait_decoding());
+    ticks(&mut rt, 1);
+    assert!(rt.state.m.media.picture(&pic).is_some(), "drawn once it is there");
+}
+
+#[test]
 fn a_card_opens_its_recording_and_back_goes_to_the_cards() {
     let mut rt = shown(recordings());
     tap(&mut rt, &card_key(DESIGN));

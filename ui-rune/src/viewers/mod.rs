@@ -1,16 +1,21 @@
-//! A shared text file or spreadsheet, looked at here as the GPUI app shows
-//! one (`media.rs`'s file cards, `render_text_viewer`, `sheet_viewer.rs`):
-//! a message's card for the file shows its first lines, or its first
-//! sheet's first rows, once they have come, and a press opens the whole
-//! file over the window, a text file's lines in a list (`text`), a
-//! workbook a sheet at a time with its row numbers frozen at the left
-//! (`sheet`). What a card shows is fetched once per file when its message
-//! is in view: the file's sharing link resolved through the shares API,
-//! then its bytes, both reads (teams-core's `share_link_item` and
-//! `fetch_public`), up to teams-model's caps; a workbook is read on the
-//! network's thread. Reading only: Open in browser hands the file's link
-//! to the browser, and saving it to Downloads isn't in this copy yet.
-//! Other files keep their chip (`transcript::parts::file_chip`).
+//! A file shared in a message, looked at here as the GPUI app shows one
+//! (`media.rs`'s file cards, `render_text_viewer`, `sheet_viewer.rs`):
+//! every file has a card with its name, its kind and Save to Downloads
+//! (`card`); a text file's shows its first lines, a workbook's its first
+//! sheet's first rows, a picture's the picture, once they have come, and a
+//! press opens the whole file over the window, a text file's lines in a
+//! list (`text`), a workbook a sheet at a time with its row numbers
+//! frozen at the left (`sheet`), a picture in the lightbox; any other
+//! file goes to the browser. What a card shows is fetched once per file
+//! when its message is in view: the file's sharing link resolved through
+//! the shares API, then its bytes, both reads (teams-core's
+//! `share_link_item` and `fetch_download`), up to teams-model's caps; a
+//! workbook is read on the network's thread, a picture is the pictures'
+//! (`Pic::SharedFile`). Open in browser hands the file's link to the
+//! browser; Download saves it to Downloads, in the live copy alone
+//! (`downloads.rs`). A file still going up is a chip
+//! (`transcript::parts::file_chip`); a video plays in its own card
+//! (`video`).
 
 pub mod card;
 pub mod scenes;
@@ -40,6 +45,8 @@ pub enum FilePreview {
     Text { text: Rc<str>, lines: Rc<Vec<String>>, truncated: bool },
     /// A workbook: its sheets' cells.
     Sheet(Rc<Workbook>),
+    /// A picture, decoded (the pictures' own, `Pic::SharedFile`).
+    Picture(crate::media::Picture),
     /// Nothing to show (too big, unreadable, not fetched): why.
     Unavailable(String),
 }
@@ -104,9 +111,15 @@ impl std::fmt::Debug for SheetViewer {
     }
 }
 
-/// The kinds a card shows here: text-like files and workbooks.
+/// The kinds whose cards' previews are fetched here: text-like files and
+/// workbooks (a picture is the pictures', a video the player's).
 pub fn shown_kind(file: &FileCard) -> Option<PreviewKind> {
     PreviewKind::of(&file.ext).filter(|k| matches!(k, PreviewKind::Text | PreviewKind::Sheet))
+}
+
+/// Whether `file` is a picture its card shows.
+pub fn is_picture(file: &FileCard) -> bool {
+    PreviewKind::of(&file.ext) == Some(PreviewKind::Image)
 }
 
 impl Teams {
@@ -136,7 +149,7 @@ impl Teams {
                 if info.size > kind.cap() {
                     return Ok(None);
                 }
-                let bytes = client.fetch_public(&info.download_url).await?;
+                let bytes = client.fetch_download(&info.download_url, &info.name, info.size, kind.cap()).await?;
                 Ok(Some(match kind {
                     PreviewKind::Sheet => match Workbook::parse(bytes) {
                         Ok(book) => Fetched::Sheet(book),
@@ -174,10 +187,33 @@ impl Teams {
         true
     }
 
+    /// What `file`'s card shows of it: a text file's or a workbook's
+    /// preview as it stands, a picture as the pictures have it (offline
+    /// none is fetched), nothing for any other kind.
+    pub fn file_preview(&self, file: &FileCard) -> Option<FilePreview> {
+        if shown_kind(file).is_some() {
+            return Some(self.m.previews.get(&file.url).cloned().unwrap_or(FilePreview::Loading));
+        }
+        if !is_picture(file) {
+            return None;
+        }
+        let (media, pic) = (&self.m.media, crate::media::Pic::SharedFile(file.url.clone()));
+        Some(match media.picture(&pic) {
+            Some(picture) => FilePreview::Picture(picture),
+            None if media.none_there(&pic) => FilePreview::Unavailable("Too big to show here".to_owned()),
+            None if media.missing(&pic) => FilePreview::Unavailable("Couldn't fetch the picture; it is asked for again later".to_owned()),
+            None if !self.svc.online() => FilePreview::Unavailable("Not fetched: this window is offline".to_owned()),
+            None => FilePreview::Loading,
+        })
+    }
+
     /// A press on `file`'s card: a text file opens over the window, a
-    /// workbook too, anything else (one not come yet among them) in the
-    /// browser, as the GPUI app's card does.
+    /// workbook too, a picture in the lightbox, anything else (one not
+    /// come yet among them) in the browser, as the GPUI app's card does.
     pub fn open_file_card(&mut self, file: &FileCard, tx: &mut Tx) {
+        if is_picture(file) && self.m.media.picture(&crate::media::Pic::SharedFile(file.url.clone())).is_some() {
+            return self.open_lightbox_on(crate::media::lightbox::Viewed::File(file.url.clone()));
+        }
         match self.m.previews.get(&file.url).cloned() {
             Some(FilePreview::Text { text, lines, truncated }) => {
                 self.ui.layers.text_viewer = Some(TextViewer { title: file.name.clone(), ext: file.ext.clone(), url: file.url.clone(), text, lines, truncated });
@@ -195,11 +231,6 @@ impl Teams {
             }
             _ => open_in_browser(&file.url, tx),
         }
-    }
-
-    /// Download, which this copy doesn't do yet.
-    pub fn download_file(&mut self) {
-        self.notify("Saving a file to Downloads isn't in this copy yet, so nothing was saved. Open it in the browser to save it, or save it from teams-client.");
     }
 
 }

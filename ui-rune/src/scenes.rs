@@ -418,6 +418,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("add-theme", crate::settings::scenes::add_theme),
     // A shared text file's and workbook's cards, and each open (`viewers`).
     ("file-cards", crate::viewers::cards_scene),
+    ("file-cards-picture", crate::viewers::scenes::picture_cards_scene),
     ("text-viewer", crate::viewers::text_scene),
     ("sheet-viewer", crate::viewers::sheet_scene),
     // Streamer mode: every name scrambled and blurred, pictures blurred.

@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 
 use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use teams_core::util::FileCard;
 
 use super::{TextViewer, open_in_browser};
 use crate::icons;
@@ -66,6 +67,7 @@ pub fn view(v: &TextViewer, size: [f32; 2]) -> El {
         .child(el().w_full().h(1.0).fill(t.border))
         .child(list);
     let url = v.url.clone();
+    let file = FileCard { name: v.title.clone(), ext: v.ext.clone(), url: v.url.clone() };
     let mut title = row().gap(10.0).items_center().min_w(0.0).shrink().child(icon(&icons::FILE, 16.0).color(t.accent)).child(text(&v.title).font(TITLE).color(t.text).truncate().shrink());
     if v.truncated {
         title = title.child(text("first 256 KB").font(SMALL).color(t.tertiary));
@@ -82,7 +84,7 @@ pub fn view(v: &TextViewer, size: [f32; 2]) -> El {
             row()
                 .gap(6.0)
                 .child(button("text-viewer-open", "Open in browser", &icons::VIDEO, &t).on_press_tx(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)))
-                .child(button("text-viewer-dl", "Download", &icons::DOWNLOAD, &t).on_press(|s: &mut Teams| s.download_file()))
+                .child(button("text-viewer-dl", "Download", &icons::DOWNLOAD, &t).on_press(move |s: &mut Teams| s.download_shared_file(&file)))
                 .child(close("text-viewer-close", Layer::TextViewer, &t)),
         );
     let panel = col()

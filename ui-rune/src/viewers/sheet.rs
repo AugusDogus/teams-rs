@@ -13,6 +13,7 @@
 use std::borrow::Cow;
 
 use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, TextStyle, Tx, WheelEvent, col, el, icon, memo, row, text};
+use teams_core::util::FileCard;
 use teams_model::sheet::{ROW_CAP, Sheet, Workbook, column_letters};
 
 use super::card::PREVIEW_H;
@@ -137,6 +138,7 @@ pub fn view(v: &SheetViewer, size: [f32; 2]) -> El {
     }
     let note = if v.book.truncated() { format!("first {ROW_CAP} rows") } else { format!("{} rows · {} columns", sheet.rows.len(), sheet.width) };
     let url = v.url.clone();
+    let file = FileCard { name: v.title.clone(), ext: v.ext.clone(), url: v.url.clone() };
     let header = row()
         .w_full()
         .h(48.0)
@@ -158,7 +160,7 @@ pub fn view(v: &SheetViewer, size: [f32; 2]) -> El {
             row()
                 .gap(6.0)
                 .child(button("sheet-viewer-open", "Edit in browser", &icons::VIDEO, &t).on_press_tx(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)))
-                .child(button("sheet-viewer-dl", "Download", &icons::DOWNLOAD, &t).on_press(|s: &mut Teams| s.download_file()))
+                .child(button("sheet-viewer-dl", "Download", &icons::DOWNLOAD, &t).on_press(move |s: &mut Teams| s.download_shared_file(&file)))
                 .child(close("sheet-viewer-close", Layer::SheetViewer, &t)),
         );
     let rule = || el().w_full().h(1.0).fill(t.border);
