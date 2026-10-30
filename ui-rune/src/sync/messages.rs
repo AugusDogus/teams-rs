@@ -78,7 +78,12 @@ impl Teams {
                 merge_page(conv, delta, fresh);
                 // Ours shown as pending go once the service has them.
                 if let History::Known(messages) = &mut conv.history {
+                    let pending = messages.iter().filter(|m| m.pending).count();
                     teams_model::send::settle_pending(messages);
+                    let settled = pending - messages.iter().filter(|m| m.pending).count();
+                    if settled > 0 {
+                        log::info!("{conv_id}: {settled} pending message(s) settled by the service's copy");
+                    }
                 }
                 let newer = newest(conv) != before;
                 if !delta {

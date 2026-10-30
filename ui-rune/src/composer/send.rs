@@ -184,6 +184,7 @@ impl Teams {
         };
         match result {
             Ok(sent_to) => {
+                log::info!("composer: message sent to {sent_to} (shown as {pending} until the next page)");
                 c.failed = None;
                 if sent_to != outgoing.conv_id {
                     self.m.compose.drafts.rename(&outgoing.conv_id, &sent_to);

@@ -63,8 +63,9 @@ the real cache read-only; with `--remote` it renders in the build container
 on lavapipe with no cache, the place for scenes. `scripts/rune-xshot.sh
 out.png` shoots a real window on an Xvfb of its own (`RUNE_XDISPLAY`, default
 `:98`; a display in use is refused), under `/tmp/teams-live-run.lock`, and
-stops only what it started; `RUNE_XDO` drives it between two grabs, or
-`RUNE_AGAIN=secs` takes the second grab later with no input. It runs offline
+stops only what it started; `RUNE_XDO` drives it between two grabs (a file
+named there runs as an xdotool script, for text with spaces: `type "…"`, then
+`key Return`), or `RUNE_AGAIN=secs` takes the second grab later with no input. It runs offline
 unless `RUNE_ONLINE=1`, which makes it an observer on the network beside the
 running app (one at a time, by that lock); `RUNE_STRACE=file` runs it under
 `strace -f` for its file syscalls, to show what it opened for writing.
@@ -165,7 +166,12 @@ ui-rune/             teams-rune: the UI on rune, beside the GPUI app until it
                      (`ui-rune/src/notice.rs`): one this copy may not make
                      (offline, an observer's, a setting in prefs.json) is
                      never asked for, and a notice says so once. Entry
-                     points other milestones fill are in `seams.rs`.
+                     points other milestones fill are in `seams.rs`. Its
+                     composer sends, edits and deletes only in 48:notes as
+                     an observer (the gate's rule judged before anything
+                     changes; the box keeps a refused message's text),
+                     and keeps drafts in memory (drafts.json read at
+                     start, written merged by the live copy only).
                      A workspace of its own with its own
                      Cargo.lock, which the root excludes, so `cargo build`
                      skips it: `scripts/remote-build.sh --rune [test]`
