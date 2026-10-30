@@ -264,14 +264,35 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     assert_eq!(keys(&rt, "call-person-").len(), 4);
     let w0 = element(&rt, "call-side-participants").rect[2];
     assert!((w0 - 380.0).abs() < 0.5, "the GPUI app's width at first: {w0}");
-    // Left widens it; past its limit it stops at 640.
-    drag(&mut rt, "call-side-resize", -60.0);
+    // Its edge is the call shell's inspector grip. Left widens it; past
+    // its limit it stops at 640.
+    drag(&mut rt, "inspector-grip", -60.0);
     assert!((element(&rt, "call-side-participants").rect[2] - 440.0).abs() < 0.5);
     assert_eq!(rt.state.m.read().prefs.call_panel_w, 440.0, "kept as a setting when the drag ends");
-    drag(&mut rt, "call-side-resize", -900.0);
+    drag(&mut rt, "inspector-grip", -900.0);
     assert_eq!(rt.state.m.read().call.ui.panel_w, 640.0);
-    drag(&mut rt, "call-side-resize", 900.0);
+    // Right narrows it, stopping at 300 above half of that.
+    drag(&mut rt, "inspector-grip", 400.0);
     assert_eq!(rt.state.m.read().call.ui.panel_w, 300.0);
+    assert_eq!(rt.state.m.read().call.ui.side, Some(CallSide::People), "still open");
+    // A double click on the edge puts the GPUI app's width back, kept too.
+    let (x, y) = rt.find("inspector-grip").unwrap_or_else(|| panic!("no edge"));
+    rt.pointer_move(x, y);
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    settle(&mut rt);
+    assert_eq!((rt.state.m.read().call.ui.panel_w, rt.state.m.read().prefs.call_panel_w), (380.0, 380.0));
+    // Dragged past half the narrowest, it closes (rune-kit's panes do;
+    // the GPUI app's stopped at 300), the width it had on the way (the
+    // narrowest) kept for the next time.
+    drag(&mut rt, "inspector-grip", 300.0);
+    assert_eq!(rt.state.m.read().call.ui.side, None, "closed by the drag");
+    assert_eq!(rt.state.m.read().call.ui.panel_w, 300.0);
+    tap(&mut rt, "call-people-count");
+    settle(&mut rt);
+    assert!((element(&rt, "call-side-participants").rect[2] - 300.0).abs() < 0.5, "it opens as wide as it was");
     // The chat's switch takes the people's place; the chat is the
     // meeting's, in the meeting pane, the main pane as it was.
     let main = rt.state.open_id(Pane::Main);
@@ -596,4 +617,7 @@ fn drag(rt: &mut Runtime<Teams>, key: &str, dx: f32) {
     }
     rt.pointer_up(x + dx, y);
     settle(rt);
+    // The width is kept on the poll after the drag ends (the call's tick
+    // brings one).
+    testing::at_rest(rt, 0.1);
 }

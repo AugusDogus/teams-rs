@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use rune::{FileDialogOptions, FileDialogResult, Key, KeyEvent, Tx};
 use teams_model::call::Background;
-use teams_model::resize::SidePanel;
 use teams_model::zoom::ZoomPan;
 
 use crate::call::link::{Devices, Preview};
@@ -279,6 +278,7 @@ impl Teams {
             if side == CallSide::Chat {
                 self.call_chat_closed();
             }
+            self.sync_call_pane();
             return;
         }
         if self.m.read().call.ui.side == Some(CallSide::Chat) {
@@ -295,6 +295,7 @@ impl Teams {
             CallSide::Notes => self.load_call_notes(),
             CallSide::People => {}
         }
+        self.sync_call_pane();
     }
 
     /// The conversation a call's chat is: a direct call's 1:1 chat, or the
@@ -305,14 +306,8 @@ impl Teams {
         call.chat_direct.clone().or_else(|| call.link.thread_id())
     }
 
-    /// A drag of the side panel's edge `dx` points from where it began,
-    /// when it was `w0` wide: drawn only where the call is, so the other
-    /// window isn't told until the width is kept as a setting.
-    pub fn drag_call_side(&mut self, w0: f32, dx: f32) {
-        self.m.write_here().call.ui.panel_w = SidePanel::CallSide.dragged(w0, dx, None);
-    }
-
-    /// The drag ended: the width is kept as a setting is.
+    /// The side panel's width, dragged or reset at its edge, kept as a
+    /// setting is.
     pub fn call_side_drag_ended(&mut self) {
         let width = self.m.read().call.ui.panel_w;
         self.m.write().prefs.call_panel_w = width;

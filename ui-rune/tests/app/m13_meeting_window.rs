@@ -342,8 +342,9 @@ fn the_meeting_windows_own_surface_wakes_the_main_window_for_nothing() {
     let mut rt = main_shown(main);
     let mut mt = meeting_shown(meeting);
     mt.update(|s, _| s.toggle_call_side(CallSide::People));
-    run_both(&mut rt, &mut mt, 0.3);
-    let (x, y) = mt.find("call-side-resize").unwrap_or_else(|| panic!("no side panel edge"));
+    // Open on the call shell's disclosure spring, its edge where it rests.
+    run_both(&mut rt, &mut mt, 0.6);
+    let (x, y) = mt.find("inspector-grip").unwrap_or_else(|| panic!("no side panel edge"));
     mt.pointer_move(x, y);
     run_both(&mut rt, &mut mt, 0.1);
     let told = mt.state.m.changes_by(Win::Meeting);
@@ -375,4 +376,41 @@ fn the_pre_join_screen_sits_on_the_canvas_in_the_meeting_window_and_under_a_scri
     let rt = main_shown(s);
     let scrim = testing::element(&rt, "prejoin-backdrop").fill;
     assert!(scrim.r == 0.0 && scrim.g == 0.0 && scrim.b == 0.0 && (scrim.a - 0.55).abs() < 0.01, "a dim scrim: {scrim:?}");
+}
+
+#[test]
+fn each_window_holds_the_side_panel_in_a_pane_of_its_own_kept_with_the_call() {
+    // The call's shell in each window reads its own `PaneState` (critique
+    // 7): opened, closed and sized from the model, and the width dragged
+    // there given back to it.
+    let (main, meeting, _call) = calls::call_apart(3);
+    let mut rt = main_shown(main);
+    let mut mt = meeting_shown(meeting);
+    tap(&mut mt, "call-people-count");
+    run_both(&mut rt, &mut mt, 0.5);
+    assert!(mt.state.ui.call_here.pane.is_open(), "open in the meeting window's shell");
+    let w = testing::element(&mt, "call-side-participants").rect[2];
+    assert!((w - 380.0).abs() < 0.5, "{w}");
+    // The main window's poll keeps its own pane with the model, though it
+    // draws no call.
+    assert!(rt.state.ui.call_here.pane.is_open());
+    assert!(rt.find("call-surface").is_none());
+    // Its edge dragged in the meeting window: the model's width, told
+    // once the drag ends, and the main window's pane follows.
+    let (x, y) = mt.find("inspector-grip").unwrap_or_else(|| panic!("no edge"));
+    mt.pointer_move(x, y);
+    mt.pointer_down(x, y);
+    for step in 1..=10 {
+        mt.pointer_move(x - 6.0 * step as f32, y);
+        run_both(&mut rt, &mut mt, 1.0 / 60.0);
+    }
+    mt.pointer_up(x - 60.0, y);
+    run_both(&mut rt, &mut mt, 0.5);
+    assert_eq!(mt.state.m.read().call.ui.panel_w, 440.0);
+    assert_eq!(rt.state.ui.call_here.pane.width(), 440.0, "the main window's pane took the width");
+    // Closed by its switch over there, closed in both.
+    tap(&mut mt, "call-people-count");
+    run_both(&mut rt, &mut mt, 0.5);
+    assert!(!mt.state.ui.call_here.pane.is_open() && !rt.state.ui.call_here.pane.is_open());
+    assert!(mt.find("call-side-participants").is_none());
 }

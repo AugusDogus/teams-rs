@@ -15,19 +15,39 @@
 use std::sync::{Arc, Mutex};
 
 use rune::{Cx, El, col};
+use rune_kit::shell::PaneState;
+use teams_model::resize::SidePanel;
 
 use crate::host::Win;
 use crate::look::Look;
 use crate::state::{Pane, Teams};
 
 /// A window's part in a call drawn in it.
-#[derive(Default)]
 pub struct Here {
     /// The call's tick is armed in this window.
     pub ticking: bool,
     /// The window has taken the call up (its tick, its video's wake, the
     /// chat's box).
     pub taken: bool,
+    /// The side panel as this window's shell holds it (the inspector's
+    /// `PaneState`: the kit's edge drag and double click write to it), in
+    /// step with the model's `call.ui.side` and `panel_w`
+    /// ([`Teams::sync_call_pane`]): each window has its own, as rune-kit
+    /// reaches it through a `fn(&mut Teams) -> &mut PaneState`, which
+    /// can't borrow through the shared model's guard.
+    pub pane: PaneState,
+    /// The model's (open, width) as the pane last took or gave them.
+    seen: (bool, f32),
+    /// The pane's edge was being dragged at the last sync.
+    resizing: bool,
+}
+
+impl Default for Here {
+    fn default() -> Here {
+        let (min, max) = SidePanel::CallSide.bounds();
+        let pane = PaneState::new(super::CALL_PANEL_W).range(min, max).collapsed();
+        Here { ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false }
+    }
 }
 
 /// The wake of the window a call is drawn in, which the call's video
@@ -126,6 +146,67 @@ impl Teams {
         } else if !self.call_shown() {
             self.close_call_chat();
         }
+        true
+    }
+
+    /// The side panel's pane and the model kept in step, in the poll and
+    /// as a switch changes the panel: a change in the model (a switch, a
+    /// call begun or ended, the other window) opens, closes or sizes the
+    /// pane; the pane's edge dragged widens the panel in this window alone
+    /// (`write_here`) and, the drag ended or a double click on it reset
+    /// it, the width is kept as a setting and the other window told; a
+    /// drag past half the narrowest closes the panel, as the kit's panes
+    /// do. Whether that changed what this window draws.
+    pub fn sync_call_pane(&mut self) -> bool {
+        let model = {
+            let m = self.m.read();
+            (m.call.ui.side.is_some(), m.call.ui.panel_w)
+        };
+        let here = &mut self.ui.call_here;
+        let resizing = here.pane.is_resizing();
+        let ended = here.resizing && !resizing;
+        here.resizing = resizing;
+        if model != here.seen {
+            here.pane.set_open(model.0);
+            here.pane.set_width(model.1);
+            here.seen = model;
+            return true;
+        }
+        let pane = (here.pane.is_open(), here.pane.width());
+        // The model's width as the pane holds widths: whole points, in
+        // the panel's range.
+        let held = {
+            let mut p = here.pane;
+            p.set_width(model.1);
+            p.width()
+        };
+        if resizing {
+            if pane.1 == held {
+                return false;
+            }
+            here.seen.1 = pane.1;
+            self.m.write_here().call.ui.panel_w = pane.1;
+            return true;
+        }
+        if !ended && pane == (model.0, held) {
+            return false;
+        }
+        // Dragged shut: the panel closes as its own close does. (The pane
+        // opens only from the model, so an open pane the model closed is
+        // closed again.)
+        let side = self.m.read().call.ui.side;
+        match (pane.0, side) {
+            (false, Some(side)) => self.toggle_call_side(side),
+            (true, None) => self.ui.call_here.pane.set_open(false),
+            _ => {}
+        }
+        self.m.write().call.ui.panel_w = pane.1;
+        self.call_side_drag_ended();
+        let now = {
+            let m = self.m.read();
+            (m.call.ui.side.is_some(), m.call.ui.panel_w)
+        };
+        self.ui.call_here.seen = now;
         true
     }
 

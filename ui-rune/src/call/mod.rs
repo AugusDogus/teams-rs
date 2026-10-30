@@ -415,6 +415,7 @@ impl Teams {
         self.m.write().call.ui = Default::default();
         let width = self.m.read().prefs.call_panel_w.clamp(SidePanel::CallSide.bounds().0, SidePanel::CallSide.bounds().1);
         self.m.write().call.ui.panel_w = width;
+        self.sync_call_pane();
         let me_id = self.m.read().me.mri();
         self.m.write().call.call = Some(ActiveCall {
             link: link.clone(),
@@ -471,6 +472,7 @@ impl Teams {
     /// and staged files kept with the chat (`sync_call_home`).
     fn call_closed(&mut self) {
         self.m.write().call.ui = Default::default();
+        self.sync_call_pane();
         self.m.write().media.show_animations(crate::media::Region::CallReactions, Vec::new());
         if self.m.read().call.home == self.m.win() {
             self.close_call_chat();

@@ -282,6 +282,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     changed |= s.advance_jumps(tx);
     changed |= s.meeting_window_failed();
     changed |= s.sync_call_home();
+    changed |= s.sync_call_pane();
     let main = s.m.win() == host::Win::Main;
     if main {
         changed |= s.calendar_poll(tx);

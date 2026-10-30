@@ -3,9 +3,10 @@
 //! conversation itself in the meeting pane, a chat of its own with its
 //! transcript and composer, so the main pane stays as it was), the
 //! people in the call, or the meeting's notes; one at a time, under a
-//! header with its close, its left edge dragged between teams-model's
-//! limits (`SidePanel::CallSide`), the width kept as a setting is when the
-//! drag ends.
+//! header with its close, in the call shell's inspector: its left edge
+//! drags it between teams-model's limits (`SidePanel::CallSide`), a double
+//! click puts it back to the GPUI app's width, and the width is kept as a
+//! setting when the drag ends (`Teams::sync_call_pane`).
 //!
 //! The notes are the meeting's Loop page, read through teams-core's
 //! `notes` (its link from the meeting's chat, the container, its latest
@@ -13,7 +14,7 @@
 //! stream (joining the page's session, which the others see) are the
 //! GPUI app's and not in this copy yet: the panel says it is read only.
 
-use rune::{Cursor, Drag, El, Phase, Tx, col, el, row, text};
+use rune::{El, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
 use crate::call::ActiveCall;
@@ -68,22 +69,17 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
         CallSide::People => crate::call::people::view(s, call, t),
         CallSide::Notes => notes(s, t),
     };
-    let panel = col()
-        .key("call-side-body")
-        .grow(1.0)
-        .min_w(0.0)
+    // The shell's inspector holds it (its width, its edge's drag and its
+    // spring are the kit's): the header over the body, on the window's
+    // deep ground beside the stage's card. A press in it is its own, not
+    // the surface's.
+    col()
+        .key(format!("call-side-{}", title.to_lowercase()))
+        .w_full()
         .h_full()
         .child(header)
-        .child(el().w_full().h(1.0).fill(t.border))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(body));
-    row()
-        .key(format!("call-side-{}", title.to_lowercase()))
-        .w(s.m.read().call.ui.panel_w)
-        .h_full()
-        .child(el().w(1.0).h_full().fill(t.border))
-        .child(panel)
-        .child(resize_handle())
-        // A press in the panel is its own, not the surface's.
+        .child(el().w_full().h(1.0).fill(t.kit.c.border_muted))
+        .child(col().key("call-side-body").w_full().grow(1.0).min_h(0.0).child(body))
         .on_press(|_: &mut Teams| {})
 }
 
@@ -107,20 +103,6 @@ fn notes(s: &Teams, t: &Look) -> El {
             col().key("call-notes-page").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).px(14.0).py(10.0).gap(4.0).children(lines)
         }
     }
-}
-
-/// The strip along the panel's left edge that drags it: left widens it.
-fn resize_handle() -> El {
-    el().key("call-side-resize")
-        .w(8.0)
-        .pin(Some(-4.0), Some(0.0), None, Some(0.0))
-        .cursor(Cursor::ResizeColumn)
-        .on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| match d.phase {
-            Phase::Down => d.data = s.m.read().call.ui.panel_w,
-            Phase::Move => s.drag_call_side(d.data, d.dx),
-            Phase::Up if d.cancelled() => s.m.write_here().call.ui.panel_w = d.data,
-            Phase::Up => s.call_side_drag_ended(),
-        })
 }
 
 impl Teams {
