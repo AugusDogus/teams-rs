@@ -25,6 +25,7 @@
 //! (`video.rs`). The clock is a `LiveText` set each second.
 
 pub mod controls;
+pub mod devices;
 pub mod incoming;
 pub mod link;
 #[cfg(feature = "calls")]
@@ -90,6 +91,10 @@ pub struct CallModel {
     live_meeting_rev: Option<u64>,
     pub meeting_clock: LiveText,
     meeting_ticking: bool,
+    /// The Calls settings page's open list (the microphone's when true),
+    /// and the devices it listed as it opened.
+    pub device_select: Option<bool>,
+    pub listed: Devices,
 }
 
 impl Default for CallModel {
@@ -107,6 +112,8 @@ impl Default for CallModel {
             live_meeting_rev: None,
             meeting_clock: LiveText::new(""),
             meeting_ticking: false,
+            device_select: None,
+            listed: Devices::default(),
         }
     }
 }

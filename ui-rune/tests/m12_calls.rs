@@ -366,6 +366,40 @@ fn a_running_meetings_chat_shows_its_clock_and_join_held_offline() {
     assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Joining a meeting").as_str()));
 }
 
+#[test]
+fn the_calls_page_chooses_devices_only_where_calls_are_joined() {
+    // Offline, the choice teams-client saved shows, unchangeable, and why.
+    let mut s = fixtures();
+    s.open_settings_at(teams_rune::SettingsPage::Calls);
+    let mut rt = shown(s);
+    assert!(rt.find("devices-note").is_some());
+    tap(&mut rt, "mic-select-trigger");
+    assert_eq!(rt.state.m.call.device_select, None, "nothing opens");
+    // Where calls are joined: what is plugged in, listed as the list
+    // opens, the pick kept as the preferred microphone.
+    let (mut s, _) = calls::calling(2);
+    s.m.prefs.speaker_device = Some(teams_rune::PreferredDevice { id: "fx-old-speaker".into(), name: "Fixture Old Speaker".into() });
+    s.open_settings_at(teams_rune::SettingsPage::Calls);
+    let mut rt = shown(s);
+    assert!(rt.find("devices-note").is_none());
+    tap(&mut rt, "mic-select-trigger");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.call.device_select, Some(true));
+    let names: Vec<String> = rt.state.device_choices(true).into_iter().map(|d| d.name).collect();
+    assert_eq!(names, ["Fixture USB Microphone", "Fixture Headset"]);
+    rt.update(|s, _| s.choose_preferred_device(true, "Fixture Headset"));
+    assert_eq!(rt.state.m.prefs.mic_device.as_ref().map(|d| d.id.as_str()), Some("fx-headset-mic"));
+    assert_eq!(rt.state.m.call.device_select, None, "the list closed");
+    // A preferred speaker that is away stays listed, marked, and kept.
+    rt.update(|s, _| s.toggle_device_select(false));
+    let names: Vec<String> = rt.state.device_choices(false).into_iter().map(|d| d.name).collect();
+    assert_eq!(names.last().map(String::as_str), Some("Fixture Old Speaker (not connected)"));
+    rt.update(|s, _| s.choose_preferred_device(false, "Fixture Old Speaker (not connected)"));
+    assert_eq!(rt.state.m.prefs.speaker_device.as_ref().map(|d| (d.id.as_str(), d.name.as_str())), Some(("fx-old-speaker", "Fixture Old Speaker")));
+    rt.update(|s, _| s.choose_preferred_device(true, teams_rune::call::devices::DEVICE_DEFAULT));
+    assert_eq!(rt.state.m.prefs.mic_device, None, "the system's default");
+}
+
 /// A drag of the edge keyed `key` by `dx`, in ten steps.
 fn drag(rt: &mut Runtime<Teams>, key: &str, dx: f32) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));

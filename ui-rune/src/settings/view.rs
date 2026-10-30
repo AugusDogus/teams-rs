@@ -7,7 +7,6 @@
 //! and its reset arrow, a picker.
 
 use rune::{Cursor, Cx, El, Phase, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Select, SelectAppearance};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -354,31 +353,24 @@ fn general(s: &Teams, t: &Look) -> El {
 
 /// Calls: the devices a meeting or call starts on, and recording.
 fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
-    // The device lists are the call crate's, which this copy doesn't link
-    // until calls come: the choice teams-client saved shows, unchangeable.
-    let mut device = |key: &str, chosen: Option<&crate::prefs::PreferredDevice>| {
-        let name = chosen.map_or("System default", |d| d.name.as_str());
-        Select::new(key, &[name]).current(Some(name)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating)
+    // Where this window joins calls, what is plugged in, chosen here
+    // (`call/devices.rs`); elsewhere the choice teams-client saved shows,
+    // unchangeable, and the note says why.
+    let mic = crate::call::devices::select(s, "mic-select", true, t, floating);
+    let speaker = crate::call::devices::select(s, "speaker-select", false, t, floating);
+    let mut rows = vec![
+        setting_row(t, "row-microphone", "Microphone", "What a meeting or call starts on. The pre-join screen can still change it for that one call.", mic),
+        setting_row(t, "row-speaker", "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", speaker),
+    ];
+    let note = match s.call_held() {
+        None => None,
+        Some(crate::notice::Held::NotYet) => {
+            Some("Calls aren't in this copy, so it doesn't list what is plugged in: these are the devices teams-client was told to use. Choose them in teams-client.")
+        }
+        Some(_) => Some("This copy joins no calls beside teams-client, so it doesn't list what is plugged in: these are the devices teams-client was told to use. Choose them in teams-client."),
     };
-    let prefs = &s.m.prefs;
-    let devices = card(
-        t,
-        vec![
-            setting_row(
-                t,
-                "row-microphone",
-                "Microphone",
-                "What a meeting or call starts on. The pre-join screen can still change it for that one call.",
-                device("mic-select", prefs.mic_device.as_ref()),
-            ),
-            setting_row(t, "row-speaker", "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", device("speaker-select", prefs.speaker_device.as_ref())),
-            note_row(
-                t,
-                "devices-note",
-                "Calls aren't in this copy yet, so it doesn't list what is plugged in: these are the devices teams-client was told to use. Choose them in teams-client.",
-            ),
-        ],
-    );
+    rows.extend(note.map(|n| note_row(t, "devices-note", n)));
+    let devices = card(t, rows);
     let recording = card(
         t,
         vec![setting_row(
