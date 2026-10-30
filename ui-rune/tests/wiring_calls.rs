@@ -2,7 +2,9 @@
 //! offline over the synthetic fixtures: streamer mode scrambles and blurs
 //! the people a call draws (its tiles, the people panel, a ring's caller,
 //! a share's line) and a recording's speakers, while the MCP server's
-//! answers keep the real names, as the GPUI app's do.
+//! answers keep the real names, as the GPUI app's do; the MCP server is
+//! handed teams-call's decoder for a recording's shared screen only in a
+//! build with calls.
 
 use rune::Runtime;
 use teams_mcp::AppQuery;
@@ -70,4 +72,9 @@ fn the_mcp_servers_answers_keep_the_real_names_in_streamer_mode() {
     let answered: Vec<&str> = chats.iter().map(|c| c.title.as_str()).collect();
     assert_eq!(answered, sidebar);
     assert!(sidebar.iter().any(|t| *t != scramble(t)), "titles that scrambling would change");
+}
+
+#[test]
+fn the_mcp_server_decodes_a_shared_screen_only_with_calls() {
+    assert_eq!(teams_rune::mcp::share_frame().is_some(), cfg!(feature = "calls"));
 }

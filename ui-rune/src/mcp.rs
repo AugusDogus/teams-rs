@@ -84,6 +84,21 @@ pub fn place(live: bool, var: impl Fn(&str) -> Option<OsString>, users_store: &P
     Ok(Place { port, store })
 }
 
+/// What decodes a recording's shared screen at a moment, for
+/// `recording_share_frame`: teams-call's H.264 decoder, as the GPUI app
+/// hands it in, in a build with calls.
+#[cfg(feature = "calls")]
+pub fn share_frame() -> Option<teams_mcp::ShareFrame> {
+    Some(teams_call::call::record::share_frame)
+}
+
+/// Without calls there is no decoder: `recording_share_frame` says this
+/// copy can't.
+#[cfg(not(feature = "calls"))]
+pub fn share_frame() -> Option<teams_mcp::ShareFrame> {
+    None
+}
+
 impl Teams {
     /// Serve, once the network runs: unless Settings has the server off,
     /// it already serves, or this copy may not ([`place`]).
@@ -116,9 +131,7 @@ impl Teams {
             }
         });
         log::info!("mcp: serving on 127.0.0.1:{} ({})", place.port, if live { "the live copy" } else { "a test copy, with its own store" });
-        // A recording's shared screen needs teams-call's decoder, which
-        // this copy is built without.
-        self.svc.mcp.server = Some(teams_mcp::serve_at(place, &online.rt, online.client.clone(), queries, approvals, None));
+        self.svc.mcp.server = Some(teams_mcp::serve_at(place, &online.rt, online.client.clone(), queries, approvals, share_frame()));
     }
 
     /// Stop serving: the listener and every open connection close, and
