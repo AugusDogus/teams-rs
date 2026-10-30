@@ -10,6 +10,10 @@
 //! inherits and those two become paths. A transform other than translations
 //! that cancel out, a viewBox that isn't a square from 0 0, or an element
 //! rune can't draw stops the build, naming the file.
+//!
+//! With the `calls` feature, ONNX Runtime's Dawn (which teams-call's camera
+//! matting loads, and so every binary linking teams-call) is copied beside
+//! the binaries, as the GPUI app's build script does (`build/ort_dylibs.rs`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -27,6 +31,7 @@ fn main() {
     // With calls, teams-call's camera matting links ONNX Runtime, whose
     // WebGPU provider loads Dawn as a shared object: staged beside the
     // binary, as the GPUI app's build script stages it.
+    println!("cargo:rerun-if-changed=../build/ort_dylibs.rs");
     println!("cargo:rerun-if-env-changed=TEAMS_ORT_LIBS");
     if std::env::var_os("CARGO_FEATURE_CALLS").is_some() {
         let dawn = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") { "libwebgpu_dawn.dylib" } else { "libwebgpu_dawn.so" };
