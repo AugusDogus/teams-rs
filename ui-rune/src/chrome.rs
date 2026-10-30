@@ -27,7 +27,7 @@
 //! ringing call and agent cards over them); a layer's own go in as the
 //! last children of the full-window El the layer returns.
 
-use rune::{Align, Color, El, Icon, Shadow, Side, Transition, Vec2, col, el, icon, row, text};
+use rune::{Align, Color, El, Icon, KeyEvent, Shadow, Side, Transition, Vec2, col, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 use teams_model::theme::Glass;
 
@@ -147,13 +147,22 @@ pub struct Dialog {
     width: f32,
     close: fn(&mut Teams),
     keep: bool,
+    keys: Option<fn(&mut Teams, &KeyEvent) -> bool>,
     body: Vec<El>,
     floating: Vec<El>,
 }
 
 impl Dialog {
     pub fn new(key: impl Into<String>, title: impl Into<String>, close: fn(&mut Teams)) -> Dialog {
-        Dialog { key: key.into(), title: title.into(), description: None, width: 480.0, close, keep: false, body: Vec::new(), floating: Vec::new() }
+        Dialog { key: key.into(), title: title.into(), description: None, width: 480.0, close, keep: false, keys: None, body: Vec::new(), floating: Vec::new() }
+    }
+
+    /// Keys the panel takes before the control focused in it does (rune
+    /// focuses a modal's first control as it opens, its Close here, which
+    /// Space would press): `keys` says whether it took one.
+    pub fn keys(mut self, keys: fn(&mut Teams, &KeyEvent) -> bool) -> Dialog {
+        self.keys = Some(keys);
+        self
     }
 
     /// The line under the title.
@@ -209,6 +218,10 @@ impl Dialog {
         .child(row().key("header").w_full().padding(16.0).items_start().child(title).child(dismiss))
         .child(col().key("body").w_full().children(self.body))
         .modal(!self.keep, close);
+        let panel = match self.keys {
+            Some(keys) => panel.on_key(move |s: &mut Teams, ev: &KeyEvent, _: &mut rune::Tx| keys(s, ev)),
+            None => panel,
+        };
         // Over glass, what is behind is blurred as well (T3 Code's backdrop).
         let scrim = el().key(format!("{}-scrim", self.key)).absolute(0.0, 0.0).w_full().h_full().fill(t.scrim);
         let scrim = if t.glass { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };

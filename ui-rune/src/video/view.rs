@@ -7,7 +7,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use teams_core::util::FileCard;
 
 use super::{CardState, Phase, Shown, VideoPlayer};
-use crate::chrome::Dialog;
+use crate::chrome::{self, Dialog};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::media::{Media, Pic};
@@ -30,6 +30,8 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, t: &Loo
     };
     let k = &t.kit;
     let saved = file.clone();
+    // Kept from the keyboard: Space after a press on it plays the video
+    // rather than saving it again.
     let download = IconButton::new(&icons::DOWNLOAD)
         .variant(IconButtonVariant::GhostMuted)
         .label("Save to Downloads")
@@ -37,6 +39,7 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, t: &Loo
         .on_press(move |s: &mut Teams| s.download_shared_file(&saved))
         .build(k)
         .key(format!("file-dl-{msg}-{n}"));
+    let download = chrome::keeps_focus(download);
     let header = row()
         .w_full()
         .gap(10.0)
@@ -134,10 +137,10 @@ pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
     let white = Color::WHITE;
     let round = move |key: &str, glyph: &'static rune::Icon, tip: &str, size: f32| -> El {
         if compact {
-            let face = col().key(key).role("button").label(tip).size(size, size).radius(size / 2.0).center();
+            let face = col().key(key).role("button").label(tip).help(tip).size(size, size).radius(size / 2.0).center();
             k.interactive_with(face, white.alpha(0.15), white.alpha(0.25)).child(icon(glyph, size * 0.5).color(white))
         } else {
-            IconButton::new(glyph).variant(IconButtonVariant::Ghost).control_size(ControlSize::ExtraLarge).label(tip).build(k).key(key)
+            chrome::keeps_focus(IconButton::new(glyph).variant(IconButtonVariant::Ghost).control_size(ControlSize::ExtraLarge).label(tip).help(tip).build(k).key(key))
         }
     };
     let silent = shown.muted || volume <= 0.0;
@@ -200,7 +203,7 @@ pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
         .child(mute)
         .child(loudness);
     if compact {
-        strip = strip.child(round("video-expand", &icons::MAXIMIZE_2, "Open over the chat", 26.0).help("Open over the chat").on_press(|s: &mut Teams| s.expand_video()));
+        strip = strip.child(round("video-expand", &icons::MAXIMIZE_2, "Open over the chat", 26.0).on_press(|s: &mut Teams| s.expand_video()));
     }
     strip
 }
@@ -215,7 +218,7 @@ pub fn clock(ms: u64) -> String {
 /// `chrome::Dialog` with its title (Escape, its Close and a press beside
 /// it close it, the topmost layer first), Open in browser and Download as
 /// kit Buttons over the picture (the dialog has no header slots, G14),
-/// the controls under it.
+/// the controls under it; Space plays and pauses.
 pub fn layer_view(s: &Teams) -> Option<El> {
     let v = s.ui.layers.video_player.as_ref().filter(|v| !v.inline)?;
     let t = Look::current();
@@ -229,18 +232,15 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         let open = url.clone();
         let file = FileCard { name: v.title.clone(), ext: String::new(), url };
         let button = |label: &str, glyph: &'static rune::Icon| Button::new(label).icon(glyph).variant(ButtonVariant::Neutral);
-        actions = actions
-            .child(
-                button("Open in browser", &icons::VIDEO)
-                    .on_press_tx(move |_: &mut Teams, tx| {
-                        if let Err(e) = tx.open_url(&open) {
-                            log::warn!("a video's link didn't open: {e}");
-                        }
-                    })
-                    .build(k)
-                    .key("video-open"),
-            )
-            .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(k).key("video-dl"));
+        // Kept from the keyboard, as the player's own buttons: Space plays
+        // and pauses whatever was pressed last.
+        let open = button("Open in browser", &icons::VIDEO).on_press_tx(move |_: &mut Teams, tx| {
+            if let Err(e) = tx.open_url(&open) {
+                log::warn!("a video's link didn't open: {e}");
+            }
+        });
+        let download = button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file));
+        actions = actions.child(chrome::keeps_focus(open.build(k).key("video-open"))).child(chrome::keeps_focus(download.build(k).key("video-dl")));
     }
     let picture = col().key("video-picture").w_full().h(OVER_H).fill(Color::BLACK).child(picture(v, &s.m.read().media, &t)).on_press(|s: &mut Teams| s.toggle_video());
     let panel = col()
@@ -248,7 +248,16 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         .w_full()
         .child(picture)
         .children(matches!(v.phase, Phase::Ready(_)).then(|| controls(v.shown, false, s.m.read().prefs.video_volume, &t)));
-    Some(Dialog::new("video", v.title.clone(), Teams::dismiss_top_layer).width(960.0).child(actions).child(panel).build(&t))
+    // The dialog's Close takes the keyboard as it opens (rune focuses a
+    // modal's first control), and Space would press it: Space anywhere in
+    // the dialog plays or pauses, as the GPUI app's player has it.
+    let dialog = Dialog::new("video", v.title.clone(), Teams::dismiss_top_layer).width(960.0).keys(|s: &mut Teams, ev: &rune::KeyEvent| is_space(ev) && s.video_key());
+    Some(dialog.child(actions).child(panel).build(&t))
+}
+
+/// Space with no modifier that would make it a shortcut.
+fn is_space(ev: &rune::KeyEvent) -> bool {
+    matches!(&ev.key, rune::Key::Text(t) if t == " ") && !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.alt
 }
 
 #[cfg(test)]

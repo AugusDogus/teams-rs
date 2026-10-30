@@ -113,6 +113,30 @@ fn space_plays_and_pauses_the_video_pressed_last() {
 }
 
 #[test]
+fn over_the_window_space_plays_and_pauses_whatever_button_was_pressed() {
+    // The dialog's Close takes the keyboard as it opens: Space still goes
+    // to the video, which stays open.
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), false));
+    tap(&mut rt, "video-expand");
+    ticks(&mut rt, 2);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::VideoPlayer));
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert!(clock.state().playing, "Space plays it");
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::VideoPlayer), "and it stays open");
+    // After a press on Mute, Space is the video's, not the button's again.
+    tap(&mut rt, "video-mute");
+    assert!(clock.state().muted);
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert!(clock.state().muted && !clock.state().playing, "paused, still muted");
+    for key in ["video-play", "video-mute", "video-open", "video-dl"] {
+        assert!(!element(&rt, key).focusable, "{key} is kept from the keyboard");
+    }
+    // In its card, the file's Save to Downloads too.
+    let rt = shown(notes_with_media());
+    assert!(!element(&rt, "file-dl-1761751000000-0").focusable);
+}
+
+#[test]
 fn it_moves_over_the_window_and_escape_closes_it() {
     let (mut rt, _clock) = playing(video_inline_fake(Duration::from_secs(1), false));
     tap(&mut rt, "video-expand");
