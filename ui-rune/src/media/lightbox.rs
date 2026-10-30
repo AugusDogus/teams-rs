@@ -262,15 +262,14 @@ impl Teams {
 pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.lightbox.as_ref()?;
     let picture = open.of.picture(&s.m.read().media);
-    // It arrives as a dialog does (the GPUI app's `modal_in`): the dark
-    // fades in as the picture rises into place. The backdrop carries the
-    // rise, so it reaches that far above the window (never showing a gap)
-    // and what is on it sits that much lower; it goes at once.
-    let rise = crate::motion::MODAL_RISE;
+    // It arrives as the kit's dialogs do: the dark and the picture fade in
+    // on the overlay spring, with no rise; it goes at once, as every exit
+    // (rune hands Escape to its modal with no commit to make instant).
+    let k = &Look::current().kit;
     let mut backdrop = col()
         .key("lightbox")
-        .pin(Some(0.0), Some(-rise), Some(0.0), Some(0.0))
-        .transition(crate::motion::modal_in())
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .transition(rune::Transition::opacity().springs(rune::SpringPair::new(k.motion.overlay, rune::Spring::NONE)))
         .fill(Color { r: 0.0, g: 0.0, b: 0.0, a: 0.75 })
         .clip_rounded(0.0)
         // rune hands Escape to the active modal: the topmost layer closes,
@@ -281,12 +280,12 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             s.close_layer(Layer::Lightbox);
         })
         .on_wheel(move |s: &mut Teams, e, tx| {
-            s.lightbox_wheel(crate::zoom::wheel_dy(&e), (e.x, e.y - rise), size);
+            s.lightbox_wheel(crate::zoom::wheel_dy(&e), (e.x, e.y), size);
             tx.instant();
             true
         })
         .on_magnify(move |s: &mut Teams, e, tx| {
-            s.lightbox_pinch(e.delta, (e.x, e.y - rise), size);
+            s.lightbox_pinch(e.delta, (e.x, e.y), size);
             tx.instant();
             true
         });
@@ -307,7 +306,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             .key("lightbox-img")
             .role("image")
             .size(w, h)
-            .pin(Some(left), Some(top + rise), None, None)
+            .pin(Some(left), Some(top), None, None)
             .radius(6.0)
             .cursor(cursor)
             .pixels_fit(picture.pixels(), SurfaceFit::Fit)
@@ -325,21 +324,21 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     Some(backdrop.children(crate::notice::view(s, 12.0)))
 }
 
-/// A picture's menu, while open: Copy image.
+/// A picture's menu, while open: Copy image, ours on the Kit's tokens
+/// (`chrome::menu`) at the click, kept inside the window.
 pub fn menu_view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.image_menu.as_ref()?;
     let t = Look::current();
     let viewed = open.of.clone();
-    let copy = crate::float::menu_row("image-menu-copy", "Copy image", &t).on_press_tx(move |s: &mut Teams, tx| {
+    let copy = crate::chrome::menu_item(&t, "image-menu-copy", Some(t.kit.glyph.copy), "Copy image").on_press_tx(move |s: &mut Teams, tx| {
         tx.instant();
         s.close_layer(Layer::ImageMenu);
         s.copy_viewed(&viewed);
     });
-    // At the click, kept inside the window.
     const W: f32 = 150.0;
-    const H: f32 = 36.0;
+    const H: f32 = 32.0;
     let x = open.at.0.min(size[0] - W - 8.0).max(8.0);
     let y = open.at.1.min(size[1] - H - 8.0).max(8.0);
-    let menu = crate::float::menu_panel(&t).key("image-menu").min_w(W).pin(Some(x), Some(y), None, None).child(copy);
-    Some(crate::float::popover("image-menu-scrim", Layer::ImageMenu, menu))
+    let menu = crate::chrome::menu(&t).key("image-menu").min_w(W).pin(Some(x), Some(y), None, None).transition(crate::chrome::instant()).child(copy);
+    Some(crate::reactions::popup::picker_backdrop("image-menu-scrim", Layer::ImageMenu, menu))
 }

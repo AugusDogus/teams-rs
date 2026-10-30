@@ -59,7 +59,8 @@ fn our_newest_message_says_sent_then_seen_and_the_newest_they_saw_keeps_its_seen
     assert_eq!(label(&mut rt, MINE[2]).as_deref(), Some("Seen"));
     assert_eq!(label(&mut rt, MINE[1]), None);
     let seen = element(&rt, "receipt");
-    let accent = teams_rune::look::Look::current().accent;
+    // The accent as ink (OpenCode's `text_accent`), as text in the accent is.
+    let accent = teams_rune::look::Look::current().accent_text;
     let text = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", seen.path)) && e.text.is_some()).and_then(|e| e.text_color);
     assert_eq!(text, Some(accent), "Seen in the accent");
     // A thinner answer never takes it back.

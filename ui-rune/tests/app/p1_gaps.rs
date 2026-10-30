@@ -257,14 +257,14 @@ fn a_popovers_backdrop_closes_it_on_the_press_itself() {
 
 #[test]
 fn the_lightbox_the_card_and_the_calls_menus_arrive_as_the_gpui_apps_do() {
-    // The lightbox: the dark fades in as the picture rises into place,
-    // the dark reaching above the window so it never shows a gap.
+    // The lightbox: the dark and the picture fade in where they rest, as
+    // the kit's dialogs arrive (decision 5 retired the GPUI app's rise).
     let mut rt = shown(testing::pictures());
     rt.update(|s, _| s.open_lightbox("fx-img-2"));
     rt.frame(1.0 / 60.0);
     let (backdrop, picture) = (element(&rt, "lightbox"), element(&rt, "lightbox-img"));
-    assert!(backdrop.opacity < 1.0 && picture.moving, "it fades in, rising");
-    assert!(picture.rect[1] > picture.target[1] + 0.1, "from below its rest: {:?} {:?}", picture.rect, picture.target);
+    assert!(backdrop.opacity < 1.0, "it fades in");
+    assert!(picture.rect == picture.target, "where it rests, no rise: {:?} {:?}", picture.rect, picture.target);
     settle(&mut rt);
     let backdrop = element(&rt, "lightbox").rect;
     assert!(backdrop[1] <= 0.0 && backdrop[1] + backdrop[3] >= 759.0, "the whole window dark: {backdrop:?}");

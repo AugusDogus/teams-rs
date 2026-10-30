@@ -2,24 +2,23 @@
 //! (`render_reactions`): a chip per reaction, its art (15 pt) and how many
 //! when more than one, ours edged in the accent; a press reacts or takes
 //! ours back. Resting on a chip that others reacted with lists who did
-//! (`render_reaction_people`): after a short wait, on the glass over the
-//! chip, kept inside the window, open while the pointer is on the chip or
-//! the list.
+//! (`render_reaction_people`): after a short wait, on the kit's raised
+//! popover surface (the glass while glass is on) over the chip, kept
+//! inside the window, open while the pointer is on the chip or the list.
+//! A chip's count rolls when it changes (rune-kit's RollingText).
 
 use std::time::Duration;
 
-use rune::{Align, Color, Cursor, El, Side, SurfaceFit, TextStyle, col, el, row, text};
+use rune::{Align, Color, El, Side, SurfaceFit, TextStyle, col, el, row, text};
+use rune_kit::RollingText;
 use teams_model::MessageVm;
 
-use super::{EmojiBook, reaction_pic};
+use super::{EmojiBook, popup, reaction_pic};
 use crate::look::Look;
 use crate::media::{Media, Pic};
 use crate::state::{Pane, Teams};
 
-const COUNT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 const FACE_LINE: f32 = 18.0;
-const LIST_COUNT: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
-const LIST_NAME: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
 /// How long the pointer rests on a chip before its list opens, and how
 /// long the list outlasts it (the GPUI app's `reaction_hover`).
 const OPEN_AFTER: Duration = Duration::from_millis(350);
@@ -66,26 +65,35 @@ pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media, t: &Look) -> 
 /// moment ago, so a chip's opens without the pointer's rest.
 pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media, instant: bool, t: &Look) -> El {
     let rest = if instant { Duration::ZERO } else { OPEN_AFTER };
+    let kit = &t.kit;
     let mut r = row().gap(4.0);
     for (key, count, mine) in &m.reactions {
         let (msg, k, was_mine) = (m.id.clone(), key.clone(), *mine);
-        let mut chip = row()
+        // On the Kit's first layer, ours edged in its focus colour, lit
+        // under the pointer as the kit's rows.
+        let chip = row()
             .key(chip_key(&m.id, key))
+            .role("button")
+            .label(key.split(';').next().unwrap_or(key).to_owned())
             .gap(3.0)
             .items_center()
             .px(6.0)
             .py(1.0)
             .radius(10.0)
-            .cursor(Cursor::Pointer)
-            .fill(t.sidebar_item)
-            .border(1.0, if *mine { t.accent } else { t.border })
+            .fill(kit.c.layer_01)
+            .border(1.0, if *mine { kit.c.border_focus } else { kit.c.border_base });
+        let mut chip = kit
+            .interactive(chip)
             .child(col().h(FACE_LINE).center().child(face(key, 15.0, book, media, t)))
             .on_press_tx(move |s: &mut Teams, tx| {
                 tx.instant();
                 s.toggle_reaction(pane, &msg, &k, !was_mine);
             });
         if *count > 1 {
-            chip = chip.child(text(count.to_string()).font(COUNT).color(t.tertiary));
+            // Its digits roll as the count changes; keyed by pane, message
+            // and reaction, the window's one label of the name.
+            let count = RollingText::new(format!("rxn-{}-{}-{key}", pane.key(), m.id), count.to_string()).font(crate::look::META).color(t.tertiary).value(*count as f64);
+            chip = chip.child(count.build(kit));
         }
         // Nothing to learn from a list of just us.
         if m.reaction_users.get(key).is_some_and(|ids| ids.iter().any(|id| id != me)) {
@@ -169,9 +177,10 @@ pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         return None;
     }
     let media = &s.m.read().media;
+    let k = &t.kit;
     let mut list = col()
         .gap(1.0)
-        .child(row().gap(6.0).items_center().px(8.0).pt(4.0).pb(2.0).child(face(&h.key, 14.0, &s.m.read().emoji, media, t)).child(text(people.len().to_string()).font(LIST_COUNT).color(t.tertiary)));
+        .child(row().gap(6.0).items_center().px(8.0).pt(4.0).pb(2.0).child(face(&h.key, 14.0, &s.m.read().emoji, media, t)).child(text(people.len().to_string()).font(k.ty.small).color(t.tertiary)));
     for (id, name) in &people {
         let picture = media.picture(&Pic::Avatar(id.clone()));
         list = list.child(
@@ -181,15 +190,19 @@ pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
                 .px(8.0)
                 .py(3.0)
                 .child(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-                .child(t.selectable_name(name).key("reacted-name").font(LIST_NAME).color(t.text)),
+                .child(t.selectable_name(name).key("reacted-name").font(k.ty.text_xsmall).color(t.text)),
         );
     }
-    // It pops in from the chip, but not in the instant window.
-    let entrance = if s.people_list_instant() { rune::Transition::identity() } else { crate::motion::pop_in(0.0, 4.0) };
-    let panel = crate::float::glass(list.padding(4.0).radius(8.0), t)
-        .key("reaction-people")
-        .anchored(chip_key(&h.msg, &h.key), Side::Top, Align::Start, 2.0)
-        .transition(entrance)
+    // It arrives from the chip as the kit's popovers do, but not in the
+    // instant window.
+    let panel = popup::surface(t, list.padding(4.0), k.radius.lg).key("reaction-people");
+    let anchor = chip_key(&h.msg, &h.key);
+    let panel = if s.people_list_instant() {
+        panel.anchored_fit(anchor, Side::Top, Align::Start, 2.0).transition(crate::chrome::instant())
+    } else {
+        crate::chrome::raised_in(k, panel, &anchor, Side::Top, Align::Start, 2.0)
+    };
+    let panel = panel
         .on_hover_change(|s: &mut Teams, inside, tx| {
             s.note_people_list_hover(inside);
             s.wake_for_timers(tx);

@@ -124,3 +124,19 @@ fn the_composers_toast_rises_into_place() {
     assert!(toast.moving && toast.opacity < 1.0, "it rises in: moving {} opacity {}", toast.moving, toast.opacity);
     assert!(toast.rect[1] > toast.target[1] + 0.1, "from below: {:?} {:?}", toast.rect, toast.target);
 }
+
+#[test]
+fn the_pickers_arrive_as_the_kits_popovers_fading_and_scaling_from_their_button() {
+    for (button, panel) in [("composer-emoji", "reaction-picker"), ("composer-gif", "gif-picker")] {
+        let mut s = fixtures();
+        s.m.write().me = fixture_me();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        let mut rt = shown(s);
+        testing::tap(&mut rt, button);
+        let p = element(&rt, panel);
+        assert!(p.moving && p.opacity < 1.0, "{panel}: it arrives: moving {} opacity {}", p.moving, p.opacity);
+        settle(&mut rt);
+        let p = element(&rt, panel);
+        assert!((p.opacity - 1.0).abs() < 0.01 && p.rect == p.target, "{panel}: then in place, whole");
+    }
+}

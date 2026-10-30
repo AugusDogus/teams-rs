@@ -8,12 +8,13 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use rune::{Align, Cursor, El, GrowthSpec, KeyEvent, ScrollSpec, Side, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, El, GrowthSpec, KeyEvent, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, el, row, text};
+use rune_kit::TextInput;
 use teams_core::api::models::Gif;
 
-use crate::icons;
 use crate::layers::Layer;
-use crate::look::{self, Look};
+use crate::look::Look;
+use crate::reactions::popup;
 use crate::media::{Pic, Region};
 use crate::gate::MessageWrite;
 use crate::state::{Pane, Teams};
@@ -24,8 +25,6 @@ pub const SEARCH_DEBOUNCE: f64 = 0.350;
 const TILE: f32 = 104.0;
 const ROW_H: f32 = TILE + 4.0;
 const PANEL_W: f32 = TILE * 3.0 + 4.0 * 2.0 + 12.0;
-const NOTE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const GIPHY: TextStyle = TextStyle::new(10.0, 400.0).lh(13.0);
 
 /// The picker while open.
 #[derive(Clone, Debug, PartialEq)]
@@ -164,33 +163,30 @@ fn tile_pic(gif: &Gif) -> Pic {
     Pic::Remote(gif.webp.clone())
 }
 
-/// The picker, while open.
+/// The picker, while open: on the kit's raised popover surface (the glass
+/// while glass is on), arriving as the kit's popovers do, its search the
+/// kit's plain field with Giphy's credit at its end.
 pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.gif_picker.as_ref()?;
     let t = Look::current();
-    let search = text_input(&s.ui.gifs.search, look::LABEL)
-        .key("gif-search")
-        .single_line()
-        .grow(1.0)
-        .min_w(0.0)
-        .color(t.text)
-        .placeholder("Search GIFs", t.secondary)
-        .caret(t.text, t.selection)
+    let k = &t.kit;
+    let search = TextInput::new(&s.ui.gifs.search)
+        .plain()
+        .width(None)
+        .leading_icon(k.glyph.search)
+        .leading_icon_size(14.0)
+        .placeholder("Search GIFs")
+        .trailing(text("GIPHY").font(k.ty.small).color(t.ghost))
         .on_edit(|s: &mut Teams| &mut s.ui.gifs.search)
-        .on_input_change(|s: &mut Teams, _| s.gif_query_changed())
-        .on_input_key(|s: &mut Teams, ev, tx| s.gif_key(ev, tx));
-    let header = row()
-        .px(10.0)
-        .h(36.0)
-        .gap(8.0)
-        .items_center()
-        .child(icon(&icons::component::SEARCH, 14.0).color(t.tertiary))
-        .child(search)
-        .child(text("GIPHY").font(GIPHY).color(t.ghost));
+        .on_change(|s: &mut Teams, _: &mut Tx| s.gif_query_changed())
+        .on_key(|s: &mut Teams, ev: &KeyEvent, tx: &mut Tx| s.gif_key(ev, tx))
+        .build(k)
+        .key("gif-search");
+    let header = row().px(2.0).py(2.0).items_center().child(search);
     let rows = open.gifs.len().div_ceil(3);
     let grid = if open.gifs.is_empty() {
         let note = if s.ui.gifs.search.text.trim().is_empty() { "Loading GIFs…" } else { "No GIFs for that" };
-        col().key("gif-note").h(80.0).w_full().center().child(text(note).font(NOTE).color(t.tertiary))
+        col().key("gif-note").h(80.0).w_full().center().child(text(note).font(k.ty.text_xsmall).color(t.tertiary))
     } else {
         let version = (open.gifs.len(), open.gifs.first().map(|g| g.url.clone()));
         let list = col()
@@ -205,12 +201,12 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         let surface = crate::scrollbar::Surface::GifPicker;
         crate::scrollbar::framed(s, surface, col().w_full().h(h), crate::autoscroll::on_middle(s, surface, grid))
     };
-    let panel = crate::float::glass(col().key("gif-picker").w(PANEL_W).radius(10.0), &t)
+    let panel = popup::surface(&t, col().key("gif-picker").w(PANEL_W), k.radius.lg)
         .child(header)
-        .child(el().w_full().h(1.0).fill(t.border))
-        .child(col().padding(6.0).child(grid))
-        .anchored(open.anchor.clone(), Side::Top, Align::Start, 4.0);
-    Some(crate::float::popover("gif-picker-scrim", Layer::GifPicker, panel))
+        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(col().padding(6.0).child(grid));
+    let panel = crate::chrome::raised_in(k, panel, &open.anchor, Side::Top, Align::Start, 4.0);
+    Some(popup::picker_backdrop("gif-picker-scrim", Layer::GifPicker, panel))
 }
 
 /// Row `i` of the grid: up to three tiles.
@@ -221,7 +217,8 @@ fn tile_row(s: &Teams, i: usize) -> El {
     for (j, gif) in picker.gifs.iter().enumerate().skip(i * 3).take(3) {
         let pic = tile_pic(gif);
         let media = &s.m.read().media;
-        let mut tile = col().key(format!("gif-{j}")).size(TILE, TILE).radius(6.0).clip_rounded(6.0).fill(t.inset).cursor(Cursor::Pointer);
+        let round = t.kit.radius.md;
+        let mut tile = col().key(format!("gif-{j}")).size(TILE, TILE).radius(round).clip_rounded(round).fill(t.inset);
         if let Some(frames) = media.animation(&pic) {
             tile = tile.role("image").label(gif.title.clone()).pixels_fit(&frames, SurfaceFit::Fill);
         } else if let Some(still) = media.picture(&pic) {

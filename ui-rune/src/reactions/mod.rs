@@ -20,6 +20,7 @@
 pub mod chips;
 pub mod new_emoji;
 pub mod picker;
+pub mod popup;
 pub mod toolbar;
 
 use std::collections::HashMap;

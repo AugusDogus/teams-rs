@@ -12,12 +12,14 @@
 //! (`crate::reactions`); Forward opens the palette on the chats to forward
 //! to.
 
-use rune::{Align, Cursor, El, Side, Tx, col, icon, row};
+use rune::{Align, El, Side, Tx, col, icon, row, text};
 use teams_model::MessageVm;
 
+use crate::chrome;
 use crate::layers::{Layer, PickerFor};
 use crate::look::Look;
-use crate::menu::{self, Place};
+use crate::menu::Place;
+use crate::reactions::popup;
 use crate::state::{Pane, Teams};
 
 /// The menu while open: on whose message, where it sits (where the press
@@ -107,21 +109,24 @@ impl Teams {
     }
 }
 
-/// The message's menu, at the press that opened it.
+/// The message's menu, at the press that opened it: ours on the Kit's
+/// tokens (`chrome::menu`), as rune-kit's Menu has no row of reactions
+/// (gap G5) and no red row (G2).
 pub fn view(s: &Teams, m: &MsgMenu) -> El {
     let t = Look::current();
+    let k = &t.kit;
     let found = s.message_in(m.pane, &m.msg_id);
     let msg = found.as_ref();
     let from_me = msg.is_some_and(|x| x.from_me);
     let pane = m.pane;
-    let mut panel = menu::panel(&t).min_w(170.0);
+    let mut panel = chrome::menu(&t).min_w(170.0);
 
-    let mut quick = row().key("msg-menu-reactions").gap(2.0).px(4.0).py(2.0);
+    let mut quick = row().key("msg-menu-reactions").gap(2.0).px(2.0).py(2.0);
     for key in s.m.read().emoji.top() {
         let mine = msg.is_some_and(|x| x.reactions.iter().any(|(k, _, mine)| *k == key && *mine));
         let face = crate::reactions::chips::face(&key, 18.0, &s.m.read().emoji, &s.m.read().media, &t);
-        let cell = cell(&t, format!("msg-menu-react-{key}"), face);
-        let cell = if mine { cell.fill(t.overlay) } else { cell };
+        let cell = cell(&t, format!("msg-menu-react-{key}"), &key, face);
+        let cell = if mine { cell.fill(k.c.pressed) } else { cell };
         let id = m.msg_id.clone();
         quick = quick.child(cell.on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);
@@ -129,21 +134,21 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
         }));
     }
     let (id, place) = (m.msg_id.clone(), m.place.clone());
-    let picker = cell(&t, "msg-menu-picker".to_owned(), icon(&crate::icons::SMILE_PLUS, 15.0).color(t.secondary)).on_press(move |s: &mut Teams| {
+    let picker = cell(&t, "msg-menu-picker".to_owned(), "More reactions", icon(&crate::icons::SMILE_PLUS, 15.0).color(k.c.icon_muted)).on_press(move |s: &mut Teams| {
         s.close_layer(Layer::MsgMenu);
         // Where the menu was, the menu being gone (the GPUI app's `ppos`).
         s.open_reaction_picker_at(pane, PickerFor::Message(id.clone()), &place);
     });
-    panel = panel.child(quick.child(picker)).child(menu::separator(&t));
+    panel = panel.child(quick.child(picker)).child(chrome::menu_separator(&t));
 
     if let Some(selection) = m.selection.clone() {
-        panel = panel.child(menu::row_of(&t, "msg-menu-copy", "Copy").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy", None, "Copy").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
             tx.copy(selection.clone());
         }));
     }
     let id = m.msg_id.clone();
-    panel = panel.child(menu::row_of(&t, "msg-menu-reply", "Reply").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+    panel = panel.child(chrome::menu_item(&t, "msg-menu-reply", None, "Reply").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
         s.close_layer(Layer::MsgMenu);
         // A channel post's thread opens, sliding open.
         let was_open = s.thread_open();
@@ -152,42 +157,46 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     }));
     if from_me {
         let id = m.msg_id.clone();
-        panel = panel.child(menu::row_of(&t, "msg-menu-edit", "Edit message").on_press(move |s: &mut Teams| {
+        panel = panel.child(chrome::menu_item(&t, "msg-menu-edit", None, "Edit message").on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);
             s.start_edit(pane, &id);
         }));
         let id = m.msg_id.clone();
-        panel = panel.child(menu::danger_row(&t, "msg-menu-delete", None, "Delete message").on_press(move |s: &mut Teams| {
+        // In the danger ink, as the GPUI app's: our menus keep it.
+        let delete = chrome::menu_row(&t, "msg-menu-delete").label("Delete message").child(text("Delete message").font(k.ty.ui_compact).color(k.c.danger.fg).truncate().grow(1.0).shrink());
+        panel = panel.child(delete.on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);
             s.delete_own_message(pane, &id);
         }));
     }
     let id = m.msg_id.clone();
-    panel = panel.child(menu::row_of(&t, "msg-menu-forward", "Forward").on_press(move |s: &mut Teams| {
+    panel = panel.child(chrome::menu_item(&t, "msg-menu-forward", None, "Forward").on_press(move |s: &mut Teams| {
         s.close_layer(Layer::MsgMenu);
         s.start_forward(pane, &id);
     }));
-    panel = panel.child(menu::separator(&t));
+    panel = panel.child(chrome::menu_separator(&t));
     if let Some(msg) = msg {
         let copy = s.message_copy_text(msg);
-        panel = panel.child(menu::row_of(&t, "msg-menu-copy-message", "Copy message").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-message", None, "Copy message").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
             tx.copy(copy.clone());
         }));
         // The link pressed on, else its first, to copy.
         if let Some(url) = m.link.clone().or_else(|| teams_core::util::hrefs(&msg.html).into_iter().next()) {
-            panel = panel.child(menu::row_of(&t, "msg-menu-copy-link", "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-link", None, "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                 s.close_layer(Layer::MsgMenu);
                 tx.copy(url.clone());
             }));
         }
     }
-    menu::popover("msg-menu", m.place.clone(), panel, None)
+    popup::menu_popover("msg-menu", m.place.clone(), panel)
 }
 
-/// A 30 pt cell of the reactions row.
-fn cell(t: &Look, key: String, face: El) -> El {
-    col().key(key).size(30.0, 30.0).radius(6.0).center().hover(t.overlay).cursor(Cursor::Pointer).child(face)
+/// A 28 pt cell of the reactions row, labelled `label`, lit under the
+/// pointer as the menu's rows.
+fn cell(t: &Look, key: String, label: &str, face: El) -> El {
+    let k = &t.kit;
+    k.interactive(col().key(key).role("menuitem").label(label.to_owned()).size(28.0, 28.0).radius(4.0).center()).child(face)
 }
 
 /// A link's menu, at the press that opened it.
@@ -195,19 +204,19 @@ pub fn link_view(m: &LinkMenu) -> El {
     let t = Look::current();
     let open = m.url.clone();
     let copy = m.url.clone();
-    let panel = menu::panel(&t)
+    let panel = chrome::menu(&t)
         .min_w(150.0)
         // To the browser, whatever the link is, as the GPUI app's menu
         // hands it over (`cx.open_url`).
-        .child(menu::icon_row(&t, "link-menu-open", &crate::icons::GLOBE, "Open link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        .child(chrome::menu_item(&t, "link-menu-open", Some(&crate::icons::GLOBE), "Open link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::LinkMenu);
             if let Err(e) = tx.open_url(&open) {
                 log::info!("a link from its menu wasn't opened: {e}");
             }
         }))
-        .child(menu::icon_row(&t, "link-menu-copy", &crate::icons::COPY, "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        .child(chrome::menu_item(&t, "link-menu-copy", Some(t.kit.glyph.copy), "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::LinkMenu);
             tx.copy(copy.clone());
         }));
-    menu::popover("link-menu", Place::At(m.at.0, m.at.1), panel, None)
+    popup::menu_popover("link-menu", Place::At(m.at.0, m.at.1), panel)
 }

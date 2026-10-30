@@ -12,6 +12,7 @@ use crate::look::Look;
 use crate::state::Teams;
 
 /// A menu row's label.
+#[allow(dead_code)] // No caller since the kit look (Lane B); Lane Z deletes it.
 pub const MENU_TEXT: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 
 /// `el` on the glass, or the Kit's floating surface while glass is off
@@ -28,6 +29,7 @@ pub fn glass(el: El, t: &Look) -> El {
 /// the topmost layer. It arrives as the GPUI app's popovers do, coming
 /// down 4 points (`motion::pop_in`, the backdrop carrying the panel in),
 /// and goes at once.
+#[allow(dead_code)] // No caller since the kit look (Lane B); Lane Z deletes it.
 pub fn popover(key: &str, layer: Layer, panel: El) -> El {
     col()
         .key(key)
@@ -47,12 +49,14 @@ pub fn popover(key: &str, layer: Layer, panel: El) -> El {
 }
 
 /// A menu's panel: padded, on the glass.
+#[allow(dead_code)] // No caller since the kit look (Lane B); Lane Z deletes it.
 pub fn menu_panel(t: &Look) -> El {
     glass(col().padding(4.0).gap(1.0).radius(8.0), t)
 }
 
 /// A menu's row, labelled: padded, lit under the pointer. Handlers go on
 /// the result.
+#[allow(dead_code)] // No caller since the kit look (Lane B); Lane Z deletes it.
 pub fn menu_row(key: impl Into<String>, label: &str, t: &Look) -> El {
     el().key(key)
         .px(10.0)

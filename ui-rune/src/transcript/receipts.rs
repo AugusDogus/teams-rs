@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use rune::{El, TextStyle, col, row, text};
+use rune::{El, TextStyle, Vec2, col, row, text};
 use teams_model::MessageVm;
 
 use crate::look::Look;
@@ -23,8 +23,6 @@ use crate::state::{Pane, Teams};
 /// (seconds).
 const EVERY: f64 = 60.0;
 const LABEL: TextStyle = TextStyle::new(10.0, 400.0).lh(13.0);
-const HEADING: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
-const NAME: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
 /// How long the pointer rests on a Seen before its list opens, and how
 /// long the list outlasts it (the GPUI app's `seen_hover`).
 const OPEN_AFTER: Duration = Duration::from_millis(350);
@@ -242,13 +240,13 @@ impl Teams {
 }
 
 /// The time under our bubble, and its receipt beside it: Seen in the
-/// accent, the rest in the ghost colour; over a Seen in a group, the list
+/// accent's ink, the rest in the ghost colour; over a Seen in a group, the list
 /// of who has read it while the pointer is on the label.
 pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &Look) -> El {
     let foot = row().gap(6.0).items_center().child(time);
     let Some(receipt) = shown.receipt else { return foot };
     let color = match receipt {
-        Receipt::Seen => t.accent,
+        Receipt::Seen => t.accent_text,
         Receipt::Failed => t.danger,
         _ => t.ghost,
     };
@@ -263,16 +261,15 @@ pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &L
     let id = msg.to_owned();
     let rest = if shown.instant { Duration::ZERO } else { OPEN_AFTER };
     label = label
-        .cursor(rune::Cursor::Pointer)
         .on_hover_change(move |s: &mut Teams, inside, tx| {
             s.note_seen_label(pane, &id, inside);
             s.wake_for_timers(tx);
         })
         .hover_delays(rest, GRACE);
     if shown.open {
-        let entrance = if shown.instant { rune::Transition::identity() } else { crate::motion::pop_in(0.0, 4.0) };
-        let list = list(&shown.seen_by, media, t)
-            .transition(entrance)
+        // It arrives as the kit's popovers do, from its corner over the
+        // label, but not in the instant window.
+        let list = crate::reactions::popup::entrance(t, list(&shown.seen_by, media, t), Vec2::new(1.0, 1.0), shown.instant)
             .on_hover_change(move |s: &mut Teams, inside, tx| {
                 s.note_seen_list(pane, inside);
                 s.wake_for_timers(tx);
@@ -283,12 +280,14 @@ pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &L
     foot.child(label)
 }
 
-/// The "Seen by" list (the GPUI app's `render_seen_by`): on the glass,
-/// shadows and all, over the label's right edge, reaching down over the
-/// label so the pointer never leaves it on the way up.
+/// The "Seen by" list (the GPUI app's `render_seen_by`): on the kit's
+/// raised popover surface (the glass while glass is on), over the label's
+/// right edge, reaching down over the label so the pointer never leaves it
+/// on the way up.
 fn list(people: &[(String, String)], media: &Media, t: &Look) -> El {
-    let mut list = crate::menu::glass(t, col().key("seen-by-list").padding(4.0).gap(1.0).radius(8.0))
-        .child(col().px(8.0).pt(4.0).pb(2.0).child(text(format!("Seen by {}", people.len())).font(HEADING).color(t.tertiary)));
+    let k = &t.kit;
+    let mut list = crate::reactions::popup::surface(t, col().key("seen-by-list").padding(4.0).gap(1.0), k.radius.lg)
+        .child(col().px(8.0).pt(4.0).pb(2.0).child(text(format!("Seen by {}", people.len())).font(k.ty.small).color(t.tertiary)));
     for (id, name) in people {
         let picture = media.picture(&Pic::Avatar(id.clone()));
         list = list.child(
@@ -298,7 +297,7 @@ fn list(people: &[(String, String)], media: &Media, t: &Look) -> El {
                 .px(8.0)
                 .py(3.0)
                 .child(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-                .child(t.selectable_name(name).key(format!("seen-name-{id}")).font(NAME).color(t.text)),
+                .child(t.selectable_name(name).key(format!("seen-name-{id}")).font(k.ty.text_xsmall).color(t.text)),
         );
     }
     col().key("seen-by").pin(None, None, Some(0.0), Some(0.0)).pb(16.0).raise().child(list)
