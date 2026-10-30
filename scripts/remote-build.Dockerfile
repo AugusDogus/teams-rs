@@ -4,7 +4,9 @@
 # links or builds against. Rebuilt by the script when this file changes.
 # The rune app's headless runs (--snap, its tests) draw here too: on
 # lavapipe (vulkan-swrast), with the faces rune's Linux text looks for
-# (DejaVu, the Noto symbol and emoji fonts, fc-match's monospace).
+# (DejaVu, the Noto symbol and emoji fonts, fc-match's monospace), and
+# Noto Sans CJK, which Chinese, Japanese and Korean text draws with on the
+# desktop (without it they come out as boxes: spike S4).
 FROM archlinux:latest
 RUN pacman -Syu --noconfirm --needed \
     base-devel git rustup cmake meson ninja clang nasm pkgconf python \
@@ -12,7 +14,7 @@ RUN pacman -Syu --noconfirm --needed \
     gtk3 webkit2gtk-4.1 libsoup3 glib2 cairo pango gdk-pixbuf2 \
     libxkbcommon libxkbcommon-x11 wayland libx11 libxcb libxcursor libxrandr libxi libxext libxfixes \
     mesa libglvnd libdrm vulkan-icd-loader vulkan-headers vulkan-swrast spirv-headers shaderc \
-    fontconfig freetype2 harfbuzz ttf-dejavu noto-fonts noto-fonts-emoji \
+    fontconfig freetype2 harfbuzz ttf-dejavu noto-fonts noto-fonts-emoji noto-fonts-cjk \
     libyuv dbus systemd-libs libevdev hidapi ffmpeg dav1d \
     && pacman -Scc --noconfirm \
     && rustup toolchain install nightly-2026-08-05 --profile minimal -c rust-src -c rustfmt
