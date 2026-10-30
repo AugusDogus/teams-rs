@@ -40,30 +40,7 @@ const ALPHA_GAIN: f32 = 1.3;
 /// (3 sigma) to finish fading before anything clips it.
 const CHROME_PAD: f32 = TEXT_BLUR_PX * 3.;
 
-/// A stand-in name with the same shape as `name` (word lengths, case,
-/// punctuation) but different letters, fixed per name so the same person
-/// always scrambles the same way. "Augie Luebbers" → "Ulbrk Dlkppkzh"-ish.
-pub fn scramble(name: &str) -> String {
-    let mut state = name
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
-        | 1;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
-    name.chars()
-        .map(|c| match c {
-            'a'..='z' => (b'a' + (next() % 26) as u8) as char,
-            'A'..='Z' => (b'A' + (next() % 26) as u8) as char,
-            '0'..='9' => (b'0' + (next() % 10) as u8) as char,
-            c if c.is_alphabetic() => (b'a' + (next() % 26) as u8) as char,
-            c => c,
-        })
-        .collect()
-}
+pub use teams_model::streamer::scramble;
 
 /// Everything that decides what a smudge looks like, in device pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -588,19 +565,6 @@ mod tests {
         let path = out.split("src=\"").nth(1).unwrap().split('"').next().unwrap();
         let png = png_for_url(path).expect("served");
         assert_eq!(&png[1..4], b"PNG");
-    }
-
-    #[test]
-    fn scrambles_keep_shape_and_are_stable() {
-        let a = scramble("Augie Luebbers");
-        assert_eq!(a, scramble("Augie Luebbers"));
-        assert_ne!(a, "Augie Luebbers");
-        assert_eq!(a.len(), "Augie Luebbers".len());
-        assert_eq!(a.chars().nth(5), Some(' '));
-        assert!(a.chars().next().unwrap().is_ascii_uppercase());
-        assert!(a.chars().nth(1).unwrap().is_ascii_lowercase());
-        assert_ne!(scramble("Julian Ashford"), scramble("Julian Ostrosky"));
-        assert_eq!(scramble("J. (You)").matches(['.', '(', ')']).count(), 3);
     }
 
     #[test]

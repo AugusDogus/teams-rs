@@ -415,26 +415,12 @@ impl AppRoot {
         self.look().name_el(name)
     }
 
-    /// Names of everyone we know of: message senders, people in 1:1 and
-    /// unnamed group chats, resolved ids, and ourselves. Longest first so a
-    /// scan matches "Mary Restivo" before "Mary".
+    /// Names of everyone we know of (`teams_model::streamer::known_names`):
+    /// the open chat's senders and quoted authors, resolved ids, the people
+    /// in 1:1 and unnamed group chats, and ourselves.
     pub(super) fn collect_known_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        names.push(self.my_name.clone());
-        names.extend(chat!(self).messages.iter().map(|m| m.sender.clone()));
-        names.extend(chat!(self).messages.iter().filter_map(|m| m.reply.as_ref()).map(|r| r.author.clone()));
-        names.extend(self.names.values().cloned());
-        for chat in self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter()) {
-            if chat.user_id.is_some() {
-                names.push(chat.title.trim_end_matches(" (You)").to_string());
-            } else if !chat.members_label.is_empty() {
-                names.extend(chat.members_label.split(", ").map(str::to_string));
-            }
-        }
-        names.retain(|n| n.split_whitespace().count() >= 2);
-        names.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
-        names.dedup();
-        names
+        let chats = self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter());
+        teams_model::streamer::known_names(&self.my_name, &chat!(self).messages, self.names.values(), chats)
     }
 
     /// Plain text with any known person's name smudged (streamer mode);
@@ -444,32 +430,11 @@ impl AppRoot {
             return text.to_string().into_any_element();
         }
         let mut row = div().flex().flex_wrap().items_baseline();
-        let mut rest = text;
-        let mut word = String::new();
-        while !rest.is_empty() {
-            let at_boundary = word.is_empty();
-            let hit = at_boundary
-                .then(|| {
-                    self.known_names.iter().find(|n| {
-                        rest.starts_with(n.as_str())
-                            && rest[n.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric())
-                    })
-                })
-                .flatten();
-            if let Some(name) = hit {
-                row = row.child(self.name_el(name));
-                rest = &rest[name.len()..];
-                continue;
-            }
-            let c = rest.chars().next().unwrap_or(' ');
-            word.push(c);
-            rest = &rest[c.len_utf8()..];
-            if c.is_whitespace() {
-                row = row.child(std::mem::take(&mut word));
-            }
-        }
-        if !word.is_empty() {
-            row = row.child(word);
+        for piece in teams_model::streamer::pieces(text, &self.known_names) {
+            row = match piece {
+                teams_model::streamer::Piece::Word(word) => row.child(word),
+                teams_model::streamer::Piece::Name(name) => row.child(self.name_el(name)),
+            };
         }
         row.into_any_element()
     }

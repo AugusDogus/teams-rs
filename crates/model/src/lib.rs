@@ -21,6 +21,7 @@ pub mod resize;
 pub mod send;
 pub mod sheet;
 pub mod sidebar;
+pub mod streamer;
 pub mod theme;
 mod types;
 pub mod typing;
