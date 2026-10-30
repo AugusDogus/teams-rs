@@ -11,6 +11,8 @@
 //! set; `teams-rune --snap out.png --scene chat` renders a scene headless
 //! (`--list-scenes` names them).
 
+mod fonts;
+pub mod icons;
 mod look;
 pub mod mode;
 mod scenes;
@@ -41,9 +43,10 @@ pub const TITLE: &str = "Microsoft Teams (rune)";
 /// `RUST_LOG` says otherwise).
 pub const LOG_TARGETS: &[&str] = &["teams_rune", "teams_core", "teams_call", "teams_model", "teams_desktop", "teams_mcp"];
 
-/// The UI font and the monospace one, each with Noto Color Emoji named
-/// next: rune's own fallback list puts DejaVu Sans ahead of the colour
-/// font, which would draw bare emoji such as 😂 or ☕ in monochrome.
+/// The UI font and the monospace one when fontconfig names no system
+/// font ([`fonts::ui_font`]), each with Noto Color Emoji named next:
+/// rune's own fallback list puts DejaVu Sans ahead of the colour font,
+/// which would draw bare emoji such as 😂 or ☕ in monochrome.
 const FAMILIES: (&str, &str) = ("Inter, Noto Color Emoji", "Inter, Noto Color Emoji");
 
 /// The window's first state offline: the GPUI app's cache, read only, with
@@ -62,7 +65,8 @@ fn open_at_start() -> Option<String> {
 }
 
 fn spec() -> rune::AppSpec<Teams> {
-    rune::AppSpec { scenes: scenes::SCENES, families: FAMILIES, ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root) }
+    let font = fonts::ui_font();
+    rune::AppSpec { scenes: scenes::SCENES, fonts: font.files, families: font.families, ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root) }
 }
 
 fn app() -> rune::App<Teams> {
