@@ -32,10 +32,10 @@
 | Drop zone, upload card | Ours on Kit tokens: a dashed `bg_accent` frame over a first-layer card under the floating elevation; a file going up shows rune-kit's Progress (`transcript::parts::uploading`) | B |
 | Emoji, GIF pickers, who reacted, Seen by | Ours (gap G6) on `reactions::popup::surface` (the kit's raised popover recipe, the glass while glass is on); the pickers' searches the kit's plain TextInput, their cells and the hover bar's offered reactions lit as the kit's rows | B |
 | New custom emoji dialog | `chrome::Dialog` closed by `cancel_new_custom_emoji` (Escape, Close, Cancel, a press off it), which refuses while its emoji is on its way; its name the kit's TextInput, Cancel and Add (Submit, disabled while it goes) kit Buttons | B |
-| Call surface, bar, pre-join, incoming | Ours | C: IconButtons `keeps_focus`; Leave and Decline `chrome::filled(Danger)`, Accept `filled(Success)` |
-| Meeting window | Ours | C: inspector with a per-window `PaneState` synced in poll (critique 7) |
-| Recordings, recap, video | Ours | C |
-| Matting setup (offer, downloading, failed) | Ours | C: `chrome::Dialog`, Progress |
+| Call surface, bar, pre-join, incoming | A kit `SplitView` in either window (`call::view`): the title and clock in its 48 pt band (it drags the window), the stage and the bar in its rounded card, the side panel its inspector. Bar: mute, camera, share, react, Notes and Chat are kit ghost `IconButton`s (36 pt, the pressed fill while on, tooltips kept with the shortcut's keys after them), People a kit `Button` drawing the count, the chevrons narrowed kit buttons, all `chrome::keeps_focus` (out of the Tab order; Space after a click never presses one). The muted microphone is a red stand-in on the danger tint, edge and glyph; Leave `chrome::filled(Danger)` with its label; the chat's unseen count ours in the danger colour. The bar's menus are ours (`chrome::menu` rows with the kit's trailing check and its menu motion) in the window's floating layer, the camera preview and reactions on `chrome::raised`; none modal (Mute still mutes under an open one); each closes through `Teams::close_call_popover` on a press off it and on Escape (`call_key`). Pre-join: our dialog on the overlay surface with `chrome::Dialog`'s header, kit `Switch`es (the off glyph red), kit `Select`s for the devices and background (by label, a shared name told apart by " (2)"), Cancel and Join now kit `Button`s (Ghost, Submit); over the main window under the Kit's scrim, in the meeting window on its canvas (the GPUI app's). Incoming card on the floating surface, Decline and Accept `chrome::filled` red and green, coming down from the top. Tiles on the deep ground, names white over video | C (done) |
+| Meeting window | The same call surface as the main window's cover: one layout, the kit's. Each window holds the side panel in a `PaneState` of its own (`call::window::Here`, as the kit reaches a pane through a `fn(&mut Teams) -> &mut PaneState`, which can't borrow through the shared model's guard), kept with `call.ui.side` and `panel_w` by `Teams::sync_call_pane` in every poll and as a switch, a call beginning or ending changes them: a drag widens the panel in its window alone (`write_here`), the width it ends at (or a double click's reset to 380) is kept as a setting on the next poll (the call's 50 ms tick) and told to the other window, a drag past half the narrowest (150) closes the panel. Accepted: the stage loses about 5 pt of height and 10 to 18 pt of width to the band, frame and card edges; the side panel closes past half its minimum instead of stopping at 300 | C (done) |
+| Recordings, recap, video | Recording card: View recap (Submit) and Transcript (Outline) kit `Button`s, its thumbnail lit as kit rows are. Recap: our dialog as `chrome::Dialog` draws one but with a title whose names stay names (blurred in streamer mode), kit Large `Button`s, a kit `TextInput` search. Video over the window: `chrome::Dialog` with Open in browser and Download as kit `Button`s over the picture. Player buttons kit ghost `IconButton`s over the window, ours (white) on a card's dark strip; scrub and loudness ours (no Slider). Recordings view: Back and Transcribe kit `Button`s, a running transcription a kit `Progress` labelled with what it does, cards on the first layer | C (done) |
+| Matting setup (offer, downloading, failed) | `chrome::Dialog` (kept open on a press beside it; its buttons, Close and Escape close it through `close_layer`), the note as its description, kit Large `Button`s (Accept and download, Try again on Submit), a kit `Progress` for the download, the licence link in the accent's ink | C (done) |
 | Calendar, event flyout and dialog, New event | Ours, recoloured | D |
 | Settings | Ours; Appearance lists OpenCode first, the Glass switch, both font pickers | D: hokum's sections, kit Switches and SegmentedControl |
 | Viewers, Files | Ours | D |
@@ -59,12 +59,14 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Ctrl+1, Ctrl+2, Ctrl+4, Ctrl+, | Activity, chat, calendar, Settings | |
 | Ctrl+Shift+B | fold or unfold the sidebar (`is_sidebar_toggle`, from the composer too) | yes |
 | Escape | one thing closes, in `escape.rs`'s order | |
-| Space (no field focused) | play or pause the last video; never a call-bar button pressed by the pointer (`keeps_focus`) | guarded (critique 6) |
+| Space (no field focused) | play or pause the last video; never a call-bar button pressed by the pointer (`keeps_focus`) | guarded (critique 6, `labels_call`) |
 | Tab, Shift+Tab | walk the kit controls (the sidebar's toggle, filter, bell, New chat and Settings, the top bar's buttons, dialog fields and buttons); the chat and nav rows stay out of it | yes |
 | Up, Down, Home, End, Enter (our menus) | as now | |
 | Left, Right (segmented control focused) | change tab or view (Activity's tabs, the org view's) | yes |
 | Shift+F10, Menu key | the focused element's context menu | not wired: the rows are out of the Tab order and the field menu opens from the pointer |
-| Ctrl+Shift+M, Ctrl+Shift+O, Ctrl+Shift+H (in a call) | mute, camera, hang up; shown in the buttons' tooltips | tooltips |
+| Ctrl+Shift+M, Ctrl+Shift+O, Ctrl+Shift+H (in a call) | mute, camera, hang up; shown in the Mute, camera and Leave tooltips ("Mute  Ctrl+Shift+M"); the bar's buttons are out of the Tab order, so these are its keyboard | tooltips (`labels_call`) |
+| Escape (a call bar menu open, no layer or palette over it) | closes the menu (`call_key`), the call going on | yes (`labels_call`) |
+| Tab, Space, Enter (pre-join) | walk and toggle its switches and selects; Enter joins from anywhere on it but an open list | Switches and Selects |
 | Enter (pre-join) | join | |
 
 ## Motion
@@ -93,6 +95,14 @@ Rules (deadbolt's): what the hand does at speed is instant; motion only where so
 | A reaction's count | user, agent | its digits roll (RollingText, keyed by pane, message and reaction) (B) |
 | Theme or appearance change | user | instant, the whole window in one frame |
 | Spinner | app | turns; breathes under reduced motion (rune stills loops) |
+| Call side panel opens, closes, resizes | user | the call shell's inspector on the kit's disclosure spring; a drag follows the pointer (C) |
+| Call bar toggles (mute, camera, share) | user | the glyph and fill change in place, at once (C) |
+| Call bar menus (devices, camera) | user | the kit's menu motion: there the frame they open, fading out over 0.25 s (C) |
+| Camera preview, reactions over the bar | user | `chrome::raised_in`: fade and 0.96 scale from the pill (C) |
+| A reaction sent | user | rises 12 pt with a fade (`chrome::rise`) over the stage's corner, gone after three seconds (C) |
+| Incoming call card | agent | comes down 12 pt from the top with a fade on `k.motion.overlay`, leaves the same way (C) |
+| Pre-join, recap | user | the ground and panel fade on `k.motion.overlay`, as `chrome::Dialog`'s (C) |
+| Matting setup, video over the window | user | `chrome::Dialog` (C) |
 
 ## Rune gaps
 
@@ -129,6 +139,14 @@ Each stand-in names what rune-kit lacks and the upstream ask. At every bump this
 | The hover bar's offered reactions, the reaction chips, the emoji grid's cells (B) | No toolbar group, toggle chip or grid (G12) | A toggle chip |
 | The staged attachments' mask and remove discs (B) | No icon button drawn over a picture (a dark disc with white ink) | An overlay variant of IconButton |
 | `close_mentions` refocusing the box (B) | PopupList's scrim takes the press that closes it, which rune counts as a press off the focused field | A scrim that keeps focus (`preserve_focus_on_press`) |
+| The muted microphone (`call::view::muted_button`): the danger tint, edge and glyph with the kit's hover and press, 36 pt as the bar's kit buttons | `IconButton` has no danger tone (G13) | A danger `IconButton` variant |
+| The call bar's chevrons: kit ghost `IconButton`s narrowed to 22 pt | No split button | A split button (a primary press and a menu chevron) |
+| The call chat's unseen count: ours in the danger colour | `Badge` has no danger variant (G13) | A danger `Badge` |
+| The call bar's menus (`call::popovers`): ours on `chrome::menu`, not modal | A kit `Menu` is modal: the bar under it would take no presses (Mute pressed under an open menu would only close it), besides G1 to G5 | A non-modal menu option |
+| The pre-join screen's frame (`call::prejoin::view`) and the recap's (`recap::view`): ours as `chrome::Dialog` draws one | `chrome::Dialog`, like the kit's, can't take a ground of its own (the meeting window's canvas, where the screen is all the window shows) or a title that isn't words (the recap's names blurred in streamer mode, G16) | El titles and a ground on the kit Dialog (and on `chrome::Dialog`, Lane Z) |
+| Pre-join devices and background by label, a shared name told apart by " (2)" | `Select` chooses by label (G19) | Option ids |
+| The call side panel's width kept on the poll after a drag or a double click (`Teams::sync_call_pane`) | No resize-end callback on `PaneState` or `SplitView` (G11) | `on_resize_end` |
+| The video player's controls on a card's dark strip: ours, white whatever the theme | No on-media (light-on-dark) variant of `IconButton` | A variant for controls over media |
 
 Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayland file drop, the quit crash on the video-completion thread) are in `plan.md` §1.2 and the parity reports.
 
