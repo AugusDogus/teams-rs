@@ -47,8 +47,10 @@ impl Teams {
             return;
         }
         let Some(epid) = online.push_endpoint.clone() else { return };
+        // Busy while a call is up, as the GPUI app's heartbeat says.
+        let (availability, activity) = if self.m.call.call.is_some() { ("Busy", "InACall") } else { ("Available", "Available") };
         self.svc.spawn(
-            move |client| async move { client.register_presence_endpoint(&epid, "Available", "Available").await },
+            move |client| async move { client.register_presence_endpoint(&epid, availability, activity).await },
             |s: &mut Teams, result, _| s.on_presence_endpoint(result),
         );
     }

@@ -3,7 +3,9 @@
 //! (teams-model's `notify` rules, the GPUI app's `maybe_notify`), withdrawn
 //! when its chat is opened, read elsewhere or the window comes back to it,
 //! and a click on one opening its chat in the main pane and bringing the
-//! window up; Teams' sound with it, and with a meeting reminder; the unread
+//! window up; Teams' sound with it, and with a meeting reminder; Teams'
+//! call sounds (an incoming call's ring, a meeting's join and leave, a
+//! call's end) for the call's player; the unread
 //! count on the launcher icon (`update_badge`); whether anyone is at the
 //! computer, from the session's idle time (`poll_machine_idle`), which the
 //! push channel reports; and the desktop entry the shell names this copy
@@ -24,6 +26,7 @@ use teams_desktop::sound::Sound;
 use teams_model::AppView;
 use teams_model::notify::{Decision, Facts, Level, Why};
 
+use crate::call::CallSound;
 use crate::menus::NotifyLevel;
 use crate::prefs::Prefs;
 use crate::services::{Backend, Role};
@@ -69,6 +72,8 @@ pub struct Desktop {
     pub notifier: Option<Box<dyn Notifier>>,
     /// Teams' notification sound, once read or fetched.
     sound: Option<Arc<Sound>>,
+    /// Teams' call sounds, each once read or fetched.
+    call_sounds: HashMap<CallSound, Arc<Sound>>,
     /// The count the launcher's badge last showed.
     badge_shown: Option<u64>,
     /// The session's idle time as the desktop last told it; `None` when it
@@ -121,6 +126,7 @@ impl Teams {
             self.svc.desktop.notifier = Some(Box::new(notifier));
         }
         self.load_notification_sound();
+        self.load_call_sounds();
         self.poll_machine_idle();
     }
 
@@ -336,6 +342,50 @@ impl Teams {
         }
     }
 
+    /// Teams' call sounds (the GPUI app's `load_call_sounds`): each read
+    /// from the cache, else fetched once and kept there, then handed to
+    /// the call's player. Only the live copy starts this.
+    fn load_call_sounds(&mut self) {
+        for (name, url) in teams_desktop::sound::CALL_SOUNDS {
+            let Some(sound) = CALL_SOUND_KINDS.into_iter().find(|s| s.name() == name) else { continue };
+            let file = format!("sound-{name}.mp3");
+            if let Some(bytes) = store::load_image(&file) {
+                self.call_sound_read(sound, bytes);
+                continue;
+            }
+            self.svc.spawn(
+                move |client| async move { client.fetch_public(url).await },
+                move |s: &mut Teams, result, _| {
+                    match result {
+                        Ok(bytes) => {
+                            store::save_image(&file, &bytes);
+                            s.call_sound_read(sound, bytes);
+                        }
+                        Err(e) => log::warn!("call sound {name} not fetched ({e:#}); calls go without it"),
+                    }
+                    false
+                },
+            );
+        }
+    }
+
+    /// A call sound read: decoded, its length kept (the ring's times its
+    /// repeat), and the call's player made again over every sound read.
+    fn call_sound_read(&mut self, sound: CallSound, bytes: Vec<u8>) {
+        let decoded = match Sound::from_mp3(bytes) {
+            Ok(decoded) => decoded,
+            Err(e) => return log::warn!("call sound {} unreadable ({e:#}); calls go without it", sound.name()),
+        };
+        self.m.call.sounds.lengths.insert(sound, decoded.duration().as_secs_f64());
+        self.svc.desktop.call_sounds.insert(sound, Arc::new(decoded));
+        let sounds = self.svc.desktop.call_sounds.clone();
+        self.m.call.sounds.player = Some(Box::new(move |sound| {
+            if let Some(s) = sounds.get(&sound) {
+                s.play();
+            }
+        }));
+    }
+
     /// A meeting reminder's sound: the notification sound (Teams' set has
     /// no reminder chime), unless sounds are off or the user is on Do not
     /// disturb. Only the live copy.
@@ -348,6 +398,9 @@ impl Teams {
         }
     }
 }
+
+/// Every call sound, for its name among teams-desktop's.
+const CALL_SOUND_KINDS: [CallSound; 4] = [CallSound::Ring, CallSound::MeetingJoin, CallSound::MeetingLeave, CallSound::CallEnded];
 
 /// The level set here for channel `conv` (its own, else its team's), as
 /// the GPUI app's `channel_level`.
