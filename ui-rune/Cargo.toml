@@ -1,0 +1,50 @@
+# Per-package rustflags in the profiles below (nightly, which the repo
+# root's rust-toolchain.toml pins).
+cargo-features = ["profile-rustflags"]
+
+[package]
+name = "teams-rune"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "The Teams client's UI on rune, beside the GPUI one until it takes over"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "27e9745df15c83be7b0ba225c9f9f10c892a157e", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "27e9745df15c83be7b0ba225c9f9f10c892a157e", features = ["markdown"] }
+teams-core = { path = "../crates/core" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+# A workspace of its own, which the root one excludes: rune's dependencies
+# and gpui's never share a Cargo.lock or a target/.
+[workspace]
+
+# The root workspace's profiles, which a workspace of its own doesn't
+# inherit (see the root Cargo.toml for the measurements behind them).
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release.package.teams-rune]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+[profile.release.package.teams-core]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+[profile.dev.package.teams-rune]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-core]
+opt-level = 0
+debug = "line-tables-only"

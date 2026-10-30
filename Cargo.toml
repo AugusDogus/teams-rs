@@ -96,8 +96,9 @@ members = ["crates/core", "crates/model", "crates/call", "crates/probes", "crate
 # its own (see crates/matting-nv).
 default-members = [".", "crates/core", "crates/model", "crates/call", "crates/probes", "crates/slimcv"]
 # The vendored zed and gpui-component trees are their own workspaces; path
-# dependencies under our root would otherwise be pulled in as members.
-exclude = ["vendor"]
+# dependencies under our root would otherwise be pulled in as members. So is
+# ui-rune, the rune app, with its own Cargo.lock and target/.
+exclude = ["vendor", "ui-rune"]
 
 # Every crate's dependencies, named once here.
 [workspace.dependencies]
