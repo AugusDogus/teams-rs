@@ -707,7 +707,7 @@ impl AppRoot {
     pub(super) fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let title: AnyElement = match self.view {
-            AppView::Calendar => self.cal_title().into_any_element(),
+            AppView::Calendar => div().flex_none().child(self.cal_title()).into_any_element(),
             AppView::Activity => "Activity".into_any_element(),
             AppView::Recordings => "Recordings".into_any_element(),
             AppView::Chat => match chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
@@ -751,6 +751,9 @@ impl AppRoot {
                     .id("topbar-drag")
                     .flex_1()
                     .min_w_0()
+                    // The calendar's title keeps its width beside the
+                    // controls; the space after them moves the window.
+                    .when(self.view == AppView::Calendar, |d| d.flex_none())
                     .h_full()
                     .flex()
                     .items_center()
@@ -882,40 +885,104 @@ impl AppRoot {
                         .on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))),
                 )
                 .child(div().w(px(8.)))
-                .child(pill("cal-ww", "Work week", self.cal_view == CalView::WorkWeek).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.cal_view = CalView::WorkWeek;
-                        this.load_calendar(cx);
-                        this.scroll_cal_to_morning(cx);
-                        cx.notify();
-                    }),
-                ))
-                .child(pill("cal-w", "Week", self.cal_view == CalView::Week).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.cal_view = CalView::Week;
-                        this.load_calendar(cx);
-                        this.scroll_cal_to_morning(cx);
-                        cx.notify();
-                    },
-                )))
-                .child(pill("cal-m", "Month", self.cal_view == CalView::Month).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.cal_view = CalView::Month;
-                        this.load_calendar(cx);
-                        cx.notify();
-                    },
-                )))
-                .child(div().w(px(8.)))
-                .child(pill("cal-new", "New meeting", false).on_click(cx.listener(|this, _, window, cx| this.open_new_event(window, cx))))
-                .when(!self.graph_calendars.is_empty(), |d| {
-                    d.child(div().w(px(8.))).child(pill("cal-list", "Calendars", self.calendars_menu.is_some()).on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                            this.calendars_menu = Some(e.position);
-                            cx.notify();
-                        }),
-                    ))
+                .child({
+                    // The views as one segmented control, the one shown
+                    // raised in it.
+                    let mut views = h_flex().p(px(2.)).gap(px(2.)).rounded(px(8.)).bg(t.overlay);
+                    for (id, label, view) in [("cal-d", "Day", CalView::Day), ("cal-ww", "Work week", CalView::WorkWeek), ("cal-w", "Week", CalView::Week), ("cal-m", "Month", CalView::Month)] {
+                        let on = self.cal_view == view;
+                        views = views.child(
+                            div()
+                                .id(id)
+                                .px(px(9.))
+                                .h(px(22.))
+                                .rounded(px(6.))
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .cursor_pointer()
+                                .when(on, |d| d.bg(t.sidebar_item_background).text_color(t.text).shadow_sm())
+                                .when(!on, |d| d.text_color(t.text_secondary).hover(|d| d.text_color(t.text)))
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.cal_view == view {
+                                        return;
+                                    }
+                                    this.cal_view = view;
+                                    this.load_calendar(cx);
+                                    if view != CalView::Month {
+                                        this.scroll_cal_to_morning(cx);
+                                    }
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    views
                 })
+                .child(div().w(px(8.)))
+                .child(
+                    div()
+                        .id("cal-new")
+                        .pl(px(7.))
+                        .pr(px(10.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(px(12.5))
+                        .text_color(t.text_secondary)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
+                        .child(icon("plus", 13., t.text_secondary))
+                        .child("New")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_new_event(window, cx))),
+                )
+                .when(!self.graph_calendars.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .id("cal-list")
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .when(self.calendars_menu.is_some(), |d| d.bg(t.sidebar_item_background))
+                            .hover(|d| d.bg(t.sidebar_item_background))
+                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Calendars").build(window, cx))
+                            .child(icon("sliders", 14., t.text_secondary))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                                    this.calendars_menu = Some(e.position);
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                })
+                .child(
+                    div()
+                        .id("topbar-drag-rest")
+                        .flex_1()
+                        .h_full()
+                        .on_double_click(cx.listener(|_, _, window, cx| {
+                            if cfg!(target_os = "macos") {
+                                window.titlebar_double_click();
+                            } else {
+                                window.zoom_window();
+                            }
+                            cx.notify();
+                        }))
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = true))
+                        .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = false))
+                        .on_mouse_move(cx.listener(|this, _, window, cx| {
+                            if this.titlebar_move_armed {
+                                this.titlebar_move_armed = false;
+                                Self::begin_window_move(window, cx);
+                            }
+                        })),
+                )
             })
             .child(window_controls(window, cx))
     }

@@ -1170,6 +1170,32 @@ pub struct DriveEntry {
     pub child_count: u64,
 }
 
+/// The working week: the days worked, and the minutes of the day work
+/// starts and ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkingHours {
+    pub days: Vec<chrono::Weekday>,
+    pub start_min: u32,
+    pub end_min: u32,
+}
+
+impl WorkingHours {
+    /// From Graph's `workingHours` (`daysOfWeek`, `startTime` and
+    /// `endTime` as "08:00:00.0000000").
+    pub fn from_graph(v: &serde_json::Value) -> Option<Self> {
+        let minutes = |key: &str| {
+            let t = v.get(key)?.as_str()?;
+            let mut parts = t.split(':');
+            let h: u32 = parts.next()?.parse().ok()?;
+            let m: u32 = parts.next()?.parse().ok()?;
+            (h <= 24 && m < 60).then_some(h * 60 + m)
+        };
+        let days = v.get("daysOfWeek")?.as_array()?.iter().filter_map(|d| d.as_str()?.parse::<chrono::Weekday>().ok()).collect();
+        let (start_min, end_min) = (minutes("startTime")?, minutes("endTime")?);
+        (start_min < end_min).then_some(Self { days, start_min, end_min })
+    }
+}
+
 /// A OneDrive item as the drive API describes it.
 #[derive(Debug, Clone)]
 pub struct DriveItemInfo {
@@ -1198,4 +1224,18 @@ pub struct UploadedFile {
     pub unique_id: String,
     pub site_id: String,
     pub mime: Option<String>,
+}
+
+#[cfg(test)]
+mod working_hours_tests {
+    use super::WorkingHours;
+
+    #[test]
+    fn working_hours_read_from_outlook_settings() {
+        let v = serde_json::json!({ "daysOfWeek": ["monday", "tuesday", "friday"], "startTime": "08:30:00.0000000", "endTime": "17:00:00.0000000", "timeZone": { "name": "Central Standard Time" } });
+        let w = WorkingHours::from_graph(&v).expect("hours");
+        assert_eq!(w.days, vec![chrono::Weekday::Mon, chrono::Weekday::Tue, chrono::Weekday::Fri]);
+        assert_eq!((w.start_min, w.end_min), (510, 1020));
+        assert!(WorkingHours::from_graph(&serde_json::json!({ "daysOfWeek": [], "startTime": "17:00:00", "endTime": "08:00:00" })).is_none());
+    }
 }

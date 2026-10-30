@@ -1459,6 +1459,15 @@ impl TeamsClient {
         Ok(())
     }
 
+    /// The working week as Outlook's settings give it (the days, and the
+    /// hours each day, in the mailbox's time zone, which is taken to be
+    /// this computer's).
+    pub async fn working_hours(&self) -> Result<crate::api::models::WorkingHours> {
+        let text = self.graph_get("me/mailboxSettings/workingHours").await?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("parsing the working hours")?;
+        crate::api::models::WorkingHours::from_graph(&v).context("the working hours name no days or times")
+    }
+
     /// Every calendar we can see: ours, plus shared ones (a department's).
     pub async fn graph_calendars(&self) -> Result<Vec<crate::api::models::GraphCalendar>> {
         let text = self.graph_get("me/calendars?$select=id,name,owner,isDefaultCalendar,canEdit&$top=50").await?;

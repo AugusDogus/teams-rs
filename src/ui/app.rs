@@ -283,13 +283,15 @@ struct EventVm {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CalView {
+    Day,
     WorkWeek,
     Week,
     Month,
 }
 
-/// Height of one hour row in the calendar time grid.
-const HOUR_H: f32 = 48.0;
+/// Height of one hour row in the calendar time grid: a half-hour
+/// meeting has room for its title and its time.
+const HOUR_H: f32 = 64.0;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 
@@ -962,6 +964,10 @@ pub struct AppRoot {
     cal_view: CalView,
     /// The week's all-day band shows every lane, not just the first six.
     cal_allday_expanded: bool,
+    /// The working week from Outlook's settings, for the time grid to
+    /// hatch the hours outside it; asked for once, with the first load.
+    cal_work: Option<crate::api::models::WorkingHours>,
+    cal_work_asked: bool,
     cal_anchor: chrono::NaiveDate,
     /// A gesture on the time grid: blocking out a window, or stretching
     /// one of our events by an edge.
@@ -2254,6 +2260,8 @@ impl AppRoot {
             events: Vec::new(),
             cal_view: CalView::WorkWeek,
             cal_allday_expanded: false,
+            cal_work: None,
+            cal_work_asked: false,
             cal_anchor: chrono::Local::now().date_naive(),
             cal_drag: None,
             cal_just_dragged: false,

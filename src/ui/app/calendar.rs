@@ -6,6 +6,7 @@ impl AppRoot {
         use chrono::{Datelike, Duration};
         let a = self.cal_anchor;
         match self.cal_view {
+            CalView::Day => (a, a + Duration::days(1)),
             CalView::WorkWeek => {
                 let monday = a - Duration::days(a.weekday().num_days_from_monday() as i64);
                 (monday, monday + Duration::days(5))
@@ -25,6 +26,16 @@ impl AppRoot {
     }
 
     pub(super) fn load_calendar(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.cal_work_asked, true) {
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.working_hours().await }, |this, result, cx| match result {
+                Ok(hours) => {
+                    this.cal_work = Some(hours);
+                    cx.notify();
+                }
+                Err(e) => log::warn!("calendar: the working hours: {e:#}"),
+            });
+        }
         let (start_d, end_d) = self.cal_range();
         // The range's days are local: ask from local midnight (as the
         // official client does), not UTC midnight, which is the evening
@@ -201,6 +212,7 @@ impl AppRoot {
     pub(super) fn cal_shift(&mut self, forward: bool, cx: &mut Context<Self>) {
         use chrono::{Datelike, Duration};
         let delta = match self.cal_view {
+            CalView::Day => Duration::days(1),
             CalView::WorkWeek | CalView::Week => Duration::days(7),
             CalView::Month => {
                 // Jump roughly a month by moving to the 15th ± ~30 days.
@@ -1261,6 +1273,7 @@ impl AppRoot {
                 .overflow_y_scroll()
                 .child(self.render_month_grid(start, cx))
                 .into_any_element(),
+            CalView::Day => self.render_time_grid(start, 1, cx).into_any_element(),
             CalView::WorkWeek => self.render_time_grid(start, 5, cx).into_any_element(),
             CalView::Week => self.render_time_grid(start, 7, cx).into_any_element(),
         }
@@ -1284,17 +1297,11 @@ impl AppRoot {
     }
 
     pub(super) fn cal_title(&self) -> String {
-        let (start, _) = self.cal_range();
+        let (start, end) = self.cal_range();
         match self.cal_view {
             CalView::Month => self.cal_anchor.format("%B %Y").to_string(),
-            CalView::WorkWeek => {
-                let end = start + chrono::Duration::days(4);
-                format!("{} – {}", start.format("%b %-d"), end.format("%b %-d, %Y"))
-            }
-            CalView::Week => {
-                let end = start + chrono::Duration::days(6);
-                format!("{} – {}", start.format("%b %-d"), end.format("%b %-d, %Y"))
-            }
+            CalView::Day => start.format("%a, %b %-d, %Y").to_string(),
+            CalView::WorkWeek | CalView::Week => span_title(start, end - chrono::Duration::days(1)),
         }
     }
 
@@ -1504,23 +1511,22 @@ impl AppRoot {
 
         // ---- Time body ----
         let range_has_today = (0..days).any(|i| start + Duration::days(i) == today);
+        // Each hour's label sits on its line (midnight's, at the very top,
+        // goes without).
         let mut gutter = v_flex().w(px(GUTTER_W)).flex_none().relative();
         for h in 0..24u32 {
             gutter = gutter.child(
-                div()
-                    .h(px(HOUR_H))
-                    .w_full()
-                    .flex()
-                    .justify_end()
-                    .items_start()
-                    .pr_2()
-                    .pt(px(2.))
-                    .child(
+                div().relative().h(px(HOUR_H)).w_full().when(h > 0, |d| {
+                    d.child(
                         div()
+                            .absolute()
+                            .top(px(-7.))
+                            .right(px(8.))
                             .text_size(px(10.))
                             .text_color(t.text_tertiary)
                             .child(format_hour(h)),
-                    ),
+                    )
+                }),
             );
         }
 
@@ -1544,6 +1550,11 @@ impl AppRoot {
             );
         }
 
+        // The organizers' ids by name, for their pictures: looked up once
+        // for the names the range's events carry.
+        let organizers: std::collections::HashSet<&str> = self.events.iter().filter(|e| !e.all_day && !e.organizer.is_empty()).map(|e| e.organizer.as_str()).collect();
+        let organizer_ids: HashMap<&str, &str> =
+            self.names.iter().filter(|(_, name)| organizers.contains(name.as_str())).map(|(id, name)| (name.as_str(), id.as_str())).collect();
         let mut grid = h_flex().w_full().items_start().relative().child(gutter);
         for i in 0..days {
             let day = start + Duration::days(i);
@@ -1569,15 +1580,28 @@ impl AppRoot {
             if let Some(zone) = self.cal_col_zones.get(col_ix) {
                 col = col.child(zone_recorder(zone));
             }
-            // Hour gridlines.
+            // Outside the working day, hatched: before and after its
+            // hours, and all of a day not worked.
+            if let Some(work) = &self.cal_work {
+                use chrono::Datelike as _;
+                let hatch = gpui::pattern_slash(t.border.opacity(0.55), 1.5, 7.0);
+                let spans: Vec<(u32, u32)> =
+                    if work.days.contains(&day.weekday()) { vec![(0, work.start_min), (work.end_min, 24 * 60)] } else { vec![(0, 24 * 60)] };
+                for (from, to) in spans.into_iter().filter(|(a, b)| a < b) {
+                    col = col.child(div().absolute().left_0().right_0().top(px(from as f32 / 60. * HOUR_H)).h(px((to - from) as f32 / 60. * HOUR_H)).bg(hatch));
+                }
+            }
+            // Hour gridlines, and a fainter one at each half hour.
             let mut lines = v_flex().absolute().inset_0();
             for _ in 0..24 {
                 lines = lines.child(
                     div()
+                        .relative()
                         .h(px(HOUR_H))
                         .w_full()
                         .border_t_1()
-                        .border_color(t.border),
+                        .border_color(t.border)
+                        .child(div().absolute().left_0().right_0().top(px(HOUR_H / 2.)).h(px(1.)).bg(t.border.opacity(0.4))),
                 );
             }
             col = col.child(lines);
@@ -1619,8 +1643,12 @@ impl AppRoot {
             for (lane, lanes, (sf, ef, e)) in lay_out_lanes(&timed) {
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
-                let at = Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes };
-                col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active));
+                let at = Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, narrow: days >= 7 || lanes > 1 };
+                let avatar = (!e.organizer.is_empty()).then(|| {
+                    let id = organizer_ids.get(e.organizer.as_str()).copied();
+                    self.look().avatar_el(&self.shown_name(&e.organizer), id.unwrap_or(&e.organizer), id, 16.)
+                });
+                col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active, avatar));
             }
             // The window being blocked out.
             if let Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }) = &self.cal_drag {
@@ -1878,39 +1906,87 @@ struct Placement {
     height: f32,
     lane: usize,
     lanes: usize,
+    /// Its column is narrow (a full week, or events side by side): the
+    /// title has the room, and the time is the start alone.
+    narrow: bool,
 }
 
+/// The mark before an event's title: a filled tick once it is settled
+/// (ours, or accepted), a hollow one while tentative, a ring while it
+/// waits on our answer.
+fn rsvp_mark(e: &EventVm, hue: Hsla, t: &Theme) -> AnyElement {
+    let ring = div().flex_none().size(px(13.)).rounded_full().flex().items_center().justify_center();
+    match e.response.as_deref() {
+        Some("Accepted") | Some("Organizer") => ring.bg(hue).child(icon("check", 9., t.canvas)).into_any_element(),
+        Some("TentativelyAccepted") => ring.border_1().border_color(hue).child(icon("check", 9., hue)).into_any_element(),
+        _ => ring.border_1().border_color(hue.opacity(0.8)).into_any_element(),
+    }
+}
+
+/// An event's card in its day column: its RSVP mark and title, then as
+/// height allows its place and its time, and the organizer's picture.
 /// `ours` names the day column when the event is ours to stretch by its
-/// edges; `active` draws it as the one being stretched.
-fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool) -> AnyElement {
-    let Placement { top, height, lane, lanes } = at;
+/// edges (a grip shows on hover); `active` draws it as the one being
+/// stretched or carried, its time reading where it is going.
+fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
+    let Placement { top, height, lane, lanes, narrow } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
-    let mut bg = hue;
-    bg.a = if active { 0.32 } else { 0.16 };
-    let time = e
-        .start
-        .map(|s| s.format("%-I:%M %p").to_string())
-        .unwrap_or_default();
-    let subtitle = if e.online {
-        "Microsoft Teams".to_string()
-    } else {
-        e.location.clone()
+    let fill = hue.opacity(if active { 0.30 } else { 0.15 });
+    let edge = hue.opacity(if active { 0.95 } else { 0.42 });
+    let range = match (e.start, e.end) {
+        (Some(s), _) if narrow => s.format("%-I:%M %p").to_string(),
+        (Some(s), Some(en)) => {
+            let same_half = s.format("%p").to_string() == en.format("%p").to_string();
+            format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
+        }
+        (Some(s), None) => s.format("%-I:%M %p").to_string(),
+        _ => String::new(),
     };
-    let compact = height < 34.0;
+    let place = if e.online && e.location.is_empty() { "Microsoft Teams".to_string() } else { e.location.clone() };
+    // Rows as the card's height has room: the title alone (its start
+    // beside it), then the place, then the time along the bottom.
+    let one_row = height < 40.0;
+    let shows_place = height >= 60.0 && !place.is_empty();
+    let shows_time = height >= 40.0;
     let ev = e.clone();
     let grips_app = app.clone();
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
-    v_flex()
-        .id(SharedString::from(format!("evb-{}", e.id)))
-        .absolute()
-        .top(px(top))
-        .left(gpui::relative(lane as f32 / lanes))
-        .w(gpui::relative(1.0 / lanes))
-        .h(px(height))
+    let group = SharedString::from(format!("evb-{}", e.id));
+    let title_row = h_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(5.))
+        .child(rsvp_mark(e, hue, t))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .map(|d| clip_name(d, streamer))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child(title_el(&e.subject, streamer)),
+        )
+        .when(one_row && !narrow, |d| {
+            d.child(div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
+        });
+    let card = v_flex()
+        .id(group.clone())
+        .group(group.clone())
+        .relative()
+        .size_full()
         .overflow_hidden()
         .cursor_pointer()
+        .rounded(px(6.))
+        .bg(fill)
+        .border_1()
+        .border_color(edge)
+        .hover(|d| d.border_color(hue.opacity(0.75)))
+        .px(px(6.))
+        .py(px(if one_row { 2. } else { 4. }))
+        .when(one_row, |d| d.justify_center())
         // A double-click's second press can land before the flyout from the
         // first has painted; take it here as well as at the flyout's scrim.
         // A single press on one of ours picks it up to move.
@@ -1936,46 +2012,37 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
-        .px_1()
-        .py(px(1.))
-        .rounded(px(5.))
-        .bg(bg)
-        .border_l_2()
-        .border_color(hue)
-        .child(
-            div()
-                .map(|d| clip_name(d, streamer))
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text)
-                .child(title_el(&e.subject, streamer)),
-        )
-        .when(!compact, |d| {
-            d.child(
-                div()
-                    .truncate()
-                    .text_size(px(10.))
-                    .text_color(t.text_secondary)
-                    .child(if subtitle.is_empty() {
-                        time.clone()
-                    } else {
-                        format!("{} · {}", time, subtitle)
-                    }),
+        .child(title_row)
+        .when(shows_place, |d| {
+            d.child(div().pl(px(18.)).truncate().text_size(px(10.5)).text_color(t.text_secondary).child(place))
+        })
+        .when(shows_time, |d| {
+            d.child(div().flex_1()).child(
+                h_flex()
+                    .w_full()
+                    .gap(px(4.))
+                    .child(div().flex_1().min_w_0().pl(px(18.)).truncate().text_size(px(10.5)).text_color(t.text_secondary).child(range))
+                    .children(avatar),
             )
         })
         .when_some(ours, |d, col| {
-            // Thin grips along the top and bottom edges: a press on one
-            // starts stretching the event, and is the grip's alone.
+            // Grips along the top and bottom edges: a press on one starts
+            // stretching the event, and is the grip's alone. The bottom one
+            // shows as a bar while the card is hovered.
             let grip = |id: String, top: bool, ev: EventVm, app: Entity<AppRoot>| {
                 div()
                     .id(SharedString::from(id))
                     .absolute()
                     .left_0()
                     .right_0()
-                    .h(px(6.))
+                    .h(px(7.))
                     .when(top, |d| d.top_0())
                     .when(!top, |d| d.bottom_0())
+                    .flex()
+                    .justify_center()
+                    .items_center()
                     .cursor(gpui::CursorStyle::ResizeUpDown)
+                    .when(!top, |d| d.child(div().w(px(18.)).h(px(3.)).rounded_full().bg(t.text_secondary.opacity(0.0)).group_hover(group.clone(), |d| d.bg(t.text_secondary.opacity(0.7)))))
                     .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         app.update(cx, |this, cx| this.begin_cal_resize(&ev, col, top, cx));
@@ -1983,8 +2050,31 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             };
             d.child(grip(format!("evg-t-{}", e.id), true, e.clone(), grips_app.clone()))
                 .child(grip(format!("evg-b-{}", e.id), false, e.clone(), grips_app.clone()))
-        })
+        });
+    // The lane's box, the card inset in it so neighbours never touch.
+    div()
+        .absolute()
+        .top(px(top + 1.))
+        .left(gpui::relative(lane as f32 / lanes))
+        .w(gpui::relative(1.0 / lanes))
+        .h(px((height - 2.).max(16.)))
+        .px(px(2.))
+        .child(card)
         .into_any_element()
+}
+
+/// A week's dates as briefly as they read: "Oct 26 – 30, 2026", or
+/// "Oct 26 – Nov 1, 2026" across a month, "Dec 28, 2026 – Jan 1, 2027"
+/// across a year.
+fn span_title(first: chrono::NaiveDate, last: chrono::NaiveDate) -> String {
+    use chrono::Datelike as _;
+    if first.year() != last.year() {
+        format!("{} – {}", first.format("%b %-d, %Y"), last.format("%b %-d, %Y"))
+    } else if first.month() != last.month() {
+        format!("{} – {}", first.format("%b %-d"), last.format("%b %-d, %Y"))
+    } else {
+        format!("{} – {}", first.format("%b %-d"), last.format("%-d, %Y"))
+    }
 }
 
 /// "9:15 AM" for a minute of the day.
@@ -2040,6 +2130,14 @@ fn minutes_into(day: chrono::NaiveDate, at: chrono::NaiveDateTime) -> i64 {
 #[cfg(test)]
 mod lane_tests {
     use super::lay_out_lanes;
+
+    #[test]
+    fn a_week_is_titled_as_briefly_as_it_reads() {
+        let d = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).expect("date");
+        assert_eq!(super::span_title(d(2026, 10, 26), d(2026, 10, 30)), "Oct 26 – 30, 2026");
+        assert_eq!(super::span_title(d(2026, 10, 26), d(2026, 11, 1)), "Oct 26 – Nov 1, 2026");
+        assert_eq!(super::span_title(d(2026, 12, 28), d(2027, 1, 1)), "Dec 28, 2026 – Jan 1, 2027");
+    }
 
     #[test]
     fn overlapping_events_share_lanes_and_clusters_reset() {
