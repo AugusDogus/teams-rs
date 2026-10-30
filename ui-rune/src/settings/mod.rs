@@ -416,6 +416,7 @@ impl Teams {
             Toggle::AlwaysActive => self.report_activity(true),
             Toggle::RichText => self.set_composer_rich_text(on),
             Toggle::MeetingReminders if on => self.reminders_turned_on(),
+            Toggle::RecordCalls if on => self.record_calls_turned_on(),
             // The live copy's server starts or stops with it.
             Toggle::McpServer if on => self.start_mcp(),
             Toggle::McpServer => self.stop_mcp(),

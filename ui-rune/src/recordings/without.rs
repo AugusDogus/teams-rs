@@ -24,6 +24,8 @@ impl Teams {
 
     pub fn recordings_started(&mut self) {}
 
+    pub fn record_calls_turned_on(&mut self) {}
+
     pub fn tick_recordings(&mut self) -> bool {
         false
     }

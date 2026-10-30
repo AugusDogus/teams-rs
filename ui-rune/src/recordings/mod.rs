@@ -434,6 +434,17 @@ impl Teams {
     }
 }
 
+impl Teams {
+    /// Recording calls turned on in Settings: the live copy fetches the
+    /// speech model now, not when the first call ends (the GPUI app's
+    /// `toggle_record_calls_pref`); never a test copy.
+    pub fn record_calls_turned_on(&mut self) {
+        if catches_up(self.svc.live(), true, std::env::var_os("TEAMS_NO_PERSIST").is_some()) {
+            transcribe::fetch_model();
+        }
+    }
+}
+
 /// Whether the live copy, recording calls, catches up at start: the
 /// transcripts the GPUI app left unmade (it closed before one was), and the
 /// speech model (the GPUI app's start). Never a test copy
