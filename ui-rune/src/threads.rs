@@ -1,0 +1,302 @@
+//! A channel post's thread, as the GPUI app's (`src/ui/app/threads.rs`,
+//! `pane.rs`'s `set_open_thread`, `follow.rs`): the panel beside the
+//! channel holding the chain's own conversation (`<channel>;messageid=<root>`)
+//! in the thread pane, which the service serves and takes replies on like
+//! any other, so the panel is a transcript and a composer like every
+//! chat's, under a header with Follow and a close. The "N replies" pill
+//! under a post and Reply on a post open it; Escape closes it last of
+//! Escape's steps; the channel opening another conversation closes it.
+//! Its left edge drags it between teams-model's limits (`SidePanel::Thread`),
+//! never so wide the channel beside it is narrower than 400 pt; a window
+//! too narrow for both gives the thread the whole area. The width starts
+//! at prefs.json's and lasts as long as the window, which never writes it.
+//!
+//! Following a thread is a change on the service, through the write gate
+//! (an observer's is held, the notice saying so); opening a followed
+//! thread marks its replies read there, which an observer leaves alone.
+
+use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, el, icon, row, text};
+use teams_core::api::Change;
+use teams_model::resize::SidePanel;
+
+use crate::icons;
+use crate::look::{self, Look};
+use crate::state::{Pane, Teams};
+use crate::transcript;
+
+/// The narrowest the channel's transcript is drawn beside the thread
+/// panel: room for the composer's buttons and a line of text (the GPUI
+/// app's `MAIN_BESIDE_THREAD_MIN_W`).
+pub const MAIN_BESIDE_THREAD_MIN_W: f32 = 400.0;
+
+const FOLLOW: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+
+/// The thread conversation of post `root` in `channel`.
+pub fn thread_conv(channel: &str, root: &str) -> String {
+    format!("{channel};messageid={root}")
+}
+
+/// The panel's width at rest: prefs.json's, within the panel's limits.
+pub fn resting_width(prefs_w: f32) -> f32 {
+    let (lo, hi) = SidePanel::Thread.bounds();
+    prefs_w.clamp(lo, hi)
+}
+
+/// Whether the thread takes the whole chat area `area_w` wide: too narrow
+/// for the panel `panel_w` wide and a usable transcript beside it (the
+/// GPUI app's `thread_takes_the_area`).
+pub fn takes_the_area(area_w: f32, panel_w: f32) -> bool {
+    area_w > 0.0 && area_w - panel_w < MAIN_BESIDE_THREAD_MIN_W
+}
+
+impl Teams {
+    /// The root of the thread open beside the channel, if one is.
+    pub fn thread_root(&self) -> Option<&str> {
+        self.open_id(Pane::Thread)?.split_once(";messageid=").map(|(_, root)| root)
+    }
+
+    /// Whether the thread panel is open.
+    pub fn thread_open(&self) -> bool {
+        self.open_id(Pane::Thread).is_some()
+    }
+
+    /// Open the thread of post `root` of the channel open in the main pane
+    /// in the panel beside it (the GPUI app's `set_open_thread(Some)`): its
+    /// cached messages at once, then its newest page, its composer taking
+    /// the keyboard. Only a channel's posts have threads (their messages
+    /// name their root), so that is what `root` is one of.
+    pub fn open_thread(&mut self, root: &str) {
+        let Some(channel) = self.open_id(Pane::Main).map(str::to_owned) else { return };
+        let conv = thread_conv(&channel, root);
+        self.composer_mut(Pane::Main).edit.focused = false;
+        self.focus_composer(Pane::Thread);
+        if self.open_id(Pane::Thread) == Some(conv.as_str()) {
+            return;
+        }
+        self.open(Pane::Thread, &conv, Some("Thread".to_owned()));
+        self.load_messages(Pane::Thread, false);
+    }
+
+    /// The "N replies" pill under post `root`: its thread opens, landing
+    /// at its newest reply, and when we follow it, its replies are read
+    /// (the GPUI app's pill).
+    pub fn open_thread_from_pill(&mut self, root: &str, tx: &mut Tx) {
+        self.open_thread(root);
+        tx.scroll_to_bottom_instant(Pane::Thread.transcript_key());
+        self.mark_thread_read_if_followed(root);
+    }
+
+    /// Close the thread panel (the GPUI app's `set_open_thread(None)`): its
+    /// composer's text goes to the drafts and what it staged is kept for
+    /// the thread, as any chat left; the channel's box takes the keyboard
+    /// back when the thread's had it.
+    pub fn close_thread(&mut self) {
+        if !self.thread_open() {
+            return;
+        }
+        let had_keyboard = self.composer(Pane::Thread).edit.focused;
+        self.stash_composer(Pane::Thread);
+        let p = &mut self.m.panes[Pane::Thread.ix()];
+        p.conv = None;
+        p.rev += 1;
+        let c = self.composer_mut(Pane::Thread);
+        c.set_text("");
+        c.edit.focused = false;
+        c.picker = None;
+        c.note = None;
+        self.ui.reacts.hover[Pane::Thread.ix()] = None;
+        self.ui.transcript.jumps[Pane::Thread.ix()] = None;
+        if had_keyboard {
+            self.return_keyboard();
+        }
+    }
+
+    /// The main pane is leaving its conversation for another: the thread
+    /// panel and the Files tab go with the channel (the GPUI app's
+    /// `select_conversation`).
+    pub(crate) fn main_conv_left(&mut self) {
+        self.close_thread();
+        self.ui.files = None;
+    }
+
+    /// A channel's posts landed: a thread whose post isn't among them
+    /// closes, unless a jump is still looking for that post (an older one,
+    /// opened from the activity feed), as the GPUI app's
+    /// `load_channel_posts`.
+    pub(crate) fn thread_after_posts(&mut self) {
+        let Some(root) = self.thread_root().map(str::to_owned) else { return };
+        let sought = self.ui.transcript.jumps[Pane::Main.ix()].as_ref().is_some_and(|j| j.id == root);
+        let listed = self.m.panes[Pane::Main.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == root));
+        if !sought && !listed {
+            log::info!("thread {root}: its post isn't among the channel's posts, so its panel closes");
+            self.close_thread();
+        }
+    }
+
+    /// Whether we follow the open thread.
+    pub fn thread_followed(&self) -> bool {
+        self.thread_root().and_then(|root| self.m.follows.get(root)).is_some_and(|f| f.following())
+    }
+
+    /// The header's Follow: follow the open thread, or stop (the GPUI app's
+    /// `toggle_thread_follow`), a change on the service through the write
+    /// gate: an observer's is held, the notice saying so, and nothing
+    /// changes here either. A failure puts the button back.
+    pub fn toggle_thread_follow(&mut self) {
+        let (Some(channel), Some(root)) = (self.open_id(Pane::Main).map(str::to_owned), self.thread_root().map(str::to_owned)) else { return };
+        let following = self.thread_followed();
+        let what = if following { "Unfollowing a thread" } else { "Following a thread" };
+        let (asked, back) = (root.clone(), root.clone());
+        let went = self.write(
+            what,
+            Change::Other,
+            move |client| async move { client.set_thread_follow(&channel, &asked, !following).await },
+            move |s: &mut Teams, result, _| {
+                if result.is_err() {
+                    s.set_follow(&back, following);
+                }
+                true
+            },
+        );
+        if went {
+            self.set_follow(&root, !following);
+        }
+    }
+
+    fn set_follow(&mut self, root: &str, following: bool) {
+        let entry = self.m.follows.entry(root.to_owned()).or_default();
+        entry.state = if following { "explicitFollow".into() } else { "none".into() };
+    }
+
+    /// Opening a thread we follow marks its replies read, as the official
+    /// client does (the GPUI app's `mark_thread_read_if_followed`). A
+    /// change the user didn't ask for: where the client wouldn't take it
+    /// (an observer), it isn't asked for, and the thread stays as the
+    /// service has it.
+    pub fn mark_thread_read_if_followed(&mut self, root: &str) {
+        let Some(channel) = self.open_id(Pane::Main).map(str::to_owned) else { return };
+        let latest = self.m.panes[Pane::Main.ix()]
+            .conv
+            .as_ref()
+            .and_then(|c| c.threads.get(root))
+            .and_then(|replies| replies.iter().filter_map(|m| m.id.parse::<i64>().ok()).max())
+            .unwrap_or(0);
+        let Some(follow) = self.m.follows.get(root) else { return };
+        if !follow.following() || latest == 0 || follow.read_until >= latest {
+            return;
+        }
+        if !self.svc.permits(Change::Other) {
+            log::debug!("thread {root}: its replies aren't marked read (this copy doesn't change the service)");
+            return;
+        }
+        if let Some(f) = self.m.follows.get_mut(root) {
+            f.read_until = latest;
+        }
+        let root = root.to_owned();
+        self.svc.spawn(
+            move |client| async move { client.mark_thread_read(&channel, &root, latest).await },
+            |_: &mut Teams, result, _| {
+                if let Err(e) = result {
+                    log::debug!("thread read mark: {e:#}");
+                }
+                false
+            },
+        );
+    }
+
+    /// A drag of the panel's edge `dx` points from where it began, when the
+    /// panel was `w0` wide, never wider than `cap` leaves the channel.
+    pub fn drag_thread(&mut self, w0: f32, dx: f32, cap: Option<f32>) {
+        self.ui.thread_w = SidePanel::Thread.dragged(w0, dx, cap);
+    }
+}
+
+/// The chat view's area `area_w` wide: the main pane's transcript, with the
+/// thread panel beside it while one is open (or in its place, in a window
+/// too narrow for both). The transcript keeps its place in the tree either
+/// way, so it keeps where it was scrolled to.
+pub fn chat_area(s: &Teams, area_w: f32) -> El {
+    let t = Look::current();
+    let area = row().key("chat-area").w_full().grow(1.0).min_h(0.0);
+    let main = || col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main));
+    let Some(root) = s.thread_root() else { return area.child(main()) };
+    let w = s.ui.thread_w;
+    if takes_the_area(area_w, w) {
+        return area.child(panel(s, root, area_w, Placement::Whole, &t));
+    }
+    let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
+    area.child(main()).child(panel(s, root, w, Placement::Beside { cap }, &t))
+}
+
+/// Where the thread panel is drawn.
+#[derive(Clone, Copy)]
+enum Placement {
+    /// Beside the channel, never wider than `cap` leaves it (none while
+    /// the window's width isn't known yet).
+    Beside { cap: Option<f32> },
+    /// In the channel's place: the window is too narrow for both.
+    Whole,
+}
+
+/// The thread panel `width` wide: its header, its transcript and
+/// composer. Beside the channel it has a hairline and a handle on its left
+/// edge; taking the whole area, neither. Keyed by its post, so another
+/// thread's opens at its own newest reply.
+fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look) -> El {
+    let following = s.thread_followed();
+    let follow = row()
+        .key("thread-follow")
+        .px(8.0)
+        .py(3.0)
+        .mr(6.0)
+        .radius(6.0)
+        .border(1.0, if following { t.accent } else { t.border })
+        .hover(t.overlay)
+        .cursor(Cursor::Pointer)
+        .child(text(if following { "Following" } else { "Follow" }).font(FOLLOW).color(if following { t.accent } else { t.secondary }))
+        .on_press(|s: &mut Teams| s.toggle_thread_follow());
+    let close = col()
+        .key("thread-close")
+        .padding(4.0)
+        .radius(6.0)
+        .hover(t.overlay)
+        .cursor(Cursor::Pointer)
+        .child(icon(&icons::X, 14.0).color(t.secondary))
+        .on_press(|s: &mut Teams| s.close_thread());
+    let header = row()
+        .key("thread-header")
+        .w_full()
+        .h(39.0)
+        .px(14.0)
+        .items_center()
+        .child(text("Thread").font(look::TITLE).color(t.text))
+        .child(el().grow(1.0))
+        .child(follow)
+        .child(close);
+    let body = col()
+        .w_full()
+        .h_full()
+        .child(header)
+        .child(el().w_full().h(1.0).fill(t.border))
+        .child(col().w_full().grow(1.0).min_h(0.0).child(transcript::view(s, Pane::Thread)));
+    let p = row().key(format!("thread-{root}")).w(width).h_full();
+    let body = col().grow(1.0).min_w(0.0).h_full().child(body);
+    match placement {
+        Placement::Beside { cap } => p.child(el().w(1.0).h_full().fill(t.border)).child(body).child(resize_handle(cap)),
+        Placement::Whole => p.child(body),
+    }
+}
+
+/// The strip along the panel's left edge that drags it: left widens it.
+fn resize_handle(cap: Option<f32>) -> El {
+    el().key("thread-resize")
+        .w(8.0)
+        .pin(Some(-4.0), Some(0.0), None, Some(0.0))
+        .cursor(Cursor::ResizeColumn)
+        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| match d.phase {
+            Phase::Down => d.data = s.ui.thread_w,
+            Phase::Move => s.drag_thread(d.data, d.dx, cap),
+            Phase::Up if d.cancelled() => s.ui.thread_w = d.data,
+            Phase::Up => {}
+        })
+}

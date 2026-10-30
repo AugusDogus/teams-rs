@@ -10,6 +10,7 @@ use crate::services::Cache;
 use crate::state::{Me, Teams};
 
 pub use crate::fixture_art as art;
+pub use crate::panel_scenes::{ENGINEERING_GROUP, INCIDENT_POST, INCIDENTS, QUIET_POST, channel, files, files_folder, fixture_drive, fixture_postmortems, thread};
 pub use crate::scenes::{
     DESIGN_REVIEW, NOTES, NOTES_GIF, SHOWCASE, composer, emoji_picker, fixture_gifs, fixtures, lightbox, no_cache, notes, notes_shown, pictures, reacted, showcase,
 };

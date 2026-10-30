@@ -68,7 +68,9 @@ pub struct Layers {
     /// GIF search for the composer (`gif_picker`).
     pub gif_picker: Option<GifPicker>,
 
-    // M9: files.
+    // M9: files. Both open from a shared file's preview card in a message
+    // (the GPUI app's `media.rs`), which this build doesn't draw yet; the
+    // spreadsheet's reader is teams-model's (`teams_model::sheet`).
     /// A text file's viewer (`text_viewer`).
     pub text_viewer: Option<NotYet>,
     /// A spreadsheet's viewer (`sheet_viewer`).

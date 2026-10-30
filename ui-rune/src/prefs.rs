@@ -1,8 +1,9 @@
 //! What this window reads of the GPUI app's `prefs.json`: the theme (the
 //! appearance, the palette chosen for each, the imported themes, contrast
-//! and glass), the sidebar's width, the mutes and notification levels set
-//! on this computer, the fonts chosen, whether the user is always to
-//! count as here, and the composer's formatting and attachment names.
+//! and glass), the sidebar's and the thread panel's widths, the mutes and
+//! notification levels set on this computer, the fonts chosen, whether
+//! the user is always to count as here, and the composer's formatting and
+//! attachment names.
 //! Read once, as the cache is, and never written: a width dragged here
 //! lasts as long as the window.
 
@@ -12,6 +13,8 @@ use teams_model::theme::{ImportedTheme, Look, ThemePreference};
 
 /// The GPUI app's sidebar width, when prefs.json names none.
 pub const SIDEBAR_W: f32 = 280.0;
+/// The GPUI app's thread panel width, when prefs.json names none.
+pub const THREAD_PANEL_W: f32 = 400.0;
 
 /// The fields of the GPUI app's `Prefs` this window uses, under the same
 /// names and with the same defaults; the rest of the file is left alone.
@@ -27,6 +30,8 @@ pub struct Prefs {
     pub contrast: u16,
     pub glass_opacity: u16,
     pub sidebar_w: f32,
+    /// The thread panel's width, dragged at its edge in the GPUI app.
+    pub thread_panel_w: f32,
     /// Channels and teams muted here (a channel's id, or `team:<id>`),
     /// each until a unix time or, `None`, for good: the GPUI app's own,
     /// which the service doesn't know.
@@ -62,6 +67,7 @@ impl Default for Prefs {
             contrast: look.contrast,
             glass_opacity: look.glass_opacity,
             sidebar_w: SIDEBAR_W,
+            thread_panel_w: THREAD_PANEL_W,
             mutes: HashMap::new(),
             ui_font: None,
             mono_font: None,

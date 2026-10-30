@@ -103,8 +103,9 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         flash,
         &receipt,
         // The hover bar, and the emoji's characters, which reactions are
-        // drawn with until their art comes.
-        (&bar, s.m.emoji.rev),
+        // drawn with until their art comes; a post's pill, lit while its
+        // thread is open.
+        (&bar, s.m.emoji.rev, s.thread_root() == Some(m.id.as_str())),
     );
     memo(key, version, || {
         let mut c = col().w_full().items_center().arrives_whole();
@@ -151,7 +152,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     let content = toolbar::wrap(content, pane, &m.id, bar, &s.m.emoji, media, t);
     let root = m.thread_root.as_deref() == Some(m.id.as_str());
     let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.me.id, &s.m.emoji, media, t));
-    let pill = root.then(|| parts::thread_pill(replies, t));
+    let pill = root.then(|| thread_pill(s, m, replies, t));
     let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
     if own {
         // Narrower than the bubble's cap in a narrow transcript, as the
@@ -203,6 +204,18 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         c = c.child(p);
     }
     with_menu(row().w_full().gap(10.0).items_start().child(col().pt(14.0).child(avatar)).child(c), pane, &m.id)
+}
+
+/// A channel post's "N replies" pill, which opens its thread beside the
+/// channel (the GPUI app's `render_thread_pill`).
+fn thread_pill(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
+    let id = m.id.clone();
+    let open = s.thread_root() == Some(m.id.as_str());
+    parts::thread_pill(replies, open, t)
+        .key(format!("th-{}", m.id))
+        .hover(t.overlay)
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut Teams, tx| s.open_thread_from_pill(&id, tx))
 }
 
 /// A message's row, whose secondary press opens its menu with the copy of

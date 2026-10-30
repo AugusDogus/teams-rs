@@ -55,6 +55,9 @@ pub struct Model {
     pub compose: crate::composer::ComposeModel,
     /// The emoji: the catalog, custom emoji, recent reactions.
     pub emoji: crate::reactions::EmojiBook,
+    /// Our follow of each channel thread (by its root), from the posts
+    /// loaded.
+    pub follows: HashMap<String, teams_model::vm::ThreadFollow>,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -102,6 +105,10 @@ pub struct WinUi {
     pub reacts: crate::reactions::ReactUi,
     /// The GIF picker's search.
     pub gifs: crate::gifs::GifUi,
+    /// The thread panel's width: prefs.json's, then as dragged here.
+    pub thread_w: f32,
+    /// The open channel's Files tab, while it shows.
+    pub files: Option<crate::files::FilesPanel>,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -122,15 +129,18 @@ pub struct Sidebar {
     pub rev: u64,
 }
 
-/// A chat pane. The meeting's and a thread's panes join the main one later.
+/// A chat pane: the main one, and a channel post's thread in the panel
+/// beside it (the chain's own conversation, `<channel>;messageid=<root>`).
+/// The meeting's joins them later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pane {
     Main,
+    Thread,
 }
 
 impl Pane {
-    pub const COUNT: usize = 1;
-    pub const ALL: [Pane; Pane::COUNT] = [Pane::Main];
+    pub const COUNT: usize = 2;
+    pub const ALL: [Pane; Pane::COUNT] = [Pane::Main, Pane::Thread];
 
     pub fn ix(self) -> usize {
         self as usize
@@ -141,6 +151,7 @@ impl Pane {
     pub fn key(self) -> &'static str {
         match self {
             Pane::Main => "pane-main",
+            Pane::Thread => "pane-thread",
         }
     }
 
@@ -202,6 +213,7 @@ impl Teams {
         let (sidebar, selected) = Sidebar::from_cache(&cache);
         let prefs: crate::prefs::Prefs = cache.load("prefs.json").unwrap_or_default();
         let shell = crate::shell::Shell::new(&prefs);
+        let prefs_thread_w = prefs.thread_panel_w;
         let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
         let read_horizons = cache.load("read-horizons.json").unwrap_or_default();
         let compose = crate::composer::ComposeModel::from_cache(&cache);
@@ -222,6 +234,7 @@ impl Teams {
                 tenant: String::new(),
                 compose,
                 emoji,
+                follows: HashMap::new(),
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
@@ -237,6 +250,8 @@ impl Teams {
                 composer: Default::default(),
                 reacts: Default::default(),
                 gifs: Default::default(),
+                thread_w: crate::threads::resting_width(prefs_thread_w),
+                files: None,
             },
             svc: Services { backend: Backend::Offline, offline_mode: teams_core::api::Mode::Observer, cache, writes: Writes::default() },
         };
@@ -303,6 +318,9 @@ impl Teams {
     /// `title`, else the id. The composer keeps the chat left's draft and
     /// takes this one's.
     pub fn open(&mut self, pane: Pane, id: &str, title: Option<String>) {
+        if pane == Pane::Main && self.open_id(Pane::Main) != Some(id) {
+            self.main_conv_left();
+        }
         self.stash_composer(pane);
         let sidebar_title = self.m.sidebar.title_of(id).map(str::to_owned);
         let title = [sidebar_title, title].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());
@@ -331,9 +349,12 @@ impl Teams {
         self.m.panes[pane.ix()].conv.as_ref().map(|c| c.id.as_str())
     }
 
-    /// The panes showing conversation `id`.
+    /// The panes showing conversation `id`, the thread pane counting when
+    /// its chain is one of `id`'s posts (a reply's push names the
+    /// channel), as the GPUI app's `panes_showing`.
     pub fn panes_showing(&self, id: &str) -> Vec<Pane> {
-        Pane::ALL.into_iter().filter(|p| self.open_id(*p) == Some(id)).collect()
+        let chain = format!("{id};messageid=");
+        Pane::ALL.into_iter().filter(|p| self.open_id(*p).is_some_and(|open| open == id || open.starts_with(&chain))).collect()
     }
 
     /// Open or close a section (`default` open) or team (`default` closed).

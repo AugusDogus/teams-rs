@@ -18,10 +18,8 @@
 //! - Otherwise the window's keys (`shell::on_key`), which call
 //!   [`Teams::escape`].
 //!
-//! The contexts not drawn yet are never open: each has a seam below,
-//! named after the GPUI app's field and function, for its milestone to
-//! fill in. The palette's own field hands Escape here too
-//! (`Teams::palette_key`), as do the menus' and dialogs' fields.
+//! The palette's own field hands Escape here too (`Teams::palette_key`),
+//! as do the menus' and dialogs' fields.
 
 use rune::Tx;
 
@@ -48,22 +46,24 @@ pub enum Escape {
 impl Teams {
     /// What Escape would close now, in the GPUI app's order.
     pub fn escape_target(&self) -> Option<Escape> {
-        // The pane the keyboard is in: the main one until the thread and
-        // meeting panes are drawn.
-        let pane = Pane::Main;
+        // The pane the keyboard is in: the thread's while its box has it,
+        // else the main one. The Files tab and the thread are the main
+        // pane's; the thread closes from either (in the GPUI app, from the
+        // main pane only, the thread's own keyboard closing nothing).
+        let pane = if self.composer(Pane::Thread).edit.focused && self.thread_open() { Pane::Thread } else { Pane::Main };
         if let Some(layer) = self.ui.layers.top() {
             Some(Escape::Layer(layer))
         } else if self.search_open() {
             Some(Escape::Search)
-        } else if self.channel_files_open(pane) {
-            Some(Escape::ChannelFiles(pane))
+        } else if self.channel_files_open(Pane::Main) {
+            Some(Escape::ChannelFiles(Pane::Main))
         } else if self.ui.layers.video_player.is_some() {
             // Over the window it was a layer; this is the inline one.
             Some(Escape::InlineVideo)
         } else if self.in_compose_context(pane) {
             Some(Escape::ComposeContext(pane))
-        } else if self.thread_open(pane) {
-            Some(Escape::OpenThread(pane))
+        } else if self.thread_open() {
+            Some(Escape::OpenThread(Pane::Main))
         } else {
             None
         }
@@ -79,28 +79,22 @@ impl Teams {
             Escape::ChannelFiles(pane) => self.close_channel_files(pane),
             Escape::InlineVideo => self.close_layer(Layer::VideoPlayer),
             Escape::ComposeContext(pane) => self.cancel_compose_context(pane),
-            Escape::OpenThread(pane) => self.close_thread(pane),
+            Escape::OpenThread(_) => self.close_thread(),
         }
         // Nothing keyboard-driven animates, as in the GPUI app.
         tx.instant();
         true
     }
 
-    // The seams. Each is never open until its milestone draws it. The
-    // search palette's are `palette.rs`'s (`search_open`, `close_search`).
+    // The search palette's steps are `palette.rs`'s (`search_open`,
+    // `close_search`); the thread's, `threads.rs`'s.
 
-    /// A channel's Files panel (`chat!().channel_files`): M9.
-    fn channel_files_open(&self, _pane: Pane) -> bool {
-        false
+    /// A channel's Files tab over `pane`'s transcript (`chat!().channel_files`).
+    fn channel_files_open(&self, pane: Pane) -> bool {
+        pane == Pane::Main && self.ui.files.is_some()
     }
 
-    fn close_channel_files(&mut self, _pane: Pane) {}
-
-    /// The thread panel (`chat!().open_thread`; `set_open_thread(None)`):
-    /// M9.
-    fn thread_open(&self, _pane: Pane) -> bool {
-        false
+    fn close_channel_files(&mut self, _pane: Pane) {
+        self.ui.files = None;
     }
-
-    fn close_thread(&mut self, _pane: Pane) {}
 }

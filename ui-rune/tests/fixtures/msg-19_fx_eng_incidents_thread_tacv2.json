@@ -1,0 +1,39 @@
+[
+ {
+  "id": "1761740000000",
+  "sender": "Tomas Varga",
+  "sender_id": "fx-tomas",
+  "html": "<p>The staging deploy is failing on the migration step. Looking into it.</p>",
+  "time": "Oct 29, 8:13 AM",
+  "iso": "2025-10-29T12:13:20.000Z",
+  "from_me": false,
+  "reactions": [],
+  "images": [],
+  "subject": "Staging deploy failing",
+  "thread_root": "1761740000000"
+ },
+ {
+  "id": "1761743600000",
+  "sender": "Priya Raman",
+  "sender_id": "fx-priya",
+  "html": "<p>Rotating the fixture certificates at noon; expect a short blip on the test cluster.</p>",
+  "time": "Oct 29, 9:13 AM",
+  "iso": "2025-10-29T13:13:20.000Z",
+  "from_me": false,
+  "reactions": [],
+  "images": [],
+  "thread_root": "1761743600000"
+ },
+ {
+  "id": "1761747200000",
+  "sender": "Alex Fixture",
+  "sender_id": "fx-me",
+  "html": "<p>Postmortem notes for last week's outage are in the Files tab.</p>",
+  "time": "Oct 29, 10:13 AM",
+  "iso": "2025-10-29T14:13:20.000Z",
+  "from_me": true,
+  "reactions": [],
+  "images": [],
+  "thread_root": "1761747200000"
+ }
+]

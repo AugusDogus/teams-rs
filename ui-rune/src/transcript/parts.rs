@@ -135,8 +135,8 @@ pub fn file_chip(file: &FileCard, look: &Look) -> El {
 }
 
 /// The pill under a channel root: "Reply", "1 reply" or "N replies", and
-/// when the last came.
-pub fn thread_pill(replies: &[MessageVm], look: &Look) -> El {
+/// when the last came; its edge is the accent while its thread is `open`.
+pub fn thread_pill(replies: &[MessageVm], open: bool, look: &Look) -> El {
     let label = match replies.len() {
         0 => "Reply".to_owned(),
         1 => "1 reply".to_owned(),
@@ -149,7 +149,7 @@ pub fn thread_pill(replies: &[MessageVm], look: &Look) -> El {
         .py(3.0)
         .items_center()
         .radius(8.0)
-        .border(1.0, look.border)
+        .border(1.0, if open { look.accent } else { look.border })
         .child(icon(&icons::REPLY, 13.0).color(look.accent))
         .child(text(label).font(PILL).color(look.accent));
     if let Some(last) = replies.last() {

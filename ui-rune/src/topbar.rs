@@ -4,8 +4,9 @@
 //! beside a chat's title what the GPUI app has there: a person's presence
 //! (its dot and label) with Call and Add people, a channel's Files, a
 //! group's member count, which opens its members, and Add people, which
-//! opens the palette on a new group. Call and Files need later work and do
-//! nothing yet. The window's own buttons are the system frame's.
+//! opens the palette on a new group; a channel's Files opens its Files tab
+//! (`files.rs`). Call needs later work and does nothing yet. The window's
+//! own buttons are the system frame's.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text};
 use teams_model::{AppView, ChatVm};
@@ -66,7 +67,8 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
         return Some(row().ml(10.0).gap(6.0).items_center().child(presence).child(call).child(add));
     }
     if chat.group_id.is_some() && s.m.sidebar.team_of(&chat.id).is_some() {
-        return Some(labelled("channel-files-btn", &icons::FILE, 13.0, "Files".to_owned(), t));
+        let files = labelled("channel-files-btn", &icons::FILE, 13.0, "Files".to_owned(), t).on_press(|s: &mut Teams| s.toggle_channel_files());
+        return Some(if s.ui.files.is_some() { files.fill(t.sidebar_item) } else { files });
     }
     if chat.member_ids.len() < 2 {
         return None;

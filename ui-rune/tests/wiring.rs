@@ -106,7 +106,7 @@ fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
 }
 
 #[test]
-fn forward_a_new_group_and_a_channel_posts_reply_say_that_nothing_happened() {
+fn forward_and_a_new_group_say_that_nothing_happened_and_a_channel_posts_reply_opens_its_thread() {
     // Forward from the palette: the service's forward call, which an
     // offline window (as an observer's) doesn't make, the notice saying so.
     let mut rt = review();
@@ -133,13 +133,14 @@ fn forward_a_new_group_and_a_channel_posts_reply_say_that_nothing_happened() {
     assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Starting a group").as_str()));
     assert_eq!(rt.state.open_id(Pane::Main), Some(DESIGN_REVIEW), "nothing opened");
 
-    // Reply on a channel's post is its thread's, which this build doesn't
-    // draw: nothing is quoted, and the notice says so.
+    // Reply on a channel's post answers its thread, which opens beside
+    // it: nothing is quoted in the channel's box, and nothing is held.
     let mut rt = shown(testing::showcase());
     rt.update(|s, _| s.start_reply(Pane::Main, LENA_POST));
     settle(&mut rt);
     assert_eq!(context(&rt), Context::New);
-    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::NotYet.notice("Replying in a thread").as_str()));
+    assert_eq!(rt.state.thread_root(), Some(LENA_POST));
+    assert_eq!(rt.state.notice_text(), None);
 }
 
 #[test]

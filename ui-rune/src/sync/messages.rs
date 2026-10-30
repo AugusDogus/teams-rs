@@ -196,13 +196,17 @@ impl Teams {
         let changed = match result {
             Ok(page) => {
                 conv.net.failed = None;
-                let (roots, threads, _follows) = build_thread_view(&my_id, page.posts);
+                let (roots, threads, follows) = build_thread_view(&my_id, page.posts);
                 let changed = !matches!(&conv.history, History::Known(m) if *m == roots) || threads != conv.threads;
                 if changed {
                     conv.history = History::Known(roots);
                     conv.threads = threads;
                     self.m.panes[pane.ix()].rev += 1;
                     self.learn_names_from_messages(pane);
+                }
+                self.m.follows.extend(follows);
+                if pane == Pane::Main {
+                    self.thread_after_posts();
                 }
                 self.mark_open_read(pane);
                 changed

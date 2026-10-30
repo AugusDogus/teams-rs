@@ -23,7 +23,6 @@ use teams_model::send::{Outgoing, OutgoingImage, deliver, deliver_edit, draft_me
 
 use super::{Context, Editing, Note, Staged, TOAST_FOR, Toast, Unsent};
 use crate::media::Pic;
-use crate::notice::Held;
 use crate::state::{History, Pane, Teams};
 use crate::timers::Timer;
 
@@ -374,14 +373,15 @@ impl Teams {
 
     /// Reply to message `id` (the GPUI app's `start_reply`): quoted over
     /// the box, which takes the keyboard. In a channel, replying is
-    /// answering the post's thread, which the thread pane (M9) opens; this
-    /// build doesn't draw it yet, so the notice says nothing was started.
+    /// answering the post's thread, which opens beside it; inside the
+    /// thread, it quotes the reply as a chat's would.
     pub fn start_reply(&mut self, pane: Pane, id: &str) {
         let me = (self.m.me.id.clone(), self.m.me.name.clone());
         let Some(m) = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id)) else { return };
-        if m.thread_root.is_some() {
-            log::info!("reply to {id}: answered in its thread, in the thread pane, which this build doesn't draw yet");
-            self.hold("Replying in a thread", Held::NotYet);
+        if pane != Pane::Thread
+            && let Some(root) = m.thread_root.clone()
+        {
+            self.open_thread(&root);
             return;
         }
         let reply = ReplyTo::to(m, (&me.0, &me.1));

@@ -1,5 +1,6 @@
 //! The window: the sidebar beside the main pane (its top bar over the open
-//! chat, or over a note for a view not drawn yet), in the user's theme, and
+//! chat with its thread beside it, a channel's Files tab, or a note for a
+//! view not drawn yet), in the user's theme, and
 //! an observer's status bar under them; the notice over the main pane's
 //! foot; the search palette and the open layers (menus, dialogs, a
 //! picture's lightbox) over it all.
@@ -10,7 +11,7 @@ use teams_model::AppView;
 
 use crate::look::{self, Look};
 use crate::state::{Pane, Teams};
-use crate::{grain, sidebar, status, topbar, transcript};
+use crate::{grain, sidebar, status, topbar};
 
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let t = Look::install(&s.m.prefs, cx.system_dark());
@@ -21,7 +22,9 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let [width, height] = cx.layout_size("root").unwrap_or([1100.0, 760.0]);
     let shown = if shell.collapsed { 0.0 } else { shell.sidebar_w };
     let body = match shell.view {
-        AppView::Chat => transcript::view(s, Pane::Main),
+        // A channel's Files tab takes the transcript's place while it shows.
+        AppView::Chat if s.ui.files.is_some() => crate::files::view(s, &t),
+        AppView::Chat => crate::threads::chat_area(s, width - shown),
         view => not_yet(view, &t),
     };
     let main = col()
@@ -86,7 +89,7 @@ fn resize_handle(width: f32) -> El {
 /// the box.
 fn notice_foot(s: &Teams, cx: &mut Cx<Teams>) -> f32 {
     const GAP: f32 = 12.0;
-    if s.ui.shell.view != AppView::Chat || s.open_id(Pane::Main).is_none() {
+    if s.ui.shell.view != AppView::Chat || s.open_id(Pane::Main).is_none() || s.ui.files.is_some() {
         return GAP;
     }
     let composer = cx.layout_size(&crate::composer::key_path(Pane::Main)).map_or(0.0, |[_, h]| h);

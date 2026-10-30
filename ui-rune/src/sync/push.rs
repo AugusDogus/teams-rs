@@ -164,11 +164,17 @@ impl Teams {
             ..Message::default()
         };
         let Some(vm) = build_message_list(&self.m.me.id, vec![message]).pop() else { return };
+        let thread = self.thread_root().map(str::to_owned).filter(|_| pane == Pane::Thread);
         let Some(conv) = self.conv_mut(pane) else { return };
-        // Only a channel reply names the post it is under.
-        let list = match msg.reply_to.as_deref().filter(|root| *root != msg.id) {
-            Some(root) => conv.threads.entry(root.to_owned()).or_default(),
-            None => match &mut conv.history {
+        // Only a channel reply names the post it is under: among the post's
+        // replies in the channel, in the thread's own transcript when it is
+        // the thread open (another post's reply isn't that thread's).
+        let reply_to = msg.reply_to.as_deref().filter(|root| *root != msg.id);
+        let list = match (reply_to, thread) {
+            (Some(root), None) => conv.threads.entry(root.to_owned()).or_default(),
+            (Some(root), Some(open)) if root != open => return,
+            (None, Some(_)) => return,
+            _ => match &mut conv.history {
                 History::Known(messages) => messages,
                 // Nothing shown yet: the page on its way brings it.
                 History::NotCached => return,
