@@ -193,17 +193,17 @@ fn a_messages_picture_fills_the_box_kept_for_it_and_opens_in_the_lightbox() {
 
     let at = frame(&rt).rect;
     click(&mut rt, at);
-    assert_eq!(rt.state.ui.lightbox.as_ref().map(|l| l.oid.as_str()), Some("fx-img-2"));
+    assert_eq!(rt.state.ui.layers.lightbox.as_ref().map(|l| l.oid.as_str()), Some("fx-img-2"));
     assert!(rt.state.m.media.holds(&Pic::FullMessage("fx-img-2".to_owned())), "its full size is asked for");
     let shown = element(&rt, "lightbox-img");
     assert_eq!([shown.rect[2], shown.rect[3]], [240.0, 160.0], "the inline one meanwhile, never enlarged");
     press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
-    assert!(rt.state.ui.lightbox.is_none() && rt.find("lightbox").is_none(), "Escape closes it");
+    assert!(rt.state.ui.layers.lightbox.is_none() && rt.find("lightbox").is_none(), "Escape closes it");
 
     let at = frame(&rt).rect;
     click(&mut rt, at);
-    assert!(rt.state.ui.lightbox.is_some());
+    assert!(rt.state.ui.layers.lightbox.is_some());
     let full = art::landscape("fx-img-2", 2400, 1600);
     arrives(&mut rt, Pic::FullMessage("fx-img-2".to_owned()), full);
     let shown = element(&rt, "lightbox-img");
@@ -211,12 +211,12 @@ fn a_messages_picture_fills_the_box_kept_for_it_and_opens_in_the_lightbox() {
     assert!((w / h - 1.5).abs() < 0.01 && w <= 1100.0 * 0.92 + 0.5 && h <= 760.0 * 0.92 + 0.5, "the full size, fitted into the window: {w}x{h}");
     tap(&mut rt, "lightbox-img");
     settle(&mut rt);
-    assert!(rt.state.ui.lightbox.is_some(), "a press on the picture keeps it open");
+    assert!(rt.state.ui.layers.lightbox.is_some(), "a press on the picture keeps it open");
     rt.pointer_move(8.0, 8.0);
     rt.pointer_down(8.0, 8.0);
     rt.pointer_up(8.0, 8.0);
     settle(&mut rt);
-    assert!(rt.state.ui.lightbox.is_none(), "a press on the backdrop closes it");
+    assert!(rt.state.ui.layers.lightbox.is_none(), "a press on the backdrop closes it");
 }
 
 #[test]

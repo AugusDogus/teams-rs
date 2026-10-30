@@ -79,8 +79,9 @@ pub struct WinUi {
     pub clock: crate::timers::Clock,
     /// Timers on that clock, which the poll fires.
     pub timers: crate::timers::Timers,
-    /// The picture open over the window.
-    pub lightbox: Option<crate::media::lightbox::Lightbox>,
+    /// The floating layers open over the window (the lightbox, and the
+    /// menus, pickers and dialogs as they are drawn).
+    pub layers: crate::layers::Layers,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -204,7 +205,7 @@ impl Teams {
                 transcript: Default::default(),
                 clock: crate::timers::Clock::frames(),
                 timers: Default::default(),
-                lightbox: None,
+                layers: Default::default(),
             },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
         };

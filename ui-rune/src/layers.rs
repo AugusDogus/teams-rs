@@ -1,0 +1,271 @@
+//! The floating layers over the window, as the GPUI app's layer stack
+//! (`src/ui/app/overlay.rs`): each layer's state while it is open, the
+//! open one nearest the user by teams-model's one order
+//! ([`Layer::STACK`]), closing one, and drawing the open ones in that order
+//! (the topmost last, so it paints over the rest and its modal is the
+//! active one).
+//!
+//! Every layer the GPUI app has is declared, by the milestone that draws
+//! it. One not drawn yet holds [`NotYet`], of which there is no value, so
+//! its slot stays empty; its milestone puts its own state's type in the
+//! field, its view in [`draw`] and anything that goes with it in
+//! [`Teams::close_layer`]. Escape's order over these and the contexts that
+//! aren't layers is in `escape.rs`.
+//!
+//! A layer that is per pane in the GPUI app (a message's menu, the reaction
+//! picker, the members list: `chat!().msg_menu`) has one slot here, its
+//! pane in its state: only one is ever open.
+
+use rune::El;
+
+pub use teams_model::overlay::Layer;
+
+use crate::media::lightbox::Lightbox;
+use crate::state::{Pane, Teams};
+
+/// The state of a layer this build doesn't draw yet: there is no value of
+/// it, so a slot holding it is always empty.
+#[derive(Debug)]
+pub enum NotYet {}
+
+/// Each layer's state while it is open (`None`: closed), as the GPUI app's
+/// fields that `layer_open` reads.
+#[derive(Debug, Default)]
+pub struct Layers {
+    // M7: menus, people, dialogs.
+    /// A message's menu (`msg_menu`).
+    pub msg_menu: Option<NotYet>,
+    /// A conversation's menu in the sidebar (`sidebar_menu`).
+    pub sidebar_menu: Option<NotYet>,
+    /// A link's menu (`link_menu`).
+    pub link_menu: Option<NotYet>,
+    /// My presence's menu from the footer (`presence_menu`).
+    pub presence_menu: Option<NotYet>,
+    /// How long a presence lasts (`duration_dialog`).
+    pub duration_dialog: Option<NotYet>,
+    /// An open group's members (`members_menu`).
+    pub members_menu: Option<NotYet>,
+    /// A person's card (`profile_card`).
+    pub profile_card: Option<NotYet>,
+    /// A person's place in the organization (`org_modal`).
+    pub org_modal: Option<NotYet>,
+    /// Renaming a group (`rename_dialog`).
+    pub rename_dialog: Option<NotYet>,
+    /// Adding someone to a group (`add_member_dialog`).
+    pub add_member_dialog: Option<NotYet>,
+    /// A new sidebar section (`new_section_dialog`).
+    pub new_section_dialog: Option<NotYet>,
+
+    // M8: pictures and reactions.
+    /// A message's picture over the window (`lightbox`).
+    pub lightbox: Option<Lightbox>,
+    /// A picture's menu, in the lightbox or on a message (`image_menu`).
+    pub image_menu: Option<NotYet>,
+    /// The emoji grid (`reaction_picker`): a reaction to a message, or an
+    /// emoji for the composer.
+    pub reaction_picker: Option<ReactionPicker>,
+    /// GIF search for the composer (`gif_picker`).
+    pub gif_picker: Option<NotYet>,
+
+    // M9: files.
+    /// A text file's viewer (`text_viewer`).
+    pub text_viewer: Option<NotYet>,
+    /// A spreadsheet's viewer (`sheet_viewer`).
+    pub sheet_viewer: Option<NotYet>,
+
+    // M10: the calendar and reminders.
+    /// Which calendars show (`calendars_menu`).
+    pub calendars_menu: Option<NotYet>,
+    /// An event's flyout on the grid (`event_flyout`).
+    pub event_flyout: Option<NotYet>,
+    /// An event in full (`event_modal`).
+    pub event_modal: Option<NotYet>,
+    /// An event's menu (`event_menu`).
+    pub event_menu: Option<NotYet>,
+    /// A new event's form (`new_event`).
+    pub new_event_form: Option<NotYet>,
+    /// The form's date, time or attendee picker (`new_event.picker`,
+    /// `attendee_results`).
+    pub event_picker: Option<NotYet>,
+    /// A reminder's snooze menu (`snooze_menu`).
+    pub snooze_menu: Option<NotYet>,
+
+    // M11: settings.
+    /// Adding a theme (`add_theme_open`).
+    pub add_theme_dialog: Option<NotYet>,
+
+    // M12: calls.
+    /// The camera's background setup (`matting_setup`).
+    pub matting_setup: Option<NotYet>,
+
+    // M14: recordings and video.
+    /// A video playing (`video_player`): over the window, or inline in
+    /// the transcript, where it isn't a layer and Escape reaches it after
+    /// the layers.
+    pub video_player: Option<VideoPlayer>,
+    /// A recording's recap (`recap`).
+    pub recap: Option<NotYet>,
+}
+
+/// The emoji grid while open: the GPUI app's `reaction_picker`, whose
+/// message id is `COMPOSER_PICKER` when it is the composer's emoji button.
+/// M8 adds the rest of its state (the search, the hovered emoji).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReactionPicker {
+    pub pane: Pane,
+    pub target: PickerFor,
+    /// The key of the element it was opened from, which it is anchored to
+    /// (`El::anchored`).
+    pub anchor: String,
+}
+
+/// What a picked emoji goes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PickerFor {
+    /// A reaction to the message with this id.
+    Message(String),
+    /// The composer, at its caret.
+    Composer,
+}
+
+/// A video playing; M14 adds the player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoPlayer {
+    /// In the transcript (a recording's tile), not over the window.
+    pub inline: bool,
+}
+
+impl Layers {
+    /// Whether `layer` is open (the GPUI app's `layer_open`).
+    pub fn is_open(&self, layer: Layer) -> bool {
+        match layer {
+            Layer::MsgMenu => self.msg_menu.is_some(),
+            Layer::SidebarMenu => self.sidebar_menu.is_some(),
+            Layer::LinkMenu => self.link_menu.is_some(),
+            Layer::PresenceMenu => self.presence_menu.is_some(),
+            Layer::DurationDialog => self.duration_dialog.is_some(),
+            Layer::MembersMenu => self.members_menu.is_some(),
+            Layer::ProfileCard => self.profile_card.is_some(),
+            Layer::OrgModal => self.org_modal.is_some(),
+            Layer::RenameDialog => self.rename_dialog.is_some(),
+            Layer::AddMemberDialog => self.add_member_dialog.is_some(),
+            Layer::NewSectionDialog => self.new_section_dialog.is_some(),
+            Layer::Lightbox => self.lightbox.is_some(),
+            Layer::ImageMenu => self.image_menu.is_some(),
+            Layer::ReactionPicker => self.reaction_picker.is_some(),
+            Layer::GifPicker => self.gif_picker.is_some(),
+            Layer::TextViewer => self.text_viewer.is_some(),
+            Layer::SheetViewer => self.sheet_viewer.is_some(),
+            Layer::CalendarsMenu => self.calendars_menu.is_some(),
+            Layer::EventFlyout => self.event_flyout.is_some(),
+            Layer::EventModal => self.event_modal.is_some(),
+            Layer::EventMenu => self.event_menu.is_some(),
+            Layer::NewEventForm => self.new_event_form.is_some(),
+            Layer::EventPicker => self.event_picker.is_some(),
+            Layer::SnoozeMenu => self.snooze_menu.is_some(),
+            Layer::AddThemeDialog => self.add_theme_dialog.is_some(),
+            Layer::MattingSetup => self.matting_setup.is_some(),
+            Layer::VideoPlayer => self.video_player.as_ref().is_some_and(|v| !v.inline),
+            Layer::Recap => self.recap.is_some(),
+        }
+    }
+
+    /// The open layer nearest the user, if any.
+    pub fn top(&self) -> Option<Layer> {
+        Layer::top(|l| self.is_open(l))
+    }
+
+    /// Empty `layer`'s slot. What goes with it outside the slot goes in
+    /// [`Teams::close_layer`], which every dismissal ends in.
+    fn close(&mut self, layer: Layer) {
+        match layer {
+            Layer::MsgMenu => self.msg_menu = None,
+            Layer::SidebarMenu => self.sidebar_menu = None,
+            Layer::LinkMenu => self.link_menu = None,
+            Layer::PresenceMenu => self.presence_menu = None,
+            Layer::DurationDialog => self.duration_dialog = None,
+            Layer::MembersMenu => self.members_menu = None,
+            Layer::ProfileCard => self.profile_card = None,
+            Layer::OrgModal => self.org_modal = None,
+            Layer::RenameDialog => self.rename_dialog = None,
+            Layer::AddMemberDialog => self.add_member_dialog = None,
+            Layer::NewSectionDialog => self.new_section_dialog = None,
+            Layer::Lightbox => self.lightbox = None,
+            Layer::ImageMenu => self.image_menu = None,
+            Layer::ReactionPicker => self.reaction_picker = None,
+            Layer::GifPicker => self.gif_picker = None,
+            Layer::TextViewer => self.text_viewer = None,
+            Layer::SheetViewer => self.sheet_viewer = None,
+            Layer::CalendarsMenu => self.calendars_menu = None,
+            Layer::EventFlyout => self.event_flyout = None,
+            Layer::EventModal => self.event_modal = None,
+            Layer::EventMenu => self.event_menu = None,
+            Layer::NewEventForm => self.new_event_form = None,
+            Layer::EventPicker => self.event_picker = None,
+            Layer::SnoozeMenu => self.snooze_menu = None,
+            Layer::AddThemeDialog => self.add_theme_dialog = None,
+            Layer::MattingSetup => self.matting_setup = None,
+            Layer::VideoPlayer => self.video_player = None,
+            Layer::Recap => self.recap = None,
+        }
+    }
+}
+
+impl Teams {
+    /// Close `layer` and whatever lives only while it is open (the GPUI
+    /// app's `close_layer`). Every dismissal path ends here: Escape, a
+    /// press on a backdrop, a layer's own Close.
+    pub fn close_layer(&mut self, layer: Layer) {
+        self.ui.layers.close(layer);
+        if layer == Layer::Lightbox {
+            self.lightbox_closed();
+        }
+    }
+
+    /// Close the topmost layer, if one is open: what a layer drawn as a
+    /// rune modal hands its dismissal to (rune gives Escape to the active
+    /// modal before the window's keys), so a layer over it (a picture's
+    /// menu over the lightbox) closes before it, as in the GPUI app.
+    pub fn dismiss_top_layer(&mut self) {
+        if let Some(layer) = self.ui.layers.top() {
+            self.close_layer(layer);
+        }
+    }
+}
+
+/// The open layers over a window `size` points large, bottom first, to go
+/// after everything else at the window's root.
+pub fn view(s: &Teams, size: [f32; 2]) -> Vec<El> {
+    Layer::STACK.into_iter().rev().filter(|&l| s.ui.layers.is_open(l)).filter_map(|l| draw(s, l, size)).collect()
+}
+
+/// `layer`'s view, while open; a layer not drawn yet has none.
+fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
+    match layer {
+        // M7.
+        Layer::MsgMenu
+        | Layer::SidebarMenu
+        | Layer::LinkMenu
+        | Layer::PresenceMenu
+        | Layer::DurationDialog
+        | Layer::MembersMenu
+        | Layer::ProfileCard
+        | Layer::OrgModal
+        | Layer::RenameDialog
+        | Layer::AddMemberDialog
+        | Layer::NewSectionDialog => None,
+
+        // M8.
+        Layer::Lightbox => crate::media::lightbox::view(s, size),
+        Layer::ImageMenu | Layer::ReactionPicker | Layer::GifPicker => None,
+
+        // M9.
+        Layer::TextViewer | Layer::SheetViewer => None,
+
+        // M10.
+        Layer::CalendarsMenu | Layer::EventFlyout | Layer::EventModal | Layer::EventMenu | Layer::NewEventForm | Layer::EventPicker | Layer::SnoozeMenu => None,
+
+        // M11, M12, M14.
+        Layer::AddThemeDialog | Layer::MattingSetup | Layer::VideoPlayer | Layer::Recap => None,
+    }
+}

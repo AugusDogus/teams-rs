@@ -12,11 +12,13 @@
 //! (`--list-scenes` names them).
 
 mod avatar;
+mod escape;
 pub mod fixture_art;
 mod fonts;
 mod grain;
 pub mod html_view;
 pub mod icons;
+pub mod layers;
 pub mod look;
 pub mod media;
 pub mod mode;
@@ -41,6 +43,8 @@ use std::sync::Arc;
 use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 
+pub use escape::Escape;
+pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
 pub use media::{Limits, Media, Pic, Picture, Region};
 pub use mode::Mode;
 pub use people::{People, Subscription};

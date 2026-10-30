@@ -188,7 +188,7 @@ fn adjacent_key(ev: &KeyEvent) -> Option<bool> {
 
 /// The window's keys (`AppSpec::on_key`), as the GPUI app's root takes
 /// them: Ctrl+E focuses the sidebar's filter, Alt+Up/Down walk the
-/// sidebar's conversations.
+/// sidebar's conversations, Escape closes one thing (`escape.rs`).
 pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.is_command('e') && !ev.mods.shift && !ev.mods.alt {
         if s.ui.shell.collapsed {
@@ -201,6 +201,9 @@ pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if let Some(next) = adjacent_key(ev) {
         s.select_adjacent(next, tx);
         return true;
+    }
+    if ev.key == Key::Escape {
+        return s.escape(tx);
     }
     false
 }

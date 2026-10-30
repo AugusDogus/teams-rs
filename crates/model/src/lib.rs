@@ -9,6 +9,7 @@ pub mod copy;
 pub mod html;
 pub mod link;
 pub mod motion;
+pub mod overlay;
 pub mod reactions;
 pub mod resize;
 pub mod sidebar;
