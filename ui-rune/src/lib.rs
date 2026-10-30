@@ -44,7 +44,7 @@ pub use services::{Backend, Cache, Online, Services, Write, Writes};
 pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
 pub use status::{Link, Status};
 pub use sync::{ConvNet, Fetch, Older, SyncState};
-pub use transcript::{JUMP_CONTEXT, Jump, TranscriptUi, Typing};
+pub use transcript::{CopyBook, JUMP_CONTEXT, Jump, TranscriptUi, Typing};
 
 /// The window's title.
 pub const TITLE: &str = "Microsoft Teams (rune)";

@@ -1,9 +1,10 @@
 //! A message's body as the GPUI app lays it out: its text in the pieces
 //! `split_code_blocks` gives, each picture where the text has it (a sized
-//! placeholder until pictures load).
+//! placeholder until pictures load), and what each piece copies as within
+//! a selection spanning messages.
 
 use rune::{Color, El, TextStyle, col, text};
-use teams_core::util::{BodySegment, split_code_blocks};
+use teams_core::util::{BodySegment, html_to_markdown, split_code_blocks};
 use teams_model::copy::image_placeholder;
 use teams_model::html::split_pictures;
 use teams_model::{MessageVm, MsgImage};
@@ -107,4 +108,21 @@ fn picture(im: &MsgImage, k: usize, count: usize, look: &Look) -> El {
         .fill(look.msg.chip)
         .center()
         .child(text(image_placeholder(k, count)).key(format!("i{k}")).font(SMALL).color(look.tertiary).selectable(true).selection_color(look.msg.selection))
+}
+
+/// What piece `n` of `m` copies as within a selection spanning messages:
+/// its markdown (a code block fenced), the message's `lead` (its
+/// forwarded-from line) ahead of the first.
+pub fn spanning(m: &MessageVm, n: usize, lead: &str) -> Option<String> {
+    let lead = if n == 0 { lead } else { "" };
+    match segments(&m.html).into_iter().nth(n)? {
+        Segment::Html(h) => Some(format!("{lead}{}", html_to_markdown(&h))),
+        Segment::Code { language, code } => {
+            let fence_lang = language.map(|l| l.to_ascii_lowercase()).filter(|l| !matches!(l.as_str(), "plaintext" | "plain" | "text" | "txt")).unwrap_or_default();
+            let longest_run = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+            let fence = "`".repeat(longest_run.max(2) + 1);
+            Some(format!("{lead}{fence}{fence_lang}\n{code}\n{fence}"))
+        }
+        Segment::Picture(_) => None,
+    }
 }

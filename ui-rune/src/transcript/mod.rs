@@ -3,9 +3,11 @@
 //! message, under the top bar. Nearing the top of what is loaded
 //! asks for the page before it. Far from the bottom, a round button goes
 //! back to the newest message; the typing line floats over the list's
-//! foot. The transcript is one selection.
+//! foot. The transcript is one selection, copied in the GPUI app's format
+//! (`copy`).
 
 mod body;
+mod copy;
 mod icons;
 mod jump;
 mod links;
@@ -14,9 +16,12 @@ mod row;
 mod typing;
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, icon, row as hrow, text};
 
+pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, Jump};
 pub use typing::Typing;
 
@@ -37,6 +42,42 @@ pub struct TranscriptUi {
     pub far: [bool; Pane::COUNT],
     /// By [`Pane`]: a jump to a message under way.
     pub jumps: [Option<Jump>; Pane::COUNT],
+    /// By [`Pane`]: what a copy reads, as of the messages' revision.
+    books: RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>,
+}
+
+/// What a copy book was made from.
+#[derive(Clone, PartialEq, Eq)]
+struct BookKey {
+    rev: u64,
+    conv: String,
+    names: usize,
+    me: String,
+}
+
+impl Teams {
+    /// The copy book of `pane`'s conversation, made again when its
+    /// messages changed.
+    fn copy_book(&self, pane: Pane) -> Rc<CopyBook> {
+        let p = &self.m.panes[pane.ix()];
+        let conv = p.conv.as_ref();
+        let key = BookKey {
+            rev: p.rev,
+            conv: conv.map(|c| c.id.clone()).unwrap_or_default(),
+            names: self.m.sidebar.names.len(),
+            me: self.m.me.name.clone(),
+        };
+        let mut books = self.ui.transcript.books.borrow_mut();
+        if let Some((k, book)) = &books[pane.ix()]
+            && *k == key
+        {
+            return book.clone();
+        }
+        let messages = conv.map(|c| c.messages()).unwrap_or(&[]);
+        let book = Rc::new(CopyBook::new(messages, &self.m.me.name, &self.m.sidebar.names));
+        books[pane.ix()] = Some((key, book.clone()));
+        book
+    }
 }
 
 pub fn view(s: &Teams, pane: Pane) -> El {
@@ -75,6 +116,7 @@ pub fn view(s: &Teams, pane: Pane) -> El {
                 )
                 .virtual_rows_version(p.rev)
                 .on_visible_rows(move |s: &mut Teams, rows| s.on_transcript_rows(pane, rows));
+            let book = s.copy_book(pane);
             let list = col()
                 .key("transcript")
                 .w_full()
@@ -84,6 +126,7 @@ pub fn view(s: &Teams, pane: Pane) -> El {
                 .on_at_bottom(move |s: &mut Teams, at| s.ui.at_bottom[pane.ix()] = at)
                 .on_far_from_bottom(FAR, move |s: &mut Teams, far| s.ui.transcript.far[pane.ix()] = far)
                 .selection_group(true)
+                .selection_copy(move |sel| copy::copy(&book, sel))
                 .child(rows);
             // Unkeyed, so the viewport's key path stays `pane-main/transcript`.
             let mut area = col().w_full().grow(1.0).min_h(0.0).child(list);
