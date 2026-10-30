@@ -1,40 +1,41 @@
-//! The settings page as the GPUI app lays it out (`render_settings` and
-//! the pages after it): the sidebar (a drag strip, the search field, the
-//! pages, Back at its foot, its edge dragged as the chat sidebar's) beside
-//! a column of raised cards under the page's title, at most 760 points
-//! wide. A card's row is a title and a description with its control
-//! beside them: a switch (Waku's 36 by 20 pill), a slider with its value
-//! and its reset arrow, a picker.
+//! The settings page in hokum's look (its `nav`, `section`, `setting` and
+//! `toggle`, on rune-kit's tokens), with the GPUI app's pages and words:
+//! the sidebar (a drag strip, the search field, the pages as kit sidebar
+//! rows, Back at its foot, its edge dragged as the chat sidebar's) beside
+//! a column under the page's title, at most 560 points wide, of bordered
+//! sections on the Kit's base. A section's row is a title and a
+//! description with its control beside them: a kit switch (the whole row
+//! flips it, as hokum's), a slider with its value and its reset arrow
+//! (ours on the Kit's tokens: rune-kit has no slider), a kit select or
+//! combobox, a kit button.
 
-use rune::{Cursor, Cx, El, Phase, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{Cursor, Cx, El, Phase, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Sidebar, SidebarRow, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::state::Teams;
 
-/// GPUI's default line height, the golden ratio times the size.
-const PHI: f32 = 1.618034;
-const PAGE_TITLE: TextStyle = TextStyle::new(18.0, 500.0).lh(18.0 * PHI);
-pub(super) const ROW_TITLE: TextStyle = TextStyle::new(13.5, 500.0).lh(13.5 * PHI);
-pub(super) const DESCRIPTION: TextStyle = TextStyle::new(12.5, 400.0).lh(18.0);
-const SECTION: TextStyle = TextStyle::new(13.0, 500.0).lh(13.0 * PHI);
-/// The content column's widest.
-pub(super) const CONTENT_MAX_W: f32 = 760.0;
+/// The content column's widest (hokum's).
+const CONTENT_MAX_W: f32 = 560.0;
 /// The content's padding at each side.
-const CONTENT_PAD: f32 = 32.0;
+const CONTENT_PAD: f32 = 24.0;
+
+/// A page's title (hokum's: the Kit has no title style).
+fn title_font(t: &Look) -> TextStyle {
+    TextStyle { size: 20.0, ..t.kit.ty.ui_medium }.lh(24.0)
+}
 
 /// The page beside its sidebar, and what floats over it (a select's open
 /// list), to be drawn over the window (`view::root`), whose status bar
 /// and layers stay over and under it as ever.
-pub fn page(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size: [f32; 2]) -> (El, Vec<El>) {
-    let [width, _] = size;
+pub fn page(s: &Teams, page: SettingsPage, t: &Look, _cx: &mut Cx<Teams>, _size: [f32; 2]) -> (El, Vec<El>) {
     let sidebar_w = s.ui.shell.sidebar_w();
-    let content_w = (width - sidebar_w - 1.0 - 2.0 * CONTENT_PAD).clamp(0.0, CONTENT_MAX_W);
     let mut floating = Vec::new();
     let body = match page {
         SettingsPage::General => general(s, t),
-        SettingsPage::Appearance => super::appearance::view(s, t, cx, content_w, &mut floating),
+        SettingsPage::Appearance => super::appearance::view(s, t, &mut floating),
         SettingsPage::Calls => calls(s, t, &mut floating),
         SettingsPage::Agents => agents_page(s, t),
     };
@@ -47,49 +48,46 @@ pub fn page(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size: [
     (page_row, floating)
 }
 
-/// The sidebar: a strip to drag the window by, the search field, the
-/// pages its text leaves, and Back where the chat sidebar's gear sits, so
-/// a stray click on Settings is undone without moving the pointer.
+/// The sidebar, as hokum's nav: a strip to drag the window by, the search
+/// field, the pages its text leaves as kit sidebar rows (a list that Up
+/// and Down walk, the page following), and Back where the chat sidebar's
+/// gear sits, so a stray click on Settings is undone without moving the
+/// pointer.
 fn sidebar(s: &Teams, page: SettingsPage, t: &Look) -> El {
+    let k = &t.kit;
     let ui = &s.ui.settings;
     let query = ui.search.text.trim().to_lowercase();
-    let tabs = visible_pages(&query).map(|(p, label)| tab(p, label, p == page, t)).collect::<Vec<_>>();
-    let field = text_input(&ui.search, look::LABEL)
-        .key("settings-search")
-        .single_line()
-        .grow(1.0)
-        .min_w(0.0)
-        .color(t.text)
-        .placeholder("Search settings", t.tertiary)
-        .caret(t.text, t.selection)
-        .on_edit(|s: &mut Teams| &mut s.ui.settings.search);
-    let search = row()
-        .h(32.0)
-        .px(9.0)
-        .gap(7.0)
-        .items_center()
-        .radius(8.0)
-        .fill(t.inset)
-        .border(1.0, t.border_strong)
-        .child(icon(&icons::SEARCH, 13.0).color(t.tertiary))
-        .child(field);
-    let back = row()
-        .key("settings-back")
-        .grow(1.0)
-        .h(32.0)
-        .px(9.0)
-        .gap(9.0)
-        .items_center()
-        .radius(8.0)
-        .hover(t.overlay)
-        .press(pressed(t.sidebar))
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::ARROW_LEFT, 15.0).color(t.tertiary))
-        .child(text("Back").font(look::LABEL).color(t.secondary))
+    let search = TextInput::new(&ui.search)
+        .leading_icon(k.glyph.search)
+        .placeholder("Search settings")
+        .width(None)
+        .on_edit(|s: &mut Teams| &mut s.ui.settings.search)
+        .build(k)
+        .key("settings-search");
+    let mut pages = Sidebar::new().label("Settings").header(search).header_padding(8.0, 12.0);
+    for (p, label) in visible_pages(&query) {
+        let row = SidebarRow::new(label)
+            .icon(p.icon())
+            .selected(p == page)
+            .on_select(move |s: &mut Teams, tx: &mut Tx| {
+                tx.instant();
+                s.show_settings_page(p);
+            })
+            .build(k)
+            .key(format!("settings-tab-{}", label.to_lowercase()));
+        pages = pages.child(row);
+    }
+    let back = Button::new("Back")
+        .icon(&icons::ARROW_LEFT)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Large)
         .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_settings();
-        });
+        })
+        .build(k)
+        .key("settings-back")
+        .self_start();
     col()
         .key("settings-sidebar")
         .w(s.ui.shell.sidebar_w())
@@ -97,39 +95,8 @@ fn sidebar(s: &Teams, page: SettingsPage, t: &Look) -> El {
         .fill(t.sidebar)
         .clip_rounded(0.0)
         .child(el().w_full().h(12.0).window_drag())
-        .child(col().w_full().px(12.0).pt(8.0).child(search))
-        .child(el().h(18.0))
-        .child(col().key("settings-tabs").w_full().px(12.0).gap(3.0).children(tabs))
-        .child(el().w_full().grow(1.0).window_drag())
-        .child(row().w_full().h(44.0).px(9.0).items_center().child(back))
-}
-
-/// What a sidebar row draws over itself while pressed: the sidebar
-/// through it, as the GPUI app's tabs and Back fade to 0.7.
-fn pressed(ground: rune::Color) -> rune::Color {
-    ground.alpha(0.3)
-}
-
-/// A page's row in the sidebar.
-fn tab(page: SettingsPage, label: &str, selected: bool, t: &Look) -> El {
-    let item = row()
-        .key(format!("settings-tab-{}", label.to_lowercase()))
-        .w_full()
-        .h(36.0)
-        .px(11.0)
-        .gap(10.0)
-        .items_center()
-        .radius(8.0)
-        .hover(t.sidebar_item)
-        .press(pressed(t.sidebar))
-        .cursor(Cursor::Pointer)
-        .child(icon(page.icon(), 15.0).color(if selected { t.secondary } else { t.tertiary }))
-        .child(text(label).font(look::LABEL).color(if selected { t.text } else { t.secondary }))
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            tx.instant();
-            s.show_settings_page(page);
-        });
-    if selected { item.fill(t.sidebar_item) } else { item }
+        .child(col().key("settings-pages").w_full().grow(1.0).min_h(0.0).child(pages.build(k)))
+        .child(row().w_full().h(44.0).px(8.0).items_center().child(back))
 }
 
 /// The content column: a strip to drag the window by, then the page
@@ -137,26 +104,15 @@ fn tab(page: SettingsPage, label: &str, selected: bool, t: &Look) -> El {
 fn content(s: &Teams, page: SettingsPage, t: &Look, body: El) -> El {
     let note = match s.prefs_keep() {
         Keep::Saved => None,
-        Keep::ThisWindow(why) => Some(
-            row()
-                .key("settings-session-note")
-                .w_full()
-                .mt(12.0)
-                .px(14.0)
-                .py(10.0)
-                .gap(10.0)
-                .radius(10.0)
-                .fill(t.raised)
-                .child(icon(&icons::INFO, 14.0).color(t.tertiary))
-                .child(text(why.note()).font(DESCRIPTION).color(t.secondary).wrap().grow(1.0).min_w(0.0)),
-        ),
+        Keep::ThisWindow(why) => Some(banner(t, "settings-session-note", why.note())),
     };
     let inner = col()
         .key("settings-page")
         .grow(1.0)
         .min_w(0.0)
         .max_w(CONTENT_MAX_W)
-        .child(text(page.label()).key("settings-title").font(PAGE_TITLE).color(t.text).pt(2.0))
+        .gap(20.0)
+        .child(text(page.label()).key("settings-title").font(title_font(t)).color(t.text).pt(2.0))
         .children(note)
         .child(body);
     let scroll = col()
@@ -173,125 +129,148 @@ fn content(s: &Teams, page: SettingsPage, t: &Look, body: El) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .fill(t.canvas)
+        .fill(t.kit.c.page)
         .child(el().w_full().h(48.0).window_drag())
         .child(scroll)
         .children(crate::notice::view(s, 12.0));
-    row().grow(1.0).min_w(0.0).h_full().child(el().w(1.0).h_full().fill(t.sidebar_border)).child(column)
+    row().grow(1.0).min_w(0.0).h_full().child(el().w(1.0).h_full().fill(t.kit.c.border_muted)).child(column)
 }
 
-/// A raised card of `rows`, hairlines between them.
+/// deadbolt's neutral banner (its `notice::banner`): a note in place on
+/// the Kit's first layer, edged in its base border, the info glyph before
+/// the words.
+fn banner(t: &Look, key: &str, words: &str) -> El {
+    let k = &t.kit;
+    row()
+        .key(key)
+        .role("alert")
+        .w_full()
+        .padding(12.0)
+        .gap(10.0)
+        .radius(k.radius.md)
+        .fill(k.c.layer_01)
+        .box_shadow(rune::Shadow { spread: 1.0, color: k.c.border_base, ..rune::Shadow::default() })
+        .child(icon(&icons::INFO, 16.0).color(k.c.icon_muted).mt(2.0))
+        .child(text(words.to_owned()).font(k.ty.ui).color(k.c.text_strong).wrap().grow(1.0).min_w(0.0))
+}
+
+/// A section: its `rows` in a bordered card on the Kit's base, 12 round,
+/// hairlines between them, under its heading if it has one (hokum's
+/// `section`).
 pub(super) fn card(t: &Look, rows: Vec<El>) -> El {
+    let c = &t.kit.c;
     let n = rows.len();
-    let mut c = col().mt(15.0).w_full().radius(13.0).clip_rounded(13.0).fill(t.raised);
+    let mut card = col().w_full().padding(4.0).radius(12.0).fill(c.bg_base).border(1.0, c.border_muted);
     for (i, r) in rows.into_iter().enumerate() {
-        c = c.child(r);
+        card = card.child(r);
         if i + 1 < n {
-            c = c.child(el().mx(20.0).h(1.0).fill(t.border));
+            card = card.child(el().h(1.0).ml(12.0).mr(12.0).fill(c.border_muted));
         }
     }
-    c
+    card
 }
 
-/// A card's row: its title and description, and `control` beside them.
+/// A heading and the card under it.
+pub(super) fn section(t: &Look, label: &str, rows: Vec<El>) -> El {
+    col().w_full().gap(8.0).child(heading(t, label)).child(card(t, rows))
+}
+
+/// A heading over a card (hokum's).
+pub(super) fn heading(t: &Look, label: &str) -> El {
+    text(label).font(t.kit.ty.ui_medium.lh(16.0)).color(t.kit.c.text_muted).ml(12.0)
+}
+
+/// A card's row: its title and description, and `control` beside them
+/// (hokum's `setting`).
 pub(super) fn setting_row(t: &Look, key: &str, title: impl Into<String>, description: impl Into<String>, control: El) -> El {
+    let k = &t.kit;
+    let title = title.into();
     let words = col()
         .grow(1.0)
+        .shrink()
         .min_w(0.0)
-        .child(text(title.into()).font(ROW_TITLE).color(t.text).wrap().w_full())
-        .child(text(description.into()).font(DESCRIPTION).color(t.secondary).wrap().w_full().mt(5.0));
-    row().key(key).w_full().min_h(60.0).px(20.0).py(12.0).gap(24.0).items_center().child(words).child(control)
+        .gap(2.0)
+        .child(text(title.clone()).font(k.ty.ui).color(k.c.text_base).wrap().w_full())
+        .child(text(description.into()).font(k.ty.caption()).color(k.c.text_muted).wrap().w_full());
+    row().key(key).label(title).w_full().min_h(56.0).px(12.0).py(8.0).gap(16.0).center_y().child(words).child(control)
 }
 
 /// A card's row that only says something.
 pub(super) fn note_row(t: &Look, key: &str, words: impl Into<String>) -> El {
-    col().key(key).w_full().px(20.0).py(16.0).child(text(words.into()).font(DESCRIPTION).color(t.secondary).wrap().w_full())
+    col().key(key).w_full().px(12.0).py(10.0).child(text(words.into()).font(t.kit.ty.caption()).color(t.kit.c.text_muted).wrap().w_full())
 }
 
-/// A heading over a card.
-pub(super) fn section(t: &Look, label: &str) -> El {
-    text(label).font(SECTION).color(t.secondary).mt(26.0)
+/// A kit switch keyed `key`, on or not, pressed by `flip` (hokum's
+/// `toggle` without its row).
+pub(super) fn kit_switch(t: &Look, key: &str, label: &str, on: bool, flip: impl Fn(&mut Teams, &mut Tx) + Clone + 'static) -> El {
+    Switch::new(on).label(label).hide_label().on_toggle_tx(flip).build(&t.kit).key(key.to_owned())
 }
 
-/// Waku's switch for `toggle`: a 36 by 20 pill, filled with the inverse
-/// colour when on, its knob sliding to its new rest on a flip.
-pub(super) fn switch(s: &Teams, toggle: Toggle, t: &Look) -> El {
-    switch_pill(toggle.key(), toggle.get(&s.m.read().prefs), t).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
+/// A row flipped by a press anywhere on it, its kit switch keyed `key`
+/// at its end (hokum's `toggle`): lit under the pointer, 8 round, with
+/// no pointer cursor (deadbolt's rule for rows and buttons).
+pub(super) fn toggle_row(t: &Look, row_key: &str, key: &str, title: &str, description: &str, on: bool, flip: impl Fn(&mut Teams, &mut Tx) + Clone + 'static) -> El {
+    let f = flip.clone();
+    setting_row(t, row_key, title, description, kit_switch(t, key, title, on, flip))
+        .radius(8.0)
+        .hover(t.kit.c.hover)
+        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| f(s, tx))
 }
 
-/// The switch keyed `key`, on or not, for a handler to go on.
-pub(super) fn switch_pill(key: &str, on: bool, t: &Look) -> El {
-    const TRAVEL: f32 = 16.0;
-    let knob = el().key(format!("{key}-knob")).size(14.0, 14.0).radius(7.0).fill(if on { t.on_inverse } else { t.tertiary }).ml(if on { TRAVEL } else { 0.0 });
-    // The GPUI app's 2 points of padding inside its 1 point border, which
-    // here takes no room of its own.
-    row()
-        .key(key)
-        .role("switch")
-        .size(36.0, 20.0)
-        .padding(3.0)
-        .radius(10.0)
-        .items_center()
-        .cursor(Cursor::Pointer)
-        .fill(if on { t.inverse } else { t.inset })
-        .border(1.0, if on { t.inverse } else { t.border_strong })
-        // The GPUI app's switch fades to 0.8 while pressed, over its card.
-        .press(t.raised.alpha(0.2))
-        .child(knob)
-}
-
-/// gpui-component's slider in its Default themes, which the GPUI app
-/// leaves as they are: the bar (and the thumb's rim) and the thumb.
-fn slider_colors(dark: bool) -> (rune::Color, rune::Color) {
-    use teams_model::theme::Rgba;
-    if dark { (look::color(Rgba::hex(0xfafafa)), look::color(Rgba::hex(0x0a0a0a))) } else { (look::color(Rgba::hex(0x171717)), rune::Color::WHITE) }
+/// `toggle`'s row.
+fn toggle(s: &Teams, toggle: Toggle, t: &Look, title: &str, description: &str) -> El {
+    let on = toggle.get(&s.m.read().prefs);
+    toggle_row(t, &format!("row-{}", toggle.key()), toggle.key(), title, description, on, move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
 }
 
 /// `dial`'s slider with its value beside it and, once it has left its
-/// default, a reset arrow before them, as T3 Code lays them out. A drag
-/// applies as it goes and is kept when it lets go; an Escape mid-drag
-/// puts the value back.
+/// default, a reset arrow before them, as T3 Code lays them out; drawn as
+/// hokum's slider is, on the Kit's tokens (a stand-in: rune-kit has no
+/// slider, G12). A drag applies as it goes and is kept when it lets go;
+/// an Escape mid-drag puts the value back.
 pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
     const W: f32 = 150.0;
+    const KNOB: f32 = 14.0;
+    const TRACK: f32 = 4.0;
+    let k = &t.kit;
+    let c = &k.c;
     let value = dial.get(&s.m.read().prefs);
     let (lo, hi, _, default) = dial.range();
     let fraction = f32::from(value.saturating_sub(lo)) / f32::from(hi - lo);
-    let (bar, thumb) = slider_colors(t.dark);
     let key = dial.key();
     let reset = (value != default).then(|| {
-        col()
-            .key(format!("{key}-reset"))
-            .size(24.0, 24.0)
-            .radius(6.0)
-            .center()
-            .hover(t.overlay)
-            .cursor(Cursor::Pointer)
-            .child(icon(&icons::ROTATE_CCW, 13.0).color(t.tertiary))
+        IconButton::new(&icons::ROTATE_CCW)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Regular)
+            .label("Reset")
+            .help("Reset to the default")
             .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
                 s.reset_dial(dial);
             })
+            .build(k)
+            .key(format!("{key}-reset"))
     });
     let label = row()
         .key(format!("{key}-value"))
         .h(24.0)
+        .min_w(48.0)
         .px(8.0)
-        .radius(6.0)
-        .fill(t.inset)
-        .items_center()
-        .child(text(dial.label(value)).font(TextStyle::new(11.5, 400.0).lh(16.0).mono()).color(t.text));
-    let filled = el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(W * fraction).radius(3.0).fill(bar);
-    let track = el().pin(Some(0.0), Some(9.0), Some(0.0), None).h(6.0).radius(3.0).fill(bar.alpha(bar.a * 0.2)).child(filled);
-    let knob = col()
-        .size(16.0, 16.0)
-        .padding(1.0)
-        .radius(8.0)
-        .fill(bar.alpha(bar.a * 0.5))
-        .pin(Some(W * fraction - 8.0), Some(4.0), None, None)
-        .child(el().size(14.0, 14.0).radius(7.0).fill(thumb));
+        .radius(k.radius.md)
+        .fill(c.layer_02)
+        .center()
+        .child(text(dial.label(value)).font(k.ty.small_medium.features("'tnum' 1")).color(c.text_base));
+    let filled = el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(W * fraction).radius(TRACK / 2.0).fill(c.text_base.alpha(0.5));
+    let track = el().pin(Some(0.0), Some((24.0 - TRACK) / 2.0), Some(0.0), None).h(TRACK).radius(TRACK / 2.0).fill(c.layer_03).child(filled);
+    let mut knob = el().size(KNOB, KNOB).radius(KNOB / 2.0).fill(c.knob).pin(Some(W * fraction - KNOB / 2.0), Some((24.0 - KNOB) / 2.0), None, None);
+    knob = k.elevate(knob, &k.elevation.knob);
+    if !k.dark {
+        knob = knob.border(1.0, c.border_base);
+    }
     let rail = el()
         .key(key)
         .role("slider")
+        .label(dial.label(value))
         .size(W, 24.0)
         .cursor(Cursor::Pointer)
         .child(track)
@@ -310,48 +289,63 @@ pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
 
 /// General: meetings, receipts, notifications, the composer, privacy.
 fn general(s: &Teams, t: &Look) -> El {
-    let row_for = |toggle: Toggle, title: &str, description: &str| setting_row(t, &format!("row-{}", toggle.key()), title, description, switch(s, toggle, t));
     card(
         t,
         vec![
-            row_for(
+            toggle(
+                s,
                 Toggle::MeetingWindow,
+                t,
                 "Open meetings in a separate window",
                 "Meetings and calls get their own window, so the chat stays where it is. Off, they show over the main window.",
             ),
-            row_for(
+            toggle(
+                s,
                 Toggle::ReadReceipts,
+                t,
                 "Read receipts",
                 "Let people know when you've seen their messages, and mark chats you read here as read in your other Teams clients.",
             ),
-            row_for(
+            toggle(
+                s,
                 Toggle::Notifications,
+                t,
                 "Notifications",
                 "A desktop notification for each new message that isn't in the chat you're looking at; click it to jump there. Muted chats and Do not disturb stay quiet.",
             ),
-            row_for(
+            toggle(
+                s,
                 Toggle::MeetingReminders,
+                t,
                 "Meeting reminders",
                 "A card in the sidebar's stack when a meeting's reminder comes due, with Snooze, Join (to the pre-join screen) and Dismiss. No desktop notification is shown.",
             ),
-            row_for(Toggle::NotificationSound, "Notification sound", "Play Teams' notification sound along with the notification."),
-            row_for(
+            toggle(s, Toggle::NotificationSound, t, "Notification sound", "Play Teams' notification sound along with the notification."),
+            toggle(
+                s,
                 Toggle::AlwaysActive,
+                t,
                 "Keep this computer active",
                 "Tell Teams you're at this computer even when it has sat idle, so notifications keep coming here instead of to your phone. Off, the phone takes over after five minutes without input, as with the official client.",
             ),
-            row_for(
+            toggle(
+                s,
                 Toggle::RichText,
+                t,
                 "Rich text composer",
                 "Show formatting as you type, as Discord's box does: **bold**, *italic*, __underline__, ~~strikethrough~~, `code` and links take their look in the box, the markers staying as typed. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+Shift+S wrap the selection. Off, the box is plain text.",
             ),
-            row_for(
+            toggle(
+                s,
                 Toggle::AnonymiseFiles,
+                t,
                 "Anonymise file names",
                 "Attachments go out under a made-up name (their extension kept), so what a file is called on this machine stays here. The mask on a staged attachment makes an exception.",
             ),
-            row_for(
+            toggle(
+                s,
                 Toggle::StreamerMode,
+                t,
                 "Streamer mode",
                 "Blur people's names and show initials instead of profile pictures, so a stream or recording doesn't reveal who you talk to.",
             ),
@@ -378,18 +372,14 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         Some(_) => Some("This copy joins no calls beside teams-client, so it doesn't list what is plugged in: these are the devices teams-client was told to use. Choose them in teams-client."),
     };
     rows.extend(note.map(|n| note_row(t, "devices-note", n)));
-    let devices = card(t, rows);
-    let recording = card(
+    let recording = toggle(
+        s,
+        Toggle::RecordCalls,
         t,
-        vec![setting_row(
-            t,
-            "row-record-calls-toggle",
-            "Record calls on this computer",
-            "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Each call is transcribed on this computer when it ends; the speech model (487 MB) is fetched once, as soon as this is on.",
-            switch(s, Toggle::RecordCalls, t),
-        )],
+        "Record calls on this computer",
+        "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Each call is transcribed on this computer when it ends; the speech model (487 MB) is fetched once, as soon as this is on.",
     );
-    col().w_full().child(devices).child(section(t, "Recording")).child(recording)
+    col().w_full().gap(20.0).child(card(t, rows)).child(section(t, "Recording", vec![recording]))
 }
 
 /// Agents: teams-client's MCP server, and who it has let in.
@@ -397,12 +387,12 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     let server = card(
         t,
         vec![
-            setting_row(
+            toggle(
+                s,
+                Toggle::McpServer,
                 t,
-                "row-mcp-server-toggle",
                 "MCP server",
                 "While teams-client runs it serves MCP at http://127.0.0.1:7325/mcp: chats, channels, the calendar, mail and files to read, and mail drafts, filing and inbox rules to write; nothing is ever sent. An agent signs in once; a card in teams-client asks whether to let it in. Off, nothing listens.",
-                switch(s, Toggle::McpServer, t),
             ),
             note_row(
                 t,
@@ -427,24 +417,20 @@ fn agents_page(s: &Teams, t: &Look) -> El {
                 .iter()
                 .enumerate()
                 .map(|(i, a)| {
-                    let remove = row()
-                        .key(format!("agent-remove-{i}"))
-                        .h(30.0)
-                        .px(12.0)
-                        .items_center()
-                        .radius(15.0)
-                        .fill(t.overlay)
-                        .hover(t.overlay_strong)
-                        .cursor(Cursor::Pointer)
-                        .child(text("Remove").font(TextStyle::new(12.5, 500.0).lh(18.0)).color(t.text))
-                        .on_press(move |s: &mut Teams| s.revoke_agent(i));
+                    let remove = Button::new("Remove")
+                        .variant(ButtonVariant::Danger)
+                        .control_size(ControlSize::Regular)
+                        .help(format!("Remove {}", a.client_name))
+                        .on_press(move |s: &mut Teams| s.revoke_agent(i))
+                        .build(&t.kit)
+                        .key(format!("agent-remove-{i}"));
                     let linked = agents::linked(a);
                     setting_row(t, &format!("agent-{i}"), a.client_name.clone(), format!("Linked {linked}. Reads your Teams, calendar and mail through teams-client."), remove)
                 })
                 .collect(),
         }
     };
-    col().w_full().child(server).child(section(t, "Connected agents")).child(card(t, rows))
+    col().w_full().gap(20.0).child(server).child(section(t, "Connected agents", rows))
 }
 
 impl Teams {

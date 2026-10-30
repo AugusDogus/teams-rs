@@ -10,7 +10,7 @@
 use rune::{Color, Key, Mods, Runtime};
 use teams_core::api::Mode;
 use teams_model::theme::{self as model, Rgba, ThemePreference};
-use teams_rune::testing::{self, DESIGN_REVIEW, element, fixtures, keys, press, settle, tap};
+use teams_rune::testing::{self, DESIGN_REVIEW, element, find_label, fixtures, keys, press, settle, tap, tap_label};
 use teams_rune::{Cache, Keep, Layer, Pane, PrefsFile, SettingsPage, Teams, Toggle, Unsaved};
 
 const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
@@ -121,6 +121,13 @@ fn tap_shown(rt: &mut Runtime<Teams>, key: &str) {
     tap(rt, key);
 }
 
+/// A tap on the appearance's segment saying `scheme`, once the control
+/// is in view (the kit keys its segments by place).
+fn tap_scheme(rt: &mut Runtime<Teams>, scheme: &str) {
+    reveal(rt, "scheme");
+    tap_label(rt, "radio", scheme);
+}
+
 /// Drag `key`'s rail from its left edge to `fraction` of its width, and
 /// let go.
 fn drag_rail(rt: &mut Runtime<Teams>, key: &str, fraction: f32) {
@@ -158,8 +165,13 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
 
     tap(&mut rt, "settings-tab-appearance");
     assert_eq!(texts(&rt, "settings-title"), ["Appearance"]);
-    for key in ["scheme-system", "scheme-light", "scheme-dark", "palette-opencode", "orb-opencode-light", "orb-opencode-dark", "add-theme", "glass-toggle", "contrast", "glass-opacity", "ui-font-value-trigger", "mono-font-value-trigger"] {
+    for key in ["scheme", "palette-opencode", "orb-opencode-light", "orb-opencode-dark", "add-theme", "glass-toggle", "contrast", "glass-opacity", "ui-font-value-trigger", "mono-font-value-trigger"] {
         assert!(rt.find(key).is_some(), "Appearance has {key}");
+    }
+    // The appearance is a kit segmented control, its segments found by
+    // what they say (the kit keys them by place).
+    for scheme in ["System", "Light", "Dark"] {
+        assert!(find_label(&rt, "radio", scheme).is_some(), "the {scheme} segment");
     }
     let palettes = keys(&rt, "palette-");
     assert_eq!(palettes.len(), 1 + model::built_in_palettes().len(), "OpenCode's and T3 Code's: {palettes:?}");
@@ -230,7 +242,7 @@ fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
     // From the settings' scheme: Back's first frame draws the chat dark.
     tap(&mut rt, "open-settings");
     tap(&mut rt, "settings-tab-appearance");
-    tap(&mut rt, "scheme-dark");
+    tap_label(&mut rt, "radio", "Dark");
     assert_eq!(rt.state.m.read().prefs.theme, ThemePreference::Dark);
     assert!(same(element(&rt, "settings-sidebar").fill, dark.sidebar), "the page itself, at once");
     tap(&mut rt, "settings-back");
@@ -270,7 +282,7 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     assert_eq!(rt.state.m.read().prefs.contrast, 125);
     tap_shown(&mut rt, "glass-toggle");
     assert_eq!(rt.state.m.read().prefs.glass, Some(true), "glass on over OpenCode, in the window");
-    tap_shown(&mut rt, "scheme-light");
+    tap_scheme(&mut rt, "Light");
     tap_shown(&mut rt, "orb-ocean-light");
     rt.update(|s, _| {
         s.set_ui_font(Some("Fixture Sans".into()));
@@ -320,7 +332,7 @@ fn the_live_copy_saves_each_change_keeping_the_fields_it_doesnt_know() {
     tap_shown(&mut rt, "contrast-reset");
     want["contrast"] = 100.into();
     assert_eq!(dir.prefs(), want, "the reset arrow puts the default back, kept");
-    tap_shown(&mut rt, "scheme-system");
+    tap_scheme(&mut rt, "System");
     want["theme"] = "System".into();
     assert_eq!(dir.prefs(), want);
     // The live copy keeps the server's switch for teams-client's next start.
@@ -438,6 +450,9 @@ fn the_add_theme_dialog_imports_a_file_lists_open_vsx_and_closes_on_escape() {
     tap(&mut rt, "add-theme");
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::AddThemeDialog));
     assert!(rt.find("add-theme-dialog").is_some() && rt.find("import-theme").is_some() && rt.find("vsx-field").is_some());
+    // The dialog takes the keyboard (its first control) a frame after it
+    // opens, as a kit dialog does: the field is pressed after that.
+    settle(&mut rt);
 
     // Offline, Open VSX isn't asked; an answer that came lists its themes.
     tap(&mut rt, "vsx-field");

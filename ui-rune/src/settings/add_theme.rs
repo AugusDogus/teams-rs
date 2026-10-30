@@ -6,28 +6,23 @@
 //! go with the preferences, kept as they are (`Teams::prefs_keep`), and the
 //! first of each appearance is taken for it, so System can use both.
 
-use rune::{Cursor, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{El, FileDialogOptions, FileDialogResult, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_core::openvsx::Extension;
 use teams_model::theme::ImportedTheme;
 use teams_model::theme::vscode::{themes_from_file, themes_from_vsix};
 
 use super::Keep;
+use crate::chrome::Dialog;
 use crate::icons;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu;
 use crate::state::Teams;
 
 /// The most themes kept at once (the GPUI app's).
 const MOST_THEMES: usize = 100;
 /// A theme file's largest (`themes_from_file` refuses more, once read).
 const LARGEST_FILE: u64 = 1024 * 1024;
-
-const TITLE: TextStyle = TextStyle::new(15.0, 600.0).lh(24.3);
-const LINE: TextStyle = TextStyle::new(12.5, 400.0).lh(18.0);
-const STRONG: TextStyle = TextStyle::new(13.0, 500.0).lh(21.0);
-const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(19.4);
-const TINY: TextStyle = TextStyle::new(11.5, 400.0).lh(18.6);
 
 /// The dialog while open.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -215,116 +210,91 @@ impl Teams {
     }
 }
 
-/// A bordered button with its glyph.
-fn button(t: &Look, key: &str, glyph: &'static rune::Icon, label: &str, busy: bool) -> El {
-    let b = row()
-        .key(key)
-        .role("button")
-        .h(30.0)
-        .px(10.0)
-        .gap(6.0)
-        .items_center()
-        .radius(7.0)
-        .border(1.0, t.border_strong)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(glyph, 13.0).color(t.secondary))
-        .child(text(label).font(LINE).color(t.text));
-    if busy { b.opacity(0.6) } else { b }
+/// A kit button with its glyph, dimmed and pressing nothing while
+/// `busy`.
+fn button(glyph: &'static rune::Icon, label: &str, busy: bool) -> Button {
+    Button::new(label).icon(glyph).variant(ButtonVariant::Neutral).control_size(ControlSize::Large).disabled(busy)
 }
 
-/// The dialog: theme files, then Open VSX's community themes.
+/// The dialog: theme files, then Open VSX's community themes, as
+/// `chrome::Dialog` draws a dialog on the Kit's tokens.
 pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
     let t = Look::current();
+    let k = &t.kit;
+    let c = &k.c;
     let saved = match s.prefs_keep() {
         Keep::Saved => "Import a VS Code theme or find one on Open VSX. Themes are saved with your preferences.",
         Keep::ThisWindow(_) => "Import a VS Code theme or find one on Open VSX. Themes added here last as long as this window: it doesn't save preferences.",
     };
-    let close = col()
-        .key("add-theme-close")
-        .padding(4.0)
-        .radius(6.0)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::X, 14.0).color(t.secondary))
-        .on_press(|s: &mut Teams| s.close_layer(Layer::AddThemeDialog));
-    let head = row().w_full().px(20.0).pt(18.0).pb(4.0).items_center().justify_between().child(text("Add theme").font(TITLE).color(t.text)).child(close);
+    let import = button(&icons::UPLOAD, if d.importing { "Importing…" } else { "Import VS Code theme" }, d.importing)
+        .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.import_theme_file(tx))
+        .build(k)
+        .key("import-theme");
     let files = row()
         .key("theme-files")
-        .mx(20.0)
+        .w_full()
         .padding(14.0)
         .gap(12.0)
         .items_center()
         .justify_between()
-        .radius(8.0)
-        .border(1.0, t.border_strong)
+        .radius(k.radius.lg)
+        .border(1.0, c.border_base)
         .border_dash(4.0, 3.0)
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text("Theme files").font(STRONG).color(t.text))
-                .child(text("VS Code JSON or JSONC, up to 1 MB, one file at a time.").font(SMALL).color(t.tertiary).wrap().w_full()),
+                .child(text("Theme files").font(k.ty.ui_medium).color(c.text_base))
+                .child(text("VS Code JSON or JSONC, up to 1 MB, one file at a time.").font(k.ty.caption()).color(c.text_muted).wrap().w_full()),
         )
-        .child(
-            button(&t, "import-theme", &icons::UPLOAD, if d.importing { "Importing…" } else { "Import VS Code theme" }, d.importing)
-                .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.import_theme_file(tx)),
-        );
+        .child(import);
     let message = d.message.as_ref().map(|m| {
         let (words, color) = match m {
-            Ok(w) => (w.as_str(), t.secondary),
-            Err(w) => (w.as_str(), t.danger),
+            Ok(w) => (w.as_str(), c.text_muted),
+            Err(w) => (w.as_str(), c.danger.fg),
         };
-        col().key("add-theme-message").mx(20.0).child(text(words).font(LINE).color(color).wrap().w_full())
+        col().key("add-theme-message").w_full().child(text(words).font(k.ty.ui).color(color).wrap().w_full())
     });
-    let status = |key: &str, words: &str, color: rune::Color| col().key(key).py(6.0).child(text(words).font(LINE).color(color).wrap().w_full());
+    let status = |key: &str, words: &str, color: rune::Color| col().key(key).py(6.0).child(text(words).font(k.ty.ui).color(color).wrap().w_full());
     let results: Vec<El> = match &s.ui.settings.vsx {
         ThemeSearch::Idle => Vec::new(),
-        ThemeSearch::Loading => vec![status("vsx-loading", "Searching Open VSX…", t.tertiary)],
-        ThemeSearch::Error(e) => vec![status("vsx-error", e, t.danger)],
-        ThemeSearch::Ready(list) if list.is_empty() => vec![status("vsx-none", "No theme extensions match that.", t.tertiary)],
+        ThemeSearch::Loading => vec![status("vsx-loading", "Searching Open VSX…", c.text_faint)],
+        ThemeSearch::Error(e) => vec![status("vsx-error", e, c.danger.fg)],
+        ThemeSearch::Ready(list) if list.is_empty() => vec![status("vsx-none", "No theme extensions match that.", c.text_faint)],
         ThemeSearch::Ready(list) => list.iter().map(|ext| extension_row(&t, d, ext)).collect(),
     };
-    let field = text_input(&s.ui.settings.theme_search, LINE)
-        .key("vsx-field")
-        .single_line()
-        .grow(1.0)
-        .min_w(0.0)
-        .color(t.text)
-        .placeholder("Search Open VSX themes", t.tertiary)
-        .caret(t.text, t.selection)
+    let field = TextInput::new(&s.ui.settings.theme_search)
+        .leading_icon(k.glyph.search)
+        .placeholder("Search Open VSX themes")
+        .width(None)
+        .large()
         .on_edit(|s: &mut Teams| &mut s.ui.settings.theme_search)
         // Escape goes up the window's chain (closing the dialog), as the
         // other dialogs' fields hand it.
-        .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == rune::Key::Escape && s.escape(tx))
-        .on_submit(|s: &mut Teams, _| s.search_themes());
-    let search = row()
+        .on_key(|s: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| ev.key == rune::Key::Escape && s.escape(tx))
+        .on_submit(|s: &mut Teams, _: &mut Tx| s.search_themes())
+        .build(k)
+        .key("vsx-field")
+        .grow(1.0)
+        .min_w(0.0);
+    let search = button(&icons::SEARCH, "Search", false).on_press(|s: &mut Teams| s.search_themes()).build(k).key("vsx-search");
+    let community = col()
         .w_full()
         .gap(8.0)
-        .items_center()
-        .child(row().grow(1.0).min_w(0.0).h(32.0).px(10.0).radius(7.0).border(1.0, t.border_strong).fill(t.canvas).items_center().child(field))
-        .child(button(&t, "vsx-search", &icons::SEARCH, "Search", false).on_press(|s: &mut Teams| s.search_themes()));
-    let community = col()
-        .mx(20.0)
-        .gap(8.0)
-        .child(el().w_full().h(1.0).fill(t.border).mb(6.0))
-        .child(text("Community themes").font(STRONG).color(t.text))
-        .child(text("Find VS Code color themes on open-vsx.org and add every variant an extension ships.").font(SMALL).color(t.tertiary).wrap().w_full())
-        .child(search)
+        .child(el().w_full().h(1.0).fill(c.border_muted).mb(6.0))
+        .child(text("Community themes").font(k.ty.ui_medium).color(c.text_base))
+        .child(text("Find VS Code color themes on open-vsx.org and add every variant an extension ships.").font(k.ty.caption()).color(c.text_muted).wrap().w_full())
+        .child(row().w_full().gap(8.0).items_center().child(field).child(search))
         .child(col().key("vsx-results").w_full().max_h(260.0).gap(4.0).scroll(ScrollSpec { stick_bottom: false }).children(results));
-    let panel = menu::dialog_glass(&t, col().role("dialog").w_full().max_w(560.0).radius(12.0).gap(12.0))
-        .child(head)
-        .child(col().px(20.0).child(text(saved).font(LINE).color(t.secondary).wrap().w_full()))
-        .child(files)
-        .children(message)
-        .child(community)
-        .child(el().h(6.0));
-    menu::modal("add-theme-dialog", panel, false)
+    let body = col().w_full().px(16.0).pb(16.0).gap(12.0).child(files).children(message).child(community);
+    Dialog::new("add-theme", "Add theme", Teams::dismiss_top_layer).description(saved).width(560.0).child(body).build(&t)
 }
 
 /// One of Open VSX's extensions, with its Add.
 fn extension_row(t: &Look, d: &AddThemeDialog, ext: &Extension) -> El {
+    let k = &t.kit;
+    let c = &k.c;
     let key = format!("{}/{}", ext.namespace, ext.name);
     let busy = d.installing.as_deref() == Some(key.as_str());
     let title = if ext.display_name.is_empty() { ext.name.clone() } else { ext.display_name.clone() };
@@ -332,10 +302,17 @@ fn extension_row(t: &Look, d: &AddThemeDialog, ext: &Extension) -> El {
         .grow(1.0)
         .min_w(0.0)
         .gap(1.0)
-        .child(text(title).font(STRONG).color(t.text).truncate().w_full())
-        .child(text(format!("{key} · {} downloads", ext.downloads)).font(TINY).color(t.tertiary).truncate().w_full())
-        .children((!ext.description.is_empty()).then(|| text(ext.description.clone()).font(SMALL).color(t.secondary).truncate().w_full()));
+        .child(text(title).font(k.ty.ui_medium).color(c.text_base).truncate().w_full())
+        .child(text(format!("{key} · {} downloads", ext.downloads)).font(k.ty.small.features("'tnum' 1")).color(c.text_faint).truncate().w_full())
+        .children((!ext.description.is_empty()).then(|| text(ext.description.clone()).font(k.ty.caption()).color(c.text_muted).truncate().w_full()));
     let pick = ext.clone();
-    let add = button(t, &format!("vsx-add-{key}"), &icons::PLUS, if busy { "Adding…" } else { "Add" }, busy).on_press(move |s: &mut Teams| s.install_extension(pick.clone()));
-    row().key(format!("vsx-{key}")).w_full().px(10.0).py(8.0).gap(12.0).items_center().radius(8.0).border(1.0, t.border).child(words).child(add)
+    let add = Button::new(if busy { "Adding…" } else { "Add" })
+        .icon(&icons::PLUS)
+        .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Regular)
+        .disabled(busy)
+        .on_press(move |s: &mut Teams| s.install_extension(pick.clone()))
+        .build(k)
+        .key(format!("vsx-add-{key}"));
+    row().key(format!("vsx-{key}")).w_full().px(10.0).py(8.0).gap(12.0).items_center().radius(k.radius.lg).border(1.0, c.border_muted).child(words).child(add)
 }

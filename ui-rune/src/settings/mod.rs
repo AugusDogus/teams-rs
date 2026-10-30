@@ -20,7 +20,7 @@ mod appearance;
 pub mod scenes;
 mod view;
 
-use rune::{Curve, Easing, KeyEvent, TextEdit, Tx};
+use rune::{KeyEvent, TextEdit, Tx};
 use rune_kit::ComboboxState;
 use teams_core::api::Mode;
 use teams_model::AppView;
@@ -265,12 +265,6 @@ impl Unsaved {
     }
 }
 
-/// The knob's slide: the GPUI app's toggle, on its ease-out.
-fn knob_slide(tx: &mut Tx) {
-    let [x1, y1, x2, y2] = teams_model::motion::EASE_OUT.map(|v| v as f32);
-    tx.motion_curve(Curve::tween(teams_model::motion::TOGGLE.as_secs_f32(), Easing::cubic(x1, y1, x2, y2)));
-}
-
 impl Teams {
     /// Settings, on General (Ctrl+, the palette's Open settings, the
     /// sidebar's gear).
@@ -388,8 +382,9 @@ impl Teams {
     /// told to the service at once (the live copy), the composer restyles,
     /// meeting reminders back on are asked for again.
     /// Streamer mode isn't drawn by this copy, and the MCP server is
-    /// teams-client's, so an observer's switch for it stays.
-    pub fn flip(&mut self, toggle: Toggle, tx: &mut Tx) {
+    /// teams-client's, so an observer's switch for it stays. The kit
+    /// switch's knob slides on the kit's control spring.
+    pub fn flip(&mut self, toggle: Toggle, _tx: &mut Tx) {
         match toggle {
             Toggle::McpServer if self.prefs_keep() != Keep::Saved => {
                 return self.notify(
@@ -404,7 +399,6 @@ impl Teams {
             *slot = !*slot;
             *slot
         };
-        knob_slide(tx);
         match toggle {
             Toggle::ReadReceipts if on => {
                 // Read while they were off, the open chat's newest message
@@ -462,10 +456,9 @@ impl Teams {
 
     /// Glass on or off, from what the window draws now (its theme's
     /// default until chosen), saved as this window's own choice.
-    pub fn flip_glass(&mut self, tx: &mut Tx) {
+    pub fn flip_glass(&mut self) {
         let on = !crate::look::Look::current().glass;
         self.m.write().prefs.glass = Some(on);
-        knob_slide(tx);
         self.prefs_changed();
     }
 

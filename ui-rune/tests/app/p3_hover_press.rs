@@ -80,10 +80,12 @@ fn the_settings_tabs_back_and_switches_dim_while_pressed() {
         assert_ne!(hovered, pressed, "{key} dims while held");
         assert!(rt.state.ui.settings.page == Some(SettingsPage::General), "let go off {key}: nothing happened");
     }
+    // The switch is rune-kit's now, which draws no press of its own (kit
+    // controls bring their own hover and press: decision 5 of kit-plan's
+    // decisions), so only the let-go is checked.
     let switch = "read-receipts-toggle";
     let was = rt.state.m.read().prefs.read_receipts;
-    let (hovered, pressed) = hovered_then_pressed(&mut rt, switch);
-    assert_ne!(hovered, pressed, "the switch dims while held");
+    hovered_then_pressed(&mut rt, switch);
     assert_eq!(rt.state.m.read().prefs.read_receipts, was, "let go off it: not flipped");
 }
 

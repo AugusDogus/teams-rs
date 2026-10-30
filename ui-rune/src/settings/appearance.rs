@@ -1,131 +1,87 @@
-//! Settings > Appearance, laid out as T3 Code's theme settings (adapted
-//! through Nimbus, MIT; see assets/licenses/t3-code), as the GPUI app's
-//! `render_appearance_settings`: a colour scheme picked from three
-//! miniatures of the app, the themes (OpenCode's first, this window's
-//! default, then T3 Code's palettes), each with a light and a dark orb to
-//! take for that appearance, the imported themes, then the interface
-//! (glass, its opacity, contrast) and typography.
+//! Settings > Appearance in hokum's look (its Theme section: the themes
+//! as tiles, then the appearance as a kit segmented control), with T3
+//! Code's theme model the GPUI app's `render_appearance_settings` follows
+//! (adapted through Nimbus, MIT; see assets/licenses/t3-code): OpenCode's
+//! theme first, this window's default, then T3 Code's palettes, each with
+//! a light and a dark orb to take for that appearance, then the imported
+//! themes; then the interface (glass, its opacity, contrast) and typography.
 
-use rune::{Color, Cursor, Cx, El, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Combobox, ComboboxOption};
+use rune::{Color, Cursor, El, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, Combobox, ComboboxOption, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
 use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
 
-use super::view::{card, note_row, section, setting_row, slider, switch_pill};
 use super::Dial;
+use super::view::{card, heading, note_row, section, setting_row, slider, toggle_row};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::state::Teams;
 
-const LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(21.0);
-const SMALL_LABEL: TextStyle = TextStyle::new(12.0, 500.0).lh(19.4);
-const NAME: TextStyle = TextStyle::new(13.0, 500.0).lh(21.0);
-const HINT: TextStyle = TextStyle::new(12.0, 400.0).lh(19.4);
-/// A miniature's height.
-const FRAME_H: f32 = 112.0;
+/// A theme's tile: as wide as three fit the content column, its stage as
+/// tall as its orbs need.
+const TILE_W: f32 = 164.0;
+const STAGE_H: f32 = 84.0;
 
-/// The page. `content_w` is the content column's width, which the
-/// miniatures are drawn to until the first layout says otherwise.
-pub fn view(s: &Teams, t: &Look, cx: &mut Cx<Teams>, content_w: f32, floating: &mut Vec<El>) -> El {
+/// The page.
+pub fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
+    col().w_full().gap(20.0).child(theme(s, t)).child(interface(s, t, floating))
+}
+
+/// The Theme section: the themes as tiles (OpenCode's, no choice or one
+/// naming nothing here; then T3 Code's; then those imported), Add theme
+/// beside its heading, and the appearance under them.
+fn theme(s: &Teams, t: &Look) -> El {
+    let k = &t.kit;
     let prefs = &s.m.read().prefs;
     let (light_choice, dark_choice) = (prefs.light_theme.clone(), prefs.dark_theme.clone());
-    let resolved = |dark: bool| look::theme_of(if dark { dark_choice.as_deref() } else { light_choice.as_deref() }, dark, &prefs.imported_themes);
-    // Three cards in a row, 10 apart, each its frame inside 6 points of
-    // padding.
-    let estimate = ((content_w - 20.0) / 3.0 - 12.0).max(40.0);
-    let frame_w = cx.layout_size("scheme-system-frame").map_or(estimate, |[w, _]| w);
-
-    let modes = ThemePreference::ALL.into_iter().map(|pref| {
-        let on = pref == prefs.theme;
-        let name = pref.label().to_lowercase();
-        let frame = match pref {
-            ThemePreference::System => el().child(wireframe(&resolved(false), frame_w, Some(false))).child(wireframe(&resolved(true), frame_w, Some(true))),
-            ThemePreference::Light => el().child(wireframe(&resolved(false), frame_w, None)),
-            ThemePreference::Dark => el().child(wireframe(&resolved(true), frame_w, None)),
-        }
-        .key(format!("scheme-{name}-frame"))
-        .w_full()
-        .h(FRAME_H)
-        .radius(8.0)
-        .clip_rounded(8.0)
-        .child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(8.0).border(1.0, t.border));
-        let label = row().w_full().pt(6.0).pb(2.0).justify_center().child(text(pref.label()).font(SMALL_LABEL).color(if on { t.text } else { t.secondary }));
-        col()
-            .key(format!("scheme-{name}"))
-            .grow(1.0)
-            .min_w(0.0)
-            .padding(6.0)
-            .radius(12.0)
-            .fill(t.raised)
-            .border(1.0, if on { t.accent } else { t.border })
-            .hover(t.overlay)
-            .cursor(Cursor::Pointer)
-            .child(frame)
-            .child(label)
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-                // A theme changes at once, nothing fading, as in the GPUI app.
-                tx.instant();
-                s.set_theme_preference(pref);
-            })
-    });
-    let modes = row().key("schemes").w_full().gap(10.0).children(modes.collect::<Vec<_>>());
-
-    // The themes: OpenCode's (no choice, or one naming nothing here), then
-    // T3 Code's, then those imported.
     let opencode = |dark: bool| look::theme_of_kit(rune_theme_opencode::kit(dark));
     let is_opencode = |dark: bool| {
         let choice = if dark { &dark_choice } else { &light_choice };
         look::palette_of(choice.as_deref(), dark, &prefs.imported_themes).is_none()
     };
-    let mut cards = vec![palette_card(t, "opencode", "OpenCode", (opencode(false), opencode(true)), (None, None), (is_opencode(false), is_opencode(true)))];
+    let mut tiles = vec![palette_tile(t, "opencode", "OpenCode", (opencode(false), opencode(true)), (None, None), (is_opencode(false), is_opencode(true)))];
     for p in model::built_in_palettes() {
         let themes = (Theme::from_palette(&p.light, false), Theme::from_palette(&p.dark, true));
         let ids = (Some(p.theme_id(false)), Some(p.theme_id(true)));
         let on = (light_choice == ids.0, dark_choice == ids.1);
-        cards.push(palette_card(t, &p.id, &p.name, themes, ids, on));
+        tiles.push(palette_tile(t, &p.id, &p.name, themes, ids, on));
     }
     for imported in &prefs.imported_themes {
         let choice = if imported.dark { &dark_choice } else { &light_choice };
-        cards.push(imported_card(t, imported, choice.as_deref() == Some(imported.id.as_str())));
+        tiles.push(imported_tile(t, imported, choice.as_deref() == Some(imported.id.as_str())));
     }
-    let mut library = col().key("palettes").w_full().gap(10.0);
-    let mut cards = cards.into_iter().peekable();
-    while cards.peek().is_some() {
-        let mut line: Vec<El> = cards.by_ref().take(3).map(|c| col().grow(1.0).min_w(0.0).child(c)).collect();
-        while line.len() < 3 {
-            line.push(el().grow(1.0));
-        }
-        library = library.child(row().w_full().gap(10.0).children(line));
-    }
-    let add = row()
-        .key("add-theme")
-        .h(30.0)
-        .px(10.0)
-        .gap(6.0)
-        .items_center()
-        .radius(7.0)
-        .border(1.0, t.border_strong)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::PLUS, 13.0).color(t.secondary))
-        .child(text("Add theme").font(TextStyle::new(12.5, 400.0).lh(18.0)).color(t.text))
-        .on_press(|s: &mut Teams| s.open_add_theme());
-    let themes = col()
+    let gallery = col()
         .w_full()
-        .gap(10.0)
-        .child(row().w_full().items_center().justify_between().child(text("Themes").font(LABEL).color(t.secondary)).child(add))
-        .child(library)
-        .child(text("Choose a light and dark palette independently. System follows your device.").font(HINT).color(t.tertiary).wrap().w_full());
-    col()
-        .w_full()
-        .mt(15.0)
-        .gap(22.0)
-        .child(col().w_full().gap(10.0).child(text("Color scheme").font(LABEL).color(t.secondary)).child(modes))
-        .child(themes)
-        .child(interface(s, t, floating))
+        .padding(12.0)
+        .gap(12.0)
+        .child(row().key("palettes").w_full().gaps(12.0, 10.0).flex_wrap().children(tiles))
+        .child(text("Choose a light and dark palette independently. System follows your device.").font(k.ty.caption()).color(k.c.text_muted).wrap().w_full());
+    let labels: Vec<&str> = ThemePreference::ALL.iter().map(|p| p.label()).collect();
+    let current = ThemePreference::ALL.iter().position(|p| *p == prefs.theme);
+    let scheme = SegmentedControl::new(&labels, current)
+        .width(Some(240.0))
+        .on_pick(|s: &mut Teams, i: usize, tx: &mut Tx| {
+            // The whole window recolours in the same frame.
+            tx.instant();
+            if let Some(pref) = ThemePreference::ALL.get(i) {
+                s.set_theme_preference(*pref);
+            }
+        })
+        .build(k)
+        .key("scheme");
+    let mode = setting_row(t, "row-appearance", "Appearance", "Light, dark, or as the system has it.", scheme);
+    let add = Button::new("Add theme")
+        .icon(&icons::PLUS)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .on_press(|s: &mut Teams| s.open_add_theme())
+        .build(k)
+        .key("add-theme");
+    let head = row().w_full().items_center().justify_between().child(heading(t, "Theme")).child(add);
+    col().w_full().gap(8.0).child(head).child(card(t, vec![gallery, mode]))
 }
 
-/// The rows under the palettes: glass, its opacity and contrast, and the
-/// fonts.
+/// The sections under the themes: glass, its opacity and contrast, and
+/// the fonts.
 fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let ui = &s.ui.settings;
     let fonts = ui.fonts.as_deref().unwrap_or_default();
@@ -152,26 +108,30 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         .search_placeholder("Search fonts")
         .on_choose(|s: &mut Teams, id: &str, _| s.set_mono_font((!id.is_empty()).then(|| id.to_owned())))
         .build(&t.kit, floating);
+    let glass = toggle_row(
+        t,
+        "row-glass",
+        "glass-toggle",
+        "Glass",
+        "Menus, dialogs, notices and the composer float on frosted glass. OpenCode starts without it, a palette with it.",
+        t.glass,
+        |s: &mut Teams, _: &mut Tx| s.flip_glass(),
+    );
     col()
         .w_full()
-        .child(section(t, "Interface").mt(4.0))
-        .child(card(
+        .gap(20.0)
+        .child(section(
             t,
+            "Interface",
             vec![
-                setting_row(
-                    t,
-                    "row-glass",
-                    "Glass",
-                    "Menus, dialogs, notices and the composer float on frosted glass. OpenCode starts without it, a palette with it.",
-                    switch_pill("glass-toggle", t.glass, t).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.flip_glass(tx)),
-                ),
+                glass,
                 setting_row(t, "row-glass-opacity", "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", slider(s, Dial::GlassOpacity, t)),
                 setting_row(t, "row-contrast", "Contrast", "Adjust the contrast of colors and borders across the interface.", slider(s, Dial::Contrast, t)),
             ],
         ))
-        .child(section(t, "Typography"))
-        .child(card(
+        .child(section(
             t,
+            "Typography",
             vec![
                 setting_row(t, "row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", ui_font),
                 setting_row(t, "row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", mono_font),
@@ -180,75 +140,66 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         ))
 }
 
-/// A theme's card: a light and a dark orb, each taken for its appearance
-/// with a press (saved as `light_id` and `dark_id`), whether each is the
-/// one in force, and the theme's name.
-fn palette_card(t: &Look, id: &str, name: &str, (light, dark): (Theme, Theme), (light_id, dark_id): (Option<String>, Option<String>), (light_on, dark_on): (bool, bool)) -> El {
-    let orbs = row()
-        .w_full()
-        .h(96.0)
-        .px(12.0)
-        .pt(8.0)
-        .gap(12.0)
-        .center()
-        .child(orb(t, &format!("orb-{id}-light"), &light, false, light_on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            tx.instant();
-            s.choose_palette(false, light_id.clone());
-        }))
-        .child(orb(t, &format!("orb-{id}-dark"), &dark, true, dark_on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            tx.instant();
-            s.choose_palette(true, dark_id.clone());
-        }));
-    col()
-        .key(format!("palette-{id}"))
-        .w_full()
-        .radius(12.0)
-        .fill(t.raised)
-        .border(1.0, t.border)
-        .child(orbs)
-        .child(row().w_full().h(36.0).px(12.0).pb(6.0).items_center().child(text(name).font(NAME).color(t.text).truncate().shrink()))
+/// A theme's stage, hokum's tile's: the Kit's deep ground, edged as its
+/// tiles are, `content` centred on it.
+fn stage(t: &Look, content: Vec<El>) -> El {
+    let c = &t.kit.c;
+    row().w(TILE_W).h(STAGE_H).radius(10.0).fill(c.bg_deep).border(1.0, c.border_muted).gap(12.0).center().children(content)
 }
 
-/// An imported theme's card: its one appearance's orb, its name, and a way
-/// to remove it.
-fn imported_card(t: &Look, theme: &model::ImportedTheme, on: bool) -> El {
+/// A theme's name under its stage, in the kit's small type, brighter
+/// while it is one in force.
+fn name(t: &Look, name: &str, on: bool) -> El {
+    let c = &t.kit.c;
+    text(name.to_owned()).font(t.kit.ty.small_medium).color(if on { c.text_base } else { c.text_muted }).truncate().shrink()
+}
+
+/// A theme's tile: a light and a dark orb, each taken for its appearance
+/// with a press (saved as `light_id` and `dark_id`), whether each is the
+/// one in force, and the theme's name.
+fn palette_tile(t: &Look, id: &str, label: &str, (light, dark): (Theme, Theme), (light_id, dark_id): (Option<String>, Option<String>), (light_on, dark_on): (bool, bool)) -> El {
+    let light_orb = orb(t, &format!("orb-{id}-light"), label, &light, false, light_on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        tx.instant();
+        s.choose_palette(false, light_id.clone());
+    });
+    let dark_orb = orb(t, &format!("orb-{id}-dark"), label, &dark, true, dark_on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        tx.instant();
+        s.choose_palette(true, dark_id.clone());
+    });
+    col()
+        .key(format!("palette-{id}"))
+        .w(TILE_W)
+        .gap(6.0)
+        .child(stage(t, vec![light_orb, dark_orb]))
+        .child(row().w_full().h(20.0).justify_center().items_center().child(name(t, label, light_on || dark_on)))
+}
+
+/// An imported theme's tile: its one appearance's orb, its name, and a
+/// way to remove it.
+fn imported_tile(t: &Look, theme: &model::ImportedTheme, on: bool) -> El {
     let (id, dark) = (theme.id.clone(), theme.dark);
     let pick = id.clone();
     let remove = id.clone();
-    let orb = orb(t, &format!("orb-{id}"), &Theme::from_palette(&theme.colors, dark), dark, on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+    let orb = orb(t, &format!("orb-{id}"), &theme.name, &Theme::from_palette(&theme.colors, dark), dark, on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
         tx.instant();
         s.choose_palette(dark, Some(pick.clone()));
     });
-    let trash = col()
-        .key(format!("rm-{id}"))
-        .padding(4.0)
-        .radius(6.0)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::TRASH_2, 13.0).color(t.tertiary))
+    let trash = IconButton::new(&icons::TRASH_2)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(format!("Remove {}", theme.name))
         .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.remove_imported_theme(&remove);
-        });
+        })
+        .build(&t.kit)
+        .key(format!("rm-{id}"));
     col()
         .key(format!("palette-{id}"))
-        .w_full()
-        .radius(12.0)
-        .fill(t.raised)
-        .border(1.0, t.border)
-        .child(row().w_full().h(96.0).px(12.0).pt(8.0).center().child(orb))
-        .child(
-            row()
-                .w_full()
-                .h(36.0)
-                .px(12.0)
-                .pb(6.0)
-                .gap(8.0)
-                .items_center()
-                .justify_between()
-                .child(text(theme.name.clone()).font(NAME).color(t.text).truncate().shrink())
-                .child(trash),
-        )
+        .w(TILE_W)
+        .gap(6.0)
+        .child(stage(t, vec![orb]))
+        .child(row().w_full().h(20.0).gap(4.0).justify_center().items_center().child(name(t, &theme.name, on)).child(trash))
 }
 
 /// A theme as an orb, T3 Code's preview circle: its canvas leaning a fifth
@@ -256,10 +207,11 @@ fn imported_card(t: &Look, theme: &model::ImportedTheme, on: bool) -> El {
 /// (full at its centre, most of the way at 0.28 of the orb, gone by 0.58)
 /// and a softer tint of it from the opposite one (0.45, gone by 0.55),
 /// each distance over 1.1, as the GPUI app paints it. Chosen, it is ringed
-/// in the accent, a little smaller inside the ring, and marked with the
-/// appearance's sun or moon.
-fn orb(t: &Look, key: &str, theme: &Theme, dark: bool, on: bool) -> El {
-    // The GPUI app's 2 point ring takes room inside the 64 point orb.
+/// as hokum rings its chosen tile (2 points of the Kit's text), a little
+/// smaller inside the ring, and marked with the appearance's sun or moon.
+fn orb(t: &Look, key: &str, label: &str, theme: &Theme, dark: bool, on: bool) -> El {
+    let k = &t.kit;
+    // The 2 point ring takes room inside the 64 point orb.
     let pad = if on { 6.0 } else { 4.0 };
     let size = 64.0 - 2.0 * pad;
     let base = Rgba::mix(theme.canvas, if dark { Rgba::BLACK } else { Rgba::WHITE }, 0.2);
@@ -271,70 +223,27 @@ fn orb(t: &Look, key: &str, theme: &Theme, dark: bool, on: bool) -> El {
     let tint = layer().radial_gradient(tint_at, 0.55 * 1.1 * size, [(0.0, accent.alpha(0.45)), (1.0, accent.alpha(0.0))]);
     let ring = layer().border(1.0, if dark { Color::WHITE.alpha(0.14) } else { Color::BLACK.alpha(0.10) });
     let picture = el().size(size, size).radius(size / 2.0).clip_rounded(size / 2.0).fill(look::color(base)).child(glow).child(tint).child(ring);
-    let mut e = col().key(key).size(64.0, 64.0).padding(pad).radius(32.0).cursor(Cursor::Pointer).child(picture);
+    let which = if dark { "dark" } else { "light" };
+    let mut e = col()
+        .key(key)
+        .role("radio")
+        .label(format!("{label} {which}"))
+        .size(64.0, 64.0)
+        .padding(pad)
+        .radius(32.0)
+        .hover(k.c.hover)
+        .cursor(Cursor::Pointer)
+        .child(picture);
     if on {
         let mark = col()
             .size(20.0, 20.0)
             .radius(10.0)
-            .fill(t.raised)
-            .border(1.0, t.border_strong)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_strong)
             .center()
             .pin(None, None, Some(-2.0), Some(-2.0))
-            .child(icon(if dark { &icons::MOON } else { &icons::SUN }, 11.0).color(t.text));
-        e = e.border(2.0, t.accent).child(mark);
+            .child(icon(if dark { &icons::MOON } else { &icons::SUN }, 11.0).color(k.c.icon_base));
+        e = e.border(2.0, k.c.text_base).child(mark);
     }
     e
-}
-
-/// A miniature of the app in `theme`, `w` by [`FRAME_H`] points: the
-/// sidebar with its rows, a conversation, the composer and a panel
-/// floating over it (T3 Code's wireframe, with our surfaces). `half`
-/// shows only the left (`Some(false)`) or right half of it, in its place.
-fn wireframe(theme: &Theme, w: f32, half: Option<bool>) -> El {
-    let h = FRAME_H;
-    let c = look::color;
-    let line = c(Rgba { r: 0.5, g: 0.5, b: 0.5, a: 0.25 });
-    let block = |l: f32, top: f32, bw: f32, bh: f32, color: Color, radius: f32| el().pin(Some(l * w), Some(top * h), None, None).size(bw * w, bh * h).radius(radius).fill(color);
-    let outline = |e: El, radius: f32| e.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius).border(1.0, line));
-    let composer = {
-        let (cw, ch) = (0.68 * w, 0.15 * h);
-        let pill = el().size(0.34 * cw, 0.26 * ch).radius(ch).fill(line).opacity(0.7);
-        let send = el().size(0.08 * cw, 0.58 * ch).radius(ch).fill(c(theme.accent));
-        outline(block(0.26, 0.77, 0.68, 0.15, c(theme.composer), 4.0).child(row().w_full().h_full().px(0.025 * cw).items_center().justify_between().child(pill).child(send)), 4.0)
-    };
-    let panel = {
-        let (pw, ph) = (0.20 * w, 0.46 * h);
-        let rows = [theme.success, theme.accent, theme.warning].into_iter().enumerate().map(|(i, dot)| {
-            let rw = pw * 0.78;
-            row()
-                .pin(Some(0.11 * pw), Some((0.10 + i as f32 * 0.30) * ph), None, None)
-                .size(rw, 0.20 * ph)
-                .gap(0.05 * rw)
-                .items_center()
-                .child(el().size(0.16 * rw, 0.26 * 0.20 * ph).radius(ph).fill(c(dot)).opacity(0.55))
-                .child(el().size(0.52 * rw, 0.30 * 0.20 * ph).radius(1.0).fill(line))
-        });
-        outline(block(0.75, 0.08, 0.20, 0.46, c(theme.raised), 5.0).children(rows.collect::<Vec<_>>()), 5.0)
-    };
-    let sidebar = el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(0.22 * w).fill(c(theme.sidebar)).child(el().pin(None, Some(0.0), Some(0.0), Some(0.0)).w(1.0).fill(line));
-    let pane = el()
-        .size(w, h)
-        .fill(c(theme.canvas))
-        .child(sidebar)
-        .child(outline(block(0.03, 0.08, 0.16, 0.08, c(theme.raised), 3.0), 3.0))
-        .child(block(0.03, 0.22, 0.16, 0.07, c(theme.sidebar_item_background), 3.0))
-        .child(block(0.03, 0.32, 0.16, 0.07, c(theme.raised), 3.0).opacity(0.7))
-        .child(block(0.03, 0.42, 0.16, 0.07, c(theme.raised), 3.0).opacity(0.5))
-        .child(block(0.48, 0.11, 0.24, 0.09, c(theme.raised), 5.0))
-        .child(block(0.27, 0.28, 0.34, 0.05, line, 2.0))
-        .child(block(0.27, 0.38, 0.26, 0.05, line, 2.0))
-        .child(composer)
-        .child(panel);
-    match half {
-        None => pane.pin(Some(0.0), Some(0.0), None, None),
-        Some(right) => {
-            let (left, inner_left) = if right { (w / 2.0, -w / 2.0) } else { (0.0, 0.0) };
-            el().pin(Some(left), Some(0.0), None, None).size(w / 2.0, h).clip_rounded(0.0).child(pane.pin(Some(inner_left), Some(0.0), None, None))
-        }
-    }
 }
