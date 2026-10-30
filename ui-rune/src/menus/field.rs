@@ -11,7 +11,7 @@ use rune::{ClipboardContent, El, Tx, TextEdit};
 
 use crate::chrome;
 use crate::look::Look;
-use crate::menu::Place;
+use crate::menus::Place;
 use crate::state::{Pane, Teams};
 
 /// A field the menu is for.

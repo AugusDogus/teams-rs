@@ -24,7 +24,6 @@ pub use message::{LinkMenu, MsgMenu};
 pub use presence::{AVAILABILITIES, DurationDraft, PresenceDuration, PresenceMenu, PresenceSub, SignOut};
 pub use sidebar::{MenuTarget, NotifyLevel, SidebarMenu, SubMenu};
 
-use crate::menu::Place;
 use crate::notice::Notice;
 use crate::state::Teams;
 
@@ -59,6 +58,23 @@ impl Default for MenusUi {
             downloads_active: 0,
             field_menu: None,
         }
+    }
+}
+
+/// Where a popover sits.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    /// Its top-left corner at a window point (where a press landed).
+    At(f32, f32),
+    /// Beside the element keyed `key` (drawn before it), `gap` points off.
+    By { key: String, side: Side, align: Align, gap: f32 },
+}
+
+/// `f` on a press's way down (a drag's first phase: rune's `on_press`
+/// waits for the release), for a backdrop that closes on the press.
+pub fn on_press_down(d: &Drag, tx: &mut Tx, f: impl FnOnce(&mut Tx)) {
+    if d.phase == Phase::Down {
+        f(tx);
     }
 }
 

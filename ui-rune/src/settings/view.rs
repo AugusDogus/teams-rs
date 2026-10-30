@@ -9,7 +9,7 @@
 //! (ours on the Kit's tokens: rune-kit has no slider), a kit select or
 //! combobox, a kit button.
 
-use rune::{Cursor, Cx, El, Phase, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, Phase, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Sidebar, SidebarRow, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
@@ -30,7 +30,7 @@ fn title_font(t: &Look) -> TextStyle {
 /// The page beside its sidebar, and what floats over it (a select's open
 /// list), to be drawn over the window (`view::root`), whose status bar
 /// and layers stay over and under it as ever.
-pub fn page(s: &Teams, page: SettingsPage, t: &Look, _cx: &mut Cx<Teams>, _size: [f32; 2]) -> (El, Vec<El>) {
+pub fn page(s: &Teams, page: SettingsPage, t: &Look) -> (El, Vec<El>) {
     let sidebar_w = s.ui.shell.sidebar_w();
     let mut floating = Vec::new();
     let body = match page {

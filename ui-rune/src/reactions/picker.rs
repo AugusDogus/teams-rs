@@ -64,13 +64,13 @@ impl Teams {
     /// Open the emoji grid for `target` where a menu was (the message
     /// menu's smile-plus, the GPUI app's `ppos`): at the point it opened
     /// at, or under the element it hung from.
-    pub fn open_reaction_picker_at(&mut self, pane: Pane, target: PickerFor, place: &crate::menu::Place) {
+    pub fn open_reaction_picker_at(&mut self, pane: Pane, target: PickerFor, place: &crate::menus::Place) {
         match place {
-            crate::menu::Place::At(x, y) => {
+            crate::menus::Place::At(x, y) => {
                 self.open_reaction_picker(pane, target, AT_POINT.to_owned());
                 self.ui.reacts.picker.at = Some((*x, *y));
             }
-            crate::menu::Place::By { key, .. } => self.open_reaction_picker(pane, target, key.clone()),
+            crate::menus::Place::By { key, .. } => self.open_reaction_picker(pane, target, key.clone()),
         }
     }
 

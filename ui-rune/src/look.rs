@@ -59,16 +59,12 @@ pub struct Look {
     pub sidebar_item: Color,
     pub sidebar_text: Color,
     pub sidebar_muted: Color,
-    pub sidebar_border: Color,
     pub border_strong: Color,
     /// Cards and others' bubbles.
     pub raised: Color,
     /// Our own bubbles and their text.
     pub message: Color,
     pub message_text: Color,
-    pub action: Color,
-    pub on_action: Color,
-    pub composer: Color,
     pub inset: Color,
     /// A glyph button under the pointer, and other light washes.
     pub overlay: Color,
@@ -112,14 +108,6 @@ pub fn color(c: Rgba) -> Color {
 pub fn rgba(c: Color) -> Rgba {
     let e = rune::color::srgb_encode;
     Rgba { r: e(c.r), g: e(c.g), b: e(c.b), a: c.a }
-}
-
-/// The hover or press overlay that shows an element at `opacity` over
-/// `ground`, what it sits on (rune's hover and press draw over the fill,
-/// where the GPUI app fades the element: `.hover(|d| d.opacity(0.9))` is
-/// `.hover(look::faded(ground, 0.9))`).
-pub fn faded(ground: Color, opacity: f32) -> Color {
-    ground.alpha(ground.a * (1.0 - opacity).clamp(0.0, 1.0))
 }
 
 /// The disc behind a person's or chat's initials, and the initials' colour
@@ -282,14 +270,10 @@ impl Look {
             sidebar_item: c.pressed,
             sidebar_text: c.text_base,
             sidebar_muted: c.text_muted,
-            sidebar_border: c.border_muted,
             border_strong: c.border_strong,
             raised: c.layer_01,
             message: c.layer_02,
             message_text: c.text_base,
-            action: c.bg_icon_button_contrast,
-            on_action: c.submit_fg,
-            composer: c.layer_01,
             inset: c.bg_deep,
             overlay: c.hover,
             overlay_strong: c.pressed,
@@ -313,7 +297,7 @@ impl Look {
         };
         if look.contrast != 100 {
             out.contrast_from(&theme);
-            let ink = (out.text, out.secondary, out.tertiary, out.ghost, out.border, out.border_strong, out.sidebar_border);
+            let ink = (out.text, out.secondary, out.tertiary, out.ghost, out.border, out.border_strong, color(theme.sidebar_border));
             let k = &mut out.kit.c;
             (k.text_base, k.text_strong, k.icon_base, k.std_text) = (ink.0, ink.0, ink.0, ink.0);
             (k.text_muted, k.text_weak, k.icon_muted) = (ink.1, ink.1, ink.1);
@@ -337,7 +321,6 @@ impl Look {
         self.table_head_text = self.text;
         self.border = color(theme.border);
         self.border_strong = color(theme.border_strong);
-        self.sidebar_border = color(theme.sidebar_border);
     }
 
     /// A palette's look (T3 Code's or an imported one, its contrast and
@@ -365,14 +348,10 @@ impl Look {
             sidebar_item: color(t.sidebar_item_background),
             sidebar_text: color(t.sidebar_text),
             sidebar_muted: color(t.sidebar_text_muted),
-            sidebar_border: color(t.sidebar_border),
             border_strong: color(t.border_strong),
             raised: color(t.raised),
             message: color(t.message),
             message_text: color(t.message_text),
-            action: color(t.action),
-            on_action: color(t.on_action),
-            composer: color(t.composer),
             inset: color(t.inset),
             overlay: color(t.overlay),
             overlay_strong: color(t.overlay_strong),
@@ -394,7 +373,7 @@ impl Look {
             kit: Kit::neutral(t.is_dark),
             theme: if glass { theme } else { model::Theme { glass_opacity: 1.0, ..theme } },
         };
-        look.kit = look.make_kit();
+        look.kit = look.make_kit(&look.theme);
         (look.table_head, look.table_rule) = (look.kit.c.layer_01, look.kit.c.border_muted);
         if !glass {
             look.scrim = look.kit.c.scrim;
@@ -405,9 +384,10 @@ impl Look {
 
     /// The Kit of a palette's look: derived from the canvas, text and
     /// accent, every token the palette has its own value for set to it
-    /// (translucent ones as authored: the window blends in sRGB), in
-    /// OpenCode's shape.
-    fn make_kit(&self) -> Kit {
+    /// (translucent ones as authored: the window blends in sRGB; those no
+    /// view reads as a [`Look`] field, the composer's ground and the send
+    /// button's, from the palette `t`), in OpenCode's shape.
+    fn make_kit(&self, t: &model::Theme) -> Kit {
         let oc = rune_theme_opencode::kit(self.dark);
         let mut kit = Kit::from_palette(PaletteSeed { bg: self.canvas, fg: self.text, accent: self.accent });
         (kit.ty, kit.radius, kit.motion, kit.glyph, kit.invalid_text) = (oc.ty, oc.radius, oc.motion, oc.glyph, oc.invalid_text);
@@ -416,14 +396,14 @@ impl Look {
         kit.ring = Some(|c: &rune_kit::Palette| c.border_base);
         let c = &mut kit.c;
         (c.page, c.bg_base, c.bg_deep) = (self.canvas, self.canvas, self.inset);
-        (c.layer_01, c.layer_02, c.surface_raised, c.layer_03, c.surface_float) = (self.sidebar, self.raised, self.raised, self.composer, self.composer);
+        (c.layer_01, c.layer_02, c.surface_raised, c.layer_03, c.surface_float) = (self.sidebar, self.raised, self.raised, color(t.composer), color(t.composer));
         (c.text_base, c.text_strong, c.icon_base) = (self.text, self.text, self.text);
         (c.text_muted, c.text_weak, c.icon_muted) = (self.secondary, self.secondary, self.secondary);
         c.text_faint = self.tertiary;
         (c.icon_faint, c.icon_weaker) = (self.ghost, self.ghost);
         (c.bg_accent, c.text_accent, c.icon_accent, c.border_focus) = (self.accent, self.accent, self.accent, self.accent);
         // The send button: the palette's message action and the ink on it.
-        (c.bg_icon_button_contrast, c.submit_fg, c.submit_icon) = (self.action, self.on_action, self.on_action);
+        (c.bg_icon_button_contrast, c.submit_fg, c.submit_icon) = (color(t.action), color(t.on_action), color(t.on_action));
         (c.border_muted, c.border_weak, c.border_base, c.border_strong) = (self.border, self.border, self.border, self.border_strong);
         (c.hover, c.surface_hover, c.pressed) = (self.overlay, self.overlay, self.overlay_strong);
         let state = |fg: Color, bg: Color| StateColors { bg, fg, border: fg, icon: fg };

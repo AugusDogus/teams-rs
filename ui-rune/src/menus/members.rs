@@ -18,7 +18,7 @@ use teams_model::send::DRAFT_PREFIX;
 use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu::Place;
+use crate::menus::Place;
 use crate::state::{Pane, Teams};
 
 /// The list while open.

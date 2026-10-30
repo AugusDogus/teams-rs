@@ -18,7 +18,7 @@ use teams_model::vm::channel_link;
 use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu::Place;
+use crate::menus::Place;
 use crate::prefs::Prefs;
 use crate::state::Teams;
 

@@ -14,7 +14,7 @@ use teams_core::api::Change;
 use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu::Place;
+use crate::menus::Place;
 use crate::notice::Held;
 use crate::state::Teams;
 

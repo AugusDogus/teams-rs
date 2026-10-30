@@ -18,7 +18,7 @@ use teams_model::MessageVm;
 use crate::chrome;
 use crate::layers::{Layer, PickerFor};
 use crate::look::Look;
-use crate::menu::Place;
+use crate::menus::Place;
 use crate::reactions::popup;
 use crate::state::{Pane, Teams};
 

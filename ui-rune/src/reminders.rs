@@ -26,7 +26,7 @@ use crate::icons;
 use crate::chrome;
 use crate::layers::Layer;
 use crate::look::{self, Look};
-use crate::menu::Place;
+use crate::menus::Place;
 use crate::state::Teams;
 use crate::timers::Timer;
 
