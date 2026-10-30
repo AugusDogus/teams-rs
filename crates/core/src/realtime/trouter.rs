@@ -103,6 +103,37 @@ pub enum Command {
     Activity { active: bool },
 }
 
+/// What a connection may say of the user's activity (`user.activity`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityReporting {
+    /// As the app last commanded, `initial_active` until its first
+    /// command: the app the user works in.
+    Commanded { initial_active: bool },
+    /// Inactive on every connect, whatever is commanded: a second copy
+    /// beside the app the user works in (an observer), which must never
+    /// tell the service the user is here and so hold the phone's
+    /// notifications back.
+    NeverActive,
+}
+
+impl ActivityReporting {
+    /// What a connection reports before any command.
+    fn initial(self) -> bool {
+        match self {
+            ActivityReporting::Commanded { initial_active } => initial_active,
+            ActivityReporting::NeverActive => false,
+        }
+    }
+
+    /// What a connection reports when commanded `active`.
+    fn reported(self, active: bool) -> bool {
+        match self {
+            ActivityReporting::Commanded { .. } => active,
+            ActivityReporting::NeverActive => false,
+        }
+    }
+}
+
 /// Connect and stay connected, as the web client's Trouter stack does
 /// (its rules read from the `cmd-trouter` bundle, captured 2026-09-17):
 /// a ping every 40 s answered within 5 s or the socket is taken for dead;
@@ -114,14 +145,16 @@ pub enum Command {
 /// inside 10 s); the registration is made after every connect and
 /// renewed 30 s before its TTL ends. Emits a [`TrouterEvent`] for every
 /// new message. `epid` is a stable client endpoint GUID. Each connection
-/// reports the user's activity as last commanded.
+/// reports the user's activity as `reporting` allows: as last commanded,
+/// from its initial state, or never active.
 pub async fn run_trouter(
     tokens: Arc<TokenManager>,
     epid: String,
     tx: futures::channel::mpsc::UnboundedSender<TrouterEvent>,
     mut commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
+    reporting: ActivityReporting,
 ) {
-    let mut active = true;
+    let mut active = reporting.initial();
     let mut resume: Option<Resume> = None;
     // The correlation id and connection number are the page's, kept over
     // reconnects.
@@ -134,7 +167,7 @@ pub async fn run_trouter(
             log::info!("trouter: dropping expired cached connection parameters");
             resume = None;
         }
-        let outcome = connect_once(&tokens, &epid, &cor_id, &con_num, &tx, &mut commands, &mut active, &mut resume).await;
+        let outcome = connect_once(&tokens, &epid, &cor_id, &con_num, &tx, &mut commands, reporting, &mut active, &mut resume).await;
         match outcome {
             // Closed while connected: straight back, resuming the session.
             Ok(Closed::ByServer { reason }) => {
@@ -252,6 +285,7 @@ async fn connect_once(
     con_num: &str,
     tx: &futures::channel::mpsc::UnboundedSender<TrouterEvent>,
     commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+    reporting: ActivityReporting,
     active: &mut bool,
     resume: &mut Option<Resume>,
 ) -> Result<Closed> {
@@ -311,7 +345,11 @@ async fn connect_once(
                 continue;
             }
             cmd = commands.recv() => {
-                let Some(Command::Activity { active: now }) = cmd else { return Ok(Closed::Dead) };
+                let Some(Command::Activity { active: commanded }) = cmd else { return Ok(Closed::Dead) };
+                let now = reporting.reported(commanded);
+                if now != commanded {
+                    log::info!("trouter: asked to report the user active; this copy never does");
+                }
                 *active = now;
                 ping_id += 1;
                 ws.send(Message::Text(activity_event(ping_id, now))).await?;
@@ -837,5 +875,28 @@ mod reconnect_tests {
             b.next();
         }
         assert_eq!(b.next().as_millis(), 30_000);
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn the_live_app_reports_as_commanded_from_its_initial_state() {
+        let live = ActivityReporting::Commanded { initial_active: true };
+        assert!(live.initial());
+        assert!(live.reported(true));
+        assert!(!live.reported(false));
+        assert!(!ActivityReporting::Commanded { initial_active: false }.initial());
+    }
+
+    #[test]
+    fn an_observer_never_reports_the_user_active() {
+        let observer = ActivityReporting::NeverActive;
+        assert!(!observer.initial());
+        assert!(!observer.reported(true));
+        assert!(!observer.reported(false));
+        assert!(activity_event(101, observer.initial()).contains(r#""state":"inactive""#));
     }
 }

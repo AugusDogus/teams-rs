@@ -87,7 +87,7 @@ impl AppRoot {
         self.endpoint_id = epid.clone();
         let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
         self.trouter_commands = Some(cmd_tx);
-        self.rt.spawn(run_trouter(tokens, epid, tx, cmd_rx));
+        self.rt.spawn(run_trouter(tokens, epid, tx, cmd_rx, crate::realtime::ActivityReporting::Commanded { initial_active: true }));
         self.register_presence_endpoint("Available", cx);
         cx.spawn(async move |this, cx| {
             while let Some(ev) = rx.next().await {
