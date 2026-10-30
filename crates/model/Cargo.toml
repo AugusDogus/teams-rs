@@ -19,4 +19,7 @@ url.workspace = true
 # an xlsx it leaves out (column widths) come from its XML.
 calamine.workspace = true
 quick-xml.workspace = true
+# VS Code themes read in (`theme::vscode`): an imported theme's id, and an
+# Open VSX extension's archive (zip, which an xlsx is too).
+uuid.workspace = true
 zip.workspace = true

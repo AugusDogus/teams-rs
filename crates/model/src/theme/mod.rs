@@ -12,6 +12,7 @@ mod palettes;
 mod rgba;
 #[cfg(test)]
 mod tests;
+pub mod vscode;
 
 pub use glass::{BACKDROP_BLUR, Glass, Shadow};
 pub use palettes::{ImportedTheme, Palette, PaletteColors, built_in_palettes, imported_theme, palette_for, set_imported_themes};
