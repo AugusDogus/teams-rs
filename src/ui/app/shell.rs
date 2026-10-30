@@ -752,7 +752,7 @@ impl AppRoot {
                     .flex_1()
                     .min_w_0()
                     // The calendar's title keeps its width beside the
-                    // controls; the space after them moves the window.
+                    // date controls; the space after them moves the window.
                     .when(self.view == AppView::Calendar, |d| d.flex_none())
                     .h_full()
                     .flex()
@@ -884,7 +884,31 @@ impl AppRoot {
                         .child(Icon::new(IconName::ChevronRight).size(px(16.)).text_color(t.text_secondary))
                         .on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))),
                 )
-                .child(div().w(px(8.)))
+                // The space between the dates and the views moves the
+                // window; the views and New sit at the right, as the
+                // official client and Google's have them.
+                .child(
+                    div()
+                        .id("topbar-drag-rest")
+                        .flex_1()
+                        .h_full()
+                        .on_double_click(cx.listener(|_, _, window, cx| {
+                            if cfg!(target_os = "macos") {
+                                window.titlebar_double_click();
+                            } else {
+                                window.zoom_window();
+                            }
+                            cx.notify();
+                        }))
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = true))
+                        .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = false))
+                        .on_mouse_move(cx.listener(|this, _, window, cx| {
+                            if this.titlebar_move_armed {
+                                this.titlebar_move_armed = false;
+                                Self::begin_window_move(window, cx);
+                            }
+                        })),
+                )
                 .child({
                     // The views as one segmented control, the one shown
                     // raised in it.
@@ -961,28 +985,6 @@ impl AppRoot {
                             ),
                     )
                 })
-                .child(
-                    div()
-                        .id("topbar-drag-rest")
-                        .flex_1()
-                        .h_full()
-                        .on_double_click(cx.listener(|_, _, window, cx| {
-                            if cfg!(target_os = "macos") {
-                                window.titlebar_double_click();
-                            } else {
-                                window.zoom_window();
-                            }
-                            cx.notify();
-                        }))
-                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = true))
-                        .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = false))
-                        .on_mouse_move(cx.listener(|this, _, window, cx| {
-                            if this.titlebar_move_armed {
-                                this.titlebar_move_armed = false;
-                                Self::begin_window_move(window, cx);
-                            }
-                        })),
-                )
             })
             .child(window_controls(window, cx))
     }

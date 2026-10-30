@@ -1344,17 +1344,22 @@ impl AppRoot {
         for i in 0..days {
             let day = start + Duration::days(i);
             let is_today = day == today;
+            // Today's cell is tinted under a bar in the accent, as the
+            // official client marks it, and days gone by are dimmed.
             header = header.child(
                 v_flex()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .items_center()
                     .py_2()
                     .gap(px(1.))
+                    .when(is_today, |d| d.bg(t.accent.opacity(TODAY_TINT * 2.)).child(div().absolute().top_0().left_0().right_0().h(px(3.)).bg(t.accent)))
                     .child(
                         div()
                             .text_size(px(11.))
                             .text_color(if is_today { t.accent } else { t.text_tertiary })
+                            .when(is_today, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(day.format("%a").to_string()),
                     )
                     .child(
@@ -1366,7 +1371,7 @@ impl AppRoot {
                             .justify_center()
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text)
+                            .text_color(if day < today { t.text_tertiary } else { t.text })
                             .when(is_today, |d| d.bg(t.accent).text_color(gpui::white()))
                             .child(day.format("%-d").to_string()),
                     ),
@@ -1416,10 +1421,11 @@ impl AppRoot {
             let lanes = if folded { ALLDAY_MAX_LANES } else { all_lanes };
             let more_row = if folded { ALLDAY_ROW_H } else { 0. };
             let mut band = div().relative().flex_1().min_w_0().h(px(lanes as f32 * ALLDAY_ROW_H + more_row + 4.));
-            // Column dividers, under the bars.
+            // Column dividers, under the bars, today's column tinted.
             let mut dividers = h_flex().absolute().inset_0();
-            for _ in 0..days {
-                dividers = dividers.child(div().flex_1().h_full().border_r_1().border_color(t.border));
+            for i in 0..days {
+                let is_today = start + Duration::days(i) == today;
+                dividers = dividers.child(div().flex_1().h_full().border_r_1().border_color(t.border).when(is_today, |d| d.bg(t.accent.opacity(TODAY_TINT))));
             }
             band = band.child(dividers);
             for (lane, (c0, c1, before, after, e)) in placed {
@@ -1587,7 +1593,7 @@ impl AppRoot {
                 col = col.child(zone_recorder(zone));
             }
             if is_today {
-                col = col.bg(t.accent.opacity(0.035));
+                col = col.bg(t.accent.opacity(TODAY_TINT));
             }
             // Outside the working day, hatched: before and after its
             // hours, and all of a day not worked.
@@ -1841,6 +1847,10 @@ impl AppRoot {
         grid
     }
 }
+
+/// How strongly today's column is tinted in the accent (its header cell
+/// twice this).
+const TODAY_TINT: f32 = 0.07;
 
 /// Format a 0..24 hour as a compact 12-hour label, e.g. `9 AM`, `12 PM`.
 fn format_hour(h: u32) -> String {
