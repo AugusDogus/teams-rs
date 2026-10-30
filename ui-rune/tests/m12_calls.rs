@@ -484,6 +484,24 @@ fn a_running_meetings_chat_shows_its_clock_and_join_held_offline() {
 }
 
 #[test]
+fn an_observers_running_meeting_shows_its_clock_but_peeks_at_nothing_and_its_join_says_why() {
+    // A peek is an attach to the call service: an observer beside the GPUI
+    // app makes none, so the header has no faces, and Join holds with the
+    // read-only notice.
+    let (s, dialer) = calls::running_meeting(4, 1_761_800_000_000);
+    let (s, _runtime) = testing::as_observer(s);
+    let mut rt = shown(s);
+    run_for(&mut rt, 1.1);
+    assert!(rt.find("meeting-clock").is_some() && rt.find("join-meeting").is_some(), "the header shows the call running");
+    assert!(dialer.peeks.lock().map(|p| p.is_empty()).unwrap_or(false), "nothing attached to the call");
+    assert!(rt.find("meeting-faces").is_none() && rt.find("meeting-count").is_none(), "no one shown in it");
+    assert!(rt.state.m.read().call.peeking.is_none());
+    tap(&mut rt, "join-meeting");
+    assert!(rt.state.m.read().call.prejoin.is_none() && dialer.calls().is_empty(), "nothing joined");
+    assert_eq!(rt.state.notice_text(), Some(Held::Observer.notice("Joining a meeting").as_str()));
+}
+
+#[test]
 fn a_running_meetings_chat_peeks_at_its_call_and_join_joins_it_where_it_is() {
     let (s, dialer) = calls::running_meeting(4, 1_761_800_000_000);
     if let Ok(mut p) = dialer.peeked.lock() {
