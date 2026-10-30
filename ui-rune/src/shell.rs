@@ -137,7 +137,11 @@ impl Teams {
             self.recordings_shown();
         }
         for pane in Pane::ALL {
-            self.composer_mut(pane).edit.focused = false;
+            // Its mention list closes with it (the GPUI app's lives in the
+            // box, which isn't drawn).
+            let c = self.composer_mut(pane);
+            c.edit.focused = false;
+            c.picker = None;
             // A call's chat in the meeting window plays on there.
             if pane == Pane::Meeting && !self.call_drawn_here() {
                 continue;

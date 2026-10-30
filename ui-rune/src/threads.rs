@@ -276,26 +276,36 @@ impl Teams {
 pub fn chat_area(s: &Teams, area_w: f32, floating: &mut Vec<El>) -> El {
     let t = Look::current();
     let area = row().key("chat-area").w_full().grow(1.0).min_h(0.0).on_layout(|s: &mut Teams, r| s.ui.chat_area_w = r[2]);
-    let main = col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main, floating));
+    // What each pane floats over the window (its mention list) goes up
+    // only while the pane is seen: a covered one is laid out, unseen and
+    // out of reach, and so are its overlays.
+    let (mut main_floating, mut thread_floating) = (Vec::new(), Vec::new());
+    let main = col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main, &mut main_floating));
     // The panel's slot is there while no thread is open, of no width, so the
     // panel slides open from the area's edge, riding its slot's leading
     // edge at its own width (`Teams::thread_slides_open`), as the sidebar
     // does in its slot.
     let slot = col().key("thread-slot").h_full();
-    let area = match s.thread_root() {
-        None => area.child(main).child(slot.w(0.0)),
+    let (area, main_seen) = match s.thread_root() {
+        None => (area.child(main).child(slot.w(0.0)), true),
         Some(root) if takes_the_area(area_w, s.ui.thread_w) => {
-            area.child(covered(main)).child(slot.w(area_w).pin(Some(0.0), Some(0.0), None, Some(0.0)).child(panel(s, &root, area_w, Placement::Whole, &t, floating)))
+            (area.child(covered(main)).child(slot.w(area_w).pin(Some(0.0), Some(0.0), None, Some(0.0)).child(panel(s, &root, area_w, Placement::Whole, &t, &mut thread_floating))), false)
         }
         Some(root) => {
             let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
-            area.child(main).child(slot.w(s.ui.thread_w).child(panel(s, &root, s.ui.thread_w, Placement::Beside { cap }, &t, floating)))
+            (area.child(main).child(slot.w(s.ui.thread_w).child(panel(s, &root, s.ui.thread_w, Placement::Beside { cap }, &t, &mut thread_floating))), true)
         }
     };
     // The same tree whatever is over it (rune's nodes are known by their
     // paths): the area first, the tab after it.
     let files = s.ui.files.as_ref().map(|_| crate::files::view(s, &t).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)));
     let area = if files.is_some() { covered(area) } else { area };
+    if files.is_none() {
+        if main_seen {
+            floating.extend(main_floating);
+        }
+        floating.extend(thread_floating);
+    }
     col().key("chat-view").w_full().grow(1.0).min_h(0.0).child(area).children(files)
 }
 

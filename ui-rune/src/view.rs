@@ -70,7 +70,14 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         AppView::Calendar => Some(crate::calendar::view(s, cx)),
         AppView::Recordings => Some(crate::recordings::view(s, main_w)),
     };
-    let chat = crate::threads::chat_area(s, main_w, &mut floating);
+    // The chat's own overlays (a box's mention list) go up only while the
+    // chat is seen and takes input: not under another view, the settings
+    // page or a call's surface.
+    let mut chat_floating = Vec::new();
+    let chat = crate::threads::chat_area(s, main_w, &mut chat_floating);
+    if over.is_none() && settings.is_none() && !covered {
+        floating.extend(chat_floating);
+    }
     let chat = if over.is_some() { chat.opacity(0.0).inert() } else { chat };
     let body = col()
         .key("views")
@@ -89,12 +96,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .fill(t.canvas)
         .child(body)
         .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
+    let mut bar_floating = Vec::new();
     // The pane sits on the Kit's deep ground, the frame around the card
     // with it (OpenCode's; a palette's sidebar, `look::Look::palette`).
     let split = SplitView::new(main)
         .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, sidebar::view(s, &t))
         .sidebar_header(sidebar::header(s, &t))
-        .toolbar(topbar::view(s, &t, &mut floating))
+        .toolbar(topbar::view(s, &t, &mut bar_floating))
         .toolbar_in_panel()
         .frame_inset(FRAME)
         .sidebar_padding(PANE_PAD, PANE_PAD)
@@ -107,6 +115,9 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .build(&t.kit);
     let under = covered || settings.is_some();
     let split = if under { split.inert() } else { split };
+    if !under {
+        floating.extend(bar_floating);
+    }
     let window = col()
         .key("root")
         .w_full()
@@ -125,11 +136,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         Some(bar) => col().key("window").w_full().h_full().fill(t.sidebar).child(window.grow(1.0).min_h(0.0)).child(bar),
     };
     // A call's surface covers the window, the notice over it; the
-    // palette replaces nothing: it floats over them, under the layers; a
-    // call ringing has its card over those, as the GPUI app's global
-    // overlays come last; a sidebar row being dragged has its name over
-    // everything, an autoscroll's cursor layer is over that, and the kit
-    // overlays the views built over that.
+    // palette replaces nothing: it floats over them, under the layers;
+    // the kit overlays the views built over those; a call ringing and an
+    // agent asking to sign in have their cards over all of it, as the
+    // GPUI app's global overlays come last (an open list's press-off
+    // scrim never takes the press meant for Accept or Allow); a sidebar
+    // row being dragged has its name over everything, and an autoscroll's
+    // cursor layer is over that.
     let call = crate::call::view::view(s, [width, height], &mut floating);
     whole
         .children(call)
@@ -137,12 +150,12 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::palette::view(s))
         .children(crate::layers::view(s, [width, height]))
         .children(crate::menus::field::view(s))
+        // Over the window's own, as `rune_kit::root` mounts them.
+        .children(floating)
         .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
         .children(crate::autoscroll::overlay(s))
-        // Last, over all of it, as `rune_kit::root` mounts them.
-        .children(floating)
 }
 
 /// A strip `width` points from the window's left that drags the sidebar's

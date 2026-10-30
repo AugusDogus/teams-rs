@@ -149,8 +149,12 @@ impl Teams {
         self.open_palette(SearchMode::People);
     }
 
-    /// The palette open in `mode`, its field empty and focused.
+    /// The palette open in `mode`, its field empty and focused; a box's
+    /// mention list closes, the palette taking the keyboard over it.
     pub fn open_palette(&mut self, mode: SearchMode) {
+        for pane in Pane::ALL {
+            self.composer_mut(pane).picker = None;
+        }
         self.ui.palette.open = true;
         self.enter_search_mode(mode);
     }

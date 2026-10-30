@@ -93,6 +93,50 @@ fn the_mention_list_closes_on_escape_and_a_press_off_it_the_box_typing_on() {
     assert!(box_has_keyboard(&rt));
 }
 
+/// The scrim the open mention list closes on a press off it.
+fn scrim_shown(rt: &Runtime<Teams>) -> bool {
+    rt.find(&format!("{}-scrim", mentions_key(Pane::Main))).is_some()
+}
+
+#[test]
+fn the_mention_list_goes_with_the_chat_and_never_takes_a_press_meant_for_a_ringing_call() {
+    const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+    // Another view over the chat: the list and its scrim go with it.
+    let mut rt = review();
+    typed(&mut rt, "@sa");
+    assert!(list_shown(&rt) && scrim_shown(&rt), "the list is up");
+    press(&mut rt, Key::Command('4'), CTRL);
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view == teams_model::AppView::Calendar);
+    assert!(!list_shown(&rt) && !scrim_shown(&rt), "nothing of it over the calendar");
+    assert!(rt.state.composer(Pane::Main).picker.is_none(), "closed, as the box let the keyboard go");
+    // The settings page and the palette over it close it too.
+    for open in [Teams::open_settings as fn(&mut Teams), Teams::open_search] {
+        let mut rt = review();
+        typed(&mut rt, "@sa");
+        assert!(list_shown(&rt));
+        rt.update(move |s, _| open(s));
+        settle(&mut rt);
+        assert!(!list_shown(&rt) && !scrim_shown(&rt));
+    }
+
+    // A call rings while the list is up: one press on Accept answers it.
+    let (mut s, _dialer) = testing::calls::calling(2);
+    s.m.write().sidebar.names.insert("fx-sam".to_owned(), "Sam Adeyemi".to_owned());
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    let mut rt = shown(s);
+    typed(&mut rt, "@sa");
+    assert!(list_shown(&rt) && scrim_shown(&rt), "the list is up");
+    let ring = teams_rune::call::link::FakeCall::new(teams_rune::call::link::CallStatus::Ringing, Vec::new(), None);
+    let link: std::sync::Arc<dyn teams_rune::call::link::CallLink> = ring.clone();
+    rt.update(move |s, _| s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Mira Okafor".to_owned(), link.clone()));
+    settle(&mut rt);
+    tap(&mut rt, "incoming-accept");
+    settle(&mut rt);
+    assert_eq!(ring.asked(), vec![teams_rune::call::link::Asked::Accept], "answered by the one press");
+}
+
 /// A picture of the test's own for the dialog.
 fn picture(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("teams-rune-kit-b-{}", std::process::id()));

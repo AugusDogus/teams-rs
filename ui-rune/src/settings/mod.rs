@@ -278,7 +278,9 @@ impl Teams {
     pub fn open_settings_at(&mut self, page: SettingsPage) {
         self.ui.shell.filter.focused = false;
         for pane in Pane::ALL {
-            self.composer_mut(pane).edit.focused = false;
+            let c = self.composer_mut(pane);
+            c.edit.focused = false;
+            c.picker = None;
             self.m.write().media.show_animations(crate::media::Region::Transcript(pane), Vec::new());
         }
         self.show_settings_page(page);

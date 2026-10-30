@@ -23,7 +23,8 @@
 //!
 //! Kit overlays a view builds (a Select's list, a Combobox's, a PopupList)
 //! go in the `floating` Vec its caller hands it, which the window mounts
-//! last (`view::root`, `call::window::root`); a layer's own go in as the
+//! over its own (`view::root`, `call::window::root`; the main window's
+//! ringing call and agent cards over them); a layer's own go in as the
 //! last children of the full-window El the layer returns.
 
 use rune::{Align, Color, El, Icon, Shadow, Side, Transition, Vec2, col, el, icon, row, text};
