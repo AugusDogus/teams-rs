@@ -180,7 +180,7 @@ scripts/rune-snap-all.sh --compare A B                       # which stills diff
 scripts/rune-snap.sh --remote out.png --scene chat --theme light   # one still
 ```
 
-A set's own noise, which differs between two runs of the same binary: a staged picture's made-up name (`composer`, `composer-plain`), a failed send's clock time (`composer-failed`, `upload`) and a playing video's frame (`call-video`). The reference sets are `kit-z` (OpenCode), `kit-z-t3` (T3 Chat) and `kit-z-imported` (the invented imported theme), taken once the kit look was whole; `post-theme*` are the same scenes before its components and stand-ins.
+A set's own noise, which differs between two runs of the same binary: a staged picture's made-up name (`composer`, `composer-plain`), a failed send's clock time (`composer-failed`, `upload`) and a playing video's frame (`call-video`). The reference sets are `kit-review` (OpenCode), `kit-review-t3` (T3 Chat) and `kit-review-imported` (the invented imported theme), taken after the review fixes of 2026-10-30; `kit-z*` are the same scenes once the kit look was first whole, and `post-theme*` before its components and stand-ins.
 
 A window on the desktop, offline on the real cache and only on your own display and private bus:
 
