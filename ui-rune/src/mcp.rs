@@ -16,11 +16,11 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::Path;
 
-use rune::{Cursor, El, TextStyle, col, icon, row, text};
+use rune::{El, col, icon, row, text};
 use teams_mcp::{AppQuery, ApprovalRequest, DEFAULT_PORT, Place};
-use teams_model::theme::Rgba;
 
-use crate::look::{self, Look};
+use crate::chrome::{self, Tone};
+use crate::look::Look;
 use crate::services::{Backend, Role};
 use crate::state::Teams;
 
@@ -197,49 +197,36 @@ pub(crate) fn waiting(s: &mut Teams, names: &[&str]) {
     }
 }
 
-const CARD_KICKER: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const CARD_TITLE: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
-const CARD_NOTE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const BUTTON: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
-
 /// The card asking whether to let the first waiting agent in, at the top
-/// of the window like an incoming call's, while one waits.
+/// of the window like an incoming call's, while one waits: on the Kit's
+/// floating surface (glass while it is on), Deny and Allow solid red and
+/// green (`chrome::filled`: rune-kit has no filled danger or success
+/// button). Neither takes the keyboard: out of the Tab order and never
+/// focused, so no Space or Enter meant for something else lets an agent
+/// into the user's Teams and mail; only a press of the pointer answers.
 pub fn approval_card(s: &Teams) -> Option<El> {
     let request = s.svc.mcp.approvals.front()?;
     let t = Look::current();
+    let k = &t.kit;
     let more = s.svc.mcp.approvals.len() - 1;
     let kicker = if more > 0 { format!("An agent wants in · {more} more waiting") } else { "An agent wants in".to_owned() };
-    let button = |key: &str, label: &str, hex: u32, glyph: &'static rune::Icon| {
-        let fill = look::color(Rgba::hex(hex));
-        row()
-            .key(key)
-            .h(34.0)
-            .px(14.0)
-            .gap(8.0)
-            .items_center()
-            .radius(17.0)
-            .fill(fill)
-            .hover(look::color(Rgba::hex(hex).with_alpha(0.9)))
-            .cursor(Cursor::Pointer)
-            .child(icon(glyph, 14.0).color(rune::Color::WHITE))
-            .child(text(label).font(BUTTON).color(rune::Color::WHITE))
-    };
-    let badge = col().size(44.0, 44.0).radius(22.0).fill(t.overlay).center().child(icon(&crate::icons::SHIELD, 22.0).color(t.accent));
+    let badge = col().size(40.0, 40.0).radius(20.0).fill(k.c.layer_02).center().child(icon(&crate::icons::SHIELD, 20.0).color(k.c.icon_accent));
     let words = col()
         .gap(2.0)
         .max_w(420.0)
-        .child(text(kicker).key("mcp-approval-kicker").font(CARD_KICKER).color(t.tertiary))
-        .child(text(format!("Let {} read your Teams, calendar and mail?", request.client_name)).key("mcp-approval-title").font(CARD_TITLE).color(t.text).wrap())
+        .child(text(kicker).key("mcp-approval-kicker").font(k.ty.small).color(k.c.text_faint))
+        .child(text(format!("Let {} read your Teams, calendar and mail?", request.client_name)).key("mcp-approval-title").font(k.ty.ui_medium).color(k.c.text_base).wrap())
         // Not the GPUI card's "Read-only": the server writes drafts, filing
         // and rules now (the plan's stale copy, left unported), as
         // Settings' MCP page says.
-        .child(text("It reads, and writes mail drafts, filing and inbox rules, through this app while it runs; nothing is sent. You can remove it in Settings.").font(CARD_NOTE).color(t.secondary).wrap());
-    let buttons = row()
-        .ml(8.0)
-        .gap(8.0)
-        .child(button("mcp-deny", "Deny", 0xd13438, &crate::icons::X).on_press(|s: &mut Teams| s.decide_mcp_approval(false)))
-        .child(button("mcp-allow", "Allow", 0x2e9e5b, &crate::icons::CHECK).on_press(|s: &mut Teams| s.decide_mcp_approval(true)));
-    let card = crate::float::glass(row().key("mcp-approval").radius(14.0).px(16.0).py(12.0).gap(14.0).items_center(), &t).child(badge).child(words).child(buttons);
+        .child(text("It reads, and writes mail drafts, filing and inbox rules, through this app while it runs; nothing is sent. You can remove it in Settings.").font(k.ty.caption()).color(k.c.text_muted).wrap());
+    let deny = chrome::filled(k, "Deny", Some(&crate::icons::X), Tone::Danger).key("mcp-deny").on_press(|s: &mut Teams| s.decide_mcp_approval(false));
+    let allow = chrome::filled(k, "Allow", Some(&crate::icons::CHECK), Tone::Success).key("mcp-allow").on_press(|s: &mut Teams| s.decide_mcp_approval(true));
+    let buttons = row().ml(8.0).gap(8.0).child(deny).child(allow);
+    let card = chrome::floating(&t, row().key("mcp-approval").role("alertdialog").label("An agent wants in").radius(k.radius.xl).px(16.0).py(12.0).gap(14.0).items_center())
+        .child(badge)
+        .child(words)
+        .child(buttons);
     Some(row().pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().child(card.on_press(|_: &mut Teams| {})))
 }
 

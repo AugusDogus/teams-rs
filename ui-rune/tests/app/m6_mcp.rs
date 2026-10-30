@@ -15,12 +15,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use rune::Runtime;
+use rune::{Key, Mods, Runtime};
 use sha2::Digest as _;
 use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 use teams_mcp::{AppQuery, ApprovalRequest, Place};
-use teams_rune::testing::{self, DESIGN_REVIEW, NOTES, element, settle, tap};
+use teams_rune::testing::{self, DESIGN_REVIEW, NOTES, element, find_label, press, settle, tap};
 use teams_rune::Teams;
 use tokio::sync::oneshot;
 
@@ -63,6 +63,46 @@ fn the_card_asks_of_the_first_agent_waiting_and_its_buttons_answer() {
     assert_eq!(second_answer.try_recv(), Ok(false));
     assert!(rt.find("mcp-approval").is_none(), "nobody waits");
     assert!(rt.state.settings_open(), "answering it leaves the page as it was");
+}
+
+/// Allow lets an agent into the user's Teams, calendar and mail, so only a
+/// press of the pointer on it answers (kit-plan critique 8): it is never
+/// focused, first or later, Tab walks every control in the window without
+/// reaching it, and Return or Space, meant for whatever has the keyboard,
+/// never answers. Deny likewise stays out of the keyboard's way.
+#[test]
+fn allow_takes_a_press_of_the_pointer_and_never_the_keyboard() {
+    let mut rt = testing::runtime(testing::notes());
+    let (request, mut answer) = asking("Fixture Agent");
+    rt.update(move |s, _| {
+        s.on_mcp_approval(request);
+    });
+    settle(&mut rt);
+    for key in ["mcp-allow", "mcp-deny"] {
+        let button = element(&rt, key);
+        assert!(!button.focusable && !button.focused, "{key} out of the keyboard's reach");
+    }
+    assert!(find_label(&rt, "button", "Allow").is_some_and(|b| b.key.as_deref() == Some("mcp-allow")), "Allow says what it does");
+
+    // Return and Space where the keyboard is: no answer.
+    for key in [Key::Enter, Key::Text(" ".into())] {
+        press(&mut rt, key, Mods::default());
+        settle(&mut rt);
+    }
+    assert!(answer.try_recv().is_err(), "the keyboard answered nothing");
+    // Tab round the whole window, and back: never on Allow.
+    let shift = Mods { shift: true, ..Mods::default() };
+    for mods in [Mods::default(), shift] {
+        for _ in 0..80 {
+            press(&mut rt, Key::Tab, mods);
+            assert!(!element(&rt, "mcp-allow").focused && !element(&rt, "mcp-deny").focused, "Tab reached the card's buttons");
+        }
+    }
+    assert!(rt.find("mcp-approval").is_some() && answer.try_recv().is_err(), "still asking");
+
+    tap(&mut rt, "mcp-allow");
+    settle(&mut rt);
+    assert_eq!(answer.try_recv(), Ok(true), "the pointer's press answers");
 }
 
 #[test]
