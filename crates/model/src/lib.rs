@@ -5,6 +5,7 @@
 //! through re-exports.
 
 pub mod activity;
+pub mod calendar;
 pub mod composer;
 pub mod copy;
 pub mod drafts;
@@ -12,8 +13,10 @@ pub mod emoji;
 pub mod folders;
 pub mod html;
 pub mod motion;
+pub mod new_event;
 pub mod overlay;
 pub mod reactions;
+pub mod reminders;
 pub mod resize;
 pub mod send;
 pub mod sheet;
