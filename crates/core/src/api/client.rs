@@ -106,6 +106,17 @@ pub struct TeamsClient {
     owa_session: uuid::Uuid,
 }
 
+/// The SharePoint host a file link is on (`x.sharepoint.com`, or a
+/// OneDrive's `x-my.sharepoint.com`). A link anywhere else is refused, so
+/// no token is ever asked for, or sent to, another host.
+pub fn sharepoint_host(url: &str) -> Result<String> {
+    let host = url.strip_prefix("https://").and_then(|u| u.split(['/', '?', '#']).next()).unwrap_or_default().to_ascii_lowercase();
+    if host.is_empty() || !host.ends_with(".sharepoint.com") || host.contains(['@', ':']) {
+        bail!("not a SharePoint or OneDrive link (https://….sharepoint.com/…): {url}");
+    }
+    Ok(host)
+}
+
 /// Percent-encode a conversation id for use as a path segment
 /// (`19:...@thread.v2` -> `19%3A...%40thread.v2`).
 fn encode_conv_id(id: &str) -> String {
@@ -2135,11 +2146,7 @@ impl TeamsClient {
     /// the drive item behind it: drive id, item id, name, size, download link.
     pub async fn share_link_item(&self, share_url: &str) -> Result<(String, String, crate::api::models::DriveItemInfo)> {
         use base64::Engine as _;
-        let host = share_url
-            .strip_prefix("https://")
-            .and_then(|u| u.split('/').next())
-            .context("share link has no host")?
-            .to_string();
+        let host = sharepoint_host(share_url)?;
         let token = self.sharepoint_token(&host).await?;
         let encoded = format!("u!{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(share_url.as_bytes()));
         let url = format!("https://{host}/_api/v2.0/shares/{encoded}/driveItem?$select=id,name,size,parentReference,content.downloadUrl");
@@ -2164,15 +2171,29 @@ impl TeamsClient {
         ))
     }
 
+    /// A shared file by its link: what it is, and its bytes when it is no
+    /// bigger than `cap` (else `None`). Errors never carry the download
+    /// link, which is a credential while it lasts.
+    pub async fn share_file(&self, share_url: &str, cap: u64) -> Result<(crate::api::models::DriveItemInfo, Option<Vec<u8>>)> {
+        let (_, _, info) = self.share_link_item(share_url).await?;
+        if info.size > cap {
+            return Ok((info, None));
+        }
+        trace_request("GET", &info.download_url);
+        let resp = self.http.get(&info.download_url).send().await.with_context(|| format!("downloading {}", info.name))?;
+        let status = resp.status();
+        if !status.is_success() {
+            bail!("downloading {} returned {status}", info.name);
+        }
+        let bytes = resp.bytes().await.with_context(|| format!("reading {}", info.name))?.to_vec();
+        Ok((info, Some(bytes)))
+    }
+
     /// OneDrive's rendered thumbnail of a shared item (a video's poster, a
     /// document's first page), as JPEG bytes, or None if it has none.
     pub async fn share_item_thumbnail(&self, share_url: &str) -> Result<Option<Vec<u8>>> {
         use base64::Engine as _;
-        let host = share_url
-            .strip_prefix("https://")
-            .and_then(|u| u.split('/').next())
-            .context("share link has no host")?
-            .to_string();
+        let host = sharepoint_host(share_url)?;
         let token = self.sharepoint_token(&host).await?;
         let encoded = format!("u!{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(share_url.as_bytes()));
         let url = format!("https://{host}/_api/v2.0/shares/{encoded}/driveItem/thumbnails/0/large/content");
@@ -2189,7 +2210,8 @@ impl TeamsClient {
         Ok(Some(resp.bytes().await.context("reading thumbnail")?.to_vec()))
     }
 
-    /// A bearer token for a SharePoint host (`x-my.sharepoint.com`).
+    /// A bearer token for a SharePoint host (`x-my.sharepoint.com`), as
+    /// [`sharepoint_host`] finds one.
     async fn sharepoint_token(&self, host: &str) -> Result<String> {
         self.tokens.token(&format!("https://{host}/.default")).await
     }
@@ -3253,5 +3275,19 @@ mod folder_request_tests {
         assert!(LoopFile::from_link("https://example-my.sharepoint.com/:fl:/g/personal/someone/IQAbc").is_none());
         // nav without d and f
         assert!(LoopFile::from_link("https://example-my.sharepoint.com/:fl:/g/personal/someone/IQAbc?nav=cz0lMkZwZXJzb25hbA").is_none());
+    }
+}
+
+#[cfg(test)]
+mod sharepoint_host_tests {
+    use super::sharepoint_host;
+
+    #[test]
+    fn only_sharepoint_hosts_are_asked_for_a_token() {
+        assert_eq!(sharepoint_host("https://amliresidential.sharepoint.com/:x:/s/Site/IQB1?e=x").expect("site"), "amliresidential.sharepoint.com");
+        assert_eq!(sharepoint_host("https://x-my.sharepoint.com/personal/a/Documents/b.xlsx").expect("onedrive"), "x-my.sharepoint.com");
+        for bad in ["http://x.sharepoint.com/a", "https://evil.example/x.sharepoint.com", "https://x.sharepoint.com.evil.example/a", "https://user@x.sharepoint.com/a", "https://x.sharepoint.com:8443/a", "x.sharepoint.com/a"] {
+            assert!(sharepoint_host(bad).is_err(), "{bad} was taken");
+        }
     }
 }

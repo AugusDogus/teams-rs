@@ -8,7 +8,9 @@
 //! Reads, and writes that send nothing: the chats and teams the sidebar
 //! holds, a chat's messages, message search, an inline picture, the
 //! calendar, and mail (folders, a folder's messages, a search, one
-//! message, an attachment); mail drafts made and edited in Drafts for the
+//! message, an attachment); a channel's files and a SharePoint or
+//! OneDrive file read, or a short-lived link to download it, by its
+//! link (`files`); mail drafts made and edited in Drafts for the
 //! user to send; mail already in the mailbox moved, archived, deleted to
 //! Deleted Items and marked read (`filing`); and the inbox rules that file
 //! arriving mail, with the folders they file into (`rules`).
@@ -35,6 +37,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::api::client::TeamsClient;
 
 pub mod auth;
+mod files;
 mod filing;
 mod rules;
 pub use auth::{ApprovalRequest, AuthStore, LinkedAgent};
@@ -68,6 +71,9 @@ pub struct TeamInfo {
 pub enum AppQuery {
     ListChats { reply: oneshot::Sender<Vec<ChatInfo>> },
     ListTeams { reply: oneshot::Sender<Vec<TeamInfo>> },
+    /// The Microsoft 365 group (the team) a channel belongs to, which its
+    /// files are found by; `None` for an id that isn't a known channel.
+    ChannelGroup { channel_id: String, reply: oneshot::Sender<Option<String>> },
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -487,6 +493,16 @@ struct MessageOut {
     edited: bool,
     /// Ids of the pictures in the message, for get_image.
     images: Vec<String>,
+    /// Files attached to it (shared from SharePoint or OneDrive), for
+    /// read_file and file_link.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Vec<FileOut>,
+}
+
+#[derive(Debug, Serialize)]
+struct FileOut {
+    name: String,
+    url: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -512,7 +528,7 @@ struct TeamsMcp {
 impl TeamsMcp {
     /// Every tool: the Teams ones, the mail ones, the filing ones and the rule ones, one router.
     fn routers(&self) -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::tool_router() + Self::mail_router() + Self::filing_router() + Self::rules_router()
+        Self::tool_router() + Self::mail_router() + Self::files_router() + Self::filing_router() + Self::rules_router()
     }
 }
 
@@ -577,7 +593,7 @@ impl TeamsMcp {
         json_result(&teams)
     }
 
-    #[tool(description = "The latest messages of a chat or channel, newest first, as markdown (code blocks fenced, links as [text](url)) with the ids of any pictures.")]
+    #[tool(description = "The latest messages of a chat or channel, newest first, as markdown (code blocks fenced, links as [text](url)) with the ids of any pictures and the links of any attached files.")]
     async fn read_messages(&self, Parameters(args): Parameters<ReadMessagesArgs>) -> Result<CallToolResult, McpError> {
         let limit = args.limit.unwrap_or(30).clamp(1, 100);
         let messages = self.client.get_messages(&args.conversation_id, limit).await.map_err(|e| failed("reading messages", e))?;
@@ -601,6 +617,11 @@ impl TeamsMcp {
                     text,
                     edited: m.properties.as_ref().and_then(|p| p.get("edittime")).is_some(),
                     images: image_ids(&html),
+                    files: crate::util::parse_file_cards(m.properties.as_ref())
+                        .into_iter()
+                        .filter(|f| !f.url.is_empty())
+                        .map(|f| FileOut { name: f.name, url: f.url })
+                        .collect(),
                 }
             })
             .collect();
@@ -763,7 +784,7 @@ impl TeamsMcp {
         json_result(&DraftOut { id: draft.id, web_link: draft.web_link, sent: false })
     }
 
-    #[tool(description = "A mail attachment: a picture comes as an image, anything else as its text when it is text, else its name, type and size.")]
+    #[tool(description = "A mail attachment: a spreadsheet (xlsx, xls, ods) comes as each sheet's cells, a picture as an image, a text file as its text, anything else as its name, type and size.")]
     async fn mail_attachment(&self, Parameters(args): Parameters<MailAttachmentArgs>) -> Result<CallToolResult, McpError> {
         let a = self.client.mail_attachment(&args.message_id, &args.attachment_id).await.map_err(|e| failed("fetching the attachment", e))?;
         let Some(b64) = a.content_bytes else {
@@ -773,12 +794,10 @@ impl TeamsMcp {
             return Ok(CallToolResult::success(vec![ContentBlock::image(b64, a.content_type)]));
         }
         let bytes = base64::engine::general_purpose::STANDARD.decode(&b64).map_err(|e| McpError::internal_error(format!("decoding the attachment: {e}"), None))?;
-        if a.content_type.starts_with("text/") {
-            if let Ok(text) = String::from_utf8(bytes) {
-                return Ok(CallToolResult::success(vec![ContentBlock::text(text)]));
-            }
+        if let Some(content) = files::file_content(&a.name, bytes)? {
+            return Ok(CallToolResult::success(vec![content]));
         }
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!("{} ({}, {} bytes): not a picture or text, so not shown here", a.name, a.content_type, a.size))]))
+        Ok(CallToolResult::success(vec![ContentBlock::text(format!("{} ({}, {} bytes): not a spreadsheet, picture or text, so not shown here", a.name, a.content_type, a.size))]))
     }
 }
 
@@ -791,8 +810,10 @@ impl ServerHandler for TeamsMcp {
             "The signed-in Microsoft Teams account, read through the running Teams app. \
              Start with list_chats or list_teams for conversation ids, read_messages for a conversation's text, \
              search_messages to find something across all of them, get_image for a picture a message holds, \
-             calendar_view for upcoming events, and mail_folders, mail_list, mail_search, mail_read and \
-             mail_attachment for the mailbox. Most tools only read. The writes: mail_create_draft saves an \
+             calendar_view for upcoming events, channel_files for what a channel's Files tab holds, read_file \
+             for a SharePoint or OneDrive file by its link (a spreadsheet as its cells) and file_link for a \
+             short-lived link to download one, and mail_folders, mail_list, mail_search, mail_read and mail_attachment for the \
+             mailbox. Most tools only read. The writes: mail_create_draft saves an \
              email (new, or a reply quoting the original, with attachments) to the Drafts folder for the user \
              to review and send, and mail_update_draft changes a draft in place; mail_move moves messages to a \
              folder (archive among them), mail_delete moves them to Deleted Items (nothing is deleted for good), \

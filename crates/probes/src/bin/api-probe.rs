@@ -111,6 +111,20 @@ async fn main() -> Result<()> {
             let status = reqwest::Client::new().delete(&url).bearer_auth(token).send().await?.status();
             println!("delete: {status}");
         }
+        "share-file" => {
+            // A SharePoint or OneDrive file by its link, as read_file fetches
+            // it, saved to <out> (its name and size printed; never its
+            // download link, a credential while it lasts).
+            let usage = "share-file <link> <out>";
+            let url = std::env::args().nth(2).context(usage)?;
+            let out = std::env::args().nth(3).context(usage)?;
+            let (info, bytes) = client.share_file(&url, 25 << 20).await?;
+            println!("{} ({} bytes)", info.name, info.size);
+            if let Some(bytes) = bytes {
+                std::fs::write(&out, bytes)?;
+                println!("saved {out}");
+            }
+        }
         "mail-rules" => {
             // The inbox rules in run order, as the client reads them.
             println!("{}", serde_json::to_string_pretty(&client.mail_rules().await?)?);
@@ -639,10 +653,11 @@ async fn main() -> Result<()> {
             println!("filesFolder: {}", &folder[..folder.len().min(600)]);
             let v: serde_json::Value = serde_json::from_str(&folder)?;
             if let (Some(drive), Some(id)) = (v.pointer("/parentReference/driveId").and_then(|x| x.as_str()), v.get("id").and_then(|x| x.as_str())) {
-                let children = client.graph_get_raw(&format!("drives/{drive}/items/{id}/children?$select=id,name,size,folder,file,lastModifiedDateTime,webUrl&$top=50")).await?;
+                let children = client.graph_get_raw(&format!("drives/{drive}/items/{id}/children?$select=id,name,size,folder,file,lastModifiedDateTime,webUrl&$top=200")).await?;
                 let c: serde_json::Value = serde_json::from_str(&children)?;
                 for item in c.get("value").and_then(|x| x.as_array()).into_iter().flatten() {
-                    println!("  {} {} {}", if item.get("folder").is_some() { "dir " } else { "file" }, item.get("name").and_then(|x| x.as_str()).unwrap_or(""), item.get("size").and_then(|x| x.as_u64()).unwrap_or(0));
+                    let s = |k: &str| item.get(k).and_then(|x| x.as_str()).unwrap_or("");
+                    println!("  {} {} {} {} {}", if item.get("folder").is_some() { "dir " } else { "file" }, s("name"), item.get("size").and_then(|x| x.as_u64()).unwrap_or(0), s("id"), s("webUrl"));
                 }
             }
         }

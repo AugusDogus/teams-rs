@@ -173,6 +173,10 @@ impl AppRoot {
                     .collect();
                 let _ = reply.send(teams);
             }
+            AppQuery::ChannelGroup { channel_id, reply } => {
+                let group = self.teams.iter().flat_map(|t| t.channels.iter()).find(|c| c.id == channel_id).and_then(|c| c.group_id.clone());
+                let _ = reply.send(group);
+            }
         }
     }
 

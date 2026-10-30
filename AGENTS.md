@@ -170,7 +170,16 @@ The running app serves MCP (Streamable HTTP) on `127.0.0.1:7325/mcp` from
 `crates/core/src/api/mail.rs`, and the calls recorded on this computer with
 their transcripts, `crates/call/src/call/record.rs` and
 `crates/call/src/transcribe.rs`), and its writes are drafts, filing and
-inbox rules. `mail_create_draft` saves an email to Drafts (new, or a reply quoting the
+inbox rules. Files in SharePoint and OneDrive (`src/mcp/files.rs`):
+`channel_files` lists a channel's Files tab, `read_file` reads a file by its
+link through the shares API (a spreadsheet as its cells, rows numbered as
+Excel numbers them, via `src/sheet.rs`), and `file_link` gives the file's
+short-lived download link for the agent to fetch itself (by Augie's choice;
+it is a credential for about an hour, so nothing else prints it). Only
+`*.sharepoint.com` links are taken (`sharepoint_host`), so no token is
+minted for another host; `read_messages` lists a message's attached files.
+`api-probe channel-files` and `api-probe share-file` check the same calls
+live. `mail_create_draft` saves an email to Drafts (new, or a reply quoting the
 original, with local files attached, and pictures shown in an HTML body by
 `cid:` as inline attachments) for Augie to review and send, and
 `mail_update_draft` changes one in place as Graph's PATCH does (on a reply,
