@@ -209,6 +209,8 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .virtual_rows_version(version)
         .on_visible_rows(|s: &mut Teams, rows| s.on_picker_rows(rows));
     let grid = col().key("emoji-grid").w_full().h(GRID_H).scroll(ScrollSpec { stick_bottom: false }).child(grid_rows);
+    let surface = crate::scrollbar::Surface::EmojiPicker;
+    let grid = crate::scrollbar::framed(s, surface, col().w_full().h(GRID_H), crate::autoscroll::on_middle(s, surface, grid));
     let panel = crate::float::glass(col().key("reaction-picker").w(PANEL_W).radius(10.0), &t)
         .child(header)
         .child(el().w_full().h(1.0).fill(t.border))

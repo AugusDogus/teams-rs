@@ -36,7 +36,9 @@ pub fn list(s: &Teams) -> El {
         .virtual_rows(s.m.read().sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
         .virtual_rows_version(s.m.read().sidebar.rev)
         .on_visible_rows(|s: &mut Teams, rows| s.on_sidebar_rows(rows));
-    col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)
+    let viewport = col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let surface = crate::scrollbar::Surface::Sidebar;
+    crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, viewport))
 }
 
 /// Row `i`'s key.

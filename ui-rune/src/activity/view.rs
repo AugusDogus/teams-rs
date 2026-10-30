@@ -69,6 +69,8 @@ fn feed(s: &Teams, t: &Look) -> El {
         .virtual_rows_version(s.m.read().activity.rev)
         .on_visible_rows(|s: &mut Teams, rows| s.on_activity_rows(rows));
     let scroller = col().key("activity").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
+    let surface = crate::scrollbar::Surface::Activity;
+    let scroller = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, scroller));
     col().key("activity-view").w_full().grow(1.0).min_h(0.0).children(followed_section(s, t)).child(scroller)
 }
 

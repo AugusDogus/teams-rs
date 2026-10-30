@@ -27,6 +27,10 @@ pub fn view(s: &Teams, start: NaiveDate, days: i64, cx: &mut Cx<Teams>) -> El {
     let body = col().key(BODY).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(
         row().key("cal-grid").w_full().items_start().child(gutter(s, start, days, &t)).child(columns(s, start, days, cols_w, &t)),
     );
+    // Middle-click autoscroll, as the other long lists have it (no
+    // scrollbar, as the GPUI app's grid has none: its offset is watched).
+    let surface = crate::scrollbar::Surface::CalendarGrid;
+    let body = crate::scrollbar::watch(s, surface, crate::autoscroll::on_middle(s, surface, body));
     col().key("calendar").w_full().grow(1.0).min_h(0.0).child(header(start, days, today, &t)).children(all_day(s, start, days, &t)).child(body)
 }
 

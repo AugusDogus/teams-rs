@@ -154,6 +154,10 @@ pub struct WinUi {
     pub recaps: crate::recap::Recaps,
     /// The Recordings view: the calls recorded on this computer.
     pub recordings: crate::recordings::RecordingsUi,
+    /// The long lists' overlay scrollbars, and a middle-click autoscroll
+    /// while one runs.
+    pub scrollbars: crate::scrollbar::Scrollbars,
+    pub autoscroll: Option<crate::autoscroll::Session>,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -505,6 +509,8 @@ impl WinUi {
             wake: None,
             recaps: Default::default(),
             recordings: crate::recordings::RecordingsUi::of(cache),
+            scrollbars: Default::default(),
+            autoscroll: None,
         }
     }
 }

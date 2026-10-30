@@ -180,7 +180,12 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         .key("rec-transcript")
         .w(transcript_w)
         .h_full()
-        .child(col().key("rec-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(transcript(s, e, progress, t)));
+        .child(crate::scrollbar::framed(
+            s,
+            crate::scrollbar::Surface::RecordingTranscript,
+            col().w_full().grow(1.0).min_h(0.0),
+            col().key("rec-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(transcript(s, e, progress, t)),
+        ));
     let body = row().w_full().grow(1.0).min_h(0.0).child(left).child(el().w(1.0).h_full().fill(t.border)).child(right);
     col().key("recording").w_full().grow(1.0).min_h(0.0).child(header).child(el().w_full().h(1.0).fill(t.border)).child(body)
 }

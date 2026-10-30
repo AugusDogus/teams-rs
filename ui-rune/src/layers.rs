@@ -287,8 +287,8 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         Layer::GifPicker => crate::gifs::view(s, size),
 
         // M9.
-        Layer::TextViewer => s.ui.layers.text_viewer.as_ref().map(|v| crate::viewers::text::view(v, size)),
-        Layer::SheetViewer => s.ui.layers.sheet_viewer.as_ref().map(|v| crate::viewers::sheet::view(v, size)),
+        Layer::TextViewer => s.ui.layers.text_viewer.as_ref().map(|v| crate::viewers::text::view(s, v, size)),
+        Layer::SheetViewer => s.ui.layers.sheet_viewer.as_ref().map(|v| crate::viewers::sheet::view(s, v, size)),
 
         // M10.
         Layer::CalendarsMenu => s.ui.layers.calendars_menu.map(|_| crate::calendar::event::calendars_view(s)),

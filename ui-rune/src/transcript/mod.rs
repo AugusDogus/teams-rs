@@ -157,8 +157,12 @@ pub fn view(s: &Teams, pane: Pane) -> El {
                 .selection_group(true)
                 .selection_copy(move |sel| copy::copy(&book, sel))
                 .child(rows);
+            // Its scrollbar over its right edge (no middle-click autoscroll:
+            // see `autoscroll.rs`).
+            let surface = crate::scrollbar::Surface::Transcript(pane);
+            let list = crate::scrollbar::watch(s, surface, list);
             // Unkeyed, so the viewport's key path stays `pane-main/transcript`.
-            let mut area = col().w_full().grow(1.0).min_h(0.0).child(list);
+            let mut area = col().w_full().grow(1.0).min_h(0.0).child(list).children(crate::scrollbar::track(s, surface));
             if !s.ui.at_bottom[pane.ix()] && !messages.is_empty() {
                 area = area.child(jump_button(pane, composer_h, &t));
             }

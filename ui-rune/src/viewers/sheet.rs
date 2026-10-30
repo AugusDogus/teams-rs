@@ -84,7 +84,7 @@ fn shown(v: &SheetViewer) -> Option<&Sheet> {
 }
 
 /// The viewer, the window less the modal's margin.
-pub fn view(v: &SheetViewer, size: [f32; 2]) -> El {
+pub fn view(s: &Teams, v: &SheetViewer, size: [f32; 2]) -> El {
     let t = Look::current();
     let empty = Sheet { name: String::new(), rows: Vec::new(), width: 0, first_col: 0, first_row: 0, col_widths: Vec::new() };
     let sheet = shown(v).unwrap_or(&empty);
@@ -123,6 +123,8 @@ pub fn view(v: &SheetViewer, size: [f32; 2]) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .on_wheel(|s: &mut Teams, e: WheelEvent, _: &mut Tx| s.sheet_wheel(&e))
         .child(rows);
+    let surface = crate::scrollbar::Surface::SheetViewer;
+    let list = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, list));
     let grid = col().key("sheet-grid").w_full().grow(1.0).min_h(0.0).child(head).child(list);
 
     let mut tabs = row().key("sheet-tabs").w_full().h(36.0).px(12.0).gap(4.0).items_center();

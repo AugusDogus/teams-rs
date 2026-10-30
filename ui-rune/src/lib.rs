@@ -14,6 +14,7 @@
 //! (`--list-scenes` names them).
 
 pub mod activity;
+pub mod autoscroll;
 mod avatar;
 pub mod cal_scenes;
 pub mod calendar;
@@ -58,6 +59,7 @@ pub mod recordings;
 #[path = "recordings/without.rs"]
 pub mod recordings;
 pub mod reminders;
+pub mod scrollbar;
 mod scenes;
 mod services;
 pub mod settings;
@@ -292,6 +294,8 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     }
     changed |= s.uploads_poll(tx);
     changed |= s.breathe(tx);
+    s.autoscroll_poll(now, tx);
+    changed |= s.scrollbars_poll(now, tx);
     s.after_poll(changed, tx);
     s.ui.timers.wake(now, tx);
     changed || heard

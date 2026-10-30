@@ -110,7 +110,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // palette replaces nothing: it floats over them, under the layers; a
     // call ringing has its card over those, as the GPUI app's global
     // overlays come last; a sidebar row being dragged has its name over
-    // everything.
+    // everything, and an autoscroll's cursor layer is over that.
     whole
         .children(floating)
         .children(crate::call::view::view(s, [width, height]))
@@ -121,6 +121,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
+        .children(crate::autoscroll::overlay(s))
 }
 
 /// The strip along the sidebar's edge that drags it, between the GPUI

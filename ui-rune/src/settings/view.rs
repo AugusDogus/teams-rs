@@ -167,6 +167,8 @@ fn content(s: &Teams, page: SettingsPage, t: &Look, body: El) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(row().w_full().px(CONTENT_PAD).pb(48.0).justify_center().child(inner));
+    let surface = crate::scrollbar::Surface::Settings;
+    let scroll = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, scroll));
     let column = col()
         .key("settings-content")
         .grow(1.0)

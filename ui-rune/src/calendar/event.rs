@@ -445,6 +445,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     // is, the rest of its column under the details (CSS's `flex: 1 1
     // auto`: a full height that gives way), scrolling when that is less.
     let body = col().key("ev-dlg-body").w_full().h_full().shrink().min_h(0.0).radius(8.0).fill(t.canvas).border(1.0, t.border).clip_rounded(8.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
+    let body = crate::scrollbar::framed(s, crate::scrollbar::Surface::EventBody, col().w_full().h_full().shrink().min_h(0.0), body);
 
     // Who is coming, by their answer.
     let mut tracking = col().w_full().padding(16.0).gap(10.0).child(text("Tracking").font(ts(15.0, 600.0)).color(t.text));
@@ -481,6 +482,8 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
         }
     }
     let tracking = col().key("ev-dlg-tracking").w(240.0).h_full().radius(8.0).fill(t.canvas).border(1.0, t.border).clip_rounded(8.0).scroll(ScrollSpec { stick_bottom: false }).child(tracking);
+    let surface = crate::scrollbar::Surface::EventTracking;
+    let tracking = crate::scrollbar::framed(s, surface, col().w(240.0).h_full(), crate::autoscroll::on_middle(s, surface, tracking));
 
     let suffix = if e.series { " - Event instance - Calendar" } else { " - Event - Calendar" };
     let bar = row()
