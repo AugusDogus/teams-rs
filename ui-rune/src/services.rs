@@ -33,6 +33,8 @@ pub struct Services {
     /// The MCP server, while this copy serves, and the agents waiting to
     /// be let in (`mcp.rs`).
     pub mcp: crate::mcp::Mcp,
+    /// How the live copy signs out (`menus::presence`).
+    pub sign_out: crate::menus::SignOut,
 }
 
 /// How the window reaches Teams.

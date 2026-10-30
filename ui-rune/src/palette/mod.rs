@@ -323,10 +323,16 @@ impl Teams {
                 self.close_search();
                 // A channel shows its posts: a reply lands on its post.
                 let in_channel = conv.ends_with("@thread.tacv2") || conv.ends_with("@thread.skype");
+                let thread = root.clone().filter(|_| in_channel);
                 let target = if in_channel { root.unwrap_or(msg_id) } else { msg_id };
                 self.show_chat_titled(&conv, Some(title), tx);
                 self.jump_to_message(Pane::Main, &target);
                 self.advance_jumps(tx);
+                // A reply found in a channel: its thread opens beside the
+                // post too, as the GPUI app's `set_open_thread(root)`.
+                if let Some(root) = thread {
+                    self.open_thread(&root);
+                }
             }
             Action::OpenPerson(person) => {
                 self.close_search();

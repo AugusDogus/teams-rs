@@ -61,20 +61,33 @@ impl Teams {
             return self.notify(not_here(&name, why));
         }
         let path = unique_path(&downloads_dir(), &name);
+        self.download_started(&name);
+        let went = self.svc.spawn(move |client| fetch(client, path), |s: &mut Teams, result: anyhow::Result<PathBuf>, _| s.download_finished(result));
+        if !went {
+            self.download_finished(Err(anyhow::anyhow!("the network isn't running")));
+        }
+    }
+
+    /// A save of `name` to Downloads went: the notice says so, and stays
+    /// up until it is done (`Teams::notice_over`).
+    pub fn download_started(&mut self, name: &str) {
+        self.ui.menus.downloads_active += 1;
         self.notify(format!("Downloading {name}…"));
-        self.svc.spawn(
-            move |client| fetch(client, path),
-            |s: &mut Teams, result: anyhow::Result<PathBuf>, _| {
-                match result {
-                    Ok(path) => s.notify(format!("Saved {}", path.display())),
-                    Err(e) => {
-                        log::warn!("download: {e:#}");
-                        s.notify(format!("Download failed: {}. Nothing was saved; try again.", crate::status::short(&e)));
-                    }
-                }
-                true
-            },
-        );
+    }
+
+    /// A save to Downloads ended, at `result`'s path or not: the notice
+    /// says which, and goes in its own time once no other save is on its
+    /// way.
+    pub fn download_finished(&mut self, result: anyhow::Result<PathBuf>) -> bool {
+        self.ui.menus.downloads_active = self.ui.menus.downloads_active.saturating_sub(1);
+        match result {
+            Ok(path) => self.notify(format!("Saved {}", path.display())),
+            Err(e) => {
+                log::warn!("download: {e:#}");
+                self.notify(format!("Download failed: {}. Nothing was saved; try again.", crate::status::short(&e)));
+            }
+        }
+        true
     }
 
     /// Save a shared file to Downloads, through the shares API so the

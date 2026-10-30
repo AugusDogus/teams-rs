@@ -16,7 +16,7 @@ use rune::TextEdit;
 pub use dialogs::{AddMemberDialog, HistoryShare, NewSectionDialog, RenameDialog};
 pub use members::MembersMenu;
 pub use message::{LinkMenu, MsgMenu};
-pub use presence::{AVAILABILITIES, DurationDraft, PresenceDuration, PresenceMenu, PresenceSub};
+pub use presence::{AVAILABILITIES, DurationDraft, PresenceDuration, PresenceMenu, PresenceSub, SignOut};
 pub use sidebar::{MenuTarget, NotifyLevel, SidebarMenu, SubMenu};
 
 use crate::notice::Notice;
@@ -34,10 +34,20 @@ pub struct MenusUi {
     pub status_note: TextEdit,
     /// Where the pointer is for a person's card.
     pub profile_hover: crate::profile::ProfileHover,
+    /// How many saves to Downloads are on their way: the notice saying
+    /// so stays up until they are done (`downloads.rs`).
+    pub downloads_active: usize,
 }
 
 impl Default for MenusUi {
     fn default() -> MenusUi {
-        MenusUi { notice: None, rename: TextEdit::new(""), section: TextEdit::new(""), status_note: TextEdit::new(""), profile_hover: Default::default() }
+        MenusUi {
+            notice: None,
+            rename: TextEdit::new(""),
+            section: TextEdit::new(""),
+            status_note: TextEdit::new(""),
+            profile_hover: Default::default(),
+            downloads_active: 0,
+        }
     }
 }

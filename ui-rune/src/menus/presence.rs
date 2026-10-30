@@ -5,7 +5,7 @@
 //! duration" dialog (`render_duration_dialog`).
 //!
 //! Every choice is a write, through the gate; signing out is the live
-//! copy's alone and isn't in it yet.
+//! copy's alone ([`SignOut`]).
 
 use rune::{Cursor, El, Tx, col, row, text, text_input};
 use teams_core::api::Change;
@@ -15,6 +15,22 @@ use crate::look::Look;
 use crate::menu::{self, Place};
 use crate::notice::Held;
 use crate::state::Teams;
+
+/// How signing out deletes the session and asks to start again: the
+/// session's own `Session::delete` and the flag `run` reads once the
+/// window has closed, or a test's fakes.
+pub struct SignOut {
+    pub delete: Box<dyn Fn() -> anyhow::Result<()>>,
+    /// Set once the session is gone: this copy starts again for sign-in
+    /// when its window has closed and its live lock is let go.
+    pub relaunch: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Default for SignOut {
+    fn default() -> SignOut {
+        SignOut { delete: Box::new(teams_core::auth::Session::delete), relaunch: Default::default() }
+    }
+}
 
 /// The statuses one can set, with their labels.
 pub const AVAILABILITIES: [(&str, &str); 6] = [
@@ -144,11 +160,26 @@ impl Teams {
         self.presence_write("Setting your work location", move |client| async move { client.set_work_location(location, expires.as_deref()).await });
     }
 
-    /// Signing out is the live copy's (it deletes the session teams-client
-    /// signs in with), and isn't in this copy yet.
-    pub fn sign_out(&mut self) {
-        let why = self.held(Change::Other).unwrap_or(Held::NotYet);
-        self.hold("Signing out", why);
+    /// Sign out (the GPUI app's `sign_out`): the live copy deletes the
+    /// session, and once its window has closed and the live lock is free
+    /// (`lib::after_window`) starts again, for sign-in. An observer or an
+    /// offline window shares the session with teams-client, so never: the
+    /// notice says why. When the session couldn't be deleted, the notice
+    /// says so and the window stays.
+    pub fn sign_out(&mut self, tx: &mut Tx) {
+        if !self.live_copy() {
+            let why = self.held(Change::Other).unwrap_or(Held::Observer);
+            return self.hold("Signing out", why);
+        }
+        tx.instant();
+        self.close_layer(Layer::PresenceMenu);
+        if let Err(e) = (self.svc.sign_out.delete)() {
+            log::warn!("sign out: the session wasn't deleted: {e:#}");
+            return self.notify(format!("Couldn't sign out: {}. The window stays open; try again.", crate::status::short(&e)));
+        }
+        log::info!("signed out: starting again for sign-in once the window has closed");
+        self.svc.sign_out.relaunch.store(true, std::sync::atomic::Ordering::SeqCst);
+        tx.quit();
     }
 
     fn presence_write<F>(&mut self, what: &'static str, request: impl FnOnce(std::sync::Arc<teams_core::api::TeamsClient>) -> F)
@@ -201,6 +232,7 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
             .radius(6.0)
             .border(1.0, t.border)
             .color(t.text)
+            .placeholder("What's your status?", t.secondary)
             .caret(t.text, t.selection)
             .on_edit(|s: &mut Teams| &mut s.ui.menus.status_note)
             .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == rune::Key::Escape && s.escape(tx))
@@ -227,7 +259,7 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
         .child(text(location.clone().unwrap_or_else(|| "Not set".to_owned())).font(menu::ROW).color(t.secondary))
         .child(menu::chevron(&t));
     panel = panel.child(sub_row(&t, m, PresenceSub::Location, place)).child(menu::separator(&t));
-    panel = panel.child(plain(menu::danger_row(&t, "presence-sign-out", None, "Sign out")).on_press(|s: &mut Teams| s.sign_out()));
+    panel = panel.child(plain(menu::danger_row(&t, "presence-sign-out", None, "Sign out")).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.sign_out(tx)));
 
     let sub = m.sub.map(|which| match which {
         PresenceSub::Status => menu::submenu("presence-submenu", "presence-status", status_submenu(&t, availability)),

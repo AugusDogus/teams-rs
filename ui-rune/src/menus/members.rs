@@ -5,10 +5,14 @@
 //! group and Leave (pressed twice). A 1:1 has Add people, which makes a
 //! group of the pair and whoever is picked.
 //!
-//! Removing, leaving, naming and adding are writes, through the gate.
+//! Removing, leaving, naming and adding are writes, through the gate,
+//! each confirmed in the notice. A new group starts as a draft chat that
+//! its first message makes (`start_group_draft`).
 
-use rune::{Cursor, El, ScrollSpec, col, icon, row};
+use rune::{Cursor, El, ScrollSpec, Tx, col, icon, row};
 use teams_core::api::Change;
+use teams_core::api::models::Person;
+use teams_model::send::DRAFT_PREFIX;
 
 use crate::layers::Layer;
 use crate::look::Look;
@@ -58,14 +62,88 @@ impl Teams {
     pub fn remove_member(&mut self, conv: &str, object_id: &str) {
         let leaving = object_id == self.m.read().me.id;
         self.ui.layers.members_menu = None;
+        let name = self.shown_person(object_id).unwrap_or_else(|| "them".to_owned());
         let (c, who) = (conv.to_owned(), object_id.to_owned());
         let what = if leaving { "Leaving a chat" } else { "Removing someone from a chat" };
-        self.write(what, Change::Other, move |client| async move { client.remove_member(&c, &who).await }, |s: &mut Teams, result, _| {
-            if result.is_ok() {
-                s.after_membership_change();
-            }
+        self.write(what, Change::Other, move |client| async move { client.remove_member(&c, &who).await }, move |s: &mut Teams, result, _| {
+            s.membership_changed(result, if leaving { "You left the chat".to_owned() } else { format!("Removed {name}") }, || format!("Couldn't remove {name}"));
             true
         });
+    }
+
+    /// A membership change answered: the notice confirms it (`done`) or
+    /// says it failed (`failed`, the error after it), as the GPUI app's
+    /// status line; a refusal was said already. The group is read again
+    /// either way: its roster, its line about the change, its presence.
+    pub fn membership_changed(&mut self, result: anyhow::Result<()>, done: String, failed: impl FnOnce() -> String) {
+        match result {
+            Ok(()) => self.notify(done),
+            Err(e) if e.downcast_ref::<teams_core::api::Refused>().is_some() => return,
+            Err(e) => self.notify(format!("{}: {}", failed(), crate::status::short(&e))),
+        }
+        self.after_membership_change();
+    }
+
+    /// `id`'s name as the window shows it (scrambled in streamer mode).
+    pub fn shown_person(&self, id: &str) -> Option<String> {
+        let name = self.m.sidebar.names.get(id)?;
+        Some(if self.m.prefs.streamer_mode { teams_model::streamer::scramble(name) } else { name.clone() })
+    }
+
+    /// A new group of `people` and me, as the web client starts one (the
+    /// GPUI app's `start_group_draft`): a `draft:<ids>` chat titled with
+    /// their names at the top of Recent, open to write in now, the thread
+    /// itself made when the first message is sent (`send::deliver`'s
+    /// `create_group_chat`, through the write gate like any send), so a
+    /// pick never written to leaves nothing behind and adds no one to
+    /// anything. Local until that send, so an observer opens it too.
+    pub fn start_group_draft(&mut self, people: Vec<Person>, tx: &mut Tx) {
+        if people.len() < 2 {
+            return;
+        }
+        let mut ids: Vec<String> = people.iter().map(|p| p.object_id.clone()).collect();
+        ids.sort();
+        let id = format!("{DRAFT_PREFIX}{}", ids.join(","));
+        let title = people.iter().map(|p| p.display_name.as_str()).collect::<Vec<_>>().join(", ");
+        for p in &people {
+            self.m.sidebar.names.entry(p.object_id.clone()).or_insert_with(|| p.display_name.clone());
+        }
+        let mut row = teams_model::vm::synthesize_chat(&id, &self.m.me.id, &self.m.me.name);
+        row.title = title.clone();
+        row.titled = false;
+        // Its face's names, in its members' order.
+        row.members_label = teams_model::vm::members_label(&ids, &self.m.sidebar.names).unwrap_or_default();
+        row.member_ids = ids;
+        row.last_time = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let recent = &mut self.m.sidebar.recent;
+        recent.retain(|c| c.id != id);
+        recent.insert(0, row);
+        self.refresh_sidebar();
+        self.show_chat_titled(&id, Some(title), tx);
+        // Nothing to load or cache yet: an empty chat to write in.
+        if let Some(conv) = self.conv_mut(Pane::Main).filter(|c| c.id == id) {
+            conv.history = crate::state::History::Known(Vec::new());
+        }
+    }
+
+    /// The thread made for draft group `draft`'s first message takes the
+    /// draft's place (the GPUI app's `draft_became`): its row, the pane
+    /// showing it, and its draft text; then the group is read as after
+    /// any membership change.
+    pub fn draft_became(&mut self, draft: &str, thread: &str) {
+        let sidebar = &mut self.m.sidebar;
+        for c in sidebar.recent.iter_mut().chain(sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut())).filter(|c| c.id == draft) {
+            c.id = thread.to_owned();
+        }
+        self.refresh_sidebar();
+        for pane in Pane::ALL {
+            if let Some(conv) = self.conv_mut(pane).filter(|c| c.id == draft) {
+                conv.id = thread.to_owned();
+                self.m.panes[pane.ix()].rev += 1;
+            }
+        }
+        self.m.compose.drafts.rename(draft, thread);
+        self.after_membership_change();
     }
 
     /// Add people to `conv` (the GPUI app's `open_add_people`): a 1:1
@@ -78,7 +156,7 @@ impl Teams {
         match other {
             Some((uid, name)) => {
                 self.open_palette(crate::palette::SearchMode::NewGroup);
-                self.ui.palette.group_draft.push(teams_core::api::models::Person { object_id: uid, display_name: name, email: None });
+                self.ui.palette.group_draft.push(Person { object_id: uid, display_name: name, email: None });
             }
             None => self.open_palette(crate::palette::SearchMode::AddMember(conv.to_owned())),
         }

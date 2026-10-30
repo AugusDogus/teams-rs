@@ -59,7 +59,6 @@ pub mod recordings;
 pub mod recordings;
 pub mod reminders;
 mod scenes;
-mod seams;
 mod services;
 pub mod settings;
 mod shell;
@@ -81,6 +80,7 @@ pub mod viewers;
 pub mod windows;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
@@ -146,12 +146,50 @@ fn boot() -> Teams {
         s.m.write().tenant = session.tenant_id.clone();
         s.m.write().me = Me { id: session.user_id, name: session.display_name.unwrap_or_default() };
     }
+    s.apply_start(start_hooks());
     s
 }
 
 /// The chat `TEAMS_OPEN` names.
 fn open_at_start() -> Option<String> {
     std::env::var("TEAMS_OPEN").ok().filter(|id| !id.is_empty())
+}
+
+/// What the environment asks of the window at start, as the GPUI app
+/// reads it (and `scripts/shot.sh` passes it on): `TEAMS_VIEW=calendar`
+/// or `activity` starts on that view, and `TEAMS_REDUCED_MOTION` reduces
+/// motion whatever the desktop says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct StartHooks {
+    pub view: teams_model::AppView,
+    pub reduced_motion: bool,
+}
+
+impl StartHooks {
+    /// The hooks the environment, as `var` reads it, sets.
+    pub fn read(var: impl Fn(&str) -> Option<String>) -> StartHooks {
+        let view = match var("TEAMS_VIEW").as_deref() {
+            Some("calendar") => teams_model::AppView::Calendar,
+            Some("activity") => teams_model::AppView::Activity,
+            _ => teams_model::AppView::Chat,
+        };
+        StartHooks { view, reduced_motion: var("TEAMS_REDUCED_MOTION").is_some() }
+    }
+}
+
+impl Teams {
+    /// The window as the start hooks ask.
+    pub fn apply_start(&mut self, hooks: StartHooks) {
+        if hooks.view != teams_model::AppView::Chat {
+            self.show_view(hooks.view);
+        }
+        self.ui.shell.reduced_motion = hooks.reduced_motion;
+    }
+}
+
+/// The start hooks this process's environment sets.
+fn start_hooks() -> StartHooks {
+    StartHooks::read(|name| std::env::var(name).ok())
 }
 
 /// The window's spec with the fonts the GPUI app's defaults choose
@@ -283,16 +321,18 @@ pub fn run(mode: Mode) -> Result<(), String> {
             // Its tokens kept in memory: session.json is never written.
             let client = TeamsClient::new_observer(Arc::new(TokenManager::ephemeral(session)));
             log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
-            run_online(app, wake, (me, tenant), client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) })
+            run_online(app, wake, (me, tenant), client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) }, None)
         }
         Mode::Live { session, lock } => {
             let (me, tenant) = (me_of(&session), session.tenant_id.clone());
             // A rotated refresh token is saved to session.json.
             let client = TeamsClient::new(Arc::new(TokenManager::new(session)));
             log::info!("live: the client takes writes ({:?}), rotated tokens saved", client.mode());
-            let result = run_online(app, wake, (me, tenant), client, Role::Live);
-            // Held until the window has closed.
-            drop(lock);
+            let signed_out = Arc::new(AtomicBool::new(false));
+            let result = run_online(app, wake, (me, tenant), client, Role::Live, Some(signed_out.clone()));
+            // Held until the window has closed; signed out, this copy
+            // starts again for sign-in once it is let go.
+            after_window(&signed_out, move || drop(lock), relaunch_for_sign_in);
             result
         }
     }
@@ -303,10 +343,37 @@ fn me_of(session: &Session) -> Me {
     Me { id: session.user_id.clone(), name: session.display_name.clone().unwrap_or_default() }
 }
 
+/// The live copy's window has closed: its live lock is let go
+/// (`release`), and then, when it signed out (`signed_out`), it starts
+/// again (`relaunch`), the new copy finding the lock free and no session,
+/// so signing in.
+pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: impl FnOnce()) {
+    release();
+    if signed_out.load(Ordering::SeqCst) {
+        relaunch();
+    }
+}
+
+/// Start this binary again with its arguments, for sign-in (the GPUI
+/// app's relaunch after signing out).
+fn relaunch_for_sign_in() {
+    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
+        Ok(_) => log::info!("signed out; started again for sign-in"),
+        Err(e) => log::warn!("signed out, but couldn't start again for sign-in ({e}); start teams-rune again to sign in"),
+    }
+}
+
 /// The window online as `role`, signed in as `me` in its tenant: the cache
 /// on its first frame, then the service through `client`, from the first
-/// frame drawn on.
-fn run_online(app: rune::App<Teams>, wake: rune::Waker, (me, tenant): (Me, String), client: TeamsClient, role: Role) -> Result<(), String> {
+/// frame drawn on. The live copy's sign-out sets `signed_out`.
+fn run_online(
+    app: rune::App<Teams>,
+    wake: rune::Waker,
+    (me, tenant): (Me, String),
+    client: TeamsClient,
+    role: Role,
+    signed_out: Option<Arc<AtomicBool>>,
+) -> Result<(), String> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -317,6 +384,10 @@ fn run_online(app: rune::App<Teams>, wake: rune::Waker, (me, tenant): (Me, Strin
         .init(move || {
             let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).online(me, online).windowed(wake);
             s.m.write().tenant = tenant;
+            s.apply_start(start_hooks());
+            if let Some(flag) = signed_out {
+                s.svc.sign_out.relaunch = flag;
+            }
             // The live copy joins calls through teams-call; an observer never.
             #[cfg(feature = "calls")]
             call::live::install(&mut s);

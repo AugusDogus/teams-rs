@@ -7,12 +7,11 @@
 //! teams-core's gate has it; offline, none. One that may not go is never
 //! asked for: the notice says what didn't happen and why, once (the same
 //! notice again keeps the one showing), so a menu pressed twice is one
-//! notice and no request, never a refusal per press. A setting the GPUI app
-//! keeps in prefs.json that a menu changes (a local mute, a notification
-//! level) and signing out are held the same way: an observer never writes
-//! the files it shares, and this copy doesn't change those yet. Settings'
-//! own controls apply in the window and are kept as `Teams::prefs_keep`
-//! says.
+//! notice and no request, never a refusal per press. Signing out is held
+//! the same way but in the live copy (it deletes the session teams-client
+//! signs in with). A setting a menu changes (a local mute, a notification
+//! level) and Settings' own controls apply in the window and are kept as
+//! `Teams::prefs_keep` says.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -47,8 +46,7 @@ pub enum Held {
     /// service but messages in the notes chat, and none of the files it
     /// shares with teams-client.
     Observer,
-    /// The live copy, but this change isn't in it yet (a setting kept in
-    /// prefs.json, which it doesn't write; signing out).
+    /// The live copy, but this change isn't in it yet.
     NotYet,
 }
 
@@ -154,8 +152,10 @@ impl Teams {
 
     /// The notice's time is up (its timer, which fires within the
     /// millisecond the clock rounds to; a notice shown since keeps its own).
+    /// While a save to Downloads is on its way the notice stays, as the
+    /// GPUI app holds its toast: what the save ends with replaces it.
     pub(crate) fn notice_over(&mut self, now: f64) -> bool {
-        let over = self.ui.menus.notice.as_ref().is_some_and(|n| n.until <= now + 0.001);
+        let over = self.ui.menus.downloads_active == 0 && self.ui.menus.notice.as_ref().is_some_and(|n| n.until <= now + 0.001);
         if over {
             self.ui.menus.notice = None;
         }

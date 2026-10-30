@@ -217,8 +217,10 @@ impl Teams {
             // isn't it (a retry takes it), so it is still unsent.
             Ok(sent_to) => {
                 log::info!("composer: message sent to {sent_to} (shown as {pending} until the next page)");
+                // A draft group's first message made its thread, which
+                // takes the draft's place.
                 if sent_to != outgoing.conv_id {
-                    self.m.write().compose.drafts.rename(&outgoing.conv_id, &sent_to);
+                    self.draft_became(&outgoing.conv_id, &sent_to);
                 }
                 self.load_messages(pane, false);
             }

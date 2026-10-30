@@ -8,8 +8,8 @@
 //!
 //! The service's changes (read, unread, mute, hide, a chat's section,
 //! `crate::folders`) go through the write gate. A channel's or team's
-//! quiet is the GPUI app's own (its prefs.json), which this copy doesn't
-//! change: it is held with a notice.
+//! quiet is a preference (prefs.json), changed in the window and kept as
+//! Settings keeps one. Every row closes the menu at once.
 
 use rune::{El, Tx, col, text};
 use teams_core::api::Change;
@@ -212,28 +212,58 @@ impl Teams {
     }
 
     /// Unmute a channel or a team muted here, and a channel the service
-    /// muted (the GPUI app's `unmute`). A mute set here is in prefs.json.
+    /// muted (the GPUI app's `unmute`): a mute set here is the
+    /// preferences', changed in the window and kept as every setting is
+    /// (`Teams::prefs_keep`: the live copy saves it, an observer keeps it
+    /// for the window's life); the service's goes through the write gate.
     pub fn unmute(&mut self, id: &str, target: MenuTarget) {
-        if self.m.read().prefs.mutes.contains_key(&settings_key(id, target)) {
-            let why = self.held_setting();
-            return self.hold(if target == MenuTarget::Team { "Unmuting a team" } else { "Unmuting a channel" }, why);
+        if self.m.write().prefs.mutes.remove(&settings_key(id, target)).is_some() {
+            self.prefs_changed();
+            self.refresh_sidebar();
         }
         if target == MenuTarget::Channel && self.m.read().sidebar.find(id).is_some_and(|c| c.muted) {
             self.toggle_chat_mute(id);
         }
     }
 
-    /// Mute a channel or a team for `span` seconds or for good: kept in
-    /// prefs.json (the GPUI app's `mute_for`).
-    pub fn mute_for(&mut self, target: MenuTarget, _span: Option<i64>) {
-        let why = self.held_setting();
-        self.hold(if target == MenuTarget::Team { "Muting a team" } else { "Muting a channel" }, why);
+    /// Mute a channel or a team for `span` seconds or for good (the GPUI
+    /// app's `mute_for`), kept as a setting is; one for a while comes off
+    /// by itself when it runs out (`Timer::MuteOver`), the rows and the
+    /// badge following.
+    pub fn mute_for(&mut self, id: &str, target: MenuTarget, span: Option<i64>) {
+        let now = chrono::Utc::now().timestamp();
+        self.m.prefs.mutes.insert(settings_key(id, target), span.map(|span| now + span));
+        self.prefs_changed();
+        self.refresh_sidebar();
+        if let Some(span) = span {
+            let at = self.ui.clock.now() + span.max(0) as f64 + 1.0;
+            self.ui.timers.arm(at, crate::timers::Timer::MuteOver);
+        }
     }
 
-    /// Set a channel's or a team's notification level: kept in prefs.json.
-    pub fn set_notify_level(&mut self, target: MenuTarget, _level: Option<NotifyLevel>) {
-        let why = self.held_setting();
-        self.hold(if target == MenuTarget::Team { "Changing a team's notifications" } else { "Changing a channel's notifications" }, why);
+    /// A mute set for a while may have run out: those that have go, and
+    /// the rows follow. Whether any went.
+    pub(crate) fn prune_mutes(&mut self) -> bool {
+        let now = chrono::Utc::now().timestamp();
+        let before = self.m.prefs.mutes.len();
+        self.m.prefs.mutes.retain(|_, until| until.is_none_or(|until| until > now));
+        let pruned = self.m.prefs.mutes.len() != before;
+        if pruned {
+            self.prefs_changed();
+            self.refresh_sidebar();
+        }
+        pruned
+    }
+
+    /// Set, or with `None` unset, a channel's or a team's notification
+    /// level (the GPUI app's `set_notify_level`), kept as a setting is.
+    pub fn set_notify_level(&mut self, id: &str, target: MenuTarget, level: Option<NotifyLevel>) {
+        let key = settings_key(id, target);
+        match level {
+            Some(level) => self.m.prefs.notify_levels.insert(key, level),
+            None => self.m.prefs.notify_levels.remove(&key),
+        };
+        self.prefs_changed();
     }
 
     /// What the notification row says under its label: the level in
@@ -280,7 +310,8 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
     if m.target != MenuTarget::Team {
         let (id, unread) = (m.id.clone(), m.unread);
         let label = if unread { "Mark as read" } else { "Mark as unread" };
-        panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-read", label)).on_press(move |s: &mut Teams| {
+        panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-read", label)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
             s.close_layer(Layer::SidebarMenu);
             if unread { s.mark_chat_read(&id) } else { s.mark_chat_unread(&id) }
         }));
@@ -288,19 +319,22 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
     match m.target {
         MenuTarget::Chat => {
             let id = m.id.clone();
-            panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-mute", if m.muted { "Unmute" } else { "Mute" })).on_press(move |s: &mut Teams| {
+            panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-mute", if m.muted { "Unmute" } else { "Mute" })).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                tx.instant();
                 s.close_layer(Layer::SidebarMenu);
                 s.toggle_chat_mute(&id);
             }));
             if s.m.read().sidebar.find(&m.id).is_some_and(|c| c.is_group()) {
                 let id = m.id.clone();
-                panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-rename", "Rename")).on_press(move |s: &mut Teams| {
+                panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-rename", "Rename")).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                    tx.instant();
                     s.close_layer(Layer::SidebarMenu);
                     s.open_rename_dialog(&id);
                 }));
             }
             let id = m.id.clone();
-            panel = panel.child(menu::separator(&t)).child(plain(menu::row_of(&t, "sidebar-menu-hide", "Hide")).on_press(move |s: &mut Teams| {
+            panel = panel.child(menu::separator(&t)).child(plain(menu::row_of(&t, "sidebar-menu-hide", "Hide")).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                tx.instant();
                 s.close_layer(Layer::SidebarMenu);
                 s.hide_chat(&id);
             }));
@@ -309,7 +343,8 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
             let what = if m.target == MenuTarget::Team { "team" } else { "channel" };
             if m.muted {
                 let (id, target) = (m.id.clone(), m.target);
-                panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-unmute", format!("Unmute {what}"))).on_press(move |s: &mut Teams| {
+                panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-unmute", format!("Unmute {what}"))).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                    tx.instant();
                     s.close_layer(Layer::SidebarMenu);
                     s.unmute(&id, target);
                 }));
@@ -374,19 +409,22 @@ fn sections_submenu(t: &Look, m: &SidebarMenu, sections: &[(String, String)]) ->
         let on = m.section.as_deref() == Some(sid.as_str());
         let (id, sid) = (m.id.clone(), sid.clone());
         let row = menu::row_of(t, format!("sidebar-section-{sid}"), name.clone()).child(menu::spacer()).children(on.then(|| menu::tick(t)));
-        sub = sub.child(row.on_press(move |s: &mut Teams| {
+        sub = sub.child(row.on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
             s.close_layer(Layer::SidebarMenu);
             s.move_to_section(&id, Some(sid.clone()));
         }));
     }
     let id = m.id.clone();
-    sub = sub.child(menu::separator(t)).child(menu::row_of(t, "sidebar-section-new", "New section…").on_press(move |s: &mut Teams| {
+    sub = sub.child(menu::separator(t)).child(menu::row_of(t, "sidebar-section-new", "New section…").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        tx.instant();
         s.close_layer(Layer::SidebarMenu);
         s.open_new_section_dialog(&id);
     }));
     if m.section.is_some() {
         let id = m.id.clone();
-        sub = sub.child(menu::row_of(t, "sidebar-section-remove", "Remove from section").on_press(move |s: &mut Teams| {
+        sub = sub.child(menu::row_of(t, "sidebar-section-remove", "Remove from section").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
             s.close_layer(Layer::SidebarMenu);
             s.move_to_section(&id, None);
         }));
@@ -398,10 +436,11 @@ fn sections_submenu(t: &Look, m: &SidebarMenu, sections: &[(String, String)]) ->
 fn mute_submenu(t: &Look, m: &SidebarMenu) -> El {
     let mut sub = menu::panel(t).min_w(190.0);
     for (ix, (label, span)) in MUTE_SPANS.iter().enumerate() {
-        let (target, span) = (m.target, *span);
-        sub = sub.child(menu::row_of(t, format!("sidebar-mute-{ix}"), *label).on_press(move |s: &mut Teams| {
+        let (id, target, span) = (m.id.clone(), m.target, *span);
+        sub = sub.child(menu::row_of(t, format!("sidebar-mute-{ix}"), *label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
             s.close_layer(Layer::SidebarMenu);
-            s.mute_for(target, span);
+            s.mute_for(&id, target, span);
         }));
     }
     sub
@@ -428,18 +467,22 @@ fn notify_submenu(s: &Teams, t: &Look, m: &SidebarMenu) -> El {
             .children(sub.map(|sub| text(sub).font(menu::HEADING).color(t.tertiary)));
         menu::item(t, key).child(lines).child(if on { menu::tick(t) } else { rune::el().size(13.0, 13.0) })
     };
-    let target = m.target;
-    let mut sub = menu::panel(t).min_w(200.0).child(choice("sidebar-notify-default".to_owned(), default_label, Some(default_sub), own.is_none()).on_press(
-        move |s: &mut Teams| {
+    let (id, target) = (m.id.clone(), m.target);
+    let default_id = id.clone();
+    let mut sub = menu::panel(t).min_w(200.0).child(choice("sidebar-notify-default".to_owned(), default_label, Some(default_sub), own.is_none()).on_press_tx(
+        move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
             s.close_layer(Layer::SidebarMenu);
-            s.set_notify_level(target, None);
+            s.set_notify_level(&default_id, target, None);
         },
     ));
     sub = sub.child(menu::separator(t));
     for (ix, level) in NotifyLevel::EVERY.into_iter().enumerate() {
-        sub = sub.child(choice(format!("sidebar-notify-{ix}"), level.label(), None, own == Some(level)).on_press(move |s: &mut Teams| {
+        let id = id.clone();
+        sub = sub.child(choice(format!("sidebar-notify-{ix}"), level.label(), None, own == Some(level)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
             s.close_layer(Layer::SidebarMenu);
-            s.set_notify_level(target, Some(level));
+            s.set_notify_level(&id, target, Some(level));
         }));
     }
     sub

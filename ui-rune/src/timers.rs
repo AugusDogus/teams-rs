@@ -98,6 +98,8 @@ pub enum Timer {
     MeetingClock,
     /// The Recordings view follows the transcription queue.
     Recordings,
+    /// A channel's or a team's mute for a while may have run out.
+    MuteOver,
 }
 
 /// The armed timers, by when they fire.
@@ -159,6 +161,7 @@ impl Teams {
                 Timer::Ring(number) => self.ring_again(number),
                 Timer::MeetingClock => self.tick_meeting_clock(),
                 Timer::Recordings => self.tick_recordings(),
+                Timer::MuteOver => self.prune_mutes(),
             };
         }
         changed

@@ -202,6 +202,9 @@ struct ConvLine {
     /// Drawn before the preview's text when the last message was media.
     media: Option<Media>,
     face: Face,
+    /// The person a 1:1's avatar is, whose card resting the pointer on it
+    /// opens.
+    person: Option<String>,
     /// A person's presence, once the service has said: the dot on their
     /// avatar.
     presence: Option<String>,
@@ -238,6 +241,7 @@ impl ConvLine {
                 PreviewIcon::Video => Media::Video,
             }),
             face: Face::of(chat, &model.media),
+            person: chat.user_id.clone(),
             presence: chat.user_id.as_deref().and_then(|id| model.people.of(id)).map(str::to_owned),
             when: chat.last_time.as_deref().and_then(teams_model::vm::rel_time),
             unread: chat.unread,
@@ -303,6 +307,22 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
                 .border(2.0, ring)
                 .pin(None, None, Some(-1.0), Some(-1.0)),
         );
+    }
+    // A person's avatar opens their card when the pointer rests on it
+    // (the GPUI app's `person-anchor-{uid}`), under it; the card is asked
+    // for as the pointer arrives, so it is usually in by then.
+    if let Some(uid) = &line.person {
+        let (who, name, under) = (uid.clone(), line.title.clone(), format!("person-anchor-{uid}"));
+        let (ask, ask_name) = (uid.clone(), line.title.clone());
+        let anchor = avatar
+            .key(under.clone())
+            .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside))
+            .hover_delays(crate::profile::OPEN_AFTER, crate::profile::GRACE);
+        avatar = el().child(anchor).on_hover_change(move |s: &mut Teams, inside, _| {
+            if inside && ask != s.m.me.id {
+                s.ensure_people_card(&ask, &ask_name);
+            }
+        });
     }
     let row = row()
         .w_full()

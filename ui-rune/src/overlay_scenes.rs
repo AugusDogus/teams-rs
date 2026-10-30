@@ -79,6 +79,21 @@ pub fn presence_menu(s: &mut Teams) {
     s.ui.layers.presence_menu = Some(PresenceMenu { sub: Some(PresenceSub::Status), editing: false });
 }
 
+/// The presence menu writing a status message, its field empty.
+pub fn presence_status(s: &mut Teams) {
+    *s = base();
+    s.ui.layers.presence_menu = Some(PresenceMenu { sub: None, editing: true });
+    s.ui.menus.status_note = rune::TextEdit::new("");
+    s.ui.menus.status_note.focused = true;
+}
+
+/// A new group of Sam and Lena, a draft until its first message.
+pub fn draft_group(s: &mut Teams) {
+    *s = base();
+    let people = vec![person("fx-sam", "Sam Adeyemi", "sam@example.com"), person("fx-lena", "Lena Hoffmann", "lena@example.com")];
+    s.start_group_draft(people, &mut rune::Tx::default());
+}
+
 /// The design review loading past the delay: the top bar's spinner.
 pub fn header_loading(s: &mut Teams) {
     *s = base();

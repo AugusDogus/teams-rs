@@ -306,6 +306,7 @@ impl Teams {
                 writes: Writes::default(),
                 desktop: Default::default(),
                 mcp: Default::default(),
+                sign_out: Default::default(),
             },
         };
         s.refresh_sidebar();

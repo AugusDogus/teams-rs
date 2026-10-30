@@ -64,6 +64,7 @@ impl Teams {
         for pane in Pane::ALL {
             self.load_messages(pane, true);
         }
+        self.refresh_presence();
     }
 
     /// The rename dialog for group `conv`, its field holding the group's
@@ -96,9 +97,10 @@ impl Teams {
     pub fn add_member(&mut self) {
         let Some(AddMemberDialog { conv, person, history }) = self.ui.layers.add_member_dialog.take() else { return };
         let share = history.share_history_time();
+        let name = if self.m.prefs.streamer_mode { teams_model::streamer::scramble(&person.display_name) } else { person.display_name.clone() };
         let ids = vec![person.object_id];
-        self.write("Adding someone to a chat", Change::Other, move |client| async move { client.add_members(&conv, &ids, share).await }, |s: &mut Teams, _, _| {
-            s.after_membership_change();
+        self.write("Adding someone to a chat", Change::Other, move |client| async move { client.add_members(&conv, &ids, share).await }, move |s: &mut Teams, result, _| {
+            s.membership_changed(result, format!("Added {name}"), || format!("Couldn't add {name}"));
             true
         });
     }
@@ -120,12 +122,13 @@ impl Teams {
 
 /// A dialog's field: Escape goes up the window's chain (closing the
 /// dialog), Return does the dialog's work.
-fn field(edit: &rune::TextEdit, key: &str, lens: fn(&mut Teams) -> &mut rune::TextEdit, submit: fn(&mut Teams), t: &Look) -> El {
+fn field(edit: &rune::TextEdit, key: &str, placeholder: &str, lens: fn(&mut Teams) -> &mut rune::TextEdit, submit: fn(&mut Teams), t: &Look) -> El {
     let input = text_input(edit, menu::ROW)
         .key(key)
         .single_line()
         .w_full()
         .color(t.text)
+        .placeholder(placeholder, t.secondary)
         .caret(t.text, t.selection)
         .on_edit(lens)
         .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx))
@@ -138,7 +141,7 @@ pub fn rename_view(s: &Teams) -> El {
     let t = Look::current();
     let note = "Everyone in the chat sees the name. Leave it empty to go back to the members' names.".to_owned();
     let panel = menu::dialog(&t, 400.0, "Name the group", Some(note))
-        .child(field(&s.ui.menus.rename, "rename-field", |s| &mut s.ui.menus.rename, Teams::rename_group, &t))
+        .child(field(&s.ui.menus.rename, "rename-field", "Group name", |s| &mut s.ui.menus.rename, Teams::rename_group, &t))
         .child(menu::buttons(vec![
             menu::button(&t, "rename-cancel", "Cancel", false).on_press(|s: &mut Teams| s.close_layer(Layer::RenameDialog)),
             menu::button(&t, "rename-save", "Save", true).on_press(|s: &mut Teams| s.rename_group()),
@@ -152,7 +155,7 @@ pub fn new_section_view(s: &Teams, d: &NewSectionDialog) -> El {
     let t = Look::current();
     let title = model.sidebar.title_of(&d.conv).unwrap_or_default();
     let panel = menu::dialog(&t, 400.0, "New section", Some(format!("{} will be the first chat in it.", t.shown(title))))
-        .child(field(&s.ui.menus.section, "section-field", |s| &mut s.ui.menus.section, Teams::create_section, &t))
+        .child(field(&s.ui.menus.section, "section-field", "Section name", |s| &mut s.ui.menus.section, Teams::create_section, &t))
         .child(menu::buttons(vec![
             menu::button(&t, "section-cancel", "Cancel", false).on_press(|s: &mut Teams| s.close_layer(Layer::NewSectionDialog)),
             menu::button(&t, "section-create", "Create", true).on_press(|s: &mut Teams| s.create_section()),
