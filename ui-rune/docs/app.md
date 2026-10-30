@@ -24,7 +24,7 @@
 | Person's card | The kit's raised surface (glass while on), arriving from its avatar (`chrome::raised_in`); Chat and Org kit ghost `Button`s; Copy email a kit `IconButton` | A |
 | Notice | `chrome::notice_pill` (deadbolt's status pill) with the kit's close, rising on the row it rides in on | A |
 | Palette | Ours on `chrome::overlay` over the scrim (blurred only with glass): a plain kit `TextInput` after a kit `Badge` crumb, rows lit on `layer_03` as deadbolt's, shortcuts as `Keybind`s (`shortcuts::keys_of`), the foot's keys as `Keybind`s | A |
-| MCP approval card | Ours, hex Deny and Allow | D: Kit tokens; Allow out of initial focus and Tab reach (critique 8) |
+| MCP approval card | Ours on the floating surface (glass while on): Deny and Allow `chrome::filled` red and green, neither focusable, so no Tab, Space or Return reaches Allow and only a pointer press answers (critique 8, `m6_mcp`) | D |
 | Transcript, bubbles, receipts | Ours on Kit tokens (B): bubbles, cards and dividers as Lane 0 recoloured them, their shapes the GPUI app's (12 pt bubbles); links, mentions, the New messages divider, Seen, the reply card's rule, a forward's lit line and the replies pill in the accent's ink (`accent_text`), a file's icon in `icon_accent`; the replies pill and a file chip lit as the kit's rows; code coloured by `SyntaxTheme::from_kit`, its Copy the kit's small ghost Button; the thread's Follow (pressed in while followed) and Close the kit's ghost buttons; jump to latest the kit's neutral IconButton; a reaction chip the first layer edged in `border_focus` when ours, its count a RollingText | B |
 | Message, link and picture menus | Ours on Kit tokens (B): `chrome::menu`, `menu_item`, `menu_separator`; the message menu's quick reactions a row of 28 pt cells and Delete message in the danger ink (rune-kit's Menu has neither); placed by `reactions::popup::menu_popover` | B |
 | Lightbox | Ours: the dark and the picture fade in on the overlay spring, no rise; its picture's menu `chrome::menu` | B |
@@ -36,9 +36,15 @@
 | Meeting window | The same call surface as the main window's cover: one layout, the kit's. Each window holds the side panel in a `PaneState` of its own (`call::window::Here`, as the kit reaches a pane through a `fn(&mut Teams) -> &mut PaneState`, which can't borrow through the shared model's guard), kept with `call.ui.side` and `panel_w` by `Teams::sync_call_pane` in every poll and as a switch, a call beginning or ending changes them: a drag widens the panel in its window alone (`write_here`), the width it ends at (or a double click's reset to 380) is kept as a setting on the next poll (the call's 50 ms tick) and told to the other window, a drag past half the narrowest (150) closes the panel. Accepted: the stage loses about 5 pt of height and 10 to 18 pt of width to the band, frame and card edges; the side panel closes past half its minimum instead of stopping at 300 | C (done) |
 | Recordings, recap, video | Recording card: View recap (Submit) and Transcript (Outline) kit `Button`s, its thumbnail lit as kit rows are. Recap: our dialog as `chrome::Dialog` draws one but with a title whose names stay names (blurred in streamer mode), kit Large `Button`s, a kit `TextInput` search. Video over the window: `chrome::Dialog` with Open in browser and Download as kit `Button`s over the picture. Player buttons kit ghost `IconButton`s over the window, ours (white) on a card's dark strip; scrub and loudness ours (no Slider). Recordings view: Back and Transcribe kit `Button`s, a running transcription a kit `Progress` labelled with what it does, cards on the first layer | C (done) |
 | Matting setup (offer, downloading, failed) | `chrome::Dialog` (kept open on a press beside it; its buttons, Close and Escape close it through `close_layer`), the note as its description, kit Large `Button`s (Accept and download, Try again on Submit), a kit `Progress` for the download, the licence link in the accent's ink | C (done) |
-| Calendar, event flyout and dialog, New event | Ours, recoloured | D |
-| Settings | Ours; Appearance lists OpenCode first, the Glass switch, both font pickers | D: hokum's sections, kit Switches and SegmentedControl |
-| Viewers, Files | Ours | D |
+| Calendar | Toolbar: Today a kit `Button`, the arrows `IconButton`s, the views a kit `SegmentedControl` (Left and Right walk them), New a `Button`, Calendars an `IconButton` (its "Calendars" tooltip kept, pressed in while its menu shows); the order, the held ranges, today's tint and bar and the dimmed past days as the rebase stage left them. Grid, cards (their calendar's colour down the edge), all-day band and month ours on `Look`'s Kit tokens, in the GPUI app's type (`teams_model::calendar` sizes the cards' rows from it). Mini month: kit arrows over our days | D |
+| Calendars menu, event menu | Ours on the Kit's floating surface (`chrome::menu`, `menu_row`, `menu_check`), hung by `calendar::menu_layer`; Delete event keeps its danger ink | D |
+| Event flyout | Ours on the floating surface, placed and brought in by `chrome::raised_in`; Join a kit `Submit` `Button`, Chat `Neutral`, the expand arrow an `IconButton` | D |
+| Event dialog | `chrome::Dialog` (title the event's, scrambled in streamer mode), the answers kit `Button`s (the one given `Neutral` and ticked, the others `Outline`), Join, Chat and Copy link kit `Button`s; the details, invitation and tracking cards on `bg_base` edged in `border_muted`; capped at 720 points on its body | D |
+| New event | `chrome::Dialog` kept open by a press beside it; Event/Series a `SegmentedControl` (Series opens how it repeats); Show as, Reminder, Category, Sensitivity, Attendance, Calendar, the time and the preview's day kit `Button`/`IconButton` menu triggers (pressed in while their picker shows); Send/Save a `Submit` `Button` whose label rolls to "Sending…"; title, attendee and location fields kit `TextInput`s, the description a `TextArea` growing from five lines to twenty; Teams meeting and All day kit `Switch`es; attendees suggested in a kit `PopupList`; Scheduler's Back, Options, date and times kit `Button`s, its suggestion arrows `IconButton`s. Pickers ours (`chrome::menu` rows with the kit's tick, kit `Switch`es on their toggle rows, our month of days), the free/busy sheet and the day's preview ours on tokens | D |
+| Settings | hokum's look: the pages a kit `Sidebar` of `SidebarRow`s under a kit `TextInput` search, Back a `GhostMuted` `Button`; the page a 560 point column on the Kit's page under a 20 point title, its rows hokum's `section`/`setting` (bordered `bg_base` cards, 12 round), every switch a kit `Switch` on a row a press anywhere flips; the "not saved" note deadbolt's neutral banner; Agents' Remove a kit `Danger` `Button`. Appearance: the Theme section's tiles (OpenCode first, then T3 Code's palettes, then imported themes, each a light and a dark orb, the chosen ringed in the Kit's text), Add theme a kit `Button`, and System/Light/Dark a kit `SegmentedControl`; Interface (Glass switch, glass opacity, contrast), Motion (Panel animations, Lane A's to remove) and Typography (both kit `Combobox`es). The sliders ours on the Kit's tokens (hokum's slider). Add theme: `chrome::Dialog` with kit buttons and a `TextInput` | D |
+| Text and sheet viewers | `chrome::Dialog` (the file's name and Close in its header), Open in browser or Edit in browser and Download kit `Button`s with Copy in a row over the content (no header slots, G14); sheet tabs a kit `SegmentedControl`; cells on the table tokens | D |
+| File cards | On the Kit's first layer, lit as kit rows; Save to Downloads a kit `IconButton` (its tooltip kept). The uploading card is Lane B's | D |
+| Files tab | The path's folders above the open one small `GhostMuted` kit `Button`s (the channel's name scrambled in streamer mode), the open one words; entries lit as kit rows | D |
 
 ## Keyboard
 
@@ -64,6 +70,12 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Up, Down, Home, End, Enter (our menus) | as now | |
 | Left, Right (segmented control focused) | change tab or view (Activity's tabs, the org view's) | yes |
 | Shift+F10, Menu key | the focused element's context menu | not wired: the rows are out of the Tab order and the field menu opens from the pointer |
+| Left, Right (calendar views, Appearance, Event/Series, sheet tabs focused) | the next segment, chosen as it is reached (kit `SegmentedControl`) | yes (Lane D) |
+| Up, Down (settings pages focused) | the next page, shown as it is reached (kit `Sidebar`) | yes (Lane D) |
+| Space (a settings switch or kit button focused) | flips or presses it | yes (Lane D) |
+| Escape (New event) | closes an open picker, then the form | |
+| Enter (attendee field) | invites the first suggestion; the list never takes the keyboard (kit `PopupList`) | |
+| any key (MCP approval card showing) | none answers it: Allow and Deny are out of the Tab order and never focused, a pointer press only (critique 8) | yes (Lane D) |
 | Ctrl+Shift+M, Ctrl+Shift+O, Ctrl+Shift+H (in a call) | mute, camera, hang up; shown in the Mute, camera and Leave tooltips ("Mute  Ctrl+Shift+M"); the bar's buttons are out of the Tab order, so these are its keyboard | tooltips (`labels_call`) |
 | Escape (a call bar menu open, no layer or palette over it) | closes the menu (`call_key`), the call going on | yes (`labels_call`) |
 | Tab, Space, Enter (pre-join) | walk and toggle its switches and selects; Enter joins from anywhere on it but an open list | Switches and Selects |
@@ -93,6 +105,12 @@ Rules (deadbolt's): what the hand does at speed is instant; motion only where so
 | Jump to latest | scroll | fades in where it shows on `k.motion.overlay` (B) |
 | Lightbox | user | fades in on `k.motion.overlay`, no rise; goes at once (B) |
 | A reaction's count | user, agent | its digits roll (RollingText, keyed by pane, message and reaction) (B) |
+| Calendar step (arrows, Today), view, settings page | user | instant; a segmented control's indicator slides on `k.motion.control` |
+| Settings switch, New event switches | user | the kit switch's knob on `k.motion.control`; the setting applies at once (the GPUI tween `knob_slide` is gone) |
+| Calendars menu, event menu, New event pickers | user | `calendar::menu_layer`: there the next frame, fading out over 0.25 s (rune-kit's `menu_anchor`) |
+| Event flyout | user | `chrome::raised_in` over a backdrop that is there at once |
+| Event dialog, New event, Add theme, viewers | user | `chrome::Dialog` |
+| Send to Sending… (New event) | user | the label rolls (`Button::rolling`) |
 | Theme or appearance change | user | instant, the whole window in one frame |
 | Spinner | app | turns; breathes under reduced motion (rune stills loops) |
 | Call side panel opens, closes, resizes | user | the call shell's inspector on the kit's disclosure spring; a drag follows the pointer (C) |
@@ -147,6 +165,16 @@ Each stand-in names what rune-kit lacks and the upstream ask. At every bump this
 | Pre-join devices and background by label, a shared name told apart by " (2)" | `Select` chooses by label (G19) | Option ids |
 | The call side panel's width kept on the poll after a drag or a double click (`Teams::sync_call_pane`) | No resize-end callback on `PaneState` or `SplitView` (G11) | `on_resize_end` |
 | The video player's controls on a card's dark strip: ours, white whatever the theme | No on-media (light-on-dark) variant of `IconButton` | A variant for controls over media |
+| `calendar::menu_layer` (Calendars menu, event menu, New event pickers; Lane D) | Kit `Menu`: G1 to G5; its `menu_anchor` placement and fade are crate-private | As for `chrome::menu`; make `menu_anchor` public |
+| New event time lists as our menu rows (Lane D) | `Select` brings its own trigger and chooses by label (G19); the GPUI app opens the times from the when line, the end's with how long the meeting would be | A `Select` opened from an outside trigger, option ids |
+| Delete event's danger ink (Lane D) | No destructive `MenuItem` (G2) | `MenuItem::danger` |
+| Event dialog's 720 point cap set on its body, less the 50 point header (Lane D) | `Dialog` has no `max_h` with a scrolling body (G14) | `max_h` |
+| New event, viewers, event dialog: actions in a row in the body (Lane D) | `Dialog` has no header slots (G14) | Header slots |
+| Mini month, New event's month of days (Lane D) | No date picker (G12) | Date picker |
+| MCP approval card's Deny and Allow, `chrome::filled` (Lane D) | No filled danger or success `Button` (G13) | Variants |
+| Settings' theme tiles, their orbs (Lane D) | No theme gallery; hokum draws its tiles too | Not asked |
+| Sheet tabs, calendar views, Appearance, Event/Series as `SegmentedControl`s (Lane D) | Segments are keyed by place (G1): tests reach them by label | Segment keys |
+| Names in kit labels (the event dialog's title, attendee suggestions, the Files path, the New event calendar) scrambled, not blurred (Lane D) | Kit labels are Strings (G16) | El labels |
 
 Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayland file drop, the quit crash on the video-completion thread) are in `plan.md` §1.2 and the parity reports.
 
