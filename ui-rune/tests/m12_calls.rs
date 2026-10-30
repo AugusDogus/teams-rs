@@ -373,7 +373,7 @@ fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
     assert_eq!(call, Some((Some("fx-headset-mic".to_owned()), Some("fx-headset".to_owned()))), "the device menu ticks them");
     // And the camera chosen for the last call, which its preview opens too
     // (the GPUI app's `call_camera_source`).
-    assert_eq!(s.m.call.call.as_ref().and_then(|c| c.camera_device.clone()).as_deref(), Some("0"));
+    assert_eq!(s.m.read().call.call.as_ref().and_then(|c| c.camera_device.clone()).as_deref(), Some("0"));
     s.toggle_call_popover("video");
     let opened = dialer.camera_previews.lock().ok().and_then(|p| p.last().and_then(|p| p.device.clone()));
     assert_eq!(opened.as_deref(), Some("0"), "the private look through the same camera");

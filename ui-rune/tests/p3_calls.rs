@@ -39,7 +39,7 @@ fn a_wheels_notch_zooms_the_shared_screen_and_the_lightbox_a_fifth() {
     let mut rt = shown(s);
     let (x, y) = rt.find("share-stage").expect("the shared screen");
     notch(&mut rt, x, y);
-    let zoom = rt.state.ui.call.share_view.zoom;
+    let zoom = rt.state.m.read().call.ui.share_view.zoom;
     assert!((zoom - 1.2).abs() < 1e-3, "the GPUI app's 1.2, not rune's 1.4: {zoom}");
 
     let mut rt = shown(testing::lightbox());
@@ -72,7 +72,7 @@ fn the_prejoin_microphone_and_camera_previews_restart_apart() {
     assert_eq!(opened(&dialer), (2, 2), "the camera's device reopens the camera alone");
     assert!(Arc::strong_count(&camera) <= 2, "the first camera preview was let go before the next opened");
     tap(&mut rt, "prejoin-camera");
-    assert!(rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.preview.is_none() && p.video.is_none() && p.mic_preview.is_some()), "the camera off, the microphone on");
+    assert!(rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.preview.is_none() && p.video.is_none() && p.mic_preview.is_some()), "the camera off, the microphone on");
 }
 
 /// The rect of the element keyed `key`.
@@ -100,10 +100,10 @@ fn the_bars_menus_hang_over_their_pills_where_the_gpui_app_puts_them() {
 #[test]
 fn the_calls_page_lists_the_devices_as_it_shows_marking_one_away() {
     let (mut s, _) = calls::calling(2);
-    s.m.prefs.mic_device = Some(PreferredDevice { id: "fx-old-mic".into(), name: "Fixture Old Microphone".into() });
+    s.m.write().prefs.mic_device = Some(PreferredDevice { id: "fx-old-mic".into(), name: "Fixture Old Microphone".into() });
     s.open_settings_at(SettingsPage::Calls);
     let rt = shown(s);
-    assert_eq!(rt.state.m.call.device_select, None, "no list open");
+    assert_eq!(rt.state.m.read().call.device_select, None, "no list open");
     let path = element(&rt, "mic-select-trigger").path;
     let shown: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&path)).filter_map(|e| e.text).collect();
     assert!(shown.iter().any(|t| t == "Fixture Old Microphone (not connected)"), "the closed picker says it is away: {shown:?}");
@@ -120,7 +120,7 @@ fn choose_a_picture_asks_the_file_picker_and_takes_the_one_picked() {
     let picture = std::path::PathBuf::from("/fixture/pictures/beach.png");
     rt.resolve_file_dialog(Some(picture.clone())).unwrap_or_else(|e| panic!("{e:?}"));
     settle(&mut rt);
-    assert_eq!(rt.state.m.prefs.camera_background, Background::Image(picture.clone()));
+    assert_eq!(rt.state.m.read().prefs.camera_background, Background::Image(picture.clone()));
     assert!(call.asked().contains(&Asked::Background(Background::Image(picture))), "the call's camera told");
     // The list names it by its file.
     rt.update(|s, _| s.toggle_call_popover("camera"));
@@ -131,7 +131,7 @@ fn choose_a_picture_asks_the_file_picker_and_takes_the_one_picked() {
     tap(&mut rt, "call-video-bg-pick");
     rt.resolve_file_dialog(None).unwrap_or_else(|e| panic!("{e:?}"));
     settle(&mut rt);
-    assert!(matches!(rt.state.m.prefs.camera_background, Background::Image(_)));
+    assert!(matches!(rt.state.m.read().prefs.camera_background, Background::Image(_)));
 }
 
 #[test]
@@ -204,31 +204,31 @@ fn the_react_pickers_faces_are_wanted_as_it_opens_and_play_once_their_strips_are
     settle(&mut rt);
     // Each reaction's two strips asked for once (offline nothing goes out).
     for size in [PICKER_FACE, FLOAT_FACE] {
-        assert!(!rt.state.m.media.anims.want_strip(&faces::pic("applause", size)), "already wanted at {size}");
+        assert!(!rt.state.m.write().media.anims.want_strip(&faces::pic("applause", size)), "already wanted at {size}");
     }
     let still = element(&rt, "call-react-applause");
     // Its 50 pixel strip in: the picker's face plays it.
     rt.update(|s, _| {
-        s.m.media.strip_fetched(&faces::pic("applause", PICKER_FACE), Ok(testing::art::emoji_strip(50, 8)));
-        s.m.media.wait_decoding();
+        s.m.write().media.strip_fetched(&faces::pic("applause", PICKER_FACE), Ok(testing::art::emoji_strip(50, 8)));
+        s.m.read().media.wait_decoding();
         s.take_decoded_pictures();
     });
     settle(&mut rt);
-    assert!(rt.state.m.media.animation(&faces::pic("applause", PICKER_FACE)).is_some(), "its frames are in");
+    assert!(rt.state.m.read().media.animation(&faces::pic("applause", PICKER_FACE)).is_some(), "its frames are in");
     let path = element(&rt, "call-react-applause").path;
     let face = rt.elements().into_iter().find(|e| e.path.starts_with(&path) && e.role == "image" && e.label.as_deref() == Some("applause"));
     assert!(face.is_some_and(|f| (f.rect[2] - PICKER_FACE).abs() < 0.5), "drawn from its strip, {PICKER_FACE} points");
     assert_eq!(element(&rt, "call-react-applause").rect, still.rect, "in the same cell");
-    let first = rt.state.m.media.anims.frame(&faces::pic("applause", PICKER_FACE));
+    let first = rt.state.m.read().media.anims.frame(&faces::pic("applause", PICKER_FACE));
     for _ in 0..12 {
         rt.frame(1.0 / 60.0);
     }
-    assert_ne!(rt.state.m.media.anims.frame(&faces::pic("applause", PICKER_FACE)), first, "it plays while the picker shows");
+    assert_ne!(rt.state.m.read().media.anims.frame(&faces::pic("applause", PICKER_FACE)), first, "it plays while the picker shows");
     // Sent: the float's face is the 100 pixel strip's, still until it is in.
     tap(&mut rt, "call-react-applause");
     settle(&mut rt);
     assert!(rt.find("call-reaction-float").is_some());
-    assert!(rt.state.m.media.animation(&faces::pic("applause", FLOAT_FACE)).is_none());
+    assert!(rt.state.m.read().media.animation(&faces::pic("applause", FLOAT_FACE)).is_none());
 }
 
 /// The fills drawn inside the element keyed `key`.
@@ -274,7 +274,7 @@ fn the_calls_filled_buttons_answer_the_pointer_and_the_press() {
         shows_hover(&mut rt, key);
         shows_press(&mut rt, key);
     }
-    assert!(rt.state.m.call.incoming.is_some() && call.asked().is_empty(), "let go off them: nothing answered");
+    assert!(rt.state.m.read().call.incoming.is_some() && call.asked().is_empty(), "let go off them: nothing answered");
 
     // In a call: Leave, a lit button (React with its menu open), the
     // people switch lit, a reaction's face held (Add people, a direct
@@ -289,7 +289,7 @@ fn the_calls_filled_buttons_answer_the_pointer_and_the_press() {
     settle(&mut rt);
     shows_hover(&mut rt, "call-react");
     shows_press(&mut rt, "call-react-applause");
-    assert!(rt.state.m.call.call.is_some(), "still in the call");
+    assert!(rt.state.m.read().call.call.is_some(), "still in the call");
     // The camera panel's switch.
     rt.update(|s, _| s.toggle_call_popover("video"));
     settle(&mut rt);
@@ -314,7 +314,7 @@ fn the_calls_filled_buttons_answer_the_pointer_and_the_press() {
         settle(&mut rt);
     }
     shows_hover(&mut rt, "prejoin-join");
-    assert!(rt.state.m.call.prejoin.is_some(), "not joined");
+    assert!(rt.state.m.read().call.prejoin.is_some(), "not joined");
 }
 
 #[cfg(feature = "calls")]
@@ -360,7 +360,7 @@ fn adding_someone_says_so_then_clears_or_says_why_not() {
         s.added_to_call("8:orgid:fx-ada".into(), "Ada Fixture", adding, Ok("19:fx-group@thread.v2".into()));
     });
     assert_eq!(rt.state.notice_text(), None, "added: the notice goes");
-    assert_eq!(rt.state.m.call.call.as_ref().and_then(|c| c.chat_direct.clone()).as_deref(), Some("19:fx-group@thread.v2"));
+    assert_eq!(rt.state.m.read().call.call.as_ref().and_then(|c| c.chat_direct.clone()).as_deref(), Some("19:fx-group@thread.v2"));
     rt.update(|s, _| {
         s.notify(adding);
         s.added_to_call("8:orgid:fx-ada".into(), "Ada Fixture", adding, Err(anyhow::anyhow!("the service said 403")));
@@ -394,7 +394,7 @@ fn the_whole_share_stage_takes_the_double_click_the_drag_and_the_grab_cursor() {
         rt.pointer_up(x, y);
     }
     settle(&mut rt);
-    let view = rt.state.ui.call.share_view;
+    let view = rt.state.m.read().call.ui.share_view;
     assert!(view.zoomed(), "a double click on the bar zooms");
     assert!((view.zoom - 2.0).abs() < 1e-3, "{}", view.zoom);
     assert_eq!(rt.cursor(), rune::Cursor::Grab, "the grab cursor over the stage");
@@ -407,7 +407,7 @@ fn the_whole_share_stage_takes_the_double_click_the_drag_and_the_grab_cursor() {
     }
     rt.pointer_up(x + 40.0, y);
     settle(&mut rt);
-    let after = rt.state.ui.call.share_view.pan;
+    let after = rt.state.m.read().call.ui.share_view.pan;
     assert!(after.0 > before.0, "panned right: {before:?} to {after:?}");
     // A double click again: back to the fit.
     for _ in 0..2 {
@@ -415,5 +415,5 @@ fn the_whole_share_stage_takes_the_double_click_the_drag_and_the_grab_cursor() {
         rt.pointer_up(x, y);
     }
     settle(&mut rt);
-    assert!(!rt.state.ui.call.share_view.zoomed(), "fitted again");
+    assert!(!rt.state.m.read().call.ui.share_view.zoomed(), "fitted again");
 }

@@ -34,7 +34,8 @@ impl Teams {
     /// Only where the devices can be chosen.
     pub fn list_call_devices(&mut self) {
         if self.devices_choosable() {
-            self.m.call.listed = self.m.call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
+            let listed = self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
+            self.m.write().call.listed = listed;
         }
     }
 

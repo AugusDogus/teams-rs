@@ -123,12 +123,12 @@ pub fn megabytes(bytes: u64) -> String {
 impl Teams {
     /// What the camera's background still needs fetched, if anything.
     pub(crate) fn matting_plan(&self) -> Option<MattingPlan> {
-        self.m.call.dialer.as_ref().and_then(|d| d.matting_plan())
+        self.m.read().call.dialer.as_ref().and_then(|d| d.matting_plan())
     }
 
     /// The dialog for `plan`'s packs, to put `pending` on after.
     pub(crate) fn offer_matting_setup(&mut self, plan: MattingPlan, pending: Background) {
-        self.ui.call.popover = None;
+        self.m.write().call.ui.popover = None;
         self.ui.layers.matting_setup = Some(MattingSetup::new(plan, pending));
     }
 

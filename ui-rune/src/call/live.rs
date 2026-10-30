@@ -134,7 +134,7 @@ impl Teams {
         };
         note_joined(&handle);
         // Its camera, once turned on, is the one the last call used.
-        let link: Arc<dyn CallLink> = Arc::new(LiveCall { handle, camera: self.m.call.camera_device.clone() });
+        let link: Arc<dyn CallLink> = Arc::new(LiveCall { handle, camera: self.m.read().call.camera_device.clone() });
         self.on_incoming_call(invite.call_id, invite.caller_mri, invite.caller_name, link);
     }
 }

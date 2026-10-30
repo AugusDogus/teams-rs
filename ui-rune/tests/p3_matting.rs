@@ -84,7 +84,7 @@ fn pick_blur(rt: &mut Runtime<Teams>) {
 }
 
 fn background(rt: &Runtime<Teams>) -> (Background, Option<Background>) {
-    (rt.state.m.prefs.camera_background.clone(), rt.state.m.call.prejoin.as_ref().map(|p| p.background.clone()))
+    (rt.state.m.read().prefs.camera_background.clone(), rt.state.m.read().call.prejoin.as_ref().map(|p| p.background.clone()))
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn a_blur_with_the_packs_missing_offers_them_and_puts_it_on_once_they_are_in() {
     tap(&mut rt, "matting-cancel");
     settle(&mut rt);
     assert!(rt.state.ui.layers.matting_setup.is_none());
-    assert!(rt.state.m.call.prejoin.is_some(), "the pre-join screen still there");
+    assert!(rt.state.m.read().call.prejoin.is_some(), "the pre-join screen still there");
     assert_eq!(background(&rt), (Background::Off, Some(Background::Off)));
 
     // Offered again and accepted: the progress, then the blur on.
@@ -190,7 +190,7 @@ fn a_picture_chosen_in_a_call_waits_for_the_packs_too() {
     all_in(&dialer);
     step.send(Step::Done(Ok(()))).ok();
     until(&mut rt, "the dialog closed", |rt| rt.state.ui.layers.matting_setup.is_none());
-    assert_eq!(rt.state.m.prefs.camera_background, Background::Image(picture.clone()));
+    assert_eq!(rt.state.m.read().prefs.camera_background, Background::Image(picture.clone()));
     assert!(call.asked().contains(&teams_rune::call::link::Asked::Background(Background::Image(picture))), "the call took it: {:?}", call.asked());
     // Escape closes it too.
     let (_step, _) = missing(&dialer);

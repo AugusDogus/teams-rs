@@ -124,8 +124,8 @@ fn content_growing_under_a_still_list_doesnt_show_the_thumb() {
     let mut rt = sidebar(300);
     let before = max(&rt);
     rt.update(|s, _| {
-        let more = testing::sidebar_of(600);
-        s.m.sidebar = more.m.sidebar;
+        let mut more = testing::sidebar_of(600);
+        std::mem::swap(&mut s.m.write().sidebar, &mut more.m.write().sidebar);
     });
     frames(&mut rt, 0.2);
     assert!(max(&rt) > before, "the list grew");
@@ -191,7 +191,7 @@ fn a_primary_press_on_the_sidebar_still_opens_a_chat() {
     let mut rt = sidebar(300);
     testing::tap(&mut rt, &format!("c-{}", testing::chat_id(1)));
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some(testing::chat_id(1).as_str()));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(testing::chat_id(1).as_str()));
 }
 
 #[test]

@@ -128,7 +128,7 @@ impl Teams {
     pub fn added_to_call(&mut self, mri: String, name: &str, adding: &str, result: anyhow::Result<String>) {
         match result {
             Ok(thread) => {
-                if let Some(call) = self.m.call.call.as_mut() {
+                if let Some(call) = self.m.write().call.call.as_mut() {
                     call.link.add_participant(mri, thread.clone());
                     call.chat_direct = Some(thread);
                 }

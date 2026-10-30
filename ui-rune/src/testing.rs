@@ -114,10 +114,12 @@ pub fn tap(rt: &mut Runtime<Teams>, key: &str) {
     rt.frame(1.0 / 60.0);
 }
 
-/// Frames until nothing moves.
+/// Frames until nothing moves and nothing waits to be heard (a report
+/// queued for the next frame, as `on_at_bottom`'s), as the window's host
+/// draws them.
 pub fn settle(rt: &mut Runtime<Teams>) {
     for _ in 0..300 {
-        if !rt.frame(1.0 / 60.0) {
+        if !rt.frame(1.0 / 60.0) && !rt.has_pending_input() {
             return;
         }
     }

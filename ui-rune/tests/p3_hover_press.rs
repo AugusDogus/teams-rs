@@ -81,10 +81,10 @@ fn the_settings_tabs_back_and_switches_dim_while_pressed() {
         assert!(rt.state.ui.settings.page == Some(SettingsPage::General), "let go off {key}: nothing happened");
     }
     let switch = "read-receipts-toggle";
-    let was = rt.state.m.prefs.read_receipts;
+    let was = rt.state.m.read().prefs.read_receipts;
     let (hovered, pressed) = hovered_then_pressed(&mut rt, switch);
     assert_ne!(hovered, pressed, "the switch dims while held");
-    assert_eq!(rt.state.m.prefs.read_receipts, was, "let go off it: not flipped");
+    assert_eq!(rt.state.m.read().prefs.read_receipts, was, "let go off it: not flipped");
 }
 
 #[test]
