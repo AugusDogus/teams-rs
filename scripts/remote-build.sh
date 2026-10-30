@@ -7,6 +7,11 @@
 # secrets are never synced.
 #   scripts/remote-build.sh                  # cargo build --release
 #   scripts/remote-build.sh --bin api-probe  # debug build of one binary
+#   scripts/remote-build.sh --rune           # the rune app (ui-rune/), release
+#   scripts/remote-build.sh --rune test      # its tests
+# `--rune` (anywhere among the arguments) builds ui-rune/, a workspace of
+# its own, instead of the root one: its target/ is ui-rune/target on both
+# sides, and the Cargo.lock cargo writes there comes back with it.
 # Where to build is yours to say, in the environment or in
 # .remote-build.env at the repo root (git-ignored):
 #   TEAMS_BUILD_HOST=user@host      ssh target with docker (required)
@@ -22,7 +27,15 @@ if [ -z "$HOST" ] || [ -z "$DIR" ]; then
   exit 2
 fi
 JOBS="${TEAMS_BUILD_JOBS:-$(ssh "$HOST" nproc)}"
-IMAGE=teams-build
+# Named for its Dockerfile, so checkouts with different ones don't retag
+# each other's image.
+IMAGE="teams-build:$(sha256sum "$ROOT/scripts/remote-build.Dockerfile" | cut -c1-12)"
+RUNE=0
+ARGS=()
+for a in "$@"; do
+  if [ "$a" = --rune ]; then RUNE=1; else ARGS+=("$a"); fi
+done
+set -- "${ARGS[@]}"
 # `scripts/remote-build.sh test <cargo test args>` runs the tests there
 # instead (the image has ffprobe for the ones that want it); nothing is
 # fetched back.
@@ -36,7 +49,7 @@ for a in "${ARGS[@]}"; do [ "$a" = --release ] && PROFILE=release; done
 echo "== sync -> $HOST:$DIR"
 ssh "$HOST" "mkdir -p '$DIR'"
 rsync -az --delete --info=stats0 \
-  --exclude /target --exclude 'vendor/*/target' --exclude 'vendor/*/.git' \
+  --exclude /target --exclude /ui-rune/target --exclude 'vendor/*/target' --exclude 'vendor/*/.git' \
   --exclude '*.har' --exclude '*.session' --exclude /.env --exclude /secrets \
   --exclude 'session.json' --exclude '*.pcap' --exclude /.remote-build.env \
   "$ROOT/" "$HOST:$DIR/"
@@ -44,29 +57,43 @@ rsync -az --delete --info=stats0 \
 echo "== image"
 ssh "$HOST" "cd '$DIR' && docker build -q -t $IMAGE -f scripts/remote-build.Dockerfile scripts >/dev/null && echo built $IMAGE"
 
-echo "== cargo $CMD ${ARGS[*]} (-j $JOBS)"
+CARGO="cargo $CMD"
+if [ "$RUNE" = 1 ]; then CARGO="$CARGO --manifest-path ui-rune/Cargo.toml"; fi
+echo "== $CARGO ${ARGS[*]} (-j $JOBS)"
 # Registry, git and the ONNX Runtime download cache persist in volumes.
+STATUS=0
 ssh "$HOST" "docker run --rm -v '$DIR':/work \
   -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
   -v teams-build-cache:/root/.cache \
-  -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; cargo $CMD ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'"
-# The app's release build has the NVIDIA matting helper built after it, in
-# an invocation of its own (its ONNX Runtime bundle carries TensorRT for
-# RTX where the app's carries WebGPU, and cargo would unify the two in
-# one): without the helper beside it the app mattes on WebGPU, four times
-# slower on an NVIDIA card, which is what a build fetched without it did
-# from the first remote build until 2026-11-24.
-if [ "$CMD" = build ] && [ "${ARGS[*]}" = --release ]; then
+  -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; $CARGO ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'" || STATUS=$?
+# Build the NVIDIA matting helper separately so Cargo does not unify its
+# TensorRT ONNX Runtime features with the app's WebGPU features.
+if [ "$STATUS" = 0 ] && [ "$RUNE" = 0 ] && [ "$CMD" = build ] && [ "${ARGS[*]}" = --release ]; then
   echo "== cargo build --release -p teams-matting-nv"
   ssh "$HOST" "docker run --rm -v '$DIR':/work \
     -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
     -v teams-build-cache:/root/.cache \
-    -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; cargo build --release -p teams-matting-nv 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'"
+    -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; cargo build --release -p teams-matting-nv 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'" || STATUS=$?
 fi
-# Cargo resolves new dependencies into the lockfile over there; bring it
-# back, or the next sync puts the stale one in its place.
-rsync -az --info=stats0 "$HOST:$DIR/Cargo.lock" "$ROOT/Cargo.lock"
+# Cargo resolves new dependencies into the lockfile over there (ui-rune's
+# own for --rune); bring it back, failed build or not, or the next sync
+# puts the stale one in its place.
+if [ "$RUNE" = 1 ]; then
+  rsync -az --ignore-missing-args "$HOST:$DIR/ui-rune/Cargo.lock" "$ROOT/ui-rune/Cargo.lock"
+else
+  rsync -az --info=stats0 "$HOST:$DIR/Cargo.lock" "$ROOT/Cargo.lock"
+fi
+if [ "$STATUS" != 0 ]; then exit "$STATUS"; fi
 if [ "$CMD" = test ]; then exit 0; fi
+
+if [ "$RUNE" = 1 ]; then
+  echo "== fetch ui-rune/target/$PROFILE"
+  mkdir -p "$ROOT/ui-rune/target/$PROFILE"
+  rsync -az --info=stats0 --include='teams-rune' --exclude='*' \
+    "$HOST:$DIR/ui-rune/target/$PROFILE/" "$ROOT/ui-rune/target/$PROFILE/"
+  ls -l --time-style=+%H:%M "$ROOT/ui-rune/target/$PROFILE/teams-rune" | awk '{print $5, $6, $7}'
+  exit 0
+fi
 
 echo "== fetch target/$PROFILE"
 mkdir -p "$ROOT/target/$PROFILE"
