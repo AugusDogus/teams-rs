@@ -2,7 +2,7 @@
 //! GPUI app's): the people who match (the chat's members, a channel's
 //! roster asked for once, everyone known in a chat whose members aren't
 //! listed). Up and Down move the choice, Enter or Tab or a click put it
-//! in, Escape closes it. Emoji are the composer's emoji button's (the
+//! in, Escape or a press off it closes it. Emoji are the composer's emoji button's (the
 //! emoji grid), as in the GPUI app, which has no `:` picker.
 
 use teams_core::util::Mention;
@@ -187,6 +187,31 @@ impl Teams {
         }
         c.picker = None;
         false
+    }
+
+    /// The pointer over the mention list's `ix`th row: it is the chosen
+    /// one, as Up and Down choose.
+    pub fn choose_mention(&mut self, pane: Pane, ix: usize) {
+        if let Some(p) = &mut self.composer_mut(pane).picker
+            && ix < p.items.len()
+        {
+            p.selected = ix;
+        }
+    }
+
+    /// A press on the mention list's row for person `id`: put in.
+    pub fn pick_mention(&mut self, pane: Pane, id: &str) {
+        let ix = self.composer(pane).picker.as_ref().and_then(|p| p.items.iter().position(|item| matches!(item, PickerItem::Person { id: who, .. } if who == id)));
+        if let Some(ix) = ix {
+            self.pick(pane, ix);
+        }
+    }
+
+    /// A press off the mention list: it closes, and the box keeps the
+    /// keyboard, the press having gone to closing it alone.
+    pub fn close_mentions(&mut self, pane: Pane) {
+        self.composer_mut(pane).picker = None;
+        self.focus_composer(pane);
     }
 
     /// Put the picker's `ix`th row in over its query: a person as `@Name `

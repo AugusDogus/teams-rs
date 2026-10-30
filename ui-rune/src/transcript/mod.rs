@@ -2,8 +2,8 @@
 //! them (`row`), in a virtual list anchored to the bottom, one memo per
 //! message, under the top bar. Nearing the top of what is loaded
 //! asks for the page before it. Once it isn't following its newest
-//! message, a round button goes back to it (the GPUI app's, shown while
-//! the list isn't following its tail). The composer floats over the list's foot
+//! message, a button goes back to it (the GPUI app's, shown while the list
+//! isn't following its tail; the kit's, keeping the composer's keyboard). The composer floats over the list's foot
 //! (`crate::composer`), the typing line over it, and the list keeps its
 //! height clear below the last message, as the GPUI app's does. The
 //! transcript is one selection, copied in the GPUI app's format (`copy`).
@@ -23,8 +23,8 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, col, el, icon, row as hrow, text};
-use teams_model::theme::Rgba;
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row as hrow, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
 pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, FLASH, Flash, Jump};
@@ -185,32 +185,19 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
         .on_drop_hover(move |s: &mut Teams, over, _| s.light_drop_zone(pane, over))
 }
 
-/// The round button back to the newest message, centred over the list's
-/// foot, above the composer (`composer_h` tall).
+/// The button back to the newest message (the kit's neutral icon button),
+/// centred over the list's foot, above the composer (`composer_h` tall),
+/// fading in and out where it shows. A press leaves the composer typing.
 fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
-    let button = el()
-        .key("jump-to-latest")
-        .size(34.0, 34.0)
-        .radius(17.0)
-        .fill(t.raised)
-        .border(1.0, t.border_strong)
-        .center()
-        .cursor(Cursor::Pointer)
-        // The hover wash and the pressed fill flattened onto the raised
-        // colour, as the GPUI app's are, so the button never shows the
-        // messages through.
-        .hover(washed(t, 1.0))
-        .press(washed(t, 2.5))
-        .child(icon(&icons::CHEVRON_DOWN, 16.0).color(t.secondary))
-        .on_press_tx(move |_: &mut Teams, tx| tx.scroll_to_bottom(pane.transcript_key()));
-    hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().child(button)
-}
-
-/// The raised colour under the overlay's wash `times` over, flattened
-/// (the GPUI app's `mix`).
-fn washed(t: &Look, times: f32) -> Color {
-    let (raised, wash) = (t.theme.raised, t.theme.overlay);
-    look::color(Rgba::mix(raised, wash.with_alpha(1.0), wash.a * times))
+    let k = &t.kit;
+    let button = IconButton::new(k.glyph.chevron_down)
+        .variant(IconButtonVariant::Neutral)
+        .control_size(ControlSize::ExtraLarge)
+        .help("Jump to the newest message")
+        .on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.scroll_to_bottom(pane.transcript_key()))
+        .build(k);
+    let button = crate::chrome::keeps_focus(button.key("jump-to-latest"));
+    hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(rune::Transition::opacity()).motion(k.motion.overlay).child(button)
 }
 
 impl Teams {

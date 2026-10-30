@@ -59,7 +59,7 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     assert!(answered.is_ok(), "{answered:?}");
     rt.frame(1.0 / 60.0);
     settle(&mut rt);
-    assert!(rt.find("new-emoji").is_some(), "the dialog");
+    assert!(rt.find("new-emoji-dialog").is_some(), "the dialog");
     assert_eq!(name(&rt), "party_parrot", "named from the file");
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     for line in ["New custom emoji", "Name, typed as :name: in a message", "Everyone in the organization gets it, in their picker and reactions.", "Cancel", "Add"] {
@@ -90,7 +90,7 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     rt.pointer_down(4.0, 4.0);
     rt.pointer_up(4.0, 4.0);
     settle(&mut rt);
-    assert!(rt.find("new-emoji").is_some(), "kept while it goes");
+    assert!(rt.find("new-emoji-dialog").is_some(), "kept while it goes");
 
     // The service failed: it says so, and Add can go again.
     rt.update_if(|s, _| s.on_custom_emoji_made(Err(anyhow::anyhow!("custom emoji metadata returned 500"))));
@@ -106,7 +106,7 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     .unwrap_or_default();
     rt.update_if(move |s, _| s.on_custom_emoji_made(Ok(("party_parrot;0-fx-doc".to_owned(), catalog.clone()))));
     settle(&mut rt);
-    assert!(rt.find("new-emoji").is_none(), "closed");
+    assert!(rt.find("new-emoji-dialog").is_none(), "closed");
     assert_eq!(rt.state.notice_text(), Some("Added :party_parrot:"));
     assert!(rt.state.m.read().emoji.custom.iter().any(|e| e.id == "party_parrot;0-fx-doc"), "the picker's now");
 }
@@ -122,14 +122,14 @@ fn a_picture_over_two_megabytes_is_refused_and_cancel_closes_the_dialog() {
     assert_eq!(error(&rt).as_deref(), Some("The picture is over 2 MB; Teams wants a smaller one."));
     tap(&mut rt, "new-emoji-cancel");
     settle(&mut rt);
-    assert!(rt.find("new-emoji").is_none() && rt.state.ui.reacts.new_emoji.is_none());
+    assert!(rt.find("new-emoji-dialog").is_none() && rt.state.ui.reacts.new_emoji.is_none());
     // Escape and a press off it close it too, while nothing is on its way.
     let small = file("cat.png", &testing::art::landscape("fx-cat", 8, 8));
     rt.update(move |s, _| s.on_emoji_picture_picked(Ok(Some(small.clone()))));
     settle(&mut rt);
     testing::press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
-    assert!(rt.find("new-emoji").is_none(), "Escape");
+    assert!(rt.find("new-emoji-dialog").is_none(), "Escape");
 }
 
 #[test]
@@ -138,6 +138,6 @@ fn an_observers_plus_makes_nothing_and_says_why() {
     tap(&mut rt, "emoji-+custom");
     settle(&mut rt);
     assert!(rt.file_dialog().is_none(), "no picture asked for");
-    assert!(rt.find("new-emoji").is_none());
+    assert!(rt.find("new-emoji-dialog").is_none());
     assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("Making a custom emoji wasn't sent")), "{:?}", rt.state.notice_text());
 }

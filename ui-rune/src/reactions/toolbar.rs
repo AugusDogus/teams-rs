@@ -10,11 +10,13 @@
 
 use std::time::Duration;
 
-use rune::{Cursor, El, Tx, col, el, icon, row};
+use rune::{El, Tx, col, el, row};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_model::MessageVm;
 
 use super::EmojiBook;
 use super::chips::face;
+use crate::chrome;
 use crate::icons;
 use crate::layers::{Layer, PickerFor};
 use crate::look::Look;
@@ -23,7 +25,8 @@ use crate::state::{Pane, Teams};
 
 /// How long the bar outlasts the pointer (the GPUI app's hover grace).
 pub const GRACE: Duration = Duration::from_millis(250);
-const BUTTON: f32 = 26.0;
+/// A button's side: the kit's Regular icon button.
+const BUTTON: f32 = 24.0;
 
 /// Where the pointer is over a pane's hovered message.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -153,12 +156,12 @@ pub fn wrap(content: El, pane: Pane, msg: &str, bar: Option<&Bar>, book: &EmojiB
 }
 
 /// The bar: mostly above the bubble, overlapping only its top, so its own
-/// hover keeps it out there.
+/// hover keeps it out there. On the kit's raised surface: the offered
+/// reactions as cells lit under the pointer (ours pressed in), the rest
+/// the kit's muted icon buttons. None takes the keyboard: a press leaves
+/// the composer typing (`chrome::keeps_focus`).
 fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &Look) -> El {
-    // Feedback on press, not release, as the GPUI app's (dimmed to 0.65).
-    let button = |key: String| {
-        col().key(key).size(BUTTON, BUTTON).radius(6.0).center().cursor(Cursor::Pointer).hover(t.overlay).press(t.overlay_strong)
-    };
+    let k = &t.kit;
     let on = |m: &str, f: fn(&mut Teams, Pane, &str)| {
         let m = m.to_owned();
         move |s: &mut Teams, tx: &mut Tx| {
@@ -166,41 +169,49 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
             f(s, pane, &m)
         }
     };
+    let button = |glyph: &'static rune::Icon, label: &str, key: String, press: Box<dyn Fn(&mut Teams, &mut Tx)>| {
+        let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).help(label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| press(s, tx)).build(k);
+        chrome::keeps_focus(b.key(key))
+    };
     let id = msg.to_owned();
     let mut r = row()
         .key(format!("bar-{msg}"))
         .gap(1.0)
         .padding(3.0)
-        .radius(8.0)
-        .fill(t.raised)
-        .border(1.0, t.border_strong)
+        .radius(k.radius.lg)
+        .fill(k.c.surface_raised)
+        .border(1.0, k.c.border_base)
         .raise()
         .on_hover_change(move |s: &mut Teams, inside, _| s.note_bar_hover(pane, &id, inside))
         .hover_delays(Duration::ZERO, GRACE);
+    r = k.elevate(r, &k.elevation.floating);
     r = if bar.from_right { r.pin(None, Some(-22.0), Some(0.0), None) } else { r.pin(Some(0.0), Some(-22.0), None, None) };
     for (i, (key, mine)) in bar.faces.iter().enumerate() {
-        let (m, k, on_now) = (msg.to_owned(), key.clone(), *mine);
-        let mut b = button(format!("bar-rx{i}")).child(face(key, 16.0, book, media, t)).on_press_tx(move |s: &mut Teams, tx| {
+        let (m, kk, on_now) = (msg.to_owned(), key.clone(), *mine);
+        let cell = col().key(format!("bar-rx{i}")).role("button").label(key.clone()).size(BUTTON, BUTTON).radius(k.radius.md).center();
+        let cell = if *mine { cell.fill(k.c.pressed) } else { cell };
+        r = r.child(k.interactive(cell).preserve_focus_on_press(true).child(face(key, 16.0, book, media, t)).on_press_tx(move |s: &mut Teams, tx| {
             tx.instant();
-            s.toggle_reaction(pane, &m, &k, !on_now);
-        });
-        if *mine {
-            b = b.fill(t.overlay);
-        }
-        r = r.child(b);
+            s.toggle_reaction(pane, &m, &kk, !on_now);
+        }));
     }
-    r = r.child(button(react_key(msg)).child(icon(&icons::SMILE_PLUS, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::react_from_bar)));
-    r = r.child(el().w(1.0).h(16.0).self_center().fill(t.border));
+    r = r.child(button(&icons::SMILE_PLUS, "React", react_key(msg), Box::new(on(msg, Teams::react_from_bar))));
+    r = r.child(el().w(1.0).h(16.0).self_center().fill(k.c.border_base));
     // A channel post's Reply opens its thread, which slides open.
     let reply = on(msg, Teams::start_reply);
-    r = r.child(button("bar-reply".into()).child(icon(&icons::REPLY, 15.0).color(t.secondary)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-        let was_open = s.thread_open();
-        reply(s, tx);
-        s.thread_slides_open(was_open, tx);
-    }));
-    r = r.child(button("bar-forward".into()).child(icon(&icons::FORWARD, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::start_forward)));
+    r = r.child(button(
+        &icons::REPLY,
+        "Reply",
+        "bar-reply".into(),
+        Box::new(move |s: &mut Teams, tx: &mut Tx| {
+            let was_open = s.thread_open();
+            reply(s, tx);
+            s.thread_slides_open(was_open, tx);
+        }),
+    ));
+    r = r.child(button(&icons::FORWARD, "Forward", "bar-forward".into(), Box::new(on(msg, Teams::start_forward))));
     if bar.own {
-        r = r.child(button("bar-edit".into()).child(icon(&icons::PENCIL, 14.0).color(t.secondary)).on_press_tx(on(msg, Teams::start_edit)));
+        r = r.child(button(&icons::PENCIL, "Edit", "bar-edit".into(), Box::new(on(msg, Teams::start_edit))));
     }
-    r.child(button(format!("bar-more-{msg}")).child(icon(&icons::MORE_HORIZONTAL, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::more_from_bar)))
+    r.child(button(&icons::MORE_HORIZONTAL, "More options", format!("bar-more-{msg}"), Box::new(on(msg, Teams::more_from_bar))))
 }

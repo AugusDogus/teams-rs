@@ -514,6 +514,6 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         assert!(!chips.is_empty() && chips.iter().all(|f| same(*f, theme.sidebar_item_background)), "{case}: the reactions");
         // Far from the bottom, the jump button.
         assert!(!rt.state.ui.at_bottom[0], "{case}: away from the bottom");
-        assert!(same(element(&rt, "jump-to-latest").fill, theme.raised), "{case}: the jump button");
+        assert_eq!(element(&rt, "jump-to-latest").fill, k.c.bg_button_neutral, "{case}: the jump button, the kit's neutral button");
     }
 }

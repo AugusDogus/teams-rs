@@ -22,12 +22,6 @@ pub static REPLY: Icon = Icon {
     body: r#"<path d="M9 17L4 12L9 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 18v-2a4 4 0 0 0-4-4H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-pub static CHEVRON_DOWN: Icon = Icon {
-    name: "teams-chevron-down",
-    view: 24.0,
-    body: r#"<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
 pub static FILE: Icon = Icon {
     name: "teams-file",
     view: 24.0,

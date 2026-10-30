@@ -2,7 +2,7 @@
 //! "Seen by" list and the list of who reacted pop in from their anchors,
 //! and for a moment after one closes the next opens at once and without
 //! its entrance (the hover intents' instant window); the composer's toast
-//! pops in from below. All offline.
+//! rises in from below. All offline.
 
 use std::path::PathBuf;
 
@@ -111,14 +111,16 @@ fn who_reacted_pops_in_and_opens_at_once_just_after_one_closed() {
 }
 
 #[test]
-fn the_composers_toast_pops_in_from_below() {
+fn the_composers_toast_rises_into_place() {
     let mut s = fixtures();
     s.m.write().me = fixture_me();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     let mut rt = shown(s);
     rt.update(|s, _| s.stage_files(Pane::Main, &[PathBuf::from("/nonexistent/teams-rune-int/minutes.txt")]));
     rt.frame(1.0 / 60.0);
-    assert!(element(&rt, "toast").moving, "it pops in");
-    let row = element(&rt, "toast-row");
-    assert!(row.rect[1] > row.target[1] + 0.1, "from below: {:?} {:?}", row.rect, row.target);
+    // On the notice's pill (`chrome::notice_pill`), rising 12 pt with a
+    // fade, as deadbolt's status pill.
+    let toast = element(&rt, "toast");
+    assert!(toast.moving && toast.opacity < 1.0, "it rises in: moving {} opacity {}", toast.moving, toast.opacity);
+    assert!(toast.rect[1] > toast.target[1] + 0.1, "from below: {:?} {:?}", toast.rect, toast.target);
 }

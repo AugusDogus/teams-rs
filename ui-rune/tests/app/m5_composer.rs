@@ -200,7 +200,7 @@ fn a_picked_person_is_a_chip_that_backspace_trims_then_takes_out() {
     typed(&mut rt, "hi @le");
     let picker = rt.state.composer(Pane::Main).picker.clone().unwrap_or_else(|| panic!("the picker opens"));
     assert_eq!(picker.items, vec![PickerItem::Person { id: "fx-lena".into(), name: "Lena Hoffmann".into() }]);
-    assert!(rt.find("pick-0").is_some(), "and is drawn");
+    assert!(rt.find(&format!("{}-option-fx-lena", teams_rune::composer::mentions_key(Pane::Main))).is_some(), "and is drawn");
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(text(&rt), "hi @Lena Hoffmann ", "Enter puts her in");
     assert!(rt.state.composer(Pane::Main).picker.is_none());

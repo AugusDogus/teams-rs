@@ -1,8 +1,9 @@
 //! The composer as the GPUI app draws and drives it, where review found
 //! the rune window's apart: the reply bar joins the box's top as one
 //! shape; with glass on, the box has only the theme's own shadow and the
-//! dark's hairline, where the toast and the mention picker float on the
-//! whole glass (with it off, on the Kit's floating surface); the
+//! dark's hairline, where the toast floats on the whole glass (with it
+//! off, the box and the toast are the Kit's), and the mention list is the
+//! kit's PopupList either way; the
 //! box takes no typing while a send goes out and has
 //! the keyboard back when it lands; the call's chat panel has no send
 //! hint; files dragged onto the window light a drop zone and stage on the
@@ -95,7 +96,9 @@ fn file(name: &str, bytes: &[u8]) -> PathBuf {
 fn the_reply_bar_joins_the_top_of_the_box_as_one_shape() {
     let rt = scene("composer");
     let (bar, edge, box_) = (element(&rt, "compose-context"), element(&rt, "compose-context-edge"), element(&rt, "composer-box"));
-    assert_eq!(bar.radius, 16.0, "its top corners");
+    let k = &teams_rune::look::Look::current().kit;
+    assert_eq!(bar.radius, k.radius.lg, "its top corners");
+    assert_eq!(box_.radius, k.radius.xl, "the box's, the Kit's");
     // It runs 1 pt under the box, which is drawn over it.
     assert!((bar.rect[1] + bar.rect[3] - (box_.rect[1] + 1.0)).abs() < 0.5, "bar {:?} box {:?}", bar.rect, box_.rect);
     // Its outline is a ring reaching past its foot, which its clip cuts
@@ -103,11 +106,12 @@ fn the_reply_bar_joins_the_top_of_the_box_as_one_shape() {
     assert!((edge.rect[1] + edge.rect[3]) - (bar.rect[1] + bar.rect[3]) >= 1.0, "edge {:?} bar {:?}", edge.rect, bar.rect);
     assert!(edge.visible[1] + edge.visible[3] <= bar.rect[1] + bar.rect[3] + 0.01, "the ring's foot is clipped: {:?}", edge.visible);
     // Inset by the box's corner radius each side.
-    assert!((bar.rect[0] - box_.rect[0] - 22.0).abs() < 0.5 && (box_.rect[0] + box_.rect[2] - bar.rect[0] - bar.rect[2] - 22.0).abs() < 0.5);
+    let r = k.radius.xl;
+    assert!((bar.rect[0] - box_.rect[0] - r).abs() < 0.5 && (box_.rect[0] + box_.rect[2] - bar.rect[0] - bar.rect[2] - r).abs() < 0.5);
 }
 
 #[test]
-fn the_box_has_the_themes_shadow_alone_and_the_toast_and_picker_the_whole_glass() {
+fn the_box_has_the_themes_shadow_alone_and_the_toast_the_whole_glass() {
     // The dark theme names no shadow for the box: none, and the hairline
     // of light 16 pt in from each side inside its top.
     let rt = scene("composer");
@@ -122,25 +126,47 @@ fn the_box_has_the_themes_shadow_alone_and_the_toast_and_picker_the_whole_glass(
     assert_eq!((box_shadows[0].y, box_shadows[0].blur, box_shadows[0].spread, box_shadows[0].inset), (12.0, 28.0, -18.0, false));
     assert!(rt.find("composer-highlight").is_none());
 
-    // The mention picker floats on the menus' glass: its drop shadow and,
-    // in the dark, its hairline.
-    let rt = scene("composer-picker");
-    let picker = shadows(&rt, "composer-picker");
-    assert_eq!(picker.len(), 2, "{picker:?}");
-    assert!(!picker[0].inset && picker[1].inset);
-    assert_eq!((picker[0].y, picker[0].blur, picker[0].spread), (12.0, 32.0, -14.0));
-    // So does the toast.
+    // The toast floats on the menus' glass: its drop shadow and, in the
+    // dark, its hairline.
     let rt = scene("composer-failed");
-    assert_eq!(shadows(&rt, "toast"), picker);
+    let toast = shadows(&rt, "toast");
+    assert_eq!(toast.len(), 2, "{toast:?}");
+    assert!(!toast[0].inset && toast[1].inset);
+    assert_eq!((toast[0].y, toast[0].blur, toast[0].spread), (12.0, 32.0, -14.0));
 
-    // Glass off (OpenCode's start), both float on the Kit's floating
-    // surface: its first layer under its floating elevation, unblurred.
-    for (name, key) in [("composer-picker", "composer-picker"), ("composer-failed", "toast")] {
-        let rt = scene_glass(name, true, false);
+    // Glass off (OpenCode's start): the box is the Kit's (its first layer
+    // edged in its base border under its floating elevation, unblurred,
+    // no hairline) and the toast floats on the Kit's floating surface.
+    let rt = scene_glass("composer", true, false);
+    let k = &teams_rune::look::Look::current().kit;
+    let floating: Vec<rune::Shadow> = k.shadow_layers(&k.elevation.floating).collect();
+    let box_ = element(&rt, "composer-box");
+    assert_eq!(box_.fill, k.c.layer_01, "the box on the Kit's first layer");
+    assert_eq!(shadows(&rt, "composer-box"), floating, "under the floating elevation");
+    assert!(rt.find("composer-highlight").is_none());
+    let rt = scene_glass("composer-failed", true, false);
+    assert_eq!(shadows(&rt, "toast"), floating, "the toast: the floating elevation");
+    assert_eq!(element(&rt, "toast").fill, k.c.layer_01, "the toast: the first layer");
+}
+
+#[test]
+fn the_mention_list_is_the_kits_popup_list_on_its_raised_surface() {
+    // rune-kit's PopupList, glass or not: the raised fill, a half-strength
+    // edge and the medium shadow, one 28 pt row a person, the chosen lit.
+    for glass in [true, false] {
+        let rt = scene_glass("composer-picker", true, glass);
         let k = &teams_rune::look::Look::current().kit;
-        let want: Vec<rune::Shadow> = k.shadow_layers(&k.elevation.floating).collect();
-        assert_eq!(shadows(&rt, key), want, "{name}: the floating elevation");
-        assert_eq!(element(&rt, key).fill, k.c.layer_01, "{name}: the first layer");
+        let key = format!("{}-content", teams_rune::composer::mentions_key(Pane::Main));
+        let list = element(&rt, &key);
+        assert_eq!(list.fill, k.c.surface_raised, "glass {glass}: the raised fill");
+        let md: Vec<rune::Shadow> = k.shadow_layers(&k.elevation.md).collect();
+        assert_eq!(shadows(&rt, &key), md, "glass {glass}: the medium shadow");
+        let rows: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.role == "option" && e.path.starts_with(&format!("{}/", list.path))).collect();
+        assert!(!rows.is_empty() && rows.iter().all(|r| r.rect[3] == 28.0), "{:?}", rows.iter().map(|r| r.rect).collect::<Vec<_>>());
+        assert_eq!(rows[0].fill, k.c.hover, "glass {glass}: the chosen row lit");
+        // Over the box's left edge.
+        let box_ = element(&rt, "composer-box").rect;
+        assert!(list.rect[1] + list.rect[3] <= box_[1] + 0.5 && (list.rect[0] - box_[0]).abs() < 1.0, "list {:?} box {box_:?}", list.rect);
     }
 }
 

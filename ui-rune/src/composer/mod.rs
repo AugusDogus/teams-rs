@@ -40,7 +40,7 @@ pub use emoji::EmojiTable;
 pub use picker::{Picker, PickerItem};
 pub use send::{Sending, read_only_note};
 pub use stage::{Staged, StagedFile, StagedImage, StagedName};
-pub use view::{drop_zone, key_path, toast, view};
+pub use view::{drop_zone, key_path, mentions_key, toast, view};
 
 use crate::state::{Pane, Teams};
 

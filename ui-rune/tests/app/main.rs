@@ -5,6 +5,7 @@
 //! `tests/fixtures`.
 
 mod chrome;
+mod focus_composer;
 mod labels_shell;
 mod m10_cal_cards;
 mod m10_calendar;
@@ -45,6 +46,7 @@ mod m9_files;
 mod m9_sidebar_drag;
 mod m9_threads;
 mod motion_shell;
+mod overlays_conversation;
 mod p1_gaps;
 mod p1_sync;
 mod p1_ui;
