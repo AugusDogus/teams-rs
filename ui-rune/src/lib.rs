@@ -266,12 +266,8 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     // Before the poll's own steps, which `after_poll` keeps to this window
     // when they change nothing drawn.
     s.tell_sibling();
-    let notice = s.ui.menus.notice.is_some();
+    // A notice whose time runs out leaves the way it came, as by its close.
     let mut changed = s.fire_timers(now);
-    // The notice's time ran out: it goes at once, as exits do.
-    if notice && s.ui.menus.notice.is_none() {
-        tx.instant();
-    }
     changed |= s.take_decoded_pictures();
     changed |= s.sync_transcript_animations();
     s.play_media(tx);

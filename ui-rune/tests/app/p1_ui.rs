@@ -205,6 +205,25 @@ fn the_notice_rises_into_place_and_leaves_the_way_it_came() {
 }
 
 #[test]
+fn the_notice_leaves_the_way_it_came_when_its_time_runs_out() {
+    // As by its close (kit-plan §6.2's notice row): when its eight seconds
+    // are up it sinks and fades rather than vanishing.
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    rt.update(|s, _| s.notify("A fixture notice"));
+    wait(&mut rt, 7.5);
+    assert!(rt.find("notice").is_some(), "still up before its time");
+    let mut frames = 0;
+    while rt.find("notice").is_some() && frames < 120 {
+        rt.frame(1.0 / 60.0);
+        frames += 1;
+    }
+    assert!(rt.find("notice").is_none(), "gone after its time");
+    assert!(rt.elements().iter().any(|e| e.exiting && e.key.as_deref() == Some("notice")), "on its way out, not gone at once");
+    wait(&mut rt, 0.6);
+    assert!(rt.elements().iter().all(|e| !e.exiting), "gone");
+}
+
+#[test]
 fn under_reduced_motion_the_spinner_breathes_instead_of_turning() {
     let mut s = chat(DESIGN_REVIEW);
     s.apply_start(StartHooks { view: AppView::Chat, reduced_motion: true });
