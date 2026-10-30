@@ -7,10 +7,17 @@
 # Env:
 #   RUNE_XDISPLAY=:98         the display to start (default :98)
 #   RUNE_PROFILE=release      the build to run (release or debug)
+#   RUNE_XDO='mousemove 200 300 click 1'
+#                             xdotool arguments run on the display after the
+#                             grab, then a second grab beside the first
+#                             (out-after.png). The window sits at 0,0 (there
+#                             is no window manager), so the points of a
+#                             --tree at scale 1 are screen coordinates.
+#   RUNE_XDO_WAIT=2           seconds between those and the second grab
 # The app runs with WAYLAND_DISPLAY unset (winit and rune's GPU pick would
 # otherwise reach the user's session) and TEAMS_NO_PERSIST=1, under the
 # live-run lock the networked test instances share.
-# Requires: Xvfb, ffmpeg, flock.
+# Requires: Xvfb, ffmpeg, flock (and xdotool for RUNE_XDO).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DPY="${RUNE_XDISPLAY:-:98}"
@@ -81,7 +88,22 @@ if ! kill -0 "$APP" 2>/dev/null; then
   exit 1
 fi
 
+grab() {
+  DISPLAY="$DPY" ffmpeg -loglevel error -f x11grab -draw_mouse 0 -video_size "$GEOM" \
+    -i "$DPY" -frames:v 1 -y "$1" </dev/null
+  [ -s "$1" ] && echo "wrote $1 (app log: $LOGS/app.log)" || { echo "rune-xshot: capture failed" >&2; exit 1; }
+}
 mkdir -p "$(dirname "$OUT")"
-DISPLAY="$DPY" ffmpeg -loglevel error -f x11grab -draw_mouse 0 -video_size "$GEOM" \
-  -i "$DPY" -frames:v 1 -y "$OUT" </dev/null
-[ -s "$OUT" ] && echo "wrote $OUT (app log: $LOGS/app.log)" || { echo "rune-xshot: capture failed" >&2; exit 1; }
+grab "$OUT"
+
+if [ -n "${RUNE_XDO:-}" ]; then
+  read -r -a XDO <<<"$RUNE_XDO"
+  DISPLAY="$DPY" xdotool "${XDO[@]}" || { echo "rune-xshot: xdotool ${XDO[*]} failed" >&2; exit 1; }
+  sleep "${RUNE_XDO_WAIT:-2}"
+  if ! kill -0 "$APP" 2>/dev/null; then
+    echo "rune-xshot: the app exited after xdotool ${XDO[*]}; its log ($LOGS/app.log):" >&2
+    tail -20 "$LOGS/app.log" >&2
+    exit 1
+  fi
+  grab "${OUT%.png}-after.png"
+fi
