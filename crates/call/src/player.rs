@@ -6,6 +6,11 @@
 //! owns everything. A call recorded on this computer plays through the
 //! same player: its two sound tracks mixed, its shared screen decoded by
 //! openh264 (as the recorder's thumbnails are).
+//!
+//! The pictures are kept as BGRA for [`Player::latest_frame`] (gpui draws
+//! that), or handed as they come due to a sink as NV12 (the decoder's
+//! 4:2:0 planes repacked, no colour conversion: a UI that converts on the
+//! GPU, such as rune's `NativeSurface`, takes that).
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -41,6 +46,71 @@ enum Ctrl {
     Stop,
 }
 
+/// A picture as NV12: the luma plane, then the chroma interleaved (Cb,
+/// Cr), each row tightly packed. Both sides are even: a picture of an odd
+/// width or height loses its last column or row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Nv12Frame {
+    pub width: u32,
+    pub height: u32,
+    pub y: Vec<u8>,
+    pub uv: Vec<u8>,
+    /// Counts up from 1 with each picture shown.
+    pub seq: u64,
+}
+
+/// Where the pictures go as their time comes, called on the player's
+/// thread (so keep it short: hand the frame on). `None`: nothing is to
+/// show now (a recording sought to before its share began).
+pub type Nv12Sink = Box<dyn FnMut(Option<Nv12Frame>) + Send>;
+
+/// What the decode thread makes of each picture.
+enum Output {
+    /// BGRA, kept for [`Player::latest_frame`].
+    Bgra,
+    /// NV12, handed to the sink.
+    Nv12(Nv12Sink),
+}
+
+/// A picture on its way to being shown, as [`Output`] wants it.
+enum Picture {
+    Bgra(VideoFrame),
+    Nv12(Nv12Frame),
+}
+
+impl Output {
+    /// A decoded 4:2:0 picture, `w` by `h`, its planes `strides` apart
+    /// (luma, then each chroma), as this output takes it. `None` when its
+    /// planes are shorter than its size says.
+    fn picture(&self, w: usize, h: usize, planes: (&[u8], &[u8], &[u8]), strides: (usize, usize, usize), seq: u64) -> Option<Picture> {
+        match self {
+            Output::Bgra => {
+                let bgra = i420_to_bgra(w, h, planes, strides);
+                Some(Picture::Bgra(VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra), seq }))
+            }
+            Output::Nv12(_) => i420_to_nv12(w, h, planes, strides, seq).map(Picture::Nv12),
+        }
+    }
+
+    /// Show `picture`: kept for the UI to read, or handed to the sink.
+    fn show(&mut self, shared: &Shared, picture: Picture) {
+        match (self, picture) {
+            (Output::Nv12(sink), Picture::Nv12(frame)) => sink(Some(frame)),
+            (_, Picture::Bgra(frame)) => *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame),
+            // A picture made for the other output: none is.
+            (Output::Bgra, Picture::Nv12(_)) => {}
+        }
+    }
+
+    /// Nothing is to show now.
+    fn clear(&mut self, shared: &Shared) {
+        match self {
+            Output::Bgra => *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = None,
+            Output::Nv12(sink) => sink(None),
+        }
+    }
+}
+
 /// A file being played. Dropping it stops playback.
 pub struct Player {
     shared: Arc<Shared>,
@@ -51,6 +121,21 @@ impl Player {
     /// Start playing the file at `path` at once.
     pub fn open(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path).context("reading the video")?;
+        Self::open_bytes(bytes)
+    }
+
+    /// Start playing a file read into memory (`bytes`) at once.
+    pub fn open_bytes(bytes: Vec<u8>) -> Result<Self> {
+        Self::start_file(bytes, Output::Bgra)
+    }
+
+    /// [`Player::open_bytes`], each picture handed to `sink` as NV12 as its
+    /// time comes rather than kept for [`Player::latest_frame`].
+    pub fn open_bytes_nv12(bytes: Vec<u8>, sink: Nv12Sink) -> Result<Self> {
+        Self::start_file(bytes, Output::Nv12(sink))
+    }
+
+    fn start_file(bytes: Vec<u8>, out: Output) -> Result<Self> {
         let shared = Arc::new(Shared::default());
         shared.playing.store(true, Ordering::Relaxed);
         shared.volume.store(1.0f32.to_bits(), Ordering::Relaxed);
@@ -59,7 +144,7 @@ impl Player {
         std::thread::Builder::new()
             .name("video-player".into())
             .spawn(move || {
-                if let Err(e) = run(bytes, worker.clone(), rx) {
+                if let Err(e) = run(bytes, worker.clone(), rx, out) {
                     log::warn!("video player: {e:#}");
                     *worker.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("{e:#}"));
                     worker.playing.store(false, Ordering::Relaxed);
@@ -73,6 +158,16 @@ impl Player {
     /// everyone else said and what we said mixed, and the shared screen,
     /// on the sound's clock. Starts paused at the beginning.
     pub fn open_recording(dir: &Path) -> Result<Self> {
+        Self::start_recording(dir, Output::Bgra)
+    }
+
+    /// [`Player::open_recording`], the shared screen's pictures handed to
+    /// `sink` as NV12 as their time comes.
+    pub fn open_recording_nv12(dir: &Path, sink: Nv12Sink) -> Result<Self> {
+        Self::start_recording(dir, Output::Nv12(sink))
+    }
+
+    fn start_recording(dir: &Path, out: Output) -> Result<Self> {
         let recording = Recording::open(dir)?;
         let shared = Arc::new(Shared::default());
         shared.volume.store(1.0f32.to_bits(), Ordering::Relaxed);
@@ -82,7 +177,7 @@ impl Player {
         std::thread::Builder::new()
             .name("recording-player".into())
             .spawn(move || {
-                if let Err(e) = run_recording(recording, worker.clone(), rx) {
+                if let Err(e) = run_recording(recording, worker.clone(), rx, out) {
                     log::warn!("recording player: {e:#}");
                     *worker.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("{e:#}"));
                     worker.playing.store(false, Ordering::Relaxed);
@@ -225,17 +320,17 @@ fn annex_b(sample: &[u8], length_size: usize, out: &mut Vec<u8>) -> bool {
     idr
 }
 
-/// A 4:2:0 picture as BGRA (BT.601, limited range).
-fn yuv_to_bgra(w: usize, h: usize, py: &[u8], pu: &[u8], pv: &[u8]) -> Vec<u8> {
-    let cw = w.div_ceil(2);
+/// A 4:2:0 picture, its planes `strides` apart, as BGRA (BT.601, limited
+/// range).
+fn i420_to_bgra(w: usize, h: usize, (py, pu, pv): (&[u8], &[u8], &[u8]), (ys, us, vs): (usize, usize, usize)) -> Vec<u8> {
     let mut out = vec![0u8; w * h * 4];
     for y in 0..h {
-        let Some(row_y) = py.get(y * w..y * w + w) else { break };
-        let crow = (y / 2) * cw;
+        let Some(row_y) = py.get(y * ys..y * ys + w) else { break };
+        let (urow, vrow) = ((y / 2) * us, (y / 2) * vs);
         let out_row = &mut out[y * w * 4..(y + 1) * w * 4];
         for x in 0..w {
-            let ci = crow + x / 2;
-            let (u, v) = (pu.get(ci).copied().unwrap_or(128) as i32 - 128, pv.get(ci).copied().unwrap_or(128) as i32 - 128);
+            let (ui, vi) = (urow + x / 2, vrow + x / 2);
+            let (u, v) = (pu.get(ui).copied().unwrap_or(128) as i32 - 128, pv.get(vi).copied().unwrap_or(128) as i32 - 128);
             let c = (row_y[x] as i32 - 16) * 298;
             let r = (c + 409 * v + 128) >> 8;
             let g = (c - 100 * u - 208 * v + 128) >> 8;
@@ -248,6 +343,30 @@ fn yuv_to_bgra(w: usize, h: usize, py: &[u8], pu: &[u8], pv: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// A 4:2:0 picture, its planes `strides` apart, as NV12: the luma rows,
+/// then each chroma row's Cb and Cr interleaved, all tightly packed and
+/// cut to even sides. `None` when a plane is shorter than the size says,
+/// or the picture is under 2 by 2.
+fn i420_to_nv12(w: usize, h: usize, (py, pu, pv): (&[u8], &[u8], &[u8]), (ys, us, vs): (usize, usize, usize), seq: u64) -> Option<Nv12Frame> {
+    let (w, h) = (w & !1, h & !1);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut y = Vec::with_capacity(w * h);
+    for row in 0..h {
+        y.extend_from_slice(py.get(row * ys..row * ys + w)?);
+    }
+    let mut uv = Vec::with_capacity(w * h / 2);
+    for row in 0..h / 2 {
+        let (cb, cr) = (pu.get(row * us..row * us + w / 2)?, pv.get(row * vs..row * vs + w / 2)?);
+        for (b, r) in cb.iter().zip(cr) {
+            uv.push(*b);
+            uv.push(*r);
+        }
+    }
+    Some(Nv12Frame { width: w as u32, height: h as u32, y, uv, seq })
 }
 
 /// Decoded sound on its way to the device: interleaved at the device's
@@ -315,14 +434,14 @@ impl Resampler {
 /// out of that order. A few are held back and released by picture order
 /// count, each taking the next packet time in turn (the times climb
 /// evenly, so the n-th shown picture gets the n-th time).
-struct Reorder {
-    held: Vec<(i32, VideoFrame)>,
+struct Reorder<T> {
+    held: Vec<(i32, T)>,
     times: VecDeque<u64>,
     depth: usize,
 }
 
-impl Reorder {
-    fn push(&mut self, poc: i32, frame: VideoFrame, out: &mut VecDeque<(u64, VideoFrame)>) {
+impl<T> Reorder<T> {
+    fn push(&mut self, poc: i32, frame: T, out: &mut VecDeque<(u64, T)>) {
         self.held.push((poc, frame));
         self.held.sort_by_key(|(p, _)| *p);
         while self.held.len() > self.depth {
@@ -330,7 +449,7 @@ impl Reorder {
         }
     }
 
-    fn release_one(&mut self, out: &mut VecDeque<(u64, VideoFrame)>) {
+    fn release_one(&mut self, out: &mut VecDeque<(u64, T)>) {
         if self.held.is_empty() {
             return;
         }
@@ -339,7 +458,7 @@ impl Reorder {
         out.push_back((ts, frame));
     }
 
-    fn flush(&mut self, out: &mut VecDeque<(u64, VideoFrame)>) {
+    fn flush(&mut self, out: &mut VecDeque<(u64, T)>) {
         while !self.held.is_empty() {
             self.release_one(out);
         }
@@ -405,7 +524,7 @@ fn open_output(shared: &Arc<Shared>, in_rate: u32, in_channels: usize) -> Option
     }
 }
 
-fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Result<()> {
+fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut output: Output) -> Result<()> {
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::DecoderOptions;
     use symphonia::core::formats::FormatOptions;
@@ -462,7 +581,7 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
     let mut resampled = Vec::new();
     let reorder = Reorder { held: Vec::new(), times: VecDeque::new(), depth: 3 };
-    let ready: VecDeque<(u64, VideoFrame)> = VecDeque::new();
+    let ready: VecDeque<(u64, Picture)> = VecDeque::new();
 
     // The clock: `base` (the last seek) plus what has played since, in
     // audio frames or wall time.
@@ -534,9 +653,10 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
                 continue;
             }
             if *pts <= now + 2 {
-                let (pts, frame) = decoding.ready.pop_front().unwrap();
-                *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame);
-                shared.position_ms.store(pts, Ordering::Relaxed);
+                if let Some((pts, picture)) = decoding.ready.pop_front() {
+                    output.show(&shared, picture);
+                    shared.position_ms.store(pts, Ordering::Relaxed);
+                }
                 continue;
             }
         }
@@ -629,9 +749,14 @@ fn run(bytes: Vec<u8>, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Resul
                     decoding.preroll_until = None;
                     decoding.reorder.times.push_back(pts_ms);
                     seq += 1;
-                    let bgra = yuv_to_bgra(yuv.width, yuv.height, &yuv.y, &yuv.u, &yuv.v);
-                    let frame = VideoFrame { width: yuv.width as u32, height: yuv.height as u32, bgra: Arc::new(bgra), seq };
-                    decoding.reorder.push(dec.last_poc(), frame, &mut decoding.ready);
+                    let cw = yuv.width.div_ceil(2);
+                    match output.picture(yuv.width, yuv.height, (&yuv.y, &yuv.u, &yuv.v), (yuv.width, cw, cw), seq) {
+                        Some(picture) => decoding.reorder.push(dec.last_poc(), picture, &mut decoding.ready),
+                        // Too small to show: its time goes with it.
+                        None => {
+                            decoding.reorder.times.pop_back();
+                        }
+                    }
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -653,9 +778,9 @@ struct Decoding {
     audio_decoder: Option<Box<dyn symphonia::core::codecs::Decoder>>,
     /// The device, when there is sound to play.
     out: Option<(Arc<AudioOut>, cpal::Stream, Resampler)>,
-    reorder: Reorder,
+    reorder: Reorder<Picture>,
     /// Pictures in display order, not yet due.
-    ready: VecDeque<(u64, VideoFrame)>,
+    ready: VecDeque<(u64, Picture)>,
     need_parameter_sets: bool,
     /// A seek lands on whatever sample is nearest; the decoder needs an IDR
     /// to start from. So a seek backs up to one and decodes forward without
@@ -796,7 +921,7 @@ struct ShareVideo {
 
 impl ShareVideo {
     /// Decode every block up to `ms` and show the last picture.
-    fn show_until(&mut self, ms: u64, shared: &Shared) {
+    fn show_until(&mut self, ms: u64, shared: &Shared, output: &mut Output) {
         use openh264::formats::YUVSource as _;
         let Some(decoder) = self.decoder.as_mut() else { return };
         let mut annex = Vec::new();
@@ -815,14 +940,21 @@ impl ShareVideo {
             match decoder.decode(&annex) {
                 Ok(Some(yuv)) if last => {
                     let (w, h) = yuv.dimensions();
-                    let mut bgra = vec![0u8; w * h * 4];
-                    yuv.write_rgba8(&mut bgra);
-                    for px in bgra.chunks_exact_mut(4) {
-                        px.swap(0, 2);
-                    }
                     self.seq += 1;
-                    let frame = VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra), seq: self.seq };
-                    *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame);
+                    let picture = match output {
+                        Output::Bgra => {
+                            let mut bgra = vec![0u8; w * h * 4];
+                            yuv.write_rgba8(&mut bgra);
+                            for px in bgra.chunks_exact_mut(4) {
+                                px.swap(0, 2);
+                            }
+                            Some(Picture::Bgra(VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra), seq: self.seq }))
+                        }
+                        Output::Nv12(_) => i420_to_nv12(w, h, (yuv.y(), yuv.u(), yuv.v()), yuv.strides(), self.seq).map(Picture::Nv12),
+                    };
+                    if let Some(picture) = picture {
+                        output.show(shared, picture);
+                    }
                 }
                 Ok(_) => {}
                 Err(e) => log::debug!("recording player: h264: {e}"),
@@ -832,23 +964,23 @@ impl ShareVideo {
 
     /// Go to `ms`: decode from the keyframe before it, or show nothing
     /// when the share had not started by then.
-    fn seek(&mut self, ms: u64, shared: &Shared) {
+    fn seek(&mut self, ms: u64, shared: &Shared, output: &mut Output) {
         self.decoder = openh264::decoder::Decoder::new().ok();
         match self.blocks.iter().rposition(|(t, key, _)| *key && *t <= ms) {
             Some(i) => self.next = i,
             None => {
                 self.next = self.blocks.partition_point(|b| b.0 <= ms);
-                *shared.frame.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                output.clear(shared);
             }
         }
-        self.show_until(ms, shared);
+        self.show_until(ms, shared, output);
     }
 }
 
-fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>) -> Result<()> {
+fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Receiver<Ctrl>, mut output: Output) -> Result<()> {
     let mut out = if recording.tracks.is_empty() { None } else { open_output(&shared, SAMPLE_RATE, 1) };
     let mut share = ShareVideo { blocks: std::mem::take(&mut recording.blocks), next: 0, decoder: None, seq: 0 };
-    share.seek(0, &shared);
+    share.seek(0, &shared, &mut output);
     let duration_ms = recording.duration_ms;
     // The clock, as the file player's: the last seek plus what has played
     // since, in sound or (with no device) wall time.
@@ -884,7 +1016,7 @@ fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Rece
         }
         if let Some(ms) = seek_to {
             recording.seek(ms);
-            share.seek(ms, &shared);
+            share.seek(ms, &shared, &mut output);
             if let Some((audio_out, _, resampler)) = out.as_mut() {
                 if let Ok(mut ring) = audio_out.ring.lock() {
                     ring.clear();
@@ -910,7 +1042,7 @@ fn run_recording(mut recording: Recording, shared: Arc<Shared>, ctrl: mpsc::Rece
             None => base_ms + wall_elapsed_ms + wall_start.map(|s| s.elapsed().as_millis() as u64).unwrap_or(0),
         };
         shared.position_ms.store(now.min(duration_ms), Ordering::Relaxed);
-        share.show_until(now, &shared);
+        share.show_until(now, &shared, &mut output);
         match out.as_mut() {
             Some((audio_out, _, resampler)) => {
                 let buffered = audio_out.ring.lock().map(|r| r.len()).unwrap_or(0) / audio_out.channels.max(1);
@@ -962,6 +1094,34 @@ mod tests {
         let idr = annex_b(&[0, 0, 0, 2, 0x65, 7, 0, 0, 0, 1, 0x41], 4, &mut out);
         assert!(idr);
         assert_eq!(out, vec![0, 0, 0, 1, 0x65, 7, 0, 0, 0, 1, 0x41]);
+    }
+
+    #[test]
+    fn i420_repacks_to_nv12_cut_to_even_sides() {
+        // 4x2: luma 0..8, one chroma row of two (Cb 100, 101; Cr 200, 201),
+        // the rows 6 and 3 bytes apart.
+        let y = [0, 1, 2, 3, 9, 9, 4, 5, 6, 7, 9, 9];
+        let (u, v) = ([100, 101, 9], [200, 201, 9]);
+        let f = i420_to_nv12(4, 2, (&y, &u, &v), (6, 3, 3), 7).expect("a picture");
+        assert_eq!((f.width, f.height, f.seq), (4, 2, 7));
+        assert_eq!(f.y, [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(f.uv, [100, 200, 101, 201]);
+        // 3x3 loses its last column and row.
+        let y: Vec<u8> = (0..9).collect();
+        let f = i420_to_nv12(3, 3, (&y, &[50, 51], &[60, 61]), (3, 2, 2), 1).expect("a picture");
+        assert_eq!((f.width, f.height), (2, 2));
+        assert_eq!(f.y, [0, 1, 3, 4]);
+        assert_eq!(f.uv, [50, 60]);
+        // Too small, or planes shorter than the size says.
+        assert!(i420_to_nv12(1, 1, (&[0], &[0], &[0]), (1, 1, 1), 1).is_none());
+        assert!(i420_to_nv12(4, 4, (&[0; 8], &[0; 4], &[0; 4]), (4, 2, 2), 1).is_none());
+    }
+
+    #[test]
+    fn i420_to_bgra_reads_strided_planes() {
+        // Mid grey, the luma row padded to 4: every pixel the same.
+        let bgra = i420_to_bgra(2, 2, (&[126, 126, 0, 0, 126, 126, 0, 0], &[128], &[128]), (4, 1, 1));
+        assert!(bgra.chunks(4).all(|px| px == [128, 128, 128, 255]), "{bgra:?}");
     }
 
     #[test]
@@ -1065,5 +1225,15 @@ mod tests {
         std::thread::sleep(Duration::from_millis(400));
         assert!(player.position() <= held + Duration::from_millis(60), "{:?} vs {held:?}", player.position());
         assert!(player.error().is_none());
+        // The same file to a sink as NV12: pictures come, none kept.
+        let (tx, rx) = mpsc::channel();
+        let sink: Nv12Sink = Box::new(move |f| {
+            let _ = tx.send(f);
+        });
+        let player = Player::open_bytes_nv12(std::fs::read(&path).expect("reads"), sink).expect("opens");
+        player.set_muted(true);
+        let frame = rx.recv_timeout(Duration::from_secs(5)).expect("a picture").expect("not a clear");
+        assert!(frame.width % 2 == 0 && frame.y.len() == (frame.width * frame.height) as usize && frame.uv.len() == frame.y.len() / 2);
+        assert!(player.latest_frame().is_none());
     }
 }

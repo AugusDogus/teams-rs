@@ -309,7 +309,7 @@ fn decode_png(keyframe: &[u8]) -> Option<Vec<u8>> {
 
 // What a recording directory holds, and finding them, are teams-core's
 // (`teams_core::recordings`): readers that decode nothing.
-pub use teams_core::recordings::{dir_of, entries, entry, Entry};
+pub use teams_core::recordings::{dir_of, entries, entries_in, entry, Entry};
 
 /// Who was talking when, as the call showed it: the dominant speaker the
 /// SFU named, as it changed, and whether each side's sound was active, one

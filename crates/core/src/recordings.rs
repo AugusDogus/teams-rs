@@ -29,8 +29,13 @@ pub struct Entry {
 
 /// Every recording under the data directory, newest first.
 pub fn entries() -> Vec<Entry> {
-    let root = crate::store::data_dir().join("recordings");
-    let Ok(read) = std::fs::read_dir(&root) else { return Vec::new() };
+    entries_in(&crate::store::data_dir().join("recordings"))
+}
+
+/// Every recording in `root` (a directory of them, as the data
+/// directory's `recordings`), newest first; none when it can't be read.
+pub fn entries_in(root: &Path) -> Vec<Entry> {
+    let Ok(read) = std::fs::read_dir(root) else { return Vec::new() };
     let mut out: Vec<Entry> = read
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_dir())
