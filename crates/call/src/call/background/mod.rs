@@ -28,7 +28,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use serde::{Deserialize, Serialize};
 use teams_matting::frame;
 use teams_matting::refine::Refiner;
 
@@ -36,29 +35,9 @@ pub use keep::{keep_clear, keep_close, keep_fetched, keep_look, keep_looked, kee
 pub use matting::{matting_status, Matted, Matting, MattingLease, MattingStatus, Plan};
 use room::{composite, Blur, Picture, Room};
 
-/// What is done with the room behind the caller.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "path", rename_all = "snake_case")]
-pub enum Background {
-    /// The camera as it is.
-    #[default]
-    Off,
-    /// The room blurred, the caller sharp.
-    Blur,
-    /// A picture of the user's choosing in place of the room.
-    Image(PathBuf),
-}
-
-impl Background {
-    /// What the picker calls the choice.
-    pub fn label(&self) -> String {
-        match self {
-            Background::Off => "None".into(),
-            Background::Blur => "Blur".into(),
-            Background::Image(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Picture".into()),
-        }
-    }
-}
+/// What is done with the room behind the caller (teams-model's, which the
+/// settings keep).
+pub use teams_model::call::Background;
 
 /// Where the packs live: the app's data directory, under `matting`.
 pub fn packs_root() -> PathBuf {

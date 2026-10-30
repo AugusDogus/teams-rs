@@ -6,6 +6,7 @@
 
 pub mod activity;
 pub mod calendar;
+pub mod call;
 pub mod composer;
 pub mod copy;
 pub mod drafts;

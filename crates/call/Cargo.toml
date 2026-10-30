@@ -7,6 +7,9 @@ description = "The Teams client's calls and media: signalling, WebRTC media, cam
 
 [dependencies]
 teams-core = { path = "../core" }
+# What the UI and the calls share apart from any framework: the camera's
+# background as the settings keep it (teams_model::call).
+teams-model = { path = "../model" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
