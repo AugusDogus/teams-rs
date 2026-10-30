@@ -137,8 +137,9 @@ impl Teams {
     }
 
     /// "Mark as read": the badge clears and our read mark moves to the
-    /// chat's last message, as reading it in any client does (the GPUI
-    /// app's `mark_chat_read`).
+    /// chat's last message, as reading it in any client does, unless read
+    /// receipts are off, when the badge clears here only (the GPUI app's
+    /// `mark_chat_read`).
     pub fn mark_chat_read(&mut self, id: &str) {
         const WHAT: &str = "Marking a chat read";
         if let Some(why) = self.held(Change::Other) {
@@ -146,6 +147,9 @@ impl Teams {
         }
         if self.m.sidebar.set_unread(id, false) {
             self.refresh_sidebar();
+        }
+        if !self.m.prefs.read_receipts {
+            return;
         }
         let Some(last) = self.m.sidebar.find(id).and_then(|c| c.last_id.as_deref()).and_then(|l| l.parse::<i64>().ok()) else { return };
         let conv = id.to_owned();

@@ -41,6 +41,9 @@ pub struct Prefs {
     /// The notification level set here for a channel (its id) or a team
     /// (`team:<id>`), over the service's channel settings.
     pub notify_levels: HashMap<String, crate::menus::NotifyLevel>,
+    /// Whether the others see how far the user has read (a read mark sent
+    /// with "Mark as read").
+    pub read_receipts: bool,
 }
 
 impl Default for Prefs {
@@ -59,6 +62,7 @@ impl Default for Prefs {
             mono_font: None,
             always_active: false,
             notify_levels: HashMap::new(),
+            read_receipts: true,
         }
     }
 }
