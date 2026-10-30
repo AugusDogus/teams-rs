@@ -120,6 +120,9 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
             base.child(inner)
         }
     };
+    // Our camera's background's state, while the camera is on.
+    let sending = is_me && s.m.call.call.as_ref().is_some_and(|c| c.camera);
+    let body = body.children(sending.then(|| crate::call::prejoin::background_pill(s, &s.camera_background(), true, t)).flatten());
     // The ring over the hairline, lit while they talk.
     let lit = el().key(format!("call-tile-ring-{id}")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(12.0).border(2.0, t.accent).inert();
     let lit = match ring {

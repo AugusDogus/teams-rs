@@ -10,9 +10,13 @@
 //! its slot's surface and keeps the board of slots and their sizes, which
 //! the window copies on its poll: a tile changes from a face to video, or
 //! back, only when a slot comes or goes, and a new frame alone redraws
-//! without the view running again. In a window the pump is a thread of its
-//! own; headless (tests, scenes) it is stepped by hand, so what a test
-//! sees doesn't depend on a thread's timing.
+//! without the view running again. Frames are converted and pushed with
+//! the board unlocked, so the window's copy never waits on them, and a
+//! slot whose surface hasn't drawn for a quarter of a second while frames
+//! went to it (the window minimised or hidden) gets none until it draws
+//! again, as the video player's do. In a window the pump is a thread of
+//! its own; headless (tests, scenes) it is stepped by hand, so which
+//! slots a test sees doesn't depend on a thread's timing.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -168,10 +172,19 @@ pub struct Board {
     pub rev: u64,
 }
 
+/// How long a surface goes undrawn while frames go to it before they
+/// stop (the window minimised or hidden, the tile not drawn), as the video
+/// player's sink does (`video::player`).
+const UNSEEN: Duration = Duration::from_millis(250);
+
 /// Pushes a feed's new frames into one surface per slot.
 pub struct Pump {
     board: Arc<Mutex<Board>>,
     seen: BTreeMap<usize, u64>,
+    /// Each slot's surface's draws when they last moved, and when that
+    /// was: a slot whose surface hasn't drawn for [`UNSEEN`] is pushed
+    /// nothing (nor converted) until it draws again.
+    drawn: BTreeMap<usize, (u64, Instant)>,
     wake: Option<rune::Waker>,
     /// Converting and pushing, in total and how many frames, for the log.
     spent: Duration,
@@ -180,7 +193,7 @@ pub struct Pump {
 
 impl Pump {
     pub fn new(wake: Option<rune::Waker>) -> Pump {
-        Pump { board: Arc::default(), seen: BTreeMap::new(), wake, spent: Duration::ZERO, pushed: 0 }
+        Pump { board: Arc::default(), seen: BTreeMap::new(), drawn: BTreeMap::new(), wake, spent: Duration::ZERO, pushed: 0 }
     }
 
     /// The board the window copies.
@@ -188,19 +201,49 @@ impl Pump {
         self.board.clone()
     }
 
+    /// Whether `slot`'s surface has gone undrawn for [`UNSEEN`] while
+    /// frames went to it; its draws noted as they move.
+    fn unseen(&mut self, slot: usize, surface: &NativeSurface) -> bool {
+        let draws = surface.counts().0;
+        match self.drawn.get(&slot) {
+            Some(&(at, since)) if at == draws => since.elapsed() > UNSEEN,
+            _ => {
+                self.drawn.insert(slot, (draws, Instant::now()));
+                false
+            }
+        }
+    }
+
     /// Push what is new in `frames`; a slot that has none any more goes.
-    /// Whether the board changed (a slot came or went, or resized).
+    /// Whether the board changed (a slot came or went, or resized). The
+    /// board is locked only to read and change its slots: frames are
+    /// converted and pushed outside it, so the window's copy of it never
+    /// waits on a conversion.
     pub fn step(&mut self, frames: Vec<(usize, Frame)>) -> bool {
         let mut changed = false;
-        let Ok(mut board) = self.board.lock() else { return false };
-        let gone: Vec<usize> = board.slots.keys().copied().filter(|slot| !frames.iter().any(|(s, _)| s == slot)).collect();
-        for slot in gone {
-            board.slots.remove(&slot);
-            self.seen.remove(&slot);
-            changed = true;
-        }
-        for (slot, frame) in frames {
-            if self.seen.get(&slot) == Some(&frame.seq) {
+        // The slots gone, and the surfaces of those with a new frame.
+        let fresh: Vec<(usize, Frame, Option<SlotVideo>)> = {
+            let Ok(mut board) = self.board.lock() else { return false };
+            let gone: Vec<usize> = board.slots.keys().copied().filter(|slot| !frames.iter().any(|(s, _)| s == slot)).collect();
+            for slot in gone {
+                board.slots.remove(&slot);
+                self.seen.remove(&slot);
+                self.drawn.remove(&slot);
+                changed = true;
+            }
+            if changed {
+                board.rev += 1;
+            }
+            let seen = &self.seen;
+            frames.into_iter().filter(|(slot, frame)| seen.get(slot) != Some(&frame.seq)).map(|(slot, frame)| (slot, frame, board.slots.get(&slot).cloned())).collect()
+        };
+        let mut came: Vec<(usize, SlotVideo)> = Vec::new();
+        for (slot, frame, shown) in fresh {
+            // Nobody sees it: neither converted nor pushed (nor taken as
+            // seen, so the latest goes once it is drawn again).
+            if let Some(shown) = &shown
+                && self.unseen(slot, &shown.surface)
+            {
                 continue;
             }
             self.seen.insert(slot, frame.seq);
@@ -210,19 +253,19 @@ impl Pump {
                 continue;
             };
             let size = (bytes.width, bytes.height);
-            let entry = board.slots.entry(slot).or_insert_with(|| {
-                changed = true;
-                let surface = NativeSurface::new();
-                if let Some(wake) = &self.wake {
-                    surface.set_waker(wake.clone());
+            let surface = match &shown {
+                Some(shown) => shown.surface.clone(),
+                None => {
+                    let surface = NativeSurface::new();
+                    if let Some(wake) = &self.wake {
+                        surface.set_waker(wake.clone());
+                    }
+                    surface
                 }
-                SlotVideo { surface, size }
-            });
-            if entry.size != size {
-                entry.size = size;
-                changed = true;
-            }
-            if let Err(e) = entry.surface.push_bytes(bytes, frame.seq) {
+            };
+            // A new slot's surface has its first frame before the board
+            // has it, so no tile is drawn empty.
+            if let Err(e) = surface.push_bytes(bytes, frame.seq) {
                 log::warn!("video slot {slot}: the surface refused a {}x{} frame: {e}", size.0, size.1);
             }
             self.spent += started.elapsed();
@@ -230,9 +273,23 @@ impl Pump {
             if self.pushed % 300 == 0 {
                 log::info!("video: {} frames converted and pushed, {:.2} ms each on average", self.pushed, self.spent.as_secs_f64() * 1000. / self.pushed as f64);
             }
+            if shown.as_ref().is_none_or(|s| s.size != size) {
+                came.push((slot, SlotVideo { surface, size }));
+            }
         }
-        if changed {
+        if !came.is_empty()
+            && let Ok(mut board) = self.board.lock()
+        {
+            for (slot, video) in came {
+                match board.slots.get_mut(&slot) {
+                    Some(entry) => entry.size = video.size,
+                    None => {
+                        board.slots.insert(slot, video);
+                    }
+                }
+            }
             board.rev += 1;
+            changed = true;
         }
         changed
     }
@@ -452,5 +509,21 @@ mod tests {
         assert!(surface.and_then(|s| s.last_error()).is_none());
         assert!(pump.step(Vec::new()), "the source went");
         assert!(pump.board().lock().map(|b| b.slots.is_empty()).unwrap_or(false));
+    }
+
+    #[test]
+    fn a_slot_nobody_draws_is_neither_converted_nor_pushed() {
+        // Headless, nothing draws the surfaces: as with the window
+        // minimised. Frames go while the surface may yet draw them, then
+        // stop; the board keeps the slot.
+        let mut pump = Pump::new(None);
+        let frame = |seq| Frame { width: 64, height: 36, seq, pixels: TestPattern::draw(0, seq, 64, 36) };
+        pump.step(vec![(3, frame(1))]);
+        pump.step(vec![(3, frame(2))]);
+        assert_eq!(pump.pushed, 2);
+        std::thread::sleep(UNSEEN + Duration::from_millis(50));
+        assert!(!pump.step(vec![(3, frame(3))]));
+        assert_eq!((pump.pushed, pump.seen.get(&3)), (2, Some(&2)), "frame 3 skipped, still to go once drawn");
+        assert!(pump.board().lock().map(|b| b.slots.contains_key(&3)).unwrap_or(false));
     }
 }

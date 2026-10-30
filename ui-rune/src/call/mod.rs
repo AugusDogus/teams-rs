@@ -30,6 +30,7 @@ pub mod incoming;
 pub mod link;
 #[cfg(feature = "calls")]
 pub mod live;
+pub mod meeting;
 pub mod people;
 pub mod popovers;
 pub mod prejoin;
@@ -52,7 +53,7 @@ use crate::services::Backend;
 use crate::state::Teams;
 use crate::timers::Timer;
 
-pub use link::{CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, Participant, Preview};
+pub use link::{CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, Participant, PeekAt, Peeked, Preview};
 pub use prejoin::{DevicePicker, PreJoin};
 
 /// How often a call's state is read while one is up.
@@ -91,10 +92,25 @@ pub struct CallModel {
     live_meeting_rev: Option<u64>,
     pub meeting_clock: LiveText,
     meeting_ticking: bool,
+    /// The running meeting's call the dialer peeks at, and who is in it
+    /// (the GPUI app's `meeting_peek` and `meeting_roster`).
+    pub peeking: Option<String>,
+    pub meeting_roster: Vec<Participant>,
     /// The Calls settings page's open list (the microphone's when true),
     /// and the devices it listed as it opened.
     pub device_select: Option<bool>,
     pub listed: Devices,
+    /// The microphone and speaker the last call used (its pre-join
+    /// choice, then any pick during it; `None`: the system's default): a
+    /// call placed to us is answered on them, as the GPUI app's
+    /// `call_mic_device` and `call_speaker_device` keep them.
+    pub mic_device: Option<String>,
+    pub speaker_device: Option<String>,
+    /// How many calls have rung here, numbering each ring's timer.
+    rings: u64,
+    /// Where the camera background's model stands, as the call's tick
+    /// last read it.
+    pub background_status: link::BackgroundStatus,
 }
 
 impl Default for CallModel {
@@ -112,8 +128,14 @@ impl Default for CallModel {
             live_meeting_rev: None,
             meeting_clock: LiveText::new(""),
             meeting_ticking: false,
+            peeking: None,
+            meeting_roster: Vec::new(),
             device_select: None,
             listed: Devices::default(),
+            mic_device: None,
+            speaker_device: None,
+            rings: 0,
+            background_status: link::BackgroundStatus::Off,
         }
     }
 }
@@ -167,6 +189,8 @@ pub struct IncomingRing {
     pub caller_name: String,
     pub link: Arc<dyn CallLink>,
     pub rang_at: f64,
+    /// Which ring this is in the window, for its timer.
+    pub number: u64,
 }
 
 /// One of Teams' call sounds (the GPUI app's `notify::CALL_SOUNDS`).
@@ -244,59 +268,6 @@ impl Teams {
         self.open_prejoin(JoinTarget::Link(url.to_owned()), title);
     }
 
-    /// The Join beside a meeting chat's title, its call running (the GPUI
-    /// app's `start_live_call`): that call is joined at its own
-    /// conversation, with the context a roster peek attached to it
-    /// returns, as the official client does; resolving the link afresh
-    /// would start a second call in the thread and leave us alone in it.
-    /// This copy has no roster peek yet (teams-call's `start_roster_peek`,
-    /// the live copy's), so where it joins calls the notice says so, and
-    /// a meeting not running is joined by its link.
-    pub fn start_live_call(&mut self, url: &str) {
-        if let Some(why) = self.call_held() {
-            self.hold("Joining a meeting", why);
-            return;
-        }
-        if self.m.call.live_meeting.is_some() {
-            self.hold("Joining a running meeting from its chat", Held::NotYet);
-            return;
-        }
-        self.start_call(url, None);
-    }
-
-    /// The poll's part: the main pane's running meeting, found again when
-    /// its messages changed, its clock ticking each second while there is
-    /// one. Whether the top bar changes.
-    pub fn sync_live_meeting(&mut self) -> bool {
-        let pane = &self.m.panes[crate::state::Pane::Main.ix()];
-        if self.m.call.live_meeting_rev == Some(pane.rev) {
-            return false;
-        }
-        self.m.call.live_meeting_rev = Some(pane.rev);
-        let messages = pane.conv.as_ref().map(|c| c.messages()).unwrap_or_default();
-        let live = teams_model::call::live_call(messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))));
-        let changed = live != self.m.call.live_meeting;
-        self.m.call.live_meeting = live;
-        if self.m.call.live_meeting.is_some() && !self.m.call.meeting_ticking {
-            self.m.call.meeting_ticking = true;
-            self.tick_meeting_clock();
-        }
-        changed
-    }
-
-    /// The running meeting's clock, each second while there is one.
-    pub fn tick_meeting_clock(&mut self) -> bool {
-        let Some(live) = &self.m.call.live_meeting else {
-            self.m.call.meeting_ticking = false;
-            return false;
-        };
-        let elapsed = (chrono::Utc::now().timestamp_millis() - live.started_ms).max(0) / 1000;
-        self.m.call.meeting_clock.set(teams_model::call::meeting_clock(elapsed));
-        let at = self.ui.clock.now() + 1.0;
-        self.ui.timers.arm(at, Timer::MeetingClock);
-        false
-    }
-
     /// Call `person` (an object id) from their chat's Call.
     pub fn start_direct_call(&mut self, person: &str, name: Option<String>) {
         if let Some(why) = self.call_held() {
@@ -308,11 +279,15 @@ impl Teams {
     }
 
     /// What a call is called, as the official client names it: the
-    /// calendar event the link is from, else the chat the call is in.
+    /// calendar event the link is from, else the chat or channel the call
+    /// is in, found by the thread in a meetup-join link (the GPUI app's
+    /// `call_name`) or, for a short link, by the chat it joins.
     fn call_name(&self, url: &str) -> Option<String> {
+        let sidebar = &self.m.sidebar;
         let event = self.m.calendar.events.iter().find(|e| e.join_url.as_deref() == Some(url)).map(|e| e.subject.clone());
-        let chat = self.m.sidebar.recent.iter().chain(self.m.sidebar.folders.iter().flat_map(|f| &f.chats)).find(|c| c.meeting_join_url.as_deref() == Some(url)).map(|c| c.title.clone());
-        [event, chat].into_iter().flatten().find(|n| !n.trim().is_empty())
+        let thread = teams_model::vm::thread_from_meetup_link(url).and_then(|id| sidebar.find(&id)).map(|c| c.title.clone());
+        let joined = sidebar.recent.iter().chain(sidebar.folders.iter().flat_map(|f| &f.chats)).find(|c| c.meeting_join_url.as_deref() == Some(url)).map(|c| c.title.clone());
+        [event, thread, joined].into_iter().flatten().find(|n| !n.trim().is_empty())
     }
 
     fn open_prejoin(&mut self, target: JoinTarget, title: Option<String>) {
@@ -322,6 +297,11 @@ impl Teams {
         let Some(dialer) = self.m.call.dialer.as_ref() else { return };
         let title = title.unwrap_or_else(|| default_title(&target));
         let mut pre = PreJoin::new(target, title, dialer.devices(), self.camera_background());
+        // The model takes seconds to load: started now, not when the
+        // camera comes on.
+        if pre.background != Background::Off {
+            pre.warmed = dialer.warm_background();
+        }
         // The preferred devices, when they are here; the picker still
         // offers the others for this one call.
         pre.mic_device = self.m.prefs.mic_device.as_ref().filter(|d| pre.devices.inputs.iter().any(|i| i.id == d.id)).map(|d| d.id.clone());
@@ -369,7 +349,10 @@ impl Teams {
             speaker: pre.speaker_device.clone(),
             camera_device: pre.camera_device.clone(),
             thread: None,
+            record: self.m.prefs.record_calls,
         };
+        self.m.call.mic_device = choice.mic.clone();
+        self.m.call.speaker_device = choice.speaker.clone();
         // The previews give the devices up before the call opens them: the
         // camera's picture pump first (it holds the preview too), then the
         // preview, whose drop waits for its capture thread.
@@ -380,9 +363,9 @@ impl Teams {
             Ok(link) => {
                 let chat_direct = match &pre.target {
                     JoinTarget::Person(mri) => Some(teams_model::vm::one_on_one_thread_id(&self.m.me.id, mri.trim_start_matches("8:orgid:"))),
-                    JoinTarget::Link(_) => None,
+                    JoinTarget::Link(_) | JoinTarget::Running { .. } => None,
                 };
-                let is_meeting = matches!(pre.target, JoinTarget::Link(_));
+                let is_meeting = !matches!(pre.target, JoinTarget::Person(_));
                 self.install_call(link, pre.title, is_meeting, chat_direct, &choice);
             }
             Err(e) => {
@@ -468,7 +451,9 @@ impl Teams {
         }
         let now = self.ui.clock.now();
         self.want_picture(&crate::media::Pic::Avatar(caller_mri.trim_start_matches("8:orgid:").to_owned()));
-        self.m.call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, link, rang_at: now });
+        self.m.call.rings += 1;
+        let number = self.m.call.rings;
+        self.m.call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, link, rang_at: now, number });
         self.play_call_sound(CallSound::Ring);
         self.arm_ring();
         self.start_call_tick();
@@ -479,13 +464,16 @@ impl Teams {
         let Some(ring) = &self.m.call.incoming else { return };
         let tone = self.m.call.sounds.lengths.get(&CallSound::Ring).copied();
         let at = next_ring(ring.rang_at, tone.or(Some(RING_TONE)));
-        self.ui.timers.arm(at, Timer::Ring);
+        self.ui.timers.arm(at, Timer::Ring(ring.number));
     }
 
-    /// The ring's timer: ring again while the call still rings.
-    pub fn ring_again(&mut self) -> bool {
+    /// Ring `number`'s timer: it rings again while it still rings. Timers
+    /// aren't withdrawn, so one armed for a ring that has since stopped
+    /// (declined, answered, given up) may come due while another call
+    /// rings: it rings nothing.
+    pub fn ring_again(&mut self, number: u64) -> bool {
         let now = self.ui.clock.now();
-        let Some(ring) = self.m.call.incoming.as_mut() else { return false };
+        let Some(ring) = self.m.call.incoming.as_mut().filter(|r| r.number == number) else { return false };
         ring.rang_at = now;
         self.play_call_sound(CallSound::Ring);
         self.arm_ring();
@@ -502,7 +490,10 @@ impl Teams {
         let Some(ring) = self.m.call.incoming.take() else { return };
         ring.link.accept();
         let chat = teams_model::vm::one_on_one_thread_id(&self.m.me.id, ring.caller_mri.trim_start_matches("8:orgid:"));
-        let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic: None, speaker: None, camera_device: None, thread: None };
+        // On the devices the last call used, which the live copy attached
+        // it with (`live::on_live_incoming`).
+        let (mic, speaker) = (self.m.call.mic_device.clone(), self.m.call.speaker_device.clone());
+        let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic, speaker, camera_device: None, thread: None, record: self.m.prefs.record_calls };
         self.install_call(ring.link, ring.caller_name, false, Some(chat), &choice);
     }
 
@@ -547,6 +538,11 @@ impl Teams {
         let mut faces: Vec<String> = Vec::new();
         if let Some(pre) = self.m.call.prejoin.as_mut() {
             pre.tick();
+        }
+        let background = self.m.call.dialer.as_ref().map(|d| d.background_status()).unwrap_or_default();
+        if background != self.m.call.background_status {
+            self.m.call.background_status = background;
+            changed = true;
         }
         changed |= self.tick_ring();
         if let Some(call) = self.m.call.call.as_mut() {
@@ -698,8 +694,8 @@ impl ActiveCall {
 /// `meeting_title`).
 fn default_title(target: &JoinTarget) -> String {
     match target {
-        JoinTarget::Link(url) if url.contains("/meet/") => "Teams meeting".into(),
-        JoinTarget::Link(_) => "Meeting".into(),
+        JoinTarget::Link(url) | JoinTarget::Running { url, .. } if url.contains("/meet/") => "Teams meeting".into(),
+        JoinTarget::Link(_) | JoinTarget::Running { .. } => "Meeting".into(),
         JoinTarget::Person(_) => "Call".into(),
     }
 }

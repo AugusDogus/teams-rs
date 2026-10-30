@@ -79,8 +79,9 @@ pub enum Timer {
     AttendeeSearch(u64, bool),
     /// The call's tick: its state, roster and talk read.
     CallTick,
-    /// A ringing call's tone has played out: it rings again.
-    Ring,
+    /// A ringing call's tone has played out: it rings again, if it is
+    /// still the ring of this number.
+    Ring(u64),
     /// A running meeting's clock beside its chat's title.
     MeetingClock,
     /// The Recordings view follows the transcription queue.
@@ -143,7 +144,7 @@ impl Teams {
                 Timer::Reminders => self.tick_reminders(),
                 Timer::AttendeeSearch(seq, optional) => self.attendee_search_due(seq, optional),
                 Timer::CallTick => self.call_tick_due(),
-                Timer::Ring => self.ring_again(),
+                Timer::Ring(number) => self.ring_again(number),
                 Timer::MeetingClock => self.tick_meeting_clock(),
                 Timer::Recordings => self.tick_recordings(),
             };

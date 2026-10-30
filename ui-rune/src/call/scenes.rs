@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use teams_core::api::Mode;
 
-use crate::call::link::{CallStatus, Device, Devices, FakeCall, FakeDialer, Participant};
+use crate::call::link::{BackgroundStatus, CallStatus, Device, Devices, FakeCall, FakeDialer, Participant, Peeked};
 use crate::call::video::{Frame, LOCAL_PREVIEW, REMOTE_SHARE, TestPattern};
 use crate::call::{CallLink, controls::CallSide};
 use crate::state::Teams;
@@ -126,6 +126,41 @@ pub fn ringing() -> (Teams, Arc<FakeCall>) {
     (s, call)
 }
 
+/// The design review chat open, a meeting chat (its link
+/// [`MEETING_URL`]) whose call has been running since a message of
+/// `started`, in a window that joins calls; the peek, once asked for,
+/// sees `n` people in the call and has attached.
+pub fn running_meeting(n: usize, started: i64) -> (Teams, Arc<FakeDialer>) {
+    let (mut s, dialer) = calling(n);
+    let conv = crate::scenes::DESIGN_REVIEW;
+    s.open(crate::state::Pane::Main, conv, None);
+    for chat in s.m.sidebar.rows_of_mut(conv) {
+        chat.meeting_join_url = Some(MEETING_URL.to_owned());
+    }
+    let started = serde_json::json!({
+        "id": started.to_string(), "sender": "", "html": "", "time": "", "iso": "2025-10-30T08:00:00.000Z", "from_me": false, "reactions": [], "images": [],
+        "call_event": { "call_id": "fx-live-call", "ended": false, "duration_secs": null, "conversation_url": "https://fixture.calls.example/conv/fx-live-call" },
+    });
+    if let Ok(m) = serde_json::from_value::<teams_model::MessageVm>(started)
+        && let Some(c) = s.m.panes[crate::state::Pane::Main.ix()].conv.as_mut()
+        && let crate::state::History::Known(messages) = &mut c.history
+    {
+        messages.push(m);
+    }
+    s.m.panes[crate::state::Pane::Main.ix()].rev += 1;
+    if let Ok(mut peeked) = dialer.peeked.lock() {
+        *peeked = Peeked { roster: roster(&s, n).into_iter().skip(1).collect(), attached: true, ended: false };
+    }
+    (s, dialer)
+}
+
+/// The design review's call running a little over twelve minutes, three
+/// people in it as the peek sees them.
+pub fn meeting_running(s: &mut Teams) {
+    *s = running_meeting(4, chrono::Utc::now().timestamp_millis() - 754_000).0;
+    s.sync_live_meeting();
+}
+
 /// The scenes, by name (`scenes::SCENES` lists them).
 pub fn prejoin_scene(s: &mut Teams) {
     *s = prejoin().0;
@@ -189,5 +224,24 @@ pub fn call_incoming(s: &mut Teams) {
 pub fn call_video(s: &mut Teams) {
     let (mut t, call) = call_of(6);
     synthetic_video(&mut t, &call, (1280, 720));
+    *s = t;
+}
+
+/// Two tiles, our camera on with the background's model still loading:
+/// its word over our tile.
+pub fn call_background(s: &mut Teams) {
+    let (mut t, dialer) = calling(2);
+    t.m.prefs.camera_background = teams_model::call::Background::Blur;
+    t.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    t.join_from_prejoin();
+    let call = dialer.calls().pop().unwrap_or_default();
+    call.with(|c| {
+        c.status = Some(CallStatus::Connected);
+        c.thread = Some(MEETING_THREAD.to_owned());
+    });
+    if let Ok(mut b) = dialer.background.lock() {
+        *b = BackgroundStatus::Loading;
+    }
+    synthetic_video(&mut t, &call, (640, 360));
     *s = t;
 }

@@ -7,9 +7,9 @@
 //! from a synthetic source on the tiles' surfaces.
 
 use rune::{Key, Mods, Runtime};
-use teams_model::call::TileLayout;
+use teams_model::call::{Background, TileLayout};
 use teams_rune::call::controls::CallSide;
-use teams_rune::call::link::{Asked, CallStatus, JoinTarget};
+use teams_rune::call::link::{Asked, BackgroundStatus, CallStatus, JoinTarget};
 use teams_rune::call::{CallSound, DevicePicker};
 use teams_rune::testing::calls::{self, MEETING_URL};
 use teams_rune::testing::{self, element, fixtures, keys, settle, tap};
@@ -332,6 +332,115 @@ fn a_ringing_call_rings_again_after_its_tone_until_answered_or_given_up() {
 }
 
 #[test]
+fn a_timer_left_by_a_ring_that_stopped_doesnt_ring_the_next_call() {
+    let (s, first) = calls::ringing();
+    let mut rt = shown(s);
+    // The first call rang at 0 and its repeat is due at 3.6 s; it is
+    // declined, and another call rings at 2 s (its repeat due at 5.6 s).
+    run_to(&mut rt, 1.0);
+    tap(&mut rt, "incoming-decline");
+    assert_eq!(first.asked(), vec![Asked::Reject]);
+    run_to(&mut rt, 2.0);
+    rt.update(|s, _| {
+        let link: std::sync::Arc<dyn teams_rune::call::CallLink> = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
+        s.on_incoming_call("fx-call-2".into(), "8:orgid:fx-lena".into(), "Lena Hoffmann".into(), link);
+    });
+    assert_eq!(rt.state.m.call.sounds.played.len(), 2);
+    run_to(&mut rt, 3.7);
+    assert_eq!(rt.state.m.call.sounds.played.len(), 2, "the first call's timer rings nothing");
+    run_to(&mut rt, 5.65);
+    assert_eq!(rt.state.m.call.sounds.played.len(), 3, "the second's own repeat");
+    run_to(&mut rt, 9.0);
+    assert_eq!(rt.state.m.call.sounds.played.len(), 3, "and one repeat at a time");
+    run_to(&mut rt, 9.25);
+    assert_eq!(rt.state.m.call.sounds.played.len(), 4);
+}
+
+#[test]
+fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
+    let (mut s, _) = calls::calling(2);
+    s.start_call(MEETING_URL, None);
+    s.prejoin_pick(DevicePicker::Mic, Some("fx-headset-mic".into()));
+    s.join_from_prejoin();
+    s.pick_call_device(DevicePicker::Speaker, Some("fx-headset".into()));
+    s.end_call();
+    let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
+    s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), ring);
+    s.accept_incoming();
+    let call = s.m.call.call.as_ref().map(|c| (c.mic.clone(), c.speaker.clone()));
+    assert_eq!(call, Some((Some("fx-headset-mic".to_owned()), Some("fx-headset".to_owned()))), "the device menu ticks them");
+}
+
+#[test]
+fn each_join_reads_record_calls_as_settings_have_it_then() {
+    let (mut s, dialer) = calls::calling(2);
+    s.start_call(MEETING_URL, None);
+    s.join_from_prejoin();
+    s.end_call();
+    // Turned on in Settings while the window is open: the next call is
+    // recorded, with nothing restarted.
+    s.open_settings_at(teams_rune::SettingsPage::Calls);
+    let mut rt = shown(s);
+    tap(&mut rt, teams_rune::settings::Toggle::RecordCalls.key());
+    assert!(rt.state.m.prefs.record_calls);
+    rt.update(|s, _| {
+        s.start_call(MEETING_URL, None);
+        s.join_from_prejoin();
+    });
+    let recorded: Vec<bool> = dialer.choices().iter().map(|(_, c)| c.record).collect();
+    assert_eq!(recorded, [false, true]);
+}
+
+#[test]
+fn a_meeting_link_is_named_for_the_chat_or_channel_its_thread_is() {
+    // A channel meeting's link pressed in a message: the channel's name,
+    // found by the thread in the link, as the GPUI app's call_name does.
+    let (mut s, _) = calls::calling(2);
+    s.start_call("https://teams.microsoft.com/l/meetup-join/19%3afx-eng-incidents%40thread.tacv2/1761700000000?context=%7b%7d", None);
+    assert_eq!(s.m.call.prejoin.as_ref().map(|p| p.title.as_str()), Some("Incidents"));
+    // Unknown here: the generic title.
+    let (mut s, _) = calls::calling(2);
+    s.start_call("https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx-unknown%40thread.v2/0", None);
+    assert_eq!(s.m.call.prejoin.as_ref().map(|p| p.title.as_str()), Some("Meeting"));
+}
+
+#[test]
+fn the_backgrounds_model_warms_with_the_prejoin_screen_and_its_state_shows_over_our_camera() {
+    let (mut s, dialer) = calls::calling(2);
+    let warmed = |d: &teams_rune::call::link::FakeDialer| d.warmed.lock().map(|n| *n).unwrap_or(usize::MAX);
+    s.start_call(MEETING_URL, None);
+    s.cancel_prejoin();
+    assert_eq!(warmed(&dialer), 0, "no background, nothing to warm");
+    s.m.prefs.camera_background = Background::Blur;
+    s.start_call(MEETING_URL, None);
+    assert_eq!(warmed(&dialer), 1, "warmed as the screen opens, not when the camera comes on");
+    assert!(s.m.call.prejoin.as_ref().is_some_and(|p| p.warmed.is_some()), "and held while it is up");
+    s.join_from_prejoin();
+    let call = dialer.calls().pop().unwrap_or_default();
+    call.with(|c| c.status = Some(CallStatus::Connected));
+    calls::synthetic_video(&mut s, &call, (320, 180));
+    if let Ok(mut b) = dialer.background.lock() {
+        *b = BackgroundStatus::Loading;
+    }
+    let mut rt = shown(s);
+    run_for(&mut rt, 0.1);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "background-status").text.as_deref(), Some("Setting up the background…"));
+    if let Ok(mut b) = dialer.background.lock() {
+        *b = BackgroundStatus::Failed;
+    }
+    run_for(&mut rt, 0.1);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "background-status").text.as_deref(), Some("Background unavailable"));
+    if let Ok(mut b) = dialer.background.lock() {
+        *b = BackgroundStatus::Ready;
+    }
+    run_for(&mut rt, 0.1);
+    settle(&mut rt);
+    assert!(rt.find("background-status").is_none(), "ready: nothing to say");
+}
+
+#[test]
 fn a_call_ended_or_failed_there_takes_the_surface_down_and_says_so() {
     let (s, call) = calls::call_of(3);
     let mut rt = shown(s);
@@ -370,6 +479,48 @@ fn a_running_meetings_chat_shows_its_clock_and_join_held_offline() {
     let mut rt = shown(s);
     rt.update(|s, _| s.start_live_call(MEETING_URL));
     assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Joining a meeting").as_str()));
+}
+
+#[test]
+fn a_running_meetings_chat_peeks_at_its_call_and_join_joins_it_where_it_is() {
+    let (s, dialer) = calls::running_meeting(4, 1_761_800_000_000);
+    if let Ok(mut p) = dialer.peeked.lock() {
+        p.attached = false;
+    }
+    let mut rt = shown(s);
+    run_for(&mut rt, 1.1);
+    // The peek attached to the call, who is in it beside the title.
+    let asked = dialer.peeks.lock().map(|p| p.clone()).unwrap_or_default();
+    let at = asked.first().cloned().flatten();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(at.as_ref().map(|a| (a.call_id.as_str(), a.thread_id.as_str(), a.conversation_url.as_str())), Some(("fx-live-call", testing::DESIGN_REVIEW, "https://fixture.calls.example/conv/fx-live-call")));
+    assert_eq!(element(&rt, "meeting-count").text.as_deref(), Some("3"));
+    assert_eq!(keys(&rt, "meeting-faces").len(), 1);
+    // Its context not come yet: Join asks to be pressed again, and joins
+    // nothing by the link.
+    tap(&mut rt, "join-meeting");
+    assert!(rt.state.m.call.prejoin.is_none());
+    assert_eq!(rt.state.notice_text(), Some("Still connecting to the running meeting. Try Join again in a moment."));
+    // Come: the pre-join screen, then that call joined at its conversation.
+    if let Ok(mut p) = dialer.peeked.lock() {
+        p.attached = true;
+    }
+    tap(&mut rt, "join-meeting");
+    settle(&mut rt);
+    tap(&mut rt, "prejoin-join");
+    let joined = dialer.choices().pop().map(|(target, _)| target);
+    let running = JoinTarget::Running { url: MEETING_URL.into(), call_id: "fx-live-call".into(), conversation_url: "https://fixture.calls.example/conv/fx-live-call".into() };
+    assert_eq!(joined, Some(running));
+    assert!(dialer.choices().iter().all(|(t, _)| !matches!(t, JoinTarget::Link(_))), "never by the link");
+
+    // Another chat opened: the peek is let go, its people with it.
+    let (s, dialer) = calls::running_meeting(4, 1_761_800_000_000);
+    let mut rt = shown(s);
+    run_for(&mut rt, 1.1);
+    rt.update(|s, _| s.open(Pane::Main, testing::NOTES, None));
+    run_for(&mut rt, 0.1);
+    assert_eq!(dialer.peeks.lock().map(|p| p.last().cloned()).unwrap_or_default(), Some(None));
+    assert!(rt.state.m.call.meeting_roster.is_empty() && rt.state.m.call.peeking.is_none());
 }
 
 #[test]

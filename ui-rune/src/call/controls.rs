@@ -167,8 +167,8 @@ impl Teams {
         self.ui.call.popover = None;
         let Some(call) = self.m.call.call.as_mut() else { return };
         match which {
-            DevicePicker::Mic => call.mic = id,
-            DevicePicker::Speaker => call.speaker = id,
+            DevicePicker::Mic => call.mic = id.clone(),
+            DevicePicker::Speaker => call.speaker = id.clone(),
             DevicePicker::Camera => return,
             DevicePicker::Background => {
                 self.choose_background_entry(id);
@@ -176,6 +176,8 @@ impl Teams {
             }
         }
         call.link.set_devices(call.mic.clone(), call.speaker.clone());
+        // The next call placed to us is answered on them too.
+        (self.m.call.mic_device, self.m.call.speaker_device) = (call.mic.clone(), call.speaker.clone());
     }
 
     /// A background entry picked, on the pre-join screen or in a call:

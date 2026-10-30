@@ -11,7 +11,7 @@ use std::sync::Arc;
 use rune::{Color, Cursor, El, Live, SurfaceFit, TextStyle, col, el, icon, row, text};
 use teams_model::call::Background;
 
-use crate::call::link::{Device, Devices, JoinTarget, Preview};
+use crate::call::link::{BackgroundStatus, Device, Devices, JoinTarget, Preview, Warmed};
 use crate::call::video::{self, LOCAL_PREVIEW};
 use crate::icons;
 use crate::look::{self, Look};
@@ -72,6 +72,10 @@ pub struct PreJoin {
     /// The meter's cells' colours, and whether the face's ring is lit.
     pub meter: Vec<Live<Color>>,
     pub ring: Live<f32>,
+    /// The background's model, started as the screen opened with a
+    /// background chosen and kept while it is up (the GPUI app's
+    /// `pre.matting`).
+    pub warmed: Option<Warmed>,
 }
 
 impl PreJoin {
@@ -91,6 +95,7 @@ impl PreJoin {
             video: None,
             meter: (0..METER_CELLS).map(|_| Live::new(Color::TRANSPARENT)).collect(),
             ring: Live::new(0.0),
+            warmed: None,
         }
     }
 
@@ -320,11 +325,28 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look) -> El {
 /// The camera's picture while it is on, ringed while the microphone hears
 /// speech; `None` with the camera off or no frame yet.
 fn s_camera(s: &Teams, pre: &PreJoin, t: &Look) -> Option<El> {
-    let _ = s;
     let board = pre.video.as_ref()?.snapshot();
     let slot = board.slots.get(&LOCAL_PREVIEW)?;
     let ring = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(10.0).border(2.0, t.accent).live_opacity(&pre.ring);
-    Some(el().key("prejoin-camera-picture").size(232.0, 130.0).radius(10.0).clip_rounded(10.0).child(el().w_full().h_full().native_surface(&slot.surface, SurfaceFit::Fill)).child(ring))
+    let picture = el().key("prejoin-camera-picture").size(232.0, 130.0).radius(10.0).clip_rounded(10.0).child(el().w_full().h_full().native_surface(&slot.surface, SurfaceFit::Fill));
+    Some(picture.children(background_pill(s, &pre.background, false, t)).child(ring))
+}
+
+/// A word over the camera's picture while the background's model loads
+/// (the room alone goes out until it is ready), or once it has failed
+/// (the GPUI app's `background_status_pill`), at its foot's left, or its
+/// top's (`top`: over a tile, whose name is at the foot).
+pub fn background_pill(s: &Teams, background: &Background, top: bool, t: &Look) -> Option<El> {
+    if *background == Background::Off {
+        return None;
+    }
+    let (words, color) = match s.m.call.background_status {
+        BackgroundStatus::Loading => ("Setting up the background…", t.text),
+        BackgroundStatus::Failed => ("Background unavailable", t.danger),
+        BackgroundStatus::Off | BackgroundStatus::Ready => return None,
+    };
+    let at = if top { row().pin(Some(8.0), Some(8.0), None, None) } else { row().pin(Some(8.0), None, None, Some(8.0)) };
+    Some(at.px(8.0).py(3.0).radius(6.0).fill(t.overlay_strong).child(text(words).key("background-status").font(look::META).color(color)))
 }
 
 /// A device row: its icon, label and choice, and a chevron; it opens its

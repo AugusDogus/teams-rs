@@ -6,8 +6,10 @@
 //! group's member count, which opens its members, and Add people, which
 //! opens the palette on a new group; a channel's Files opens its Files tab
 //! (`files.rs`). Call calls the person (its pre-join screen, `call/`); a
-//! meeting chat whose call is running has its clock and Join beside the
-//! member count. The window's own buttons are the system frame's.
+//! meeting chat whose call is running has its clock, the faces of who is
+//! in it and their count (the peek's, `call::sync_meeting_peek`) and Join
+//! beside the member count. The window's own buttons are the system
+//! frame's.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text};
 use teams_model::{AppView, ChatVm};
@@ -79,10 +81,20 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
         return None;
     }
     let members = labelled("members-count", &icons::USERS, 14.0, format!("{}", chat.member_ids.len() + 1), t).on_press(|s: &mut Teams| s.open_members_menu(Pane::Main));
-    // A meeting chat whose call is running: how long it's been on, and a
-    // Join (the pre-join screen, not the call itself).
+    // A meeting chat whose call is running: how long it's been on, who is
+    // in it (the first two faces and the count, from the peek, as the
+    // official header shows) and a Join (the pre-join screen, not the
+    // call itself).
     let join = s.m.call.live_meeting.as_ref().and(chat.meeting_join_url.clone()).map(|url| {
         let clock = text(s.m.call.meeting_clock.get().to_string()).key("meeting-clock").font(look::SMALL).color(t.tertiary).min_w(52.0).live_text(&s.m.call.meeting_clock);
+        let in_call = &s.m.call.meeting_roster;
+        let faces = row().key("meeting-faces").items_center().children(in_call.iter().take(2).enumerate().map(|(i, p)| {
+            let id = p.user_id().unwrap_or(&p.id);
+            let picture = p.user_id().and_then(|u| s.m.media.picture(&crate::media::Pic::Avatar(u.to_owned())));
+            let face = crate::avatar::person(&p.name, id, picture.as_ref(), 24.0);
+            if i > 0 { face.ml(-8.0) } else { face }
+        }));
+        let people = (!in_call.is_empty()).then(|| row().gap(8.0).items_center().child(faces).child(text(in_call.len().to_string()).key("meeting-count").font(look::SMALL).color(t.tertiary)));
         let join = row()
             .key("join-meeting")
             .px(12.0)
@@ -93,7 +105,7 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
             .cursor(Cursor::Pointer)
             .child(text("Join").font(look::LABEL_STRONG).color(rune::Color::WHITE))
             .on_press(move |s: &mut Teams| s.start_live_call(&url));
-        row().ml(10.0).gap(8.0).items_center().child(clock).child(join)
+        row().ml(10.0).gap(8.0).items_center().child(clock).children(people).child(join)
     });
     Some(row().items_center().children(join).child(members))
 }

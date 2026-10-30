@@ -1,8 +1,11 @@
 //! Calls in the live copy, through teams-call (the `calls` feature): the
 //! warm calling session (prewarmed once the network starts), the calls
 //! placed to us (teams-call's incoming watch attaches to each and reports
-//! it ringing, so it is the live copy's alone), joining, the devices and
-//! the pre-join previews, and the camera's background weights. Nothing
+//! it ringing, so it is the live copy's alone), joining, the peek at a
+//! running meeting's call (teams-call's roster peek, whose attach also
+//! gives the context a join into that call needs), the devices and the
+//! pre-join previews, and the camera's background (its weights, its
+//! model warmed and how it stands). Nothing
 //! here is built for an observer or an offline window: `install` puts a
 //! dialer in only for the live copy, and `start` asks again.
 
@@ -11,11 +14,11 @@ use std::time::Duration;
 
 use rune::AppHandle;
 use teams_call::call::media::{self, CameraPreview, CameraSource, MediaOptions, MicPreview, MicSource, VideoFrame};
-use teams_call::call::{CallHandle, CallState, CallingSession, Target};
+use teams_call::call::{CallHandle, CallParticipant, CallState, CallingSession, PeekTarget, RosterPeek, Target};
 use teams_core::auth::TokenManager;
 use teams_model::call::Background;
 
-use crate::call::link::{CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, Participant, Preview};
+use crate::call::link::{BackgroundStatus, CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, Participant, PeekAt, Peeked, Preview, Warmed};
 use crate::call::video::{Frame, FrameFeed, Pixels};
 use crate::services::Backend;
 use crate::state::Teams;
@@ -59,13 +62,14 @@ pub fn wait_for_leaves(rt: &tokio::runtime::Runtime) {
     }
 }
 
-/// The live copy's dialer: what joining needs, and the warm session.
+/// The live copy's dialer: what joining needs, the warm session, and the
+/// peek at the main pane's running meeting (by its call's id).
 pub struct LiveDialer {
     rt: tokio::runtime::Handle,
     tokens: Arc<TokenManager>,
     me: (String, String),
     calling: Arc<CallingSession>,
-    record_calls: bool,
+    peek: Mutex<Option<(String, RosterPeek)>>,
 }
 
 /// Put the live dialer in, when `s` is the live copy (never an observer's
@@ -80,7 +84,7 @@ pub fn install(s: &mut Teams) {
         tokens: online.client.tokens().clone(),
         me: (s.m.me.id.clone(), s.m.me.name.clone()),
         calling: CallingSession::new(),
-        record_calls: s.m.prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none(),
+        peek: Mutex::new(None),
     };
     s.m.call.dialer = Some(Box::new(dialer));
 }
@@ -113,7 +117,15 @@ impl Teams {
             return;
         }
         let Some(dialer) = self.m.call.dialer.as_ref().and_then(|d| d.live()) else { return };
-        let media = MediaOptions { mic: MicSource::Default, muted: false, recorder: dialer.recorder(&invite.caller_name, None), ..MediaOptions::default() };
+        // Settings as they are now, and the devices the last call used.
+        let media = MediaOptions {
+            mic: MicSource::Default,
+            mic_device: self.m.call.mic_device.clone(),
+            speaker_device: self.m.call.speaker_device.clone(),
+            muted: false,
+            recorder: dialer.recorder(self.m.prefs.record_calls, &invite.caller_name, None),
+            ..MediaOptions::default()
+        };
         let (id, name) = dialer.me.clone();
         let handle = teams_call::call::join_call(dialer.rt.clone(), dialer.tokens.clone(), id, name, Target::Incoming(Box::new(invite.clone())), media, Some(dialer.calling.clone()));
         note_joined(&handle);
@@ -129,8 +141,10 @@ pub fn matting_ready() -> bool {
 }
 
 impl LiveDialer {
-    fn recorder(&self, title: &str, thread: Option<String>) -> Option<teams_call::call::record::Recorder> {
-        if !self.record_calls {
+    /// A recorder for a call starting now, when Settings asks for one
+    /// (`record`, read as the call starts); never in a test copy.
+    fn recorder(&self, record: bool, title: &str, thread: Option<String>) -> Option<teams_call::call::record::Recorder> {
+        if !record || std::env::var_os("TEAMS_NO_PERSIST").is_some() {
             return None;
         }
         let request = teams_call::call::record::Request { dir: teams_call::call::record::dir_for(title), title: title.to_owned(), thread, me: self.me.1.clone() };
@@ -168,6 +182,13 @@ impl Dialer for LiveDialer {
         let target = match target {
             JoinTarget::Link(url) => Target::parse(url).map_err(|e| format!("this meeting link isn't in a form the app understands yet ({e})"))?,
             JoinTarget::Person(mri) => Target::Mri(mri.clone()),
+            // At its own conversation, with what the peek's attach said of
+            // the meeting.
+            JoinTarget::Running { call_id, conversation_url, .. } => {
+                let meeting = self.peek.lock().ok().and_then(|p| p.as_ref().filter(|(id, _)| id == call_id).and_then(|(_, peek)| peek.meeting()));
+                let meeting = meeting.ok_or("the running meeting's call was let go before it could be joined; press Join again")?;
+                Target::Live { conversation_url: conversation_url.clone(), meeting }
+            }
         };
         let thread = target.thread_id();
         let media = MediaOptions {
@@ -175,7 +196,7 @@ impl Dialer for LiveDialer {
             mic_device: choice.mic.clone(),
             speaker_device: choice.speaker.clone(),
             muted: choice.muted,
-            recorder: self.recorder(&choice.title, thread),
+            recorder: self.recorder(choice.record, &choice.title, thread),
             ..MediaOptions::default()
         };
         let (id, name) = self.me.clone();
@@ -191,6 +212,40 @@ impl Dialer for LiveDialer {
         Target::parse(url).map(|_| ()).map_err(|e| e.to_string())
     }
 
+    fn warm_background(&self) -> Option<Warmed> {
+        teams_call::call::background::Matting::warm().map(|lease| Box::new(lease) as Warmed)
+    }
+
+    fn peek(&self, at: Option<PeekAt>) {
+        let Ok(mut peek) = self.peek.lock() else { return };
+        // The one before goes first: dropped, it leaves its call.
+        *peek = None;
+        *peek = at.map(|at| {
+            let (id, name) = self.me.clone();
+            let target = PeekTarget { conversation_url: at.conversation_url, thread_id: at.thread_id, organizer_id: at.organizer_id };
+            (at.call_id, teams_call::call::start_roster_peek(&self.rt, self.tokens.clone(), self.calling.clone(), id, name, target))
+        });
+    }
+
+    fn peeked(&self) -> Peeked {
+        let Ok(peek) = self.peek.lock() else { return Peeked::default() };
+        let Some((_, peek)) = peek.as_ref() else { return Peeked::default() };
+        let (roster, ended) = (peek.roster_watch(), peek.ended_watch());
+        let roster: Vec<Participant> = roster.borrow().iter().map(participant).collect();
+        let ended = *ended.borrow();
+        Peeked { roster, attached: peek.meeting().is_some(), ended }
+    }
+
+    fn background_status(&self) -> BackgroundStatus {
+        use teams_call::call::background::{MattingStatus, matting_status};
+        match matting_status() {
+            MattingStatus::Off => BackgroundStatus::Off,
+            MattingStatus::Loading => BackgroundStatus::Loading,
+            MattingStatus::Ready => BackgroundStatus::Ready,
+            MattingStatus::Failed => BackgroundStatus::Failed,
+        }
+    }
+
     fn live(&self) -> Option<&LiveDialer> {
         Some(self)
     }
@@ -201,6 +256,19 @@ impl Dialer for LiveDialer {
 struct LiveCall {
     handle: CallHandle,
     camera: Option<String>,
+}
+
+/// Someone in a teams-call roster, as the window reads them.
+fn participant(p: &CallParticipant) -> Participant {
+    Participant {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        active: p.active,
+        video_slot: p.video_slot,
+        share_source: p.share_source,
+        dominant: p.dominant,
+        muted: p.muted,
+    }
 }
 
 /// A teams-call frame as the pump takes it.
@@ -225,11 +293,7 @@ impl CallLink for LiveCall {
         }
     }
     fn roster(&self) -> Vec<Participant> {
-        self.handle
-            .roster()
-            .into_iter()
-            .map(|p| Participant { id: p.id, name: p.name, active: p.active, video_slot: p.video_slot, share_source: p.share_source, dominant: p.dominant, muted: p.muted })
-            .collect()
+        self.handle.roster().iter().map(participant).collect()
     }
     fn thread_id(&self) -> Option<String> {
         self.handle.thread_id()

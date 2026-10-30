@@ -113,6 +113,7 @@ fn video_panel(s: &Teams, call: &ActiveCall, preview: Option<&crate::call::video
         Some(surface) => picture.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, SurfaceFit::Fill)),
         None => picture.child(text("Starting the camera…").font(look::SMALL).color(t.tertiary)),
     };
+    picture = picture.children(crate::call::prejoin::background_pill(s, &s.camera_background(), false, t));
     if !sending {
         picture = picture.child(row().pin(Some(8.0), Some(8.0), None, None).px(8.0).py(3.0).radius(6.0).fill(Color::BLACK.alpha(0.6)).child(text("Preview: only you can see this").font(look::META).color(Color::WHITE)));
     }

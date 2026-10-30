@@ -113,6 +113,25 @@ pub trait Preview: FrameFeed {
     fn set_background(&self, background: Background);
 }
 
+/// Where the camera background's model stands (teams-call's
+/// `MattingStatus`), for the camera's picture to say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackgroundStatus {
+    /// No model running: no background, or none set up yet.
+    #[default]
+    Off,
+    /// Loading (seconds): the room alone goes out until it is ready.
+    Loading,
+    Ready,
+    /// It stopped; the room alone goes out.
+    Failed,
+}
+
+/// The background's model kept loaded while it is held (teams-call's
+/// `MattingLease`): the pre-join screen holds one so the model is ready
+/// when the camera comes on.
+pub type Warmed = Box<dyn std::any::Any>;
+
 /// What a call is joined from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JoinTarget {
@@ -120,6 +139,33 @@ pub enum JoinTarget {
     Link(String),
     /// A person, for a direct call (`8:orgid:<id>`).
     Person(String),
+    /// A meeting chat's running call `call_id`, joined at its own
+    /// conversation with the context its peek's attach returned (the GPUI
+    /// app's `Target::Live`); `url` is the meeting's link.
+    Running { url: String, call_id: String, conversation_url: String },
+}
+
+/// A running meeting's call to attach to without joining it, to see who
+/// is in it (teams-call's `PeekTarget`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeekAt {
+    pub call_id: String,
+    /// The call's conversation (its "call started" event's).
+    pub conversation_url: String,
+    /// The meeting chat's thread.
+    pub thread_id: String,
+    pub organizer_id: Option<String>,
+}
+
+/// What the peek at a running meeting's call has seen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Peeked {
+    /// Who is in the call, as its roster says.
+    pub roster: Vec<Participant>,
+    /// The attach has answered, so the call can be joined where it is.
+    pub attached: bool,
+    /// The peek is over (the call ended, or the attach failed).
+    pub ended: bool,
 }
 
 /// What the pre-join screen chose.
@@ -133,6 +179,10 @@ pub struct JoinChoice {
     pub camera_device: Option<String>,
     /// The meeting's thread, for a recording's name.
     pub thread: Option<String>,
+    /// Settings asks for calls to be recorded on this computer, as of
+    /// this join (read as each call starts, as the GPUI app's
+    /// `recorder_for` does; never recorded in a test copy).
+    pub record: bool,
 }
 
 /// How this window makes calls: teams-call in the live copy, a stand-in
@@ -147,6 +197,26 @@ pub trait Dialer {
     fn join(&self, target: &JoinTarget, choice: &JoinChoice) -> Result<Arc<dyn CallLink>, String>;
     /// Whether `url` is a meeting link this window can join, and why not.
     fn joinable(&self, url: &str) -> Result<(), String>;
+    /// Start the camera background's model now, ahead of the camera (it
+    /// takes seconds to load), kept while the lease is held; none where
+    /// there is no model to start.
+    fn warm_background(&self) -> Option<Warmed> {
+        None
+    }
+    /// Where the background's model stands.
+    fn background_status(&self) -> BackgroundStatus {
+        BackgroundStatus::Off
+    }
+    /// Attach to the running meeting's call `at` without joining it, in
+    /// place of any attached before (none: let it go, which leaves the
+    /// call's signaling), as the GPUI app's `sync_meeting_peek`.
+    fn peek(&self, at: Option<PeekAt>) {
+        let _ = at;
+    }
+    /// What the peek has seen so far.
+    fn peeked(&self) -> Peeked {
+        Peeked::default()
+    }
     /// The live copy's dialer, when this is it.
     #[cfg(feature = "calls")]
     fn live(&self) -> Option<&crate::call::live::LiveDialer> {
@@ -327,6 +397,14 @@ pub struct FakeDialer {
     /// At each join, how many of its previews something else still held
     /// (a device the call couldn't then open).
     pub held_at_join: Mutex<Vec<usize>>,
+    /// How many times the background's model was warmed, and where it
+    /// stands, as a test sets it.
+    pub warmed: Mutex<usize>,
+    pub background: Mutex<BackgroundStatus>,
+    /// The peeks asked for, in order, and what the peek sees, as a test
+    /// sets it.
+    pub peeks: Mutex<Vec<Option<PeekAt>>>,
+    pub peeked: Mutex<Peeked>,
 }
 
 impl FakeDialer {
@@ -355,6 +433,18 @@ impl Dialer for Arc<FakeDialer> {
     fn joinable(&self, url: &str) -> Result<(), String> {
         (**self).joinable(url)
     }
+    fn warm_background(&self) -> Option<Warmed> {
+        (**self).warm_background()
+    }
+    fn background_status(&self) -> BackgroundStatus {
+        (**self).background_status()
+    }
+    fn peek(&self, at: Option<PeekAt>) {
+        (**self).peek(at)
+    }
+    fn peeked(&self) -> Peeked {
+        (**self).peeked()
+    }
 }
 
 impl Dialer for FakeDialer {
@@ -381,5 +471,22 @@ impl Dialer for FakeDialer {
     }
     fn joinable(&self, url: &str) -> Result<(), String> {
         if teams_model::vm::is_meeting_link(url) { Ok(()) } else { Err("this meeting link isn't in a form the app understands yet".to_owned()) }
+    }
+    fn warm_background(&self) -> Option<Warmed> {
+        if let Ok(mut n) = self.warmed.lock() {
+            *n += 1;
+        }
+        Some(Box::new(()))
+    }
+    fn background_status(&self) -> BackgroundStatus {
+        self.background.lock().map(|b| *b).unwrap_or_default()
+    }
+    fn peek(&self, at: Option<PeekAt>) {
+        if let Ok(mut p) = self.peeks.lock() {
+            p.push(at);
+        }
+    }
+    fn peeked(&self) -> Peeked {
+        self.peeked.lock().map(|p| p.clone()).unwrap_or_default()
     }
 }
