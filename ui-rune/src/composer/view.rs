@@ -114,7 +114,16 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .fill(t.action)
         .child(icon(&icons::SEND, 15.0).color(t.on_action));
     let send = if can_send { send.cursor(Cursor::Pointer).on_press_tx(move |s: &mut Teams, tx| s.send(pane, tx)) } else { send.opacity(0.3) };
-    let gif = row().key("composer-gif").h(28.0).px(6.0).radius(7.0).center().hover(t.overlay).cursor(Cursor::Pointer).child(text("GIF").font(GIF).color(t.secondary));
+    let gif = row()
+        .key("composer-gif")
+        .h(28.0)
+        .px(6.0)
+        .radius(7.0)
+        .center()
+        .hover(t.overlay)
+        .cursor(Cursor::Pointer)
+        .child(text("GIF").font(GIF).color(t.secondary))
+        .on_press(move |s: &mut Teams| s.open_gif_picker(pane, "composer-gif".to_owned()));
     let emoji = tool("composer-emoji", &icons::SMILE_PLUS, t).on_press(move |s: &mut Teams| s.open_composer_emoji(pane));
     let attach = tool("composer-attach", &icons::PAPERCLIP, t).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.attach(pane, tx));
     let tools = row().gap(2.0).ml(-6.0).grow(1.0).min_w(0.0).items_center().child(gif).child(emoji).child(attach).child(hint(s, pane, c, t));
@@ -376,9 +385,8 @@ pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
 
 impl Teams {
     /// The box's emoji button: the emoji grid for the composer (the
-    /// reaction picker's layer, which M8 draws), anchored to the button.
+    /// reaction picker's layer), anchored to the button.
     pub fn open_composer_emoji(&mut self, pane: Pane) {
-        use crate::layers::{PickerFor, ReactionPicker};
-        self.ui.layers.reaction_picker = Some(ReactionPicker { pane, target: PickerFor::Composer, anchor: "composer-emoji".to_owned() });
+        self.open_reaction_picker(pane, crate::layers::PickerFor::Composer, "composer-emoji".to_owned());
     }
 }

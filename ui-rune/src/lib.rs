@@ -30,7 +30,6 @@ pub mod media;
 mod menu;
 pub mod menus;
 pub mod mode;
-mod msg_actions;
 mod notice;
 mod overlay_scenes;
 pub mod palette;
@@ -65,6 +64,7 @@ pub use gifs::{GifPicker, GifUi};
 pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
 pub use media::lightbox::{ImageMenu, Lightbox};
 pub use media::{Limits, Media, Pic, Picture, Region};
+pub use menu::Place;
 pub use menus::{
     AddMemberDialog, DurationDraft, HistoryShare, LinkMenu, MembersMenu, MenuTarget, MsgMenu, NewSectionDialog, PresenceDuration, PresenceMenu, PresenceSub,
     RenameDialog, SidebarMenu, SubMenu,

@@ -10,6 +10,7 @@
 use rune::{Key, Mods, Runtime};
 use teams_model::emoji::PickerRow;
 use teams_rune::testing::{self, art, element, fixture_gifs, notes, press, reacted, settle, showcase, tap};
+use teams_rune::composer::Context;
 use teams_rune::{Layer, Pane, PickerFor, Pic, Teams};
 
 /// The notes chat's reacted message, and its plain one.
@@ -61,9 +62,9 @@ fn the_hover_bar_comes_with_the_pointer_and_its_buttons_answer() {
     let bar = element(&rt, &format!("bar-{PLAIN}")).rect;
     let row = element(&rt, &format!("m-{PLAIN}")).rect;
     assert!(bar[1] < row[1] + 14.0, "over the bubble's top: {bar:?} in {row:?}");
-    // Reply, forward, edit and the menu are other lanes': each says so.
+    // Reply is the composer's: the message is quoted over the box.
     tap(&mut rt, "bar-reply");
-    assert!(rt.state.notice_text().is_some_and(|t| t.starts_with("Replying isn't in this build yet")), "{:?}", rt.state.notice_text());
+    assert!(matches!(&rt.state.composer(Pane::Main).context, Context::Reply(r) if r.id == PLAIN), "{:?}", rt.state.composer(Pane::Main).context);
     // Away from the message, after the grace, the bar goes.
     rt.pointer_move(5.0, 5.0);
     for _ in 0..30 {
@@ -200,7 +201,10 @@ fn the_composers_picker_hands_the_composer_what_is_picked() {
     assert!(rt.state.m.emoji.typed("laugh") == "😆" && rt.state.m.emoji.typed("parrot;0-doc") == ":parrot:", "a glyph, or a custom emoji's shortcode");
     tap(&mut rt, "emoji-like");
     assert_eq!(rt.state.ui.layers.top(), None);
-    assert!(rt.state.notice_text().is_some_and(|t| t.starts_with("The composer isn't in this build yet")), "the seam M5 fills: {:?}", rt.state.notice_text());
+    let like = rt.state.m.emoji.typed("like");
+    assert!(!like.is_empty());
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, like, "into the composer at its caret");
+    assert_eq!(rt.state.notice_text(), None);
     assert!(reactions(&rt, PLAIN).is_empty(), "no message reacted to");
 }
 

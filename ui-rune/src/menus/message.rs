@@ -5,21 +5,18 @@
 //! link to open or copy. And a link's menu (`link_menu.rs`): Open link and
 //! Copy link, for a secondary press on a link in a message's text.
 //!
-//! Reply, Edit, Delete, the reactions and the picker are the composer's and
-//! the reactions' work (`crate::seams`); Forward opens the palette on the
-//! chats to forward to.
+//! Reply, Edit and Delete are the composer's (`composer/send.rs`), the
+//! quick reactions, their faces and the picker the reactions'
+//! (`crate::reactions`); Forward opens the palette on the chats to forward
+//! to.
 
-use rune::{Align, Cursor, El, Side, TextStyle, Tx, col, icon, row, text};
+use rune::{Align, Cursor, El, Side, Tx, col, icon, row};
 use teams_model::MessageVm;
-use teams_model::reactions::reaction_fallback;
 
 use crate::layers::{Layer, PickerFor};
 use crate::look::Look;
 use crate::menu::{self, Place};
 use crate::state::{Pane, Teams};
-
-/// A quick reaction's face.
-const FACE: TextStyle = TextStyle::new(18.0, 400.0).lh(22.0);
 
 /// The menu while open: on whose message, where it sits (where the press
 /// landed, or under the hover bar's "…"), and what was selected then (its
@@ -88,9 +85,10 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     let mut panel = menu::panel(&t).min_w(170.0);
 
     let mut quick = row().key("msg-menu-reactions").gap(2.0).px(4.0).py(2.0);
-    for key in s.quick_reactions() {
+    for key in s.m.emoji.top() {
         let mine = msg.is_some_and(|x| x.reactions.iter().any(|(k, _, mine)| *k == key && *mine));
-        let cell = cell(&t, format!("msg-menu-react-{key}"), text(reaction_fallback(&key)).font(FACE));
+        let face = crate::reactions::chips::face(&key, 18.0, &s.m.emoji, &s.m.media, &t);
+        let cell = cell(&t, format!("msg-menu-react-{key}"), face);
         let cell = if mine { cell.fill(t.overlay) } else { cell };
         let id = m.msg_id.clone();
         quick = quick.child(cell.on_press(move |s: &mut Teams| {
@@ -115,18 +113,18 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     let id = m.msg_id.clone();
     panel = panel.child(menu::row_of(&t, "msg-menu-reply", "Reply").on_press(move |s: &mut Teams| {
         s.close_layer(Layer::MsgMenu);
-        s.begin_reply(pane, &id);
+        s.start_reply(pane, &id);
     }));
     if from_me {
         let id = m.msg_id.clone();
         panel = panel.child(menu::row_of(&t, "msg-menu-edit", "Edit message").on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);
-            s.begin_edit(pane, &id);
+            s.start_edit(pane, &id);
         }));
         let id = m.msg_id.clone();
         panel = panel.child(menu::danger_row(&t, "msg-menu-delete", None, "Delete message").on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);
-            s.ask_delete(pane, &id);
+            s.request_delete(pane, &id);
         }));
     }
     let id = m.msg_id.clone();

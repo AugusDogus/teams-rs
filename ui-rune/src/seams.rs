@@ -5,7 +5,6 @@
 //! a method of that name, deletes this one).
 //!
 //! - M5 (composer and send): `forward_to`, `start_group_draft`.
-//! - M8 (reactions): `quick_reactions`.
 //! - M10 (calendar): `open_new_event`. M11 (settings): `open_settings`.
 
 use rune::Tx;
@@ -24,14 +23,6 @@ impl Teams {
     /// (the GPUI app's `start_group_draft`). M5.
     pub fn start_group_draft(&mut self, people: Vec<Person>, _tx: &mut Tx) {
         log::debug!("a new group of {} people: the composer's (M5)", people.len());
-    }
-
-    /// The reactions a message's menu offers up top: the GPUI app's
-    /// `top_reactions` (the official client's recent ones topped up from
-    /// local usage), which before either is known are the first three of
-    /// the reaction set. M8 gives the recent ones.
-    pub fn quick_reactions(&self) -> Vec<String> {
-        teams_model::reactions::REACTION_SET.iter().take(3).map(|(key, _)| (*key).to_owned()).collect()
     }
 
     /// A new meeting's form (the palette's New meeting, after the calendar

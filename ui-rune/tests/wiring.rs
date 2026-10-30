@@ -1,0 +1,217 @@
+//! Where the lanes meet, offline over the synthetic fixtures: the
+//! message's menu and its hover bar hand Reply, Edit, Delete and Forward
+//! to the composer and the palette, and their reactions to the reactions'
+//! own; the composer's emoji and GIF buttons open the pickers on the
+//! window's layers, and a pick lands in the box; Escape peels every lane's
+//! layers in the stack's order, then the palette, then the reply; the
+//! window's shortcuts reach it while the composer has the keyboard.
+
+use rune::{Key, Mods, Runtime};
+use teams_rune::composer::Context;
+use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, notes, settle, tap};
+use teams_rune::{Escape, Layer, MenuTarget, Pane, PickerFor, Place, ReactionPicker, SearchMode, Teams};
+
+/// Our newest message in the design review.
+const MINE_IN_REVIEW: &str = "1793184720027";
+/// The notes chat's plain message (ours).
+const PLAIN: &str = "1761750900000";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+/// The fixtures signed in, the design review open, its composer focused.
+fn review() -> Runtime<Teams> {
+    let mut s = fixtures();
+    s.m.me = fixture_me();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    shown(s)
+}
+
+fn context(rt: &Runtime<Teams>) -> Context {
+    rt.state.composer(Pane::Main).context.clone()
+}
+
+fn escape(rt: &mut Runtime<Teams>) {
+    testing::press(rt, Key::Escape, Mods::default());
+    settle(rt);
+}
+
+fn menu_on(rt: &mut Runtime<Teams>, id: &str) {
+    let id = id.to_owned();
+    rt.update(move |s, _| s.open_msg_menu(Pane::Main, &id, (700.0, 380.0), None));
+    settle(rt);
+}
+
+/// The pointer onto the first text of message `id`'s body.
+fn hover(rt: &mut Runtime<Teams>, id: &str) {
+    let row = element(rt, &format!("m-{id}")).path;
+    let body = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some("b0.0")).map(|e| e.rect);
+    let Some(r) = body else { panic!("no body text in m-{id}") };
+    rt.pointer_move(r[0] + 4.0, r[1] + r[3] / 2.0);
+    rt.frame(1.0 / 60.0);
+    settle(rt);
+}
+
+#[test]
+fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
+    let mut rt = review();
+    menu_on(&mut rt, MINE_IN_REVIEW);
+    // Its quick reactions are the hover bar's: the emoji book's top three.
+    let top = rt.state.m.emoji.top();
+    assert_eq!(top.len(), 3);
+    for key in &top {
+        assert!(rt.find(&format!("msg-menu-react-{key}")).is_some(), "msg-menu-react-{key}");
+    }
+
+    tap(&mut rt, "msg-menu-reply");
+    settle(&mut rt);
+    assert!(matches!(context(&rt), Context::Reply(r) if r.id == MINE_IN_REVIEW), "{:?}", context(&rt));
+    assert!(rt.find("compose-context").is_some(), "quoted over the box");
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+
+    menu_on(&mut rt, MINE_IN_REVIEW);
+    tap(&mut rt, "msg-menu-edit");
+    settle(&mut rt);
+    assert!(matches!(context(&rt), Context::Edit(e) if e.id == MINE_IN_REVIEW), "{:?}", context(&rt));
+    assert!(!rt.state.composer(Pane::Main).edit.text.trim().is_empty(), "its text in the box");
+    escape(&mut rt);
+    assert_eq!(context(&rt), Context::New, "Escape lets the edit go");
+
+    menu_on(&mut rt, MINE_IN_REVIEW);
+    tap(&mut rt, "msg-menu-delete");
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).confirm_delete.as_deref(), Some(MINE_IN_REVIEW), "the composer asks first");
+    assert!(rt.find("confirm-delete").is_some());
+    let before = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().len());
+    tap(&mut rt, "cancel-delete");
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).confirm_delete, None);
+    assert_eq!(rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().len()), before, "nothing deleted");
+}
+
+#[test]
+fn the_hover_bar_hands_edit_to_the_composer_forward_to_the_palette_and_its_menu_hangs_under_it() {
+    let mut rt = shown(notes());
+    hover(&mut rt, PLAIN);
+    tap(&mut rt, "bar-edit");
+    settle(&mut rt);
+    assert!(matches!(context(&rt), Context::Edit(e) if e.id == PLAIN), "{:?}", context(&rt));
+    rt.update(|s, _| s.cancel_compose_context(Pane::Main));
+    settle(&mut rt);
+
+    hover(&mut rt, PLAIN);
+    tap(&mut rt, "bar-forward");
+    settle(&mut rt);
+    assert!(rt.state.ui.palette.open);
+    assert_eq!(rt.state.ui.palette.mode, SearchMode::Forward(PLAIN.to_owned()), "the chats to forward it to");
+    rt.update(|s, _| s.close_search());
+    settle(&mut rt);
+
+    hover(&mut rt, PLAIN);
+    let more = format!("bar-more-{PLAIN}");
+    let button = element(&rt, &more).rect;
+    tap(&mut rt, &more);
+    settle(&mut rt);
+    let menu = rt.state.ui.layers.msg_menu.clone().expect("the message's menu");
+    assert_eq!((menu.msg_id.as_str(), &menu.place), (PLAIN, &Place::By { key: more.clone(), side: rune::Side::Bottom, align: rune::Align::Start, gap: 4.0 }));
+    let panel = element(&rt, "msg-menu").rect;
+    assert!(panel[1] >= button[1] + button[3], "under the bar, not over it: {panel:?} under {button:?}");
+    assert!(rt.find(&format!("bar-{PLAIN}")).is_some(), "the bar stays while its own menu is open");
+}
+
+#[test]
+fn the_composers_emoji_and_gif_buttons_open_the_shared_layers_and_a_pick_lands_in_the_box() {
+    let mut rt = review();
+    // 👍 among the recent reactions, so its cell is in the grid's first row.
+    rt.update(|s, _| {
+        s.on_user_properties(Ok(serde_json::json!({ "recentReactions": "[\"like\"]" })));
+    });
+    tap(&mut rt, "composer-emoji");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.ui.layers.reaction_picker,
+        Some(ReactionPicker { pane: Pane::Main, target: PickerFor::Composer, anchor: "composer-emoji".to_owned() })
+    );
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::ReactionPicker));
+    assert!(rt.find("reaction-picker").is_some());
+    tap(&mut rt, "emoji-like");
+    settle(&mut rt);
+    let like = rt.state.m.emoji.typed("like");
+    assert!(!like.is_empty());
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, like, "the glyph at the caret");
+    assert_eq!(rt.state.ui.layers.top(), None);
+
+    tap(&mut rt, "composer-gif");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::GifPicker));
+    assert!(rt.find("gif-picker").is_some());
+    escape(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, like, "the box keeps what it had");
+}
+
+#[test]
+fn escape_peels_every_lanes_layers_in_the_stacks_order_then_the_palette_then_the_reply() {
+    let mut rt = review();
+    rt.update(|s, _| {
+        s.start_reply(Pane::Main, MINE_IN_REVIEW);
+        s.open_search();
+        // M7's.
+        s.open_sidebar_menu(DESIGN_REVIEW, MenuTarget::Chat, false, (150.0, 214.0));
+        s.open_link_menu("https://example.com/x", (500.0, 300.0));
+        s.open_profile("fx-lena", "Lena Hoffmann", "pa-1793185380031");
+        // M8's.
+        s.open_gif_picker(Pane::Main, "composer-gif".to_owned());
+        s.open_lightbox("fx-img-1");
+        s.open_image_menu("fx-img-1", (520.0, 380.0));
+    });
+    // The emoji grid closes the message's menu and the menu the grid, as
+    // in the GPUI app; each is opened last on its own.
+    rt.update(|s, _| s.open_reaction_picker(Pane::Main, PickerFor::Composer, "composer-emoji".to_owned()));
+    settle(&mut rt);
+    let expected: Vec<Escape> = Layer::STACK
+        .into_iter()
+        .filter(|&l| rt.state.ui.layers.is_open(l))
+        .map(Escape::Layer)
+        .chain([Escape::Search, Escape::ComposeContext(Pane::Main)])
+        .collect();
+    assert_eq!(expected.len(), 9, "{expected:?}");
+    let mut closed = Vec::new();
+    while let Some(target) = rt.state.escape_target() {
+        escape(&mut rt);
+        assert_ne!(rt.state.escape_target(), Some(target.clone()), "{target:?} closed");
+        closed.push(target);
+        assert!(closed.len() <= expected.len(), "{closed:?}");
+    }
+    assert_eq!(closed, expected);
+    assert_eq!(context(&rt), Context::New);
+    rt.update(|s, tx| assert!(!s.escape(tx), "nothing left: Escape goes on"));
+}
+
+#[test]
+fn the_windows_shortcuts_reach_it_while_the_composer_has_the_keyboard() {
+    let ctrl = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+    let mut rt = review();
+    assert!(rt.state.composer(Pane::Main).edit.focused, "opening a chat gives the composer the keyboard");
+    testing::press(&mut rt, Key::Command('k'), ctrl);
+    settle(&mut rt);
+    assert!(rt.state.ui.palette.open, "Ctrl+K: the palette");
+    assert_eq!(rt.state.ui.palette.mode, SearchMode::All);
+    escape(&mut rt);
+    assert!(!rt.state.ui.palette.open);
+
+    rt.update(|s, _| s.focus_composer(Pane::Main));
+    testing::press(&mut rt, Key::Command('n'), ctrl);
+    settle(&mut rt);
+    assert_eq!((rt.state.ui.palette.open, &rt.state.ui.palette.mode), (true, &SearchMode::People), "Ctrl+N: a new chat");
+    escape(&mut rt);
+
+    rt.update(|s, _| s.focus_composer(Pane::Main));
+    testing::press(&mut rt, Key::Command('e'), ctrl);
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.filter.focused, "Ctrl+E: the sidebar's filter");
+}

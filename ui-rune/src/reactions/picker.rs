@@ -93,7 +93,7 @@ impl Teams {
             PickerFor::Message(msg) => self.toggle_reaction(open.pane, &msg, key, !on),
             PickerFor::Composer => {
                 let typed = self.m.emoji.typed(key);
-                self.insert_emoji(open.pane, &typed, key);
+                self.insert_emoji_into_composer(open.pane, key, &typed);
             }
         }
     }

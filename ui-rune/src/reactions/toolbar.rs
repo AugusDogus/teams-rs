@@ -75,7 +75,8 @@ impl Teams {
     /// Whether a layer the bar opened for `msg` is open over it.
     fn bar_pinned(&self, pane: Pane, msg: &str) -> bool {
         let picker = self.ui.layers.reaction_picker.as_ref().is_some_and(|p| p.pane == pane && p.target == PickerFor::Message(msg.to_owned()));
-        picker || self.ui.layers.is_open(Layer::MsgMenu)
+        let menu = self.ui.layers.msg_menu.as_ref().is_some_and(|m| m.pane == pane && m.msg_id == msg);
+        picker || menu
     }
 
     /// The pointer came onto (or, after the grace, left) message `msg`'s
@@ -188,10 +189,10 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
     }
     r = r.child(button(react_key(msg)).child(icon(&icons::SMILE_PLUS, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::react_from_bar)));
     r = r.child(el().w(1.0).h(16.0).self_center().fill(t.border));
-    r = r.child(button("bar-reply".into()).child(icon(&icons::REPLY, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::begin_reply)));
-    r = r.child(button("bar-forward".into()).child(icon(&icons::FORWARD, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::begin_forward)));
+    r = r.child(button("bar-reply".into()).child(icon(&icons::REPLY, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::start_reply)));
+    r = r.child(button("bar-forward".into()).child(icon(&icons::FORWARD, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::start_forward)));
     if bar.own {
-        r = r.child(button("bar-edit".into()).child(icon(&icons::PENCIL, 14.0).color(t.secondary)).on_press_tx(on(msg, Teams::begin_edit)));
+        r = r.child(button("bar-edit".into()).child(icon(&icons::PENCIL, 14.0).color(t.secondary)).on_press_tx(on(msg, Teams::start_edit)));
     }
     r.child(button(format!("bar-more-{msg}")).child(icon(&icons::MORE_HORIZONTAL, 15.0).color(t.secondary)).on_press_tx(on(msg, Teams::more_from_bar)))
 }
