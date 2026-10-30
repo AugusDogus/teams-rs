@@ -6,7 +6,7 @@
 //! chart is a read (`org_chart`), asked for once per person.
 
 use rune::{Cursor, El, ScrollSpec, TextStyle, col, el, icon, row, text};
-use teams_core::api::{OrgPerson, PersonRef};
+use teams_core::api::{OrgChart, OrgPerson, PersonRef};
 
 use crate::layers::Layer;
 use crate::look::Look;
@@ -68,22 +68,30 @@ impl Teams {
         let (uid, uname, back) = (id.to_owned(), name.to_owned(), id.to_owned());
         let went = self.svc.spawn(
             move |client| async move { client.org_chart(PersonRef { id: &uid, name: &uname, email: None }).await },
-            move |s: &mut Teams, result, _| {
-                s.m.write().cards.loading.remove(&format!("org:{back}"));
-                match result {
-                    Ok(org) => {
-                        s.m.write().cards.orgs.insert(back, org);
-                        true
-                    }
-                    Err(e) => {
-                        log::warn!("org chart for {back}: {e:#}");
-                        false
-                    }
-                }
-            },
+            move |s: &mut Teams, result, _| s.on_org_chart(&back, result),
         );
         if !went {
             self.m.write().cards.loading.remove(&key);
+        }
+    }
+
+    /// `id`'s org chart came, or didn't: its people's pictures are asked
+    /// for, as the GPUI app's `ensure_org_chart` asks for them. Whether
+    /// the view changed.
+    pub fn on_org_chart(&mut self, id: &str, result: anyhow::Result<OrgChart>) -> bool {
+        self.m.cards.loading.remove(&format!("org:{id}"));
+        match result {
+            Ok(org) => {
+                for person in org_people_ids(&org) {
+                    self.want_picture(&crate::media::Pic::Avatar(person));
+                }
+                self.m.cards.orgs.insert(id.to_owned(), org);
+                true
+            }
+            Err(e) => {
+                log::warn!("org chart for {id}: {e:#}");
+                false
+            }
         }
     }
 
@@ -393,4 +401,10 @@ fn works_card(s: &Teams, p: &OrgPerson, t: &Look) -> El {
         c = c.child(text(p.location.clone()).font(LINE).color(t.tertiary).truncate());
     }
     c.on_press(move |s: &mut Teams| s.org_go(&id, &name))
+}
+
+/// The chart's people, whose pictures it draws: the chain above, the
+/// directs and who they work with (the GPUI app's `org_people_ids`).
+pub fn org_people_ids(org: &OrgChart) -> Vec<String> {
+    org.chain.iter().chain(org.directs.iter()).chain(org.works_with.iter()).map(|p| p.id.clone()).filter(|id| !id.is_empty()).collect()
 }

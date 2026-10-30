@@ -5,8 +5,9 @@
 //! list of who has read that far, over the label while the pointer is on
 //! it. Where the others have read to comes from the service's consumption
 //! horizons (a read), asked for when a page lands as the GPUI app asks:
-//! on open, when something arrived, else once a minute; and from the GPUI
-//! app's `read-horizons.json` at open, read and never written.
+//! on open, when something arrived, else once a minute; and from
+//! `read-horizons.json` at open, which the live copy writes as they move
+//! (`sync::persist`).
 
 use std::collections::HashMap;
 
@@ -131,8 +132,11 @@ impl Teams {
             conv.reads.until = merged;
             changed = true;
         }
-        if let Some(until) = merged {
-            g.read_horizons.insert(conv_id.to_owned(), until);
+        if let Some(until) = merged
+            && g.read_horizons.insert(conv_id.to_owned(), until) != Some(until)
+        {
+            drop(g);
+            self.persist_read_horizons();
         }
         changed
     }

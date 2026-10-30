@@ -44,6 +44,12 @@ impl Teams {
         if fresh {
             self.refresh_presence();
         }
+        // Their faces, whether or not the sidebar has drawn them.
+        let mut faces: Vec<String> = self.m.sidebar.find(&conv).map(|c| c.member_ids.clone()).unwrap_or_default();
+        faces.push(self.m.me.id.clone());
+        for id in faces.into_iter().filter(|id| !id.is_empty()) {
+            self.want_picture(&crate::media::Pic::Avatar(id));
+        }
         self.ui.layers.members_menu = Some(MembersMenu { pane, conv, hovered: None, leave_armed: false });
     }
 

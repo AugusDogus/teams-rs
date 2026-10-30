@@ -37,7 +37,10 @@ pub fn view(s: &Teams, t: &Look) -> El {
                 // The GPUI app's 13 pt spinner while the chat list loads.
                 .children(s.updates_loading().then(|| crate::motion::spinner(s, "sidebar-loading", 13.0, t.tertiary).ml(8.0))),
         );
-    let body = if s.m.read().sidebar.is_empty() {
+    // Offline with nothing cached there is nothing to wait for, so the
+    // note says why the list is empty; online the list stays empty under
+    // the header's spinner until `/updates` fills it, as the GPUI app's.
+    let body = if s.m.read().sidebar.is_empty() && !s.svc.online() {
         col().key("sidebar-note").w_full().grow(1.0).px(18.0).py(12.0).child(
             text(
                 "No cached chats to show: ~/.cache/teams-client/sidebar.json is missing or doesn't parse. \

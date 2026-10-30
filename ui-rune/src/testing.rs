@@ -149,11 +149,18 @@ pub fn min_size() -> Option<(f32, f32)> {
 /// with a session of invented ids: nothing here starts the network (the
 /// runtime returned is the client's, kept alive with it).
 pub fn as_observer(state: Teams) -> (Teams, tokio::runtime::Runtime) {
+    online_as(state, crate::services::Role::Observer { live_refused: None })
+}
+
+/// [`as_observer`] as `role` (the live copy's window too), its client an
+/// observer's all the same, so nothing it asks for could write; and the
+/// runtime returned is never driven, so nothing goes at all.
+pub fn online_as(state: Teams, role: crate::services::Role) -> (Teams, tokio::runtime::Runtime) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap_or_else(|e| panic!("a runtime for the observer: {e}"));
     let session = teams_core::auth::Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Alex Fixture".into()) };
     let client = teams_core::api::TeamsClient::new_observer(std::sync::Arc::new(teams_core::auth::TokenManager::ephemeral(session)));
     let app = rune::App::new(crate::spec()).handle();
-    let online = crate::services::Online::new(app, runtime.handle().clone(), std::sync::Arc::new(client), crate::services::Role::Observer { live_refused: None });
+    let online = crate::services::Online::new(app, runtime.handle().clone(), std::sync::Arc::new(client), role);
     (state.online(fixture_me(), online), runtime)
 }
 

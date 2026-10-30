@@ -179,8 +179,9 @@ impl Writes {
     }
 }
 
-/// Where the cached sidebar and transcripts are read from. Nothing is ever
-/// written to either, but the live copy's prefs.json (`prefs::write`).
+/// Where the cached sidebar and transcripts are read from. Only the live
+/// copy writes to it: its prefs.json (`prefs::write`) and the caches it
+/// shares with teams-client (`Cache::save`, `sync::persist`).
 #[derive(Clone)]
 pub enum Cache {
     /// A directory of cache files: the GPUI app's (teams-core's
@@ -217,6 +218,27 @@ impl Cache {
         }
     }
 
+    /// Write `value` as the cache file `name`, whole or not at all (another
+    /// process reading it finds the old file or the new, never half of
+    /// one): only from a process that persists the state it shares
+    /// (`TEAMS_NO_PERSIST`, or a read-only copy, never does). Fixtures in
+    /// memory take the new text, as a file would.
+    pub fn save<T: serde::Serialize + ?Sized>(&mut self, name: &str, value: &T) -> Result<(), SaveError> {
+        let bytes = serde_json::to_vec(value).map_err(|e| SaveError::Io(std::io::Error::other(e)))?;
+        match self {
+            Cache::Disk(dir) => {
+                if !store::persists() {
+                    return Err(SaveError::NotPersisting);
+                }
+                store::write_atomic(&dir.join(name), &bytes).map_err(SaveError::Io)
+            }
+            Cache::Fixtures(files) => {
+                files.insert(name.to_owned(), String::from_utf8_lossy(&bytes).into_owned());
+                Ok(())
+            }
+        }
+    }
+
     /// The name a conversation's cached messages are kept under, as the
     /// GPUI app saves them.
     pub fn messages_file(conv_id: &str) -> String {
@@ -234,6 +256,24 @@ impl Cache {
         match self {
             Cache::Disk(dir) => Some(dir.join("img")),
             Cache::Fixtures(_) => None,
+        }
+    }
+}
+
+/// Why a cache file wasn't written.
+#[derive(Debug)]
+pub enum SaveError {
+    /// This process writes none of the files it shares with teams-client
+    /// (`TEAMS_NO_PERSIST`, or a read-only copy).
+    NotPersisting,
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::NotPersisting => write!(f, "this process writes none of the files it shares with teams-client (TEAMS_NO_PERSIST or a read-only copy)"),
+            SaveError::Io(e) => write!(f, "couldn't be written ({e}); the file is as it was"),
         }
     }
 }

@@ -43,7 +43,10 @@ pub fn view(s: &Teams, t: &Look) -> El {
         AppView::Calendar => (title, Some(crate::calendar::toolbar::controls(s, t))),
         _ => (title.truncate().shrink(), chat.and_then(|c| model.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t))),
     };
-    let heading = row().grow(1.0).min_w(0.0).h_full().items_center().window_drag().child(title).children(extra);
+    // A load the reader waits on that has run past the delay: the GPUI
+    // app's 14 pt spinner after the title and what is beside it.
+    let loading = (shell.view == AppView::Chat && s.conv_loading(Pane::Main)).then(|| crate::motion::spinner(s, "header-loading", 14.0, t.tertiary).ml(10.0));
+    let heading = row().grow(1.0).min_w(0.0).h_full().items_center().window_drag().child(title).children(extra).children(loading);
     let expand = shell.collapsed.then(|| {
         glyph_button("expand-sidebar", &icons::component::PANEL_LEFT, 16.0, t.tertiary, false, t)
             .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(false, tx))

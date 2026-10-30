@@ -269,7 +269,7 @@ impl Teams {
         let (prefs, prefs_file) = crate::prefs::Prefs::read(&cache);
         let ui = WinUi::fresh(&prefs, &cache);
         let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
-        let read_horizons = cache.load("read-horizons.json").unwrap_or_default();
+        let read_horizons = cache.load(crate::sync::READ_HORIZONS).unwrap_or_default();
         let compose = crate::composer::ComposeModel::from_cache(&cache);
         let emoji = crate::reactions::EmojiBook::from_cache(&cache);
         let mut s = Teams {
@@ -366,6 +366,8 @@ impl Teams {
             self.refresh_sidebar();
         }
         self.load_messages(pane, false);
+        // The live copy's sidebar.json names the chat open.
+        self.persist_sidebar();
         tx.settle();
         tx.scroll_to_bottom_instant(pane.transcript_key());
     }
@@ -424,6 +426,8 @@ impl Teams {
         let open = self.m.read().sidebar.expanded.get(key).copied().unwrap_or(default);
         self.m.write().sidebar.expanded.insert(key.to_owned(), !open);
         self.refresh_sidebar();
+        // Folded or opened, it stays so at the live copy's next start.
+        self.persist_sidebar();
     }
 
     /// List the next page of Recent.

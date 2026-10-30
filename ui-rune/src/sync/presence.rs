@@ -1,6 +1,7 @@
 //! Presence (the GPUI app's `refresh_presence` and its push handling in
-//! `sync.rs`): read with `get_presence` for me and the people in view as
-//! they come into view and every 60 s, and subscribed to over the push
+//! `sync.rs`): read with `get_presence` for me and the sidebar's people
+//! (and those in view as they come into view) every 60 s, and subscribed
+//! to over the push
 //! channel once it registers, so changes are pushed: me, the sidebar's
 //! people (its folders' and the first 80 of Recent's), the open chat's
 //! members and those in view, in one request when the channel registers
@@ -41,8 +42,13 @@ impl Teams {
         }
     }
 
-    /// Read the presence of the people in view, and mine (the 60 s poll's,
-    /// and when new people come into view). Offline nothing goes out.
+    /// Read the presence of the sidebar's people and mine (the 60 s poll's,
+    /// and when new people come into view): as the GPUI app's
+    /// `refresh_presence`, everyone [`Teams::presence_wanted`] names (each
+    /// folder chat's person, the first 80 of Recent's, the open chat's
+    /// first 40 members, and those in view), so New chat's Recent people
+    /// and the palette's chat lines show their availability too. Offline
+    /// nothing goes out.
     pub fn refresh_presence(&mut self) {
         if !self.svc.online() || self.m.read().me.id.is_empty() {
             return;
@@ -50,14 +56,9 @@ impl Teams {
         if !self.m.write().people.fetch.ask() {
             return;
         }
-        let mris = {
-            let mut m = self.m.write();
-            let m = &mut *m;
-            m.people.asked.extend(m.people.visible.iter().cloned());
-            let mut mris = vec![m.me.mri()];
-            mris.extend(m.people.visible.iter().map(|id| format!("8:orgid:{id}")));
-            mris
-        };
+        let mut seen = std::collections::HashSet::new();
+        let mris: Vec<String> = self.presence_wanted().into_iter().filter(|m| seen.insert(m.clone())).collect();
+        self.m.write().people.asked.extend(mris.iter().filter_map(|m| m.strip_prefix("8:orgid:")).map(str::to_owned));
         if self.svc.spawn(move |client| async move { client.get_presence(&mris).await }, |s: &mut Teams, result, _| s.on_presence(result)) {
             self.m.write().people.fetch = crate::sync::Fetch::Busy;
         }

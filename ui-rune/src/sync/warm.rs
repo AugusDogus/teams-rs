@@ -1,0 +1,125 @@
+//! After each `/updates`, as the GPUI app's `backfill_previews` and
+//! `prefetch_stale_chats`: a chat whose preview came empty (the notes
+//! chat, which `/updates` never gives a last message; one whose last
+//! message was deleted) has its newest page read once per last message,
+//! its preview and time taken from the newest message still there; and
+//! the live copy fetches ahead the folder and top Recent chats whose
+//! cached transcript trails the sidebar, so opening one shows what is
+//! there rather than a stale cache that then jumps. The backfill reads
+//! only, so an observer's runs too; the prefetch exists to write the
+//! cache, so only the live copy's does (teams-model's `sync` rules
+//! choose for both).
+
+use teams_core::api::models::Message;
+use teams_model::sync::{PAGE, backfill_wanted, prefetch_candidates, preview_source, stale_chats, take_preview};
+use teams_model::vm::build_message_list;
+
+use crate::services::Cache;
+use crate::state::Teams;
+
+impl Teams {
+    /// Read the newest page of each chat whose preview is empty, once per
+    /// last message.
+    pub fn backfill_previews(&mut self) {
+        if !self.svc.online() {
+            return;
+        }
+        let sidebar = &self.m.sidebar;
+        let wanted = backfill_wanted(sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter()), &self.m.sync.backfilled);
+        for (chat, last_id) in wanted {
+            self.m.sync.backfilled.insert(chat.clone(), last_id);
+            let fetch = chat.clone();
+            self.svc.spawn(move |client| async move { client.get_messages(&fetch, PAGE).await }, move |s: &mut Teams, result, _| s.on_backfill(&chat, result));
+        }
+    }
+
+    /// The newest page of `chat`, read for its empty preview: the newest
+    /// message still there fills it (a call's or a membership line
+    /// skipped, as the row does). The live copy keeps the page as the
+    /// chat's cache when the chat isn't open (the open one's is its own).
+    pub fn on_backfill(&mut self, chat: &str, result: anyhow::Result<Vec<Message>>) -> bool {
+        let messages = match result {
+            Ok(messages) => build_message_list(&self.m.me.id, messages),
+            Err(e) => {
+                log::warn!("preview of {chat} not backfilled: {e:#}");
+                return false;
+            }
+        };
+        if self.panes_showing(chat).is_empty() {
+            self.keep_fetched(chat, &messages);
+        }
+        let Some(newest) = preview_source(&messages) else { return false };
+        let mut changed = false;
+        for c in self.m.sidebar.rows_of_mut(chat) {
+            take_preview(c, newest);
+            changed = true;
+        }
+        if changed {
+            self.refresh_sidebar();
+            self.persist_sidebar();
+        }
+        changed
+    }
+
+    /// The live copy fetches ahead the stale chats teams-model's
+    /// `stale_chats` picks, six at a time, writing each one's cache.
+    pub fn prefetch_stale_chats(&mut self) {
+        if !self.writes_caches() || !self.svc.online() {
+            return;
+        }
+        let open = self.open_id(crate::state::Pane::Main).map(str::to_owned);
+        let sidebar = &self.m.sidebar;
+        let candidates = prefetch_candidates(&sidebar.folders, &sidebar.recent, &|id| open.as_deref() == Some(id));
+        let (sync, cache) = (&mut self.m.sync, &self.svc.cache);
+        let stale = stale_chats(candidates, |id| {
+            // What each chat's cache holds, read from disk once a session.
+            if sync.cache_checked.insert(id.to_owned())
+                && let Some(newest) = cache.load::<Vec<teams_model::MessageVm>>(&Cache::messages_file(id)).and_then(|m| m.last().map(|m| m.time.clone()))
+            {
+                sync.cache_last.insert(id.to_owned(), newest);
+            }
+            sync.cache_last.get(id).cloned()
+        });
+        for (chat, expected) in stale {
+            let fetch = chat.clone();
+            self.svc.spawn(move |client| async move { client.get_messages(&fetch, PAGE).await }, move |s: &mut Teams, result, _| {
+                s.on_prefetched(&chat, expected, result)
+            });
+        }
+    }
+
+    /// `chat`'s page fetched ahead, when the sidebar said its last message
+    /// was at `expected`: that is what the cache now covers (not the
+    /// page's own newest, which a call's or a control message the sidebar
+    /// names never matches, and would be fetched for ever), and the page
+    /// is kept unless the chat was opened meanwhile (its open path keeps
+    /// its own).
+    pub fn on_prefetched(&mut self, chat: &str, expected: String, result: anyhow::Result<Vec<Message>>) -> bool {
+        let messages = match result {
+            Ok(messages) => messages,
+            Err(e) => {
+                log::warn!("{chat} not fetched ahead: {e:#}");
+                return false;
+            }
+        };
+        self.m.sync.cache_last.insert(chat.to_owned(), expected);
+        if !self.panes_showing(chat).is_empty() {
+            return false;
+        }
+        let messages = build_message_list(&self.m.me.id, messages);
+        self.keep_fetched(chat, &messages);
+        log::info!("{chat}: fetched ahead ({} messages)", messages.len());
+        false
+    }
+
+    /// The live copy keeps `messages` as `chat`'s cache, its newest noted.
+    fn keep_fetched(&mut self, chat: &str, messages: &[teams_model::MessageVm]) {
+        if !self.writes_caches() {
+            return;
+        }
+        if let Some(newest) = messages.last() {
+            self.m.sync.cache_last.insert(chat.to_owned(), newest.time.clone());
+        }
+        self.save_cache(&Cache::messages_file(chat), messages);
+    }
+}

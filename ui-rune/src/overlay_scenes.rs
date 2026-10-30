@@ -79,6 +79,14 @@ pub fn presence_menu(s: &mut Teams) {
     s.ui.layers.presence_menu = Some(PresenceMenu { sub: Some(PresenceSub::Status), editing: false });
 }
 
+/// The design review loading past the delay: the top bar's spinner.
+pub fn header_loading(s: &mut Teams) {
+    *s = base();
+    if let Some(conv) = s.conv_mut(Pane::Main) {
+        conv.net.loading_since = Some(-1.0);
+    }
+}
+
 /// The status duration dialog.
 pub fn duration(s: &mut Teams) {
     *s = base();

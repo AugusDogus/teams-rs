@@ -125,6 +125,15 @@ impl Teams {
         self.retitle_panes();
         self.refresh_sidebar();
         self.resolve_profiles();
+        self.want_sidebar_faces();
+        // Previews `/updates` left empty, read from history; the live
+        // copy's caches fetched ahead and the sidebar saved (a partial
+        // payload kept out is no refresh to keep).
+        if !kept {
+            self.backfill_previews();
+            self.prefetch_stale_chats();
+            self.persist_sidebar();
+        }
         kept
     }
 
@@ -310,25 +319,65 @@ impl Teams {
         sidebar.recent.iter_mut().for_each(apply);
     }
 
-    /// Ask for the names of the people the chats name and the cache
-    /// doesn't, once a session each (a lookup: it changes nothing).
+    /// Ask for the profiles of the people the chats name whose name or
+    /// directory profile isn't known, once a session each (a lookup: it
+    /// changes nothing), as the official client asks for each contact's
+    /// profile at start: their names title the chats, their title and
+    /// department stand in on their card until its own answer comes.
     pub fn resolve_profiles(&mut self) {
         let ids: Vec<String> = {
-            let sidebar = &self.m.read().sidebar;
-            sidebar.folders.iter().flat_map(|f| &f.chats).chain(&sidebar.recent).flat_map(|c| c.user_id.iter().chain(&c.member_ids)).cloned().collect()
+            let m = self.m.read();
+            let (sidebar, directory) = (&m.sidebar, &m.cards.directory);
+            sidebar
+                .folders
+                .iter()
+                .flat_map(|f| &f.chats)
+                .chain(&sidebar.recent)
+                .flat_map(|c| c.user_id.iter().chain(&c.member_ids))
+                .filter(|id| !sidebar.names.contains_key(*id) || !directory.contains_key(*id))
+                .cloned()
+                .collect()
         };
-        self.ask_names(ids);
+        self.ask_profiles(ids);
     }
 
-    /// Ask for the names of `ids` that aren't known, nor mine, nor asked
-    /// for already this session, in one lookup.
+    /// Every folder and Recent 1:1 person's picture, and mine, as the
+    /// GPUI app's `fetch_avatars` asks after each `/updates`: the palette
+    /// and the members menu draw the faces of people the sidebar hasn't
+    /// scrolled to (from the GPUI app's image cache when it has them).
+    fn want_sidebar_faces(&mut self) {
+        let mut ids: Vec<String> = {
+            let m = self.m.read();
+            let sidebar = &m.sidebar;
+            let mut ids: Vec<String> = sidebar.folders.iter().flat_map(|f| &f.chats).chain(&sidebar.recent).filter_map(|c| c.user_id.clone()).collect();
+            ids.push(m.me.id.clone());
+            ids
+        };
+        ids.sort();
+        ids.dedup();
+        for id in ids.into_iter().filter(|id| !id.is_empty()) {
+            self.want_picture(&crate::media::Pic::Avatar(id));
+        }
+    }
+
+    /// Ask for the names of `ids` that aren't known.
     pub(crate) fn ask_names(&mut self, ids: Vec<String>) {
+        let ids: Vec<String> = {
+            let m = self.m.read();
+            ids.into_iter().filter(|id| !m.sidebar.names.contains_key(id)).collect()
+        };
+        self.ask_profiles(ids);
+    }
+
+    /// Ask for the profiles of `ids` that aren't mine nor asked for
+    /// already this session, in one lookup.
+    fn ask_profiles(&mut self, ids: Vec<String>) {
         let ids: Vec<String> = {
             let mut g = self.m.write();
             let m = &mut *g;
-            let (names, me) = (&m.sidebar.names, &m.me.id);
+            let me = &m.me.id;
             let asked = &mut m.sync.names_asked;
-            ids.into_iter().filter(|id| !id.is_empty() && !names.contains_key(id) && id != me && asked.insert(id.clone())).collect()
+            ids.into_iter().filter(|id| !id.is_empty() && id != me && asked.insert(id.clone())).collect()
         };
         if ids.is_empty() {
             return;
@@ -337,7 +386,9 @@ impl Teams {
         self.svc.spawn(move |client| async move { client.fetch_profile_details(&mris).await }, |s: &mut Teams, result, _| s.on_profiles(result));
     }
 
-    /// Profiles, by MRI.
+    /// Profiles, by MRI: each one's name, its directory profile, and for
+    /// someone from another organisation their address and organisation,
+    /// which their card reuses.
     pub fn on_profiles(&mut self, result: anyhow::Result<HashMap<String, Profile>>) -> bool {
         let profiles = match result {
             Ok(profiles) => profiles,
@@ -348,7 +399,9 @@ impl Teams {
         };
         for (mri, profile) in profiles {
             if let Some(id) = mri.strip_prefix("8:orgid:") {
-                self.m.write().sidebar.names.insert(id.to_owned(), profile.name);
+                let mut m = self.m.write();
+                m.sidebar.names.insert(id.to_owned(), profile.name.clone());
+                m.cards.note_profile(id, profile);
             }
         }
         self.retitle_chats();

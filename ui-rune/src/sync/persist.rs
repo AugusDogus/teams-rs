@@ -1,0 +1,91 @@
+//! The caches the live copy writes for teams-client and for its own next
+//! start, as the GPUI app's `persist_sidebar`, `persist_messages`, its
+//! channel's threads and its read horizons: `sidebar.json` (the chat
+//! tree, the names, the sections folded and the chat open with its title),
+//! `msg-<key>.json` and `threads-<key>.json` for a conversation loaded,
+//! and `read-horizons.json`. An observer, or any process that doesn't
+//! persist (`TEAMS_NO_PERSIST`), writes none of them: it shares them with
+//! the GPUI app beside it, which would find its own copies overwritten.
+//! Each is written whole or not at all (`Cache::save`).
+
+use serde::Serialize;
+use teams_model::{MessageVm, SidebarSnapshot};
+
+use crate::services::{Cache, SaveError};
+use crate::state::{Pane, Teams};
+
+/// The read horizons' cache file.
+pub const READ_HORIZONS: &str = "read-horizons.json";
+
+impl Teams {
+    /// Whether this copy writes the caches it shares: the live copy (an
+    /// offline window judged as its `offline_mode`, for tests of the live
+    /// copy). A process that doesn't persist has its saves refused too.
+    pub fn writes_caches(&self) -> bool {
+        self.live_copy()
+    }
+
+    /// Save `value` as `name` when this copy writes the caches; a failure
+    /// is logged (the cache is a convenience: the service has it all).
+    pub(super) fn save_cache<T: Serialize + ?Sized>(&mut self, name: &str, value: &T) {
+        if !self.writes_caches() {
+            return;
+        }
+        match self.svc.cache.save(name, value) {
+            Ok(()) => {}
+            Err(SaveError::NotPersisting) => log::debug!("cache: {name} not saved: this process doesn't persist"),
+            Err(e) => log::warn!("cache: {name} not saved: {e}"),
+        }
+    }
+
+    /// The sidebar to `sidebar.json`: after each refresh, a chat opened,
+    /// a section folded, a preview filled in.
+    pub fn persist_sidebar(&mut self) {
+        if !self.writes_caches() {
+            return;
+        }
+        let sidebar = &self.m.sidebar;
+        let main = self.m.panes[Pane::Main.ix()].conv.as_ref();
+        let snapshot = SidebarSnapshot {
+            folders: sidebar.folders.clone(),
+            recent: sidebar.recent.clone(),
+            teams: sidebar.teams.clone(),
+            names: sidebar.names.clone(),
+            expanded: sidebar.expanded.clone(),
+            selected: main.map(|c| c.id.clone()),
+            selected_title: main.map(|c| c.title.clone()).unwrap_or_default(),
+        };
+        self.save_cache("sidebar.json", &snapshot);
+    }
+
+    /// `pane`'s conversation's messages as the service settled them (ours
+    /// still on their way left out) to its `msg-<key>.json`, and a
+    /// channel's replies to its `threads-<key>.json`; the cache's newest
+    /// is noted for the prefetch. A draft group has no thread to cache.
+    pub fn persist_messages(&mut self, pane: Pane) {
+        if !self.writes_caches() {
+            return;
+        }
+        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref().filter(|c| teams_model::send::draft_members(&c.id).is_none()) else { return };
+        let settled: Vec<MessageVm> = conv.messages().iter().filter(|m| !m.pending).cloned().collect();
+        let threads = self.m.sidebar.team_of(&conv.id).is_some().then(|| conv.threads.clone());
+        let (id, newest) = (conv.id.clone(), settled.last().map(|m| m.time.clone()));
+        self.save_cache(&Cache::messages_file(&id), &settled);
+        if let Some(threads) = threads {
+            self.save_cache(&Cache::threads_file(&id), &threads);
+        }
+        if let Some(newest) = newest {
+            self.m.sync.cache_last.insert(id, newest);
+        }
+    }
+
+    /// How far the others had read each conversation, to
+    /// `read-horizons.json`, when one moved.
+    pub fn persist_read_horizons(&mut self) {
+        if !self.writes_caches() {
+            return;
+        }
+        let horizons = self.m.read_horizons.clone();
+        self.save_cache(READ_HORIZONS, &horizons);
+    }
+}

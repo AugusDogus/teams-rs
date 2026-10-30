@@ -8,9 +8,11 @@
 mod live;
 mod messages;
 mod net;
+mod persist;
 mod presence;
 mod push;
 mod updates;
+mod warm;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -19,6 +21,7 @@ pub use live::HEARTBEAT_TICKS;
 pub use messages::OLDER_WITHIN;
 pub(crate) use messages::preview_of_message;
 pub use net::start;
+pub(crate) use persist::READ_HORIZONS;
 
 use crate::state::{Pane, Teams};
 
@@ -38,6 +41,14 @@ pub struct SyncState {
     pub names_asked: HashSet<String>,
     /// The poll's count of 3 s ticks.
     pub ticks: u64,
+    /// The last message each chat's empty preview was backfilled at
+    /// (`warm.rs`).
+    pub backfilled: HashMap<String, Option<String>>,
+    /// The time of each chat's cached newest message, as its cache file
+    /// holds it, for the live copy's prefetch; and the chats whose cache
+    /// file has been read for it this session.
+    pub cache_last: HashMap<String, String>,
+    pub cache_checked: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -111,6 +122,11 @@ pub struct ConvNet {
     pub read_sent: Option<i64>,
     /// Why its first page didn't load, when it didn't.
     pub failed: Option<String>,
+    /// When a load the reader waits on (opening it, not a silent refresh)
+    /// went, on the poll clock, until its page lands: the top bar shows a
+    /// spinner once it has taken longer than the GPUI app's
+    /// `LOADING_DELAY`, and a failure of it is said in the notice.
+    pub loading_since: Option<f64>,
 }
 
 /// The page of history before what is loaded.
@@ -146,6 +162,29 @@ impl Teams {
     /// longer than the delay.
     pub fn updates_loading(&self) -> bool {
         self.m.read().sync.updates.loading_since.is_some_and(|at| self.ui.clock.now() - at >= LOADING_DELAY)
+    }
+
+    /// A load of `pane`'s conversation the reader waits on went (or waits
+    /// behind the one on its way): the top bar's spinner shows if its page
+    /// is still to come after [`LOADING_DELAY`].
+    pub(crate) fn begin_loading_conv(&mut self, pane: Pane) {
+        let now = self.ui.clock.now();
+        let Some(conv) = self.conv_mut(pane) else { return };
+        conv.net.loading_since = Some(now);
+        self.ui.timers.arm(now + LOADING_DELAY + 0.01, crate::timers::Timer::LoadingShown);
+    }
+
+    /// Whether `pane`'s conversation shows its spinner: a load the reader
+    /// waits on has taken longer than the delay.
+    pub fn conv_loading(&self, pane: Pane) -> bool {
+        let since = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.net.loading_since);
+        since.is_some_and(|at| self.ui.clock.now() - at >= LOADING_DELAY)
+    }
+
+    /// Whether any load still waits to show its spinner (the timer's
+    /// redraw).
+    pub(crate) fn any_loading(&self) -> bool {
+        self.m.sync.updates.loading_since.is_some() || self.m.panes.iter().any(|p| p.conv.as_ref().is_some_and(|c| c.net.loading_since.is_some()))
     }
 
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI

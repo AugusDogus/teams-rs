@@ -78,6 +78,15 @@ impl Teams {
         }
     }
 
+    /// Whether this is the live copy: online as it, or offline judged as
+    /// it (`Services::offline_mode`, for tests of the live copy).
+    pub fn live_copy(&self) -> bool {
+        match &self.svc.backend {
+            Backend::Online(online) => online.role == crate::services::Role::Live,
+            Backend::Offline => self.svc.offline_mode == teams_core::api::Mode::Live,
+        }
+    }
+
     /// Why a change to a setting kept in prefs.json doesn't go: an
     /// observer's or an offline window's reason, else that this copy
     /// doesn't write the file yet.

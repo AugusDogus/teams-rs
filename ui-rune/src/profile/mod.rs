@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rune::{Align, Cursor, El, Side, TextStyle, Tx, col, el, icon, row, text};
-use teams_core::api::models::Person;
+use teams_core::api::models::{Person, Profile};
 use teams_core::api::{OrgChart, PeopleCard, PersonRef};
 
 use crate::layers::Layer;
@@ -52,6 +52,30 @@ pub struct Cards {
     /// The address just copied from a card, which shows a tick, until when
     /// on the poll clock.
     pub copied: Option<(String, f64)>,
+    /// The directory's profiles of the sidebar's people (`resolve_profiles`):
+    /// a card's title and department until its own answer comes.
+    pub directory: HashMap<String, Profile>,
+    /// Those of people from another organisation (an address or an
+    /// organisation known), which their card takes in place of asking
+    /// the federated lookup again.
+    pub externals: HashMap<String, Profile>,
+}
+
+impl Cards {
+    /// `id`'s directory profile came.
+    pub fn note_profile(&mut self, id: &str, profile: Profile) {
+        if profile.email.is_some() || profile.organisation.is_some() {
+            self.externals.insert(id.to_owned(), profile.clone());
+        }
+        self.directory.insert(id.to_owned(), profile);
+    }
+
+    /// What a card says of `id` (`from_card`), else the directory
+    /// (`from_directory`), when either says anything.
+    pub fn known(&self, id: &str, from_card: fn(&PeopleCard) -> &str, from_directory: fn(&Profile) -> &str) -> Option<String> {
+        let card = self.cards.get(id).map(from_card).filter(|x| !x.is_empty());
+        card.or_else(|| self.directory.get(id).map(from_directory).filter(|x| !x.is_empty())).map(str::to_owned)
+    }
 }
 
 /// The card while open: whose, and the element it hangs from.
@@ -122,12 +146,19 @@ impl Teams {
             }
         }
         let (uid, uname, key) = (id.to_owned(), name.to_owned(), id.to_owned());
+        // Someone from another organisation whose profile the sidebar's
+        // resolution already has: theirs is reused, not asked for again.
+        let known = self.m.cards.externals.get(id).cloned();
         let went = self.svc.spawn(
             move |client| async move {
                 let mut card = client.people_card(PersonRef { id: &uid, name: &uname, email: None }).await?;
                 if card.email.is_empty() {
                     let mri = format!("8:orgid:{uid}");
-                    if let Some(ext) = client.fetch_profile_details(std::slice::from_ref(&mri)).await.ok().and_then(|mut m| m.remove(&mri)) {
+                    let ext = match known {
+                        Some(known) => Some(known),
+                        None => client.fetch_profile_details(std::slice::from_ref(&mri)).await.ok().and_then(|mut m| m.remove(&mri)),
+                    };
+                    if let Some(ext) = ext {
                         card.email = ext.email.unwrap_or_default();
                         if card.department.is_empty() {
                             card.department = ext.organisation.unwrap_or_default();
@@ -213,8 +244,10 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
     let card = model.cards.cards.get(&p.user_id);
     let name = card.map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.clone());
     let availability = shown_presence(&model, card, &p.user_id);
-    let title = card.map(|c| c.title.clone()).filter(|x| !x.is_empty());
-    let department = card.map(|c| c.department.clone()).filter(|x| !x.is_empty());
+    // The directory's title and department stand in until the card's
+    // own answer comes.
+    let title = model.cards.known(&p.user_id, |c| &c.title, |d| &d.title);
+    let department = model.cards.known(&p.user_id, |c| &c.department, |d| &d.department);
     let header = row()
         .px(14.0)
         .pt(14.0)

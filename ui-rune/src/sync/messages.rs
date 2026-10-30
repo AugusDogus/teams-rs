@@ -8,8 +8,9 @@
 
 use teams_core::api::Refused;
 use teams_core::api::models::{MessagesPage, PostsResponse};
-use teams_core::util::{Preview, PreviewIcon, html_to_text};
+use teams_core::util::Preview;
 use teams_model::MessageVm;
+use teams_model::send::draft_members;
 use teams_model::vm::{build_message_list, build_thread_view, merge_message_delta};
 
 use super::{Fetch, Older};
@@ -29,13 +30,21 @@ impl Teams {
     /// channel's posts. One at a time; asked again meanwhile, it goes again.
     pub fn load_messages(&mut self, pane: Pane, silent: bool) {
         let Some(id) = self.open_id(pane) else { return };
+        // A draft group has no thread yet: nothing to load.
+        if draft_members(&id).is_some() {
+            return;
+        }
         let team = self.m.read().sidebar.team_of(&id).map(str::to_owned);
         if let Some(team) = team {
-            return self.load_channel_posts(pane, id, team);
+            return self.load_channel_posts(pane, id, team, silent);
         }
         let mut g = self.m.write();
         let Some(conv) = g.conv_mut(pane) else { return };
         if !conv.net.fetch.ask() {
+            // The one on its way lands first, and this goes after it.
+            if !silent {
+                self.begin_loading_conv(pane);
+            }
             return;
         }
         let delta = if silent { conv.net.sync.clone() } else { None };
@@ -54,16 +63,22 @@ impl Teams {
         if let Some(conv) = self.m.write().conv_mut(pane).filter(|_| sent) {
             conv.net.fetch = Fetch::Busy;
         }
+        if sent && !silent {
+            self.begin_loading_conv(pane);
+        }
     }
 
     /// A page of `conv_id`'s messages for `pane` (`delta`: only what
     /// changed since the last). A conversation left meanwhile ignores it.
+    /// A load the reader waited on that fails says so in the notice, as
+    /// the GPUI app's status line does, the cache still shown.
     pub fn on_page(&mut self, pane: Pane, conv_id: &str, delta: bool, result: anyhow::Result<MessagesPage>) -> bool {
         let my_id = self.m.read().me.id.clone();
         let unsettled = self.unsettled_row(pane).map(str::to_owned);
         let mut g = self.m.write();
         let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let again = conv.net.fetch.landed();
+        let waited = conv.net.loading_since.take().is_some();
         match result {
             Ok(page) => {
                 if let Some(sync) = page.sync_state {
@@ -111,6 +126,9 @@ impl Teams {
                 log::warn!("messages of {conv_id} not loaded: {e:#}");
                 conv.net.failed = Some(crate::status::short(&e));
                 drop(g);
+                if waited {
+                    self.notify(load_failed(&e));
+                }
             }
         }
         // Loading the chat reads it, an error too (the service takes the
@@ -182,8 +200,12 @@ impl Teams {
         true
     }
 
-    fn load_channel_posts(&mut self, pane: Pane, id: String, team: String) {
-        if !self.m.write().conv_mut(pane).is_some_and(|conv| conv.net.fetch.ask()) {
+    fn load_channel_posts(&mut self, pane: Pane, id: String, team: String, silent: bool) {
+        let Some(asked) = self.m.write().conv_mut(pane).map(|conv| conv.net.fetch.ask()) else { return };
+        if !asked {
+            if !silent {
+                self.begin_loading_conv(pane);
+            }
             return;
         }
         let conv_id = id.clone();
@@ -193,6 +215,9 @@ impl Teams {
         );
         if let Some(conv) = self.m.write().conv_mut(pane).filter(|_| sent) {
             conv.net.fetch = Fetch::Busy;
+        }
+        if sent && !silent {
+            self.begin_loading_conv(pane);
         }
     }
 
@@ -204,6 +229,7 @@ impl Teams {
         let mut g = self.m.write();
         let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let again = conv.net.fetch.landed();
+        let waited = conv.net.loading_since.take().is_some();
         let changed = match result {
             Ok(page) => {
                 conv.net.failed = None;
@@ -218,6 +244,7 @@ impl Teams {
                 drop(g);
                 if changed {
                     self.learn_names_from_messages(pane);
+                    self.persist_messages(pane);
                 }
                 if pane == Pane::Main {
                     self.thread_after_posts();
@@ -229,6 +256,9 @@ impl Teams {
                 log::warn!("posts of {conv_id} not loaded: {e:#}");
                 conv.net.failed = Some(crate::status::short(&e));
                 drop(g);
+                if waited {
+                    self.notify(format!("Couldn't load posts: {}", crate::status::short(&e)));
+                }
                 true
             }
         };
@@ -243,35 +273,31 @@ impl Teams {
     fn after_messages(&mut self, pane: Pane) {
         self.sync_sidebar_row_from_transcript(pane);
         self.learn_names_from_messages(pane);
+        self.persist_messages(pane);
     }
 
     /// The conversation's sidebar row follows the transcript's newest
     /// settled message when that is newer than what the row shows (the
     /// notes chat never gets a last message from the service).
     fn sync_sidebar_row_from_transcript(&mut self, pane: Pane) {
-        let (newest_ms, preview, conv_id, id, iso) = {
+        let (newest_ms, conv_id, newest) = {
             let m = self.m.read();
             let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return };
-            let Some(newest) = conv.messages().iter().rev().find(|m| !m.pending && m.call_event.is_none() && m.member_event.is_none()) else {
-                return;
-            };
-            (newest.id.parse::<i64>().unwrap_or(0), preview_of_message(newest), conv.id.clone(), newest.id.clone(), newest.iso.clone())
+            let Some(newest) = teams_model::sync::preview_source(conv.messages()) else { return };
+            (newest.id.parse::<i64>().unwrap_or(0), conv.id.clone(), newest.clone())
         };
         let mut changed = false;
         for c in self.m.write().sidebar.rows_of_mut(&conv_id) {
             if newest_ms > c.last_id.as_deref().and_then(|l| l.parse::<i64>().ok()).unwrap_or(0) {
-                c.preview = preview.text.clone();
-                c.preview_icon = preview.icon;
-                c.last_id = Some(id.clone());
-                if !iso.is_empty() {
-                    c.last_time = Some(iso.clone());
-                }
+                teams_model::sync::take_preview(c, &newest);
+                c.last_id = Some(newest.id.clone());
                 changed = true;
             }
         }
         if changed {
             self.m.write().sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
             self.refresh_sidebar();
+            self.persist_sidebar();
         }
     }
 
@@ -302,7 +328,7 @@ impl Teams {
         let (id, conv_id) = {
             let mut g = self.m.write();
             let m = &mut *g;
-            let Some(conv) = m.panes[pane.ix()].conv.as_mut() else { return };
+            let Some(conv) = m.panes[pane.ix()].conv.as_mut().filter(|c| draft_members(&c.id).is_none()) else { return };
             let rendered = conv.messages().last().and_then(|m| m.id.parse::<i64>().ok());
             let listed = m.sidebar.find(&conv.id).and_then(|c| c.last_id.as_deref()?.parse::<i64>().ok());
             let Some(id) = rendered.max(listed) else { return };
@@ -382,20 +408,19 @@ fn merge_page(conv: &mut OpenConv, delta: bool, mut fresh: Vec<MessageVm>) {
     conv.history = History::Known(merged);
 }
 
-/// A sidebar preview for a transcript message. The transcript strips a
-/// message's pictures out of its HTML, so an image-only message's are put
-/// back into the reckoning.
+/// A sidebar preview for a transcript message (teams-model's rule).
 pub(crate) fn preview_of_message(msg: &MessageVm) -> Preview {
-    let no_text = html_to_text(&msg.html).trim().is_empty();
-    if no_text && msg.images.is_empty() {
-        if let Some(file) = msg.files.first() {
-            let prefix = if msg.from_me { "You: " } else { "" };
-            return Preview { icon: Some(PreviewIcon::File), text: format!("{prefix}{}", file.name) };
-        }
+    teams_model::sync::preview_of_message(msg)
+}
+
+/// What the notice says of a conversation's messages that didn't load,
+/// as the GPUI app's status line: a meeting of another organisation drops
+/// us from its roster when it ends (the service's AclCheckFailed), and its
+/// messages with it, what was cached while we were in it still shown.
+pub(crate) fn load_failed(e: &anyhow::Error) -> String {
+    if format!("{e:#}").contains("AclCheckFailed") {
+        return "This chat is no longer available to you: the meeting was another organization's and has ended. Messages from while you were in it are shown."
+            .to_owned();
     }
-    if no_text && !msg.images.is_empty() {
-        let placeholders: String = msg.images.iter().map(|_| "<img>").collect();
-        return Preview::line(&placeholders, msg.from_me);
-    }
-    Preview::line(&msg.html, msg.from_me)
+    format!("Failed to load messages: {}", crate::status::short(e))
 }

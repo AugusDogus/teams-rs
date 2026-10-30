@@ -67,7 +67,8 @@ pub enum Timer {
     TypingExpiry,
     /// A jumped-to message's flash in the pane has faded.
     FlashOver(crate::state::Pane),
-    /// A sidebar load may have taken long enough for its spinner.
+    /// A sidebar or conversation load may have taken long enough for its
+    /// spinner.
     LoadingShown,
     /// The notice has shown long enough.
     NoticeOver,
@@ -141,7 +142,7 @@ impl Teams {
             changed |= match timer {
                 Timer::TypingExpiry => self.expire_typists(now),
                 Timer::FlashOver(pane) => self.end_flash(pane, now),
-                Timer::LoadingShown => self.m.read().sync.updates.loading_since.is_some(),
+                Timer::LoadingShown => self.any_loading(),
                 Timer::NoticeOver => self.notice_over(now),
                 Timer::CopiedOver => self.copied_over(now),
                 Timer::ToastOver(pane) => self.toast_over(pane, now),
