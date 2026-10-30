@@ -90,9 +90,8 @@ pub enum Asked {
 impl Teams {
     /// The view just opened (the GPUI app's `show_activity`): the feed and
     /// the followed threads are read afresh, the feed's horizon moving to
-    /// its newest row as the official client's does.
+    /// its newest row once the feed lands, as the official client's does.
     pub(crate) fn activity_shown(&mut self) {
-        self.touch_activity_horizon();
         self.load_activity();
         self.refresh_followed_threads();
     }
