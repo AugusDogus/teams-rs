@@ -292,7 +292,7 @@ impl Teams {
         self.ui.shell.filter.focused = false;
         for pane in Pane::ALL {
             self.composer_mut(pane).edit.focused = false;
-            self.m.media.show_animations(crate::media::Region::Transcript(pane), Vec::new());
+            self.m.write().media.show_animations(crate::media::Region::Transcript(pane), Vec::new());
         }
         self.show_settings_page(page);
     }
@@ -363,7 +363,7 @@ impl Teams {
         if !live {
             return Keep::ThisWindow(if self.svc.online() { Unsaved::Observer } else { Unsaved::Offline });
         }
-        if matches!(self.m.prefs_file, PrefsFile::Unreadable(_)) {
+        if matches!(self.m.read().prefs_file, PrefsFile::Unreadable(_)) {
             return Keep::ThisWindow(Unsaved::Unreadable);
         }
         Keep::Saved
@@ -376,8 +376,12 @@ impl Teams {
         if self.prefs_keep() != Keep::Saved {
             return;
         }
-        match crate::prefs::write(&mut self.svc.cache, &self.m.prefs_file, &self.m.prefs) {
-            Ok(()) => self.m.prefs_file = PrefsFile::Read,
+        let written = {
+            let m = self.m.read();
+            crate::prefs::write(&mut self.svc.cache, &m.prefs_file, &m.prefs)
+        };
+        match written {
+            Ok(()) => self.m.write().prefs_file = PrefsFile::Read,
             Err(e) => {
                 log::warn!("prefs: not saved: {e}");
                 self.notify(format!("The setting applies in this window but wasn't saved: {e}."));
@@ -400,15 +404,18 @@ impl Teams {
             }
             _ => {}
         }
-        let slot = toggle.slot(&mut self.m.prefs);
-        *slot = !*slot;
-        let on = *slot;
+        let on = {
+            let mut m = self.m.write();
+            let slot = toggle.slot(&mut m.prefs);
+            *slot = !*slot;
+            *slot
+        };
         knob_slide(tx);
         match toggle {
             Toggle::ReadReceipts if on => {
                 // Read while they were off, the open chat's newest message
                 // was marked here only: mark it now.
-                if let Some(conv) = self.conv_mut(Pane::Main) {
+                if let Some(conv) = self.m.write().conv_mut(Pane::Main) {
                     conv.net.read_sent = None;
                 }
                 self.mark_open_read(Pane::Main);
@@ -429,7 +436,7 @@ impl Teams {
     /// redraws everything in it); saved by [`Teams::prefs_changed`] when
     /// the slider lets go.
     pub fn set_dial(&mut self, dial: Dial, value: u16) {
-        let p = &mut self.m.prefs;
+        let p = &mut self.m.write().prefs;
         match dial {
             Dial::Contrast => p.contrast = value,
             Dial::GlassOpacity => p.glass_opacity = value,
@@ -445,16 +452,16 @@ impl Teams {
 
     /// The colour scheme: System, Light or Dark.
     pub fn set_theme_preference(&mut self, pref: ThemePreference) {
-        self.m.prefs.theme = pref;
+        self.m.write().prefs.theme = pref;
         self.prefs_changed();
     }
 
     /// The palette `dark` or light draws with (`None`: the app's own).
     pub fn choose_palette(&mut self, dark: bool, id: Option<String>) {
         if dark {
-            self.m.prefs.dark_theme = id;
+            self.m.write().prefs.dark_theme = id;
         } else {
-            self.m.prefs.light_theme = id;
+            self.m.write().prefs.light_theme = id;
         }
         self.prefs_changed();
     }
@@ -462,16 +469,16 @@ impl Teams {
     /// The interface font (`None`: the system's), drawn from this copy's
     /// next start: it reads its fonts once.
     pub fn set_ui_font(&mut self, family: Option<String>) {
-        if self.m.prefs.ui_font != family {
-            self.m.prefs.ui_font = family;
+        if self.m.read().prefs.ui_font != family {
+            self.m.write().prefs.ui_font = family;
             self.prefs_changed();
         }
     }
 
     /// The code font (`None`: DejaVu Sans Mono), likewise.
     pub fn set_mono_font(&mut self, family: Option<String>) {
-        if self.m.prefs.mono_font != family {
-            self.m.prefs.mono_font = family;
+        if self.m.read().prefs.mono_font != family {
+            self.m.write().prefs.mono_font = family;
             self.prefs_changed();
         }
     }

@@ -48,9 +48,9 @@ fn the_replies_pill_opens_the_posts_thread_beside_the_channel() {
     assert_eq!(text_in(&rt, &format!("th-{INCIDENT_POST}")).as_deref(), Some("3 replies"));
     tap(&mut rt, &format!("th-{INCIDENT_POST}"));
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Thread), Some(THREAD), "the chain's own conversation");
-    assert_eq!(rt.state.thread_root(), Some(INCIDENT_POST));
-    assert_eq!(rt.state.open_id(Pane::Main), Some(INCIDENTS), "the channel stays open beside it");
+    assert_eq!(rt.state.open_id(Pane::Thread).as_deref(), Some(THREAD), "the chain's own conversation");
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS), "the channel stays open beside it");
     // Its cached messages, the post and its three replies, in the thread's
     // own transcript; the channel's transcript still shows its posts.
     let in_thread: Vec<String> = keys(&rt, "m-").into_iter().filter(|k| k != &format!("m-{INCIDENT_POST}")).collect();
@@ -60,7 +60,7 @@ fn the_replies_pill_opens_the_posts_thread_beside_the_channel() {
     assert!(rt.state.composer(Pane::Thread).edit.focused && !rt.state.composer(Pane::Main).edit.focused, "the thread's box has the keyboard");
     // A followed thread opened from its pill: an observer leaves its
     // replies unread on the service, and here.
-    assert_eq!(rt.state.m.follows.get(INCIDENT_POST).map(|f| f.read_until), Some(0));
+    assert_eq!(rt.state.m.read().follows.get(INCIDENT_POST).map(|f| f.read_until), Some(0));
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn a_followed_threads_replies_are_read_when_its_pill_opens_it_where_the_copy_may
     s.svc.offline_mode = teams_core::api::Mode::Live;
     let mut rt = shown(s);
     tap(&mut rt, &format!("th-{INCIDENT_POST}"));
-    assert_eq!(rt.state.m.follows.get(INCIDENT_POST).map(|f| f.read_until), Some(NEWEST_REPLY));
+    assert_eq!(rt.state.m.read().follows.get(INCIDENT_POST).map(|f| f.read_until), Some(NEWEST_REPLY));
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn reply_on_a_post_opens_its_thread_and_reply_inside_the_thread_quotes() {
     settle(&mut rt);
     tap(&mut rt, "msg-menu-reply");
     settle(&mut rt);
-    assert_eq!(rt.state.thread_root(), Some(INCIDENT_POST));
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST));
     assert_eq!(rt.state.composer(Pane::Main).context, Context::New, "nothing quoted in the channel's box");
     // Inside the thread, Reply quotes the reply in the thread's box.
     rt.update(|s, _| s.start_reply(Pane::Thread, LENA_REPLY));
@@ -94,14 +94,14 @@ fn an_observers_thread_box_sends_nowhere_but_the_notes_chat() {
     assert!(!rt.state.can_send_here(Pane::Thread), "a thread isn't the notes chat");
     assert!(rt.state.svc.permits(Change::Message("48:notes")), "the notes chat takes an observer's messages");
     rt.update(|s, _| s.composer_mut(Pane::Thread).set_text("Rerun is green"));
-    let before = rt.state.m.panes[Pane::Thread.ix()].conv.as_ref().map(|c| c.messages().len());
+    let before = rt.state.m.read().panes[Pane::Thread.ix()].conv.as_ref().map(|c| c.messages().len());
     rt.update(|s, tx| s.send(Pane::Thread, tx));
     settle(&mut rt);
     let c = rt.state.composer(Pane::Thread);
     assert!(matches!(c.note, Some(Note::Refused(_))), "the box says why: {:?}", c.note);
     assert_eq!(c.edit.text, "Rerun is green", "the text stays");
     assert!(c.sending.is_none());
-    assert_eq!(rt.state.m.panes[Pane::Thread.ix()].conv.as_ref().map(|c| c.messages().len()), before, "no pending row");
+    assert_eq!(rt.state.m.read().panes[Pane::Thread.ix()].conv.as_ref().map(|c| c.messages().len()), before, "no pending row");
 
     // The live copy's thread box sends to the thread's conversation.
     let mut s = thread();
@@ -115,8 +115,8 @@ fn an_observers_thread_box_sends_nowhere_but_the_notes_chat() {
         _ => String::new(),
     };
     assert_eq!(went, THREAD);
-    assert!(rt.state.m.panes[Pane::Thread.ix()].conv.as_ref().is_some_and(|c| c.messages().last().is_some_and(|m| m.pending)));
-    assert!(rt.state.m.panes[Pane::Main.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().all(|m| !m.pending)), "nothing in the channel's own transcript");
+    assert!(rt.state.m.read().panes[Pane::Thread.ix()].conv.as_ref().is_some_and(|c| c.messages().last().is_some_and(|m| m.pending)));
+    assert!(rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().all(|m| !m.pending)), "nothing in the channel's own transcript");
 }
 
 /// The thread panel's drawn width.
@@ -181,7 +181,7 @@ fn a_window_too_narrow_for_both_gives_the_thread_the_whole_area() {
 /// its own can be scrolled to anywhere in the viewport.
 fn long_channel() -> Teams {
     let mut s = channel();
-    if let Some(conv) = s.m.panes[0].conv.as_mut()
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut()
         && let History::Known(messages) = &mut conv.history
         && let Some(template) = messages.last().cloned()
     {
@@ -196,7 +196,7 @@ fn long_channel() -> Teams {
         all.extend((0..20).map(|i| filler(1_761_800_000_000, i)));
         *messages = all;
     }
-    s.m.panes[0].rev += 1;
+    s.m.write().panes[0].rev += 1;
     s
 }
 
@@ -309,7 +309,7 @@ fn the_channel_opening_another_chat_closes_its_thread_and_keeps_the_threads_draf
     settle(&mut rt);
     assert!(!rt.state.thread_open());
     assert!(rt.find("thread-header").is_none());
-    assert_eq!(rt.state.m.compose.drafts.get(THREAD), Some("half a thought"), "the thread's draft is kept for it");
+    assert_eq!(rt.state.m.read().compose.drafts.get(THREAD), Some("half a thought"), "the thread's draft is kept for it");
     // Back to the channel and its thread: the draft comes back.
     rt.update(|s, tx| s.open_from_sidebar(INCIDENTS, tx));
     rt.update(|s, _| s.open_thread(INCIDENT_POST));

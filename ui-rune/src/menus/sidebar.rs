@@ -99,17 +99,17 @@ impl Teams {
 
     /// Muted by the service, or here (a channel's own mute or its team's).
     pub fn is_muted(&self, id: &str) -> bool {
-        self.m.sidebar.find(id).is_some_and(|c| c.muted) || self.muted_here(id)
+        self.m.read().sidebar.find(id).is_some_and(|c| c.muted) || self.muted_here(id)
     }
 
     pub(crate) fn muted_here(&self, id: &str) -> bool {
         let now = chrono::Utc::now().timestamp();
-        let prefs = &self.m.prefs;
-        prefs.muted_at(id, now) || self.m.sidebar.team_of(id).is_some_and(|team| prefs.muted_at(&Prefs::team_key(team), now))
+        let prefs = &self.m.read().prefs;
+        prefs.muted_at(id, now) || self.m.read().sidebar.team_of(id).is_some_and(|team| prefs.muted_at(&Prefs::team_key(team), now))
     }
 
     fn team_muted_here(&self, team: &str) -> bool {
-        self.m.prefs.muted_at(&Prefs::team_key(team), chrono::Utc::now().timestamp())
+        self.m.read().prefs.muted_at(&Prefs::team_key(team), chrono::Utc::now().timestamp())
     }
 
     fn close_submenu(&mut self) {
@@ -133,13 +133,13 @@ impl Teams {
         if let Some(why) = self.held(Change::Other) {
             return self.hold(WHAT, why);
         }
-        if self.m.sidebar.set_unread(id, false) {
+        if self.m.write().sidebar.set_unread(id, false) {
             self.refresh_sidebar();
         }
-        if !self.m.prefs.read_receipts {
+        if !self.m.read().prefs.read_receipts {
             return;
         }
-        let Some(last) = self.m.sidebar.find(id).and_then(|c| c.last_id.as_deref()).and_then(|l| l.parse::<i64>().ok()) else { return };
+        let Some(last) = self.m.read().sidebar.find(id).and_then(|c| c.last_id.as_deref()).and_then(|l| l.parse::<i64>().ok()) else { return };
         let conv = id.to_owned();
         self.write(WHAT, Change::Other, move |client| async move { client.set_consumption_horizon(&conv, last).await }, |_, _, _| false);
     }
@@ -150,12 +150,12 @@ impl Teams {
         if !self.write("Marking a chat unread", Change::Other, move |client| async move { client.mark_unread(&conv).await }, |_, _, _| false) {
             return;
         }
-        if self.m.sidebar.set_unread(id, true) {
+        if self.m.write().sidebar.set_unread(id, true) {
             self.refresh_sidebar();
         }
         // Reading it where it is open would flip it straight back.
         for pane in self.panes_showing(id) {
-            if let Some(conv) = self.conv_mut(pane) {
+            if let Some(conv) = self.m.write().conv_mut(pane) {
                 conv.net.read_sent = None;
             }
         }
@@ -188,7 +188,7 @@ impl Teams {
     }
 
     fn set_chat_muted(&mut self, id: &str, muted: bool) {
-        for c in self.m.sidebar.rows_of_mut(id) {
+        for c in self.m.write().sidebar.rows_of_mut(id) {
             c.muted = muted;
         }
         self.refresh_sidebar();
@@ -203,7 +203,7 @@ impl Teams {
             move |client| async move { client.hide_chat(&conv).await },
             |s: &mut Teams, result, _| {
                 if result.is_ok() {
-                    s.m.sync.updates.token = None;
+                    s.m.write().sync.updates.token = None;
                     s.load_updates(true);
                 }
                 true
@@ -214,11 +214,11 @@ impl Teams {
     /// Unmute a channel or a team muted here, and a channel the service
     /// muted (the GPUI app's `unmute`). A mute set here is in prefs.json.
     pub fn unmute(&mut self, id: &str, target: MenuTarget) {
-        if self.m.prefs.mutes.contains_key(&settings_key(id, target)) {
+        if self.m.read().prefs.mutes.contains_key(&settings_key(id, target)) {
             let why = self.held_setting();
             return self.hold(if target == MenuTarget::Team { "Unmuting a team" } else { "Unmuting a channel" }, why);
         }
-        if target == MenuTarget::Channel && self.m.sidebar.find(id).is_some_and(|c| c.muted) {
+        if target == MenuTarget::Channel && self.m.read().sidebar.find(id).is_some_and(|c| c.muted) {
             self.toggle_chat_mute(id);
         }
     }
@@ -239,8 +239,8 @@ impl Teams {
     /// What the notification row says under its label: the level in
     /// force, and for a channel where it comes from.
     fn notify_summary(&self, id: &str, target: MenuTarget) -> String {
-        let levels = &self.m.prefs.notify_levels;
-        let team = self.m.sidebar.team_of(id).and_then(|team| levels.get(&Prefs::team_key(team)).copied());
+        let levels = &self.m.read().prefs.notify_levels;
+        let team = self.m.read().sidebar.team_of(id).and_then(|team| levels.get(&Prefs::team_key(team)).copied());
         match target {
             MenuTarget::Team => levels.get(&Prefs::team_key(id)).map(|l| l.label()).unwrap_or("Teams' channel settings").to_owned(),
             _ => match (levels.get(id), team) {
@@ -254,9 +254,10 @@ impl Teams {
     /// A channel's link, to copy (it needs the team's group and the
     /// tenant).
     fn channel_link_of(&self, id: &str) -> Option<String> {
-        let chat = self.m.sidebar.find(id)?;
+        let model = self.m.read();
+        let chat = model.sidebar.find(id)?;
         let group = chat.group_id.as_deref()?;
-        (!self.m.tenant.is_empty()).then(|| channel_link(&chat.id, &chat.title, group, &self.m.tenant))
+        (!model.tenant.is_empty()).then(|| channel_link(&chat.id, &chat.title, group, &model.tenant))
     }
 }
 
@@ -291,7 +292,7 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
                 s.close_layer(Layer::SidebarMenu);
                 s.toggle_chat_mute(&id);
             }));
-            if s.m.sidebar.find(&m.id).is_some_and(|c| c.is_group()) {
+            if s.m.read().sidebar.find(&m.id).is_some_and(|c| c.is_group()) {
                 let id = m.id.clone();
                 panel = panel.child(plain(menu::row_of(&t, "sidebar-menu-rename", "Rename")).on_press(move |s: &mut Teams| {
                     s.close_layer(Layer::SidebarMenu);
@@ -410,12 +411,12 @@ fn mute_submenu(t: &Look, m: &SidebarMenu) -> El {
 /// level, else the service's settings), then the three levels, the one in
 /// force ticked.
 fn notify_submenu(s: &Teams, t: &Look, m: &SidebarMenu) -> El {
-    let levels = &s.m.prefs.notify_levels;
+    let levels = &s.m.read().prefs.notify_levels;
     let own = levels.get(&settings_key(&m.id, m.target)).copied();
     let (default_label, default_sub) = match m.target {
         MenuTarget::Team => ("Default", "Teams' channel settings".to_owned()),
         _ => {
-            let team = s.m.sidebar.team_of(&m.id).and_then(|team| levels.get(&Prefs::team_key(team)).copied());
+            let team = s.m.read().sidebar.team_of(&m.id).and_then(|team| levels.get(&Prefs::team_key(team)).copied());
             ("Use team default", team.map(|l| l.label()).unwrap_or("Teams' channel settings").to_owned())
         }
     };

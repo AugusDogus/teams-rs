@@ -74,16 +74,16 @@ pub fn shared() -> Teams {
         ],
     });
     if let Ok(m) = serde_json::from_value::<MessageVm>(message)
-        && let Some(conv) = s.m.panes[Pane::Main.ix()].conv.as_mut()
+        && let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
         && let History::Known(messages) = &mut conv.history
     {
         messages.push(m);
     }
-    s.m.panes[Pane::Main.ix()].rev += 1;
+    s.m.write().panes[Pane::Main.ix()].rev += 1;
     let text = plan_text();
     let lines = Rc::new(text.lines().map(str::to_owned).collect());
-    s.m.previews.insert(PLAN_URL, FilePreview::Text { text: Rc::from(text), lines, truncated: false });
-    s.m.previews.insert(SHEET_URL, FilePreview::Sheet(Rc::new(capacity())));
+    s.m.write().previews.insert(PLAN_URL, FilePreview::Text { text: Rc::from(text), lines, truncated: false });
+    s.m.write().previews.insert(SHEET_URL, FilePreview::Sheet(Rc::new(capacity())));
     s
 }
 
@@ -99,12 +99,12 @@ pub fn picture_and_pdf() -> Teams {
         ],
     });
     if let Ok(m) = serde_json::from_value::<MessageVm>(message)
-        && let Some(conv) = s.m.panes[Pane::Main.ix()].conv.as_mut()
+        && let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
         && let History::Known(messages) = &mut conv.history
     {
         messages.push(m);
     }
-    s.m.panes[Pane::Main.ix()].rev += 1;
+    s.m.write().panes[Pane::Main.ix()].rev += 1;
     crate::scenes::with_pictures(s, vec![(Pic::SharedFile(PICTURE_URL.to_owned()), crate::fixture_art::landscape("fx-diagram", 960, 540))])
 }
 
@@ -121,7 +121,7 @@ pub fn cards_scene(s: &mut Teams) {
 /// The text file open.
 pub fn text_scene(s: &mut Teams) {
     *s = shared();
-    if let Some(FilePreview::Text { text, lines, truncated }) = s.m.previews.get(PLAN_URL).cloned() {
+    if let Some(FilePreview::Text { text, lines, truncated }) = s.m.read().previews.get(PLAN_URL).cloned() {
         s.ui.layers.text_viewer = Some(TextViewer { title: "rollout-plan.md".to_owned(), ext: "md".to_owned(), url: PLAN_URL.to_owned(), text, lines, truncated });
     }
 }

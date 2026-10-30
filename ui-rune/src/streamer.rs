@@ -171,11 +171,11 @@ impl Teams {
     /// unnamed group chats. Made again when the sidebar or the pane
     /// changes; empty outside streamer mode, where nothing is scanned.
     pub fn known_names(&self, pane: Pane) -> Rc<Vec<String>> {
-        if !self.m.prefs.streamer_mode {
+        if !self.m.read().prefs.streamer_mode {
             return Rc::default();
         }
-        let p = &self.m.panes[pane.ix()];
-        let key = (self.m.sidebar.rev, p.rev, self.m.sidebar.names.len(), self.m.me.name.clone());
+        let p = &self.m.read().panes[pane.ix()];
+        let key = (self.m.read().sidebar.rev, p.rev, self.m.read().sidebar.names.len(), self.m.read().me.name.clone());
         KNOWN.with(|cache| {
             let mut cache = cache.borrow_mut();
             if let Some((k, names)) = &cache[pane.ix()]
@@ -183,10 +183,10 @@ impl Teams {
             {
                 return names.clone();
             }
-            let sidebar = &self.m.sidebar;
+            let sidebar = &self.m.read().sidebar;
             let chats = sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(sidebar.recent.iter());
             let messages = p.conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
-            let names = Rc::new(teams_model::streamer::known_names(&self.m.me.name, messages, sidebar.names.values(), chats));
+            let names = Rc::new(teams_model::streamer::known_names(&self.m.read().me.name, messages, sidebar.names.values(), chats));
             cache[pane.ix()] = Some((key, names.clone()));
             names
         })

@@ -44,9 +44,9 @@ pub fn tiles<'a>(s: &Teams, call: &'a ActiveCall, board: &'a Board) -> Vec<Tile<
     let mut out = Vec::new();
     if !people.iter().any(|p| call.is_me(p)) {
         out.push(Tile {
-            name: s.m.me.name.clone(),
-            id: s.m.me.id.clone(),
-            user_id: Some(s.m.me.id.clone()),
+            name: s.m.read().me.name.clone(),
+            id: s.m.read().me.id.clone(),
+            user_id: Some(s.m.read().me.id.clone()),
             is_me: true,
             muted: call.muted,
             ring: call.rings.get(ME),
@@ -114,14 +114,14 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
             .child(el().key(format!("call-tile-video-{id}")).pin(Some(2.0), Some(2.0), Some(2.0), Some(2.0)).radius(10.0).native_surface(&v.surface, SurfaceFit::Fill))
             .child(row().pin(Some(10.0), None, None, Some(8.0)).py(3.0).radius(6.0).fill(Color::BLACK.alpha(0.55)).child(label)),
         None => {
-            let picture = user_id.as_ref().and_then(|u| s.m.media.picture(&Pic::Avatar(u.clone())));
+            let picture = user_id.as_ref().and_then(|u| s.m.read().media.picture(&Pic::Avatar(u.clone())));
             let face = crate::avatar::person(&name, &id, picture.as_ref(), layout.avatar);
             let inner = col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().gap(if layout.small { 4.0 } else { 10.0 }).child(face).child(label);
             base.child(inner)
         }
     };
     // Our camera's background's state, while the camera is on.
-    let sending = is_me && s.m.call.call.as_ref().is_some_and(|c| c.camera);
+    let sending = is_me && s.m.read().call.call.as_ref().is_some_and(|c| c.camera);
     let body = body.children(sending.then(|| crate::call::prejoin::background_pill(s, &s.camera_background(), true, t)).flatten());
     // The ring over the hairline, lit while they talk.
     let lit = el().key(format!("call-tile-ring-{id}")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(12.0).border(2.0, t.accent).inert();

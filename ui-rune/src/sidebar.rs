@@ -36,7 +36,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
                 // The GPUI app's 13 pt spinner while the chat list loads.
                 .children(s.updates_loading().then(|| spinner(t))),
         );
-    let body = if s.m.sidebar.is_empty() {
+    let body = if s.m.read().sidebar.is_empty() {
         col().key("sidebar-note").w_full().grow(1.0).px(18.0).py(12.0).child(
             text(
                 "No cached chats to show: ~/.cache/teams-client/sidebar.json is missing or doesn't parse. \
@@ -177,9 +177,9 @@ pub fn glyph_button(key: &str, glyph: &'static rune::Icon, size: f32, tint: rune
 /// Settings, and my avatar with its presence dot (the ghost colour until
 /// presence is read).
 fn footer(s: &Teams, t: &Look) -> El {
-    let me = &s.m.me;
-    let picture = s.m.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
-    let dot = crate::people::color(s.m.people.mine.as_deref(), t);
+    let me = &s.m.read().me;
+    let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(me.id.clone()));
+    let dot = crate::people::color(s.m.read().people.mine.as_deref(), t);
     let face = el()
         .key("me-avatar")
         .size(24.0, 24.0)

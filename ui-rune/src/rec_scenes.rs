@@ -55,12 +55,12 @@ pub fn notes_with_media() -> Teams {
             "files": [{ "name": "fixture-clip.mp4", "ext": "mp4", "url": VIDEO_URL }]
         })),
     ];
-    if let Some(conv) = s.m.panes[Pane::Main.ix()].conv.as_mut()
+    if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
         && let History::Known(messages) = &mut conv.history
     {
         messages.extend(added.into_iter().flatten());
     }
-    s.m.panes[Pane::Main.ix()].rev += 1;
+    s.m.write().panes[Pane::Main.ix()].rev += 1;
     let art = crate::fixture_art::landscape;
     crate::scenes::with_pictures(s, vec![(Pic::VideoPoster(VIDEO_URL.to_owned()), art("fx-poster", 640, 360)), (Pic::RecordingThumb("fx-rec-thumb".to_owned()), art("fx-rec", 320, 180))])
 }
@@ -85,7 +85,7 @@ pub fn video_inline_fake(at: Duration, playing: bool) -> (Teams, FakeClock) {
 /// feature), a fake one paused a second in.
 pub fn video_playing(s: &mut Teams, inline: bool, play: bool) {
     // A window's waker, kept: the video's pictures wake it.
-    let wake = s.m.media.waker();
+    let wake = s.m.read().media.waker();
     *s = notes_with_media();
     s.open_video(Pane::Main, VIDEO_MSG, &video_file(), inline);
     if let Some(v) = s.ui.layers.video_player.as_ref() {
@@ -123,7 +123,7 @@ pub fn video_playing(s: &mut Teams, inline: bool, play: bool) {
 /// read.
 pub fn recap() -> Teams {
     let mut s = notes_with_media();
-    let card = s.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == RECORDING_MSG)?.recording.clone());
+    let card = s.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == RECORDING_MSG)?.recording.clone());
     if let Some(card) = card {
         s.open_recap(&card, "Oct 29, 10:05 AM");
         let vtt = "WEBVTT\n\n1\n00:00:03.000 --> 00:00:06.000\n<v Mira Fixture>Morning, the build is green again.</v>\n\n2\n00:00:07.000 --> 00:00:09.000\n<v Alex Fixture>Then the release train can leave on Friday.</v>\n\n3\n00:00:12.000 --> 00:00:14.000\n<v Sam Fixture>I'll write the notes for it.</v>\n";
@@ -158,13 +158,13 @@ pub fn scene_recap(s: &mut Teams) {
 #[cfg(feature = "calls")]
 pub fn recordings() -> Teams {
     let mut s = crate::scenes::fixtures();
-    s.m.me = crate::testing::fixture_me();
+    s.m.write().me = crate::testing::fixture_me();
     match crate::recordings::fixture_root("scene") {
         Ok(root) => s.ui.recordings.root = root,
         Err(e) => log::warn!("the fixture recordings weren't written: {e}"),
     }
     s.show_view(AppView::Recordings);
-    s.m.media.wait_decoding();
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     s
 }

@@ -64,12 +64,12 @@ fn a_reminder_joins_the_stack_when_it_comes_due_and_leaves_once_the_meeting_is_u
 #[test]
 fn a_failed_first_fetch_keeps_the_tick_running_so_reminders_are_asked_for_again() {
     let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
-    assert!(rt.state.m.reminders.next_tick.is_none(), "nothing ticks before the first answer");
+    assert!(rt.state.m.read().reminders.next_tick.is_none(), "nothing ticks before the first answer");
     rt.update_if(|s, _| s.on_reminders(Err(anyhow::anyhow!("Graph answered 503"))));
-    assert!(rt.state.m.reminders.loaded_at.is_none(), "nothing loaded: the next tick asks again");
-    let armed = rt.state.m.reminders.next_tick.expect("the half minute's tick, armed whatever the fetch did");
+    assert!(rt.state.m.read().reminders.loaded_at.is_none(), "nothing loaded: the next tick asks again");
+    let armed = rt.state.m.read().reminders.next_tick.expect("the half minute's tick, armed whatever the fetch did");
     wait(&mut rt, 31);
-    assert!(rt.state.m.reminders.next_tick.is_some_and(|next| next > armed), "it ticked, and runs on");
+    assert!(rt.state.m.read().reminders.next_tick.is_some_and(|next| next > armed), "it ticked, and runs on");
     // The list a later ask brings rings as it comes due.
     rt.update(|s, _| {
         let list = vec![reminder(s, "fx-r2", 3, 0)];

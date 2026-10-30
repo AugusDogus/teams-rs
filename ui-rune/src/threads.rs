@@ -56,8 +56,8 @@ pub fn takes_the_area(area_w: f32, panel_w: f32) -> bool {
 
 impl Teams {
     /// The root of the thread open beside the channel, if one is.
-    pub fn thread_root(&self) -> Option<&str> {
-        self.open_id(Pane::Thread)?.split_once(";messageid=").map(|(_, root)| root)
+    pub fn thread_root(&self) -> Option<String> {
+        self.open_id(Pane::Thread)?.split_once(";messageid=").map(|(_, root)| root.to_owned())
     }
 
     /// Whether the thread panel is open.
@@ -89,11 +89,11 @@ impl Teams {
     /// the keyboard. Only a channel's posts have threads (their messages
     /// name their root), so that is what `root` is one of.
     pub fn open_thread(&mut self, root: &str) {
-        let Some(channel) = self.open_id(Pane::Main).map(str::to_owned) else { return };
+        let Some(channel) = self.open_id(Pane::Main) else { return };
         let conv = thread_conv(&channel, root);
         self.composer_mut(Pane::Main).edit.focused = false;
         self.focus_composer(Pane::Thread);
-        if self.open_id(Pane::Thread) == Some(conv.as_str()) {
+        if self.open_id(Pane::Thread).as_deref() == Some(conv.as_str()) {
             return;
         }
         self.open(Pane::Thread, &conv, Some("Thread".to_owned()));
@@ -119,9 +119,11 @@ impl Teams {
         }
         let had_keyboard = self.composer(Pane::Thread).edit.focused;
         self.stash_composer(Pane::Thread);
-        let p = &mut self.m.panes[Pane::Thread.ix()];
-        p.conv = None;
-        p.rev += 1;
+        {
+            let p = &mut self.m.write().panes[Pane::Thread.ix()];
+            p.conv = None;
+            p.rev += 1;
+        }
         let c = self.composer_mut(Pane::Thread);
         c.set_text("");
         c.edit.focused = false;
@@ -150,9 +152,9 @@ impl Teams {
     /// opened from the activity feed), as the GPUI app's
     /// `load_channel_posts`.
     pub(crate) fn thread_after_posts(&mut self) {
-        let Some(root) = self.thread_root().map(str::to_owned) else { return };
+        let Some(root) = self.thread_root() else { return };
         let sought = self.ui.transcript.jumps[Pane::Main.ix()].as_ref().is_some_and(|j| j.id == root);
-        let listed = self.m.panes[Pane::Main.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == root));
+        let listed = self.m.read().panes[Pane::Main.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == root));
         if !sought && !listed {
             log::info!("thread {root}: its post isn't among the channel's posts, so its panel closes");
             self.close_thread();
@@ -161,7 +163,7 @@ impl Teams {
 
     /// Whether we follow the open thread.
     pub fn thread_followed(&self) -> bool {
-        self.thread_root().and_then(|root| self.m.follows.get(root)).is_some_and(|f| f.following())
+        self.thread_root().is_some_and(|root| self.m.read().follows.get(&root).is_some_and(|f| f.following()))
     }
 
     /// The header's Follow: follow the open thread, or stop (the GPUI app's
@@ -169,7 +171,7 @@ impl Teams {
     /// gate: an observer's is held, the notice saying so, and nothing
     /// changes here either. A failure puts the button back.
     pub fn toggle_thread_follow(&mut self) {
-        let (Some(channel), Some(root)) = (self.open_id(Pane::Main).map(str::to_owned), self.thread_root().map(str::to_owned)) else { return };
+        let (Some(channel), Some(root)) = (self.open_id(Pane::Main), self.thread_root()) else { return };
         let following = self.thread_followed();
         let what = if following { "Unfollowing a thread" } else { "Following a thread" };
         let (asked, back) = (root.clone(), root.clone());
@@ -190,8 +192,7 @@ impl Teams {
     }
 
     fn set_follow(&mut self, root: &str, following: bool) {
-        let entry = self.m.follows.entry(root.to_owned()).or_default();
-        entry.state = if following { "explicitFollow".into() } else { "none".into() };
+        self.m.write().follows.entry(root.to_owned()).or_default().state = if following { "explicitFollow".into() } else { "none".into() };
     }
 
     /// Opening a thread we follow marks its replies read, as the official
@@ -200,25 +201,25 @@ impl Teams {
     /// (an observer), it isn't asked for, and the thread stays as the
     /// service has it.
     pub fn mark_thread_read_if_followed(&mut self, root: &str) {
-        let Some(channel) = self.open_id(Pane::Main).map(str::to_owned) else { return };
-        let latest = self.m.panes[Pane::Main.ix()]
+        let Some(channel) = self.open_id(Pane::Main) else { return };
+        let latest = self.m.read().panes[Pane::Main.ix()]
             .conv
             .as_ref()
             .and_then(|c| c.threads.get(root))
             .and_then(|replies| replies.iter().filter_map(|m| m.id.parse::<i64>().ok()).max())
             .unwrap_or(0);
-        let Some(follow) = self.m.follows.get(root) else { return };
-        if !follow.following() || latest == 0 || follow.read_until >= latest {
+        let Some((following, read_until)) = self.m.read().follows.get(root).map(|f| (f.following(), f.read_until)) else { return };
+        if !following || latest == 0 || read_until >= latest {
             return;
         }
         if !self.svc.permits(Change::Other) {
             log::debug!("thread {root}: its replies aren't marked read (this copy doesn't change the service)");
             return;
         }
-        if let Some(f) = self.m.follows.get_mut(root) {
+        if let Some(f) = self.m.write().follows.get_mut(root) {
             f.read_until = latest;
         }
-        if let Some(f) = self.m.activity.followed.iter_mut().find(|f| f.root_id == root) {
+        if let Some(f) = self.m.write().activity.followed.iter_mut().find(|f| f.root_id == root) {
             f.unread = false;
         }
         let root = root.to_owned();
@@ -242,7 +243,7 @@ impl Teams {
     /// The panel's drag ended: its width is kept as a setting is, the
     /// moment it ends (the GPUI app's `panel_resize_ended`).
     pub fn thread_drag_ended(&mut self) {
-        self.m.prefs.thread_panel_w = self.ui.thread_w;
+        self.m.write().prefs.thread_panel_w = self.ui.thread_w;
         self.prefs_changed();
     }
 }
@@ -260,10 +261,10 @@ pub fn chat_area(s: &Teams, area_w: f32) -> El {
     let main = col().key("chat-main").grow(1.0).min_w(0.0).h_full().child(transcript::view(s, Pane::Main));
     let area = match s.thread_root() {
         None => area.child(main),
-        Some(root) if takes_the_area(area_w, s.ui.thread_w) => area.child(covered(main)).child(panel(s, root, area_w, Placement::Whole, &t).pin(Some(0.0), Some(0.0), None, Some(0.0))),
+        Some(root) if takes_the_area(area_w, s.ui.thread_w) => area.child(covered(main)).child(panel(s, &root, area_w, Placement::Whole, &t).pin(Some(0.0), Some(0.0), None, Some(0.0))),
         Some(root) => {
             let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
-            area.child(main).child(panel(s, root, s.ui.thread_w, Placement::Beside { cap }, &t))
+            area.child(main).child(panel(s, &root, s.ui.thread_w, Placement::Beside { cap }, &t))
         }
     };
     // The same tree whatever is over it (rune's nodes are known by their

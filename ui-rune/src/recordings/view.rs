@@ -33,7 +33,7 @@ pub fn view(s: &Teams, width: f32) -> El {
         return recording(s, e, width, &t);
     }
     if r.entries.is_empty() {
-        let note = if s.m.prefs.record_calls {
+        let note = if s.m.read().prefs.record_calls {
             "The next call you join is recorded here."
         } else {
             "Turn on \"Record calls on this computer\" in Settings > Calls, and the calls you join land here."
@@ -80,7 +80,7 @@ fn card(s: &Teams, e: &Entry, t: &Look) -> El {
     };
     let share = Pic::Local(e.dir.join("share.png").to_string_lossy().into_owned());
     let mut picture = col().w_full().h(140.0).center().fill(t.canvas);
-    picture = match s.m.media.picture(&share) {
+    picture = match s.m.read().media.picture(&share) {
         Some(p) => picture.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
         None => picture.child(icon(&icons::MIC, 28.0).color(t.ghost)),
     };
@@ -171,7 +171,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let tiles: Vec<El> = tiles.iter().enumerate().map(|(n, tile)| tile_view(s, n, tile, &layout, t)).collect();
     stage = stage.child(grid(tiles, layout.cols)).on_press(|s: &mut Teams| s.toggle_video());
     let controls = match (player, &r.player_error) {
-        (Some(v), _) => crate::video::controls(v.shown, false, s.m.prefs.video_volume, t),
+        (Some(v), _) => crate::video::controls(v.shown, false, s.m.read().prefs.video_volume, t),
         (None, Some((_, why))) => col().px(18.0).py(12.0).child(text(format!("Cannot play this recording: {why}")).key("rec-error").font(NOTE).color(t.danger).wrap().w_full()),
         (None, None) => col(),
     };
@@ -197,7 +197,7 @@ fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El
         (Some(cues), _) => {
             for (n, cue) in cues.iter().enumerate() {
                 let lit = current == Some(n);
-                let version = (&cue.start, &cue.speaker, &cue.text, lit, t.rev, s.m.media.len());
+                let version = (&cue.start, &cue.speaker, &cue.text, lit, t.rev, s.m.read().media.len());
                 list = list.child(memo(format!("rec-cue-{n}"), version, || cue_row(s, n, cue, lit, t)));
             }
         }
@@ -292,7 +292,7 @@ fn grid(tiles: Vec<El>, cols: usize) -> El {
 /// `call_tile`, with no video: a recording has none). Keyed by its place,
 /// not the name it shows.
 fn tile_view(s: &Teams, n: usize, tile: &Tile, layout: &Layout, t: &Look) -> El {
-    let picture = tile.user_id.as_ref().and_then(|id| s.m.media.picture(&Pic::Avatar(id.clone())));
+    let picture = tile.user_id.as_ref().and_then(|id| s.m.read().media.picture(&Pic::Avatar(id.clone())));
     let avatar = crate::avatar::person(&tile.name, tile.user_id.as_deref().unwrap_or(&tile.name), picture.as_ref(), layout.avatar);
     let font = if layout.small { TILE_NAME_SMALL } else { TILE_NAME };
     let mut label = row().max_w(layout.w - 12.0).px(6.0).gap(4.0).items_center().child(t.name(&tile.name).font(font).color(t.text).truncate().shrink().min_w(0.0));

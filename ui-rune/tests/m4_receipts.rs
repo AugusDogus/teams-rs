@@ -20,7 +20,7 @@ fn id(s: &str) -> i64 {
 
 fn opened(chat: &str, prepare: impl FnOnce(&mut Teams)) -> Runtime<Teams> {
     let mut s = fixtures();
-    s.m.me = testing::fixture_me();
+    s.m.write().me = testing::fixture_me();
     prepare(&mut s);
     s.open(Pane::Main, chat, None);
     let mut rt = testing::runtime(s);
@@ -70,7 +70,7 @@ fn our_newest_message_says_sent_then_seen_and_the_newest_they_saw_keeps_its_seen
 #[test]
 fn where_the_gpui_app_saw_them_read_to_is_taken_at_open() {
     let mut rt = opened(MIRA, |s| {
-        s.m.read_horizons.insert(MIRA.to_owned(), id(MINE[2]));
+        s.m.write().read_horizons.insert(MIRA.to_owned(), id(MINE[2]));
     });
     assert_eq!(label(&mut rt, MINE[2]).as_deref(), Some("Seen"));
 }
@@ -79,7 +79,7 @@ fn where_the_gpui_app_saw_them_read_to_is_taken_at_open() {
 fn a_groups_seen_lists_who_read_it_while_the_pointer_is_on_it() {
     let mut rt = opened(DESIGN_REVIEW, |s| {
         for (who, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
-            s.m.sidebar.names.insert(who.to_owned(), name.to_owned());
+            s.m.write().sidebar.names.insert(who.to_owned(), name.to_owned());
         }
     });
     let behind = (id(MINE_IN_REVIEW) - 1).to_string();

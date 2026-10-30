@@ -19,19 +19,21 @@ const MCP_AUTH: &str = r#"{"clients":[],"agents":[
 /// agents beside the cache.
 pub fn base() -> Teams {
     let mut s = crate::scenes::fixtures();
-    s.m.me = crate::testing::fixture_me();
+    s.m.write().me = crate::testing::fixture_me();
     if let Cache::Fixtures(files) = &mut s.svc.cache {
         files.insert(super::agents::FILE.to_owned(), MCP_AUTH.to_owned());
     }
-    let p = &mut s.m.prefs;
-    p.imported_themes.push(teams_model::theme::ImportedTheme {
-        id: "imported:fx-night".into(),
-        name: "Fixture Night".into(),
-        dark: true,
-        colors: [("background", "#1e1e2e"), ("foreground", "#cdd6f4"), ("primary", "#89b4fa"), ("sidebar", "#181825")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
-    });
-    p.mic_device = Some(crate::prefs::PreferredDevice { id: "fx-usb-mic".into(), name: "Fixture USB Microphone".into() });
-    p.contrast = 115;
+    {
+        let p = &mut s.m.write().prefs;
+        p.imported_themes.push(teams_model::theme::ImportedTheme {
+            id: "imported:fx-night".into(),
+            name: "Fixture Night".into(),
+            dark: true,
+            colors: [("background", "#1e1e2e"), ("foreground", "#cdd6f4"), ("primary", "#89b4fa"), ("sidebar", "#181825")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+        });
+        p.mic_device = Some(crate::prefs::PreferredDevice { id: "fx-usb-mic".into(), name: "Fixture USB Microphone".into() });
+        p.contrast = 115;
+    }
     s
 }
 

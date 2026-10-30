@@ -26,8 +26,11 @@ impl Teams {
             self.hold("Joining a meeting", why);
             return;
         }
-        let Some(live) = self.m.call.live_meeting.clone() else { return self.start_call(url, None) };
-        let attached = self.m.call.peeking.as_deref() == Some(live.call_id.as_str()) && self.m.call.dialer.as_ref().is_some_and(|d| d.peeked().attached);
+        let Some(live) = self.m.read().call.live_meeting.clone() else { return self.start_call(url, None) };
+        let attached = {
+            let m = self.m.read();
+            m.call.peeking.as_deref() == Some(live.call_id.as_str()) && m.call.dialer.as_ref().is_some_and(|d| d.peeked().attached)
+        };
         match live.conversation_url.filter(|_| attached) {
             Some(conversation_url) => {
                 let title = self.call_name(url);
@@ -44,18 +47,29 @@ impl Teams {
     /// its messages changed, its clock ticking each second while there is
     /// one, a peek attached to its call. Whether the top bar changes.
     pub fn sync_live_meeting(&mut self) -> bool {
-        let pane = &self.m.panes[Pane::Main.ix()];
-        if self.m.call.live_meeting_rev == Some(pane.rev) {
+        let rev = self.m.read().panes[Pane::Main.ix()].rev;
+        if self.m.read().call.live_meeting_rev == Some(rev) {
             return false;
         }
-        self.m.call.live_meeting_rev = Some(pane.rev);
-        let messages = pane.conv.as_ref().map(|c| c.messages()).unwrap_or_default();
-        let live = live_call(messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))));
-        let mut changed = live != self.m.call.live_meeting;
-        self.m.call.live_meeting = live;
+        let mut changed = {
+            let mut g = self.m.write();
+            let m = &mut *g;
+            m.call.live_meeting_rev = Some(rev);
+            let messages = m.panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or_default();
+            let live = live_call(messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))));
+            let changed = live != m.call.live_meeting;
+            m.call.live_meeting = live;
+            changed
+        };
         changed |= self.sync_meeting_peek();
-        if self.m.call.live_meeting.is_some() && !self.m.call.meeting_ticking {
-            self.m.call.meeting_ticking = true;
+        let start_clock = {
+            let mut g = self.m.write();
+            let m = &mut *g;
+            let start = m.call.live_meeting.is_some() && !m.call.meeting_ticking;
+            m.call.meeting_ticking |= start;
+            start
+        };
+        if start_clock {
             changed |= self.tick_meeting_clock();
         }
         changed
@@ -67,34 +81,38 @@ impl Teams {
     /// its Join joins with. Only where calls are joined. Whether the
     /// header's people changed.
     fn sync_meeting_peek(&mut self) -> bool {
-        let wanted = match (&self.m.call.live_meeting, self.open_id(Pane::Main)) {
-            (Some(live), Some(conv)) if self.call_held().is_none() => live.conversation_url.as_ref().map(|url| PeekAt {
+        let (open, joins) = (self.open_id(Pane::Main), self.call_held().is_none());
+        let mut g = self.m.write();
+        let m = &mut *g;
+        let wanted = match (&m.call.live_meeting, open) {
+            (Some(live), Some(conv)) if joins => live.conversation_url.as_ref().map(|url| PeekAt {
                 call_id: live.call_id.clone(),
                 conversation_url: url.clone(),
-                thread_id: conv.to_owned(),
-                organizer_id: self.m.sidebar.find(conv).and_then(|c| c.meeting_organizer_id.clone()),
+                organizer_id: m.sidebar.find(&conv).and_then(|c| c.meeting_organizer_id.clone()),
+                thread_id: conv,
             }),
             _ => None,
         };
-        if wanted.as_ref().map(|w| &w.call_id) == self.m.call.peeking.as_ref() {
+        if wanted.as_ref().map(|w| &w.call_id) == m.call.peeking.as_ref() {
             return false;
         }
-        self.m.call.peeking = wanted.as_ref().map(|w| w.call_id.clone());
-        if let Some(dialer) = &self.m.call.dialer {
+        m.call.peeking = wanted.as_ref().map(|w| w.call_id.clone());
+        if let Some(dialer) = &m.call.dialer {
             dialer.peek(wanted);
         }
-        !std::mem::take(&mut self.m.call.meeting_roster).is_empty()
+        !std::mem::take(&mut m.call.meeting_roster).is_empty()
     }
 
     /// The running meeting's clock, each second while there is one, and
     /// who its peek sees in its call. Whether the header's people changed.
     pub fn tick_meeting_clock(&mut self) -> bool {
-        let Some(live) = &self.m.call.live_meeting else {
-            self.m.call.meeting_ticking = false;
+        let started = self.m.read().call.live_meeting.as_ref().map(|live| live.started_ms);
+        let Some(started_ms) = started else {
+            self.m.write().call.meeting_ticking = false;
             return false;
         };
-        let elapsed = (chrono::Utc::now().timestamp_millis() - live.started_ms).max(0) / 1000;
-        self.m.call.meeting_clock.set(teams_model::call::meeting_clock(elapsed));
+        let elapsed = (chrono::Utc::now().timestamp_millis() - started_ms).max(0) / 1000;
+        self.m.read().call.meeting_clock.set(teams_model::call::meeting_clock(elapsed));
         let at = self.ui.clock.now() + 1.0;
         self.ui.timers.arm(at, Timer::MeetingClock);
         self.read_meeting_peek()
@@ -104,18 +122,23 @@ impl Teams {
     /// ended is let go (the next change to the chat attaches again).
     /// Whether that changed.
     fn read_meeting_peek(&mut self) -> bool {
-        let Some(dialer) = self.m.call.dialer.as_ref().filter(|_| self.m.call.peeking.is_some()) else { return false };
-        let peeked = dialer.peeked();
-        if peeked.ended {
-            dialer.peek(None);
-            self.m.call.peeking = None;
-        }
-        let roster: Vec<Participant> = if peeked.ended { Vec::new() } else { peeked.roster.into_iter().filter(|p| p.active).collect() };
-        if roster == self.m.call.meeting_roster {
-            return false;
-        }
-        let faces: Vec<String> = roster.iter().take(2).filter_map(|p| p.user_id().map(str::to_owned)).collect();
-        self.m.call.meeting_roster = roster;
+        let faces = {
+            let mut g = self.m.write();
+            let m = &mut *g;
+            let Some(dialer) = m.call.dialer.as_ref().filter(|_| m.call.peeking.is_some()) else { return false };
+            let peeked = dialer.peeked();
+            if peeked.ended {
+                dialer.peek(None);
+                m.call.peeking = None;
+            }
+            let roster: Vec<Participant> = if peeked.ended { Vec::new() } else { peeked.roster.into_iter().filter(|p| p.active).collect() };
+            if roster == m.call.meeting_roster {
+                return false;
+            }
+            let faces: Vec<String> = roster.iter().take(2).filter_map(|p| p.user_id().map(str::to_owned)).collect();
+            m.call.meeting_roster = roster;
+            faces
+        };
         for face in faces {
             self.want_picture(&crate::media::Pic::Avatar(face));
         }

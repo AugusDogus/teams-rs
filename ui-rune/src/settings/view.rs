@@ -45,7 +45,7 @@ pub fn window(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size:
         .child(sidebar(s, page, t, height))
         .child(content(s, page, t, body))
         .child(crate::view::resize_handle(sidebar_w));
-    let whole = match crate::status::view(&s.m.status) {
+    let whole = match crate::status::view(&s.m.read().status) {
         None => page_row.h_full(),
         Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(page_row.grow(1.0).min_h(0.0)).child(bar),
     };
@@ -213,7 +213,7 @@ pub(super) fn section(t: &Look, label: &str) -> El {
 /// colour when on, its knob sliding to its new rest on a flip.
 pub(super) fn switch(s: &Teams, toggle: Toggle, t: &Look) -> El {
     const TRAVEL: f32 = 16.0;
-    let on = toggle.get(&s.m.prefs);
+    let on = toggle.get(&s.m.read().prefs);
     let key = toggle.key();
     let knob = el().key(format!("{key}-knob")).size(14.0, 14.0).radius(7.0).fill(if on { t.on_inverse } else { t.tertiary }).ml(if on { TRAVEL } else { 0.0 });
     // The GPUI app's 2 points of padding inside its 1 point border, which
@@ -245,7 +245,7 @@ fn slider_colors(dark: bool) -> (rune::Color, rune::Color) {
 /// puts the value back.
 pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
     const W: f32 = 150.0;
-    let value = dial.get(&s.m.prefs);
+    let value = dial.get(&s.m.read().prefs);
     let (lo, hi, _, default) = dial.range();
     let fraction = f32::from(value.saturating_sub(lo)) / f32::from(hi - lo);
     let (bar, thumb) = slider_colors(t.dark);
@@ -290,7 +290,7 @@ pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
         .child(knob)
         .on_drag(move |s: &mut Teams, d: &mut rune::Drag, _: &mut Tx| match d.phase {
             Phase::Down => {
-                d.data = f32::from(dial.get(&s.m.prefs));
+                d.data = f32::from(dial.get(&s.m.read().prefs));
                 s.set_dial(dial, dial.at(d.x / d.w.max(1.0)));
             }
             Phase::Move => s.set_dial(dial, dial.at(d.x / d.w.max(1.0))),
@@ -408,7 +408,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         ],
     );
     let none_yet = "None yet. Add http://127.0.0.1:7325/mcp to an agent (Claude Code, Codex, opencode) and sign in from there: a card in teams-client asks whether to let it in.";
-    let rows = if !s.m.prefs.mcp_server {
+    let rows = if !s.m.read().prefs.mcp_server {
         vec![note_row(t, "agents-note", "The server is off in teams-client's settings. The agents already let in keep their access for when it is on again.")]
     } else {
         match &s.ui.settings.agents {

@@ -39,12 +39,12 @@ fn our_message_that_is_only_a_quote_is_as_wide_as_its_text() {
     });
     let mut s = testing::fixtures();
     // T3 Code's t3-chat, whose bubble text and body text differ.
-    s.m.prefs = serde_json::from_str(r#"{"theme":"Dark","dark_theme":"builtin:t3-chat:dark"}"#).unwrap_or_else(|e| panic!("{e}"));
+    s.m.write().prefs = serde_json::from_str(r#"{"theme":"Dark","dark_theme":"builtin:t3-chat:dark"}"#).unwrap_or_else(|e| panic!("{e}"));
     s.open(Pane::Main, testing::DESIGN_REVIEW, None);
-    if let Some(conv) = s.m.panes[0].conv.as_mut() {
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut() {
         conv.history = History::Known(vec![serde_json::from_value(message).expect("a message")]);
     }
-    s.m.panes[0].rev += 1;
+    s.m.write().panes[0].rev += 1;
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     let bubble = bubble(&rt, "1700000000000").unwrap_or_else(|| panic!("no bubble"));
@@ -71,12 +71,12 @@ fn at_the_smallest_window_every_bubble_stays_inside_the_transcript() {
     let size = testing::min_size().unwrap_or((720.0, 480.0));
     let mut rt = testing::runtime_sized(s, size);
     settle(&mut rt);
-    let ids: Vec<String> = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
-    assert_eq!(rt.state.open_id(Pane::Main), Some(SHOWCASE));
+    let ids: Vec<String> = rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(SHOWCASE));
     let mut checked = 0;
     for id in &ids {
         // A picture keeps its size (380 pt at most), as the GPUI app's does.
-        if rt.state.m.panes[0].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == *id && !m.images.is_empty())) {
+        if rt.state.m.read().panes[0].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == *id && !m.images.is_empty())) {
             continue;
         }
         reveal(&mut rt, id);

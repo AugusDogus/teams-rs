@@ -69,12 +69,13 @@ fn the_card_asks_of_the_first_agent_waiting_and_its_buttons_answer() {
 fn the_window_answers_from_its_sidebar_as_the_gpui_app_does() {
     let mut s = testing::notes();
     // Muted here, for good: the agent is told it is muted.
-    s.m.prefs.mutes.insert(DESIGN_REVIEW.to_owned(), None);
+    s.m.write().prefs.mutes.insert(DESIGN_REVIEW.to_owned(), None);
     let (reply, mut chats) = oneshot::channel();
     s.answer_mcp(AppQuery::ListChats { reply });
     let chats = chats.try_recv().expect("answered at once");
     let order: Vec<&str> = chats.iter().map(|c| c.id.as_str()).collect();
-    let sidebar: Vec<&str> = s.m.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&s.m.sidebar.recent).map(|c| c.id.as_str()).collect();
+    let model = s.m.read();
+    let sidebar: Vec<&str> = model.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&model.sidebar.recent).map(|c| c.id.as_str()).collect();
     assert_eq!(order, sidebar, "the sections' chats, then Recent");
     let review = chats.iter().find(|c| c.id == DESIGN_REVIEW).expect("listed");
     assert!(review.muted && review.kind == "chat");
@@ -83,7 +84,7 @@ fn the_window_answers_from_its_sidebar_as_the_gpui_app_does() {
     let (reply, mut teams) = oneshot::channel();
     s.answer_mcp(AppQuery::ListTeams { reply });
     let teams = teams.try_recv().expect("answered at once");
-    assert_eq!(teams.len(), s.m.sidebar.teams.len());
+    assert_eq!(teams.len(), s.m.read().sidebar.teams.len());
     assert!(teams.iter().flat_map(|t| &t.channels).all(|c| c.kind == "channel"));
     let (reply, mut group) = oneshot::channel();
     s.answer_mcp(AppQuery::ChannelGroup { channel_id: NOTES.to_owned(), reply });
@@ -293,7 +294,8 @@ fn a_test_copys_server_signs_an_agent_in_through_the_card_and_answers_list_chats
     assert!(card_answered, "the sign-in waited on the card");
     let chats: serde_json::Value = serde_json::from_str(&text).expect("the chats as JSON");
     let ids: Vec<&str> = chats.as_array().expect("a list").iter().filter_map(|c| c["id"].as_str()).collect();
-    let sidebar: Vec<&str> = rt.state.m.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&rt.state.m.sidebar.recent).map(|c| c.id.as_str()).collect();
+    let model = rt.state.m.read();
+    let sidebar: Vec<&str> = model.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&model.sidebar.recent).map(|c| c.id.as_str()).collect();
     assert_eq!(ids, sidebar, "the window's sidebar, as list_chats tells it");
     assert_eq!(ids.first(), Some(&DESIGN_REVIEW));
 

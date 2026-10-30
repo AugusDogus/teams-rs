@@ -77,12 +77,12 @@ impl Teams {
     /// conversation: the card goes at once and the service is told; where
     /// this copy may not write, nothing changes and the toast says so.
     pub fn remove_link_preview(&mut self, pane: Pane, msg_id: &str, url: &str) {
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
+        let Some(conv) = self.open_id(pane) else { return };
         if self.message_write(&conv) == MessageWrite::ReadOnly {
             self.refused_here("Preview not removed");
             return;
         }
-        let p = &mut self.m.panes[pane.ix()];
+        let p = &mut self.m.write().panes[pane.ix()];
         let Some(History::Known(messages)) = p.conv.as_mut().map(|c| &mut c.history) else { return };
         let Some(msg) = messages.iter_mut().find(|m| m.id == msg_id) else { return };
         let Some(updated) = msg.links_raw.as_deref().and_then(|raw| without_preview(raw, url)) else { return };

@@ -17,7 +17,7 @@ use crate::sync::{ConvNet, SyncState};
 pub const RECENT_PAGE: usize = 20;
 
 pub struct Teams {
-    pub m: Model,
+    pub m: crate::host::Shared,
     pub ui: WinUi,
     pub svc: Services,
 }
@@ -261,7 +261,7 @@ impl Teams {
         let compose = crate::composer::ComposeModel::from_cache(&cache);
         let emoji = crate::reactions::EmojiBook::from_cache(&cache);
         let mut s = Teams {
-            m: Model {
+            m: crate::host::Shared::new(Model {
                 me: Me::default(),
                 prefs,
                 prefs_file,
@@ -284,7 +284,7 @@ impl Teams {
                 reminders: Default::default(),
                 previews: Default::default(),
                 call: Default::default(),
-            },
+            }),
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
                 focused: false,
@@ -332,8 +332,8 @@ impl Teams {
     /// signed in as `me`, reading the service through `online` once its
     /// network starts (after the first frame).
     pub fn online(mut self, me: Me, online: crate::services::Online) -> Teams {
-        self.m.me = me;
-        self.m.status = match &online.role {
+        self.m.write().me = me;
+        self.m.write().status = match &online.role {
             Role::Observer { live_refused } => Status::Observer(Link { live_refused: live_refused.clone(), ..Link::default() }),
             Role::Live => Status::Live(Link::default()),
         };
@@ -344,7 +344,7 @@ impl Teams {
     /// This window drawn on screen: its pictures wake it as they decode
     /// (`wake`), and its clock follows the wall between frames.
     pub fn windowed(mut self, wake: rune::Waker) -> Teams {
-        self.m.media = crate::media::Media::new(wake.clone(), self.svc.cache.images_dir(), crate::media::Limits::DEFAULT);
+        self.m.write().media = crate::media::Media::new(wake.clone(), self.svc.cache.images_dir(), crate::media::Limits::DEFAULT);
         self.ui.clock = crate::timers::Clock::wall();
         // The calendar on the system's clock, and the reminders' dev hook.
         self.ui.cal = crate::calendar::CalUi::system();
@@ -370,11 +370,11 @@ impl Teams {
     /// (a person's new 1:1, a found message's chat).
     pub fn select_titled(&mut self, pane: Pane, id: &str, title: Option<String>, tx: &mut Tx) {
         self.focus_composer(pane);
-        if self.open_id(pane) == Some(id) {
+        if self.open_id(pane).as_deref() == Some(id) {
             return;
         }
         self.open(pane, id, title);
-        if self.m.sidebar.set_unread(id, false) {
+        if self.m.write().sidebar.set_unread(id, false) {
             self.refresh_sidebar();
         }
         self.load_messages(pane, false);
@@ -387,13 +387,13 @@ impl Teams {
     /// `title`, else the id. The composer keeps the chat left's draft and
     /// takes this one's.
     pub fn open(&mut self, pane: Pane, id: &str, title: Option<String>) {
-        if pane == Pane::Main && self.open_id(Pane::Main) != Some(id) {
+        if pane == Pane::Main && self.open_id(Pane::Main).as_deref() != Some(id) {
             self.main_conv_left();
         }
         // Opening the chat answers its notification.
         self.dismiss_notification(id);
         self.stash_composer(pane);
-        let sidebar_title = self.m.sidebar.title_of(id).map(str::to_owned);
+        let sidebar_title = self.m.read().sidebar.title_of(id).map(str::to_owned);
         let title = [sidebar_title, title].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());
         let history = match self.svc.cache.load::<Vec<MessageVm>>(&Cache::messages_file(id)) {
             Some(messages) => History::Known(messages),
@@ -401,11 +401,14 @@ impl Teams {
         };
         let threads = self.svc.cache.load(&Cache::threads_file(id)).unwrap_or_default();
         // Opened unread: where it was read to, for the "New messages" line.
-        let unread_after = self.m.sidebar.find(id).filter(|c| c.unread).and_then(|c| c.read_until);
-        let reads = crate::transcript::Reads { until: self.m.read_horizons.get(id).copied(), ..Default::default() };
-        let p = &mut self.m.panes[pane.ix()];
-        p.conv = Some(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default(), unread_after, reads });
-        p.rev += 1;
+        let unread_after = self.m.read().sidebar.find(id).filter(|c| c.unread).and_then(|c| c.read_until);
+        let reads = crate::transcript::Reads { until: self.m.read().read_horizons.get(id).copied(), ..Default::default() };
+        {
+            let mut m = self.m.write();
+            let p = &mut m.panes[pane.ix()];
+            p.conv = Some(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default(), unread_after, reads });
+            p.rev += 1;
+        }
         self.ui.at_bottom[pane.ix()] = true;
         // A jump into the conversation left goes with it, and its flash,
         // and its "Seen by" list.
@@ -416,8 +419,8 @@ impl Teams {
     }
 
     /// The conversation open in `pane`, if any.
-    pub fn open_id(&self, pane: Pane) -> Option<&str> {
-        self.m.panes[pane.ix()].conv.as_ref().map(|c| c.id.as_str())
+    pub fn open_id(&self, pane: Pane) -> Option<String> {
+        self.m.read().open_id(pane).map(str::to_owned)
     }
 
     /// The panes showing conversation `id`, the thread pane counting when
@@ -430,8 +433,8 @@ impl Teams {
 
     /// Open or close a section (`default` open) or team (`default` closed).
     pub fn toggle(&mut self, key: &str, default: bool) {
-        let open = self.m.sidebar.expanded.get(key).copied().unwrap_or(default);
-        self.m.sidebar.expanded.insert(key.to_owned(), !open);
+        let open = self.m.read().sidebar.expanded.get(key).copied().unwrap_or(default);
+        self.m.write().sidebar.expanded.insert(key.to_owned(), !open);
         self.refresh_sidebar();
     }
 
@@ -442,7 +445,9 @@ impl Teams {
     }
 
     pub fn refresh_sidebar(&mut self) {
-        self.m.sidebar.refresh(self.ui.recent_shown, self.ui.shell.filter_text(), &self.m.prefs);
+        let mut m = self.m.write();
+        let m = &mut *m;
+        m.sidebar.refresh(self.ui.recent_shown, self.ui.shell.filter_text(), &m.prefs);
     }
 
     /// The window gained or lost the keyboard focus: the live copy tells
@@ -453,8 +458,20 @@ impl Teams {
         let was = std::mem::replace(&mut self.ui.focused, focused);
         self.report_activity(false);
         if focused && !was && let Some(open) = self.open_id(Pane::Main) {
-            self.dismiss_notification(open);
+            self.dismiss_notification(&open);
         }
+    }
+}
+
+impl Model {
+    /// The conversation open in `pane`, if any.
+    pub fn open_id(&self, pane: Pane) -> Option<&str> {
+        self.panes[pane.ix()].conv.as_ref().map(|c| c.id.as_str())
+    }
+
+    /// What `pane` has open, to change.
+    pub fn conv_mut(&mut self, pane: Pane) -> Option<&mut OpenConv> {
+        self.panes[pane.ix()].conv.as_mut()
     }
 }
 

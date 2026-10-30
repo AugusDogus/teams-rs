@@ -21,8 +21,9 @@ use crate::state::{Pane, Teams};
 
 pub fn view(s: &Teams, t: &Look) -> El {
     let shell = &s.ui.shell;
+    let model = s.m.read();
     let chat = match shell.view {
-        AppView::Chat => s.m.panes[Pane::Main.ix()].conv.as_ref(),
+        AppView::Chat => model.panes[Pane::Main.ix()].conv.as_ref(),
         _ => None,
     };
     let title = match shell.view {
@@ -40,7 +41,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     // The calendar's title keeps its width beside its controls.
     let (title, extra) = match shell.view {
         AppView::Calendar => (title, Some(crate::calendar::toolbar::controls(s, t))),
-        _ => (title.truncate().shrink(), chat.and_then(|c| s.m.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t))),
+        _ => (title.truncate().shrink(), chat.and_then(|c| model.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t))),
     };
     let heading = row().grow(1.0).min_w(0.0).h_full().items_center().window_drag().child(title).children(extra);
     let expand = shell.collapsed.then(|| {
@@ -56,11 +57,12 @@ pub fn view(s: &Teams, t: &Look) -> El {
 /// chat, a person's presence and buttons, a channel's Files, a group's
 /// member count.
 fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
-    if chat.user_id.as_deref().is_some_and(|u| !s.m.me.id.is_empty() && u == s.m.me.id) {
+    let model = s.m.read();
+    if chat.user_id.as_deref().is_some_and(|u| !model.me.id.is_empty() && u == model.me.id) {
         return None;
     }
     if let Some(id) = &chat.user_id {
-        let availability = s.m.people.of(id);
+        let availability = model.people.of(id);
         let presence = row()
             .key("dm-presence")
             .gap(6.0)
@@ -73,7 +75,7 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
         let add = small_button("dm-add-people-btn", &icons::USERS, t).on_press(move |s: &mut Teams| s.open_add_people(&conv));
         return Some(row().ml(10.0).gap(6.0).items_center().child(presence).child(call).child(add));
     }
-    if chat.group_id.is_some() && s.m.sidebar.team_of(&chat.id).is_some() {
+    if chat.group_id.is_some() && model.sidebar.team_of(&chat.id).is_some() {
         let files = labelled("channel-files-btn", &icons::FILE, 13.0, "Files".to_owned(), t).on_press(|s: &mut Teams| s.toggle_channel_files());
         return Some(if s.ui.files.is_some() { files.fill(t.sidebar_item) } else { files });
     }
@@ -85,12 +87,12 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
     // in it (the first two faces and the count, from the peek, as the
     // official header shows) and a Join (the pre-join screen, not the
     // call itself).
-    let join = s.m.call.live_meeting.as_ref().and(chat.meeting_join_url.clone()).map(|url| {
-        let clock = text(s.m.call.meeting_clock.get().to_string()).key("meeting-clock").font(look::SMALL).color(t.tertiary).min_w(52.0).live_text(&s.m.call.meeting_clock);
-        let in_call = &s.m.call.meeting_roster;
+    let join = model.call.live_meeting.as_ref().and(chat.meeting_join_url.clone()).map(|url| {
+        let clock = text(model.call.meeting_clock.get().to_string()).key("meeting-clock").font(look::SMALL).color(t.tertiary).min_w(52.0).live_text(&model.call.meeting_clock);
+        let in_call = &model.call.meeting_roster;
         let faces = row().key("meeting-faces").items_center().children(in_call.iter().take(2).enumerate().map(|(i, p)| {
             let id = p.user_id().unwrap_or(&p.id);
-            let picture = p.user_id().and_then(|u| s.m.media.picture(&crate::media::Pic::Avatar(u.to_owned())));
+            let picture = p.user_id().and_then(|u| model.media.picture(&crate::media::Pic::Avatar(u.to_owned())));
             let face = crate::avatar::person(&p.name, id, picture.as_ref(), 24.0);
             if i > 0 { face.ml(-8.0) } else { face }
         }));

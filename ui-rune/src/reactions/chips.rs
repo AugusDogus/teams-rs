@@ -110,14 +110,15 @@ impl Teams {
     /// Who reacted with `key` to message `msg` of `pane`'s conversation,
     /// by id and name: us as "You".
     pub fn reacted(&self, pane: Pane, msg: &str, key: &str) -> Vec<(String, String)> {
-        let messages = self.m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
+        let model = self.m.read();
+        let messages = model.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
         let Some(ids) = messages.iter().find(|m| m.id == msg).and_then(|m| m.reaction_users.get(key)) else { return Vec::new() };
-        if !ids.iter().any(|id| *id != self.m.me.id) {
+        if !ids.iter().any(|id| *id != model.me.id) {
             return Vec::new();
         }
         ids.iter()
             .map(|id| {
-                let name = if *id == self.m.me.id { "You".to_owned() } else { self.m.sidebar.names.get(id).cloned().unwrap_or_else(|| "Unknown".into()) };
+                let name = if *id == model.me.id { "You".to_owned() } else { model.sidebar.names.get(id).cloned().unwrap_or_else(|| "Unknown".into()) };
                 (id.clone(), name)
             })
             .collect()
@@ -136,10 +137,10 @@ pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     if people.is_empty() {
         return None;
     }
-    let media = &s.m.media;
+    let media = &s.m.read().media;
     let mut list = col()
         .gap(1.0)
-        .child(row().gap(6.0).items_center().px(8.0).pt(4.0).pb(2.0).child(face(&h.key, 14.0, &s.m.emoji, media, t)).child(text(people.len().to_string()).font(LIST_COUNT).color(t.tertiary)));
+        .child(row().gap(6.0).items_center().px(8.0).pt(4.0).pb(2.0).child(face(&h.key, 14.0, &s.m.read().emoji, media, t)).child(text(people.len().to_string()).font(LIST_COUNT).color(t.tertiary)));
     for (id, name) in &people {
         let picture = media.picture(&Pic::Avatar(id.clone()));
         list = list.child(

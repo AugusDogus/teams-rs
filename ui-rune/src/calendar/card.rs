@@ -90,8 +90,9 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
     }
     if rows.time {
         let avatar = (!e.organizer.is_empty()).then(|| {
-            let id = s.m.calendar.organizer_ids.get(&e.organizer);
-            let picture = id.and_then(|id| s.m.media.picture(&Pic::Avatar(id.clone())));
+            let m = s.m.read();
+            let id = m.calendar.organizer_ids.get(&e.organizer);
+            let picture = id.and_then(|id| m.media.picture(&Pic::Avatar(id.clone())));
             avatar::person(&e.organizer, id.map_or(e.organizer.as_str(), String::as_str), picture.as_ref(), 16.0)
         });
         card = card
@@ -282,7 +283,7 @@ impl Teams {
     /// it stays where it was, and the notice says why.
     fn move_event(&mut self, event_id: String, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, what: &'static str) {
         if self.held(Change::Other).is_none() {
-            let c = &mut self.m.calendar;
+            let c = &mut self.m.write().calendar;
             for e in c.events.iter_mut().chain(c.own.iter_mut()).chain(c.shared.iter_mut()).filter(|e| e.id == event_id) {
                 e.start = start.and_local_timezone(chrono::Local).single();
                 e.end = end.and_local_timezone(chrono::Local).single();

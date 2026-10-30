@@ -86,50 +86,57 @@ impl Teams {
     /// (from another device) aren't shown. Whether an open chat's line
     /// changed.
     pub fn note_typing(&mut self, conv: &str, mri: &str, name: &str, active: bool) -> bool {
-        if mri == self.m.me.mri() {
+        if mri == self.m.read().me.mri() {
             return false;
         }
         let name = if name.is_empty() {
             let id = mri.strip_prefix("8:orgid:").unwrap_or(mri);
-            self.m.sidebar.names.get(id).cloned().unwrap_or_else(|| "Someone".into())
+            self.m.read().sidebar.names.get(id).cloned().unwrap_or_else(|| "Someone".into())
         } else {
             name.to_owned()
         };
         let now = self.ui.clock.now();
-        let list = self.m.typing.by_conv.entry(conv.to_owned()).or_default();
-        list.retain(|t| t.mri != mri);
-        if active {
-            list.push(Typist { mri: mri.to_owned(), name, since: now });
-            // Draw again once this typist would have timed out.
-            self.ui.timers.arm(now + TYPIST_TIMEOUT + SLACK, Timer::TypingExpiry);
-        }
-        if list.is_empty() {
-            self.m.typing.by_conv.remove(conv);
+        {
+            let mut m = self.m.write();
+            let list = m.typing.by_conv.entry(conv.to_owned()).or_default();
+            list.retain(|t| t.mri != mri);
+            if active {
+                list.push(Typist { mri: mri.to_owned(), name, since: now });
+                // Draw again once this typist would have timed out.
+                self.ui.timers.arm(now + TYPIST_TIMEOUT + SLACK, Timer::TypingExpiry);
+            }
+            if list.is_empty() {
+                m.typing.by_conv.remove(conv);
+            }
         }
         !self.panes_showing(conv).is_empty()
     }
 
     /// A message from someone ends their typing; whether a line changed.
     pub fn typist_sent(&mut self, conv: &str, mri: &str) -> bool {
-        let Some(list) = self.m.typing.by_conv.get_mut(conv) else { return false };
-        let before = list.len();
-        list.retain(|t| t.mri != mri);
-        let changed = list.len() != before;
-        if list.is_empty() {
-            self.m.typing.by_conv.remove(conv);
-        }
+        let changed = {
+            let mut m = self.m.write();
+            let Some(list) = m.typing.by_conv.get_mut(conv) else { return false };
+            let before = list.len();
+            list.retain(|t| t.mri != mri);
+            let changed = list.len() != before;
+            if list.is_empty() {
+                m.typing.by_conv.remove(conv);
+            }
+            changed
+        };
         changed && !self.panes_showing(conv).is_empty()
     }
 
     /// Typists whose last push is older than the timeout at `now` drop
     /// out; whether any did.
     pub fn expire_typists(&mut self, now: f64) -> bool {
-        let before: usize = self.m.typing.by_conv.values().map(Vec::len).sum();
-        for list in self.m.typing.by_conv.values_mut() {
+        let before: usize = self.m.read().typing.by_conv.values().map(Vec::len).sum();
+        for list in self.m.write().typing.by_conv.values_mut() {
             list.retain(|t| now - t.since < TYPIST_TIMEOUT);
         }
-        self.m.typing.by_conv.retain(|_, list| !list.is_empty());
-        let after: usize = self.m.typing.by_conv.values().map(Vec::len).sum();
+        self.m.write().typing.by_conv.retain(|_, list| !list.is_empty());
+        let after: usize = self.m.read().typing.by_conv.values().map(Vec::len).sum();
         before != after
     }
 }

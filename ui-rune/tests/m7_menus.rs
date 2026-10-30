@@ -26,7 +26,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 /// The fixtures signed in, the design review open.
 fn chat() -> Teams {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s
 }
@@ -141,7 +141,7 @@ fn a_held_write_from_a_menu_says_so_once_and_changes_nothing() {
         settle(&mut rt);
         assert!(rt.state.ui.layers.sidebar_menu.is_none(), "the menu closes");
     }
-    assert!(!rt.state.m.sidebar.find(DESIGN_REVIEW).is_some_and(|c| c.muted), "nothing changed here");
+    assert!(!rt.state.m.read().sidebar.find(DESIGN_REVIEW).is_some_and(|c| c.muted), "nothing changed here");
     let notices = testing::keys(&rt, "notice").into_iter().filter(|k| k == "notice").count();
     assert_eq!(notices, 1, "three presses, one notice");
     let text = element(&rt, "notice-text").text.unwrap_or_default();
@@ -153,7 +153,7 @@ fn a_held_write_from_a_menu_says_so_once_and_changes_nothing() {
     tap(&mut rt, "sidebar-menu-read");
     settle(&mut rt);
     assert_eq!(element(&rt, "notice-text").text.unwrap_or_default(), Held::Offline.notice("Marking a chat unread"));
-    assert!(!rt.state.m.sidebar.find(DESIGN_REVIEW).is_some_and(|c| c.unread), "still read");
+    assert!(!rt.state.m.read().sidebar.find(DESIGN_REVIEW).is_some_and(|c| c.unread), "still read");
     assert_eq!(testing::keys(&rt, "notice").into_iter().filter(|k| k == "notice").count(), 1);
 
     // It goes by itself after eight seconds, or at its close button.
@@ -186,7 +186,7 @@ fn a_message_menu_offers_what_the_gpui_apps_does() {
     assert!(rt.find("msg-menu-copy").is_none(), "nothing selected, no Copy");
     assert!(rt.find("msg-menu-open-link").is_none(), "the GPUI app's menu copies the link only");
     tap(&mut rt, "msg-menu-copy-message");
-    let m = rt.state.message_in(Pane::Main, MINE_LINK).cloned().expect("the message");
+    let m = rt.state.message_in(Pane::Main, MINE_LINK).expect("the message");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(rt.state.message_copy_text(&m).as_str()));
     assert!(rt.state.ui.layers.msg_menu.is_none());
 
@@ -304,7 +304,7 @@ fn escape_peels_every_layer_m7_draws_in_the_stacks_order_then_the_palette() {
     let ruth = teams_core::api::models::Person { object_id: "fx-ruth".into(), display_name: "Ruth Mbeki".into(), email: None };
     rt.update(move |s, _| {
         s.open_search();
-        s.m.cards.orgs.insert("fx-lena".to_owned(), Default::default());
+        s.m.write().cards.orgs.insert("fx-lena".to_owned(), Default::default());
         s.open_org_modal("fx-lena", "Lena Hoffmann", teams_rune::OrgTab::Organization);
         s.open_rename_dialog(DESIGN_REVIEW);
         s.open_new_section_dialog(DESIGN_REVIEW);

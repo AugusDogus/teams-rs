@@ -77,7 +77,7 @@ impl Teams {
         if self.ui.shell.view != AppView::Chat || !c.edit.text.trim().is_empty() || matches!(c.context, Context::Edit(_)) {
             return false;
         }
-        let Some(id) = self.m.panes[pane.ix()].conv.as_ref().and_then(|conv| last_editable(conv.messages()).map(|i| conv.messages()[i].id.clone())) else {
+        let Some(id) = self.m.read().panes[pane.ix()].conv.as_ref().and_then(|conv| last_editable(conv.messages()).map(|i| conv.messages()[i].id.clone())) else {
             return false;
         };
         self.start_edit(pane, &id);

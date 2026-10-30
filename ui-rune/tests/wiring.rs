@@ -40,7 +40,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 /// The fixtures signed in, the design review open, its composer focused.
 fn review() -> Runtime<Teams> {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
     shown(s)
@@ -76,7 +76,7 @@ fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
     let mut rt = review();
     menu_on(&mut rt, MINE_IN_REVIEW);
     // Its quick reactions are the hover bar's: the emoji book's top three.
-    let top = rt.state.m.emoji.top();
+    let top = rt.state.m.read().emoji.top();
     assert_eq!(top.len(), 3);
     for key in &top {
         assert!(rt.find(&format!("msg-menu-react-{key}")).is_some(), "msg-menu-react-{key}");
@@ -100,11 +100,11 @@ fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
     // observer would be) the client wouldn't take it outside the notes
     // chat, so nothing goes and the box says why.
     menu_on(&mut rt, MINE_IN_REVIEW);
-    let before = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().len());
+    let before = rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().len());
     tap(&mut rt, "msg-menu-delete");
     settle(&mut rt);
     assert!(rt.state.ui.layers.msg_menu.is_none());
-    assert_eq!(rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().len()), before, "nothing deleted");
+    assert_eq!(rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().len()), before, "nothing deleted");
     assert!(element(&rt, "composer-hint").text.unwrap_or_default().starts_with("Read-only copy"));
 
     // In the notes chat it goes, with no question asked.
@@ -112,7 +112,7 @@ fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
     menu_on(&mut rt, PLAIN);
     tap(&mut rt, "msg-menu-delete");
     settle(&mut rt);
-    let left: Vec<String> = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
+    let left: Vec<String> = rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
     assert!(!left.iter().any(|id| id == PLAIN), "deleted: {left:?}");
     assert!(rt.find("compose-context").is_none(), "no bar asks first");
 }
@@ -143,7 +143,7 @@ fn forward_and_a_new_group_say_that_nothing_happened_and_a_channel_posts_reply_o
     });
     settle(&mut rt);
     assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Starting a group").as_str()));
-    assert_eq!(rt.state.open_id(Pane::Main), Some(DESIGN_REVIEW), "nothing opened");
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW), "nothing opened");
 
     // Reply on a channel's post answers its thread, which opens beside
     // it: nothing is quoted in the channel's box, and nothing is held.
@@ -151,7 +151,7 @@ fn forward_and_a_new_group_say_that_nothing_happened_and_a_channel_posts_reply_o
     rt.update(|s, _| s.start_reply(Pane::Main, LENA_POST));
     settle(&mut rt);
     assert_eq!(context(&rt), Context::New);
-    assert_eq!(rt.state.thread_root(), Some(LENA_POST));
+    assert_eq!(rt.state.thread_root().as_deref(), Some(LENA_POST));
     assert_eq!(rt.state.notice_text(), None);
 }
 
@@ -202,7 +202,7 @@ fn the_composers_emoji_and_gif_buttons_open_the_shared_layers_and_a_pick_lands_i
     assert!(rt.find("reaction-picker").is_some());
     tap(&mut rt, "emoji-like");
     settle(&mut rt);
-    let like = rt.state.m.emoji.typed("like");
+    let like = rt.state.m.read().emoji.typed("like");
     assert!(!like.is_empty());
     assert_eq!(rt.state.composer(Pane::Main).edit.text, like, "the glyph at the caret");
     assert_eq!(rt.state.ui.layers.top(), None);
@@ -270,7 +270,7 @@ fn the_notice_sits_over_the_composer_and_over_its_toast() {
         s.composer_mut(Pane::Main).set_text("This one won't go");
         s.send_now(Pane::Main);
     });
-    let pending = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).expect("a pending row");
+    let pending = rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).expect("a pending row");
     rt.update_if(move |s, _| s.on_sent(Pane::Main, &pending, Err(anyhow::anyhow!("message send returned 503"))));
     rt.update(|s, _| s.notify("Hiding a chat wasn't sent"));
     settle(&mut rt);
@@ -316,7 +316,7 @@ fn the_windows_shortcuts_reach_it_while_the_composer_has_the_keyboard() {
 
     // The organization view hands it back as it closes.
     rt.update(|s, _| {
-        s.m.cards.orgs.insert("fx-lena".to_owned(), Default::default());
+        s.m.write().cards.orgs.insert("fx-lena".to_owned(), Default::default());
         s.open_org_modal("fx-lena", "Lena Hoffmann", teams_rune::OrgTab::Organization);
         s.composer_mut(Pane::Main).edit.focused = false;
     });
@@ -357,7 +357,7 @@ fn on_calendar(mut s: Teams) -> Teams {
     s.ui.cal.view = CalView::WorkWeek;
     s.show_view(AppView::Calendar);
     s.load_calendar();
-    let generation = s.m.calendar.load_gen;
+    let generation = s.m.read().calendar.load_gen;
     s.on_calendars(generation, "", "", Ok(fx::calendars()));
     s.on_own_events(generation, Ok(fx::own_events()));
     s.on_shared_events(generation, Ok(fx::shared_events()));
@@ -437,7 +437,7 @@ fn escape_peels_the_calendars_and_the_settings_layers_then_the_channels_files_th
         s.open_add_theme();
         // And an event's flyout, last (a press on its card would land on
         // the dialogs' backdrops).
-        let customer = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned();
+        let customer = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned();
         if let Some(e) = customer {
             s.open_event_flyout(e, "evb-fx-ev-customer");
         }
@@ -525,7 +525,7 @@ fn the_calendars_ticked_and_the_panels_widths_are_settings_the_live_copy_saves()
     tick_and_drag(&mut rt);
     let (thread_w, sidebar_w) = (rt.state.ui.thread_w, rt.state.ui.shell.sidebar_w);
     assert_eq!((thread_w, sidebar_w), (360.0, 320.0), "dragged");
-    assert_eq!((rt.state.m.prefs.thread_panel_w, rt.state.m.prefs.sidebar_w), (thread_w, sidebar_w));
+    assert_eq!((rt.state.m.read().prefs.thread_panel_w, rt.state.m.read().prefs.sidebar_w), (thread_w, sidebar_w));
     let file = prefs_file(&rt).unwrap_or_else(|| panic!("prefs.json saved"));
     assert_eq!(file["thread_panel_w"], 360.0);
     assert_eq!(file["sidebar_w"], 320.0);
@@ -537,15 +537,15 @@ fn the_calendars_ticked_and_the_panels_widths_are_settings_the_live_copy_saves()
     let mut rt = shown(s);
     let before = prefs_file(&rt);
     tick_and_drag(&mut rt);
-    assert_eq!(rt.state.m.prefs.thread_panel_w, 360.0);
-    assert!(rt.state.m.prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()));
+    assert_eq!(rt.state.m.read().prefs.thread_panel_w, 360.0);
+    assert!(rt.state.m.read().prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()));
     assert_eq!(prefs_file(&rt), before, "never written");
 }
 
 #[test]
 fn reminders_switched_back_on_in_the_settings_ring_again() {
     let mut s = fx::shown(CalView::WorkWeek);
-    s.m.prefs.meeting_reminders = false;
+    s.m.write().prefs.meeting_reminders = false;
     let list = fx::reminder_list(&s);
     s.on_reminders(Ok(list));
     let mut rt = shown(s);
@@ -558,7 +558,7 @@ fn reminders_switched_back_on_in_the_settings_ring_again() {
     wait(&mut rt, 31);
     assert!(keys(&rt, "activity-card-meeting:").is_empty(), "off: none raised");
     rt.update(|s, tx| s.flip(Toggle::MeetingReminders, tx));
-    assert!(rt.state.m.prefs.meeting_reminders);
+    assert!(rt.state.m.read().prefs.meeting_reminders);
     wait(&mut rt, 31);
     assert_eq!(keys(&rt, "activity-card-meeting:").len(), 2, "on: the two due ring");
 }

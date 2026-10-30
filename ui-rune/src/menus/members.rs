@@ -32,13 +32,15 @@ impl Teams {
     /// their presence read now (the GPUI app's `refresh_presence` on
     /// open, which asks for the open chat's first 40).
     pub fn open_members_menu(&mut self, pane: Pane) {
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
-        let members: Vec<String> = self.m.sidebar.find(&conv).map(|c| c.member_ids.iter().take(40).cloned().collect()).unwrap_or_default();
-        let fresh = members.iter().any(|id| !self.m.people.asked.contains(id));
-        let visible = &mut self.m.people.visible;
-        visible.extend(members);
-        visible.sort();
-        visible.dedup();
+        let Some(conv) = self.open_id(pane) else { return };
+        let members: Vec<String> = self.m.read().sidebar.find(&conv).map(|c| c.member_ids.iter().take(40).cloned().collect()).unwrap_or_default();
+        let fresh = members.iter().any(|id| !self.m.read().people.asked.contains(id));
+        {
+            let visible = &mut self.m.write().people.visible;
+            visible.extend(members);
+            visible.sort();
+            visible.dedup();
+        }
         if fresh {
             self.refresh_presence();
         }
@@ -48,7 +50,7 @@ impl Teams {
     /// Take `object_id` out of group `conv`, or with my own id leave it
     /// (the GPUI app's `remove_member`).
     pub fn remove_member(&mut self, conv: &str, object_id: &str) {
-        let leaving = object_id == self.m.me.id;
+        let leaving = object_id == self.m.read().me.id;
         self.ui.layers.members_menu = None;
         let (c, who) = (conv.to_owned(), object_id.to_owned());
         let what = if leaving { "Leaving a chat" } else { "Removing someone from a chat" };
@@ -66,7 +68,7 @@ impl Teams {
     /// on the new group's pick with the other person in it.
     pub fn open_add_people(&mut self, conv: &str) {
         self.ui.layers.members_menu = None;
-        let other = self.m.sidebar.find(conv).and_then(|c| c.user_id.clone().map(|uid| (uid, c.title.clone())));
+        let other = self.m.read().sidebar.find(conv).and_then(|c| c.user_id.clone().map(|uid| (uid, c.title.clone())));
         match other {
             Some((uid, name)) => {
                 self.open_palette(crate::palette::SearchMode::NewGroup);
@@ -79,13 +81,14 @@ impl Teams {
 
 /// The members, under the member count.
 pub fn view(s: &Teams, m: &MembersMenu) -> El {
+    let model = s.m.read();
     let t = Look::current();
-    let me = &s.m.me;
-    let chat = s.m.sidebar.find(&m.conv);
+    let me = &model.me;
+    let chat = model.sidebar.find(&m.conv);
     let mut people: Vec<(String, String)> = vec![(me.id.clone(), format!("{} (you)", me.name))];
     if let Some(chat) = chat {
         for id in &chat.member_ids {
-            people.push((id.clone(), s.m.sidebar.names.get(id).cloned().unwrap_or_else(|| "Unknown".to_owned())));
+            people.push((id.clone(), model.sidebar.names.get(id).cloned().unwrap_or_else(|| "Unknown".to_owned())));
         }
     }
     people[1..].sort_by_key(|(_, name)| name.to_lowercase());
@@ -93,10 +96,10 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
     let direct = chat.filter(|c| c.user_id.as_deref().is_some_and(|u| u != me.id)).map(|c| c.id.clone());
     let mut rows = col().key("members-list").gap(1.0);
     for (id, name) in &people {
-        let availability = if *id == me.id { s.m.people.mine.as_deref() } else { s.m.people.of(id) };
+        let availability = if *id == me.id { model.people.mine.as_deref() } else { model.people.of(id) };
         let removable = group.is_some() && *id != me.id;
         let hovered = m.hovered.as_deref() == Some(id.as_str());
-        let picture = s.m.media.picture(&crate::media::Pic::Avatar(id.clone()));
+        let picture = model.media.picture(&crate::media::Pic::Avatar(id.clone()));
         let mut member = row()
             .key(format!("member-{id}"))
             .gap(8.0)
@@ -153,7 +156,7 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
             .child(menu::icon_row(&t, "members-leave", &crate::icons::X, leave).on_press(move |s: &mut Teams| {
                 let armed = s.ui.layers.members_menu.as_ref().is_some_and(|m| m.leave_armed);
                 if armed {
-                    let me = s.m.me.id.clone();
+                    let me = s.m.read().me.id.clone();
                     s.remove_member(&leave_conv, &me);
                 } else if let Some(m) = s.ui.layers.members_menu.as_mut() {
                     m.leave_armed = true;

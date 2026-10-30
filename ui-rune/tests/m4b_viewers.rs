@@ -63,7 +63,7 @@ fn a_long_file_builds_only_the_lines_in_view() {
     let mut s = shared();
     let text: String = (0..5000).map(|i| format!("line {i}\n")).collect();
     let lines = std::rc::Rc::new(text.lines().map(str::to_owned).collect());
-    s.m.previews.insert(PLAN_URL, FilePreview::Text { text: std::rc::Rc::from(text), lines, truncated: true });
+    s.m.write().previews.insert(PLAN_URL, FilePreview::Text { text: std::rc::Rc::from(text), lines, truncated: true });
     let mut rt = runtime(s);
     settle(&mut rt);
     tap(&mut rt, &card_key(0));
@@ -162,7 +162,7 @@ fn a_card_says_why_it_shows_nothing_and_offline_nothing_is_asked() {
     let mut s = shared();
     // As they were before anything came: the window offline asks for
     // neither.
-    s.m.previews = Default::default();
+    s.m.write().previews = Default::default();
     let mut rt = runtime(s);
     settle(&mut rt);
     for n in [0, 1] {

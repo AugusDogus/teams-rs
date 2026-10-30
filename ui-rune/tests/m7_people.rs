@@ -14,11 +14,11 @@ const LENA_LAST: &str = "1793185380031";
 
 fn shown() -> Runtime<Teams> {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
-        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+        s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
-    s.m.people.presence.insert("fx-sam".to_owned(), "Busy".to_owned());
+    s.m.write().people.presence.insert("fx-sam".to_owned(), "Busy".to_owned());
     s.open(Pane::Main, DESIGN_REVIEW, None);
     let mut rt = testing::runtime(s);
     settle(&mut rt);
@@ -67,7 +67,7 @@ fn the_member_count_lists_the_group_and_its_changes_are_held() {
         assert!(rt.find(row).is_some(), "{row}");
     }
     // Asked for the members' presence as it opened.
-    assert!(rt.state.m.people.visible.iter().any(|id| id == "fx-lena"));
+    assert!(rt.state.m.read().people.visible.iter().any(|id| id == "fx-lena"));
 
     // Hovering a member shows the way to take them out; it is a write.
     assert!(rt.find("member-remove-fx-sam").is_none());
@@ -262,11 +262,11 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     assert!(texts_in(&rt, "profile-facts").iter().any(|l| l.starts_with("Work hours: 9:00 AM - 5:30 PM")));
     tap(&mut rt, "profile-copy-email");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("lena@example.com"));
-    assert!(rt.state.m.cards.copied.is_some(), "a tick for a moment");
+    assert!(rt.state.m.read().cards.copied.is_some(), "a tick for a moment");
     for _ in 0..120 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.state.m.cards.copied.is_none(), "{:?} at {}", rt.state.m.cards.copied, rt.state.ui.clock.now());
+    assert!(rt.state.m.read().cards.copied.is_none(), "{:?} at {}", rt.state.m.read().cards.copied, rt.state.ui.clock.now());
 
     // Org: the view on her, over the window; her card goes. Offline the
     // chart never comes, and the view says so (no spinner turning).
@@ -282,7 +282,7 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
         works_with: (0..6).map(|i| person(&format!("fx-w{i}"), &format!("Worker {i}"))).collect(),
     };
     rt.update(move |s, _| {
-        s.m.cards.orgs.insert("fx-lena".into(), chart);
+        s.m.write().cards.orgs.insert("fx-lena".into(), chart);
     });
     settle(&mut rt);
     // The nearest two managers, the rest folded; her; her report.
@@ -316,6 +316,6 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     tap_shown(&mut rt, "org-modal-chat");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), None);
-    assert_eq!(rt.state.open_id(Pane::Main), Some("19:fx-lena_fx-me@unq.gbl.spaces"));
-    assert_eq!(rt.state.m.panes[0].conv.as_ref().map(|c| c.title.as_str()), Some("Lena Hoffmann"));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-lena_fx-me@unq.gbl.spaces"));
+    assert_eq!(rt.state.m.read().panes[0].conv.as_ref().map(|c| c.title.as_str()), Some("Lena Hoffmann"));
 }

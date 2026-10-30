@@ -50,12 +50,12 @@ fn keys(rt: &Runtime<Teams>, prefix: &str) -> Vec<String> {
 }
 
 fn open_id(rt: &Runtime<Teams>) -> Option<String> {
-    rt.state.open_id(Pane::Main).map(str::to_owned)
+    rt.state.open_id(Pane::Main)
 }
 
 /// The open chat's newest message's row key.
 fn newest_key(rt: &Runtime<Teams>) -> String {
-    match rt.state.m.panes[Pane::Main.ix()].conv.as_ref().map(|c| &c.history) {
+    match rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().map(|c| &c.history) {
         Some(History::Known(messages)) => format!("m-{}", messages.last().map(|m| m.id.as_str()).unwrap_or("none")),
         _ => panic!("the open chat has no cached messages"),
     }
@@ -138,7 +138,7 @@ fn switching_chats_lands_at_the_newest_message_at_once() {
 #[test]
 fn an_800_chat_sidebar_builds_only_the_rows_in_view() {
     let rt = testing::runtime(testing::sidebar_of(800));
-    assert_eq!(rt.state.m.sidebar.rows.len(), 802, "a section, 800 chats, Recent");
+    assert_eq!(rt.state.m.read().sidebar.rows.len(), 802, "a section, 800 chats, Recent");
     let built = keys(&rt, "c-");
     assert!(built.len() > 5 && built.len() < 80, "{} rows built", built.len());
     assert!(rt.find(&format!("c-{}", testing::chat_id(0))).is_some());
@@ -161,11 +161,11 @@ fn a_team_opens_to_its_channels_and_a_channel_with_nothing_cached_says_so() {
 #[test]
 fn show_more_lists_the_next_page_of_recent() {
     let mut rt = testing::runtime(fixtures());
-    let before = rt.state.m.sidebar.rows.len();
+    let before = rt.state.m.read().sidebar.rows.len();
     // 24 recent chats: 20 shown, then "Show 4 more".
     reveal(&mut rt, "more");
     tap(&mut rt, "more");
-    assert_eq!(rt.state.m.sidebar.rows.len(), before + 3, "four more chats in place of the button");
+    assert_eq!(rt.state.m.read().sidebar.rows.len(), before + 3, "four more chats in place of the button");
     assert!(rt.find("more").is_none());
 }
 

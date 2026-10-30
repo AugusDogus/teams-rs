@@ -138,14 +138,14 @@ impl Teams {
     /// still on its way after [`LOADING_DELAY`] (a timer redraws then).
     pub fn begin_loading_updates(&mut self) {
         let now = self.ui.clock.now();
-        self.m.sync.updates.loading_since = Some(now);
+        self.m.write().sync.updates.loading_since = Some(now);
         self.ui.timers.arm(now + LOADING_DELAY + 0.01, crate::timers::Timer::LoadingShown);
     }
 
     /// Whether the sidebar shows its spinner: a load it waits on has taken
     /// longer than the delay.
     pub fn updates_loading(&self) -> bool {
-        self.m.sync.updates.loading_since.is_some_and(|at| self.ui.clock.now() - at >= LOADING_DELAY)
+        self.m.read().sync.updates.loading_since.is_some_and(|at| self.ui.clock.now() - at >= LOADING_DELAY)
     }
 
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI
@@ -154,8 +154,8 @@ impl Teams {
     /// for whoever is new, and the live copy's heartbeat every five
     /// minutes. Typists time out on the window's own timers.
     pub fn on_tick(&mut self) -> bool {
-        let n = self.m.sync.ticks;
-        self.m.sync.ticks += 1;
+        let n = self.m.read().sync.ticks;
+        self.m.write().sync.ticks += 1;
         if n.is_multiple_of(5) {
             for pane in Pane::ALL {
                 self.load_messages(pane, true);

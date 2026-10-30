@@ -108,7 +108,7 @@ impl Teams {
     fn advance_jump(&mut self, pane: Pane, tx: &mut Tx) -> bool {
         let Some(jump) = self.ui.transcript.jumps[pane.ix()].clone() else { return false };
         let was = jump.phase;
-        let loaded = self.m.panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == jump.id));
+        let loaded = self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == jump.id));
         let key = format!("m-{}", jump.id);
         let next = match jump.phase {
             Phase::Seek if loaded => {
@@ -121,7 +121,7 @@ impl Teams {
                 // a chat just opened, names the history before it), then
                 // page back for it while the history goes on, a page at a
                 // time. Only then is it given up.
-                let net = self.m.panes[pane.ix()].conv.as_ref().map(|c| (c.net.fetch, c.net.older.clone()));
+                let net = self.m.read().panes[pane.ix()].conv.as_ref().map(|c| (c.net.fetch, c.net.older.clone()));
                 match net {
                     Some((fetch, _)) if fetch != Fetch::Idle => Some(jump),
                     Some((_, Older::Loading)) => Some(jump),

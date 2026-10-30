@@ -128,14 +128,14 @@ impl Teams {
     /// its attendee list read the new answer once it has gone. An
     /// observer's sends nothing, and the notice says so.
     pub fn respond_to_event(&mut self, id: &str, answer: &'static str) {
-        if self.m.calendar.responding.is_some() {
+        if self.m.read().calendar.responding.is_some() {
             return;
         }
         let went = {
             let id = id.to_owned();
             let asked = id.clone();
             self.write("Answering an invitation", Change::Other, move |client| async move { client.respond_to_event(&asked, answer).await }, move |s: &mut Teams, result, _| {
-                s.m.calendar.responding = None;
+                s.m.write().calendar.responding = None;
                 if result.is_ok() {
                     s.answered(&id, cal::response_after(answer));
                 }
@@ -143,7 +143,7 @@ impl Teams {
             })
         };
         if went {
-            self.m.calendar.responding = Some(id.to_owned());
+            self.m.write().calendar.responding = Some(id.to_owned());
         }
     }
 
@@ -152,11 +152,11 @@ impl Teams {
         if let Some(m) = self.ui.layers.event_modal.as_mut().filter(|m| m.event.id == id) {
             m.event.response = Some(response.to_owned());
         }
-        for e in self.m.calendar.own.iter_mut().filter(|e| e.id == id) {
+        for e in self.m.write().calendar.own.iter_mut().filter(|e| e.id == id) {
             e.response = Some(response.to_owned());
         }
         self.merge_events();
-        self.m.calendar.details.remove(id);
+        self.m.write().calendar.details.remove(id);
         self.ensure_event_detail(id);
     }
 
@@ -164,9 +164,9 @@ impl Teams {
     /// told): the live copy takes it off at once and the grid loads again
     /// after; an observer's stays, and the notice says so.
     pub fn delete_event(&mut self, id: &str) {
-        let calendar_id = self.m.calendar.events.iter().find(|e| e.id == id).and_then(|e| e.calendar_id.clone());
+        let calendar_id = self.m.read().calendar.events.iter().find(|e| e.id == id).and_then(|e| e.calendar_id.clone());
         if self.held(Change::Other).is_none() {
-            let c = &mut self.m.calendar;
+            let c = &mut self.m.write().calendar;
             c.events.retain(|e| e.id != id);
             c.own.retain(|e| e.id != id);
             c.shared.retain(|e| e.id != id);
@@ -269,7 +269,7 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
     panel = panel.child(line(&icons::CLOCK, when)).child(line(&icons::MAP_PIN, location(e, "ev-where-fly", &t)));
     if !e.organizer.is_empty() {
         let mut who = col().gap(1.0).child(row().gap(4.0).child(t.name(&e.organizer).font(ts(13.0, 400.0)).color(t.text)).child(text("invited you.").font(ts(13.0, 400.0)).color(t.text)));
-        if let Some(summary) = s.m.calendar.details.get(&e.id).and_then(cal::response_summary) {
+        if let Some(summary) = s.m.read().calendar.details.get(&e.id).and_then(cal::response_summary) {
             who = who.child(text(summary).key("ev-fly-summary").font(ts(12.0, 400.0)).color(t.tertiary));
         }
         panel = panel.child(line(&icons::USERS, who));
@@ -295,7 +295,8 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     let t = Look::current();
     let e = &m.event;
     let (resp, resp_ok) = response_label(e.response.as_deref());
-    let detail = s.m.calendar.details.get(&e.id);
+    let model = s.m.read();
+    let detail = model.calendar.details.get(&e.id);
 
     let mut toolbar = row().w_full().gap(8.0).items_center().px(16.0).py(10.0);
     if e.response.as_deref() == Some("Organizer") {
@@ -307,7 +308,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     } else {
         // The answers, as the web client's event view offers them: the one
         // given lit; a press sends it to the organizer.
-        let pending = s.m.calendar.responding.as_deref() == Some(e.id.as_str());
+        let pending = s.m.read().calendar.responding.as_deref() == Some(e.id.as_str());
         for (answer, label, reads) in ANSWERS {
             let current = e.response.as_deref() == Some(reads);
             let id = e.id.clone();
@@ -500,8 +501,8 @@ pub fn menu_view(m: &EventMenu) -> El {
 pub fn calendars_view(s: &Teams) -> El {
     let t = Look::current();
     let mut panel = menu::panel(&t).min_w(220.0);
-    for c in &s.m.calendar.calendars {
-        let shown = cal::calendar_shown(c, &s.m.prefs.shown_calendars);
+    for c in &s.m.read().calendar.calendars {
+        let shown = cal::calendar_shown(c, &s.m.read().prefs.shown_calendars);
         let owner = c.owner.as_ref().map(|o| o.name.clone()).unwrap_or_default();
         let mut tick = col().size(14.0, 14.0).radius(3.0).center().border(1.0, if shown { t.accent } else { t.border_strong });
         if shown {

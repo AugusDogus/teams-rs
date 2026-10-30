@@ -99,19 +99,19 @@ impl Teams {
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(Region::Lightbox, pics);
+        self.m.write().media.show(Region::Lightbox, pics);
         self.ui.layers.lightbox = Some(Lightbox { of: viewed, view: ZoomPan::new(MAX_ZOOM), pressed_at: (0.0, 0.0) });
     }
 
     /// The lightbox closed (`Teams::close_layer`): its pictures may go.
     pub(crate) fn lightbox_closed(&mut self) {
-        self.m.media.show(Region::Lightbox, Vec::new());
+        self.m.write().media.show(Region::Lightbox, Vec::new());
     }
 
     /// The picture's size as drawn from (the full size once it is here),
     /// or the GPUI app's guess before any is.
     fn lightbox_picture_size(&self, viewed: &Viewed) -> (f32, f32) {
-        match viewed.picture(&self.m.media).map(|p| p.size()) {
+        match viewed.picture(&self.m.read().media).map(|p| p.size()) {
             Some((w, h)) if w > 0.0 && h > 0.0 => (w, h),
             _ => (1280.0, 960.0),
         }
@@ -203,8 +203,9 @@ impl Teams {
     /// on the clipboard (`Teams::play_media`).
     pub fn copy_image(&mut self, oid: &str) {
         let (full, inline) = (Pic::FullMessage(oid.to_owned()), Pic::Message(oid.to_owned()));
-        if let Some(bytes) = self.m.media.cached_bytes(&full) {
-            self.m.media.make_png(oid, true, bytes);
+        let cached = self.m.read().media.cached_bytes(&full);
+        if let Some(bytes) = cached {
+            self.m.write().media.make_png(oid, true, bytes);
             return;
         }
         let id = oid.to_owned();
@@ -222,8 +223,8 @@ impl Teams {
         );
         if asked {
             self.notify("Fetching the full-size image…");
-        } else if let Some(bytes) = self.m.media.cached_bytes(&inline) {
-            self.m.media.make_png(oid, false, bytes);
+        } else if let Some(bytes) = { self.m.read().media.cached_bytes(&inline) } {
+            self.m.write().media.make_png(oid, false, bytes);
         } else {
             self.notify("Couldn't copy the image: it isn't loaded, and this window is offline.");
         }
@@ -234,7 +235,7 @@ impl Teams {
     pub fn on_image_for_copy(&mut self, oid: &str, result: Result<(Vec<u8>, bool), String>) -> bool {
         match result {
             Ok((bytes, full)) => {
-                self.m.media.make_png(oid, full, bytes);
+                self.m.write().media.make_png(oid, full, bytes);
                 false
             }
             Err(why) => {
@@ -260,7 +261,7 @@ impl Teams {
 /// The lightbox over a window `size` points large, while one is open.
 pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.lightbox.as_ref()?;
-    let picture = open.of.picture(&s.m.media);
+    let picture = open.of.picture(&s.m.read().media);
     let mut backdrop = col()
         .key("lightbox")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

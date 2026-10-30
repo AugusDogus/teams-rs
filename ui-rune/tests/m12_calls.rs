@@ -53,7 +53,7 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
     // Offline, with no way to join: the notice, no pre-join screen.
     let mut s = fixtures();
     s.start_call(MEETING_URL, None);
-    assert!(s.m.call.prejoin.is_none());
+    assert!(s.m.read().call.prejoin.is_none());
     assert_eq!(s.notice_text(), Some(Held::Offline.notice("Joining a meeting").as_str()));
     // An observer beside teams-client, a stand-in dialer in place: the
     // gate holds before anything reaches it, so no preview or join starts.
@@ -61,7 +61,7 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
     let (mut s, _runtime) = testing::as_observer(with_dialer);
     s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
     s.start_direct_call("fx-mira", None);
-    assert!(s.m.call.prejoin.is_none() && s.m.call.call.is_none());
+    assert!(s.m.read().call.prejoin.is_none() && s.m.read().call.call.is_none());
     assert_eq!(s.notice_text(), Some(Held::Observer.notice("Calling someone").as_str()));
     assert!(dialer.previews.lock().map(|p| p.is_empty()).unwrap_or(false), "no microphone or camera was opened");
     assert!(dialer.calls().is_empty(), "nothing was joined");
@@ -70,7 +70,7 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
     let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
     s.on_incoming_call("fx-call".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), ring.clone());
     s.accept_incoming();
-    assert!(s.m.call.incoming.is_none() && s.m.call.call.is_none());
+    assert!(s.m.read().call.incoming.is_none() && s.m.read().call.call.is_none());
     assert!(ring.asked().is_empty());
 }
 
@@ -79,9 +79,9 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     let (s, dialer) = calls::prejoin();
     let mut rt = shown(s);
     assert_eq!(element(&rt, "prejoin-title").text.as_deref(), Some("Fixture stand-up"));
-    assert!(!rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.mic_on), "the microphone starts off, as the GPUI app's");
+    assert!(!rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.mic_on), "the microphone starts off, as the GPUI app's");
     tap(&mut rt, "prejoin-mic");
-    assert!(rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.mic_on));
+    assert!(rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.mic_on));
     assert_eq!(dialer.previews.lock().map(|p| p.len()).unwrap_or(0), 2, "the preview restarts for the switch");
     // A row's list: open, pick, closed.
     tap(&mut rt, "prejoin-dev-Microphone");
@@ -90,14 +90,14 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     tap(&mut rt, "prejoin-opt-Microphone-fx-headset-mic");
     settle(&mut rt);
     assert!(rt.find("prejoin-list-Microphone").is_none());
-    assert_eq!(rt.state.m.call.prejoin.as_ref().and_then(|p| p.mic_device.as_deref()), Some("fx-headset-mic"));
+    assert_eq!(rt.state.m.read().call.prejoin.as_ref().and_then(|p| p.mic_device.as_deref()), Some("fx-headset-mic"));
     // The camera on: its preview's picture is pumped into a surface.
     tap(&mut rt, "prejoin-camera");
-    assert!(rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.camera_on && p.video.is_some()));
+    assert!(rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.camera_on && p.video.is_some()));
     // Escape closes an open list first, the screen next.
     rt.update(|s, _| s.prejoin_toggle_picker(DevicePicker::Speaker));
     testing::press(&mut rt, Key::Escape, Mods::default());
-    assert!(rt.state.m.call.prejoin.as_ref().is_some_and(|p| p.picker.is_none()), "the list closed, the screen stays");
+    assert!(rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.picker.is_none()), "the list closed, the screen stays");
     // Enter joins with what was chosen.
     testing::press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
@@ -179,7 +179,7 @@ fn the_controls_change_the_call_and_say_so_on_the_bar() {
     // tile says so until the microphone's button turns it on.
     assert!(rt.find("call-tile-muted-8:orgid:fx-me").is_some(), "our tile says the microphone is off");
     tap(&mut rt, "call-mic");
-    assert!(rt.state.m.call.call.as_ref().is_some_and(|c| !c.muted));
+    assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| !c.muted));
     settle(&mut rt);
     assert!(rt.find("call-tile-muted-8:orgid:fx-me").is_none());
     tap(&mut rt, "call-video");
@@ -188,12 +188,12 @@ fn the_controls_change_the_call_and_say_so_on_the_bar() {
     assert_eq!(call.asked(), vec![Asked::Muted(false), Asked::Camera(Some(teams_model::call::Background::Off)), Asked::Share(true)]);
     // A share whose picker was cancelled: the button gives up two
     // seconds after it was asked for.
-    let asked = rt.state.m.call.call.as_ref().and_then(|c| c.share_asked).unwrap_or_default();
+    let asked = rt.state.m.read().call.call.as_ref().and_then(|c| c.share_asked).unwrap_or_default();
     call.with(|c| c.sharing = false);
     run_to(&mut rt, asked + 1.8);
-    assert!(rt.state.m.call.call.as_ref().is_some_and(|c| c.sharing), "still starting");
+    assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| c.sharing), "still starting");
     run_to(&mut rt, asked + 2.2);
-    assert!(rt.state.m.call.call.as_ref().is_some_and(|c| !c.sharing), "given up");
+    assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| !c.sharing), "given up");
     // The microphone's menu: a device picked goes to the call.
     tap(&mut rt, "call-mic-more");
     settle(&mut rt);
@@ -211,7 +211,7 @@ fn the_controls_change_the_call_and_say_so_on_the_bar() {
     settle(&mut rt);
     assert_eq!(call.asked().last(), Some(&Asked::React("heart".into())));
     assert!(rt.find("call-reaction-float").is_some());
-    let until = rt.state.m.call.call.as_ref().and_then(|c| c.reaction.as_ref().map(|r| r.1)).unwrap_or_default();
+    let until = rt.state.m.read().call.call.as_ref().and_then(|c| c.reaction.as_ref().map(|r| r.1)).unwrap_or_default();
     let sent = until - teams_rune::call::REACTION_SHOWN;
     assert!(rt.state.ui.clock.now() - sent < 1.0, "sent when pressed");
     run_to(&mut rt, until - 0.1);
@@ -227,7 +227,7 @@ fn the_controls_change_the_call_and_say_so_on_the_bar() {
     settle(&mut rt);
     assert_eq!(call.asked().last(), Some(&Asked::Leave));
     assert!(rt.find("call-surface").is_none());
-    assert_eq!(rt.state.m.call.sounds.played.last(), Some(&CallSound::MeetingLeave));
+    assert_eq!(rt.state.m.read().call.sounds.played.last(), Some(&CallSound::MeetingLeave));
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn the_shortcuts_mute_turn_the_camera_and_hang_up_only_in_a_call() {
     let (s, call) = calls::call_of(2);
     let mut rt = shown(s);
     // Joined with the microphone off, as the pre-join screen starts it.
-    assert!(rt.state.m.call.call.as_ref().is_some_and(|c| c.muted));
+    assert!(rt.state.m.read().call.call.as_ref().is_some_and(|c| c.muted));
     testing::press(&mut rt, Key::Command('m'), CTRL_SHIFT);
     testing::press(&mut rt, Key::Command('o'), CTRL_SHIFT);
     testing::press(&mut rt, Key::Command('m'), CTRL_SHIFT);
@@ -246,7 +246,7 @@ fn the_shortcuts_mute_turn_the_camera_and_hang_up_only_in_a_call() {
     testing::press(&mut rt, Key::Command('h'), CTRL_SHIFT);
     settle(&mut rt);
     assert_eq!(call.asked().last(), Some(&Asked::Leave));
-    assert!(rt.state.m.call.call.is_none());
+    assert!(rt.state.m.read().call.call.is_none());
     // With no call, they do nothing.
     testing::press(&mut rt, Key::Command('h'), CTRL_SHIFT);
     assert_eq!(call.asked().len(), 4);
@@ -266,19 +266,19 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     // Left widens it; past its limit it stops at 640.
     drag(&mut rt, "call-side-resize", -60.0);
     assert!((element(&rt, "call-side-participants").rect[2] - 440.0).abs() < 0.5);
-    assert_eq!(rt.state.m.prefs.call_panel_w, 440.0, "kept as a setting when the drag ends");
+    assert_eq!(rt.state.m.read().prefs.call_panel_w, 440.0, "kept as a setting when the drag ends");
     drag(&mut rt, "call-side-resize", -900.0);
     assert_eq!(rt.state.ui.call.panel_w, 640.0);
     drag(&mut rt, "call-side-resize", 900.0);
     assert_eq!(rt.state.ui.call.panel_w, 300.0);
     // The chat's switch takes the people's place; the chat is the
     // meeting's, in the meeting pane, the main pane as it was.
-    let main = rt.state.open_id(Pane::Main).map(str::to_owned);
+    let main = rt.state.open_id(Pane::Main);
     tap(&mut rt, "call-chat");
     settle(&mut rt);
     assert_eq!(rt.state.ui.call.side, Some(CallSide::Chat));
-    assert_eq!(rt.state.open_id(Pane::Meeting), Some(calls::MEETING_THREAD));
-    assert_eq!(rt.state.open_id(Pane::Main).map(str::to_owned), main);
+    assert_eq!(rt.state.open_id(Pane::Meeting).as_deref(), Some(calls::MEETING_THREAD));
+    assert_eq!(rt.state.open_id(Pane::Main), main);
     assert!(rt.state.composer(Pane::Meeting).edit.focused, "its box takes the keyboard");
     tap(&mut rt, "call-chat-close");
     settle(&mut rt);
@@ -298,21 +298,21 @@ fn a_ringing_call_rings_again_after_its_tone_until_answered_or_given_up() {
     let (s, call) = calls::ringing();
     let mut rt = shown(s);
     assert_eq!(element(&rt, "incoming-caller").text.as_deref(), Some("Mira Okafor"));
-    assert_eq!(rt.state.m.call.sounds.played, vec![CallSound::Ring]);
+    assert_eq!(rt.state.m.read().call.sounds.played, vec![CallSound::Ring]);
     // It rang at 0 on the clock: again after the tone (3 s until its
     // sound has loaded) and the 0.6 s gap.
     run_to(&mut rt, 3.5);
-    assert_eq!(rt.state.m.call.sounds.played.len(), 1);
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 1);
     run_to(&mut rt, 3.65);
-    assert_eq!(rt.state.m.call.sounds.played.len(), 2, "rang again at 3.6 s");
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 2, "rang again at 3.6 s");
     run_to(&mut rt, 7.25);
-    assert_eq!(rt.state.m.call.sounds.played.len(), 3);
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 3);
     // The caller gives up: the card goes, the ring stops.
     call.with(|c| c.status = Some(CallStatus::Ended));
     run_for(&mut rt, 0.2);
     assert!(rt.find("incoming-call").is_none());
     run_for(&mut rt, 4.0);
-    assert_eq!(rt.state.m.call.sounds.played.len(), 3);
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 3);
 
     // Answered: the call's surface, its chat the 1:1.
     let (s, call) = calls::ringing();
@@ -345,15 +345,15 @@ fn a_timer_left_by_a_ring_that_stopped_doesnt_ring_the_next_call() {
         let link: std::sync::Arc<dyn teams_rune::call::CallLink> = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
         s.on_incoming_call("fx-call-2".into(), "8:orgid:fx-lena".into(), "Lena Hoffmann".into(), link);
     });
-    assert_eq!(rt.state.m.call.sounds.played.len(), 2);
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 2);
     run_to(&mut rt, 3.7);
-    assert_eq!(rt.state.m.call.sounds.played.len(), 2, "the first call's timer rings nothing");
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 2, "the first call's timer rings nothing");
     run_to(&mut rt, 5.65);
-    assert_eq!(rt.state.m.call.sounds.played.len(), 3, "the second's own repeat");
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 3, "the second's own repeat");
     run_to(&mut rt, 9.0);
-    assert_eq!(rt.state.m.call.sounds.played.len(), 3, "and one repeat at a time");
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 3, "and one repeat at a time");
     run_to(&mut rt, 9.25);
-    assert_eq!(rt.state.m.call.sounds.played.len(), 4);
+    assert_eq!(rt.state.m.read().call.sounds.played.len(), 4);
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
     let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
     s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), ring);
     s.accept_incoming();
-    let call = s.m.call.call.as_ref().map(|c| (c.mic.clone(), c.speaker.clone()));
+    let call = s.m.read().call.call.as_ref().map(|c| (c.mic.clone(), c.speaker.clone()));
     assert_eq!(call, Some((Some("fx-headset-mic".to_owned()), Some("fx-headset".to_owned()))), "the device menu ticks them");
 }
 
@@ -382,7 +382,7 @@ fn each_join_reads_record_calls_as_settings_have_it_then() {
     s.open_settings_at(teams_rune::SettingsPage::Calls);
     let mut rt = shown(s);
     tap(&mut rt, teams_rune::settings::Toggle::RecordCalls.key());
-    assert!(rt.state.m.prefs.record_calls);
+    assert!(rt.state.m.read().prefs.record_calls);
     rt.update(|s, _| {
         s.start_call(MEETING_URL, None);
         s.join_from_prejoin();
@@ -397,11 +397,11 @@ fn a_meeting_link_is_named_for_the_chat_or_channel_its_thread_is() {
     // found by the thread in the link, as the GPUI app's call_name does.
     let (mut s, _) = calls::calling(2);
     s.start_call("https://teams.microsoft.com/l/meetup-join/19%3afx-eng-incidents%40thread.tacv2/1761700000000?context=%7b%7d", None);
-    assert_eq!(s.m.call.prejoin.as_ref().map(|p| p.title.as_str()), Some("Incidents"));
+    assert_eq!(s.m.read().call.prejoin.as_ref().map(|p| p.title.as_str()), Some("Incidents"));
     // Unknown here: the generic title.
     let (mut s, _) = calls::calling(2);
     s.start_call("https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx-unknown%40thread.v2/0", None);
-    assert_eq!(s.m.call.prejoin.as_ref().map(|p| p.title.as_str()), Some("Meeting"));
+    assert_eq!(s.m.read().call.prejoin.as_ref().map(|p| p.title.as_str()), Some("Meeting"));
 }
 
 #[test]
@@ -411,10 +411,10 @@ fn the_backgrounds_model_warms_with_the_prejoin_screen_and_its_state_shows_over_
     s.start_call(MEETING_URL, None);
     s.cancel_prejoin();
     assert_eq!(warmed(&dialer), 0, "no background, nothing to warm");
-    s.m.prefs.camera_background = Background::Blur;
+    s.m.write().prefs.camera_background = Background::Blur;
     s.start_call(MEETING_URL, None);
     assert_eq!(warmed(&dialer), 1, "warmed as the screen opens, not when the camera comes on");
-    assert!(s.m.call.prejoin.as_ref().is_some_and(|p| p.warmed.is_some()), "and held while it is up");
+    assert!(s.m.read().call.prejoin.as_ref().is_some_and(|p| p.warmed.is_some()), "and held while it is up");
     s.join_from_prejoin();
     let call = dialer.calls().pop().unwrap_or_default();
     call.with(|c| c.status = Some(CallStatus::Connected));
@@ -446,13 +446,13 @@ fn a_call_ended_or_failed_there_takes_the_surface_down_and_says_so() {
     let mut rt = shown(s);
     run_for(&mut rt, 1.1);
     assert_eq!(element(&rt, "call-clock").text.as_deref(), Some("0:01"));
-    assert_eq!(rt.state.m.call.sounds.played, vec![CallSound::MeetingJoin]);
+    assert_eq!(rt.state.m.read().call.sounds.played, vec![CallSound::MeetingJoin]);
     call.with(|c| c.status = Some(CallStatus::Failed("the media never connected".into())));
     run_for(&mut rt, 0.1);
     settle(&mut rt);
     assert!(rt.find("call-surface").is_none());
     assert_eq!(rt.state.notice_text(), Some("Call failed: the media never connected"));
-    assert_eq!(rt.state.m.call.sounds.played.last(), Some(&CallSound::CallEnded));
+    assert_eq!(rt.state.m.read().call.sounds.played.last(), Some(&CallSound::CallEnded));
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn a_synthetic_source_feeds_every_tile_its_own_surface() {
 #[test]
 fn a_running_meetings_chat_shows_its_clock_and_join_held_offline() {
     let mut s = fixtures();
-    s.m.me = testing::fixture_me();
+    s.m.write().me = testing::fixture_me();
     let mut rt = shown(s);
     rt.update(|s, _| s.start_live_call(MEETING_URL));
     assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Joining a meeting").as_str()));
@@ -499,7 +499,7 @@ fn a_running_meetings_chat_peeks_at_its_call_and_join_joins_it_where_it_is() {
     // Its context not come yet: Join asks to be pressed again, and joins
     // nothing by the link.
     tap(&mut rt, "join-meeting");
-    assert!(rt.state.m.call.prejoin.is_none());
+    assert!(rt.state.m.read().call.prejoin.is_none());
     assert_eq!(rt.state.notice_text(), Some("Still connecting to the running meeting. Try Join again in a moment."));
     // Come: the pre-join screen, then that call joined at its conversation.
     if let Ok(mut p) = dialer.peeked.lock() {
@@ -520,7 +520,7 @@ fn a_running_meetings_chat_peeks_at_its_call_and_join_joins_it_where_it_is() {
     rt.update(|s, _| s.open(Pane::Main, testing::NOTES, None));
     run_for(&mut rt, 0.1);
     assert_eq!(dialer.peeks.lock().map(|p| p.last().cloned()).unwrap_or_default(), Some(None));
-    assert!(rt.state.m.call.meeting_roster.is_empty() && rt.state.m.call.peeking.is_none());
+    assert!(rt.state.m.read().call.meeting_roster.is_empty() && rt.state.m.read().call.peeking.is_none());
 }
 
 #[test]
@@ -531,30 +531,30 @@ fn the_calls_page_chooses_devices_only_where_calls_are_joined() {
     let mut rt = shown(s);
     assert!(rt.find("devices-note").is_some());
     tap(&mut rt, "mic-select-trigger");
-    assert_eq!(rt.state.m.call.device_select, None, "nothing opens");
+    assert_eq!(rt.state.m.read().call.device_select, None, "nothing opens");
     // Where calls are joined: what is plugged in, listed as the list
     // opens, the pick kept as the preferred microphone.
     let (mut s, _) = calls::calling(2);
-    s.m.prefs.speaker_device = Some(teams_rune::PreferredDevice { id: "fx-old-speaker".into(), name: "Fixture Old Speaker".into() });
+    s.m.write().prefs.speaker_device = Some(teams_rune::PreferredDevice { id: "fx-old-speaker".into(), name: "Fixture Old Speaker".into() });
     s.open_settings_at(teams_rune::SettingsPage::Calls);
     let mut rt = shown(s);
     assert!(rt.find("devices-note").is_none());
     tap(&mut rt, "mic-select-trigger");
     settle(&mut rt);
-    assert_eq!(rt.state.m.call.device_select, Some(true));
+    assert_eq!(rt.state.m.read().call.device_select, Some(true));
     let names: Vec<String> = rt.state.device_choices(true).into_iter().map(|d| d.name).collect();
     assert_eq!(names, ["Fixture USB Microphone", "Fixture Headset"]);
     rt.update(|s, _| s.choose_preferred_device(true, "Fixture Headset"));
-    assert_eq!(rt.state.m.prefs.mic_device.as_ref().map(|d| d.id.as_str()), Some("fx-headset-mic"));
-    assert_eq!(rt.state.m.call.device_select, None, "the list closed");
+    assert_eq!(rt.state.m.read().prefs.mic_device.as_ref().map(|d| d.id.as_str()), Some("fx-headset-mic"));
+    assert_eq!(rt.state.m.read().call.device_select, None, "the list closed");
     // A preferred speaker that is away stays listed, marked, and kept.
     rt.update(|s, _| s.toggle_device_select(false));
     let names: Vec<String> = rt.state.device_choices(false).into_iter().map(|d| d.name).collect();
     assert_eq!(names.last().map(String::as_str), Some("Fixture Old Speaker (not connected)"));
     rt.update(|s, _| s.choose_preferred_device(false, "Fixture Old Speaker (not connected)"));
-    assert_eq!(rt.state.m.prefs.speaker_device.as_ref().map(|d| (d.id.as_str(), d.name.as_str())), Some(("fx-old-speaker", "Fixture Old Speaker")));
+    assert_eq!(rt.state.m.read().prefs.speaker_device.as_ref().map(|d| (d.id.as_str(), d.name.as_str())), Some(("fx-old-speaker", "Fixture Old Speaker")));
     rt.update(|s, _| s.choose_preferred_device(true, teams_rune::call::devices::DEVICE_DEFAULT));
-    assert_eq!(rt.state.m.prefs.mic_device, None, "the system's default");
+    assert_eq!(rt.state.m.read().prefs.mic_device, None, "the system's default");
 }
 
 /// A drag of the edge keyed `key` by `dx`, in ten steps.

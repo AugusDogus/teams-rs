@@ -103,7 +103,7 @@ impl Teams {
     /// Serve, once the network runs: unless Settings has the server off,
     /// it already serves, or this copy may not ([`place`]).
     pub fn start_mcp(&mut self) {
-        if !self.m.prefs.mcp_server || self.svc.mcp.server.is_some() {
+        if !self.m.read().prefs.mcp_server || self.svc.mcp.server.is_some() {
             return;
         }
         let Backend::Online(online) = &self.svc.backend else { return };
@@ -153,7 +153,7 @@ impl Teams {
     /// for either app.
     pub fn answer_mcp(&self, query: AppQuery) {
         let muted = |id: &str| self.muted_here(id);
-        let bar = &self.m.sidebar;
+        let bar = &self.m.read().sidebar;
         let sidebar = teams_mcp::answers::Sidebar { folders: &bar.folders, recent: &bar.recent, teams: &bar.teams, locally_muted: &muted };
         teams_mcp::answers::answer(query, &sidebar);
     }

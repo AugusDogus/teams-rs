@@ -184,7 +184,7 @@ impl Teams {
     /// Forward (the message menu's): the palette on the chats to forward
     /// message `msg_id` of `pane`'s chat to.
     pub fn start_forward(&mut self, pane: Pane, msg_id: &str) {
-        let from = self.open_id(pane).map(str::to_owned);
+        let from = self.open_id(pane);
         self.open_palette(SearchMode::Forward(msg_id.to_owned()));
         self.ui.palette.forward_from = from;
     }
@@ -408,6 +408,7 @@ impl Teams {
     /// recent chats; typing searches actions, chats, people and messages,
     /// and a leading `>` keeps to actions.
     pub fn palette_groups(&self) -> Vec<Group> {
+        let model = self.m.read();
         let p = &self.ui.palette;
         let raw = p.field.text.trim();
         let actions_only = raw.starts_with('>');
@@ -426,7 +427,7 @@ impl Teams {
             }
             SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup => self.people_groups(&q, &mut groups),
             SearchMode::Status => {
-                let current = self.m.people.mine.as_deref();
+                let current = model.people.mine.as_deref();
                 let items = crate::menus::AVAILABILITIES
                     .iter()
                     .filter(|(_, label)| q.is_empty() || label.to_lowercase().contains(&q))
@@ -460,7 +461,7 @@ impl Teams {
                     groups.push(Group { label: chats_label, items: chats });
                 }
                 if !q.is_empty() && !p.people.is_empty() {
-                    let streamer = self.m.prefs.streamer_mode;
+                    let streamer = model.prefs.streamer_mode;
                     groups.push(Group { label: "People", items: p.people.iter().map(|person| person_item(person, Action::OpenPerson(person.clone()), streamer)).collect() });
                 }
                 if !q.is_empty() && !p.hits.is_empty() {
@@ -475,6 +476,7 @@ impl Teams {
     /// be a 1:1), then the recent 1:1 chats' people with an empty query,
     /// else the people found, the picked left out.
     fn people_groups(&self, q: &str, groups: &mut Vec<Group>) {
+        let model = self.m.read();
         let p = &self.ui.palette;
         let mode = p.mode.clone();
         let action_for = move |person: Person| match &mode {
@@ -486,7 +488,7 @@ impl Teams {
         let mut picked: Vec<&str> = Vec::new();
         if p.mode == SearchMode::NewGroup {
             if p.group_draft.len() >= 2 {
-                let streamer = self.m.prefs.streamer_mode;
+                let streamer = model.prefs.streamer_mode;
                 let names = p.group_draft.iter().map(|person| shown(streamer, &person.display_name)).collect::<Vec<_>>().join(", ");
                 let mut items = Vec::new();
                 // The group these people already share comes first; a new
@@ -516,13 +518,13 @@ impl Teams {
                 });
                 groups.push(Group { label: "New group", items });
             }
-            picked = p.group_draft.iter().map(|person| person.object_id.as_str()).chain(std::iter::once(self.m.me.id.as_str())).collect();
+            picked = p.group_draft.iter().map(|person| person.object_id.as_str()).chain(std::iter::once(model.me.id.as_str())).collect();
         }
         if q.is_empty() {
             // The people of the recent 1:1 chats, newest first.
             let mut seen: Vec<&str> = Vec::new();
             let items = self
-                .m
+                .m.read()
                 .sidebar
                 .recent
                 .iter()
@@ -539,14 +541,14 @@ impl Teams {
                     title: c.title.clone(),
                     named: true,
                     title_rest: None,
-                    subtitle: Some(crate::people::label(self.m.people.of(uid)).to_owned()),
+                    subtitle: Some(crate::people::label(model.people.of(uid)).to_owned()),
                     trailing: c.last_time.as_deref().and_then(teams_model::vm::rel_time),
                     action: action_for(Person { object_id: uid.to_owned(), display_name: c.title.clone(), email: None }),
                 })
                 .collect();
             groups.push(Group { label: "Recent people", items });
         } else {
-            let streamer = self.m.prefs.streamer_mode;
+            let streamer = model.prefs.streamer_mode;
             let items = p.people.iter().filter(|person| !picked.contains(&person.object_id.as_str())).map(|person| person_item(person, action_for(person.clone()), streamer)).collect();
             groups.push(Group { label: "People", items });
         }
@@ -554,8 +556,9 @@ impl Teams {
 
     /// Chats and channels whose title has `q` (all of the recent ones when
     /// it is empty), newest first, without repeats.
-    fn chats_matching(&self, q: &str, limit: usize) -> Vec<&ChatVm> {
-        let sidebar = &self.m.sidebar;
+    fn chats_matching(&self, q: &str, limit: usize) -> Vec<ChatVm> {
+        let m = self.m.read();
+        let sidebar = &m.sidebar;
         let mut seen: Vec<&str> = Vec::new();
         sidebar
             .folders
@@ -570,6 +573,7 @@ impl Teams {
                 new
             })
             .take(limit)
+            .cloned()
             .collect()
     }
 
@@ -589,14 +593,14 @@ impl Teams {
     /// A chat's second line: what kind of place it is, its team's and its
     /// members' names scrambled in streamer mode.
     fn chat_description(&self, c: &ChatVm) -> Option<String> {
-        let streamer = self.m.prefs.streamer_mode;
+        let streamer = self.m.read().prefs.streamer_mode;
         let mut parts: Vec<String> = Vec::new();
-        if let Some(team) = self.m.sidebar.teams.iter().find(|t| t.channels.iter().any(|ch| ch.id == c.id)) {
+        if let Some(team) = self.m.read().sidebar.teams.iter().find(|t| t.channels.iter().any(|ch| ch.id == c.id)) {
             parts.push(format!("Channel in {}", shown(streamer, &team.name)));
         } else if c.is_meeting() {
             parts.push("Meeting chat".to_owned());
         } else if let Some(uid) = &c.user_id {
-            if let Some(availability) = self.m.people.of(uid) {
+            if let Some(availability) = self.m.read().people.of(uid) {
                 parts.push(crate::people::label(Some(availability)).to_owned());
             }
         } else if !c.members_label.is_empty() && c.titled {
@@ -604,7 +608,7 @@ impl Teams {
         } else {
             parts.push(format!("Group · {} members", c.member_ids.len() + 1));
         }
-        if self.open_id(Pane::Main) == Some(c.id.as_str()) {
+        if self.open_id(Pane::Main).as_deref() == Some(c.id.as_str()) {
             parts.push("Current chat".to_owned());
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
@@ -612,7 +616,7 @@ impl Teams {
 
     fn hit_item(&self, hit: &MessageHit) -> Item {
         let preview = teams_core::util::html_to_text(&hit.preview).replace('\n', " ");
-        let chat_title = self.m.sidebar.title_of(&hit.conversation_id).map(str::to_owned).unwrap_or_else(|| hit.to.clone());
+        let chat_title = self.m.read().sidebar.title_of(&hit.conversation_id).map(str::to_owned).unwrap_or_else(|| hit.to.clone());
         let sender = if hit.sender.is_empty() { "Message".to_owned() } else { hit.sender.clone() };
         let to = if hit.conversation_id.ends_with("@unq.gbl.spaces") { "to" } else { "in" };
         Item {
@@ -629,7 +633,7 @@ impl Teams {
 
     /// The unnamed group of exactly `people` and me, if one is listed.
     pub fn existing_group_of(&self, people: &[Person]) -> Option<(String, String)> {
-        let sidebar = &self.m.sidebar;
+        let sidebar = &self.m.read().sidebar;
         sidebar
             .folders
             .iter()

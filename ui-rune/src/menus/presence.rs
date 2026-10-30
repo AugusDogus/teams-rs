@@ -164,12 +164,13 @@ impl Teams {
 
 /// The menu, over the footer's avatar.
 pub fn view(s: &Teams, m: &PresenceMenu) -> El {
+    let model = s.m.read();
     let t = Look::current();
-    let me = &s.m.me;
-    let availability = s.m.people.mine.as_deref();
-    let note = s.m.people.my_note.clone().unwrap_or_default();
-    let location = s.m.people.my_location.clone();
-    let picture = s.m.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
+    let me = &model.me;
+    let availability = model.people.mine.as_deref();
+    let note = model.people.my_note.clone().unwrap_or_default();
+    let location = model.people.my_location.clone();
+    let picture = model.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
     let header = row()
         .gap(10.0)
         .items_center()

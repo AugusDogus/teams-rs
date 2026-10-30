@@ -78,7 +78,7 @@ impl Teams {
     /// Whether `pane`'s conversation takes messages from this copy (an
     /// observer's only the notes chat).
     pub fn can_send_here(&self, pane: Pane) -> bool {
-        self.open_id(pane).is_some_and(|conv| self.svc.permits(Change::Message(conv)))
+        self.open_id(pane).is_some_and(|conv| self.svc.permits(Change::Message(&conv)))
     }
 
     /// Enter in the box, or its send button: the message goes as the
@@ -94,7 +94,7 @@ impl Teams {
     /// [`Teams::send`] without its scroll: whether a message was shown
     /// pending.
     pub fn send_now(&mut self, pane: Pane) -> bool {
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return false };
+        let Some(conv) = self.open_id(pane) else { return false };
         let c = self.composer(pane);
         if c.sending.is_some() {
             return false;
@@ -122,7 +122,8 @@ impl Teams {
             self.say_refused(pane, &refused);
             return false;
         }
-        let custom = &self.m.compose.emoji.custom;
+        let model = self.m.read();
+        let custom = &model.compose.emoji.custom;
         let c = &mut self.ui.composer[pane.ix()];
         let staged = if editing { Staged { images: c.staged.images.clone(), files: Vec::new() } } else { c.staged.clone() };
         let unsent = Unsent { text: c.edit.text.clone(), mentions: c.mentions.clone(), emoji: c.emoji.clone(), staged, context: c.context.clone() };
@@ -134,6 +135,7 @@ impl Teams {
         let (body, mentions) = if text.is_empty() { (String::new(), None) } else { compose_html_mentions(&text, &c.mentions) };
         // Emoji go out as the official clients' pictures.
         let body = custom_emoji_to_teams_markup(&emoji_to_teams_markup(&body, &c.emoji), custom);
+        drop(model);
         c.mentions.clear();
         c.emoji.clear();
         c.picker = None;
@@ -160,7 +162,7 @@ impl Teams {
         let pending = self.show_pending(pane, &html, &images, &files);
         let outgoing = Outgoing { conv_id: conv.clone(), html, images, files, mentions, pending_id: pending };
         self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: Some(unsent) });
-        self.m.compose.drafts.forget(&conv);
+        self.m.write().compose.drafts.forget(&conv);
         self.restyle_composer(pane);
         self.deliver(pane, outgoing);
         true
@@ -169,7 +171,7 @@ impl Teams {
     /// Hand `outgoing` to the client; its answer comes to
     /// [`Teams::on_sent`]. Offline nothing goes, and the row stays pending.
     fn deliver(&mut self, pane: Pane, outgoing: Outgoing) {
-        let my_id = self.m.me.id.clone();
+        let my_id = self.m.read().me.id.clone();
         let pending = outgoing.pending_id.clone();
         let Outgoing { conv_id, html, images, files, mentions, .. } = outgoing;
         let files = files.into_iter().map(|(bytes, name)| (bytes, name, None)).collect();
@@ -190,14 +192,14 @@ impl Teams {
             self.on_picture(&Pic::Message(pending_image_id(&id, n)), Ok(Some(bytes.clone())));
         }
         let names: Vec<String> = files.iter().map(|(_, name)| name.clone()).collect();
-        let row = pending_message(&id, (&self.m.me.id, &self.m.me.name), now, html, &dims, &names);
-        if let Some(conv) = self.conv_mut(pane) {
+        let row = pending_message(&id, (&self.m.read().me.id, &self.m.read().me.name), now, html, &dims, &names);
+        if let Some(conv) = self.m.write().conv_mut(pane) {
             match &mut conv.history {
                 History::Known(messages) => messages.push(row),
                 History::NotCached => conv.history = History::Known(vec![row]),
             }
         }
-        self.m.panes[pane.ix()].rev += 1;
+        self.m.write().panes[pane.ix()].rev += 1;
         id
     }
 
@@ -216,7 +218,7 @@ impl Teams {
             Ok(sent_to) => {
                 log::info!("composer: message sent to {sent_to} (shown as {pending} until the next page)");
                 if sent_to != outgoing.conv_id {
-                    self.m.compose.drafts.rename(&outgoing.conv_id, &sent_to);
+                    self.m.write().compose.drafts.rename(&outgoing.conv_id, &sent_to);
                 }
                 self.load_messages(pane, false);
             }
@@ -295,12 +297,12 @@ impl Teams {
     }
 
     fn drop_pending(&mut self, pane: Pane, pending: &str) {
-        if let Some(conv) = self.conv_mut(pane)
+        if let Some(conv) = self.m.write().conv_mut(pane)
             && let History::Known(messages) = &mut conv.history
         {
             messages.retain(|m| m.id != pending);
         }
-        self.m.panes[pane.ix()].rev += 1;
+        self.m.write().panes[pane.ix()].rev += 1;
     }
 
     /// What the box held before a send the client refused, or an edit
@@ -309,9 +311,9 @@ impl Teams {
     /// stays, after what comes back.
     fn put_back(&mut self, pane: Pane, conv: &str, unsent: Unsent) {
         if !matches!(unsent.context, Context::Edit(_)) {
-            self.m.compose.drafts.note(conv, &unsent.text);
+            self.m.write().compose.drafts.note(conv, &unsent.text);
         }
-        if self.open_id(pane) != Some(conv) || !self.composer(pane).edit.text.trim().is_empty() {
+        if self.open_id(pane).as_deref() != Some(conv) || !self.composer(pane).edit.text.trim().is_empty() {
             return;
         }
         let c = self.composer_mut(pane);
@@ -353,7 +355,7 @@ impl Teams {
     /// kept), its pictures as `[image N]` tokens that go back as they were
     /// (or out, when the token is), its emoji the ones it was sent with.
     pub fn start_edit(&mut self, pane: Pane, id: &str) {
-        let Some(m) = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id)) else { return };
+        let Some(m) = self.message_in(pane, id) else { return };
         if !m.from_me {
             return;
         }
@@ -376,15 +378,15 @@ impl Teams {
     /// answering the post's thread, which opens beside it; inside the
     /// thread, it quotes the reply as a chat's would.
     pub fn start_reply(&mut self, pane: Pane, id: &str) {
-        let me = (self.m.me.id.clone(), self.m.me.name.clone());
-        let Some(m) = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id)) else { return };
+        let me = (self.m.read().me.id.clone(), self.m.read().me.name.clone());
+        let Some(m) = self.message_in(pane, id) else { return };
         if pane != Pane::Thread
             && let Some(root) = m.thread_root.clone()
         {
             self.open_thread(&root);
             return;
         }
-        let reply = ReplyTo::to(m, (&me.0, &me.1));
+        let reply = ReplyTo::to(&m, (&me.0, &me.1));
         let c = self.composer_mut(pane);
         if matches!(c.context, Context::Edit(_)) {
             c.set_text("");
@@ -401,8 +403,8 @@ impl Teams {
     /// comes again. The client's gate judges it a change of its own kind,
     /// so an observer's is held, the notice saying so.
     pub fn forward_to(&mut self, from: Option<String>, conv: &str, msg_id: &str) {
-        let Some(source) = from.or_else(|| self.open_id(Pane::Main).map(str::to_owned)) else { return };
-        let same = self.open_id(Pane::Main) == Some(conv);
+        let Some(source) = from.or_else(|| self.open_id(Pane::Main)) else { return };
+        let same = self.open_id(Pane::Main).as_deref() == Some(conv);
         let (msg, target) = (msg_id.to_owned(), conv.to_owned());
         let went = self.write(
             "Forwarding a message",
@@ -436,7 +438,7 @@ impl Teams {
     /// `cancel_compose_context`): an edit's text leaves the box, the chat's
     /// draft from before it coming back.
     pub fn cancel_compose_context(&mut self, pane: Pane) {
-        let draft = self.open_id(pane).and_then(|conv| self.m.compose.drafts.get(conv)).unwrap_or_default().to_owned();
+        let draft = self.open_id(pane).and_then(|conv| self.m.read().compose.drafts.get(&conv).map(str::to_owned)).unwrap_or_default();
         let c = self.composer_mut(pane);
         if matches!(std::mem::take(&mut c.context), Context::Edit(_)) {
             c.set_text(&draft);
@@ -453,24 +455,24 @@ impl Teams {
     /// transcript's newest left (the GPUI app's `delete_own_message`).
     /// Someone else's, or one still on its way, isn't ours to delete.
     pub fn delete_own_message(&mut self, pane: Pane, id: &str) {
-        let ours = self.m.panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == id && m.from_me && !m.pending));
+        let ours = self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == id && m.from_me && !m.pending));
         if !ours {
             return;
         }
         let id = id.to_owned();
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
+        let Some(conv) = self.open_id(pane) else { return };
         if let Some(refused) = self.refusal(&conv, "deleting a message", false) {
             return self.say_refused(pane, &refused);
         }
         if matches!(&self.composer(pane).context, Context::Edit(e) if e.id == id) {
             self.cancel_compose_context(pane);
         }
-        if let Some(c) = self.conv_mut(pane)
+        if let Some(c) = self.m.write().conv_mut(pane)
             && let History::Known(messages) = &mut c.history
         {
             messages.retain(|m| m.id != id);
         }
-        self.m.panes[pane.ix()].rev += 1;
+        self.m.write().panes[pane.ix()].rev += 1;
         self.sidebar_row_after_delete(pane, &conv);
         let (conv_id, msg) = (conv.clone(), id.clone());
         self.svc.spawn(
@@ -482,8 +484,8 @@ impl Teams {
     /// The sidebar row of `conv` shows the transcript's newest message
     /// left, or nothing.
     fn sidebar_row_after_delete(&mut self, pane: Pane, conv: &str) {
-        let newest = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().last()).map(|m| (crate::sync::preview_of_message(m), m.id.clone(), m.iso.clone()));
-        for c in self.m.sidebar.rows_of_mut(conv) {
+        let newest = self.m.read().panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().last()).map(|m| (crate::sync::preview_of_message(m), m.id.clone(), m.iso.clone()));
+        for c in self.m.write().sidebar.rows_of_mut(conv) {
             match &newest {
                 Some((p, last_id, iso)) => {
                     c.preview = p.text.clone();
@@ -500,7 +502,7 @@ impl Teams {
                 }
             }
         }
-        self.m.sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+        self.m.write().sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
         self.refresh_sidebar();
     }
 
@@ -527,7 +529,7 @@ impl Teams {
     /// once every 20 s, as the official client does, where the client
     /// takes it (an observer's, only in the notes chat).
     pub(crate) fn maybe_send_typing(&mut self, pane: Pane) {
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
+        let Some(conv) = self.open_id(pane) else { return };
         let now = self.ui.clock.now();
         let c = self.composer(pane);
         let last = c.typing_sent.as_ref().map(|(to, at)| (to.as_str(), std::time::Duration::from_secs_f64((now - at).max(0.0))));

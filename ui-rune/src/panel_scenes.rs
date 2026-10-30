@@ -25,18 +25,18 @@ pub const ENGINEERING_GROUP: &str = "fx-engineering-group";
 /// thread followed.
 pub fn channel() -> Teams {
     let mut s = crate::scenes::fixtures();
-    s.m.me = crate::testing::fixture_me();
+    s.m.write().me = crate::testing::fixture_me();
     for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Priya Raman"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
-        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+        s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
-    for team in s.m.sidebar.teams.iter_mut().filter(|t| t.channels.iter().any(|c| c.id == INCIDENTS)) {
+    for team in s.m.write().sidebar.teams.iter_mut().filter(|t| t.channels.iter().any(|c| c.id == INCIDENTS)) {
         for c in team.channels.iter_mut() {
             c.group_id = Some(ENGINEERING_GROUP.to_owned());
         }
     }
     s.refresh_sidebar();
     s.open(Pane::Main, INCIDENTS, None);
-    s.m.follows.insert(INCIDENT_POST.to_owned(), teams_model::vm::ThreadFollow { state: "explicitFollow".to_owned(), read_until: 0 });
+    s.m.write().follows.insert(INCIDENT_POST.to_owned(), teams_model::vm::ThreadFollow { state: "explicitFollow".to_owned(), read_until: 0 });
     s
 }
 
@@ -180,7 +180,7 @@ pub fn with_activity() -> Teams {
     for id in ["fx-lena", "fx-tomas", "fx-mira", "fx-sam", "fx-priya", "fx-me"] {
         s.on_picture(&Pic::Avatar(id.to_owned()), Ok(Some(crate::fixture_art::portrait(id, 64))));
     }
-    s.m.media.wait_decoding();
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     s
 }

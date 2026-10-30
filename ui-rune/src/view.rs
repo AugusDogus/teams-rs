@@ -15,9 +15,9 @@ use crate::state::{Pane, Teams};
 use crate::{grain, sidebar, status, topbar};
 
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
-    let t = Look::install(&s.m.prefs, cx.system_dark());
+    let t = Look::install(&s.m.read().prefs, cx.system_dark());
     // Animations stand still while motion is reduced.
-    s.m.media.note_reduced_motion(cx.is_reduced_motion());
+    s.m.read().media.note_reduced_motion(cx.is_reduced_motion());
     let shell = &s.ui.shell;
     // The window's size, for how many tiles of grain each surface takes.
     let [width, height] = cx.layout_size("root").or_else(|| cx.layout_size("settings")).unwrap_or([1100.0, 760.0]);
@@ -71,7 +71,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children((!shell.collapsed && !covered).then(|| resize_handle(shell.sidebar_w)));
     // An observer says so along the bottom; offline (scenes, snaps) there
     // is no bar.
-    let whole = match status::view(&s.m.status) {
+    let whole = match status::view(&s.m.read().status) {
         None => window.h_full(),
         Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(window.grow(1.0).min_h(0.0)).child(bar),
     };

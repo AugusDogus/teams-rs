@@ -55,7 +55,7 @@ pub fn fixtures() -> Teams {
 /// [`fixtures`] signed in as the fixtures' own user, as a scene shows it.
 fn signed_in() -> Teams {
     let mut s = fixtures();
-    s.m.me = crate::testing::fixture_me();
+    s.m.write().me = crate::testing::fixture_me();
     s
 }
 
@@ -68,8 +68,8 @@ pub fn no_cache() -> Teams {
 /// with the design review open.
 pub fn palette() -> Teams {
     let mut s = signed_in();
-    s.m.prefs.dark_theme = Some("builtin:ember:dark".to_owned());
-    s.m.prefs.light_theme = Some("builtin:ocean:light".to_owned());
+    s.m.write().prefs.dark_theme = Some("builtin:ember:dark".to_owned());
+    s.m.write().prefs.light_theme = Some("builtin:ocean:light".to_owned());
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s
 }
@@ -79,10 +79,10 @@ pub fn palette() -> Teams {
 pub fn showcase() -> Teams {
     let mut s = fixtures();
     for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Priya Raman"), ("fx-sam", "Sam Adeyemi")] {
-        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+        s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, SHOWCASE, Some("Fixture showcase".to_owned()));
-    if let Some(conv) = s.m.panes[Pane::Main.ix()].conv.as_mut() {
+    if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut() {
         conv.unread_after = Some(1_761_663_600_000);
     }
     s.note_typing(SHOWCASE, "8:orgid:fx-sam", "Sam Adeyemi", true);
@@ -98,7 +98,7 @@ pub fn pictures() -> Teams {
     use crate::fixture_art::{emoji, landscape, portrait};
     use crate::media::Pic;
     let mut s = showcase();
-    s.m.me = crate::testing::fixture_me();
+    s.m.write().me = crate::testing::fixture_me();
     let people = ["fx-me", "fx-sam", "fx-mira", "fx-lena", "fx-tomas", "fx-priya", "fx-jonah", "fx-ruth"];
     for id in people {
         s.on_picture(&Pic::Avatar(id.to_owned()), Ok(Some(portrait(id, 64))));
@@ -107,13 +107,13 @@ pub fn pictures() -> Teams {
     s.on_picture(&Pic::Message("fx-img-2".to_owned()), Ok(Some(landscape("fx-img-2", 240, 160))));
     s.on_picture(&Pic::Emoji("laugh".to_owned()), Ok(Some(emoji(40))));
     for (id, availability) in [("fx-mira", "Available"), ("fx-tomas", "Busy"), ("fx-priya", "Away"), ("fx-jonah", "OutOfOffice"), ("fx-sam", "Offline")] {
-        s.m.people.presence.insert(id.to_owned(), availability.to_owned());
+        s.m.write().people.presence.insert(id.to_owned(), availability.to_owned());
     }
-    s.m.people.mine = Some("Available".to_owned());
-    if let Some(conv) = s.m.panes[Pane::Main.ix()].conv.as_mut() {
+    s.m.write().people.mine = Some("Available".to_owned());
+    if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut() {
         conv.reads.until = Some(1_761_577_800_000);
     }
-    s.m.media.wait_decoding();
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     s
 }
@@ -125,7 +125,7 @@ pub fn compose() -> Teams {
     let mut s = signed_in();
     s.svc.offline_mode = teams_core::api::Mode::Live;
     for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
-        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+        s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s
@@ -137,7 +137,7 @@ pub fn compose() -> Teams {
 /// reply to Lena quoted over the box.
 pub fn composer() -> Teams {
     let mut s = compose();
-    let lena = s.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().rev().find(|m| m.sender_id.as_deref() == Some("fx-lena")).map(|m| m.id.clone()));
+    let lena = s.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().rev().find(|m| m.sender_id.as_deref() == Some("fx-lena")).map(|m| m.id.clone()));
     if let Some(id) = lena {
         s.start_reply(Pane::Main, &id);
     }
@@ -148,7 +148,7 @@ pub fn composer() -> Teams {
     if let Some(image) = shot {
         s.paste_into_composer(Pane::Main, &rune::ClipboardContent::new("").with_image(image));
     }
-    s.m.media.wait_decoding();
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     s
 }
@@ -182,7 +182,7 @@ pub(crate) fn with_pictures(mut s: Teams, pictures: Vec<(crate::media::Pic, Vec<
     for (pic, bytes) in pictures {
         s.on_picture(&pic, Ok(Some(bytes)));
     }
-    s.m.media.wait_decoding();
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     s
 }
@@ -207,8 +207,8 @@ pub fn notes_shown() -> Teams {
     ];
     pictures.extend(reaction_art());
     let mut s = with_pictures(notes(), pictures);
-    s.m.media.strip_fetched(&Pic::Emoji("laugh".to_owned()), Ok(emoji_strip(40, 8)));
-    s.m.media.wait_decoding();
+    s.m.write().media.strip_fetched(&Pic::Emoji("laugh".to_owned()), Ok(emoji_strip(40, 8)));
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     s
 }
@@ -218,7 +218,7 @@ pub fn notes_shown() -> Teams {
 pub fn reacted() -> Teams {
     let first = "1761577200000";
     let mut s = with_pictures(pictures(), reaction_art());
-    s.m.emoji.recent = vec!["heart".to_owned(), "laugh".to_owned(), "like".to_owned()];
+    s.m.write().emoji.recent = vec!["heart".to_owned(), "laugh".to_owned(), "like".to_owned()];
     s.jump_to_message(Pane::Main, first);
     s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: first.to_owned(), bubble: true, bar: false, width: None });
     s.ui.reacts.people =
@@ -231,7 +231,7 @@ pub fn reacted() -> Teams {
 pub fn emoji_picker(query: &str) -> Teams {
     let msg = "1761750900000";
     let mut s = notes_shown();
-    s.m.emoji.recent = vec!["heart".to_owned(), "laugh".to_owned(), "like".to_owned(), "fire".to_owned()];
+    s.m.write().emoji.recent = vec!["heart".to_owned(), "laugh".to_owned(), "like".to_owned(), "fire".to_owned()];
     s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: msg.to_owned(), bubble: true, bar: false, width: None });
     s.open_reaction_picker(Pane::Main, crate::layers::PickerFor::Message(msg.to_owned()), crate::reactions::toolbar::react_key(msg));
     s.ui.reacts.picker.search = rune::TextEdit::new(query);
@@ -266,7 +266,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("observer", |s| {
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
-        s.m.status = crate::status::Status::Observer(crate::status::Link {
+        s.m.write().status = crate::status::Status::Observer(crate::status::Link {
             live_refused: None,
             refreshed: Some("12:00:00".to_owned()),
             partial: None,
@@ -424,16 +424,16 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     // Streamer mode: every name scrambled and blurred, pictures blurred.
     ("streamer", |s| {
         *s = pictures();
-        s.m.prefs.streamer_mode = true;
+        s.m.write().prefs.streamer_mode = true;
     }),
     ("streamer-event", |s| {
         crate::cal_scenes::event_modal(s);
-        s.m.prefs.streamer_mode = true;
+        s.m.write().prefs.streamer_mode = true;
     }),
     // A call with its people panel open, in streamer mode.
     ("streamer-call", |s| {
         crate::call::scenes::call_people(s);
-        s.m.prefs.streamer_mode = true;
+        s.m.write().prefs.streamer_mode = true;
     }),
     // Calls, joined through a stand-in that connects to nothing
     // (`call::scenes`): the pre-join screen, calls of 1 to 9, a shared

@@ -191,16 +191,16 @@ impl Teams {
     /// again, which puts right whatever the service didn't take. Where this
     /// copy may not write, nothing changes and the toast says so.
     pub fn toggle_reaction(&mut self, pane: Pane, msg_id: &str, key: &str, on: bool) {
-        let Some(conv_id) = self.open_id(pane).map(str::to_owned) else { return };
+        let Some(conv_id) = self.open_id(pane) else { return };
         if self.message_write(&conv_id) == MessageWrite::ReadOnly {
             self.refused_here(if on { "Not reacted" } else { "Reaction not taken back" });
             return;
         }
         if on {
-            *self.m.emoji.usage.entry(key.to_owned()).or_insert(0) += 1;
+            *self.m.write().emoji.usage.entry(key.to_owned()).or_insert(0) += 1;
             self.note_recent_reaction(key);
         }
-        let p = &mut self.m.panes[pane.ix()];
+        let p = &mut self.m.write().panes[pane.ix()];
         let Some(conv) = p.conv.as_mut() else { return };
         let History::Known(messages) = &mut conv.history else { return };
         let Some(m) = messages.iter_mut().find(|m| m.id == msg_id) else { return };
@@ -236,12 +236,12 @@ impl Teams {
     /// tells the service of (the official client shows the same list); an
     /// observer keeps it here.
     fn note_recent_reaction(&mut self, key: &str) {
-        emoji::note_recent(&mut self.m.emoji.recent, key);
-        self.m.emoji.rev += 1;
+        emoji::note_recent(&mut self.m.write().emoji.recent, key);
+        self.m.write().emoji.rev += 1;
         if !self.svc.live() {
             return;
         }
-        let keys = self.m.emoji.recent.clone();
+        let keys = self.m.read().emoji.recent.clone();
         self.svc.spawn(
             move |client| async move { client.set_recent_reactions(&keys).await },
             |_: &mut Teams, result, _| {
@@ -259,7 +259,7 @@ impl Teams {
     pub fn load_emoji(&mut self) {
         self.svc.spawn(|client| async move { client.get_user_properties().await }, |s: &mut Teams, result, _| s.on_user_properties(result));
         self.svc.spawn(|client| async move { client.custom_emoji().await }, |s: &mut Teams, result, _| s.on_custom_emoji(result));
-        if self.m.emoji.catalog_stale() {
+        if self.m.read().emoji.catalog_stale() {
             self.svc.spawn(|client| async move { client.emoji_catalog().await }, |s: &mut Teams, result, _| s.on_emoji_catalog(result));
         }
     }
@@ -277,15 +277,15 @@ impl Teams {
         let Some(keys) = props.get("recentReactions").and_then(|r| r.as_str()).and_then(|l| serde_json::from_str::<Vec<String>>(l).ok()) else {
             return false;
         };
-        self.m.emoji.recent = keys;
-        self.m.emoji.rev += 1;
+        self.m.write().emoji.recent = keys;
+        self.m.write().emoji.rev += 1;
         true
     }
 
     pub fn on_custom_emoji(&mut self, result: anyhow::Result<EmojiCatalog>) -> bool {
         match result {
             Ok(c) => {
-                self.m.emoji.set_custom(c);
+                self.m.write().emoji.set_custom(c);
                 true
             }
             Err(e) => {
@@ -298,7 +298,7 @@ impl Teams {
     pub fn on_emoji_catalog(&mut self, result: anyhow::Result<EmojiCatalog>) -> bool {
         match result {
             Ok(c) if !c.categories.is_empty() => {
-                self.m.emoji.set_catalog(c, CatalogFrom::Service);
+                self.m.write().emoji.set_catalog(c, CatalogFrom::Service);
                 true
             }
             Ok(_) => {
@@ -315,7 +315,8 @@ impl Teams {
     /// The keys of the reactions we have on message `msg_id` of `pane`'s
     /// conversation.
     pub fn my_reactions(&self, pane: Pane, msg_id: &str) -> Vec<String> {
-        let messages = self.m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
+        let model = self.m.read();
+        let messages = model.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
         messages.iter().find(|m| m.id == msg_id).map(|m| m.reactions.iter().filter(|(_, _, mine)| *mine).map(|(k, ..)| k.clone()).collect()).unwrap_or_default()
     }
 }

@@ -172,18 +172,18 @@ impl Teams {
         if themes.is_empty() {
             return;
         }
-        if self.m.prefs.imported_themes.len() + themes.len() > MOST_THEMES {
+        if self.m.read().prefs.imported_themes.len() + themes.len() > MOST_THEMES {
             return self.theme_message(Err(format!(
                 "These themes could not be saved. Up to {MOST_THEMES} saved themes are supported. Remove an unused theme and try again. Existing themes are unchanged."
             )));
         }
         for dark in [false, true] {
             if let Some(t) = themes.iter().find(|t| t.dark == dark) {
-                let slot = if dark { &mut self.m.prefs.dark_theme } else { &mut self.m.prefs.light_theme };
+                let slot = if dark { &mut self.m.write().prefs.dark_theme } else { &mut self.m.write().prefs.light_theme };
                 *slot = Some(t.id.clone());
             }
         }
-        self.m.prefs.imported_themes.extend(themes);
+        self.m.write().prefs.imported_themes.extend(themes);
         self.prefs_changed();
         self.close_layer(Layer::AddThemeDialog);
     }
@@ -191,11 +191,13 @@ impl Teams {
     /// Forget imported theme `id`; an appearance drawing with it goes back
     /// to the app's own palette.
     pub fn remove_imported_theme(&mut self, id: &str) {
-        let p = &mut self.m.prefs;
-        p.imported_themes.retain(|t| t.id != id);
-        for slot in [&mut p.light_theme, &mut p.dark_theme] {
-            if slot.as_deref() == Some(id) {
-                *slot = None;
+        {
+            let p = &mut self.m.write().prefs;
+            p.imported_themes.retain(|t| t.id != id);
+            for slot in [&mut p.light_theme, &mut p.dark_theme] {
+                if slot.as_deref() == Some(id) {
+                    *slot = None;
+                }
             }
         }
         self.prefs_changed();

@@ -33,15 +33,15 @@ pub fn list(s: &Teams) -> El {
         .w_full()
         .px(10.0)
         .growth(GrowthSpec::default())
-        .virtual_rows(s.m.sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
-        .virtual_rows_version(s.m.sidebar.rev)
+        .virtual_rows(s.m.read().sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
+        .virtual_rows_version(s.m.read().sidebar.rev)
         .on_visible_rows(|s: &mut Teams, rows| s.on_sidebar_rows(rows));
     col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)
 }
 
 /// Row `i`'s key.
 fn row_key(s: &Teams, i: usize) -> String {
-    match s.m.sidebar.rows.get(i) {
+    match s.m.read().sidebar.rows.get(i) {
         Some(r) => side_row_key(r),
         // Past the end: the count and the rows come from the same state, so
         // only a bug gets here.
@@ -72,8 +72,9 @@ fn slot(h: f32, inner: El) -> El {
 }
 
 fn build_row(s: &Teams, i: usize) -> El {
+    let model = s.m.read();
     let key = row_key(s, i);
-    let Some(side_row) = s.m.sidebar.rows.get(i) else {
+    let Some(side_row) = model.sidebar.rows.get(i) else {
         return col().key(key);
     };
     let t = Look::current();
@@ -133,7 +134,7 @@ fn build_row(s: &Teams, i: usize) -> El {
         }
         SideRow::Conv(chat) => {
             let mut line = ConvLine::of(s, chat, t.rev);
-            line.section = s.section_at(i).map(str::to_owned);
+            line.section = s.section_at(i);
             line.mark = s.drop_mark(&key);
             let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
             memo(key.clone(), &line, || {
@@ -219,10 +220,11 @@ struct ConvLine {
 
 impl ConvLine {
     fn of(s: &Teams, chat: &ChatVm, look: u64) -> ConvLine {
-        let open = s.ui.shell.view == teams_model::AppView::Chat && s.open_id(Pane::Main) == Some(chat.id.as_str());
+        let model = s.m.read();
+        let open = s.ui.shell.view == teams_model::AppView::Chat && s.open_id(Pane::Main).as_deref() == Some(chat.id.as_str());
         // In streamer mode the names the window knows of are scrambled in
         // the last message's line.
-        let preview = match s.m.prefs.streamer_mode {
+        let preview = match model.prefs.streamer_mode {
             true => crate::streamer::scramble_names(&chat.preview, &s.known_names(Pane::Main)),
             false => chat.preview.clone(),
         };
@@ -234,13 +236,13 @@ impl ConvLine {
                 PreviewIcon::File => Media::File,
                 PreviewIcon::Video => Media::Video,
             }),
-            face: Face::of(chat, &s.m.media),
-            presence: chat.user_id.as_deref().and_then(|id| s.m.people.of(id)).map(str::to_owned),
+            face: Face::of(chat, &model.media),
+            presence: chat.user_id.as_deref().and_then(|id| model.people.of(id)).map(str::to_owned),
             when: chat.last_time.as_deref().and_then(teams_model::vm::rel_time),
             unread: chat.unread,
             muted: chat.muted,
             private: chat.private_channel,
-            chosen: open || s.filter_highlight() == Some(chat.id.as_str()),
+            chosen: open || s.filter_highlight().as_deref() == Some(chat.id.as_str()),
             look,
             section: None,
             mark: None,

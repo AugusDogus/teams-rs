@@ -127,15 +127,18 @@ impl Teams {
     /// cards show is asked for, once per file. Offline nothing is asked:
     /// the card says so.
     pub(crate) fn want_file_previews(&mut self, pane: Pane, rows: Range<usize>) {
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
-        let messages = conv.messages();
-        let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
-        let wanted: Vec<(String, PreviewKind)> = messages[shown]
-            .iter()
-            .flat_map(|m| m.files.iter())
-            .filter(|f| !f.url.is_empty() && self.m.previews.get(&f.url).is_none())
-            .filter_map(|f| Some((f.url.clone(), shown_kind(f)?)))
-            .collect();
+        let wanted: Vec<(String, PreviewKind)> = {
+            let m = self.m.read();
+            let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return };
+            let messages = conv.messages();
+            let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
+            messages[shown]
+                .iter()
+                .flat_map(|msg| msg.files.iter())
+                .filter(|f| !f.url.is_empty() && m.previews.get(&f.url).is_none())
+                .filter_map(|f| Some((f.url.clone(), shown_kind(f)?)))
+                .collect()
+        };
         for (url, kind) in wanted {
             self.fetch_file_preview(url, kind);
         }
@@ -164,7 +167,7 @@ impl Teams {
             move |s: &mut Teams, result, _| s.on_file_preview(&done_key, result),
         );
         let preview = if asked { FilePreview::Loading } else { FilePreview::Unavailable("Not fetched: this window is offline".to_owned()) };
-        self.m.previews.insert(&key, preview);
+        self.m.write().previews.insert(&key, preview);
     }
 
     /// What a card's file came as (`None`: over the cap). Whether it
@@ -183,7 +186,7 @@ impl Teams {
                 FilePreview::Unavailable(format!("Couldn't fetch: {e:#}"))
             }
         };
-        self.m.previews.insert(url, preview);
+        self.m.write().previews.insert(url, preview);
         true
     }
 
@@ -192,12 +195,12 @@ impl Teams {
     /// none is fetched), nothing for any other kind.
     pub fn file_preview(&self, file: &FileCard) -> Option<FilePreview> {
         if shown_kind(file).is_some() {
-            return Some(self.m.previews.get(&file.url).cloned().unwrap_or(FilePreview::Loading));
+            return Some(self.m.read().previews.get(&file.url).cloned().unwrap_or(FilePreview::Loading));
         }
         if !is_picture(file) {
             return None;
         }
-        let (media, pic) = (&self.m.media, crate::media::Pic::SharedFile(file.url.clone()));
+        let (media, pic) = (&self.m.read().media, crate::media::Pic::SharedFile(file.url.clone()));
         Some(match media.picture(&pic) {
             Some(picture) => FilePreview::Picture(picture),
             None if media.none_there(&pic) => FilePreview::Unavailable("Too big to show here".to_owned()),
@@ -211,10 +214,10 @@ impl Teams {
     /// workbook too, a picture in the lightbox, anything else (one not
     /// come yet among them) in the browser, as the GPUI app's card does.
     pub fn open_file_card(&mut self, file: &FileCard, tx: &mut Tx) {
-        if is_picture(file) && self.m.media.picture(&crate::media::Pic::SharedFile(file.url.clone())).is_some() {
+        if is_picture(file) && self.m.read().media.picture(&crate::media::Pic::SharedFile(file.url.clone())).is_some() {
             return self.open_lightbox_on(crate::media::lightbox::Viewed::File(file.url.clone()));
         }
-        match self.m.previews.get(&file.url).cloned() {
+        match self.m.read().previews.get(&file.url).cloned() {
             Some(FilePreview::Text { text, lines, truncated }) => {
                 self.ui.layers.text_viewer = Some(TextViewer { title: file.name.clone(), ext: file.ext.clone(), url: file.url.clone(), text, lines, truncated });
             }

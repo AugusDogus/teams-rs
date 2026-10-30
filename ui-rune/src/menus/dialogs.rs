@@ -59,7 +59,7 @@ impl Teams {
     /// After a change of a group (its name, its members): the roster from
     /// a fresh `/updates`, and the line the service posts about it.
     pub(crate) fn after_membership_change(&mut self) {
-        self.m.sync.updates.token = None;
+        self.m.write().sync.updates.token = None;
         self.load_updates(true);
         for pane in Pane::ALL {
             self.load_messages(pane, true);
@@ -69,7 +69,7 @@ impl Teams {
     /// The rename dialog for group `conv`, its field holding the group's
     /// name (a name the members' names make up is no name).
     pub fn open_rename_dialog(&mut self, conv: &str) {
-        let current = self.m.sidebar.find(conv).filter(|c| c.titled).map(|c| c.title.clone()).unwrap_or_default();
+        let current = self.m.read().sidebar.find(conv).filter(|c| c.titled).map(|c| c.title.clone()).unwrap_or_default();
         self.ui.layers.members_menu = None;
         self.ui.menus.rename = rune::TextEdit::new(current);
         self.ui.menus.rename.focused = true;
@@ -148,8 +148,9 @@ pub fn rename_view(s: &Teams) -> El {
 
 /// "New section".
 pub fn new_section_view(s: &Teams, d: &NewSectionDialog) -> El {
+    let model = s.m.read();
     let t = Look::current();
-    let title = s.m.sidebar.title_of(&d.conv).unwrap_or_default();
+    let title = model.sidebar.title_of(&d.conv).unwrap_or_default();
     let panel = menu::dialog(&t, 400.0, "New section", Some(format!("{} will be the first chat in it.", t.shown(title))))
         .child(field(&s.ui.menus.section, "section-field", |s| &mut s.ui.menus.section, Teams::create_section, &t))
         .child(menu::buttons(vec![

@@ -21,7 +21,7 @@ impl Teams {
     /// fetched (once at a time, and not again soon after a failure).
     pub fn want_picture(&mut self, pic: &Pic) {
         let now = self.ui.clock.now();
-        if self.m.media.want(pic, now) == Want::Fetch {
+        if self.m.write().media.want(pic, now) == Want::Fetch {
             // The classic six reactions' art is the GPUI app's bundled own.
             let bundled = match pic {
                 Pic::Reaction(key) => crate::reactions::bundled(key),
@@ -29,7 +29,7 @@ impl Teams {
             };
             match bundled {
                 Some(png) => {
-                    self.m.media.fetched(pic, Ok(Some(png.to_vec())), now);
+                    self.m.write().media.fetched(pic, Ok(Some(png.to_vec())), now);
                 }
                 None => self.fetch_picture(pic.clone()),
             }
@@ -47,14 +47,14 @@ impl Teams {
     /// thread), none, or why not. Whether the view changed.
     pub fn on_picture(&mut self, pic: &Pic, result: anyhow::Result<Option<Vec<u8>>>) -> bool {
         let now = self.ui.clock.now();
-        self.m.media.fetched(pic, result.map_err(|e| format!("{e:#}")), now)
+        self.m.write().media.fetched(pic, result.map_err(|e| format!("{e:#}")), now)
     }
 
     /// The poll's part: take the pictures the decoder finished, and fetch
     /// those it says to. Whether the view changed.
     pub fn take_decoded_pictures(&mut self) -> bool {
         let now = self.ui.clock.now();
-        let (changed, fetch) = self.m.media.take_decoded(now);
+        let (changed, fetch) = self.m.write().media.take_decoded(now);
         for pic in fetch {
             self.fetch_picture(pic);
         }
@@ -66,15 +66,18 @@ impl Teams {
     /// armed for the next frame due. Only while the window has the
     /// keyboard focus and motion isn't reduced do they move, as gpui's.
     pub fn play_media(&mut self, tx: &mut rune::Tx) {
-        for copied in self.m.media.take_copies() {
+        let copies = self.m.write().media.take_copies();
+        for copied in copies {
             log::info!("copy of picture {} made", copied.oid);
             self.on_png_for_copy(copied.full, copied.result, tx);
         }
         let now = self.ui.clock.now();
-        let playing = self.ui.focused && !self.m.media.reduced_motion();
-        if let Some(due) = self.m.media.anims.advance(now, playing)
-            && self.m.media.anims.arm(due, now)
-        {
+        let playing = self.ui.focused && !self.m.read().media.reduced_motion();
+        let due = {
+            let mut m = self.m.write();
+            m.media.anims.advance(now, playing).filter(|due| m.media.anims.arm(*due, now))
+        };
+        if let Some(due) = due {
             self.ui.timers.arm(due, crate::timers::Timer::AnimFrame);
         }
     }
@@ -84,28 +87,31 @@ impl Teams {
     /// are wanted, and their presence.
     pub fn on_sidebar_rows(&mut self, rows: Range<usize>) -> bool {
         let around = rows.start.saturating_sub(AROUND)..rows.end + AROUND;
-        let shown: Vec<&teams_model::ChatVm> = self
-            .m
-            .sidebar
-            .rows
-            .get(around.start..around.end.min(self.m.sidebar.rows.len()))
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|r| match r {
-                SideRow::Conv(c) => Some(c),
-                _ => None,
-            })
-            .collect();
-        let people: Vec<String> = shown.iter().filter_map(|c| c.user_id.clone()).collect();
-        let pics: Vec<Pic> = shown.iter().flat_map(|c| crate::avatar::Face::people(c)).map(Pic::Avatar).collect();
+        let (people, pics) = {
+            let m = self.m.read();
+            let shown: Vec<&teams_model::ChatVm> = m
+                .sidebar
+                .rows
+                .get(around.start..around.end.min(m.sidebar.rows.len()))
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|r| match r {
+                    SideRow::Conv(c) => Some(c),
+                    _ => None,
+                })
+                .collect();
+            let people: Vec<String> = shown.iter().filter_map(|c| c.user_id.clone()).collect();
+            let pics: Vec<Pic> = shown.iter().flat_map(|c| crate::avatar::Face::people(c)).map(Pic::Avatar).collect();
+            (people, pics)
+        };
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(Region::Sidebar, pics);
-        if !self.m.me.id.is_empty() {
-            let me = Pic::Avatar(self.m.me.id.clone());
+        self.m.write().media.show(Region::Sidebar, pics);
+        if !self.m.read().me.id.is_empty() {
+            let me = Pic::Avatar(self.m.read().me.id.clone());
             self.want_picture(&me);
-            self.m.media.show(Region::Chrome, vec![me]);
+            self.m.write().media.show(Region::Chrome, vec![me]);
         }
         self.note_visible_people(people);
         false
@@ -121,27 +127,33 @@ impl Teams {
         let drawn = self.transcript_drawn(pane);
         let playing = if drawn { self.transcript_animations(pane) } else { Vec::new() };
         self.ui.transcript.playing[pane.ix()] = drawn;
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
-        let messages = conv.messages();
-        let around = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(messages.len());
-        let near = messages.get(around).unwrap_or_default();
-        let pics: Vec<Pic> = near.iter().flat_map(message_pictures).collect();
-        let strips: Vec<Pic> = near.iter().filter_map(|m| m.standalone_emoji.clone()).map(Pic::Emoji).collect();
+        let (pics, strips) = {
+            let m = self.m.read();
+            let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return };
+            let messages = conv.messages();
+            let around = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(messages.len());
+            let near = messages.get(around).unwrap_or_default();
+            let pics: Vec<Pic> = near.iter().flat_map(message_pictures).collect();
+            let strips: Vec<Pic> = near.iter().filter_map(|m| m.standalone_emoji.clone()).map(Pic::Emoji).collect();
+            (pics, strips)
+        };
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(Region::Transcript(pane), pics);
+        self.m.write().media.show(Region::Transcript(pane), pics);
         for pic in strips {
-            if self.m.media.anims.want_strip(&pic) {
+            let wanted = self.m.write().media.anims.want_strip(&pic);
+            if wanted {
                 self.fetch_strip(pic);
             }
         }
-        self.m.media.show_animations(Region::Transcript(pane), playing);
+        self.m.write().media.show_animations(Region::Transcript(pane), playing);
     }
 
     /// The animations of the rows `pane`'s list last showed.
     pub(crate) fn transcript_animations(&self, pane: Pane) -> Vec<Pic> {
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return Vec::new() };
+        let m = self.m.read();
+        let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return Vec::new() };
         let messages = conv.messages();
         let rows = &self.ui.transcript.rows[pane.ix()];
         let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
@@ -163,7 +175,7 @@ impl Teams {
             }
             self.ui.transcript.playing[pane.ix()] = drawn;
             let playing = if drawn { self.transcript_animations(pane) } else { Vec::new() };
-            self.m.media.show_animations(Region::Transcript(pane), playing);
+            self.m.write().media.show_animations(Region::Transcript(pane), playing);
             changed = true;
         }
         changed
@@ -177,7 +189,7 @@ impl Teams {
         self.svc.spawn(
             move |client| async move { client.fetch_public(&url).await },
             move |s: &mut Teams, result, _| {
-                s.m.media.strip_fetched(&pic, result.map_err(|e| format!("{e:#}")));
+                s.m.write().media.strip_fetched(&pic, result.map_err(|e| format!("{e:#}")));
                 false
             },
         );

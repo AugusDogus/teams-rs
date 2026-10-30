@@ -82,11 +82,11 @@ pub fn install(s: &mut Teams) {
     let dialer = LiveDialer {
         rt: online.rt.clone(),
         tokens: online.client.tokens().clone(),
-        me: (s.m.me.id.clone(), s.m.me.name.clone()),
+        me: (s.m.read().me.id.clone(), s.m.read().me.name.clone()),
         calling: CallingSession::new(),
         peek: Mutex::new(None),
     };
-    s.m.call.dialer = Some(Box::new(dialer));
+    s.m.write().call.dialer = Some(Box::new(dialer));
 }
 
 /// The network started: the live copy warms its calling session, so the
@@ -97,7 +97,7 @@ pub fn start(app: &AppHandle<Teams>) {
         if !s.svc.live() {
             return;
         }
-        let Some((rt, tokens, calling)) = s.m.call.dialer.as_ref().and_then(|d| d.live()).map(|d| (d.rt.clone(), d.tokens.clone(), d.calling.clone())) else { return };
+        let Some((rt, tokens, calling)) = s.m.read().call.dialer.as_ref().and_then(|d| d.live()).map(|d| (d.rt.clone(), d.tokens.clone(), d.calling.clone())) else { return };
         calling.prewarm(&rt, tokens.clone());
         let mut incoming = calling.watch_incoming(&rt, tokens);
         rt.spawn(async move {
@@ -112,22 +112,25 @@ impl Teams {
     /// A call placed to us: attached (and reported ringing) at once, as
     /// the GPUI app's `on_incoming_call` does, then rung here.
     fn on_live_incoming(&mut self, invite: teams_call::call::IncomingCall) {
-        if !self.svc.live() || self.m.call.call.is_some() || self.m.call.incoming.is_some() {
+        if !self.svc.live() || self.m.read().call.call.is_some() || self.m.read().call.incoming.is_some() {
             log::info!("incoming call while busy; not ringing here");
             return;
         }
-        let Some(dialer) = self.m.call.dialer.as_ref().and_then(|d| d.live()) else { return };
-        // Settings as they are now, and the devices the last call used.
-        let media = MediaOptions {
-            mic: MicSource::Default,
-            mic_device: self.m.call.mic_device.clone(),
-            speaker_device: self.m.call.speaker_device.clone(),
-            muted: false,
-            recorder: dialer.recorder(self.m.prefs.record_calls, &invite.caller_name, None),
-            ..MediaOptions::default()
+        let handle = {
+            let m = self.m.read();
+            let Some(dialer) = m.call.dialer.as_ref().and_then(|d| d.live()) else { return };
+            // Settings as they are now, and the devices the last call used.
+            let media = MediaOptions {
+                mic: MicSource::Default,
+                mic_device: m.call.mic_device.clone(),
+                speaker_device: m.call.speaker_device.clone(),
+                muted: false,
+                recorder: dialer.recorder(m.prefs.record_calls, &invite.caller_name, None),
+                ..MediaOptions::default()
+            };
+            let (id, name) = dialer.me.clone();
+            teams_call::call::join_call(dialer.rt.clone(), dialer.tokens.clone(), id, name, Target::Incoming(Box::new(invite.clone())), media, Some(dialer.calling.clone()))
         };
-        let (id, name) = dialer.me.clone();
-        let handle = teams_call::call::join_call(dialer.rt.clone(), dialer.tokens.clone(), id, name, Target::Incoming(Box::new(invite.clone())), media, Some(dialer.calling.clone()));
         note_joined(&handle);
         let link: Arc<dyn CallLink> = Arc::new(LiveCall { handle, camera: None });
         self.on_incoming_call(invite.call_id, invite.caller_mri, invite.caller_name, link);

@@ -28,15 +28,18 @@ impl Teams {
     /// (`silent`: only what changed since the last, when one landed), or a
     /// channel's posts. One at a time; asked again meanwhile, it goes again.
     pub fn load_messages(&mut self, pane: Pane, silent: bool) {
-        let Some(id) = self.open_id(pane).map(str::to_owned) else { return };
-        if let Some(team) = self.m.sidebar.team_of(&id).map(str::to_owned) {
+        let Some(id) = self.open_id(pane) else { return };
+        let team = self.m.read().sidebar.team_of(&id).map(str::to_owned);
+        if let Some(team) = team {
             return self.load_channel_posts(pane, id, team);
         }
-        let Some(conv) = self.conv_mut(pane) else { return };
+        let mut g = self.m.write();
+        let Some(conv) = g.conv_mut(pane) else { return };
         if !conv.net.fetch.ask() {
             return;
         }
         let delta = if silent { conv.net.sync.clone() } else { None };
+        drop(g);
         let is_delta = delta.is_some();
         let conv_id = id.clone();
         let sent = self.svc.spawn(
@@ -48,7 +51,7 @@ impl Teams {
             },
             move |s: &mut Teams, result, _| s.on_page(pane, &conv_id, is_delta, result),
         );
-        if let Some(conv) = self.conv_mut(pane).filter(|_| sent) {
+        if let Some(conv) = self.m.write().conv_mut(pane).filter(|_| sent) {
             conv.net.fetch = Fetch::Busy;
         }
     }
@@ -56,9 +59,10 @@ impl Teams {
     /// A page of `conv_id`'s messages for `pane` (`delta`: only what
     /// changed since the last). A conversation left meanwhile ignores it.
     pub fn on_page(&mut self, pane: Pane, conv_id: &str, delta: bool, result: anyhow::Result<MessagesPage>) -> bool {
-        let my_id = self.m.me.id.clone();
+        let my_id = self.m.read().me.id.clone();
         let unsettled = self.unsettled_row(pane).map(str::to_owned);
-        let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
+        let mut g = self.m.write();
+        let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let again = conv.net.fetch.landed();
         match result {
             Ok(page) => {
@@ -98,13 +102,15 @@ impl Teams {
                 if !delta {
                     log::info!("{conv_id}: newest page loaded ({count} messages from the service, {} shown)", conv.messages().len());
                 }
-                self.m.panes[pane.ix()].rev += 1;
+                g.panes[pane.ix()].rev += 1;
+                drop(g);
                 self.after_messages(pane);
                 self.receipts_after_page(pane, delta, newer);
             }
             Err(e) => {
                 log::warn!("messages of {conv_id} not loaded: {e:#}");
                 conv.net.failed = Some(crate::status::short(&e));
+                drop(g);
             }
         }
         // Loading the chat reads it, an error too (the service takes the
@@ -119,16 +125,19 @@ impl Teams {
     /// The reader is near the top of what is loaded: ask for the page of
     /// history before it.
     pub fn load_older(&mut self, pane: Pane) {
-        let Some(conv) = self.conv_mut(pane) else { return };
-        // Nothing before it, or already on its way.
-        let Older::Next(url) = conv.net.older.clone() else { return };
-        let conv_id = conv.id.clone();
+        let (url, conv_id) = {
+            let mut g = self.m.write();
+            let Some(conv) = g.conv_mut(pane) else { return };
+            // Nothing before it, or already on its way.
+            let Older::Next(url) = conv.net.older.clone() else { return };
+            (url, conv.id.clone())
+        };
         let link = url.clone();
         let sent = self.svc.spawn(
             move |client| async move { client.get_messages_delta(&url).await },
             move |s: &mut Teams, result, _| s.on_older(pane, &conv_id, link, result),
         );
-        if let Some(conv) = self.conv_mut(pane).filter(|_| sent) {
+        if let Some(conv) = self.m.write().conv_mut(pane).filter(|_| sent) {
             conv.net.older = Older::Loading;
         }
     }
@@ -138,8 +147,9 @@ impl Teams {
     /// the reader's next scroll near the top asks again, as in the GPUI
     /// app.
     pub fn on_older(&mut self, pane: Pane, conv_id: &str, link: String, result: anyhow::Result<MessagesPage>) -> bool {
-        let my_id = self.m.me.id.clone();
-        let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
+        let my_id = self.m.read().me.id.clone();
+        let mut g = self.m.write();
+        let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let page = match result {
             Ok(page) => page,
             Err(e) => {
@@ -166,14 +176,14 @@ impl Teams {
         if added == 0 {
             return false;
         }
-        self.m.panes[pane.ix()].rev += 1;
+        g.panes[pane.ix()].rev += 1;
+        drop(g);
         self.learn_names_from_messages(pane);
         true
     }
 
     fn load_channel_posts(&mut self, pane: Pane, id: String, team: String) {
-        let Some(conv) = self.conv_mut(pane) else { return };
-        if !conv.net.fetch.ask() {
+        if !self.m.write().conv_mut(pane).is_some_and(|conv| conv.net.fetch.ask()) {
             return;
         }
         let conv_id = id.clone();
@@ -181,7 +191,7 @@ impl Teams {
             move |client| async move { client.get_channel_posts(&id, &team).await },
             move |s: &mut Teams, result, _| s.on_channel_posts(pane, &conv_id, result),
         );
-        if let Some(conv) = self.conv_mut(pane).filter(|_| sent) {
+        if let Some(conv) = self.m.write().conv_mut(pane).filter(|_| sent) {
             conv.net.fetch = Fetch::Busy;
         }
     }
@@ -190,8 +200,9 @@ impl Teams {
     /// posted, each root's replies beside them (the thread view the GPUI
     /// app builds).
     pub fn on_channel_posts(&mut self, pane: Pane, conv_id: &str, result: anyhow::Result<PostsResponse>) -> bool {
-        let my_id = self.m.me.id.clone();
-        let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
+        let my_id = self.m.read().me.id.clone();
+        let mut g = self.m.write();
+        let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let again = conv.net.fetch.landed();
         let changed = match result {
             Ok(page) => {
@@ -201,10 +212,13 @@ impl Teams {
                 if changed {
                     conv.history = History::Known(roots);
                     conv.threads = threads;
-                    self.m.panes[pane.ix()].rev += 1;
+                    g.panes[pane.ix()].rev += 1;
+                }
+                g.follows.extend(follows);
+                drop(g);
+                if changed {
                     self.learn_names_from_messages(pane);
                 }
-                self.m.follows.extend(follows);
                 if pane == Pane::Main {
                     self.thread_after_posts();
                 }
@@ -214,6 +228,7 @@ impl Teams {
             Err(e) => {
                 log::warn!("posts of {conv_id} not loaded: {e:#}");
                 conv.net.failed = Some(crate::status::short(&e));
+                drop(g);
                 true
             }
         };
@@ -234,15 +249,16 @@ impl Teams {
     /// settled message when that is newer than what the row shows (the
     /// notes chat never gets a last message from the service).
     fn sync_sidebar_row_from_transcript(&mut self, pane: Pane) {
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
-        let Some(newest) = conv.messages().iter().rev().find(|m| !m.pending && m.call_event.is_none() && m.member_event.is_none()) else {
-            return;
+        let (newest_ms, preview, conv_id, id, iso) = {
+            let m = self.m.read();
+            let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return };
+            let Some(newest) = conv.messages().iter().rev().find(|m| !m.pending && m.call_event.is_none() && m.member_event.is_none()) else {
+                return;
+            };
+            (newest.id.parse::<i64>().unwrap_or(0), preview_of_message(newest), conv.id.clone(), newest.id.clone(), newest.iso.clone())
         };
-        let newest_ms = newest.id.parse::<i64>().unwrap_or(0);
-        let preview = preview_of_message(newest);
-        let (conv_id, id, iso) = (conv.id.clone(), newest.id.clone(), newest.iso.clone());
         let mut changed = false;
-        for c in self.m.sidebar.rows_of_mut(&conv_id) {
+        for c in self.m.write().sidebar.rows_of_mut(&conv_id) {
             if newest_ms > c.last_id.as_deref().and_then(|l| l.parse::<i64>().ok()).unwrap_or(0) {
                 c.preview = preview.text.clone();
                 c.preview_icon = preview.icon;
@@ -254,7 +270,7 @@ impl Teams {
             }
         }
         if changed {
-            self.m.sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+            self.m.write().sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
             self.refresh_sidebar();
         }
     }
@@ -263,12 +279,15 @@ impl Teams {
     /// people its messages were forwarded from, whom a message doesn't
     /// name, are asked for once each, as the GPUI app does after a page.
     fn learn_names_from_messages(&mut self, pane: Pane) {
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
-        let pairs: Vec<(String, String)> = conv.messages().iter().filter_map(|m| Some((m.sender_id.clone()?, m.sender.clone()))).collect();
-        let forwarders: Vec<String> = conv.messages().iter().filter_map(|m| m.forwarded.as_ref().map(|f| f.sender_id.clone())).collect();
-        let before = self.m.sidebar.names.len();
+        let (pairs, forwarders, before) = {
+            let m = self.m.read();
+            let Some(conv) = m.panes[pane.ix()].conv.as_ref() else { return };
+            let pairs: Vec<(String, String)> = conv.messages().iter().filter_map(|m| Some((m.sender_id.clone()?, m.sender.clone()))).collect();
+            let forwarders: Vec<String> = conv.messages().iter().filter_map(|m| m.forwarded.as_ref().map(|f| f.sender_id.clone())).collect();
+            (pairs, forwarders, m.sidebar.names.len())
+        };
         self.learn_names(pairs);
-        if self.m.sidebar.names.len() != before {
+        if self.m.read().sidebar.names.len() != before {
             self.refresh_sidebar();
         }
         self.ask_names(forwarders);
@@ -280,19 +299,22 @@ impl Teams {
     /// itself goes through the write gate, which an observer's client
     /// refuses: after the first refusal it isn't asked for again.
     pub fn mark_open_read(&mut self, pane: Pane) {
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
-        let rendered = conv.messages().last().and_then(|m| m.id.parse::<i64>().ok());
-        let listed = self.m.sidebar.find(&conv.id).and_then(|c| c.last_id.as_deref()?.parse::<i64>().ok());
-        let Some(id) = rendered.max(listed) else { return };
-        let conv_id = conv.id.clone();
-        if conv.net.read_sent == Some(id) {
-            return;
-        }
-        if let Some(conv) = self.conv_mut(pane) {
+        let (id, conv_id) = {
+            let mut g = self.m.write();
+            let m = &mut *g;
+            let Some(conv) = m.panes[pane.ix()].conv.as_mut() else { return };
+            let rendered = conv.messages().last().and_then(|m| m.id.parse::<i64>().ok());
+            let listed = m.sidebar.find(&conv.id).and_then(|c| c.last_id.as_deref()?.parse::<i64>().ok());
+            let Some(id) = rendered.max(listed) else { return };
+            if conv.net.read_sent == Some(id) {
+                return;
+            }
             conv.net.read_sent = Some(id);
-        }
-        let marked = self.m.sync.read_marked.entry(conv_id.clone()).or_default();
-        *marked = (*marked).max(id);
+            let conv_id = conv.id.clone();
+            let marked = m.sync.read_marked.entry(conv_id.clone()).or_default();
+            *marked = (*marked).max(id);
+            (id, conv_id)
+        };
         // What is read here is read in the activity feed too: a mention, a
         // reply or a reaction on a message up to this one, in this chat (or
         // in this thread, for a reply in a channel).
@@ -301,12 +323,12 @@ impl Teams {
         // The live app's own mark comes back as a read push that clears it;
         // a refused one never does, and a delta that landed before this
         // page may have lit it for the message just read.
-        if self.m.sidebar.set_unread(&conv_id, false) {
+        if self.m.write().sidebar.set_unread(&conv_id, false) {
             self.refresh_sidebar();
         }
         // Read receipts off: read here only, as the GPUI app's
         // `mark_open_conversation_read` (turning them on marks it again).
-        if !self.m.prefs.read_receipts || !self.svc.writes.allowed(Write::ReadMark) {
+        if !self.m.read().prefs.read_receipts || !self.svc.writes.allowed(Write::ReadMark) {
             return;
         }
         let conv = conv_id.clone();
@@ -328,9 +350,7 @@ impl Teams {
         false
     }
 
-    pub(crate) fn conv_mut(&mut self, pane: Pane) -> Option<&mut OpenConv> {
-        self.m.panes[pane.ix()].conv.as_mut()
-    }
+
 }
 
 /// Fold a page into what `conv` has, as the GPUI app does: a delta into

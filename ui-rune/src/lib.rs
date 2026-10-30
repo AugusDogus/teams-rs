@@ -30,6 +30,7 @@ mod fonts;
 mod gate;
 mod gifs;
 mod grain;
+pub mod host;
 pub mod html_view;
 pub mod icons;
 pub mod layers;
@@ -140,8 +141,8 @@ fn boot() -> Teams {
     // Who is signed in, from the session the GPUI app saved (read, its
     // tokens unused), for the footer's avatar.
     if let Ok(Some(session)) = Session::load() {
-        s.m.tenant = session.tenant_id.clone();
-        s.m.me = Me { id: session.user_id, name: session.display_name.unwrap_or_default() };
+        s.m.write().tenant = session.tenant_id.clone();
+        s.m.write().me = Me { id: session.user_id, name: session.display_name.unwrap_or_default() };
     }
     s
 }
@@ -257,7 +258,7 @@ fn run_online(app: rune::App<Teams>, wake: rune::Waker, (me, tenant): (Me, Strin
     let result = app
         .init(move || {
             let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).online(me, online).windowed(wake);
-            s.m.tenant = tenant;
+            s.m.write().tenant = tenant;
             // The live copy joins calls through teams-call; an observer never.
             #[cfg(feature = "calls")]
             call::live::install(&mut s);

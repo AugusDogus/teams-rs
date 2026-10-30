@@ -49,7 +49,7 @@ fn text_in(rt: &Runtime<Teams>, id: &str, key: &str) -> ElementInfo {
 }
 
 fn message(rt: &Runtime<Teams>, id: &str) -> teams_model::MessageVm {
-    rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id).cloned()).unwrap_or_else(|| panic!("no message {id}"))
+    rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id).cloned()).unwrap_or_else(|| panic!("no message {id}"))
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn every_message_keeps_its_own_header_as_the_gpui_app_draws_it() {
 fn each_day_is_divided_once_above_its_first_message() {
     let mut rt = shown(showcase());
     let mut days = Vec::new();
-    let ids: Vec<String> = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
+    let ids: Vec<String> = rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
     for id in &ids {
         reveal(&mut rt, id);
         if let Some(day) = row_elements(&rt, id).into_iter().find(|e| e.key.as_deref() == Some("day")) {
@@ -85,7 +85,7 @@ fn each_day_is_divided_once_above_its_first_message() {
 #[test]
 fn the_new_messages_line_is_over_the_first_unread_message_from_someone_else() {
     let mut rt = shown(showcase());
-    let ids: Vec<String> = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
+    let ids: Vec<String> = rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
     let mut lines = Vec::new();
     for id in &ids {
         reveal(&mut rt, id);
@@ -97,7 +97,7 @@ fn the_new_messages_line_is_over_the_first_unread_message_from_someone_else() {
 
     // Read up to Lena's last: the only message after it is ours, so no line.
     let mut s = showcase();
-    if let Some(conv) = s.m.panes[0].conv.as_mut() {
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut() {
         conv.unread_after = LENA_SUBJECT.parse().ok();
     }
     let rt = shown(s);
@@ -139,14 +139,14 @@ fn tapping_an_unread_chat_in_the_sidebar_lands_on_its_newest_under_the_new_messa
     // Read up to its third message.
     let read_to = s.svc.cache.load::<Vec<teams_model::MessageVm>>(&teams_rune::Cache::messages_file(chat)).and_then(|m| m.get(2).map(|m| m.id.clone()));
     let read_to: Option<i64> = read_to.and_then(|id| id.parse().ok());
-    for c in s.m.sidebar.rows_of_mut(chat) {
+    for c in s.m.write().sidebar.rows_of_mut(chat) {
         c.unread = true;
         c.read_until = read_to;
     }
     let mut rt = shown(s);
     tap(&mut rt, &format!("c-{chat}"));
     settle(&mut rt);
-    let conv = rt.state.m.panes[0].conv.as_ref().map(|c| (c.unread_after, c.messages().iter().find(|m| !m.from_me && m.id.parse::<i64>().ok() > read_to).map(|m| m.id.clone())));
+    let conv = rt.state.m.read().panes[0].conv.as_ref().map(|c| (c.unread_after, c.messages().iter().find(|m| !m.from_me && m.id.parse::<i64>().ok() > read_to).map(|m| m.id.clone())));
     let Some((after, Some(first))) = conv else { panic!("no unread message from someone else") };
     assert_eq!(after, read_to);
     // At its newest, as the GPUI app opens every chat, with no jump.
@@ -236,7 +236,7 @@ fn a_channel_link_opens_here_and_anything_else_outside() {
     let channel = "19:fx-eng-general@thread.tacv2";
     rt.update(|s, tx| s.open_link(&format!("https://teams.microsoft.com/l/channel/{}/General?groupId=fx", channel.replace(':', "%3a").replace('@', "%40")), tx));
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some(channel), "a channel in the sidebar opens here");
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(channel), "a channel in the sidebar opens here");
     assert!(rt.take_url_requests().is_empty());
     let meeting = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx%40thread.v2/0";
     // A chat in the sidebar, and a message in it: the browser, as in the
@@ -254,7 +254,7 @@ fn a_channel_link_opens_here_and_anything_else_outside() {
     // why not.
     assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned(), chat.to_owned(), message.to_owned()]);
     assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Joining a meeting").as_str()));
-    assert_eq!(rt.state.open_id(Pane::Main), Some(channel), "still the channel");
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(channel), "still the channel");
 }
 
 #[test]
@@ -298,12 +298,12 @@ fn showcase_then_fillers(n: u64) -> Teams {
         })
         .collect();
     let fillers: Vec<teams_model::MessageVm> = serde_json::from_value(serde_json::Value::Array(fillers)).expect("fillers make messages");
-    if let Some(conv) = s.m.panes[0].conv.as_mut()
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut()
         && let teams_rune::History::Known(messages) = &mut conv.history
     {
         messages.extend(fillers);
     }
-    s.m.panes[0].rev += 1;
+    s.m.write().panes[0].rev += 1;
     s
 }
 
@@ -430,7 +430,7 @@ fn select_all_copies_every_message_headed_once_in_order() {
     rt.frame(1.0 / 60.0);
     copy(&mut rt);
     let text = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
-    let messages: Vec<teams_model::MessageVm> = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default();
+    let messages: Vec<teams_model::MessageVm> = rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default();
     // Every message with text, headed in order; calls and the membership
     // change copy nothing, as in the GPUI app.
     let headings: Vec<String> = messages
@@ -476,7 +476,7 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         (r#"{"theme":"Dark","dark_theme":"builtin:ember:dark"}"#, false, model::theme_among(Some("builtin:ember:dark"), true, &[])),
     ] {
         let mut s = showcase();
-        s.m.prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
         let mut rt = testing::runtime_with(s, system_dark);
         settle(&mut rt);
         let case = format!("{prefs_json} dark={system_dark}");

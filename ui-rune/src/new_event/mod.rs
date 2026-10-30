@@ -89,16 +89,16 @@ impl Teams {
         f.preview_to = Some((chrono::Timelike::hour(&start.time()).saturating_sub(1)) as f32 * 2.0 * ne::PREVIEW_SLOT_H);
         self.ui.layers.event_picker = None;
         self.ui.layers.new_event_form = Some(NewEventForm { draft: NewEventDraft::new(start, end), sending: false });
-        if self.m.calendar.my_email.is_none() {
+        if self.m.read().calendar.my_email.is_none() {
             self.svc.spawn(|client| async move { client.my_email().await }, |s: &mut Teams, result, _| s.on_my_email(result));
         }
-        if self.m.calendar.categories.is_none() {
+        if self.m.read().calendar.categories.is_none() {
             self.svc.spawn(|client| async move { client.master_categories().await }, |s: &mut Teams, result, _| s.on_categories(result));
         }
-        if self.m.calendar.calendars.is_empty() {
+        if self.m.read().calendar.calendars.is_empty() {
             self.svc.spawn(|client| async move { client.graph_calendars().await }, |s: &mut Teams, result, _| {
                 if let Ok(calendars) = result {
-                    s.m.calendar.calendars = calendars;
+                    s.m.write().calendar.calendars = calendars;
                 }
                 true
             });
@@ -118,7 +118,7 @@ impl Teams {
     /// Our address: free/busy is looked up beside the people invited.
     pub fn on_my_email(&mut self, result: anyhow::Result<String>) -> bool {
         let Ok(email) = result else { return false };
-        self.m.calendar.my_email = Some(email);
+        self.m.write().calendar.my_email = Some(email);
         self.refresh_event_schedule();
         true
     }
@@ -126,7 +126,7 @@ impl Teams {
     /// Our Outlook categories: name and colour preset.
     pub fn on_categories(&mut self, result: anyhow::Result<Vec<(String, String)>>) -> bool {
         let Ok(categories) = result else { return false };
-        self.m.calendar.categories = Some(categories);
+        self.m.write().calendar.categories = Some(categories);
         true
     }
 
@@ -208,7 +208,7 @@ impl Teams {
     fn refresh_event_schedule(&mut self) {
         let Some(draft) = self.new_event_draft() else { return };
         let from = draft.start.date();
-        let mut emails: Vec<String> = self.m.calendar.my_email.iter().cloned().collect();
+        let mut emails: Vec<String> = self.m.read().calendar.my_email.iter().cloned().collect();
         let attendees: Vec<String> = draft.invited().filter_map(|p| p.email.clone()).collect();
         emails.extend(attendees.iter().cloned());
         let minutes = (draft.end - draft.start).num_minutes().max(15);

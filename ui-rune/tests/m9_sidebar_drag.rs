@@ -43,7 +43,7 @@ fn move_onto(rt: &mut Runtime<Teams>, at: (f32, f32), onto: &str) -> (f32, f32) 
 }
 
 fn chats_in(rt: &Runtime<Teams>, section: &str) -> Vec<String> {
-    rt.state.m.sidebar.folders.iter().find(|f| f.id == section).map(|f| f.chats.iter().map(|c| c.id.clone()).collect()).unwrap_or_default()
+    rt.state.m.read().sidebar.folders.iter().find(|f| f.id == section).map(|f| f.chats.iter().map(|c| c.id.clone()).collect()).unwrap_or_default()
 }
 
 /// Whether an element keyed `key` is built inside the row keyed `row`.
@@ -97,13 +97,13 @@ fn a_chat_dragged_onto_a_row_shows_where_it_goes_and_the_offline_window_holds_th
     assert_eq!(chats_in(&rt, "fx-pinned"), pinned);
     assert!(rt.state.ui.side_drag.is_none() && rt.find("side-drag-ghost").is_none());
     assert!(!inside(&rt, &mira, "drop-edge") && rt.state.drop_mark(&mira).is_none());
-    assert_eq!(rt.state.open_id(Pane::Main), Some(INCIDENTS), "the release opened nothing");
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS), "the release opened nothing");
 }
 
 #[test]
 fn a_section_dragged_onto_another_shows_its_side_and_the_offline_window_holds_the_order() {
     let mut s = channel();
-    s.m.sidebar.folders.push(FolderVm { id: "fx-later".to_owned(), name: "Later".to_owned(), chats: Vec::new() });
+    s.m.write().sidebar.folders.push(FolderVm { id: "fx-later".to_owned(), name: "Later".to_owned(), chats: Vec::new() });
     s.refresh_sidebar();
     let mut rt = shown(s);
     drag_onto(&mut rt, "h-fx-later", "h-fx-pinned");
@@ -117,7 +117,7 @@ fn a_section_dragged_onto_another_shows_its_side_and_the_offline_window_holds_th
     rt.pointer_up(x, y);
     settle(&mut rt);
     assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Reordering sections").as_str()));
-    let order: Vec<&str> = rt.state.m.sidebar.folders.iter().map(|f| f.id.as_str()).collect();
+    let order: Vec<String> = rt.state.m.read().sidebar.folders.iter().map(|f| f.id.clone()).collect();
     assert_eq!(order, ["fx-pinned", "fx-later"], "as it was");
 }
 
@@ -146,6 +146,6 @@ fn a_chat_in_recent_and_a_click_drag_nothing() {
     rt.frame(1.0 / 60.0);
     rt.pointer_up(x + 2.0, y + 1.0);
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some(DESIGN_REVIEW));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
     assert!(rt.state.ui.side_drag.is_none() && rt.state.notice_text().is_none());
 }

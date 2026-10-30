@@ -273,7 +273,7 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     };
     for (ix, im) in c.staged.images.iter().enumerate() {
         let mut frame = col().h(80.0).w_full().radius(8.0).border(1.0, t.border).fill(t.inset).clip_rounded(8.0);
-        if let Some(picture) = s.m.media.picture(&Pic::Message(im.id.clone())) {
+        if let Some(picture) = s.m.read().media.picture(&Pic::Message(im.id.clone())) {
             frame = frame.child(el().w_full().h_full().pixels_fit(picture.pixels(), SurfaceFit::Fill));
         }
         let buttons = row()
@@ -328,7 +328,7 @@ fn picker(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> Option<El> {
         }
         r = match item {
             PickerItem::Person { id, name } => {
-                let picture = s.m.media.picture(&Pic::Avatar(id.clone()));
+                let picture = s.m.read().media.picture(&Pic::Avatar(id.clone()));
                 r.child(crate::avatar::person(name, id, picture.as_ref(), 22.0)).child(t.name(name).font(ROW).color(t.text).truncate().shrink())
             }
         };

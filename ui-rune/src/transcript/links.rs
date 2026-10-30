@@ -23,7 +23,7 @@ impl Teams {
         }
         if !is_meeting_link(href)
             && let Some(channel) = channel_from_link(href)
-            && self.m.sidebar.find(&channel).is_some()
+            && self.m.read().sidebar.find(&channel).is_some()
         {
             self.open_message(&channel, None, tx);
             return;
@@ -37,8 +37,8 @@ impl Teams {
     /// there) and land on `message` when given.
     pub fn open_message(&mut self, conv: &str, message: Option<&str>, tx: &mut Tx) {
         let pane = Pane::Main;
-        if self.open_id(pane) != Some(conv) {
-            if self.m.sidebar.find(conv).is_none() {
+        if self.open_id(pane).as_deref() != Some(conv) {
+            if self.m.read().sidebar.find(conv).is_none() {
                 log::info!("a link names a conversation the sidebar doesn't list ({conv})");
                 return;
             }

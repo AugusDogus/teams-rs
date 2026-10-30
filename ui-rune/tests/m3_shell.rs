@@ -31,6 +31,7 @@ fn filter_focused(rt: &Runtime<Teams>) -> bool {
 fn listed(rt: &Runtime<Teams>) -> Vec<String> {
     rt.state
         .m
+        .read()
         .sidebar
         .rows
         .iter()
@@ -48,7 +49,7 @@ fn row_fill(rt: &Runtime<Teams>, id: &str) -> Option<Color> {
 }
 
 fn open_id(rt: &Runtime<Teams>) -> Option<String> {
-    rt.state.open_id(Pane::Main).map(str::to_owned)
+    rt.state.open_id(Pane::Main)
 }
 
 #[test]
@@ -57,12 +58,12 @@ fn ctrl_e_focuses_the_filter_and_typing_lists_only_the_matches() {
     assert!(!filter_focused(&rt));
     press(&mut rt, Key::Command('e'), CTRL);
     assert!(filter_focused(&rt), "Ctrl+E focuses the sidebar's field");
-    let whole = rt.state.m.sidebar.rows.len();
+    let whole = rt.state.m.read().sidebar.rows.len();
     typed(&mut rt, "re");
     assert_eq!(rt.state.ui.shell.filter.text, "re");
-    let titles: Vec<String> = listed(&rt).iter().filter_map(|id| rt.state.m.sidebar.title_of(id).map(str::to_owned)).collect();
+    let titles: Vec<String> = listed(&rt).iter().filter_map(|id| rt.state.m.read().sidebar.title_of(id).map(str::to_owned)).collect();
     assert_eq!(titles, ["Design review", "Release train", "Lunch crew", "Ada Brennan", "Felix Moreau", "Accessibility review"]);
-    assert!(rt.state.m.sidebar.rows.len() < whole);
+    assert!(rt.state.m.read().sidebar.rows.len() < whole);
     assert!(keys(&rt, "h-").is_empty(), "no section headers while filtering");
     assert!(rt.find("sidebar-filter-clear").is_some(), "and a way to clear it");
 }
@@ -73,13 +74,13 @@ fn up_down_enter_and_escape_in_the_filter() {
     press(&mut rt, Key::Command('e'), CTRL);
     typed(&mut rt, "re");
     let t = Look::current();
-    assert_eq!(rt.state.filter_highlight(), Some(DESIGN_REVIEW), "the keyboard starts on the first match");
+    assert_eq!(rt.state.filter_highlight().as_deref(), Some(DESIGN_REVIEW), "the keyboard starts on the first match");
     assert_eq!(row_fill(&rt, DESIGN_REVIEW), Some(t.row_active), "lit as the open chat is");
     press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.filter_highlight(), Some(RELEASE));
+    assert_eq!(rt.state.filter_highlight().as_deref(), Some(RELEASE));
     press(&mut rt, Key::Up, Mods::default());
     press(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.filter_highlight(), Some(DESIGN_REVIEW), "and stops at the first");
+    assert_eq!(rt.state.filter_highlight().as_deref(), Some(DESIGN_REVIEW), "and stops at the first");
     press(&mut rt, Key::Down, Mods::default());
     assert_eq!(row_fill(&rt, RELEASE), Some(t.row_active), "the match the keyboard is on is lit");
     assert_ne!(row_fill(&rt, DESIGN_REVIEW), Some(t.row_active), "and only it");
@@ -108,7 +109,7 @@ fn a_section_folds_and_unfolds_under_the_pointer() {
     tap(&mut rt, "h-fx-pinned");
     settle(&mut rt);
     assert!(rt.find(&design).is_none(), "Pinned folded away its chats");
-    assert_eq!(rt.state.m.sidebar.expanded.get("fx-pinned"), Some(&false));
+    assert_eq!(rt.state.m.read().sidebar.expanded.get("fx-pinned"), Some(&false));
     tap(&mut rt, "h-fx-pinned");
     settle(&mut rt);
     assert!(rt.find(&design).is_some(), "and opened again");
@@ -248,7 +249,7 @@ fn a_views_button_pressed_again_goes_back_to_the_view_it_was_opened_from() {
 #[test]
 fn the_top_bar_names_a_groups_size_a_persons_presence_and_a_channels_files() {
     let mut s = fixtures();
-    for c in s.m.sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()) {
+    for c in s.m.write().sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()) {
         c.group_id = Some("fx-engineering-group".to_owned());
     }
     let mut rt = testing::runtime(s);
@@ -283,7 +284,7 @@ fn the_theme_is_drawn_in_its_own_colours_with_srgb_blending() {
         (r#"{"theme":"System","light_theme":"builtin:ocean:light","contrast":150}"#, false, model::theme_among(Some("builtin:ocean:light"), false, &[]).with_look(model::Look { contrast: 150, glass_opacity: 80 })),
     ] {
         let mut s = fixtures();
-        s.m.prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
         let mut rt = testing::runtime_with(s, system_dark);
         tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
         assert!(rt.srgb_blend(), "the window blends in sRGB, as GPUI does");
@@ -321,18 +322,18 @@ fn mutes_set_on_this_computer_quiet_their_channels_and_teams() {
     let mut s = fixtures();
     // Builds for good, Operations as a team, and a mute on Engineering's
     // General that ran out long ago.
-    s.m.prefs = serde_json::from_str(&format!(r#"{{"mutes": {{"{BUILDS}": null, "team:{operations}": null, "{eng_general}": 1}}}}"#))
+    s.m.write().prefs = serde_json::from_str(&format!(r#"{{"mutes": {{"{BUILDS}": null, "team:{operations}": null, "{eng_general}": 1}}}}"#))
         .unwrap_or_else(|e| panic!("{e}"));
     s.toggle(engineering, false);
     s.toggle(operations, false);
     let channel = |s: &Teams, id: &str| {
-        s.m.sidebar.rows.iter().find_map(|r| match r {
+        s.m.read().sidebar.rows.iter().find_map(|r| match r {
             teams_model::SideRow::Channel(c) if c.id == id => Some((c.muted, c.unread)),
             _ => None,
         })
     };
     let team = |s: &Teams, id: &str| {
-        s.m.sidebar.rows.iter().find_map(|r| match r {
+        s.m.read().sidebar.rows.iter().find_map(|r| match r {
             teams_model::SideRow::Team { id: t, muted, unread, .. } if t == id => Some((*muted, *unread)),
             _ => None,
         })

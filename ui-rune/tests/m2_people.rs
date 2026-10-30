@@ -15,7 +15,7 @@ const PRIYA: &str = "19:fx-me_fx-priya@unq.gbl.spaces";
 
 fn window(open: Option<&str>) -> Runtime<Teams> {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     if let Some(id) = open {
         s.open(Pane::Main, id, None);
     }
@@ -43,7 +43,7 @@ fn presence_dots_show_what_the_service_says_as_the_gpui_app_draws_them() {
     let mut rt = window(Some(MIRA));
     assert_eq!(dot(&rt, MIRA), None, "no dot until the service has said");
     assert_eq!(element(&rt, "dm-presence-label").text.as_deref(), Some("Unknown"));
-    let visible = &rt.state.m.people.visible;
+    let visible = rt.state.m.read().people.visible.clone();
     assert!(visible.iter().any(|id| id == "fx-mira") && visible.iter().any(|id| id == "fx-tomas"), "the people in view: {visible:?}");
     assert!(!visible.iter().any(|id| id == "fx-me"), "not me");
 
@@ -82,11 +82,11 @@ fn presence_dots_show_what_the_service_says_as_the_gpui_app_draws_them() {
 fn a_refused_presence_subscription_is_not_asked_again() {
     let mut rt = window(None);
     rt.update(|s, _| s.on_push_channel("https://trouter.example/v4/f/fx/".into()));
-    assert!(matches!(rt.state.m.people.subscription, Subscription::Live { .. }));
+    assert!(matches!(rt.state.m.read().people.subscription, Subscription::Live { .. }));
     rt.update_if(|s, _| s.on_presence_subscribed("https://trouter.example/v4/f/fx/", 3, Err(anyhow::anyhow!("presence subscription returned 403"))));
-    assert_eq!(rt.state.m.people.subscription, Subscription::Refused);
+    assert_eq!(rt.state.m.read().people.subscription, Subscription::Refused);
     rt.update(|s, _| s.on_push_channel("https://trouter.example/v4/f/fx2/".into()));
-    assert_eq!(rt.state.m.people.subscription, Subscription::Refused, "a new registration doesn't ask again");
+    assert_eq!(rt.state.m.read().people.subscription, Subscription::Refused, "a new registration doesn't ask again");
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn presence_is_subscribed_for_the_sidebars_people_not_only_those_scrolled_past()
     assert_eq!(wanted.first().map(String::as_str), Some("8:orgid:fx-me"), "me first");
     assert_eq!(wanted.iter().filter(|m| *m == "8:orgid:fx-me").count(), 1, "and once");
     // Recent's 1:1 chats beyond what is in view, as the GPUI app lists them.
-    let recent: Vec<String> = rt.state.m.sidebar.recent.iter().filter_map(|c| c.user_id.clone()).map(|id| format!("8:orgid:{id}")).collect();
+    let recent: Vec<String> = rt.state.m.read().sidebar.recent.iter().filter_map(|c| c.user_id.clone()).map(|id| format!("8:orgid:{id}")).collect();
     assert!(recent.len() > 10, "{recent:?}");
     for mri in &recent {
         assert!(wanted.contains(mri), "{mri} in {wanted:?}");
@@ -127,12 +127,12 @@ fn a_typist_drops_out_22_seconds_after_their_last_push_on_the_poll_clock() {
     assert_eq!(typing_line(&rt).as_deref(), Some("Tomas and Mira are typing…"));
     // Past Tomas's 22 s, the timer he armed redraws the line without him,
     // with nothing else happening.
-    assert_eq!(rt.state.m.typing.typists(SHOWCASE), 2);
+    assert_eq!(rt.state.m.read().typing.typists(SHOWCASE), 2);
     rt.frame(8.0);
-    assert_eq!(rt.state.m.typing.typists(SHOWCASE), 1, "his timer dropped him");
+    assert_eq!(rt.state.m.read().typing.typists(SHOWCASE), 1, "his timer dropped him");
     assert_eq!(typing_line(&rt).as_deref(), Some("Mira is typing…"));
     rt.frame(15.0);
-    assert_eq!(rt.state.m.typing.typists(SHOWCASE), 0, "and hers her");
+    assert_eq!(rt.state.m.read().typing.typists(SHOWCASE), 0, "and hers her");
     assert_eq!(typing_line(&rt), None);
     assert!(rt.state.ui.timers.is_empty(), "no timer left armed");
 }

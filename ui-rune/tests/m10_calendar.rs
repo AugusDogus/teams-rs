@@ -40,7 +40,7 @@ fn escape(rt: &mut Runtime<Teams>) {
 }
 
 fn start_of(rt: &Runtime<Teams>, id: &str) -> Option<NaiveDateTime> {
-    rt.state.m.calendar.events.iter().find(|e| e.id == id).and_then(|e| e.start).map(|s| s.naive_local())
+    rt.state.m.read().calendar.events.iter().find(|e| e.id == id).and_then(|e| e.start).map(|s| s.naive_local())
 }
 
 #[test]
@@ -62,13 +62,13 @@ fn the_calendar_shows_the_work_week_and_switches_views_from_its_control() {
     assert_eq!(keys(&rt, "cal-cell-").len(), 42);
     assert_eq!(title(&rt), "October 2026");
     // A view change asks for its days again.
-    assert!(rt.state.m.calendar.load.is_some());
+    assert!(rt.state.m.read().calendar.load.is_some());
 }
 
 #[test]
 fn ctrl_4_opens_the_calendar_on_the_morning() {
     let mut s = testing::fixtures();
-    s.m.me = testing::fixture_me();
+    s.m.write().me = testing::fixture_me();
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     let mods = Mods { ctrl: true, ..Mods::default() };
@@ -115,6 +115,7 @@ fn overlapping_events_share_their_column_as_lay_out_lanes_places_them() {
     let wed = day(28);
     // The model's placement of Wednesday's events, which the cards follow.
     let on_day = rt.state.events_on(wed);
+    let on_day: Vec<&teams_model::EventVm> = on_day.iter().collect();
     let placed = lay_out_lanes(&timed_hours(&on_day, wed));
     let customer = ["fx-ev-customer", "fx-ev-office", "fx-ev-interview"];
     for (lane, lanes, (sf, ef, e)) in &placed {
@@ -267,7 +268,7 @@ fn a_double_press_opens_the_event_and_escape_closes_it() {
 fn an_answer_to_an_invitation_is_held_and_changes_nothing() {
     let mut rt = shown(CalView::WorkWeek);
     rt.update(|s, _| {
-        let e = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-planning").cloned().expect("planning");
+        let e = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-planning").cloned().expect("planning");
         s.open_event(e);
     });
     settle(&mut rt);
@@ -275,8 +276,8 @@ fn an_answer_to_an_invitation_is_held_and_changes_nothing() {
     settle(&mut rt);
     let notice = rt.state.notice_text().unwrap_or_default().to_owned();
     assert!(notice.starts_with("Answering an invitation wasn't sent") && notice.contains("nothing changed"), "{notice}");
-    assert_eq!(rt.state.m.calendar.events.iter().find(|e| e.id == "fx-ev-planning").and_then(|e| e.response.clone()).as_deref(), Some("Declined"));
-    assert!(rt.state.m.calendar.responding.is_none(), "nothing is on its way");
+    assert_eq!(rt.state.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-planning").and_then(|e| e.response.clone()).as_deref(), Some("Declined"));
+    assert!(rt.state.m.read().calendar.responding.is_none(), "nothing is on its way");
 }
 
 #[test]
@@ -388,15 +389,15 @@ fn the_calendars_menu_ticks_shared_calendars_for_this_window_only() {
     tap(&mut rt, "cal-list");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::CalendarsMenu));
-    let generation = rt.state.m.calendar.load_gen;
+    let generation = rt.state.m.read().calendar.load_gen;
     tap(&mut rt, "cal-pick-fx-cal-hol");
     settle(&mut rt);
-    assert!(rt.state.m.prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()));
+    assert!(rt.state.m.read().prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()));
     assert_eq!(rt.state.svc.cache.read("prefs.json").ok().flatten(), file, "an offline window's prefs.json as read, never written");
-    assert_eq!(rt.state.m.calendar.load_gen, generation + 1, "the days load again");
+    assert_eq!(rt.state.m.read().calendar.load_gen, generation + 1, "the days load again");
     // The default calendar can't be unticked.
     tap(&mut rt, "cal-pick-fx-cal-default");
-    assert_eq!(rt.state.m.calendar.load_gen, generation + 1);
+    assert_eq!(rt.state.m.read().calendar.load_gen, generation + 1);
     escape(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), None);
 }
@@ -438,7 +439,7 @@ fn join_says_this_copy_doesnt_join_yet_and_never_hands_the_link_to_the_browser()
     for key in ["ev-dlg-join", "ev-dlg-join-link"] {
         rt.update(|s, _| {
             s.ui.menus.notice = None;
-            let e = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("customer");
+            let e = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("customer");
             s.open_event(e);
         });
         settle(&mut rt);
@@ -452,7 +453,7 @@ fn join_says_this_copy_doesnt_join_yet_and_never_hands_the_link_to_the_browser()
 
 fn open_event(rt: &mut Runtime<Teams>, id: &'static str) {
     rt.update(move |s, _| {
-        let e = s.m.calendar.events.iter().find(|e| e.id == id).cloned().unwrap_or_else(|| panic!("no event {id}"));
+        let e = s.m.read().calendar.events.iter().find(|e| e.id == id).cloned().unwrap_or_else(|| panic!("no event {id}"));
         s.open_event(e);
     });
     settle(rt);
@@ -488,7 +489,7 @@ fn a_meeting_s_join_and_chat_are_offered_in_its_dialog() {
     let mut rt = shown(CalView::WorkWeek);
     rt.update(|s, _| {
         s.on_event_detail(Ok(fx::customer_detail()));
-        let e = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("customer");
+        let e = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("customer");
         s.open_event(e);
     });
     settle(&mut rt);
@@ -503,6 +504,6 @@ fn a_meeting_s_join_and_chat_are_offered_in_its_dialog() {
     tap(&mut rt, "ev-dlg-chat");
     settle(&mut rt);
     assert!(rt.state.ui.shell.view == AppView::Chat);
-    assert_eq!(rt.state.open_id(teams_rune::Pane::Main), Some("19:meeting_fx-customer@thread.v2"));
+    assert_eq!(rt.state.open_id(teams_rune::Pane::Main).as_deref(), Some("19:meeting_fx-customer@thread.v2"));
     assert!(rt.state.ui.layers.event_modal.is_none());
 }

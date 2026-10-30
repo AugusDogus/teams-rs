@@ -165,8 +165,8 @@ impl Teams {
 /// A person speaking in a transcript: their picture when the name is
 /// someone the window knows, else their initials, `size` across.
 pub fn speaker(s: &Teams, name: &str, size: f32) -> El {
-    let id = s.m.sidebar.names.iter().find(|(_, v)| *v == name).map(|(k, _)| k.clone());
-    let picture = id.as_ref().and_then(|id| s.m.media.picture(&Pic::Avatar(id.clone())));
+    let id = s.m.read().sidebar.names.iter().find(|(_, v)| *v == name).map(|(k, _)| k.clone());
+    let picture = id.as_ref().and_then(|id| s.m.read().media.picture(&Pic::Avatar(id.clone())));
     crate::avatar::person(name, id.as_deref().unwrap_or(name), picture.as_ref(), size)
 }
 
@@ -258,7 +258,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     };
     // The thumbnail under a play badge: a press plays it in the browser.
     let mut player = col().key("recap-player").w_full().h(420.0).radius(10.0).clip_rounded(10.0).fill(Color::BLACK).center().cursor(Cursor::Pointer);
-    match card.thumbnail_id.as_ref().and_then(|id| s.m.media.picture(&Pic::RecordingThumb(id.clone()))) {
+    match card.thumbnail_id.as_ref().and_then(|id| s.m.read().media.picture(&Pic::RecordingThumb(id.clone()))) {
         Some(p) => player = player.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fit)),
         None => player = player.child(icon(&icons::VIDEO, 40.0).color(t.ghost)),
     }

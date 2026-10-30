@@ -58,7 +58,7 @@ impl Teams {
         if !shown || self.ui.layers.lightbox.is_some() || m.pending || m.call_event.is_some() || m.member_event.is_some() {
             return None;
         }
-        let top = self.m.emoji.top();
+        let top = self.m.read().emoji.top();
         let buttons = top.len() + 3 + usize::from(m.from_me);
         let bar_w = buttons as f32 * BUTTON + buttons.saturating_sub(1) as f32 + 8.0;
         let from_right = m.from_me || hover.width.unwrap_or(f32::MAX) >= bar_w;

@@ -18,7 +18,7 @@ fn streaming(scene: &str) -> Runtime<Teams> {
     let (_, f) = testing::scenes().iter().find(|(n, _)| *n == scene).unwrap_or_else(|| panic!("no scene {scene}"));
     let mut s = testing::fixtures();
     f(&mut s);
-    s.m.prefs.streamer_mode = true;
+    s.m.write().prefs.streamer_mode = true;
     let mut rt = runtime(s);
     for _ in 0..6 {
         rt.frame(1.0 / 60.0);
@@ -64,11 +64,12 @@ fn the_mcp_servers_answers_keep_the_real_names_in_streamer_mode() {
     // Streamer mode is the screen's: an agent is told what the GPUI app
     // tells it, the sidebar's own titles.
     let mut s = testing::notes();
-    s.m.prefs.streamer_mode = true;
+    s.m.write().prefs.streamer_mode = true;
     let (reply, mut chats) = oneshot::channel();
     s.answer_mcp(AppQuery::ListChats { reply });
     let chats = chats.try_recv().unwrap_or_else(|e| panic!("answered at once: {e}"));
-    let sidebar: Vec<&str> = s.m.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&s.m.sidebar.recent).map(|c| c.title.as_str()).collect();
+    let model = s.m.read();
+    let sidebar: Vec<&str> = model.sidebar.folders.iter().flat_map(|f| &f.chats).chain(&model.sidebar.recent).map(|c| c.title.as_str()).collect();
     let answered: Vec<&str> = chats.iter().map(|c| c.title.as_str()).collect();
     assert_eq!(answered, sidebar);
     assert!(sidebar.iter().any(|t| *t != scramble(t)), "titles that scrambling would change");

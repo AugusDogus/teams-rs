@@ -74,9 +74,9 @@ impl Teams {
         // next delta may not name it for a while, so a whole list is asked
         // for.
         let about_a_conv = !matches!(ev.kind, PushKind::Connected { .. } | PushKind::Presence(_));
-        if about_a_conv && !conv.is_empty() && self.m.sidebar.find(&conv).is_none() {
+        if about_a_conv && !conv.is_empty() && self.m.read().sidebar.find(&conv).is_none() {
             log::info!("push for a conversation the sidebar doesn't have ({conv}): refreshing the list");
-            self.m.sync.updates.cold_wanted = true;
+            self.m.write().sync.updates.cold_wanted = true;
             burst.updates = true;
         }
         let showing = self.panes_showing(&conv);
@@ -85,7 +85,8 @@ impl Teams {
                 burst.messages += 1;
                 burst.typing |= self.typist_sent(&conv, &msg.sender_mri);
                 if let Ok(id) = msg.id.parse::<i64>() {
-                    let seen = self.m.sync.newest_seen.entry(conv.clone()).or_default();
+                    let mut m = self.m.write();
+                    let seen = m.sync.newest_seen.entry(conv.clone()).or_default();
                     *seen = (*seen).max(id);
                 }
                 for pane in &showing {
@@ -111,7 +112,7 @@ impl Teams {
                 // Whatever was sent while the channel was down is only to be
                 // had by asking; presence is subscribed to afresh.
                 log::info!("push channel connected: asking what changed meanwhile");
-                self.m.status.pushes_on();
+                self.m.write().status.pushes_on();
                 burst.other += 1;
                 burst.rows = true;
                 burst.updates = true;
@@ -134,12 +135,12 @@ impl Teams {
         if !shown_kind(msg) {
             return false;
         }
-        let from_me = msg.sender_mri == self.m.me.mri();
+        let from_me = msg.sender_mri == self.m.read().me.mri();
         let preview = Preview::line(&msg.content, from_me);
         let time = sent_at(&msg.id);
         let seen_here = open && self.ui.focused;
         let mut found = false;
-        for c in self.m.sidebar.rows_of_mut(conv) {
+        for c in self.m.write().sidebar.rows_of_mut(conv) {
             found = true;
             c.preview = preview.text.clone();
             c.preview_icon = preview.icon;
@@ -150,7 +151,7 @@ impl Teams {
             }
         }
         if found {
-            self.m.sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+            self.m.write().sidebar.recent.sort_by(|a, b| b.last_time.cmp(&a.last_time));
         }
         found
     }
@@ -172,9 +173,10 @@ impl Teams {
             kind: Some("Message".to_owned()),
             ..Message::default()
         };
-        let Some(vm) = build_message_list(&self.m.me.id, vec![message]).pop() else { return };
-        let thread = self.thread_root().map(str::to_owned).filter(|_| pane == Pane::Thread);
-        let Some(conv) = self.conv_mut(pane) else { return };
+        let Some(vm) = build_message_list(&self.m.read().me.id, vec![message]).pop() else { return };
+        let thread = self.thread_root().filter(|_| pane == Pane::Thread);
+        let mut g = self.m.write();
+        let Some(conv) = g.conv_mut(pane) else { return };
         // Only a channel reply names the post it is under: among the post's
         // replies in the channel, in the thread's own transcript when it is
         // the thread open (another post's reply isn't that thread's).
@@ -194,22 +196,29 @@ impl Teams {
         }
         let at = list.partition_point(|m| m.id.parse::<i64>().unwrap_or(i64::MAX) < vm.id.parse::<i64>().unwrap_or(i64::MAX));
         list.insert(at, vm);
-        self.m.panes[pane.ix()].rev += 1;
+        g.panes[pane.ix()].rev += 1;
     }
 
     /// The chat's read position moved on another device (or the GPUI app
     /// read it here): once it covers the chat's last message the chat is
     /// read everywhere, so its badge clears. Whether a row changed.
     fn note_read_elsewhere(&mut self, conv: &str, last_read_id: i64) -> bool {
-        let Some(chat) = self.m.sidebar.find(conv) else { return false };
-        let covered = chat.last_id.as_deref().and_then(|id| id.parse::<i64>().ok()).is_none_or(|last| last <= last_read_id);
-        if !chat.unread || !covered {
+        let Some((unread, covered)) = self
+            .m
+            .read()
+            .sidebar
+            .find(conv)
+            .map(|chat| (chat.unread, chat.last_id.as_deref().and_then(|id| id.parse::<i64>().ok()).is_none_or(|last| last <= last_read_id)))
+        else {
+            return false;
+        };
+        if !unread || !covered {
             return false;
         }
         log::info!("{conv} read elsewhere up to {last_read_id}");
         // Its notification goes with the badge, as the official client's.
         self.dismiss_notification(conv);
-        self.m.sidebar.set_unread(conv, false)
+        self.m.write().sidebar.set_unread(conv, false)
     }
 }
 

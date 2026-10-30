@@ -88,7 +88,7 @@ impl Teams {
     /// Stage `bytes` as a picture named `name` on `pane`'s composer.
     fn stage_image(&mut self, pane: Pane, bytes: Vec<u8>, name: String) {
         let dims = dimensions(&bytes);
-        let anonymise = self.m.prefs.anonymise_file_names;
+        let anonymise = self.m.read().prefs.anonymise_file_names;
         let c = self.composer_mut(pane);
         c.staged_seq += 1;
         let id = format!("staged-{}-{}", pane.ix(), c.staged_seq);
@@ -111,7 +111,7 @@ impl Teams {
             if is_picture(path) {
                 self.stage_image(pane, bytes, name);
             } else {
-                let anonymise = self.m.prefs.anonymise_file_names;
+                let anonymise = self.m.read().prefs.anonymise_file_names;
                 self.composer_mut(pane).staged.files.push(StagedFile { bytes: bytes.into(), name: StagedName::new(name, anonymise) });
             }
         }
@@ -186,11 +186,11 @@ impl Teams {
         let images: Vec<(Pic, Vec<u8>)> = self.composer(pane).staged.images.iter().map(|i| (Pic::Message(i.id.clone()), i.bytes.to_vec())).collect();
         let pics: Vec<Pic> = images.iter().map(|(p, _)| p.clone()).collect();
         for (pic, bytes) in images {
-            if self.m.media.picture(&pic).is_none() {
+            if self.m.read().media.picture(&pic).is_none() {
                 self.on_picture(&pic, Ok(Some(bytes)));
             }
         }
-        self.m.media.show(Region::Staged(pane), pics);
+        self.m.write().media.show(Region::Staged(pane), pics);
     }
 
     /// A paste into `pane`'s box, before its editor (the GPUI app's

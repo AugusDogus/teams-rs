@@ -141,7 +141,7 @@ fn reactions(s: &Teams, t: &Look) -> El {
             .center()
             .hover(t.overlay)
             .cursor(Cursor::Pointer)
-            .child(crate::reactions::chips::face(name, 24.0, &s.m.emoji, &s.m.media, t))
+            .child(crate::reactions::chips::face(name, 24.0, &s.m.read().emoji, &s.m.read().media, t))
             .on_press(move |s: &mut Teams| s.react_on_call(name))
     });
     crate::menu::glass(t, row().key("call-reactions").padding(6.0).gap(4.0).radius(12.0)).children(faces)
@@ -150,5 +150,5 @@ fn reactions(s: &Teams, t: &Look) -> El {
 /// The reaction we sent, large over the stage's corner while it floats.
 pub fn float(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
     let (name, _) = call.reaction.as_ref()?;
-    Some(col().key("call-reaction-float").pin(Some(24.0), None, None, Some(24.0)).child(crate::reactions::chips::face(name, 56.0, &s.m.emoji, &s.m.media, t)))
+    Some(col().key("call-reaction-float").pin(Some(24.0), None, None, Some(24.0)).child(crate::reactions::chips::face(name, 56.0, &s.m.read().emoji, &s.m.read().media, t)))
 }

@@ -93,7 +93,7 @@ pub fn view(s: &Teams) -> Option<El> {
     let draft = (p.mode == SearchMode::NewGroup && !p.group_draft.is_empty()).then(|| {
         let mut chips = row().w_full().px(12.0).py(6.0).gap(6.0).flex_wrap().items_center();
         for (ix, person) in p.group_draft.iter().enumerate() {
-            let picture = s.m.media.picture(&crate::media::Pic::Avatar(person.object_id.clone()));
+            let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(person.object_id.clone()));
             chips = chips.child(
                 row()
                     .key(format!("group-pick-{}", person.object_id))
@@ -200,12 +200,12 @@ fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El
 fn leading(s: &Teams, lead: &Leading, t: &Look) -> El {
     let slot = || col().size(26.0, 26.0).center();
     match lead {
-        Leading::Chat(id) => match s.m.sidebar.find(id) {
-            Some(chat) => crate::avatar::Face::of(chat, &s.m.media).el(26.0),
+        Leading::Chat(id) => match s.m.read().sidebar.find(id) {
+            Some(chat) => crate::avatar::Face::of(chat, &s.m.read().media).el(26.0),
             None => crate::avatar::disc(id, id, 26.0),
         },
         Leading::Person { id, name } => {
-            let picture = s.m.media.picture(&crate::media::Pic::Avatar(id.clone()));
+            let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(id.clone()));
             crate::avatar::person(name, id, picture.as_ref(), 26.0)
         }
         Leading::Glyph(glyph) => slot().child(icon(*glyph, 15.0).color(t.secondary)),

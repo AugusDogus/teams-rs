@@ -109,14 +109,14 @@ impl Teams {
         }
         for pane in Pane::ALL {
             self.composer_mut(pane).edit.focused = false;
-            self.m.media.show_animations(crate::media::Region::Transcript(pane), Vec::new());
+            self.m.write().media.show_animations(crate::media::Region::Transcript(pane), Vec::new());
         }
     }
 
     /// Fold the sidebar away, or bring it back, sliding.
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool, tx: &mut Tx) {
         self.ui.shell.collapsed = collapsed;
-        slide(tx, self.m.prefs.panel_animation_ms);
+        slide(tx, self.m.read().prefs.panel_animation_ms);
     }
 
     /// A drag of the sidebar's edge `dx` points from where it began, when
@@ -128,7 +128,7 @@ impl Teams {
     /// The sidebar's drag ended: its width is kept as a setting is, the
     /// moment it ends (the GPUI app's `panel_resize_ended`).
     pub fn sidebar_drag_ended(&mut self) {
-        self.m.prefs.sidebar_w = self.ui.shell.sidebar_w;
+        self.m.write().prefs.sidebar_w = self.ui.shell.sidebar_w;
         self.prefs_changed();
     }
 
@@ -153,21 +153,22 @@ impl Teams {
     }
 
     /// The chat the keyboard is on while filtering.
-    pub fn filter_highlight(&self) -> Option<&str> {
+    pub fn filter_highlight(&self) -> Option<String> {
+        let model = self.m.read();
         if self.ui.shell.filter_text().is_empty() {
             return None;
         }
-        let ids = self.m.sidebar.rows.iter().filter_map(|r| match r {
+        let ids = model.sidebar.rows.iter().filter_map(|r| match r {
             SideRow::Conv(c) | SideRow::Channel(c) => Some(c.id.as_str()),
             _ => None,
         });
-        ids.clone().nth(self.ui.shell.filter_ix).or_else(|| ids.last())
+        ids.clone().nth(self.ui.shell.filter_ix).or_else(|| ids.last()).map(str::to_owned)
     }
 
     /// Enter in the filter: open the match the keyboard is on and clear
     /// the filter.
     pub fn open_filter_match(&mut self, tx: &mut Tx) {
-        let Some(id) = self.filter_highlight().map(str::to_owned) else { return };
+        let Some(id) = self.filter_highlight() else { return };
         self.clear_filter();
         self.open_from_sidebar(&id, tx);
     }
@@ -186,7 +187,7 @@ impl Teams {
             Key::Escape => tx.blur(),
             Key::Up if filtering => self.ui.shell.filter_ix = self.ui.shell.filter_ix.saturating_sub(1),
             Key::Down if filtering => {
-                let n = self.m.sidebar.rows.iter().filter(|r| matches!(r, SideRow::Conv(_) | SideRow::Channel(_))).count();
+                let n = self.m.read().sidebar.rows.iter().filter(|r| matches!(r, SideRow::Conv(_) | SideRow::Channel(_))).count();
                 self.ui.shell.filter_ix = (self.ui.shell.filter_ix + 1).min(n.saturating_sub(1));
             }
             _ => return false,
@@ -200,7 +201,7 @@ impl Teams {
     /// the sidebar (the first when none is open).
     pub fn select_adjacent(&mut self, next: bool, tx: &mut Tx) {
         let ids: Vec<String> = self
-            .m
+            .m.read()
             .sidebar
             .rows
             .iter()
@@ -210,14 +211,14 @@ impl Teams {
             })
             .collect();
         let Some(last) = ids.len().checked_sub(1) else { return };
-        let current = self.open_id(Pane::Main).and_then(|open| ids.iter().position(|id| id == open));
+        let current = self.open_id(Pane::Main).and_then(|open| ids.iter().position(|id| *id == open));
         let target = match (current, next) {
             (Some(i), true) => (i + 1).min(last),
             (Some(i), false) => i.saturating_sub(1),
             (None, _) => 0,
         };
         let id = ids[target].clone();
-        let key = match crate::sidebar_rows::is_channel_row(&self.m.sidebar.rows, &id) {
+        let key = match crate::sidebar_rows::is_channel_row(&self.m.read().sidebar.rows, &id) {
             true => format!("ch-{id}"),
             false => format!("c-{id}"),
         };

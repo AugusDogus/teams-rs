@@ -218,13 +218,13 @@ impl Teams {
     /// Whether the composer styles its markdown and draws chips (the GPUI
     /// app's `composer_rich_text`).
     pub fn composer_rich(&self) -> bool {
-        self.m.prefs.composer_rich_text
+        self.m.read().prefs.composer_rich_text
     }
 
     /// Show the composer's formatting, or plain text: in this window only
     /// (the setting is the GPUI app's to save).
     pub fn set_composer_rich_text(&mut self, rich: bool) {
-        self.m.prefs.composer_rich_text = rich;
+        self.m.write().prefs.composer_rich_text = rich;
         for pane in Pane::ALL {
             self.restyle_composer(pane);
         }
@@ -258,11 +258,11 @@ impl Teams {
     /// it), and what it staged and picked is kept for it (the GPUI app's
     /// `note_draft`, `stash_staged`).
     pub(crate) fn stash_composer(&mut self, pane: Pane) {
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
+        let Some(conv) = self.open_id(pane) else { return };
         let c = &mut self.ui.composer[pane.ix()];
         let editing = matches!(c.context, Context::Edit(_));
         if !editing {
-            self.m.compose.drafts.note(&conv, &c.edit.text);
+            self.m.write().compose.drafts.note(&conv, &c.edit.text);
         }
         c.context = Context::New;
         if editing {
@@ -272,9 +272,9 @@ impl Teams {
         }
         let stash = Stash { staged: std::mem::take(&mut c.staged), mentions: std::mem::take(&mut c.mentions), emoji: std::mem::take(&mut c.emoji) };
         if stash.is_empty() {
-            self.m.compose.stashed.remove(&conv);
+            self.m.write().compose.stashed.remove(&conv);
         } else {
-            self.m.compose.stashed.insert(conv, stash);
+            self.m.write().compose.stashed.insert(conv, stash);
         }
         self.persist_drafts();
     }
@@ -283,9 +283,9 @@ impl Teams {
     /// and picked people come back to the box, and nothing of the chat
     /// left stays (its picker, note).
     pub(crate) fn restore_composer(&mut self, pane: Pane) {
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
-        let draft = self.m.compose.drafts.get(&conv).unwrap_or_default().to_owned();
-        let stash = self.m.compose.stashed.remove(&conv).unwrap_or_default();
+        let Some(conv) = self.open_id(pane) else { return };
+        let draft = self.m.read().compose.drafts.get(&conv).unwrap_or_default().to_owned();
+        let stash = self.m.write().compose.stashed.remove(&conv).unwrap_or_default();
         let c = &mut self.ui.composer[pane.ix()];
         c.set_text(&draft);
         c.staged = stash.staged;
@@ -306,7 +306,7 @@ impl Teams {
             return;
         }
         use teams_model::drafts::FILE;
-        self.m.compose.drafts.persist(|| teams_core::store::load(FILE), |merged| teams_core::store::save(FILE, merged));
+        self.m.write().compose.drafts.persist(|| teams_core::store::load(FILE), |merged| teams_core::store::save(FILE, merged));
     }
 
     /// The text changed in `pane`'s box (typed, pasted, picked): its chips
@@ -316,11 +316,11 @@ impl Teams {
         self.restyle_composer(pane);
         self.update_picker(pane);
         self.maybe_send_typing(pane);
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
+        let Some(conv) = self.open_id(pane) else { return };
         let c = &self.ui.composer[pane.ix()];
         if !matches!(c.context, Context::Edit(_)) {
             let text = c.edit.text.clone();
-            self.m.compose.drafts.note(&conv, &text);
+            self.m.write().compose.drafts.note(&conv, &text);
         }
     }
 

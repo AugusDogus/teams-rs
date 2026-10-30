@@ -62,17 +62,17 @@ impl Teams {
     /// Ask for `id`'s org chart, once.
     pub fn ensure_org_chart(&mut self, id: &str, name: &str) {
         let key = format!("org:{id}");
-        if self.m.cards.orgs.contains_key(id) || !self.m.cards.loading.insert(key.clone()) {
+        if self.m.read().cards.orgs.contains_key(id) || !self.m.write().cards.loading.insert(key.clone()) {
             return;
         }
         let (uid, uname, back) = (id.to_owned(), name.to_owned(), id.to_owned());
         let went = self.svc.spawn(
             move |client| async move { client.org_chart(PersonRef { id: &uid, name: &uname, email: None }).await },
             move |s: &mut Teams, result, _| {
-                s.m.cards.loading.remove(&format!("org:{back}"));
+                s.m.write().cards.loading.remove(&format!("org:{back}"));
                 match result {
                     Ok(org) => {
-                        s.m.cards.orgs.insert(back, org);
+                        s.m.write().cards.orgs.insert(back, org);
                         true
                     }
                     Err(e) => {
@@ -83,7 +83,7 @@ impl Teams {
             },
         );
         if !went {
-            self.m.cards.loading.remove(&key);
+            self.m.write().cards.loading.remove(&key);
         }
     }
 
@@ -130,11 +130,12 @@ impl Teams {
 
 /// The view, centred over the window `height` points high.
 pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
+    let model = s.m.read();
     let t = Look::current();
     let (uid, uname) = m.person.clone();
-    let card = s.m.cards.cards.get(&uid);
+    let card = model.cards.cards.get(&uid);
     let name = card.map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| uname.clone());
-    let availability = card.map(|c| c.availability.as_str()).filter(|a| !a.is_empty()).or_else(|| s.m.people.of(&uid));
+    let availability = card.map(|c| c.availability.as_str()).filter(|a| !a.is_empty()).or_else(|| model.people.of(&uid));
     let subtitle = card.map(|c| [c.title.as_str(), c.department.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" • ")).filter(|x| !x.is_empty());
     let glyph_button = |key: &str, glyph: &'static rune::Icon| col().key(key).padding(7.0).radius(7.0).hover(t.overlay).cursor(Cursor::Pointer).child(icon(glyph, 17.0).color(t.secondary));
     let (chat_id, chat_name) = (uid.clone(), uname.clone());
@@ -177,7 +178,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let body = match (m.tab, card) {
         (OrgTab::Organization, _) => chart(s, m, &t),
         (OrgTab::Overview, Some(c)) => col().px(14.0).py(10.0).child(super::card_body(s, c, &t)),
-        (OrgTab::Overview, None) => loading(s.m.cards.loading.contains(&uid), "Looking them up…", "Their card didn't load.", &t),
+        (OrgTab::Overview, None) => loading(model.cards.loading.contains(&uid), "Looking them up…", "Their card didn't load.", &t),
     };
     let body = col().key("org-modal-body").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
     let panel = menu::dialog_glass(&t, col().role("dialog").label("Organization").w(780.0).max_w(780.0).max_h(height - 48.0).radius(12.0))
@@ -210,6 +211,7 @@ fn loading(waiting: bool, note: &str, failed: &str, t: &Look) -> El {
 /// The chart: the chain above (the nearest two, the rest behind "Show
 /// more"), the person, their directs, then who they work with.
 fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
+    let model = s.m.read();
     let nav = |key: &str, glyph: &'static rune::Icon, enabled: bool| {
         let b = col().key(key).padding(6.0).radius(7.0).child(icon(glyph, 16.0).color(if enabled { t.secondary } else { t.ghost }));
         if enabled { b.hover(t.overlay).cursor(Cursor::Pointer) } else { b }
@@ -228,8 +230,8 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
         forward = forward.on_press(|s: &mut Teams| s.org_step(false));
     }
     let nav_row = row().px(28.0).py(10.0).gap(4.0).child(home).child(back).child(forward);
-    let Some(org) = s.m.cards.orgs.get(&m.person.0) else {
-        let waiting = s.m.cards.loading.contains(&format!("org:{}", m.person.0));
+    let Some(org) = model.cards.orgs.get(&m.person.0) else {
+        let waiting = model.cards.loading.contains(&format!("org:{}", m.person.0));
         return col().w_full().child(nav_row).child(loading(waiting, "Loading the org chart…", "The org chart didn't load.", t));
     };
     let connector = || el().w(1.0).h(16.0).fill(t.border_strong);
@@ -239,7 +241,7 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
     if folded > 0 {
         let mut faces = row().items_center();
         for (i, p) in org.chain[..folded].iter().take(3).enumerate() {
-            let picture = s.m.media.picture(&crate::media::Pic::Avatar(p.id.clone()));
+            let picture = model.media.picture(&crate::media::Pic::Avatar(p.id.clone()));
             let face = col().radius(13.0).border(2.0, t.inset).child(crate::avatar::person(&p.name, &p.id, picture.as_ref(), 22.0));
             faces = faces.child(if i > 0 { face.ml(-6.0) } else { face });
         }
@@ -343,7 +345,7 @@ fn org_card(s: &Teams, p: &OrgPerson, focus: bool, t: &Look) -> El {
         .w_full()
         .gap(14.0)
         .items_center()
-        .child(super::avatar(s, &p.name, &p.id, s.m.people.of(&p.id), 52.0, t))
+        .child(super::avatar(s, &p.name, &p.id, s.m.read().people.of(&p.id), 52.0, t))
         .child(lines)
         .children((p.reports > 0).then(|| row().self_end().gap(4.0).items_center().child(icon(&crate::icons::USERS, 13.0).color(t.tertiary)).child(text(p.reports.to_string()).font(LINE).color(t.tertiary))));
     let card = col().key(format!("org-card-{}", p.id)).w(CARD_W).px(16.0).py(12.0).gap(10.0).radius(8.0).border(1.0, if focus { t.accent } else { t.border }).fill(t.canvas).child(top);
@@ -381,7 +383,7 @@ fn works_card(s: &Teams, p: &OrgPerson, t: &Look) -> El {
         .fill(t.canvas)
         .hover(t.overlay)
         .cursor(Cursor::Pointer)
-        .child(col().pb(6.0).child(super::avatar(s, &p.name, &p.id, s.m.people.of(&p.id), 48.0, t)))
+        .child(col().pb(6.0).child(super::avatar(s, &p.name, &p.id, s.m.read().people.of(&p.id), 48.0, t)))
         .child(t.name(&p.name).font(TextStyle::new(13.0, 600.0).lh(20.0)).color(t.text).truncate());
     if !p.title.is_empty() {
         c = c.child(text(p.title.clone()).font(LINE).color(t.secondary).truncate());

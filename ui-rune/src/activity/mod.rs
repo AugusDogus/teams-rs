@@ -100,7 +100,7 @@ impl Teams {
     /// asks for at its start). One at a time; asked again meanwhile, it
     /// goes again once the one on its way lands.
     pub fn load_activity(&mut self) {
-        if !self.m.activity.fetch.ask() {
+        if !self.m.write().activity.fetch.ask() {
             return;
         }
         let sent = self.svc.spawn(
@@ -115,7 +115,7 @@ impl Teams {
             |s: &mut Teams, result, _| s.on_activity(result),
         );
         if sent {
-            self.m.activity.fetch = Fetch::Busy;
+            self.m.write().activity.fetch = Fetch::Busy;
         }
     }
 
@@ -123,28 +123,28 @@ impl Teams {
     /// newest first. An activity in a conversation open here was seen
     /// where it happened, and is marked read (where this copy may).
     pub fn on_activity(&mut self, result: anyhow::Result<(Vec<Message>, Vec<Message>)>) -> bool {
-        let again = self.m.activity.fetch.landed();
+        let again = self.m.write().activity.fetch.landed();
         match result {
             Ok((feed, mentions)) => {
                 if !mentions.is_empty() {
-                    self.m.activity.mentions = build_mention_rows(&mentions);
+                    self.m.write().activity.mentions = build_mention_rows(&mentions);
                 }
                 let notices = |rows: &[ActivityVm]| -> Vec<String> { rows.iter().filter(|a| a.meeting.is_some()).map(|a| a.id.clone()).collect() };
-                let before = notices(&self.m.activity.rows);
-                self.m.activity.rows = build_activity_list(feed);
-                self.m.activity.rev += 1;
-                log::info!("activity: {} rows, {} unread", self.m.activity.rows.len(), self.activity_unread());
+                let before = notices(&self.m.read().activity.rows);
+                self.m.write().activity.rows = build_activity_list(feed);
+                self.m.write().activity.rev += 1;
+                log::info!("activity: {} rows, {} unread", self.m.read().activity.rows.len(), self.activity_unread());
                 // A Calendar notice that wasn't there before: the grid is
                 // fetched again, so the invite it is about is drawn without
                 // a week's walk away and back.
-                if !before.is_empty() && notices(&self.m.activity.rows).iter().any(|id| !before.contains(id)) {
+                if !before.is_empty() && notices(&self.m.read().activity.rows).iter().any(|id| !before.contains(id)) {
                     self.load_calendar();
                 }
                 if self.ui.shell.view == AppView::Activity {
                     self.touch_activity_horizon();
                 }
                 let seen: Vec<String> =
-                    self.m.activity.rows.iter().filter(|a| !a.read && !self.panes_showing(&a.thread_id).is_empty()).map(|a| a.id.clone()).collect();
+                    self.m.read().activity.rows.iter().filter(|a| !a.read && !self.panes_showing(&a.thread_id).is_empty()).map(|a| a.id.clone()).collect();
                 for id in seen {
                     self.mark_activity_read(&id, Asked::Implied);
                 }
@@ -163,12 +163,11 @@ impl Teams {
     /// client sets it when Activity opens: a change that goes with opening
     /// the view, so not asked for where this copy may not make it.
     fn touch_activity_horizon(&mut self) {
-        let Some(newest) = teams_model::activity::newest(&self.m.activity.rows) else { return };
+        let Some((id, reference)) = teams_model::activity::newest(&self.m.read().activity.rows).map(|n| (n.id.clone(), n.horizon_ref.clone())) else { return };
         if !self.svc.permits(Change::Other) {
             log::debug!("activity horizon: not moved (this copy doesn't change the service)");
             return;
         }
-        let (id, reference) = (newest.id.clone(), newest.horizon_ref.clone());
         self.svc.spawn(
             move |client| async move { client.set_activity_horizon(&id, &reference).await },
             |_: &mut Teams, result, _| {
@@ -182,7 +181,7 @@ impl Teams {
 
     /// The feed's unread rows.
     pub fn activity_unread(&self) -> usize {
-        teams_model::activity::unread_count(&self.m.activity.rows)
+        teams_model::activity::unread_count(&self.m.read().activity.rows)
     }
 
     /// Mark row `id` read, here and on the service (the official client
@@ -191,15 +190,24 @@ impl Teams {
     /// marked: not where this copy may not make the change, which is held
     /// with a notice when `asked` by the user.
     pub fn mark_activity_read(&mut self, id: &str, asked: Asked) -> bool {
-        let Some(a) = self.m.activity.rows.iter().find(|a| a.id == id) else { return false };
-        if a.read {
+        let Some((read, mention)) = self
+            .m
+            .read()
+            .activity
+            .rows
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| (a.read, matches!(a.kind, teams_model::activity::ActivityKind::Mention { .. }).then(|| (a.thread_id.clone(), a.message_id.clone()))))
+        else {
+            return false;
+        };
+        if read {
             return false;
         }
-        let mention = matches!(a.kind, teams_model::activity::ActivityKind::Mention { .. }).then(|| (a.thread_id.clone(), a.message_id.clone()));
         if !self.may_mark(FEED_CONV, "Marking an activity read", asked) {
             return false;
         }
-        if let Some(a) = self.m.activity.rows.iter_mut().find(|a| a.id == id) {
+        if let Some(a) = self.m.write().activity.rows.iter_mut().find(|a| a.id == id) {
             a.read = true;
         }
         let row = id.to_owned();
@@ -245,12 +253,15 @@ impl Teams {
     /// The mentions feed's row about `message` in `thread` read, here and
     /// on the service.
     fn mark_mention_row_read(&mut self, thread: &str, message: &str) {
-        let Some(row) = self.m.activity.mentions.get_mut(&(thread.to_owned(), message.to_owned())) else { return };
-        if row.read {
-            return;
-        }
-        row.read = true;
-        let id = row.id.clone();
+        let id = {
+            let mut m = self.m.write();
+            let Some(row) = m.activity.mentions.get_mut(&(thread.to_owned(), message.to_owned())) else { return };
+            if row.read {
+                return;
+            }
+            row.read = true;
+            row.id.clone()
+        };
         self.svc.spawn(
             move |client| async move { client.mark_feed_read(MENTIONS_CONV, &id).await.map_err(|e| (id, e)) },
             |_: &mut Teams, result, _| {
@@ -266,7 +277,7 @@ impl Teams {
     /// chat, a channel's posts, or a channel thread) has shown, marked read
     /// (the GPUI app's `activity_read_in`).
     pub(crate) fn activity_read_in(&mut self, conv: &str, newest: i64) {
-        let seen: Vec<String> = self.m.activity.rows.iter().filter(|a| !a.read && a.seen_reading(conv, newest)).map(|a| a.id.clone()).collect();
+        let seen: Vec<String> = self.m.read().activity.rows.iter().filter(|a| !a.read && a.seen_reading(conv, newest)).map(|a| a.id.clone()).collect();
         for id in seen {
             self.mark_activity_read(&id, Asked::Implied);
         }
@@ -277,9 +288,9 @@ impl Teams {
     /// horizon. A change the user asked for: held with a notice where this
     /// copy may not make it, nothing marked here either.
     pub fn mark_all_activity_read(&mut self) {
-        let unread: Vec<String> = self.m.activity.rows.iter().filter(|a| !a.read).map(|a| a.id.clone()).collect();
-        let unread_mentions: Vec<String> = self.m.activity.mentions.values().filter(|r| !r.read).map(|r| r.id.clone()).collect();
-        let newest = teams_model::activity::newest(&self.m.activity.rows).map(|a| (a.id.clone(), a.horizon_ref.clone()));
+        let unread: Vec<String> = self.m.read().activity.rows.iter().filter(|a| !a.read).map(|a| a.id.clone()).collect();
+        let unread_mentions: Vec<String> = self.m.read().activity.mentions.values().filter(|r| !r.read).map(|r| r.id.clone()).collect();
+        let newest = teams_model::activity::newest(&self.m.read().activity.rows).map(|a| (a.id.clone(), a.horizon_ref.clone()));
         let went = self.write(
             "Marking all activity read",
             Change::Other,
@@ -305,10 +316,10 @@ impl Teams {
             |_: &mut Teams, _, _| true,
         );
         if went {
-            for a in self.m.activity.rows.iter_mut() {
+            for a in self.m.write().activity.rows.iter_mut() {
                 a.read = true;
             }
-            for r in self.m.activity.mentions.values_mut() {
+            for r in self.m.write().activity.mentions.values_mut() {
                 r.read = true;
             }
         }
@@ -317,7 +328,7 @@ impl Teams {
     /// A feed row (or a stack card) opened: it is read, and the view goes
     /// where it points (the GPUI app's `open_activity`).
     pub fn open_activity(&mut self, id: &str, tx: &mut Tx) {
-        let Some(a) = self.m.activity.rows.iter().find(|a| a.id == id).cloned() else { return };
+        let Some(a) = self.m.read().activity.rows.iter().find(|a| a.id == id).cloned() else { return };
         self.mark_activity_read(id, Asked::Implied);
         match a.opens() {
             Opens::Meeting(meeting) => self.open_meeting_notice(meeting),
@@ -339,10 +350,10 @@ impl Teams {
 
     /// Where an activity happened, as its row words it.
     pub fn activity_place(&self, a: &ActivityVm) -> String {
-        let place = a.place(self.m.sidebar.title_of(&a.thread_id));
+        let place = a.place(self.m.read().sidebar.title_of(&a.thread_id));
         // A chat's title or a topic is a name in streamer mode; "a chat"
         // and "a channel" aren't.
-        match self.m.prefs.streamer_mode && !matches!(place.as_str(), "a chat" | "a channel") {
+        match self.m.read().prefs.streamer_mode && !matches!(place.as_str(), "a chat" | "a channel") {
             true => teams_model::streamer::scramble(&place),
             false => place,
         }
@@ -350,7 +361,7 @@ impl Teams {
 
     /// How row `a` reads after its actor's name, and its reaction's key.
     pub fn activity_verb(&self, a: &ActivityVm) -> (String, Option<String>) {
-        let one_on_one = self.m.sidebar.find(&a.thread_id).is_some_and(|c| c.user_id.is_some());
+        let one_on_one = self.m.read().sidebar.find(&a.thread_id).is_some_and(|c| c.user_id.is_some());
         a.verb(one_on_one, &self.activity_place(a))
     }
 
@@ -358,12 +369,12 @@ impl Teams {
     /// request, as the official client makes when the view opens.
     pub fn refresh_followed_threads(&mut self) {
         let now = self.ui.clock.now();
-        if self.m.activity.followed_at.is_some_and(|at| now - at < FOLLOWED_EVERY) {
+        if self.m.read().activity.followed_at.is_some_and(|at| now - at < FOLLOWED_EVERY) {
             return;
         }
         let sent = self.svc.spawn(|client| async move { client.get_messages(THREADS_CONV, FEED_PAGE).await }, |s: &mut Teams, result, _| s.on_followed(result));
         if sent {
-            self.m.activity.followed_at = Some(now);
+            self.m.write().activity.followed_at = Some(now);
         }
     }
 
@@ -371,8 +382,8 @@ impl Teams {
     pub fn on_followed(&mut self, result: anyhow::Result<Vec<Message>>) -> bool {
         match result {
             Ok(msgs) => {
-                let followed = followed_threads(msgs, &|id| self.m.sidebar.title_of(id).map(str::to_owned));
-                self.m.activity.followed = followed;
+                let followed = followed_threads(msgs, &|id| self.m.read().sidebar.title_of(id).map(str::to_owned));
+                self.m.write().activity.followed = followed;
                 true
             }
             Err(e) => {
@@ -386,9 +397,9 @@ impl Teams {
     /// copy may), and the channel opens on its post with the thread beside
     /// it.
     pub fn open_followed(&mut self, feed_id: &str, tx: &mut Tx) {
-        let Some(f) = self.m.activity.followed.iter().find(|f| f.feed_id == feed_id).cloned() else { return };
+        let Some(f) = self.m.read().activity.followed.iter().find(|f| f.feed_id == feed_id).cloned() else { return };
         if f.unread && self.may_mark(THREADS_CONV, "Marking a followed thread read", Asked::Implied) {
-            if let Some(row) = self.m.activity.followed.iter_mut().find(|r| r.feed_id == feed_id) {
+            if let Some(row) = self.m.write().activity.followed.iter_mut().find(|r| r.feed_id == feed_id) {
                 row.unread = false;
             }
             let id = feed_id.to_owned();
@@ -411,9 +422,29 @@ impl Teams {
     /// The unread chats the bell's dot counts, newest first: what the
     /// Unread tab lists (teams-model's `SidebarTree::unread_chats`, a mute
     /// set here leaving one out as the sidebar draws it muted).
-    pub fn unread_chats(&self) -> Vec<&ChatVm> {
-        let sidebar = &self.m.sidebar;
-        let prefs = &self.m.prefs;
+    pub fn unread_chats(&self) -> Vec<ChatVm> {
+        self.m.read().unread_chats(self.ui.recent_shown).into_iter().cloned().collect()
+    }
+
+    /// What the bell's dot and the launcher's badge count: the unread
+    /// chats, activities and followed threads.
+    pub fn unread_badge_count(&self) -> u64 {
+        let m = self.m.read();
+        teams_model::activity::badge_count(m.unread_chats(self.ui.recent_shown).len(), &m.activity.rows, &m.activity.followed)
+    }
+
+    /// The unread followed threads, as the Activity view lists them.
+    pub fn unread_followed(&self) -> Vec<FollowedThread> {
+        self.m.read().activity.followed.iter().filter(|f| f.unread).cloned().collect()
+    }
+}
+
+impl crate::state::Model {
+    /// The unread chats the bell's dot counts, newest first, with Recent
+    /// listing `recent_shown` of its chats.
+    pub fn unread_chats(&self, recent_shown: usize) -> Vec<&ChatVm> {
+        let sidebar = &self.sidebar;
+        let prefs = &self.prefs;
         let now = chrono::Utc::now().timestamp();
         let muted = |id: &str| {
             !prefs.mutes.is_empty()
@@ -424,20 +455,9 @@ impl Teams {
             recent: &sidebar.recent,
             teams: &sidebar.teams,
             expanded: &sidebar.expanded,
-            recent_shown: self.ui.recent_shown,
+            recent_shown,
             filter: "",
         };
         tree.unread_chats(&muted)
-    }
-
-    /// What the bell's dot and the launcher's badge count: the unread
-    /// chats, activities and followed threads.
-    pub fn unread_badge_count(&self) -> u64 {
-        teams_model::activity::badge_count(self.unread_chats().len(), &self.m.activity.rows, &self.m.activity.followed)
-    }
-
-    /// The unread followed threads, as the Activity view lists them.
-    pub fn unread_followed(&self) -> Vec<&FollowedThread> {
-        self.m.activity.followed.iter().filter(|f| f.unread).collect()
     }
 }

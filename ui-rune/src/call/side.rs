@@ -134,8 +134,8 @@ impl Teams {
     /// it as it comes). Its box takes the keyboard.
     pub fn open_call_chat(&mut self) {
         let Some(conv) = self.call_chat_conv() else { return };
-        if self.open_id(Pane::Meeting) != Some(conv.as_str()) {
-            let title = self.m.call.call.as_ref().map(|c| c.title.clone());
+        if self.open_id(Pane::Meeting).as_deref() != Some(conv.as_str()) {
+            let title = self.m.read().call.call.as_ref().map(|c| c.title.clone());
             self.open(Pane::Meeting, &conv, title);
             self.load_messages(Pane::Meeting, false);
         }
@@ -155,9 +155,11 @@ impl Teams {
             return;
         }
         self.stash_composer(Pane::Meeting);
-        let p = &mut self.m.panes[Pane::Meeting.ix()];
-        p.conv = None;
-        p.rev += 1;
+        {
+            let p = &mut self.m.write().panes[Pane::Meeting.ix()];
+            p.conv = None;
+            p.rev += 1;
+        }
         let c = self.composer_mut(Pane::Meeting);
         c.set_text("");
         c.edit.focused = false;
@@ -168,17 +170,17 @@ impl Teams {
 
     /// Whether the meeting pane is drawn: in a call, its chat's panel open.
     pub fn call_chat_shown(&self) -> bool {
-        self.m.call.call.is_some() && self.ui.call.side == Some(CallSide::Chat)
+        self.m.read().call.call.is_some() && self.ui.call.side == Some(CallSide::Chat)
     }
 
     /// A message pushed to `conv` by `sender`: while the chat's panel is
     /// closed, one from someone else to the call's chat is counted on its
     /// button (the GPUI app's `note_call_chat_push`).
     pub fn note_call_chat_push(&mut self, conv: &str, sender: &str) {
-        if self.call_chat_shown() || self.call_chat_conv().as_deref() != Some(conv) || sender == self.m.me.mri() {
+        if self.call_chat_shown() || self.call_chat_conv().as_deref() != Some(conv) || sender == self.m.read().me.mri() {
             return;
         }
-        if let Some(call) = self.m.call.call.as_mut() {
+        if let Some(call) = self.m.write().call.call.as_mut() {
             call.chat_unseen += 1;
         }
     }
@@ -189,8 +191,8 @@ impl Teams {
         if self.ui.call.notes.as_ref().is_some_and(|n| n.thread == thread) {
             return;
         }
-        let chat = self.m.sidebar.find(&thread);
-        let (Some(ical), Some(organizer)) = (chat.and_then(|c| c.meeting_ical_uid.clone()), chat.and_then(|c| c.meeting_organizer_id.clone())) else {
+        let found = self.m.read().sidebar.find(&thread).map(|c| (c.meeting_ical_uid.clone(), c.meeting_organizer_id.clone()));
+        let (Some(ical), Some(organizer)) = found.unwrap_or_default() else {
             // The chat list from before the uid was kept lacks it until
             // the next sync; nothing was looked up, so say that.
             let state = NotesState::Failed("the meeting's calendar id isn't known yet; it comes with the next chat sync".into());

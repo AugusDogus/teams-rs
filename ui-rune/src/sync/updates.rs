@@ -26,22 +26,26 @@ impl Teams {
     /// a delta. One at a time: asked for while one is on its way, another
     /// follows it (cold if one was asked for meanwhile).
     pub fn load_updates(&mut self, silent: bool) {
-        let u = &mut self.m.sync.updates;
-        if !u.fetch.ask() {
-            return;
-        }
-        let cold = u.next_is_cold(silent);
-        let token = if cold { None } else { u.token.clone() };
+        let (cold, token) = {
+            let u = &mut self.m.write().sync.updates;
+            if !u.fetch.ask() {
+                return;
+            }
+            let cold = u.next_is_cold(silent);
+            (cold, if cold { None } else { u.token.clone() })
+        };
         log::debug!("updates: {}", if cold { "cold refresh" } else { "delta" });
         let sent = self.svc.spawn(
             move |client| async move { client.list_updates(token.as_deref()).await },
             move |s: &mut Teams, result, _| s.on_updates(cold, result),
         );
         if sent {
-            let u = &mut self.m.sync.updates;
-            u.fetch = super::Fetch::Busy;
-            if cold {
-                u.cold_wanted = false;
+            {
+                let u = &mut self.m.write().sync.updates;
+                u.fetch = super::Fetch::Busy;
+                if cold {
+                    u.cold_wanted = false;
+                }
             }
             if !silent {
                 self.begin_loading_updates();
@@ -51,17 +55,17 @@ impl Teams {
 
     /// An `/updates` response (`cold`: asked for without a sync token).
     pub fn on_updates(&mut self, cold: bool, result: anyhow::Result<UpdatesResponse>) -> bool {
-        let again = self.m.sync.updates.fetch.landed();
-        self.m.sync.updates.loading_since = None;
+        let again = self.m.write().sync.updates.fetch.landed();
+        self.m.write().sync.updates.loading_since = None;
         let changed = match result {
             Ok(updates) => {
                 let kept = self.apply_updates(cold, updates);
-                self.m.status.refreshed(kept);
+                self.m.write().status.refreshed(kept);
                 true
             }
             Err(e) => {
                 log::warn!("sidebar not refreshed ({}): {e:#}", if cold { "cold" } else { "delta" });
-                self.m.status.failed(&e);
+                self.m.write().status.failed(&e);
                 true
             }
         };
@@ -74,12 +78,14 @@ impl Teams {
     /// Apply a response; whether it was a partial one, kept out of a
     /// populated sidebar.
     fn apply_updates(&mut self, cold: bool, updates: UpdatesResponse) -> bool {
-        let u = &mut self.m.sync.updates;
-        if let Some(token) = updates.metadata.sync_token.clone() {
-            u.token = Some(token);
-        }
-        if cold {
-            u.cold_at = Some(Instant::now());
+        {
+            let u = &mut self.m.write().sync.updates;
+            if let Some(token) = updates.metadata.sync_token.clone() {
+                u.token = Some(token);
+            }
+            if cold {
+                u.cold_at = Some(Instant::now());
+            }
         }
         self.note_missed(&updates.chats);
         // A partial payload (the service says so, or a cold one plainly
@@ -88,8 +94,10 @@ impl Teams {
         // folded in, and a cold refresh is tried again later. An empty
         // delta is only nothing changed: the GPUI app folds it in the same
         // way, and warns of it as partial every 30 s.
-        let sidebar = &self.m.sidebar;
-        let have_sidebar = !sidebar.folders.is_empty() || !sidebar.recent.is_empty();
+        let have_sidebar = {
+            let sidebar = &self.m.read().sidebar;
+            !sidebar.folders.is_empty() || !sidebar.recent.is_empty()
+        };
         let partial = updates.metadata.is_partial_data || (cold && updates.chats.is_empty() && updates.teams.is_empty());
         let kept = partial && have_sidebar;
         if kept {
@@ -101,7 +109,7 @@ impl Teams {
                 updates.metadata.has_more_chats
             );
             if cold {
-                let u = &mut self.m.sync.updates;
+                let u = &mut self.m.write().sync.updates;
                 u.cold_at = None;
                 u.token = None;
             }
@@ -124,10 +132,10 @@ impl Teams {
     fn rebuild_sidebar(&mut self, updates: UpdatesResponse) {
         self.learn_names_from_updates(&updates);
         if !updates.conversation_folders.conversation_folder_order.is_empty() {
-            self.m.sidebar.folder_order = updates.conversation_folders.conversation_folder_order.clone();
+            self.m.write().sidebar.folder_order = updates.conversation_folders.conversation_folder_order.clone();
         }
-        let me = self.m.me.clone();
-        let (mut folders, mut recent, mut teams) = build_sidebar(&me.id, &me.name, &self.m.sidebar.names, updates);
+        let me = self.m.read().me.clone();
+        let (mut folders, mut recent, mut teams) = build_sidebar(&me.id, &me.name, &self.m.read().sidebar.names, updates);
         // The service never hears this copy's read marks (the gate refuses
         // them), so a cold payload says unread of what was read here: it
         // stays read, as a delta's does.
@@ -139,7 +147,7 @@ impl Teams {
         // keep the preview and time the cache (or the last build) had, or
         // they blank on every refresh.
         let previous: HashMap<String, (String, Option<PreviewIcon>, Option<String>)> = self
-            .m
+            .m.read()
             .sidebar
             .folders
             .iter()
@@ -156,8 +164,8 @@ impl Teams {
         }
         // The open chat's row survives a list that lacks it (a group just
         // made: the service lists it a while after).
-        let kept = self.open_id(Pane::Main).and_then(|id| self.m.sidebar.find(id)).cloned();
-        let sidebar = &mut self.m.sidebar;
+        let kept = self.open_id(Pane::Main).and_then(|id| self.m.read().sidebar.find(&id).cloned());
+        let sidebar = &mut self.m.write().sidebar;
         sidebar.folders = folders;
         sidebar.recent = recent;
         sidebar.teams = teams;
@@ -171,10 +179,10 @@ impl Teams {
     /// state and last post of the channels it names.
     fn merge_sidebar_delta(&mut self, updates: &UpdatesResponse) {
         self.learn_names_from_updates(updates);
-        let me = self.m.me.clone();
+        let me = self.m.read().me.clone();
         let my_mri = me.mri();
         for c in &updates.chats {
-            let mut fresh = build_chat_vm(&my_mri, &me.name, c, &self.m.sidebar.names);
+            let mut fresh = build_chat_vm(&my_mri, &me.name, c, &self.m.read().sidebar.names);
             // A delta made before our read mark reached the service says
             // unread of a chat read here: what was read here stays read.
             if fresh.unread && self.marked_read_through(&c.id, fresh.last_id.as_deref()) {
@@ -182,17 +190,18 @@ impl Teams {
             }
             // Read elsewhere between polls: its notification goes with the
             // badge.
-            if c.is_read && self.m.sidebar.find(&c.id).is_some_and(|c| c.unread) {
+            let unread_here = self.m.read().sidebar.find(&c.id).is_some_and(|c| c.unread);
+            if c.is_read && unread_here {
                 self.dismiss_notification(&c.id);
             }
-            let sidebar = &mut self.m.sidebar;
+            let sidebar = &mut self.m.write().sidebar;
             merge_chat_delta(&mut sidebar.folders, &mut sidebar.recent, fresh, !c.listed());
         }
         let channels = updates.teams.iter().flat_map(|t| t.channels.iter().chain(t.available_channels.iter())).chain(updates.channels.iter());
         for fresh in channels {
             let last_id = fresh.last_message.as_ref().and_then(|m| m.id.clone());
             let read_here = self.marked_read_through(&fresh.id, last_id.as_deref());
-            for c in self.m.sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()).filter(|c| c.id == fresh.id) {
+            for c in self.m.write().sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()).filter(|c| c.id == fresh.id) {
                 c.unread = !fresh.is_message_read && !read_here;
                 c.muted = fresh.is_muted;
                 if let Some(m) = fresh.last_message.as_ref().filter(|m| m.id.is_some()) {
@@ -206,16 +215,16 @@ impl Teams {
     /// Whether `conv` was read here up to `last_id` (its last message) or
     /// beyond.
     pub fn marked_read_through(&self, conv: &str, last_id: Option<&str>) -> bool {
-        let Some(marked) = self.m.sync.read_marked.get(conv) else { return false };
-        last_id.and_then(|id| id.parse::<i64>().ok()).is_none_or(|last| last <= *marked)
+        let Some(marked) = self.m.read().sync.read_marked.get(conv).copied() else { return false };
+        last_id.and_then(|id| id.parse::<i64>().ok()).is_none_or(|last| last <= marked)
     }
 
     /// Each open conversation takes its title from the sidebar.
     fn retitle_panes(&mut self) {
         for pane in Pane::ALL {
-            let Some(id) = self.open_id(pane).map(str::to_owned) else { continue };
-            let Some(title) = self.m.sidebar.title_of(&id).filter(|t| !t.is_empty()).map(str::to_owned) else { continue };
-            if let Some(conv) = self.m.panes[pane.ix()].conv.as_mut() {
+            let Some(id) = self.open_id(pane) else { continue };
+            let Some(title) = self.m.read().sidebar.title_of(&id).filter(|t| !t.is_empty()).map(str::to_owned) else { continue };
+            if let Some(conv) = self.m.write().panes[pane.ix()].conv.as_mut() {
                 conv.title = title;
             }
         }
@@ -226,14 +235,18 @@ impl Teams {
     /// the live copy notifies of as its push would have (`desktop.rs`).
     fn note_missed(&mut self, chats: &[Chat]) {
         let now = chrono::Utc::now().timestamp_millis();
-        let arrived = newly_arrived(&self.m.sync.newest_seen, chats, &self.m.me.mri(), now);
+        let arrived = {
+            let m = self.m.read();
+            newly_arrived(&m.sync.newest_seen, chats, &m.me.mri(), now)
+        };
         for (conv, id) in &arrived {
             log::info!("poll found a message no push announced in {conv} (sent {} s ago)", (now - id) / 1000);
         }
         self.notify_missed(chats, &arrived);
         for c in chats {
             if let Some(id) = c.last_message.as_ref().and_then(|m| m.id.as_deref()).and_then(|i| i.parse::<i64>().ok()) {
-                let seen = self.m.sync.newest_seen.entry(c.id.clone()).or_default();
+                let mut m = self.m.write();
+                let seen = m.sync.newest_seen.entry(c.id.clone()).or_default();
                 *seen = (*seen).max(id);
             }
         }
@@ -257,10 +270,14 @@ impl Teams {
         let mut learned = false;
         for (id, name) in pairs {
             let name = name.trim();
-            if id.is_empty() || name.is_empty() || id == self.m.me.id || self.m.sidebar.names.contains_key(&id) {
+            let known = {
+                let m = self.m.read();
+                id == m.me.id || m.sidebar.names.contains_key(&id)
+            };
+            if id.is_empty() || name.is_empty() || known {
                 continue;
             }
-            self.m.sidebar.names.insert(id, name.to_owned());
+            self.m.write().sidebar.names.insert(id, name.to_owned());
             learned = true;
         }
         if learned {
@@ -271,8 +288,10 @@ impl Teams {
     /// The names known applied to chat titles: a 1:1 partner's, a group's
     /// members' (unless the group is named).
     fn retitle_chats(&mut self) {
-        let sidebar = &mut self.m.sidebar;
-        let (names, my_id) = (&sidebar.names, &self.m.me.id);
+        let mut g = self.m.write();
+        let m = &mut *g;
+        let sidebar = &mut m.sidebar;
+        let (names, my_id) = (&sidebar.names, &m.me.id);
         let apply = |c: &mut ChatVm| {
             // The notes chat keeps "<name> (You)".
             if c.user_id.as_deref() == Some(my_id.as_str()) {
@@ -294,18 +313,23 @@ impl Teams {
     /// Ask for the names of the people the chats name and the cache
     /// doesn't, once a session each (a lookup: it changes nothing).
     pub fn resolve_profiles(&mut self) {
-        let sidebar = &self.m.sidebar;
-        let ids: Vec<String> =
-            sidebar.folders.iter().flat_map(|f| &f.chats).chain(&sidebar.recent).flat_map(|c| c.user_id.iter().chain(&c.member_ids)).cloned().collect();
+        let ids: Vec<String> = {
+            let sidebar = &self.m.read().sidebar;
+            sidebar.folders.iter().flat_map(|f| &f.chats).chain(&sidebar.recent).flat_map(|c| c.user_id.iter().chain(&c.member_ids)).cloned().collect()
+        };
         self.ask_names(ids);
     }
 
     /// Ask for the names of `ids` that aren't known, nor mine, nor asked
     /// for already this session, in one lookup.
     pub(crate) fn ask_names(&mut self, ids: Vec<String>) {
-        let (names, me) = (&self.m.sidebar.names, &self.m.me.id);
-        let asked = &mut self.m.sync.names_asked;
-        let ids: Vec<String> = ids.into_iter().filter(|id| !id.is_empty() && !names.contains_key(id) && id != me && asked.insert(id.clone())).collect();
+        let ids: Vec<String> = {
+            let mut g = self.m.write();
+            let m = &mut *g;
+            let (names, me) = (&m.sidebar.names, &m.me.id);
+            let asked = &mut m.sync.names_asked;
+            ids.into_iter().filter(|id| !id.is_empty() && !names.contains_key(id) && id != me && asked.insert(id.clone())).collect()
+        };
         if ids.is_empty() {
             return;
         }
@@ -324,7 +348,7 @@ impl Teams {
         };
         for (mri, profile) in profiles {
             if let Some(id) = mri.strip_prefix("8:orgid:") {
-                self.m.sidebar.names.insert(id.to_owned(), profile.name);
+                self.m.write().sidebar.names.insert(id.to_owned(), profile.name);
             }
         }
         self.retitle_chats();

@@ -26,7 +26,7 @@ const MIRA_PICTURE: &str = "1761664800000";
 const MIRA_EMOJI: &str = "1761665100000";
 
 fn signed_in(mut s: Teams) -> Teams {
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s
 }
 
@@ -39,7 +39,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 /// `pic` comes from the service as `bytes`, and is decoded.
 fn arrives(rt: &mut Runtime<Teams>, pic: Pic, bytes: Vec<u8>) {
     rt.update_if(move |s, _| s.on_picture(&pic, Ok(Some(bytes))));
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     settle(rt);
 }
 
@@ -83,7 +83,7 @@ fn a_loaded_avatar_takes_the_place_of_the_initials_in_the_sidebar_and_the_transc
     assert!(pictures_in(&within(&rt, &row)).is_empty());
     assert!(texts(&within(&rt, &message)).contains(&"MO".to_owned()));
     let mira = Pic::Avatar("fx-mira".to_owned());
-    assert!(rt.state.m.media.holds(&mira), "the rows in view asked for her picture");
+    assert!(rt.state.m.read().media.holds(&mira), "the rows in view asked for her picture");
 
     arrives(&mut rt, mira, art::portrait("fx-mira", 64));
     for key in [&row, &message] {
@@ -109,11 +109,11 @@ fn a_failed_fetch_keeps_the_initials_and_is_asked_again_only_once_its_time_comes
     // (offline, none is answered but those the test answers).
     reveal(&mut rt, &away);
     reveal(&mut rt, &row);
-    assert!(rt.state.m.media.pending(&tomas), "asked for");
+    assert!(rt.state.m.read().media.pending(&tomas), "asked for");
     rt.update_if(|s, _| s.on_picture(&Pic::Avatar("fx-tomas".to_owned()), Err(anyhow::anyhow!("avatar request failed"))));
     settle(&mut rt);
-    let asked = rt.state.m.media.fetches();
-    assert!(!rt.state.m.media.pending(&tomas));
+    let asked = rt.state.m.read().media.fetches();
+    assert!(!rt.state.m.read().media.pending(&tomas));
     // Scrolled away and back, many frames on: no request goes again.
     for _ in 0..3 {
         reveal(&mut rt, &away);
@@ -122,8 +122,8 @@ fn a_failed_fetch_keeps_the_initials_and_is_asked_again_only_once_its_time_comes
     for _ in 0..120 {
         rt.frame(1.0 / 60.0);
     }
-    assert_eq!(rt.state.m.media.fetches(), asked, "not asked again soon after it failed");
-    assert!(!rt.state.m.media.pending(&tomas));
+    assert_eq!(rt.state.m.read().media.fetches(), asked, "not asked again soon after it failed");
+    assert!(!rt.state.m.read().media.pending(&tomas));
     assert!(texts(&within(&rt, &row)).contains(&"TL".to_owned()), "the initials stay");
     assert!(pictures_in(&within(&rt, &row)).is_empty());
 
@@ -131,11 +131,11 @@ fn a_failed_fetch_keeps_the_initials_and_is_asked_again_only_once_its_time_comes
     rt.frame(RETRY_AFTER);
     reveal(&mut rt, &away);
     reveal(&mut rt, &row);
-    assert_eq!(rt.state.m.media.fetches(), asked + 1, "asked again after {RETRY_AFTER} s");
-    assert!(rt.state.m.media.pending(&tomas));
+    assert_eq!(rt.state.m.read().media.fetches(), asked + 1, "asked again after {RETRY_AFTER} s");
+    assert!(rt.state.m.read().media.pending(&tomas));
     reveal(&mut rt, &away);
     reveal(&mut rt, &row);
-    assert_eq!(rt.state.m.media.fetches(), asked + 1, "and only once while that one is on its way");
+    assert_eq!(rt.state.m.read().media.fetches(), asked + 1, "and only once while that one is on its way");
 }
 
 #[test]
@@ -143,14 +143,14 @@ fn past_its_bounds_the_store_lets_the_pictures_used_longest_ago_go_but_not_those
     // No sidebar, so nothing is in view but what the test shows.
     let mut s = signed_in(no_cache());
     let one = 64 * 64 * 4 * 4 / 3;
-    s.m.media = Media::quiet(None, Limits { entries: 3, bytes: usize::MAX });
+    s.m.write().media = Media::quiet(None, Limits { entries: 3, bytes: usize::MAX });
     let mut rt = shown(s);
     let avatar = |n: usize| Pic::Avatar(format!("fx-gone-{n}"));
-    rt.update(|s, _| s.m.media.show(Region::Lightbox, vec![Pic::Avatar("fx-gone-0".to_owned())]));
+    rt.update(|s, _| s.m.write().media.show(Region::Lightbox, vec![Pic::Avatar("fx-gone-0".to_owned())]));
     for n in 0..5 {
         arrives(&mut rt, avatar(n), art::portrait(&format!("fx-gone-{n}"), 64));
     }
-    let media = &rt.state.m.media;
+    let media = &rt.state.m.read().media;
     assert_eq!(media.len(), 3, "three entries at most");
     assert!(media.holds(&avatar(0)), "the one in view stays");
     assert!(!media.holds(&avatar(1)) && !media.holds(&avatar(2)), "the oldest went");
@@ -159,12 +159,12 @@ fn past_its_bounds_the_store_lets_the_pictures_used_longest_ago_go_but_not_those
 
     // Bounded in decoded bytes: two portraits' worth keeps two.
     let mut s = signed_in(no_cache());
-    s.m.media = Media::quiet(None, Limits { entries: 100, bytes: 2 * one + one / 2 });
+    s.m.write().media = Media::quiet(None, Limits { entries: 100, bytes: 2 * one + one / 2 });
     let mut rt = shown(s);
     for n in 0..4 {
         arrives(&mut rt, avatar(n), art::portrait(&format!("fx-gone-{n}"), 64));
     }
-    let media = &rt.state.m.media;
+    let media = &rt.state.m.read().media;
     assert_eq!((media.len(), media.decoded_bytes()), (2, 2 * one));
     assert!(media.holds(&avatar(2)) && media.holds(&avatar(3)));
     assert!(media.picture(&avatar(0)).is_none(), "one that went is drawn as initials again");
@@ -181,7 +181,7 @@ fn a_messages_picture_fills_the_box_kept_for_it_and_opens_in_the_lightbox() {
     assert_eq!([box_before[2], box_before[3]], [240.0, 160.0], "its declared size, which fits");
     assert_ne!(frame(&rt).role, "image");
     assert!(texts(&within(&rt, &row)).contains(&"[Image]".to_owned()), "the box says what it copies as until then");
-    assert!(rt.state.m.media.holds(&Pic::Message("fx-img-2".to_owned())), "asked for once in view");
+    assert!(rt.state.m.read().media.holds(&Pic::Message("fx-img-2".to_owned())), "asked for once in view");
 
     arrives(&mut rt, Pic::Message("fx-img-2".to_owned()), art::landscape("fx-img-2", 240, 160));
     let picture = frame(&rt);
@@ -194,7 +194,7 @@ fn a_messages_picture_fills_the_box_kept_for_it_and_opens_in_the_lightbox() {
     let at = frame(&rt).rect;
     click(&mut rt, at);
     assert_eq!(rt.state.ui.layers.lightbox.as_ref().and_then(|l| l.oid()), Some("fx-img-2"));
-    assert!(rt.state.m.media.holds(&Pic::FullMessage("fx-img-2".to_owned())), "its full size is asked for");
+    assert!(rt.state.m.read().media.holds(&Pic::FullMessage("fx-img-2".to_owned())), "its full size is asked for");
     let shown = element(&rt, "lightbox-img");
     assert_eq!([shown.rect[2], shown.rect[3]], [240.0, 160.0], "the inline one meanwhile, never enlarged");
     press(&mut rt, Key::Escape, Mods::default());
@@ -229,7 +229,7 @@ fn a_messages_picture_fills_the_box_kept_for_it_and_opens_in_the_lightbox() {
 fn a_lone_emoji_takes_its_art_and_a_custom_emoji_reaction_its_picture() {
     let mut s = showcase();
     let party = "party;0-fx-document";
-    if let Some(conv) = s.m.panes[0].conv.as_mut()
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut()
         && let teams_rune::History::Known(messages) = &mut conv.history
         && let Some(m) = messages.iter_mut().find(|m| m.id == MIRA_EMOJI)
     {
@@ -299,13 +299,13 @@ fn the_gpui_apps_image_cache_is_read_and_never_written() {
     let before = snapshot(&dir.0);
 
     let mut rt = shown(signed_in(Teams::from_cache(Cache::Disk(dir.0.clone()), None)));
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     settle(&mut rt);
     for (row, name) in [(MIRA, "Mira Okafor"), (TOMAS, "Tomás Lindqvist")] {
         let elements = within(&rt, &format!("c-{row}"));
         assert_eq!(pictures_in(&elements).first().and_then(|p| p.label.clone()).as_deref(), Some(name), "{name}'s cached picture");
     }
-    let media = &rt.state.m.media;
+    let media = &rt.state.m.read().media;
     assert!(media.pending(&Pic::Avatar("fx-tomas".to_owned())), "the week-old one is fetched again, drawn meanwhile");
     assert!(!media.pending(&Pic::Avatar("fx-mira".to_owned())), "the fresh one isn't");
     assert_eq!(snapshot(&dir.0), before, "nothing in the cache changed, and nothing was added");

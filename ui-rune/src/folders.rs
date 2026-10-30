@@ -32,7 +32,7 @@ impl Teams {
         match result {
             Ok(tree) => {
                 log::info!("sections: {} folders, version {}", tree.conversation_folders.len(), tree.folder_hierarchy_version);
-                self.m.folders = Some(tree);
+                self.m.write().folders = Some(tree);
                 true
             }
             Err(e) => {
@@ -46,17 +46,17 @@ impl Teams {
     /// folder service's own and its Favorites (the GPUI app's `sections`);
     /// until its tree has come, the sections the sidebar lists.
     pub fn sections(&self) -> Vec<(String, String)> {
-        match &self.m.folders {
-            Some(tree) => teams_model::folders::sections(tree, &self.m.sidebar.folders),
-            None => self.m.sidebar.folders.iter().map(|f| (f.id.clone(), f.name.clone())).collect(),
+        match &self.m.read().folders {
+            Some(tree) => teams_model::folders::sections(tree, &self.m.read().sidebar.folders),
+            None => self.m.read().sidebar.folders.iter().map(|f| (f.id.clone(), f.name.clone())).collect(),
         }
     }
 
     /// The section a chat is filed under, if any.
     pub fn section_of(&self, id: &str) -> Option<String> {
-        match &self.m.folders {
-            Some(tree) => teams_model::folders::section_of(tree, &self.m.sidebar.folders, id),
-            None => self.m.sidebar.folders.iter().find(|f| f.chats.iter().any(|c| c.id == id)).map(|f| f.id.clone()),
+        match &self.m.read().folders {
+            Some(tree) => teams_model::folders::section_of(tree, &self.m.read().sidebar.folders, id),
+            None => self.m.read().sidebar.folders.iter().find(|f| f.chats.iter().any(|c| c.id == id)).map(|f| f.id.clone()),
         }
     }
 
@@ -67,7 +67,7 @@ impl Teams {
             self.hold(what, why);
             return None;
         }
-        let version = self.m.folders.as_ref().map(|t| t.folder_hierarchy_version);
+        let version = self.m.read().folders.as_ref().map(|t| t.folder_hierarchy_version);
         if version.is_none() {
             self.notify(NOT_LOADED);
         }
@@ -96,7 +96,7 @@ impl Teams {
         // Before the tree has come the dialog stays, the name in it kept,
         // as the GPUI app's does; it closes once the request goes or the
         // gate holds it.
-        if self.held(Change::Other).is_none() && self.m.folders.is_none() {
+        if self.held(Change::Other).is_none() && self.m.read().folders.is_none() {
             return self.notify(NOT_LOADED);
         }
         self.close_layer(crate::layers::Layer::NewSectionDialog);
@@ -133,8 +133,8 @@ impl Teams {
         const WHAT: &str = "Moving a chat";
         let Some(version) = self.folders_version(WHAT) else { return };
         let current = self.section_of(id);
-        let Some(tree) = self.m.folders.as_ref() else { return };
-        let Some(DropPlan { target, index, actions }) = teams_model::folders::drop_plan(tree, current.as_deref(), id, drop) else { return };
+        let plan = self.m.read().folders.as_ref().and_then(|tree| teams_model::folders::drop_plan(tree, current.as_deref(), id, drop));
+        let Some(DropPlan { target, index, actions }) = plan else { return };
         self.move_chat_row(id, target.as_deref(), index);
         self.folder_actions(WHAT, version, actions);
     }
@@ -144,16 +144,18 @@ impl Teams {
     /// `move_chat_row`). A section the sidebar isn't showing (it was
     /// empty) gets its row on the reload.
     fn move_chat_row(&mut self, id: &str, to: Option<&str>, index: usize) {
-        let sidebar = &mut self.m.sidebar;
-        let lists = sidebar.folders.iter_mut().map(|f| &mut f.chats).chain(std::iter::once(&mut sidebar.recent));
-        let Some(chat) = lists.into_iter().find_map(|list| list.iter().position(|c| c.id == id).map(|at| list.remove(at))) else { return };
-        match to {
-            Some(to) => {
-                if let Some(folder) = sidebar.folders.iter_mut().find(|f| f.id == to) {
-                    folder.chats.insert(index.min(folder.chats.len()), chat);
+        {
+            let sidebar = &mut self.m.write().sidebar;
+            let lists = sidebar.folders.iter_mut().map(|f| &mut f.chats).chain(std::iter::once(&mut sidebar.recent));
+            let Some(chat) = lists.into_iter().find_map(|list| list.iter().position(|c| c.id == id).map(|at| list.remove(at))) else { return };
+            match to {
+                Some(to) => {
+                    if let Some(folder) = sidebar.folders.iter_mut().find(|f| f.id == to) {
+                        folder.chats.insert(index.min(folder.chats.len()), chat);
+                    }
                 }
+                None => sidebar.recent.insert(0, chat),
             }
-            None => sidebar.recent.insert(0, chat),
         }
         self.refresh_sidebar();
     }
@@ -169,16 +171,16 @@ impl Teams {
             return;
         }
         let Some(version) = self.folders_version(WHAT) else { return };
-        let shown: Vec<String> = self.m.sidebar.folders.iter().map(|f| f.id.clone()).collect();
+        let shown: Vec<String> = self.m.read().sidebar.folders.iter().map(|f| f.id.clone()).collect();
         let Some(j) = shown.iter().position(|id| id == onto) else { return };
         let new = teams_model::folders::moved(&shown, key, j);
         if new == shown {
             return;
         }
-        let Some(full) = teams_model::folders::with_sections_ordered(&self.m.sidebar.folder_order, &new) else {
+        let Some(full) = teams_model::folders::with_sections_ordered(&self.m.read().sidebar.folder_order, &new) else {
             return self.notify("The sections' order hasn't come from the service yet, so nothing changed; try again in a moment.");
         };
-        self.m.sidebar.folders.sort_by_key(|f| new.iter().position(|id| *id == f.id));
+        self.m.write().sidebar.folders.sort_by_key(|f| new.iter().position(|id| *id == f.id));
         self.refresh_sidebar();
         self.folder_actions(WHAT, version, vec![serde_json::json!({ "action": "ReorderFolders", "newFoldersOrder": full })]);
     }
@@ -204,16 +206,17 @@ impl Teams {
     }
 
     fn merge_folders(&mut self, update: FoldersResponse) {
-        match self.m.folders.as_mut() {
+        let mut m = self.m.write();
+        match m.folders.as_mut() {
             Some(tree) => tree.merge(update),
-            None => self.m.folders = Some(update),
+            None => m.folders = Some(update),
         }
     }
 
     /// The sections changed on the service: a whole `/updates`, whose tree
     /// the sidebar draws.
     fn sections_changed(&mut self) {
-        self.m.sync.updates.cold_wanted = true;
+        self.m.write().sync.updates.cold_wanted = true;
         self.load_updates(true);
     }
 }

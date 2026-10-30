@@ -151,10 +151,10 @@ fn fixtures_drawn() -> rune::Runtime<teams_rune::Teams> {
     let mut s = testing::fixtures();
     let messages = serde_json::from_value(serde_json::Value::Array(messages)).expect("the fixtures make messages");
     s.open(Pane::Main, testing::DESIGN_REVIEW, None);
-    if let Some(conv) = s.m.panes[0].conv.as_mut() {
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut() {
         conv.history = History::Known(messages);
     }
-    s.m.panes[0].rev += 1;
+    s.m.write().panes[0].rev += 1;
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     rt

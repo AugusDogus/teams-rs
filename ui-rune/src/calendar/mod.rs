@@ -329,21 +329,24 @@ impl Teams {
     /// together, the grid taking both at once when the last is in; the
     /// working hours once. Offline nothing goes out.
     pub fn load_calendar(&mut self) {
-        if !std::mem::replace(&mut self.m.calendar.work_asked, true) {
+        if !std::mem::replace(&mut self.m.write().calendar.work_asked, true) {
             self.svc.spawn(|client| async move { client.working_hours().await }, |s: &mut Teams, result, _| s.on_working_hours(result));
         }
         let (first, end) = self.ui.cal.range();
         let (start, end) = (local_midnight(first), local_midnight(end));
-        let c = &mut self.m.calendar;
-        c.load_gen = c.load_gen.wrapping_add(1);
-        let generation = c.load_gen;
-        c.load = Some(CalLoad { r#gen: generation, own: None, shared: None });
+        let generation = {
+            let c = &mut self.m.write().calendar;
+            c.load_gen = c.load_gen.wrapping_add(1);
+            let generation = c.load_gen;
+            c.load = Some(CalLoad { r#gen: generation, own: None, shared: None });
+            generation
+        };
         let (s2, e2) = (start.clone(), end.clone());
         self.svc.spawn(
             move |client| async move { client.list_calendar(&s2, &e2).await.map(|events| events.into_iter().map(build_event).collect::<Vec<_>>()) },
             move |s: &mut Teams, result, _| s.on_own_events(generation, result),
         );
-        if self.m.calendar.calendars.is_empty() {
+        if self.m.read().calendar.calendars.is_empty() {
             self.svc.spawn(|client| async move { client.graph_calendars().await }, move |s: &mut Teams, result, _| s.on_calendars(generation, &start, &end, result));
         } else {
             self.load_shared_calendars(generation, &start, &end);
@@ -354,7 +357,7 @@ impl Teams {
     pub fn on_working_hours(&mut self, result: anyhow::Result<WorkingHours>) -> bool {
         match result {
             Ok(hours) => {
-                self.m.calendar.work = Some(hours);
+                self.m.write().calendar.work = Some(hours);
                 true
             }
             Err(e) => {
@@ -368,7 +371,7 @@ impl Teams {
     pub fn on_calendars(&mut self, generation: u32, start: &str, end: &str, result: anyhow::Result<Vec<GraphCalendar>>) -> bool {
         match result {
             Ok(calendars) => {
-                self.m.calendar.calendars = calendars;
+                self.m.write().calendar.calendars = calendars;
                 self.load_shared_calendars(generation, start, end);
                 true
             }
@@ -382,7 +385,7 @@ impl Teams {
     /// The ticked shared calendars' events for load `generation`, asked for all at
     /// once; one that fails is left out.
     fn load_shared_calendars(&mut self, generation: u32, start: &str, end: &str) {
-        let wanted: Vec<GraphCalendar> = self.m.calendar.calendars.iter().filter(|c| !c.is_default_calendar && cal::calendar_shown(c, &self.m.prefs.shown_calendars)).cloned().collect();
+        let wanted: Vec<GraphCalendar> = self.m.read().calendar.calendars.iter().filter(|c| !c.is_default_calendar && cal::calendar_shown(c, &self.m.read().prefs.shown_calendars)).cloned().collect();
         if wanted.is_empty() {
             self.cal_loaded(generation, None, Some(Vec::new()));
             return;
@@ -404,7 +407,7 @@ impl Teams {
             Ok(events) => events,
             Err(e) => {
                 log::warn!("calendar: {e:#}");
-                self.m.calendar.own.clone()
+                self.m.read().calendar.own.clone()
             }
         };
         self.cal_loaded(generation, Some(events), None)
@@ -412,21 +415,23 @@ impl Teams {
 
     /// The shared calendars' half of load `generation`.
     pub fn on_shared_events(&mut self, generation: u32, result: anyhow::Result<Vec<EventVm>>) -> bool {
-        let events = result.unwrap_or_else(|_| self.m.calendar.shared.clone());
+        let events = result.unwrap_or_else(|_| self.m.read().calendar.shared.clone());
         self.cal_loaded(generation, None, Some(events))
     }
 
     /// A half of load `generation` is in: the grid takes the load once both are,
     /// the newest load only. Whether the events changed.
     fn cal_loaded(&mut self, generation: u32, own: Option<Vec<EventVm>>, shared: Option<Vec<EventVm>>) -> bool {
-        let c = &mut self.m.calendar;
-        let Some(load) = c.load.as_mut().filter(|l| l.r#gen == generation) else { return false };
-        if !load.land(own, shared) {
-            return false;
+        {
+            let c = &mut self.m.write().calendar;
+            let Some(load) = c.load.as_mut().filter(|l| l.r#gen == generation) else { return false };
+            if !load.land(own, shared) {
+                return false;
+            }
+            let Some(load) = c.load.take() else { return false };
+            c.own = load.own.unwrap_or_default();
+            c.shared = load.shared.unwrap_or_default();
         }
-        let Some(load) = c.load.take() else { return false };
-        c.own = load.own.unwrap_or_default();
-        c.shared = load.shared.unwrap_or_default();
         self.merge_events();
         true
     }
@@ -434,44 +439,48 @@ impl Teams {
     /// The events drawn: the user's and the shared calendars' merged, and
     /// the organizers' pictures asked for.
     pub fn merge_events(&mut self) {
-        let c = &mut self.m.calendar;
-        c.events = cal::merge_events(&c.own, &c.shared);
-        let names = &self.m.sidebar.names;
-        let organizers: HashSet<&str> = c.events.iter().filter(|e| !e.all_day && !e.organizer.is_empty()).map(|e| e.organizer.as_str()).collect();
-        c.organizer_ids = names.iter().filter(|(_, n)| organizers.contains(n.as_str())).map(|(id, n)| (n.clone(), id.clone())).collect();
-        let pics: Vec<crate::media::Pic> = c.organizer_ids.values().map(|id| crate::media::Pic::Avatar(id.clone())).collect();
+        let pics: Vec<crate::media::Pic> = {
+            let mut m = self.m.write();
+            let m = &mut *m;
+            let c = &mut m.calendar;
+            c.events = cal::merge_events(&c.own, &c.shared);
+            let names = &m.sidebar.names;
+            let organizers: HashSet<&str> = c.events.iter().filter(|e| !e.all_day && !e.organizer.is_empty()).map(|e| e.organizer.as_str()).collect();
+            c.organizer_ids = names.iter().filter(|(_, n)| organizers.contains(n.as_str())).map(|(id, n)| (n.clone(), id.clone())).collect();
+            c.organizer_ids.values().map(|id| crate::media::Pic::Avatar(id.clone())).collect()
+        };
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(crate::media::Region::Calendar, pics);
+        self.m.write().media.show(crate::media::Region::Calendar, pics);
     }
 
     /// Show or hide shared calendar `id` (the Calendars menu), kept as a
     /// setting is (the GPUI app's saves prefs.json), and the days shown
     /// load again.
     pub fn toggle_calendar(&mut self, id: &str) {
-        let Some(c) = self.m.calendar.calendars.iter().find(|c| c.id == id).cloned() else { return };
+        let Some(c) = self.m.read().calendar.calendars.iter().find(|c| c.id == id).cloned() else { return };
         if c.is_default_calendar {
             return;
         }
-        cal::toggle_shown(&mut self.m.prefs.shown_calendars, &c);
+        cal::toggle_shown(&mut self.m.write().prefs.shown_calendars, &c);
         self.prefs_changed();
         self.load_calendar();
     }
 
     /// The events of `day`, by start.
-    pub fn events_on(&self, day: NaiveDate) -> Vec<&EventVm> {
-        cal::events_on(&self.m.calendar.events, day)
+    pub fn events_on(&self, day: NaiveDate) -> Vec<EventVm> {
+        cal::events_on(&self.m.read().calendar.events, day).into_iter().cloned().collect()
     }
 
     /// Whether an event is the user's to stretch, move or delete.
     pub fn event_is_ours(&self, e: &EventVm) -> bool {
-        cal::event_is_ours(e, &self.m.calendar.calendars, &self.m.me.name)
+        cal::event_is_ours(e, &self.m.read().calendar.calendars, &self.m.read().me.name)
     }
 
     /// Fetch an event's attendees and full body from Graph, once.
     pub fn ensure_event_detail(&mut self, id: &str) {
-        if self.m.calendar.details.contains_key(id) || !self.m.calendar.details_asked.insert(id.to_owned()) {
+        if self.m.read().calendar.details.contains_key(id) || !self.m.write().calendar.details_asked.insert(id.to_owned()) {
             return;
         }
         let key = id.to_owned();
@@ -482,8 +491,8 @@ impl Teams {
     pub fn on_event_detail(&mut self, result: anyhow::Result<GraphEvent>) -> bool {
         match result {
             Ok(detail) => {
-                self.m.calendar.details_asked.remove(&detail.id);
-                self.m.calendar.details.insert(detail.id.clone(), detail);
+                self.m.write().calendar.details_asked.remove(&detail.id);
+                self.m.write().calendar.details.insert(detail.id.clone(), detail);
                 true
             }
             Err(e) => {

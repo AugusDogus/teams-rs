@@ -84,38 +84,42 @@ impl Teams {
     }
 
     /// The message `id` in `pane`'s conversation.
-    pub fn message_in(&self, pane: Pane, id: &str) -> Option<&MessageVm> {
-        self.m.panes[pane.ix()].conv.as_ref()?.messages().iter().find(|m| m.id == id)
+    pub fn message_in(&self, pane: Pane, id: &str) -> Option<MessageVm> {
+        self.m.read().panes[pane.ix()].conv.as_ref()?.messages().iter().find(|m| m.id == id).cloned()
     }
 
     /// What "Copy message" copies: the message whole, headed by its name
     /// and time, as a selection over it would copy it; every name in it
     /// scrambled in streamer mode, as on the screen.
     pub fn message_copy_text(&self, m: &MessageVm) -> String {
-        if self.m.prefs.streamer_mode {
+        let streamer = self.m.read().prefs.streamer_mode;
+        if streamer {
             let known = self.known_names(self.ui.layers.msg_menu.as_ref().map_or(crate::state::Pane::Main, |menu| menu.pane));
             let m = crate::streamer::redacted_message(m, &known);
-            let names = self.m.sidebar.names.iter().map(|(id, n)| (id.clone(), teams_model::streamer::scramble(n))).collect();
-            let me = if self.m.me.name.is_empty() { m.sender.clone() } else { teams_model::streamer::scramble(&self.m.me.name) };
+            let model = self.m.read();
+            let names = model.sidebar.names.iter().map(|(id, n)| (id.clone(), teams_model::streamer::scramble(n))).collect();
+            let me = if model.me.name.is_empty() { m.sender.clone() } else { teams_model::streamer::scramble(&model.me.name) };
             return teams_model::copy::message_copy_text(&m, &me, &names);
         }
-        let me = if self.m.me.name.is_empty() { m.sender.as_str() } else { self.m.me.name.as_str() };
-        teams_model::copy::message_copy_text(m, me, &self.m.sidebar.names)
+        let model = self.m.read();
+        let me = if model.me.name.is_empty() { m.sender.as_str() } else { model.me.name.as_str() };
+        teams_model::copy::message_copy_text(m, me, &model.sidebar.names)
     }
 }
 
 /// The message's menu, at the press that opened it.
 pub fn view(s: &Teams, m: &MsgMenu) -> El {
     let t = Look::current();
-    let msg = s.message_in(m.pane, &m.msg_id);
+    let found = s.message_in(m.pane, &m.msg_id);
+    let msg = found.as_ref();
     let from_me = msg.is_some_and(|x| x.from_me);
     let pane = m.pane;
     let mut panel = menu::panel(&t).min_w(170.0);
 
     let mut quick = row().key("msg-menu-reactions").gap(2.0).px(4.0).py(2.0);
-    for key in s.m.emoji.top() {
+    for key in s.m.read().emoji.top() {
         let mine = msg.is_some_and(|x| x.reactions.iter().any(|(k, _, mine)| *k == key && *mine));
-        let face = crate::reactions::chips::face(&key, 18.0, &s.m.emoji, &s.m.media, &t);
+        let face = crate::reactions::chips::face(&key, 18.0, &s.m.read().emoji, &s.m.read().media, &t);
         let cell = cell(&t, format!("msg-menu-react-{key}"), face);
         let cell = if mine { cell.fill(t.overlay) } else { cell };
         let id = m.msg_id.clone();

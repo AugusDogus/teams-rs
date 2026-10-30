@@ -29,9 +29,9 @@ const BADGE: TextStyle = TextStyle::new(10.0, 600.0).lh(14.0);
 pub fn view(s: &Teams, size: [f32; 2]) -> Vec<El> {
     let t = Look::current();
     let mut out = Vec::new();
-    if let Some(call) = &s.m.call.call {
+    if let Some(call) = &s.m.read().call.call {
         out.push(surface(s, call, size, &t));
-    } else if let Some(pre) = &s.m.call.prejoin {
+    } else if let Some(pre) = &s.m.read().call.prejoin {
         out.push(prejoin::view(s, pre, &t));
     }
     out.extend(incoming::view(s, &t));

@@ -27,7 +27,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 }
 
 fn unread(rt: &Runtime<Teams>, id: &str) -> bool {
-    rt.state.m.activity.rows.iter().any(|a| a.id == id && !a.read)
+    rt.state.m.read().activity.rows.iter().any(|a| a.id == id && !a.read)
 }
 
 /// The text drawn inside the element keyed `key`, in order.
@@ -39,7 +39,7 @@ fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
 #[test]
 fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
     let mut rt = shown(activity());
-    let ids: Vec<&str> = rt.state.m.activity.rows.iter().map(|a| a.id.as_str()).collect();
+    let ids: Vec<String> = rt.state.m.read().activity.rows.iter().map(|a| a.id.clone()).collect();
     assert_eq!(ids, [MIRA_REACTION, LENA_MENTION, TOMAS_REPLY, INVITE, SAM_REPLY_READ]);
     let drawn: Vec<String> = keys(&rt, "activity-1").into_iter().collect();
     assert_eq!(drawn, ids.iter().map(|id| format!("activity-{id}")).collect::<Vec<_>>(), "drawn in that order");
@@ -60,9 +60,9 @@ fn a_reaction_row_draws_teams_own_art_as_its_message_s_chip_does() {
     let mut rt = shown(activity());
     // The row in view asks for its reaction's art (the classic heart is
     // the GPUI app's bundled own), then draws it once decoded.
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     settle(&mut rt);
-    assert!(rt.state.m.media.picture(&Pic::Reaction("heart".to_owned())).is_some(), "the heart's art was wanted and came");
+    assert!(rt.state.m.read().media.picture(&Pic::Reaction("heart".to_owned())).is_some(), "the heart's art was wanted and came");
     let row = element(&rt, &format!("activity-{MIRA_REACTION}")).path;
     let art: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{row}/")) && e.role == "image").filter_map(|e| e.label).collect();
     assert!(art.iter().any(|l| l == "heart"), "drawn as its picture, not the system's emoji: {art:?}");
@@ -83,9 +83,12 @@ fn the_tabs_and_the_bell_count_what_is_unread() {
 
     // Nothing unread: no dot.
     let mut s = testing::channel();
-    for c in s.m.sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(s.m.sidebar.recent.iter_mut()).chain(s.m.sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut())) {
+    let mut model = s.m.write();
+    let sidebar = &mut model.sidebar;
+    for c in sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(sidebar.recent.iter_mut()).chain(sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut())) {
         c.unread = false;
     }
+    drop(model);
     let rt = shown(s);
     assert_eq!(rt.state.unread_badge_count(), 0);
     assert!(rt.find("activity-dot").is_none());
@@ -97,8 +100,8 @@ fn opening_a_reply_in_a_thread_lands_on_its_post_with_the_thread_open() {
     tap(&mut rt, &format!("activity-{TOMAS_REPLY}"));
     settle(&mut rt);
     assert!(rt.state.ui.shell.view == AppView::Chat);
-    assert_eq!(rt.state.open_id(Pane::Main), Some(INCIDENTS));
-    assert_eq!(rt.state.thread_root(), Some(INCIDENT_POST), "the reply's thread opens beside its post");
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS));
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST), "the reply's thread opens beside its post");
     assert!(rt.state.flash_of(Pane::Main, INCIDENT_POST).is_some(), "the post is jumped to");
     // An observer (as the offline window judges) makes no read mark: the
     // row stays unread, as the service still has it.
@@ -112,7 +115,7 @@ fn opening_a_mention_jumps_to_its_message_and_the_live_copy_marks_it_read() {
     let mut rt = shown(s);
     tap(&mut rt, &format!("activity-{LENA_MENTION}"));
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some(DESIGN_REVIEW));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
     assert!(rt.state.flash_of(Pane::Main, "1793185380031").is_some());
     assert!(!rt.state.thread_open());
     assert!(!unread(&rt, LENA_MENTION), "read where the copy may mark it");
@@ -166,7 +169,7 @@ fn the_sidebar_stacks_the_unread_cards_and_fans_them_out_under_the_pointer() {
     // A card opens what it is about.
     tap(&mut rt, &format!("activity-card-{MIRA_REACTION}"));
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
 }
 
 #[test]

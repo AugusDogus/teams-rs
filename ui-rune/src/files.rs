@@ -64,9 +64,8 @@ impl Teams {
         if self.ui.files.take().is_some() {
             return;
         }
-        let Some(channel) = self.open_id(Pane::Main).map(str::to_owned) else { return };
-        let Some(chat) = self.m.sidebar.find(&channel) else { return };
-        let (Some(group), name) = (chat.group_id.clone(), chat.title.clone()) else { return };
+        let Some(channel) = self.open_id(Pane::Main) else { return };
+        let Some((Some(group), name)) = self.m.read().sidebar.find(&channel).map(|chat| (chat.group_id.clone(), chat.title.clone())) else { return };
         self.ui.files = Some(FilesPanel {
             channel_id: channel.clone(),
             drive_id: None,

@@ -266,7 +266,7 @@ impl Teams {
         let poster = Some(Pic::VideoPoster(file.url.clone()));
         let player = VideoPlayer::new(source.clone(), file.name.clone(), poster, inline);
         // Each picture wakes the window to draw it.
-        player.surface.set_waker(self.m.media.waker());
+        player.surface.set_waker(self.m.read().media.waker());
         self.ui.layers.video_player = Some(player);
         // The composer lets the keyboard go, so Space plays and pauses.
         self.composer_mut(pane).edit.focused = false;
@@ -301,7 +301,7 @@ impl Teams {
     /// The player for `source`, or why there is none. The loudness is the
     /// one last set; `TEAMS_MUTE_VIDEO` keeps it silent (test runs).
     pub fn video_ready(&mut self, source: &Source, player: Result<Box<dyn Playback>, String>) -> bool {
-        let volume = self.m.prefs.video_volume;
+        let volume = self.m.read().prefs.video_volume;
         let Some(v) = self.ui.layers.video_player.as_mut().filter(|v| v.source == *source) else { return false };
         match player {
             Ok(mut p) => {
@@ -367,7 +367,7 @@ impl Teams {
     /// sound turned up unmutes.
     pub fn set_video_volume(&mut self, volume: f32) {
         let volume = volume.clamp(0.0, 1.0);
-        self.m.prefs.video_volume = volume;
+        self.m.write().prefs.video_volume = volume;
         self.prefs_changed();
         if let Some(p) = self.ui.layers.video_player.as_mut().and_then(|v| v.playback()) {
             p.set_volume(volume);

@@ -150,6 +150,7 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
 /// The days and hours across, the people down, their free/busy in each
 /// half hour, and the meeting's window over it all.
 fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
+    let model = s.m.read();
     let from = draft.start.date();
     let slots_per_day = ((SCHEDULE_LAST_HOUR - SCHEDULE_FIRST_HOUR) * 2) as usize;
     let day_w = slots_per_day as f32 * SLOT_W;
@@ -244,13 +245,13 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
             hours = hours.child(row().w(SLOT_W * 2.0).h(26.0).pl(4.0).items_center().child(text(format_hour(h)).font(ts(11.0, 400.0)).color(t.tertiary)));
         }
     }
-    let my_email = s.m.calendar.my_email.as_deref();
+    let my_email = model.calendar.my_email.as_deref();
     let combined = draft.combined_view(my_email);
     let mut rows = col()
         .w(LABEL_W + grid_w)
         .child(line(text("Availability").font(ts(13.0, 600.0)).color(t.text), Some(cells("ev-cell-all", combined.as_deref(), 36.0)), 36.0, false))
         .child(heading("Required attendees"))
-        .child(person(my_email, &s.m.me.id, &s.m.me.name, false));
+        .child(person(my_email, &model.me.id, &model.me.name, false));
     for p in &draft.required {
         rows = rows.child(person(p.email.as_deref(), &p.object_id, &p.display_name, true));
     }

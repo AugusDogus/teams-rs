@@ -40,8 +40,8 @@ impl Teams {
         let mut cards = self.meeting_cards();
         cards.truncate(n);
         let room = n - cards.len();
-        cards.extend(self.m.activity.rows.iter().filter(|a| !a.read).take(room).map(|a| {
-            let one_on_one = self.m.sidebar.find(&a.thread_id).is_some_and(|c| c.user_id.is_some());
+        cards.extend(self.m.read().activity.rows.iter().filter(|a| !a.read).take(room).map(|a| {
+            let one_on_one = self.m.read().sidebar.find(&a.thread_id).is_some_and(|c| c.user_id.is_some());
             a.card(one_on_one, &self.activity_place(a))
         }));
         cards
@@ -133,7 +133,7 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     let face = if meeting {
         col().size(20.0, 20.0).radius(10.0).fill(t.accent.alpha(0.18)).center().child(icon(&icons::CALENDAR, 12.0).color(t.accent))
     } else {
-        let picture = s.m.media.picture(&Pic::Avatar(card.actor_id.clone()));
+        let picture = s.m.read().media.picture(&Pic::Avatar(card.actor_id.clone()));
         avatar::person(&card.actor, &card.actor_id, picture.as_ref(), 20.0)
     };
     // In streamer mode the actor leading the line, and a meeting's

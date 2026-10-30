@@ -81,14 +81,14 @@ impl Teams {
     /// The copy book of `pane`'s conversation, made again when its
     /// messages changed.
     fn copy_book(&self, pane: Pane) -> Rc<CopyBook> {
-        let p = &self.m.panes[pane.ix()];
+        let p = &self.m.read().panes[pane.ix()];
         let conv = p.conv.as_ref();
         let key = BookKey {
             rev: p.rev,
             conv: conv.map(|c| c.id.clone()).unwrap_or_default(),
-            names: self.m.sidebar.names.len(),
-            me: self.m.me.name.clone(),
-            streamer: self.m.prefs.streamer_mode.then_some(self.m.sidebar.rev),
+            names: self.m.read().sidebar.names.len(),
+            me: self.m.read().me.name.clone(),
+            streamer: self.m.read().prefs.streamer_mode.then_some(self.m.read().sidebar.rev),
         };
         let mut books = self.ui.transcript.books.borrow_mut();
         if let Some((k, book)) = &books[pane.ix()]
@@ -98,9 +98,9 @@ impl Teams {
         }
         let messages = conv.map(|c| c.messages()).unwrap_or(&[]);
         let book = Rc::new(if key.streamer.is_some() {
-            CopyBook::redacted(messages, &self.m.me.name, &self.m.sidebar.names, &self.known_names(pane))
+            CopyBook::redacted(messages, &self.m.read().me.name, &self.m.read().sidebar.names, &self.known_names(pane))
         } else {
-            CopyBook::new(messages, &self.m.me.name, &self.m.sidebar.names)
+            CopyBook::new(messages, &self.m.read().me.name, &self.m.read().sidebar.names)
         });
         books[pane.ix()] = Some((key, book.clone()));
         book
@@ -109,7 +109,7 @@ impl Teams {
 
 pub fn view(s: &Teams, pane: Pane) -> El {
     let t = Look::current();
-    let p = &s.m.panes[pane.ix()];
+    let p = &s.m.read().panes[pane.ix()];
     let column = col().key(pane.key()).w_full().grow(1.0).min_h(0.0);
     let Some(conv) = &p.conv else {
         return column.center().child(text("Pick a chat to read it").font(look::NOTE).color(t.tertiary));
@@ -167,7 +167,7 @@ pub fn view(s: &Teams, pane: Pane) -> El {
             area.children(crate::reactions::chips::people_list(s, pane, &t))
         }
     };
-    let typing = s.m.typing.line(&conv.id, s.ui.clock.now());
+    let typing = s.m.read().typing.line(&conv.id, s.ui.clock.now());
     let composer = crate::composer::view(s, pane, typing, &t).pin(Some(0.0), None, Some(0.0), Some(0.0));
     column.child(body).child(composer).children(crate::composer::toast(s, pane, composer_h + 12.0, &t))
 }

@@ -35,19 +35,19 @@ impl Teams {
     /// person; a group's members; else everyone known by name (the GPUI
     /// app's `mention_candidates`).
     pub fn mention_candidates(&mut self, pane: Pane) -> Vec<(String, String)> {
-        let Some(id) = self.open_id(pane).map(str::to_owned) else { return Vec::new() };
-        let me = (self.m.me.id.clone(), self.m.me.name.clone());
+        let Some(id) = self.open_id(pane) else { return Vec::new() };
+        let me = (self.m.read().me.id.clone(), self.m.read().me.name.clone());
         let channel = id.split(";messageid=").next().unwrap_or(&id).to_owned();
-        if self.m.sidebar.team_of(&channel).is_some() {
+        if self.m.read().sidebar.team_of(&channel).is_some() {
             self.ensure_channel_members(&channel);
             let mut people: Vec<(String, String)> =
-                self.m.compose.channel_members.get(&channel).map(|p| p.iter().filter(|(id, _)| *id != me.0).cloned().collect()).unwrap_or_default();
+                self.m.read().compose.channel_members.get(&channel).map(|p| p.iter().filter(|(id, _)| *id != me.0).cloned().collect()).unwrap_or_default();
             people.sort_by_key(|a| a.1.to_lowercase());
             people.dedup_by(|a, b| a.0 == b.0);
             return people;
         }
-        let names = &self.m.sidebar.names;
-        let ids: Vec<String> = match self.m.sidebar.find(&id) {
+        let names = &self.m.read().sidebar.names;
+        let ids: Vec<String> = match self.m.read().sidebar.find(&id) {
             Some(c) if c.user_id.is_some() => c.user_id.clone().into_iter().collect(),
             Some(c) if !c.member_ids.is_empty() => c.member_ids.clone(),
             _ => names.keys().filter(|k| **k != me.0).cloned().collect(),
@@ -59,7 +59,7 @@ impl Teams {
     /// client's picker reads them: the chat service's thread members (a
     /// read), named through the profile lookup (a read sent as a POST).
     fn ensure_channel_members(&mut self, channel: &str) {
-        if self.m.compose.channel_members.contains_key(channel) || !self.m.compose.members_asked.insert(channel.to_owned()) {
+        if self.m.read().compose.channel_members.contains_key(channel) || !self.m.write().compose.members_asked.insert(channel.to_owned()) {
             return;
         }
         let (c, done) = (channel.to_owned(), channel.to_owned());
@@ -78,7 +78,7 @@ impl Teams {
     /// take the one the sidebar knows, those with none at all are left
     /// out, and a picker open on the channel fills in.
     pub fn on_channel_members(&mut self, channel: &str, result: anyhow::Result<Vec<(String, String)>>) -> bool {
-        self.m.compose.members_asked.remove(channel);
+        self.m.write().compose.members_asked.remove(channel);
         let people = match result {
             Ok(people) => people,
             Err(e) => {
@@ -86,16 +86,19 @@ impl Teams {
                 return false;
             }
         };
-        let names = &self.m.sidebar.names;
-        let people: Vec<(String, String)> = people
-            .into_iter()
-            .filter_map(|(name, id)| {
-                let name = if name.is_empty() { names.get(&id).cloned().unwrap_or_default() } else { name };
-                (!name.is_empty()).then_some((id, name))
-            })
-            .collect();
+        let people: Vec<(String, String)> = {
+            let m = self.m.read();
+            let names = &m.sidebar.names;
+            people
+                .into_iter()
+                .filter_map(|(name, id)| {
+                    let name = if name.is_empty() { names.get(&id).cloned().unwrap_or_default() } else { name };
+                    (!name.is_empty()).then_some((id, name))
+                })
+                .collect()
+        };
         self.learn_names(people.clone());
-        self.m.compose.channel_members.insert(channel.to_owned(), people);
+        self.m.write().compose.channel_members.insert(channel.to_owned(), people);
         for pane in Pane::ALL {
             self.update_picker(pane);
         }
@@ -146,7 +149,7 @@ impl Teams {
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(crate::media::Region::Picker(pane), pics);
+        self.m.write().media.show(crate::media::Region::Picker(pane), pics);
     }
 
     /// Move the picker's choice `delta` rows, round the ends.

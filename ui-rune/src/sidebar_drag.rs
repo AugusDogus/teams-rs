@@ -78,10 +78,10 @@ pub fn user_section(key: &str) -> bool {
 impl Teams {
     /// The section row `ix` of the list sits under, if any (none while
     /// the list is filtered: no headers).
-    pub fn section_at(&self, ix: usize) -> Option<&str> {
-        let rows = &self.m.sidebar.rows;
+    pub fn section_at(&self, ix: usize) -> Option<String> {
+        let rows = &self.m.read().sidebar.rows;
         rows[..ix.min(rows.len())].iter().rev().find_map(|r| match r {
-            SideRow::Section { key, .. } => Some(key.as_str()),
+            SideRow::Section { key, .. } => Some(key.clone()),
             _ => None,
         })
     }
@@ -134,7 +134,7 @@ impl Teams {
     /// section onto another of the user's; a chat onto a chat in one of
     /// the user's sections, a section's header or Recent).
     pub fn side_drop_on(&self, drag: &SideDrag, target: &str) -> Option<(SideDrop, DropMark)> {
-        let rows = &self.m.sidebar.rows;
+        let rows = &self.m.read().sidebar.rows;
         let from = rows.iter().position(|r| side_row_key(r) == drag.key)?;
         let ix = rows.iter().position(|r| side_row_key(r) == target)?;
         let edge = if from < ix { DropMark::After } else { DropMark::Before };
@@ -144,7 +144,7 @@ impl Teams {
             }
             (Dragged::Chat { .. }, SideRow::Section { key: onto, .. }) if onto == RECENT => Some((SideDrop::Chat(ChatDrop::OutOfSections), DropMark::Lit)),
             (Dragged::Chat { .. }, SideRow::Section { key: onto, .. }) if user_section(onto) => Some((SideDrop::Chat(ChatDrop::SectionTop(onto.clone())), DropMark::Lit)),
-            (Dragged::Chat { id }, SideRow::Conv(chat)) if chat.id != *id => match self.section_at(ix)? {
+            (Dragged::Chat { id }, SideRow::Conv(chat)) if chat.id != *id => match self.section_at(ix)?.as_str() {
                 RECENT => Some((SideDrop::Chat(ChatDrop::OutOfSections), DropMark::Lit)),
                 section if user_section(section) => {
                     Some((SideDrop::Chat(ChatDrop::OnChat { section: section.to_owned(), chat: chat.id.clone(), after: from < ix }), edge))

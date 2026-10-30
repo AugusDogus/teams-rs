@@ -74,7 +74,7 @@ impl Teams {
     /// `user_id`'s card under the element keyed `anchor` (their avatar).
     /// My own avatar opens none, as in the GPUI app.
     pub fn open_profile(&mut self, user_id: &str, name: &str, anchor: &str) {
-        if user_id.is_empty() || user_id == self.m.me.id {
+        if user_id.is_empty() || user_id == self.m.read().me.id {
             return;
         }
         self.ui.layers.profile_card = Some(ProfileCard { user_id: user_id.to_owned(), name: name.to_owned(), anchor: anchor.to_owned() });
@@ -114,10 +114,12 @@ impl Teams {
     /// its way. Someone from another organisation has an empty card; the
     /// federated profile gives their address and organisation.
     pub fn ensure_people_card(&mut self, id: &str, name: &str) {
-        let cards = &mut self.m.cards;
-        let fresh = cards.at.get(id).is_some_and(|at| at.elapsed() < FRESH);
-        if fresh || !cards.loading.insert(id.to_owned()) {
-            return;
+        {
+            let cards = &mut self.m.write().cards;
+            let fresh = cards.at.get(id).is_some_and(|at| at.elapsed() < FRESH);
+            if fresh || !cards.loading.insert(id.to_owned()) {
+                return;
+            }
         }
         let (uid, uname, key) = (id.to_owned(), name.to_owned(), id.to_owned());
         let went = self.svc.spawn(
@@ -137,13 +139,13 @@ impl Teams {
             move |s: &mut Teams, result, _| s.on_people_card(&key, result),
         );
         if !went {
-            self.m.cards.loading.remove(id);
+            self.m.write().cards.loading.remove(id);
         }
     }
 
     /// `id`'s card came, or didn't. Whether the view changed.
     pub fn on_people_card(&mut self, id: &str, result: anyhow::Result<PeopleCard>) -> bool {
-        let cards = &mut self.m.cards;
+        let cards = &mut self.m.write().cards;
         cards.loading.remove(id);
         match result {
             Ok(card) => {
@@ -160,7 +162,7 @@ impl Teams {
 
     /// Open (or start) the 1:1 chat with `person` in the main pane.
     pub fn open_person_chat(&mut self, person: &Person, tx: &mut Tx) {
-        let id = teams_model::vm::one_on_one_thread_id(&self.m.me.id, &person.object_id);
+        let id = teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, &person.object_id);
         self.show_chat_titled(&id, Some(person.display_name.clone()), tx);
     }
 
@@ -183,32 +185,34 @@ impl Teams {
     fn copy_email(&mut self, email: &str, tx: &mut Tx) {
         tx.copy(email.to_owned());
         let until = self.ui.clock.now() + COPIED_FOR;
-        self.m.cards.copied = Some((email.to_owned(), until));
+        self.m.write().cards.copied = Some((email.to_owned(), until));
         self.ui.timers.arm(until, Timer::CopiedOver);
     }
 
     /// The copy button's tick has shown long enough (its timer, which
     /// fires within the millisecond the clock rounds to).
     pub(crate) fn copied_over(&mut self, now: f64) -> bool {
-        let over = self.m.cards.copied.as_ref().is_some_and(|(_, until)| *until <= now + 0.001);
+        let over = self.m.read().cards.copied.as_ref().is_some_and(|(_, until)| *until <= now + 0.001);
         if over {
-            self.m.cards.copied = None;
+            self.m.write().cards.copied = None;
         }
         over
     }
 
-    /// The presence a card shows: the card's, else what the window knows.
-    fn shown_presence<'a>(&'a self, card: Option<&'a PeopleCard>, id: &str) -> Option<&'a str> {
-        card.map(|c| c.availability.as_str()).filter(|a| !a.is_empty()).or_else(|| self.m.people.of(id))
-    }
+}
+
+/// The presence a card shows: the card's, else what the window knows.
+fn shown_presence<'a>(m: &'a crate::state::Model, card: Option<&'a PeopleCard>, id: &str) -> Option<&'a str> {
+    card.map(|c| c.availability.as_str()).filter(|a| !a.is_empty()).or_else(|| m.people.of(id))
 }
 
 /// The card, under the avatar it was opened from.
 pub fn view(s: &Teams, p: &ProfileCard) -> El {
+    let model = s.m.read();
     let t = Look::current();
-    let card = s.m.cards.cards.get(&p.user_id);
+    let card = model.cards.cards.get(&p.user_id);
     let name = card.map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.clone());
-    let availability = s.shown_presence(card, &p.user_id);
+    let availability = shown_presence(&model, card, &p.user_id);
     let title = card.map(|c| c.title.clone()).filter(|x| !x.is_empty());
     let department = card.map(|c| c.department.clone()).filter(|x| !x.is_empty());
     let header = row()
@@ -252,7 +256,7 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
 
 /// A person's avatar with their presence dot when it is known.
 pub fn avatar(s: &Teams, name: &str, id: &str, availability: Option<&str>, size: f32, t: &Look) -> El {
-    let picture = s.m.media.picture(&crate::media::Pic::Avatar(id.to_owned()));
+    let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(id.to_owned()));
     let dot = (size * 0.28).max(10.0);
     el().size(size, size).child(crate::avatar::person(name, id, picture.as_ref(), size)).children(availability.map(|a| {
         col()
@@ -342,7 +346,7 @@ pub fn card_body(s: &Teams, c: &PeopleCard, t: &Look) -> El {
     let mut contact = col().key("profile-contact").px(14.0).pt(10.0).gap(6.0).child(text("Contact").font(STRONG).color(t.text));
     if !c.email.is_empty() {
         // The address, with a button that copies it (a tick a moment after).
-        let copied = s.m.cards.copied.as_ref().is_some_and(|(e, _)| *e == c.email);
+        let copied = s.m.read().cards.copied.as_ref().is_some_and(|(e, _)| *e == c.email);
         let email = c.email.clone();
         let button = col()
             .key("profile-copy-email")

@@ -51,9 +51,9 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, t: &Loo
         .child(icon(&icons::FILE, 22.0).color(t.accent))
         .child(col().grow(1.0).shrink().min_w(0.0).child(text(&file.name).font(NAME).color(t.text).truncate()).child(text(kind).font(KIND).color(t.tertiary)))
         .child(download);
-    let poster = s.m.media.picture(&Pic::VideoPoster(file.url.clone()));
+    let poster = s.m.read().media.picture(&Pic::VideoPoster(file.url.clone()));
     let preview = match &state {
-        CardState::Fetching | CardState::Failed(_) | CardState::Playing(_) => s.ui.layers.video_player.as_ref().map(|v| inline(v, &s.m.media, t)),
+        CardState::Fetching | CardState::Failed(_) | CardState::Playing(_) => s.ui.layers.video_player.as_ref().map(|v| inline(v, &s.m.read().media, t)),
         CardState::Tile | CardState::Over => None,
     };
     let preview = preview.unwrap_or_else(|| tile(poster.as_ref().map(|p| p.pixels())));
@@ -267,7 +267,7 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         .child(icon(&icons::VIDEO, 16.0).color(t.accent))
         .child(text(&v.title).font(TITLE).color(t.text).truncate().grow(1.0).shrink().min_w(0.0))
         .child(actions.child(close));
-    let picture = col().key("video-picture").w_full().h(OVER_H).fill(Color::BLACK).child(picture(v, &s.m.media, &t)).on_press(|s: &mut Teams| s.toggle_video());
+    let picture = col().key("video-picture").w_full().h(OVER_H).fill(Color::BLACK).child(picture(v, &s.m.read().media, &t)).on_press(|s: &mut Teams| s.toggle_video());
     let panel = col()
         .key("video-panel")
         .w_full()
@@ -279,7 +279,7 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         .child(head)
         .child(el().w_full().h(1.0).fill(t.border))
         .child(picture)
-        .children(matches!(v.phase, Phase::Ready(_)).then(|| controls(v.shown, false, s.m.prefs.video_volume, &t)))
+        .children(matches!(v.phase, Phase::Ready(_)).then(|| controls(v.shown, false, s.m.read().prefs.video_volume, &t)))
         .on_press(|_: &mut Teams| {});
     let backdrop = col()
         .key("video-backdrop")

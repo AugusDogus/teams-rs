@@ -26,7 +26,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 }
 
 fn reactions(rt: &Runtime<Teams>, id: &str) -> Vec<(String, usize, bool)> {
-    rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id).map(|m| m.reactions.clone())).unwrap_or_default()
+    rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id).map(|m| m.reactions.clone())).unwrap_or_default()
 }
 
 /// The pointer onto the first text of message `id`'s body.
@@ -84,10 +84,10 @@ fn a_reaction_toggles_in_the_notes_chat_from_its_chip_and_the_hover_bar() {
     assert_eq!(rt.state.notice_text(), None, "nothing to say: it went");
 
     hover(&mut rt, PLAIN);
-    let first = rt.state.m.emoji.top()[0].clone();
+    let first = rt.state.m.read().emoji.top()[0].clone();
     tap(&mut rt, "bar-rx0");
     assert_eq!(reactions(&rt, PLAIN), vec![(first.clone(), 1, true)], "the bar's first reaction is ours");
-    assert_eq!(rt.state.m.emoji.recent.first(), Some(&first), "and first among the recent");
+    assert_eq!(rt.state.m.read().emoji.recent.first(), Some(&first), "and first among the recent");
     assert!(rt.find(&format!("rx-{PLAIN}-{first}")).is_some(), "its chip is drawn");
 }
 
@@ -198,10 +198,10 @@ fn the_composers_picker_hands_the_composer_what_is_picked() {
     recent_like(&mut rt);
     rt.update(|s, _| s.open_reaction_picker(Pane::Main, PickerFor::Composer, "sidebar-filter".to_owned()));
     settle(&mut rt);
-    assert!(rt.state.m.emoji.typed("laugh") == "😆" && rt.state.m.emoji.typed("parrot;0-doc") == ":parrot:", "a glyph, or a custom emoji's shortcode");
+    assert!(rt.state.m.read().emoji.typed("laugh") == "😆" && rt.state.m.read().emoji.typed("parrot;0-doc") == ":parrot:", "a glyph, or a custom emoji's shortcode");
     tap(&mut rt, "emoji-like");
     assert_eq!(rt.state.ui.layers.top(), None);
-    let like = rt.state.m.emoji.typed("like");
+    let like = rt.state.m.read().emoji.typed("like");
     assert!(!like.is_empty());
     assert_eq!(rt.state.composer(Pane::Main).edit.text, like, "into the composer at its caret");
     assert_eq!(rt.state.notice_text(), None);
@@ -235,24 +235,24 @@ fn the_gif_picker_searches_once_typing_pauses_and_drops_a_stale_answer() {
     // A tile's preview plays once its frames are in.
     rt.update(|s, _| s.ui.focused = true);
     let webp = Pic::Remote(fixture_gifs(1)[0].webp.clone());
-    assert!(rt.state.m.media.holds(&webp), "its preview is asked for");
+    assert!(rt.state.m.read().media.holds(&webp), "its preview is asked for");
     let bytes = art::animated_gif("fx-tile", 120, 120, 3, 100);
     let fed = webp.clone();
     rt.update_if(move |s, _| s.on_picture(&fed, Ok(Some(bytes))));
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     rt.frame(1.0 / 60.0);
-    let at = rt.state.m.media.anims.frame(&webp);
+    let at = rt.state.m.read().media.anims.frame(&webp);
     assert!(at.is_some());
     // A tenth of a second a frame: a sixth of a second on, the next one.
     for _ in 0..10 {
         rt.frame(1.0 / 60.0);
     }
-    assert_ne!(rt.state.m.media.anims.frame(&webp), at, "it plays");
+    assert_ne!(rt.state.m.read().media.anims.frame(&webp), at, "it plays");
     // In the notes chat a tile is sent: the picker closes.
     tap(&mut rt, "gif-1");
     assert_eq!(rt.state.ui.layers.top(), None);
     assert_eq!(rt.state.notice_text(), None);
-    assert!(!rt.state.m.media.anims.any_in_view(), "its tiles stop with it");
+    assert!(!rt.state.m.read().media.anims.any_in_view(), "its tiles stop with it");
 }
 
 #[test]

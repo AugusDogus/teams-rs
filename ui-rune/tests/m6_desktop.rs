@@ -98,7 +98,7 @@ fn an_observer_never_notifies_withdraws_or_counts() {
     s.update_badge();
     assert_eq!(record.take(), [], "an observer asks nothing of the desktop");
     // The push still reached the sidebar.
-    assert!(s.m.sidebar.find(DESIGN_REVIEW).is_some());
+    assert!(s.m.read().sidebar.find(DESIGN_REVIEW).is_some());
 }
 
 #[test]
@@ -112,13 +112,14 @@ fn the_live_copy_announces_a_message_elsewhere_and_withdraws_it_when_its_chat_is
     // Not for the chat on screen, nor our own, nor on Do not disturb, nor
     // with notifications off.
     s.on_pushes(pushed(NOTES, message(NOW + 1, SOMEONE, &[])));
-    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 2, &s.m.me.mri(), &[])));
-    s.m.people.mine = Some("DoNotDisturb".into());
+    let me = s.m.read().me.mri();
+    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 2, &me, &[])));
+    s.m.write().people.mine = Some("DoNotDisturb".into());
     s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 3, SOMEONE, &[])));
-    s.m.people.mine = None;
-    s.m.prefs.notifications = false;
+    s.m.write().people.mine = None;
+    s.m.write().prefs.notifications = false;
     s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 4, SOMEONE, &[])));
-    s.m.prefs.notifications = true;
+    s.m.write().prefs.notifications = true;
     assert_eq!(record.shown(), []);
 
     // Read elsewhere: its notification goes with the badge.
@@ -145,7 +146,7 @@ fn the_live_copy_announces_a_message_elsewhere_and_withdraws_it_when_its_chat_is
 fn in_streamer_mode_a_notification_names_nobody_and_shows_no_face() {
     let record = Record::default();
     let mut s = window(Mode::Live, &record);
-    s.m.prefs.streamer_mode = true;
+    s.m.write().prefs.streamer_mode = true;
     let mut msg = message(NOW, SOMEONE, &[]);
     msg.content = "<p>Ask Fixture Person about it</p>".into();
     s.on_pushes(pushed(DESIGN_REVIEW, msg));
@@ -169,7 +170,7 @@ fn a_channel_post_waits_for_its_channels_own_settings() {
     assert_eq!(record.shown(), []);
     // A mention of me needs no settings; a muted channel stays quiet even
     // so.
-    let me = s.m.me.mri();
+    let me = s.m.read().me.mri();
     s.maybe_notify(BUILDS, message(NOW + 1, SOMEONE, &[&me]), false);
     assert_eq!(record.shown().len(), 1);
     s.maybe_notify(INCIDENTS, message(NOW + 1, SOMEONE, &[&me]), false);
@@ -197,7 +198,7 @@ fn a_click_opens_its_chat_in_the_main_pane_over_the_settings() {
     testing::settle(&mut rt);
     assert!(!rt.state.settings_open());
     assert!(rt.state.ui.shell.view == AppView::Chat);
-    assert_eq!(rt.state.open_id(Pane::Main), Some(DESIGN_REVIEW));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
 }
 
 #[test]

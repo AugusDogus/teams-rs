@@ -227,12 +227,12 @@ pub struct Sounds {
 impl Teams {
     /// The pre-join screen, the call or a ring is up.
     pub fn call_up(&self) -> bool {
-        self.m.call.prejoin.is_some() || self.m.call.call.is_some() || self.m.call.incoming.is_some()
+        self.m.read().call.prejoin.is_some() || self.m.read().call.call.is_some() || self.m.read().call.incoming.is_some()
     }
 
     /// The call's surface (or the pre-join screen) covers the window.
     pub fn call_shown(&self) -> bool {
-        self.m.call.prejoin.is_some() || self.m.call.call.is_some()
+        self.m.read().call.prejoin.is_some() || self.m.read().call.call.is_some()
     }
 
     /// Why this window doesn't join calls, if it doesn't: an observer's
@@ -240,7 +240,7 @@ impl Teams {
     /// (built without them). Offline, a stand-in dialer joins when the
     /// window judges as the live copy (tests and scenes).
     pub fn call_held(&self) -> Option<Held> {
-        match (&self.svc.backend, &self.m.call.dialer) {
+        match (&self.svc.backend, &self.m.read().call.dialer) {
             (Backend::Online(_), _) if !self.svc.live() => Some(Held::Observer),
             (Backend::Online(_), Some(_)) => None,
             (Backend::Online(_), None) => Some(Held::NotYet),
@@ -258,8 +258,11 @@ impl Teams {
             self.hold("Joining a meeting", why);
             return;
         }
-        let Some(dialer) = self.m.call.dialer.as_ref() else { return };
-        if let Err(e) = dialer.joinable(url) {
+        let joinable = match self.m.read().call.dialer.as_ref() {
+            Some(dialer) => dialer.joinable(url),
+            None => return,
+        };
+        if let Err(e) = joinable {
             log::warn!("not a joinable meeting link ({e})");
             self.notify("Can't join: this meeting link isn't in a form the app understands yet.");
             return;
@@ -274,7 +277,7 @@ impl Teams {
             self.hold("Calling someone", why);
             return;
         }
-        let name = name.or_else(|| self.m.sidebar.names.get(person).cloned());
+        let name = name.or_else(|| self.m.read().sidebar.names.get(person).cloned());
         self.open_prejoin(JoinTarget::Person(format!("8:orgid:{person}")), name);
     }
 
@@ -283,20 +286,23 @@ impl Teams {
     /// is in, found by the thread in a meetup-join link (the GPUI app's
     /// `call_name`) or, for a short link, by the chat it joins.
     fn call_name(&self, url: &str) -> Option<String> {
-        let sidebar = &self.m.sidebar;
-        let event = self.m.calendar.events.iter().find(|e| e.join_url.as_deref() == Some(url)).map(|e| e.subject.clone());
+        let sidebar = &self.m.read().sidebar;
+        let event = self.m.read().calendar.events.iter().find(|e| e.join_url.as_deref() == Some(url)).map(|e| e.subject.clone());
         let thread = teams_model::vm::thread_from_meetup_link(url).and_then(|id| sidebar.find(&id)).map(|c| c.title.clone());
         let joined = sidebar.recent.iter().chain(sidebar.folders.iter().flat_map(|f| &f.chats)).find(|c| c.meeting_join_url.as_deref() == Some(url)).map(|c| c.title.clone());
         [event, thread, joined].into_iter().flatten().find(|n| !n.trim().is_empty())
     }
 
     fn open_prejoin(&mut self, target: JoinTarget, title: Option<String>) {
-        if self.m.call.call.is_some() {
+        if self.m.read().call.call.is_some() {
             return; // already in a call
         }
-        let Some(dialer) = self.m.call.dialer.as_ref() else { return };
+        let background = self.camera_background();
+        let mut g = self.m.write();
+        let m = &mut *g;
+        let Some(dialer) = m.call.dialer.as_ref() else { return };
         let title = title.unwrap_or_else(|| default_title(&target));
-        let mut pre = PreJoin::new(target, title, dialer.devices(), self.camera_background());
+        let mut pre = PreJoin::new(target, title, dialer.devices(), background);
         // The model takes seconds to load: started now, not when the
         // camera comes on.
         if pre.background != Background::Off {
@@ -304,9 +310,10 @@ impl Teams {
         }
         // The preferred devices, when they are here; the picker still
         // offers the others for this one call.
-        pre.mic_device = self.m.prefs.mic_device.as_ref().filter(|d| pre.devices.inputs.iter().any(|i| i.id == d.id)).map(|d| d.id.clone());
-        pre.speaker_device = self.m.prefs.speaker_device.as_ref().filter(|d| pre.devices.outputs.iter().any(|o| o.id == d.id)).map(|d| d.id.clone());
-        self.m.call.prejoin = Some(pre);
+        pre.mic_device = m.prefs.mic_device.as_ref().filter(|d| pre.devices.inputs.iter().any(|i| i.id == d.id)).map(|d| d.id.clone());
+        pre.speaker_device = m.prefs.speaker_device.as_ref().filter(|d| pre.devices.outputs.iter().any(|o| o.id == d.id)).map(|d| d.id.clone());
+        m.call.prejoin = Some(pre);
+        drop(g);
         self.restart_preview();
         self.call_took_keyboard();
         self.start_call_tick();
@@ -323,13 +330,13 @@ impl Teams {
 
     /// Leave the pre-join screen without joining.
     pub fn cancel_prejoin(&mut self) {
-        self.m.call.prejoin = None;
+        self.m.write().call.prejoin = None;
         self.return_keyboard();
     }
 
     /// The camera's background, as the GPUI app's settings keep it.
     pub fn camera_background(&self) -> Background {
-        self.m.prefs.camera_background.clone()
+        self.m.read().prefs.camera_background.clone()
     }
 
     /// Join with the choices made on the pre-join screen. Only where calls
@@ -340,7 +347,7 @@ impl Teams {
             self.hold("Joining a meeting", why);
             return;
         }
-        let Some(mut pre) = self.m.call.prejoin.take() else { return };
+        let Some(mut pre) = self.m.write().call.prejoin.take() else { return };
         let choice = JoinChoice {
             title: pre.title.clone(),
             muted: !pre.mic_on,
@@ -349,20 +356,23 @@ impl Teams {
             speaker: pre.speaker_device.clone(),
             camera_device: pre.camera_device.clone(),
             thread: None,
-            record: self.m.prefs.record_calls,
+            record: self.m.read().prefs.record_calls,
         };
-        self.m.call.mic_device = choice.mic.clone();
-        self.m.call.speaker_device = choice.speaker.clone();
+        self.m.write().call.mic_device = choice.mic.clone();
+        self.m.write().call.speaker_device = choice.speaker.clone();
         // The previews give the devices up before the call opens them: the
         // camera's picture pump first (it holds the preview too), then the
         // preview, whose drop waits for its capture thread.
         drop(pre.video.take());
         drop(pre.preview.take());
-        let Some(dialer) = self.m.call.dialer.as_ref() else { return };
-        match dialer.join(&pre.target, &choice) {
+        let joined = match self.m.read().call.dialer.as_ref() {
+            Some(dialer) => dialer.join(&pre.target, &choice),
+            None => return,
+        };
+        match joined {
             Ok(link) => {
                 let chat_direct = match &pre.target {
-                    JoinTarget::Person(mri) => Some(teams_model::vm::one_on_one_thread_id(&self.m.me.id, mri.trim_start_matches("8:orgid:"))),
+                    JoinTarget::Person(mri) => Some(teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, mri.trim_start_matches("8:orgid:"))),
                     JoinTarget::Link(_) | JoinTarget::Running { .. } => None,
                 };
                 let is_meeting = !matches!(pre.target, JoinTarget::Person(_));
@@ -379,11 +389,12 @@ impl Teams {
     fn install_call(&mut self, link: Arc<dyn CallLink>, title: String, is_meeting: bool, chat_direct: Option<String>, choice: &JoinChoice) {
         let status = link.status();
         self.ui.call = Default::default();
-        self.ui.call.panel_w = self.m.prefs.call_panel_w.clamp(SidePanel::CallSide.bounds().0, SidePanel::CallSide.bounds().1);
-        self.m.call.call = Some(ActiveCall {
+        self.ui.call.panel_w = self.m.read().prefs.call_panel_w.clamp(SidePanel::CallSide.bounds().0, SidePanel::CallSide.bounds().1);
+        let me_id = self.m.read().me.mri();
+        self.m.write().call.call = Some(ActiveCall {
             link: link.clone(),
             title,
-            me_id: self.m.me.mri(),
+            me_id,
             is_meeting,
             chat_direct,
             muted: choice.muted,
@@ -410,8 +421,8 @@ impl Teams {
 
     /// The call's video, pumped into its surfaces.
     fn start_video(&mut self) {
-        let wake = self.m.call.wake.clone();
-        if let Some(call) = self.m.call.call.as_mut() {
+        let wake = self.m.read().call.wake.clone();
+        if let Some(call) = self.m.write().call.call.as_mut() {
             let feed: Arc<dyn video::FrameFeed> = call.link.clone();
             call.video = Some(video::Feed::start(feed, wake));
         }
@@ -420,7 +431,7 @@ impl Teams {
     /// Leave the call and take the surface down (the GPUI app's
     /// `end_call`): the leaving sound, a meeting's or a call's end.
     pub fn end_call(&mut self) {
-        let Some(call) = self.m.call.call.take() else { return };
+        let Some(call) = self.m.write().call.call.take() else { return };
         call.link.leave();
         self.play_call_sound(if call.is_meeting { CallSound::MeetingLeave } else { CallSound::CallEnded });
         self.call_closed();
@@ -445,15 +456,15 @@ impl Teams {
         }
         // Busy: the service rings our other clients; this one stays out
         // of it (nothing declined).
-        if self.m.call.call.is_some() || self.m.call.incoming.is_some() {
+        if self.m.read().call.call.is_some() || self.m.read().call.incoming.is_some() {
             log::info!("incoming call while busy; not ringing here");
             return;
         }
         let now = self.ui.clock.now();
         self.want_picture(&crate::media::Pic::Avatar(caller_mri.trim_start_matches("8:orgid:").to_owned()));
-        self.m.call.rings += 1;
-        let number = self.m.call.rings;
-        self.m.call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, link, rang_at: now, number });
+        self.m.write().call.rings += 1;
+        let number = self.m.read().call.rings;
+        self.m.write().call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, link, rang_at: now, number });
         self.play_call_sound(CallSound::Ring);
         self.arm_ring();
         self.start_call_tick();
@@ -461,8 +472,8 @@ impl Teams {
 
     /// The ring's next tone, once this one and the gap have played out.
     fn arm_ring(&mut self) {
-        let Some(ring) = &self.m.call.incoming else { return };
-        let tone = self.m.call.sounds.lengths.get(&CallSound::Ring).copied();
+        let Some(ring) = &self.m.read().call.incoming else { return };
+        let tone = self.m.read().call.sounds.lengths.get(&CallSound::Ring).copied();
         let at = next_ring(ring.rang_at, tone.or(Some(RING_TONE)));
         self.ui.timers.arm(at, Timer::Ring(ring.number));
     }
@@ -473,8 +484,11 @@ impl Teams {
     /// rings: it rings nothing.
     pub fn ring_again(&mut self, number: u64) -> bool {
         let now = self.ui.clock.now();
-        let Some(ring) = self.m.call.incoming.as_mut().filter(|r| r.number == number) else { return false };
-        ring.rang_at = now;
+        {
+            let mut m = self.m.write();
+            let Some(ring) = m.call.incoming.as_mut().filter(|r| r.number == number) else { return false };
+            ring.rang_at = now;
+        }
         self.play_call_sound(CallSound::Ring);
         self.arm_ring();
         false
@@ -487,33 +501,33 @@ impl Teams {
             self.hold("Answering a call", why);
             return;
         }
-        let Some(ring) = self.m.call.incoming.take() else { return };
+        let Some(ring) = self.m.write().call.incoming.take() else { return };
         ring.link.accept();
-        let chat = teams_model::vm::one_on_one_thread_id(&self.m.me.id, ring.caller_mri.trim_start_matches("8:orgid:"));
+        let chat = teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, ring.caller_mri.trim_start_matches("8:orgid:"));
         // On the devices the last call used, which the live copy attached
         // it with (`live::on_live_incoming`).
-        let (mic, speaker) = (self.m.call.mic_device.clone(), self.m.call.speaker_device.clone());
-        let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic, speaker, camera_device: None, thread: None, record: self.m.prefs.record_calls };
+        let (mic, speaker) = (self.m.read().call.mic_device.clone(), self.m.read().call.speaker_device.clone());
+        let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic, speaker, camera_device: None, thread: None, record: self.m.read().prefs.record_calls };
         self.install_call(ring.link, ring.caller_name, false, Some(chat), &choice);
     }
 
     /// Decline the ringing call.
     pub fn decline_incoming(&mut self) {
-        if let Some(ring) = self.m.call.incoming.take() {
+        if let Some(ring) = self.m.write().call.incoming.take() {
             ring.link.reject();
         }
     }
 
     /// Play `sound` when sounds are on (the GPUI app's `play_call_sound`).
     pub fn play_call_sound(&mut self, sound: CallSound) {
-        if !self.m.prefs.notification_sound {
+        if !self.m.read().prefs.notification_sound {
             return;
         }
-        self.m.call.sounds.played.push(sound);
-        if self.m.call.sounds.played.len() > 64 {
-            self.m.call.sounds.played.remove(0);
+        self.m.write().call.sounds.played.push(sound);
+        if self.m.read().call.sounds.played.len() > 64 {
+            self.m.write().call.sounds.played.remove(0);
         }
-        match &self.m.call.sounds.player {
+        match &self.m.read().call.sounds.player {
             Some(play) => play(sound),
             None => log::debug!("call sound {}: no player in this copy yet", sound.name()),
         }
@@ -521,10 +535,10 @@ impl Teams {
 
     /// Read the call's state every [`TICK`] while anything of a call is up.
     fn start_call_tick(&mut self) {
-        if self.m.call.ticking {
+        if self.m.read().call.ticking {
             return;
         }
-        self.m.call.ticking = true;
+        self.m.write().call.ticking = true;
         let at = self.ui.clock.now() + TICK;
         self.ui.timers.arm(at, Timer::CallTick);
     }
@@ -536,22 +550,24 @@ impl Teams {
         let now = self.ui.clock.now();
         let mut changed = false;
         let mut faces: Vec<String> = Vec::new();
-        if let Some(pre) = self.m.call.prejoin.as_mut() {
+        if let Some(pre) = self.m.write().call.prejoin.as_mut() {
             pre.tick();
         }
-        let background = self.m.call.dialer.as_ref().map(|d| d.background_status()).unwrap_or_default();
-        if background != self.m.call.background_status {
-            self.m.call.background_status = background;
+        let background = self.m.read().call.dialer.as_ref().map(|d| d.background_status()).unwrap_or_default();
+        if background != self.m.read().call.background_status {
+            self.m.write().call.background_status = background;
             changed = true;
         }
         changed |= self.tick_ring();
-        if let Some(call) = self.m.call.call.as_mut() {
+        let mut g = self.m.write();
+        let m = &mut *g;
+        if let Some(call) = m.call.call.as_mut() {
             let status = call.link.status();
             if status != call.status {
                 if status == CallStatus::Connected && call.connected_at.is_none() {
                     call.connected_at = Some(now);
                     if call.is_meeting {
-                        self.m.call.sounds_due.push(CallSound::MeetingJoin);
+                        m.call.sounds_due.push(CallSound::MeetingJoin);
                     }
                 }
                 call.status = status;
@@ -578,7 +594,9 @@ impl Teams {
                 feed.step();
             }
         }
-        for sound in std::mem::take(&mut self.m.call.sounds_due) {
+        let due = std::mem::take(&mut m.call.sounds_due);
+        drop(g);
+        for sound in due {
             self.play_call_sound(sound);
         }
         for face in faces {
@@ -589,7 +607,7 @@ impl Teams {
             self.open_call_chat();
             changed = true;
         }
-        if self.m.call.call.as_ref().is_some_and(|c| c.status.is_over()) {
+        if self.m.read().call.call.as_ref().is_some_and(|c| c.status.is_over()) {
             changed |= self.call_ended_there();
         }
         changed |= self.sync_call_video();
@@ -604,7 +622,7 @@ impl Teams {
             let at = self.ui.clock.now() + TICK;
             self.ui.timers.arm(at, Timer::CallTick);
         } else {
-            self.m.call.ticking = false;
+            self.m.write().call.ticking = false;
         }
         changed
     }
@@ -612,9 +630,9 @@ impl Teams {
     /// The ringing call was given up by its caller, or failed: the ring
     /// stops.
     fn tick_ring(&mut self) -> bool {
-        let over = self.m.call.incoming.as_ref().is_some_and(|r| r.link.status().is_over());
+        let over = self.m.read().call.incoming.as_ref().is_some_and(|r| r.link.status().is_over());
         if over {
-            self.m.call.incoming = None;
+            self.m.write().call.incoming = None;
         }
         over
     }
@@ -623,7 +641,7 @@ impl Teams {
     /// sounds (ours already did on Leave), a failure is said, and the
     /// surface goes.
     fn call_ended_there(&mut self) -> bool {
-        let Some(call) = self.m.call.call.take() else { return false };
+        let Some(call) = self.m.write().call.call.take() else { return false };
         if let CallStatus::Failed(e) = &call.status {
             self.notify(format!("Call failed: {e}"));
         }
@@ -635,7 +653,7 @@ impl Teams {
     /// Copy the video pump's board when it changed: a tile turns from a
     /// face to video, or back.
     pub fn sync_call_video(&mut self) -> bool {
-        let board = self.m.call.call.as_ref().and_then(|c| c.video.as_ref()).map(|f| f.snapshot());
+        let board = self.m.read().call.call.as_ref().and_then(|c| c.video.as_ref()).map(|f| f.snapshot());
         let board = board.unwrap_or_default();
         if board.rev == self.ui.call.video.rev && board.slots.len() == self.ui.call.video.slots.len() {
             return false;
@@ -651,13 +669,13 @@ impl Teams {
     /// The window's wake, for the video pumps (`AppSpec::setup`): a feed
     /// already running (a scene's) goes on on its own thread.
     pub fn call_setup(&mut self, wake: rune::Waker) {
-        if let Some(feed) = self.m.call.call.as_mut().and_then(|c| c.video.as_mut()) {
+        if let Some(feed) = self.m.write().call.call.as_mut().and_then(|c| c.video.as_mut()) {
             feed.go_threaded(wake.clone());
         }
-        if let Some(feed) = self.m.call.prejoin.as_mut().and_then(|p| p.video.as_mut()) {
+        if let Some(feed) = self.m.write().call.prejoin.as_mut().and_then(|p| p.video.as_mut()) {
             feed.go_threaded(wake.clone());
         }
-        self.m.call.wake = Some(wake);
+        self.m.write().call.wake = Some(wake);
     }
 }
 

@@ -31,9 +31,9 @@ const SHIFT: Mods = Mods { shift: true, cmd: false, alt: false, ctrl: false, log
 fn composing(chat: &str) -> Runtime<Teams> {
     let mut s = fixtures();
     s.svc.offline_mode = Mode::Live;
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
-        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+        s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, chat, None);
     s.focus_composer(Pane::Main);
@@ -53,7 +53,7 @@ fn text(rt: &Runtime<Teams>) -> String {
 }
 
 fn messages(rt: &Runtime<Teams>) -> Vec<teams_model::MessageVm> {
-    rt.state.m.panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default()
+    rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default()
 }
 
 fn pending(rt: &Runtime<Teams>) -> Option<String> {
@@ -107,7 +107,7 @@ fn a_send_the_client_refuses_keeps_the_text_and_says_why() {
     assert_eq!(text(&rt), "not for this chat", "the text is back in the box");
     assert!(pending(&rt).is_none(), "and its row gone");
     assert!(hint(&rt).starts_with("Read-only copy"), "the box says why: {}", hint(&rt));
-    assert_eq!(rt.state.m.compose.drafts.get(DESIGN_REVIEW), Some("not for this chat"), "and it is the chat's draft again");
+    assert_eq!(rt.state.m.read().compose.drafts.get(DESIGN_REVIEW), Some("not for this chat"), "and it is the chat's draft again");
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn a_draft_and_its_staged_picture_stay_with_their_chat_across_switches() {
     assert_eq!(text(&rt), "half a thought[image 1]");
     tap(&mut rt, &format!("c-{MIRA}"));
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some(MIRA));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(MIRA));
     assert_eq!(text(&rt), "", "the other chat's box is its own");
     assert!(rt.state.composer(Pane::Main).staged.is_empty());
     typed(&mut rt, "for Mira");
@@ -157,18 +157,18 @@ fn a_draft_and_its_staged_picture_stay_with_their_chat_across_switches() {
 #[test]
 fn drafts_saved_by_the_gpui_app_are_read_at_start_and_never_written_here() {
     let mut s = fixtures();
-    s.m.compose.drafts = teams_model::drafts::Drafts::new([(MIRA.to_owned(), "from yesterday".to_owned())].into());
+    s.m.write().compose.drafts = teams_model::drafts::Drafts::new([(MIRA.to_owned(), "from yesterday".to_owned())].into());
     s.open(Pane::Main, MIRA, None);
     s.focus_composer(Pane::Main);
     let mut rt = testing::runtime(s);
     settle(&mut rt);
     assert_eq!(text(&rt), "from yesterday", "the draft is in the box");
     typed(&mut rt, " and today");
-    assert_eq!(rt.state.m.compose.drafts.get(MIRA), Some("from yesterday and today"), "kept as it is typed");
+    assert_eq!(rt.state.m.read().compose.drafts.get(MIRA), Some("from yesterday and today"), "kept as it is typed");
     // Not the live copy: persisting writes nothing, so the change is still
     // this window's alone.
     rt.update(|s, _| s.persist_drafts());
-    assert!(rt.state.m.compose.drafts.is_dirty());
+    assert!(rt.state.m.read().compose.drafts.is_dirty());
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn a_pasted_picture_is_staged_with_its_token_at_the_caret() {
     let mut rt = composing(DESIGN_REVIEW);
     typed(&mut rt, "look ");
     rt.paste_content(ClipboardContent::new("").with_image(ClipboardImage::from_png(art::portrait("fx-paste", 48)).unwrap_or_else(|| panic!("a png"))));
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     settle(&mut rt);
     let c = rt.state.composer(Pane::Main);
     assert_eq!(c.staged.images.len(), 1);
@@ -272,7 +272,7 @@ fn a_pasted_picture_goes_with_the_message_and_its_row_draws_it() {
     rt.paste_content(ClipboardContent::new("").with_image(ClipboardImage::from_png(art::landscape("fx-paste", 60, 30)).unwrap_or_else(|| panic!("a png"))));
     settle(&mut rt);
     press(&mut rt, Key::Enter, Mods::default());
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     settle(&mut rt);
     let row = messages(&rt).into_iter().find(|m| m.pending).unwrap_or_else(|| panic!("sent"));
     assert_eq!(row.images.len(), 1);
@@ -316,7 +316,7 @@ fn a_colon_opens_no_picker_and_a_custom_emojis_name_stays_text() {
     use teams_core::api::models::{EmojiCatalog, EmojiCategory, Emoticon};
     let mut rt = composing(MIRA);
     let parrot = Emoticon { id: "partyparrot;fx-doc".into(), shortcuts: vec!["partyparrot".into()], ..Emoticon::default() };
-    rt.state.m.compose.emoji = teams_rune::EmojiTable::new(Some(EmojiCatalog { categories: vec![EmojiCategory { emoticons: vec![parrot], ..EmojiCategory::default() }] }));
+    rt.state.m.write().compose.emoji = teams_rune::EmojiTable::new(Some(EmojiCatalog { categories: vec![EmojiCategory { emoticons: vec![parrot], ..EmojiCategory::default() }] }));
     typed(&mut rt, "yay :partyparrot: see :done");
     assert!(rt.state.composer(Pane::Main).picker.is_none(), "the GPUI app has no : picker");
     assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 0, "and draws no chip for :name:");
@@ -352,7 +352,7 @@ fn a_picker_the_caret_has_left_puts_nothing_in() {
 fn an_observers_send_outside_the_notes_chat_is_caught_before_anything_changes() {
     // Offline, writes are judged as an observer's client judges them.
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
     let mut rt = testing::runtime(s);
@@ -365,7 +365,7 @@ fn an_observers_send_outside_the_notes_chat_is_caught_before_anything_changes() 
     assert_eq!(messages(&rt).len(), before, "no pending row");
     assert!(rt.state.composer(Pane::Main).sending.is_none());
     assert!(hint(&rt).starts_with("Read-only copy"), "the box says why: {}", hint(&rt));
-    assert_eq!(rt.state.m.compose.drafts.get(DESIGN_REVIEW), Some("not for this chat"), "and the draft is kept");
+    assert_eq!(rt.state.m.read().compose.drafts.get(DESIGN_REVIEW), Some("not for this chat"), "and the draft is kept");
     // The notes chat takes it.
     rt.update(|s, tx| s.select(Pane::Main, testing::NOTES, tx));
     settle(&mut rt);

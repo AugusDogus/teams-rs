@@ -25,7 +25,7 @@ const FRAME_H: f32 = 112.0;
 /// The page. `content_w` is the content column's width, which the
 /// miniatures are drawn to until the first layout says otherwise.
 pub fn view(s: &Teams, t: &Look, cx: &mut Cx<Teams>, content_w: f32, floating: &mut Vec<El>) -> El {
-    let prefs = &s.m.prefs;
+    let prefs = &s.m.read().prefs;
     let (light_choice, dark_choice) = (prefs.light_theme.clone(), prefs.dark_theme.clone());
     let resolved = |dark: bool| model::theme_among(if dark { dark_choice.as_deref() } else { light_choice.as_deref() }, dark, &prefs.imported_themes);
     // Three cards in a row, 10 apart, each its frame inside 6 points of
@@ -124,8 +124,8 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     // A family chosen that isn't installed draws the system's, as the
     // picker says.
     let current = |chosen: &Option<String>| chosen.as_deref().filter(|c| fonts.iter().any(|f| f == c)).unwrap_or("").to_owned();
-    let ui_current = current(&s.m.prefs.ui_font);
-    let mono_current = current(&s.m.prefs.mono_font);
+    let ui_current = current(&s.m.read().prefs.ui_font);
+    let mono_current = current(&s.m.read().prefs.mono_font);
     let ui_font = Combobox::new("ui-font", &ui.ui_font, &options, |s: &mut Teams| &mut s.ui.settings.ui_font)
         .current(Some(ui_current.as_str()))
         .width(220.0)

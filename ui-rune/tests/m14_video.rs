@@ -46,7 +46,7 @@ fn playing(state: (Teams, FakeClock)) -> (Runtime<Teams>, FakeClock) {
 fn a_video_file_shows_as_its_tile_and_a_press_plays_it_there() {
     let mut rt = shown(notes_with_media());
     assert!(rt.find(CARD).is_some() && rt.find("video-tile").is_some(), "the card and its tile");
-    assert!(rt.state.m.media.picture(&teams_rune::Pic::VideoPoster(VIDEO_URL.to_owned())).is_some(), "its poster drawn");
+    assert!(rt.state.m.read().media.picture(&teams_rune::Pic::VideoPoster(VIDEO_URL.to_owned())).is_some(), "its poster drawn");
     assert_eq!(rt.state.video_card_state(&video_file()), CardState::Tile);
     tap(&mut rt, CARD);
     settle(&mut rt);
@@ -99,7 +99,7 @@ fn the_loudness_is_set_along_its_slider_and_kept_as_a_setting_is() {
     tap(&mut rt, "video-volume");
     let level = clock.state().volume;
     assert!((level - 0.5).abs() < 0.05, "half way: {level}");
-    assert!((rt.state.m.prefs.video_volume - level).abs() < f32::EPSILON, "in the window's prefs");
+    assert!((rt.state.m.read().prefs.video_volume - level).abs() < f32::EPSILON, "in the window's prefs");
     assert!(!clock.state().muted, "turned up, it unmutes");
 }
 
@@ -150,7 +150,7 @@ fn a_video_plays_on_where_it_cant_be_seen_until_stopped() {
     assert!(clock.state().playing, "it plays on under the calendar");
     // Its row out of the transcript's view.
     let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
-    let at = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().position(|m| m.id == VIDEO_MSG)).unwrap_or(0);
+    let at = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().position(|m| m.id == VIDEO_MSG)).unwrap_or(0);
     rt.update(|s, _| s.ui.transcript.rows[Pane::Main.ix()] = 0..at);
     ticks(&mut rt, 1);
     assert!(clock.state().playing, "and with its row out of view");

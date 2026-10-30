@@ -44,7 +44,7 @@ pub fn fixture_devices() -> Devices {
 /// Us and `n - 1` of the invented people, all in the call, each others'
 /// microphone off when `i` is odd.
 pub fn roster(s: &Teams, n: usize) -> Vec<Participant> {
-    let me = Participant { id: s.m.me.mri(), name: s.m.me.name.clone(), active: true, video_slot: None, share_source: None, dominant: false, muted: false };
+    let me = Participant { id: s.m.read().me.mri(), name: s.m.read().me.name.clone(), active: true, video_slot: None, share_source: None, dominant: false, muted: false };
     let others = PEOPLE.iter().cycle().take(n.saturating_sub(1)).enumerate().map(|(i, (id, name))| Participant {
         id: format!("8:orgid:{id}"),
         name: (*name).to_owned(),
@@ -61,10 +61,10 @@ pub fn roster(s: &Teams, n: usize) -> Vec<Participant> {
 /// joins into `n` people, judged as the live copy.
 pub fn calling(n: usize) -> (Teams, Arc<FakeDialer>) {
     let mut s = crate::scenes::fixtures();
-    s.m.me = crate::testing::fixture_me();
+    s.m.write().me = crate::testing::fixture_me();
     s.svc.offline_mode = Mode::Live;
     let dialer = Arc::new(FakeDialer { devices: fixture_devices(), roster: roster(&s, n), ..FakeDialer::default() });
-    s.m.call.dialer = Some(Box::new(dialer.clone()));
+    s.m.write().call.dialer = Some(Box::new(dialer.clone()));
     (s, dialer)
 }
 
@@ -111,7 +111,7 @@ pub fn synthetic_video(s: &mut Teams, call: &FakeCall, (w, h): (u32, u32)) {
         }
         c.source = Some(Arc::new(TestPattern::new(slots.clone())));
     });
-    if let Some(active) = s.m.call.call.as_mut() {
+    if let Some(active) = s.m.write().call.call.as_mut() {
         active.camera = true;
     }
     s.tick_call();
@@ -134,7 +134,7 @@ pub fn running_meeting(n: usize, started: i64) -> (Teams, Arc<FakeDialer>) {
     let (mut s, dialer) = calling(n);
     let conv = crate::scenes::DESIGN_REVIEW;
     s.open(crate::state::Pane::Main, conv, None);
-    for chat in s.m.sidebar.rows_of_mut(conv) {
+    for chat in s.m.write().sidebar.rows_of_mut(conv) {
         chat.meeting_join_url = Some(MEETING_URL.to_owned());
     }
     let started = serde_json::json!({
@@ -142,12 +142,12 @@ pub fn running_meeting(n: usize, started: i64) -> (Teams, Arc<FakeDialer>) {
         "call_event": { "call_id": "fx-live-call", "ended": false, "duration_secs": null, "conversation_url": "https://fixture.calls.example/conv/fx-live-call" },
     });
     if let Ok(m) = serde_json::from_value::<teams_model::MessageVm>(started)
-        && let Some(c) = s.m.panes[crate::state::Pane::Main.ix()].conv.as_mut()
+        && let Some(c) = s.m.write().panes[crate::state::Pane::Main.ix()].conv.as_mut()
         && let crate::state::History::Known(messages) = &mut c.history
     {
         messages.push(m);
     }
-    s.m.panes[crate::state::Pane::Main.ix()].rev += 1;
+    s.m.write().panes[crate::state::Pane::Main.ix()].rev += 1;
     if let Ok(mut peeked) = dialer.peeked.lock() {
         *peeked = Peeked { roster: roster(&s, n).into_iter().skip(1).collect(), attached: true, ended: false };
     }
@@ -231,7 +231,7 @@ pub fn call_video(s: &mut Teams) {
 /// its word over our tile.
 pub fn call_background(s: &mut Teams) {
     let (mut t, dialer) = calling(2);
-    t.m.prefs.camera_background = teams_model::call::Background::Blur;
+    t.m.write().prefs.camera_background = teams_model::call::Background::Blur;
     t.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
     t.join_from_prejoin();
     let call = dialer.calls().pop().unwrap_or_default();

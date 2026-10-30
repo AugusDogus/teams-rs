@@ -130,13 +130,13 @@ impl Teams {
             changed |= match timer {
                 Timer::TypingExpiry => self.expire_typists(now),
                 Timer::FlashOver(pane) => self.end_flash(pane, now),
-                Timer::LoadingShown => self.m.sync.updates.loading_since.is_some(),
+                Timer::LoadingShown => self.m.read().sync.updates.loading_since.is_some(),
                 Timer::NoticeOver => self.notice_over(now),
                 Timer::CopiedOver => self.copied_over(now),
                 Timer::ToastOver(pane) => self.toast_over(pane, now),
                 Timer::AnimFrame => {
                     // The poll plays them next (`Teams::play_media`).
-                    self.m.media.anims.fired();
+                    self.m.write().media.anims.fired();
                     false
                 }
                 Timer::GifSearch(seq) => self.gif_search_due(seq),

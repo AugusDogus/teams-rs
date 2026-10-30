@@ -111,7 +111,7 @@ impl Teams {
     pub fn send_gif(&mut self, gif: Gif) {
         let Some(picker) = self.ui.layers.gif_picker.as_ref() else { return };
         let pane = picker.pane;
-        let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
+        let Some(conv) = self.open_id(pane) else { return };
         self.close_layer(Layer::GifPicker);
         if self.message_write(&conv) == MessageWrite::ReadOnly {
             self.refused_here("GIF not sent");
@@ -146,15 +146,15 @@ impl Teams {
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(Region::GifPicker, pics.clone());
-        self.m.media.show_animations(Region::GifPicker, pics);
+        self.m.write().media.show(Region::GifPicker, pics.clone());
+        self.m.write().media.show_animations(Region::GifPicker, pics);
         false
     }
 
     /// The picker closed: its previews may go, and stop.
     pub(crate) fn gif_picker_closed(&mut self) {
-        self.m.media.show(Region::GifPicker, Vec::new());
-        self.m.media.show_animations(Region::GifPicker, Vec::new());
+        self.m.write().media.show(Region::GifPicker, Vec::new());
+        self.m.write().media.show_animations(Region::GifPicker, Vec::new());
         self.ui.gifs.search.focused = false;
     }
 }
@@ -217,7 +217,7 @@ fn tile_row(s: &Teams, i: usize) -> El {
     let Some(picker) = s.ui.layers.gif_picker.as_ref() else { return r };
     for (j, gif) in picker.gifs.iter().enumerate().skip(i * 3).take(3) {
         let pic = tile_pic(gif);
-        let media = &s.m.media;
+        let media = &s.m.read().media;
         let mut tile = col().key(format!("gif-{j}")).size(TILE, TILE).radius(6.0).clip_rounded(6.0).fill(t.inset).cursor(Cursor::Pointer);
         if let Some(frames) = media.animation(&pic) {
             tile = tile.role("image").label(gif.title.clone()).pixels_fit(&frames, SurfaceFit::Fill);

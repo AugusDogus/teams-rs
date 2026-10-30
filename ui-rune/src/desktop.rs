@@ -137,19 +137,24 @@ impl Teams {
         if !self.desktop_live() || self.svc.desktop.notifier.is_none() {
             return;
         }
-        let me = self.m.me.mri();
+        let me = self.m.read().me.mri();
         let settings = self.svc.desktop.channel_settings.get(conv).filter(|(at, _)| at.elapsed() < CHANNEL_SETTINGS_TTL).map(|(_, s)| s.clone());
-        let facts = Facts {
-            enabled: self.m.prefs.notifications && std::env::var_os("TEAMS_NO_NOTIFY").is_none(),
-            me: &me,
-            open,
-            muted: self.is_muted(conv),
-            do_not_disturb: self.m.people.mine.as_deref() == Some("DoNotDisturb"),
-            level: channel_level(&self.m.prefs, conv, self.m.sidebar.team_of(conv)),
-            team_id: self.m.sidebar.team_of(conv),
-            settings: settings.as_ref(),
+        let muted = self.is_muted(conv);
+        let decision = {
+            let m = self.m.read();
+            let facts = Facts {
+                enabled: m.prefs.notifications && std::env::var_os("TEAMS_NO_NOTIFY").is_none(),
+                me: &me,
+                open,
+                muted,
+                do_not_disturb: m.people.mine.as_deref() == Some("DoNotDisturb"),
+                level: channel_level(&m.prefs, conv, m.sidebar.team_of(conv)),
+                team_id: m.sidebar.team_of(conv),
+                settings: settings.as_ref(),
+            };
+            teams_model::notify::decide(conv, &msg, &facts)
         };
-        match teams_model::notify::decide(conv, &msg, &facts) {
+        match decision {
             Decision::Show { because } => {
                 if let Some(because) = because {
                     log::info!("channel post in {conv} {because}");
@@ -200,11 +205,13 @@ impl Teams {
     /// sender's and the chat's names scrambled, the names the window knows
     /// of scrambled in the message, the app's icon for the picture.
     fn show_notification(&mut self, conv: &str, msg: &PushMessage) {
-        let chat = self.m.sidebar.find(conv);
-        let streamer = self.m.prefs.streamer_mode;
-        let (title, body) = if streamer {
+        let streamer = self.m.read().prefs.streamer_mode;
+        let known_now = streamer.then(|| self.known_names(Pane::Main));
+        let model = self.m.read();
+        let chat = model.sidebar.find(conv);
+        let (title, body) = if let Some(known_now) = known_now {
             let (title, body) = teams_model::notify::text_shown(chat, msg, teams_model::streamer::scramble);
-            let mut known = (*self.known_names(Pane::Main)).clone();
+            let mut known = (*known_now).clone();
             known.push(msg.sender_name.clone());
             known.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
             known.dedup();
@@ -212,6 +219,7 @@ impl Teams {
         } else {
             teams_model::notify::text(chat, msg)
         };
+        drop(model);
         // GNOME draws the entry's icon desaturated in the banner's header;
         // only a picture given with the notification shows in colour.
         let image = msg
@@ -225,7 +233,7 @@ impl Teams {
         let Some(notifier) = &self.svc.desktop.notifier else { return };
         log::info!("notification shown for {conv}");
         notifier.show(Notification { tag: conv.to_owned(), title, body, image });
-        if self.m.prefs.notification_sound
+        if self.m.read().prefs.notification_sound
             && let Some(sound) = &self.svc.desktop.sound
         {
             sound.play();
@@ -391,10 +399,10 @@ impl Teams {
             Ok(decoded) => decoded,
             Err(e) => return log::warn!("call sound {} unreadable ({e:#}); calls go without it", sound.name()),
         };
-        self.m.call.sounds.lengths.insert(sound, decoded.duration().as_secs_f64());
+        self.m.write().call.sounds.lengths.insert(sound, decoded.duration().as_secs_f64());
         self.svc.desktop.call_sounds.insert(sound, Arc::new(decoded));
         let sounds = self.svc.desktop.call_sounds.clone();
-        self.m.call.sounds.player = Some(Box::new(move |sound| {
+        self.m.write().call.sounds.player = Some(Box::new(move |sound| {
             if let Some(s) = sounds.get(&sound) {
                 s.play();
             }
@@ -405,7 +413,7 @@ impl Teams {
     /// no reminder chime), unless sounds are off or the user is on Do not
     /// disturb. Only the live copy.
     pub(crate) fn play_alert_sound(&self) {
-        if !self.desktop_live() || !self.m.prefs.notification_sound || self.m.people.mine.as_deref() == Some("DoNotDisturb") {
+        if !self.desktop_live() || !self.m.read().prefs.notification_sound || self.m.read().people.mine.as_deref() == Some("DoNotDisturb") {
             return;
         }
         if let Some(sound) = &self.svc.desktop.sound {

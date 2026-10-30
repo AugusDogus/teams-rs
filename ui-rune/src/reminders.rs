@@ -63,7 +63,7 @@ impl Teams {
     /// Ask Exchange for the reminders due in the day ahead (and the hour
     /// before, for one due while this window wasn't open). Reads only.
     pub fn load_reminders(&mut self) {
-        if !self.m.prefs.meeting_reminders {
+        if !self.m.read().prefs.meeting_reminders {
             return;
         }
         let now = self.reminder_now();
@@ -74,8 +74,8 @@ impl Teams {
     pub fn on_reminders(&mut self, result: anyhow::Result<Vec<GraphReminder>>) -> bool {
         match result {
             Ok(list) => {
-                self.m.reminders.list = list;
-                self.m.reminders.loaded_at = Some(self.ui.clock.now());
+                self.m.write().reminders.list = list;
+                self.m.write().reminders.loaded_at = Some(self.ui.clock.now());
                 self.arm_reminder_tick(0.0);
                 true
             }
@@ -84,7 +84,7 @@ impl Teams {
                 // Asked for again on the next half minute's tick, as the
                 // GPUI app's tick does while none have come: the tick runs
                 // whatever the fetch did.
-                self.m.reminders.loaded_at = None;
+                self.m.write().reminders.loaded_at = None;
                 self.arm_reminder_tick(rm::TICK.as_secs_f64());
                 false
             }
@@ -94,10 +94,10 @@ impl Teams {
     /// The tick in `after` seconds, unless one is armed by then.
     fn arm_reminder_tick(&mut self, after: f64) {
         let at = self.ui.clock.now() + after;
-        if self.m.reminders.next_tick.is_some_and(|next| next <= at) {
+        if self.m.read().reminders.next_tick.is_some_and(|next| next <= at) {
             return;
         }
-        self.m.reminders.next_tick = Some(at);
+        self.m.write().reminders.next_tick = Some(at);
         self.ui.timers.arm(at, Timer::Reminders);
     }
 
@@ -115,30 +115,31 @@ impl Teams {
     pub fn tick_reminders(&mut self) -> bool {
         let clock = self.ui.clock.now();
         // A timer an earlier tick replaced is no tick.
-        if self.m.reminders.next_tick.is_some_and(|next| next > clock + 0.001) {
+        if self.m.read().reminders.next_tick.is_some_and(|next| next > clock + 0.001) {
             return false;
         }
-        self.m.reminders.next_tick = None;
-        if !self.m.prefs.meeting_reminders {
+        self.m.write().reminders.next_tick = None;
+        if !self.m.read().prefs.meeting_reminders {
             return false;
         }
-        if self.svc.online() && self.m.reminders.loaded_at.is_none_or(|at| clock - at > rm::REFRESH.as_secs_f64()) {
-            self.m.reminders.loaded_at = Some(clock);
+        if self.svc.online() && self.m.read().reminders.loaded_at.is_none_or(|at| clock - at > rm::REFRESH.as_secs_f64()) {
+            self.m.write().reminders.loaded_at = Some(clock);
             self.load_reminders();
         }
         let now = self.reminder_now();
-        let r = &mut self.m.reminders;
         let mut changed = false;
-        for due in r.alerts.take_due(&r.list.clone(), now) {
-            if std::env::var_os("TEAMS_NO_NOTIFY").is_none() && r.alerts.raise(&due, now) {
-                log::info!("meeting alert shown for an event starting at {}", due.start);
-                changed = true;
+        let (raised, ticked) = {
+            let r = &mut self.m.write().reminders;
+            for due in r.alerts.take_due(&r.list.clone(), now) {
+                if std::env::var_os("TEAMS_NO_NOTIFY").is_none() && r.alerts.raise(&due, now) {
+                    log::info!("meeting alert shown for an event starting at {}", due.start);
+                    changed = true;
+                }
             }
-        }
-        // A raised alert, or a snooze run out ringing again, comes with
-        // the sound (the live copy's).
-        let raised = changed;
-        let ticked = r.alerts.tick(now);
+            // A raised alert, or a snooze run out ringing again, comes with
+            // the sound (the live copy's).
+            (changed, r.alerts.tick(now))
+        };
         changed |= ticked.changed;
         if raised || ticked.rang {
             self.play_alert_sound();
@@ -161,7 +162,7 @@ impl Teams {
                 start,
                 fire: start,
             };
-            self.m.reminders.alerts.raise(&r, now);
+            self.m.write().reminders.alerts.raise(&r, now);
         }
         self.arm_reminder_tick(rm::TICK.as_secs_f64());
     }
@@ -170,7 +171,7 @@ impl Teams {
     /// (the GPUI app's `meeting_cards`).
     pub fn meeting_cards(&self) -> Vec<ActivityCard> {
         let now = self.reminder_now();
-        self.m
+        self.m.read()
             .reminders
             .alerts
             .ringing()
@@ -196,13 +197,13 @@ impl Teams {
     pub fn snooze_meeting_alert(&mut self, event_id: &str, snooze: Snooze) {
         self.ui.layers.snooze_menu = None;
         let now = self.reminder_now();
-        self.m.reminders.alerts.snooze(event_id, snooze, now);
+        self.m.write().reminders.alerts.snooze(event_id, snooze, now);
         self.arm_reminder_tick(rm::TICK.as_secs_f64());
     }
 
     /// Dismiss: the card goes, and this reminder stays gone.
     pub fn dismiss_meeting_alert(&mut self, event_id: &str) {
-        self.m.reminders.alerts.dismiss(event_id);
+        self.m.write().reminders.alerts.dismiss(event_id);
         let card = format!("meeting:{event_id}");
         if self.ui.activity.hovered_card.as_deref() == Some(card.as_str()) {
             self.ui.activity.hovered_card = None;
@@ -246,14 +247,14 @@ impl Teams {
     /// The reminders ringing now (not snoozed): the Alerts tab's count,
     /// and the bell's dot (the GPUI app's `ringing_alert_count`).
     pub fn ringing_alert_count(&self) -> usize {
-        self.m.reminders.alerts.ringing_count()
+        self.m.read().reminders.alerts.ringing_count()
     }
 
     /// A snooze cut short: the card is back in the stack now, quietly (the
     /// GPUI app's `unsnooze_meeting_alert`).
     pub fn unsnooze_meeting_alert(&mut self, event_id: &str) {
         let now = self.reminder_now();
-        self.m.reminders.alerts.unsnooze(event_id, now);
+        self.m.write().reminders.alerts.unsnooze(event_id, now);
     }
 }
 
@@ -270,7 +271,7 @@ pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
     let t = Look::current();
     let now = s.reminder_now();
     let mut panel = menu::panel(&t).min_w(190.0).child(menu::heading(&t, "Snooze"));
-    for (ix, (snooze, label)) in s.m.reminders.alerts.snooze_choices(&m.event_id, now).into_iter().enumerate() {
+    for (ix, (snooze, label)) in s.m.read().reminders.alerts.snooze_choices(&m.event_id, now).into_iter().enumerate() {
         let id = m.event_id.clone();
         panel = panel.child(menu::row_of(&t, format!("snooze-choice-{ix}"), label).on_press(move |s: &mut Teams| {
             s.close_layer(Layer::SnoozeMenu);
@@ -285,9 +286,10 @@ pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
 /// and under a rule the snoozed ones with when they come back, to bring
 /// back or dismiss. A row opens the event.
 pub fn alerts_tab(s: &Teams, t: &Look) -> El {
+    let model = s.m.read();
     let now = s.reminder_now();
-    let ringing = s.m.reminders.alerts.ringing();
-    let snoozed = s.m.reminders.alerts.snoozed();
+    let ringing = model.reminders.alerts.ringing();
+    let snoozed = model.reminders.alerts.snoozed();
     if ringing.is_empty() && snoozed.is_empty() {
         let line = text("No meeting reminders: one shows here when it comes due, and stays while snoozed.").font(look::NOTE).color(t.tertiary).wrap();
         return col().key("activity-alerts").w_full().grow(1.0).min_h(0.0).center().px(24.0).child(line);

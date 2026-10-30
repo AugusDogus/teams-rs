@@ -66,7 +66,7 @@ fn no_scene_in_streamer_mode_holds_a_name() {
     for (name, scene) in testing::scenes() {
         let mut s = testing::fixtures();
         scene(&mut s);
-        s.m.prefs.streamer_mode = true;
+        s.m.write().prefs.streamer_mode = true;
         let mut rt = runtime(s);
         frames(&mut rt);
         leaks.extend(named(&rt).into_iter().map(|leak| format!("{name}: {leak}")));
@@ -112,7 +112,7 @@ fn the_typing_line_draws_first_names_as_names() {
     // A first name alone isn't among the known names, so the line draws
     // each typist apart, scrambled and blurred.
     let mut s = showcase();
-    s.m.prefs.streamer_mode = true;
+    s.m.write().prefs.streamer_mode = true;
     let mut rt = runtime(s);
     frames(&mut rt);
     let path = element(&rt, "typing").path;
@@ -127,11 +127,11 @@ fn turning_it_on_redraws_what_was_drawn() {
     let mut rt = runtime(showcase());
     frames(&mut rt);
     assert!(words(&rt).iter().any(|(_, w)| w == "Mira Okafor"), "the sidebar names Mira");
-    rt.update(|s, _| s.m.prefs.streamer_mode = true);
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
     frames(&mut rt);
     assert_eq!(named(&rt), Vec::<String>::new());
     assert!(words(&rt).iter().any(|(_, w)| *w == scramble("Mira Okafor")), "her row scrambled");
-    rt.update(|s, _| s.m.prefs.streamer_mode = false);
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = false);
     frames(&mut rt);
     assert!(words(&rt).iter().any(|(_, w)| w == "Mira Okafor"), "and back");
 }
@@ -139,8 +139,8 @@ fn turning_it_on_redraws_what_was_drawn() {
 #[test]
 fn a_copy_of_the_transcript_holds_only_scrambled_names() {
     let mut s = showcase();
-    s.m.me = testing::fixture_me();
-    s.m.prefs.streamer_mode = true;
+    s.m.write().me = testing::fixture_me();
+    s.m.write().prefs.streamer_mode = true;
     let mut rt = runtime(s);
     frames(&mut rt);
     let clipboard = rune::clipboard::memory();
@@ -158,7 +158,7 @@ fn a_copy_of_the_transcript_holds_only_scrambled_names() {
     assert!(text.contains(&scramble("Lena Hoffmann")), "{text}");
     assert!(text.contains(&format!("> ↩ Replying to **{}**", scramble("Sam Adeyemi"))), "{text}");
     // Copy message, from its menu, likewise.
-    let messages: Vec<teams_model::MessageVm> = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default();
+    let messages: Vec<teams_model::MessageVm> = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default();
     for m in &messages {
         let copied = rt.state.message_copy_text(m);
         assert!(!PEOPLE.iter().any(|p| copied.contains(p)), "{copied}");
@@ -168,7 +168,7 @@ fn a_copy_of_the_transcript_holds_only_scrambled_names() {
 #[test]
 fn a_mention_is_its_scrambled_name_blurred_in_its_paragraphs_flow() {
     let mut s = showcase();
-    s.m.prefs.streamer_mode = true;
+    s.m.write().prefs.streamer_mode = true;
     let mention = "1761663900000";
     s.jump_to_message(Pane::Main, mention);
     let mut rt = runtime(s);

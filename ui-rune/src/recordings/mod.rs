@@ -168,7 +168,7 @@ impl Teams {
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(Region::Recordings, pics);
+        self.m.write().media.show(Region::Recordings, pics);
     }
 
     /// Where each recording's transcript is in the queue: whether that
@@ -254,13 +254,13 @@ impl Teams {
         }
         // The people's pictures, for their tiles and the transcript.
         let mut pics: Vec<Pic> = entry.participants.iter().filter_map(|n| self.user_id_for_name(n)).map(Pic::Avatar).collect();
-        if !self.m.me.id.is_empty() {
-            pics.push(Pic::Avatar(self.m.me.id.clone()));
+        if !self.m.read().me.id.is_empty() {
+            pics.push(Pic::Avatar(self.m.read().me.id.clone()));
         }
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(Region::Recordings, pics);
+        self.m.write().media.show(Region::Recordings, pics);
         self.ensure_recording_player(&entry, player);
     }
 
@@ -286,7 +286,7 @@ impl Teams {
 
     /// A person's user id, from the names the window knows.
     pub fn user_id_for_name(&self, name: &str) -> Option<String> {
-        self.m.sidebar.names.iter().find(|(_, v)| *v == name).map(|(k, _)| k.clone())
+        self.m.read().sidebar.names.iter().find(|(_, v)| *v == name).map(|(k, _)| k.clone())
     }
 
     /// Put recording `e` in the player, paused at its start, unless it is
@@ -302,7 +302,7 @@ impl Teams {
             slot.surface = v.surface;
             slot.pictured = v.pictured;
         }
-        slot.surface.set_waker(self.m.media.waker());
+        slot.surface.set_waker(self.m.read().media.waker());
         self.ui.layers.video_player = Some(slot);
         match player {
             Ok(p) => {
@@ -404,7 +404,7 @@ impl Teams {
         let others: Vec<&String> = e.participants.iter().filter(|n| **n != e.me).collect();
         let me = (!e.me.is_empty()).then(|| Tile {
             name: e.me.clone(),
-            user_id: (!self.m.me.id.is_empty()).then(|| self.m.me.id.clone()),
+            user_id: (!self.m.read().me.id.is_empty()).then(|| self.m.read().me.id.clone()),
             is_me: true,
             ring: talk.is_some_and(|t| t.me_at(at)),
         });
@@ -425,7 +425,7 @@ impl Teams {
     /// what the GPUI app left untranscribed and fetches the speech model,
     /// off this thread, as the GPUI app does at its start.
     pub fn recordings_started(&mut self) {
-        if !catches_up(self.svc.live(), self.m.prefs.record_calls, std::env::var_os("TEAMS_NO_PERSIST").is_some()) {
+        if !catches_up(self.svc.live(), self.m.read().prefs.record_calls, std::env::var_os("TEAMS_NO_PERSIST").is_some()) {
             return;
         }
         if let Err(e) = std::thread::Builder::new().name("teams-rune-catch-up".into()).spawn(transcribe::catch_up) {

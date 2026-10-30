@@ -37,8 +37,8 @@ const TIME_BY_NAME: TextStyle = TIME.lh(15.5);
 /// A message that is one emoji, drawn large without a bubble.
 const BIG_EMOJI: TextStyle = TextStyle::new(32.0, 400.0).lh(40.0);
 
-pub fn messages(s: &Teams, pane: Pane) -> &[MessageVm] {
-    s.m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[])
+pub fn messages(s: &Teams, pane: Pane) -> std::cell::Ref<'_, [MessageVm]> {
+    std::cell::Ref::map(s.m.read(), |m| m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]))
 }
 
 /// A message row's key: `m-` and its id.
@@ -66,24 +66,25 @@ fn above(s: &Teams, pane: Pane, i: usize) -> Above {
     let day = day_label(&m.iso);
     let new_day = day.is_some() && prev.map(|p| day_label(&p.iso)) != Some(day.clone());
     let id = |m: &MessageVm| m.id.parse::<i64>().unwrap_or(0);
-    let after = s.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.unread_after);
+    let after = s.m.read().panes[pane.ix()].conv.as_ref().and_then(|c| c.unread_after);
     let unread = after.is_some_and(|after| !m.from_me && id(m) > after && prev.is_none_or(|p| id(p) <= after || p.from_me));
     Above { day: if new_day { day } else { None }, unread }
 }
 
 pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
+    let model = s.m.read();
     let key = message_key(s, pane, i);
-    let Some(m) = messages(s, pane).get(i) else {
+    let conv = model.panes[pane.ix()].conv.as_ref();
+    let Some(m) = conv.map(|c| c.messages()).unwrap_or(&[]).get(i) else {
         return col().key(key);
     };
-    let conv = s.m.panes[pane.ix()].conv.as_ref();
     let replies: &[MessageVm] = conv.and_then(|c| c.threads.get(&m.id)).map_or(&[], Vec::as_slice);
     let above = above(s, pane, i);
-    let names = &s.m.sidebar.names;
+    let names = &model.sidebar.names;
     let t = Look::current();
     // Its pictures as far as they have come: each one loaded, or not to be
     // had.
-    let media = &s.m.media;
+    let media = &model.media;
     // Each animated one's frames come once, then play by themselves.
     let pictures: Vec<_> = message_pictures(m).iter().map(|p| (media.picture(p), media.missing(p), media.animation(p).is_some())).collect();
     let flash = s.flash_of(pane, &m.id);
@@ -101,7 +102,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         replies.len(),
         replies.last().map(|r| &r.time),
         names.len(),
-        &s.m.me.id,
+        &model.me.id,
         t.rev,
         pictures,
         flash,
@@ -112,10 +113,10 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         // files' cards show; its videos, playing or not.
         (
             &bar,
-            s.m.emoji.rev,
-            s.thread_root() == Some(m.id.as_str()),
+            model.emoji.rev,
+            s.thread_root().as_deref() == Some(m.id.as_str()),
             known.len(),
-            crate::viewers::card::version(&s.m.previews, &m.files),
+            crate::viewers::card::version(&model.previews, &m.files),
             m.files.iter().filter(|f| crate::video::is_video(&f.ext)).map(|f| s.video_card_state(f)).collect::<Vec<_>>(),
         ),
     );
@@ -135,17 +136,17 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
 /// when it has one, ours with its `receipt` beside its time, its hover
 /// `bar` over it while it shows.
 fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look) -> El {
-    let names = &s.m.sidebar.names;
+    let names = &s.m.read().sidebar.names;
     if let Some(call) = &m.call_event {
         return parts::call_line(m, call, t);
     }
     if let Some(event) = &m.member_event {
-        return parts::member_line(m, event, names, &s.m.me.id, known, t);
+        return parts::member_line(m, event, names, &s.m.read().me.id, known, t);
     }
     let own = m.from_me;
     let mut content = col().gap(6.0);
     content = if own { content.items_end() } else { content.items_start() };
-    let media = &s.m.media;
+    let media = &s.m.read().media;
     // A bubble the width of the column (a list, a table, code): the
     // column and what holds the bubble are given widths, so it takes 560
     // pt, or the column's width when that is narrower.
@@ -161,9 +162,9 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if wide {
         content = content.w_full();
     }
-    let content = toolbar::wrap(content, pane, &m.id, bar, &s.m.emoji, media, t);
+    let content = toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t);
     let root = m.thread_root.as_deref() == Some(m.id.as_str());
-    let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.me.id, &s.m.emoji, media, t));
+    let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, t));
     let pill = root.then(|| thread_pill(s, m, replies, t));
     let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
     if own {
@@ -200,7 +201,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside))
         .hover_delays(crate::profile::OPEN_AFTER, crate::profile::GRACE);
     let avatar = col().child(avatar).on_hover_change(move |s: &mut Teams, inside, _| {
-        if inside && !ask.is_empty() && ask != s.m.me.id {
+        if inside && !ask.is_empty() && ask != s.m.read().me.id {
             s.ensure_people_card(&ask, &ask_name);
         }
     });
@@ -222,7 +223,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
 /// channel (the GPUI app's `render_thread_pill`).
 fn thread_pill(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
     let id = m.id.clone();
-    let open = s.thread_root() == Some(m.id.as_str());
+    let open = s.thread_root().as_deref() == Some(m.id.as_str());
     parts::thread_pill(replies, open, t)
         .key(format!("th-{}", m.id))
         .hover(t.overlay)
@@ -271,7 +272,7 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
 /// app's `w(560).max_w_full()`); the rest are as wide as their content, to
 /// 560.
 fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, known: &[String], t: &Look) -> El {
-    let media = &s.m.media;
+    let media = &s.m.read().media;
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
     let mut b = col().radius(12.0).max_w(BUBBLE_W);
     if wide {

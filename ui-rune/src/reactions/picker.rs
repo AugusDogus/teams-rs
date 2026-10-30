@@ -61,14 +61,14 @@ impl Teams {
             PickerFor::Message(msg) => self.my_reactions(open.pane, msg),
             PickerFor::Composer => Vec::new(),
         };
-        let key = RowsKey { query: self.ui.reacts.picker.search.text.clone(), rev: self.m.emoji.rev, mine };
+        let key = RowsKey { query: self.ui.reacts.picker.search.text.clone(), rev: self.m.read().emoji.rev, mine };
         let mut cached = self.ui.reacts.picker.rows.borrow_mut();
         if let Some((k, rows)) = cached.as_ref()
             && *k == key
         {
             return rows.clone();
         }
-        let book = &self.m.emoji;
+        let book = &self.m.read().emoji;
         let rows = Rc::new(picker_rows(picker_sections(&key.query, &book.catalog, &book.custom, &book.recent)));
         *cached = Some((key, rows.clone()));
         rows
@@ -92,7 +92,7 @@ impl Teams {
         match open.target {
             PickerFor::Message(msg) => self.toggle_reaction(open.pane, &msg, key, !on),
             PickerFor::Composer => {
-                let typed = self.m.emoji.typed(key);
+                let typed = self.m.read().emoji.typed(key);
                 self.insert_emoji_into_composer(open.pane, key, &typed);
             }
         }
@@ -139,13 +139,13 @@ impl Teams {
         for pic in &pics {
             self.want_picture(pic);
         }
-        self.m.media.show(Region::EmojiPicker, pics);
+        self.m.write().media.show(Region::EmojiPicker, pics);
         false
     }
 
     /// The picker closed: its art may go.
     pub(crate) fn reaction_picker_closed(&mut self) {
-        self.m.media.show(Region::EmojiPicker, Vec::new());
+        self.m.write().media.show(Region::EmojiPicker, Vec::new());
         self.ui.reacts.picker.search.focused = false;
         for pane in Pane::ALL {
             self.drop_hover_if_gone(pane);
@@ -184,7 +184,7 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .items_center()
         .child(icon(&icons::component::SEARCH, 14.0).color(t.tertiary))
         .child(search);
-    let version = (s.ui.reacts.picker.search.text.clone(), s.m.emoji.rev, mine);
+    let version = (s.ui.reacts.picker.search.text.clone(), s.m.read().emoji.rev, mine);
     let grid_rows = col()
         .key("emoji-rows")
         .w_full()
@@ -216,7 +216,7 @@ fn grid_row(s: &Teams, i: usize) -> El {
             let mut r = row().h(PICKER_ROW).gap(2.0).items_center();
             for key in keys {
                 let on = mine.as_ref().is_some_and(|m| m.contains(key));
-                let inner = if key == ADD_CUSTOM_EMOJI { icon(&icons::PLUS, 18.0).color(t.secondary) } else { face(key, 24.0, &s.m.emoji, &s.m.media, &t) };
+                let inner = if key == ADD_CUSTOM_EMOJI { icon(&icons::PLUS, 18.0).color(t.secondary) } else { face(key, 24.0, &s.m.read().emoji, &s.m.read().media, &t) };
                 let k = key.clone();
                 let mut cell = col()
                     .key(format!("emoji-{key}"))

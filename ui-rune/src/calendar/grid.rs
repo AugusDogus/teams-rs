@@ -57,7 +57,8 @@ fn header(start: NaiveDate, days: i64, today: NaiveDate, t: &Look) -> El {
 
 /// The all-day band, when any all-day event falls in the days shown.
 fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
-    let (bars, lanes) = cal::all_day_bars(&s.m.calendar.events, start, days);
+    let m = s.m.read();
+    let (bars, lanes) = cal::all_day_bars(&m.calendar.events, start, days);
     if bars.is_empty() {
         return None;
     }
@@ -136,10 +137,11 @@ fn gutter(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> El {
 /// being blocked out and the now line. A press on empty time begins
 /// blocking out a window.
 fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El {
+    let m = s.m.read();
     let colw = if days > 0 { cols_w / days as f32 } else { 0.0 };
     let mut cols = row().key(COLS).grow(1.0).min_w(0.0).h(24.0 * HOUR_H).on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_on_empty_time(d));
     // Outside the working week, hatched.
-    if let Some(work) = &s.m.calendar.work {
+    if let Some(work) = &s.m.read().calendar.work {
         for i in 0..days {
             let day = start + Duration::days(i);
             for (n, (from, to)) in cal::off_hours(work, day).into_iter().enumerate() {
@@ -160,10 +162,10 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
     let in_flight = s.ui.cal.drag.as_ref().and_then(|d| d.in_flight()).map(|(id, a, b)| (id.to_owned(), a, b));
     for i in 0..days {
         let day = start + Duration::days(i);
-        let mut on_day = s.events_on(day);
+        let mut on_day = cal::events_on(&m.calendar.events, day);
         let moving = in_flight.as_ref().and_then(|(id, a, b)| {
             on_day.retain(|e| e.id != *id);
-            (a.date() == day).then(|| s.m.calendar.events.iter().find(|e| e.id == *id)).flatten().map(|e| teams_model::EventVm {
+            (a.date() == day).then(|| m.calendar.events.iter().find(|e| e.id == *id)).flatten().map(|e| teams_model::EventVm {
                 start: a.and_local_timezone(chrono::Local).single(),
                 end: b.and_local_timezone(chrono::Local).single(),
                 ..e.clone()

@@ -120,7 +120,7 @@ pub fn attendee_field(s: &Teams, optional: bool, key: &str, t: &Look) -> El {
 
 /// A person's face, their picture when this window has it.
 pub fn face(s: &Teams, name: &str, id: &str, size: f32) -> El {
-    let picture = s.m.media.picture(&Pic::Avatar(id.to_owned()));
+    let picture = s.m.read().media.picture(&Pic::Avatar(id.to_owned()));
     avatar::person(name, id, picture.as_ref(), size)
 }
 
@@ -211,13 +211,13 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     };
 
     // Which calendar.
-    let cals = &s.m.calendar.calendars;
+    let cals = &s.m.read().calendar.calendars;
     let calendar_name = draft
         .calendar
         .as_ref()
         .and_then(|id| cals.iter().find(|c| &c.id == id))
         .or_else(|| cals.iter().find(|c| c.is_default_calendar))
-        .map(|c| match c.owner.as_ref().map(|o| o.address.clone()).filter(|a| !a.is_empty()).or_else(|| s.m.calendar.my_email.clone()) {
+        .map(|c| match c.owner.as_ref().map(|o| o.address.clone()).filter(|a| !a.is_empty()).or_else(|| s.m.read().calendar.my_email.clone()) {
             Some(addr) => format!("{} ({addr})", c.name),
             None => c.name.clone(),
         })
@@ -473,7 +473,7 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
         column = column.child(block);
     }
     // Everyone invited, with how they stand.
-    let me = s.m.calendar.my_email.as_ref().map(|e| (Some(e.clone()), s.m.me.id.clone(), s.m.me.name.clone()));
+    let me = s.m.read().calendar.my_email.as_ref().map(|e| (Some(e.clone()), s.m.read().me.id.clone(), s.m.read().me.name.clone()));
     let people: Vec<(Option<String>, String, String)> = me.into_iter().chain(draft.invited().map(|p| (p.email.clone(), p.object_id.clone(), p.display_name.clone()))).collect();
     let mut faces = row().items_center();
     for (i, (email, id, name)) in people.iter().enumerate() {

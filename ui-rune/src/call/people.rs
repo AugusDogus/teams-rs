@@ -26,7 +26,7 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     let count = people.len() + usize::from(!in_roster);
     let person = |id: &str, name: &str, is_me: bool, muted: bool| {
         let user = id.strip_prefix("8:orgid:").unwrap_or(id).to_owned();
-        let picture = s.m.media.picture(&Pic::Avatar(user.clone()));
+        let picture = s.m.read().media.picture(&Pic::Avatar(user.clone()));
         let mut label = row().grow(1.0).min_w(0.0).gap(4.0).items_center().child(t.name(name).font(look::LABEL).color(t.text).truncate().shrink());
         if is_me {
             label = label.child(text("(You)").font(look::LABEL).color(t.secondary));
@@ -62,7 +62,7 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     }
     list = list.child(col().px(14.0).py(6.0).child(text(format!("In this meeting ({count})")).key("call-people-count-line").font(HEAD).color(t.tertiary)));
     if !in_roster {
-        list = list.child(person(&s.m.me.mri(), &s.m.me.name, true, call.muted));
+        list = list.child(person(&s.m.read().me.mri(), &s.m.read().me.name, true, call.muted));
     }
     for p in people {
         let is_me = call.is_me(p);
@@ -76,18 +76,20 @@ impl Teams {
     /// for everyone in it (made now for a 1:1 call, or the one the call
     /// already moved onto) and the add on the call itself.
     pub fn add_to_call(&mut self, person: Person) {
-        let Some(call) = self.m.call.call.as_ref() else { return };
-        let me = self.m.me.mri();
-        let mut members: Vec<String> = call.roster.iter().filter(|p| p.active && p.id != me).map(|p| p.id.trim_start_matches("8:orgid:").to_owned()).collect();
         // A 1:1 call's chat is the pair's; a group thread carries the call
         // once it has more people.
         let group = self.call_chat_conv().filter(|c| c.ends_with("@thread.v2"));
+        let m = self.m.read();
+        let Some(call) = m.call.call.as_ref() else { return };
+        let me = m.me.mri();
+        let mut members: Vec<String> = call.roster.iter().filter(|p| p.active && p.id != me).map(|p| p.id.trim_start_matches("8:orgid:").to_owned()).collect();
         if members.is_empty()
             && let Some(other) = call.chat_direct.as_deref().and_then(|c| c.strip_prefix("19:")).and_then(|c| c.split('@').next())
         {
-            members.extend(teams_model::call::pair_ids(other).into_iter().filter(|id| *id != self.m.me.id));
+            members.extend(teams_model::call::pair_ids(other).into_iter().filter(|id| *id != m.me.id));
         }
-        let mut all = vec![self.m.me.id.clone()];
+        let mut all = vec![m.me.id.clone()];
+        drop(m);
         all.extend(members);
         all.push(person.object_id.clone());
         let (added, name) = (person.object_id.clone(), person.display_name.clone());
@@ -105,7 +107,7 @@ impl Teams {
             },
             move |s: &mut Teams, result: anyhow::Result<String>, _| {
                 let Ok(thread) = result else { return true };
-                if let Some(call) = s.m.call.call.as_mut() {
+                if let Some(call) = s.m.write().call.call.as_mut() {
                     call.link.add_participant(format!("8:orgid:{}", person.object_id), thread.clone());
                     call.chat_direct = Some(thread);
                 }

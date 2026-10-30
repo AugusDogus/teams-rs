@@ -17,17 +17,17 @@ fn the_status_line_says_which_copy_this_is_and_why_it_isnt_live() {
     assert!(rt.find("status").is_none(), "offline there is no line");
 
     let refused = "teams-client is running (process 7, /x/teams-client)".to_owned();
-    rt.update(move |s, _| s.m.status = Status::Observer(Link { live_refused: Some(refused), ..Link::default() }));
+    rt.update(move |s, _| s.m.write().status = Status::Observer(Link { live_refused: Some(refused), ..Link::default() }));
     settle(&mut rt);
     assert_eq!(status_text(&rt), "Observer, read-only · connecting · not live: teams-client is running (process 7, /x/teams-client)");
 
-    rt.update(|s, _| s.m.status = Status::Observer(Link::default()));
+    rt.update(|s, _| s.m.write().status = Status::Observer(Link::default()));
     settle(&mut rt);
     assert_eq!(status_text(&rt), "Observer, read-only · connecting", "not asked for live, nothing about it");
 
     rt.update(|s, _| {
-        s.m.status = Status::Live(Link::default());
-        s.m.status.pushes_on();
+        s.m.write().status = Status::Live(Link::default());
+        s.m.write().status.pushes_on();
     });
     settle(&mut rt);
     assert_eq!(status_text(&rt), "Live · connecting · pushes on");

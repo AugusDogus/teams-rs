@@ -84,7 +84,8 @@ impl Teams {
     /// something newer, or a minute since they were last asked.
     pub(crate) fn receipts_after_page(&mut self, pane: Pane, delta: bool, newer: bool) {
         let now = self.ui.clock.now();
-        let Some(conv) = self.conv_mut(pane) else { return };
+        let mut g = self.m.write();
+        let Some(conv) = g.conv_mut(pane) else { return };
         let due = conv.reads.asked_at.is_none_or(|at| now - at > EVERY);
         if delta && !newer && !due {
             return;
@@ -109,8 +110,9 @@ impl Teams {
                 return false;
             }
         };
-        let me = self.m.me.mri();
-        let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
+        let me = self.m.read().me.mri();
+        let mut g = self.m.write();
+        let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let mut changed = false;
         for (mri, ms) in horizons.iter().filter(|(mri, _)| *mri != me) {
             let id = mri.strip_prefix("8:orgid:").unwrap_or(mri);
@@ -130,7 +132,7 @@ impl Teams {
             changed = true;
         }
         if let Some(until) = merged {
-            self.m.read_horizons.insert(conv_id.to_owned(), until);
+            g.read_horizons.insert(conv_id.to_owned(), until);
         }
         changed
     }
@@ -138,10 +140,11 @@ impl Teams {
     /// In a group, who has read message `m` of `pane`'s conversation, by
     /// name (a 1:1 needs no list).
     pub fn seen_by(&self, pane: Pane, m: &MessageVm) -> Vec<(String, String)> {
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return Vec::new() };
-        let Some(chat) = self.m.sidebar.find(&conv.id).filter(|c| c.user_id.is_none() && c.member_ids.len() >= 2) else { return Vec::new() };
+        let model = self.m.read();
+        let Some(conv) = model.panes[pane.ix()].conv.as_ref() else { return Vec::new() };
+        let Some(chat) = model.sidebar.find(&conv.id).filter(|c| c.user_id.is_none() && c.member_ids.len() >= 2) else { return Vec::new() };
         let id = m.id.parse::<i64>().unwrap_or(i64::MAX);
-        let names = &self.m.sidebar.names;
+        let names = &model.sidebar.names;
         let mut people: Vec<(String, String)> = chat
             .member_ids
             .iter()
@@ -167,7 +170,8 @@ pub struct Shown {
 impl Teams {
     /// What message `i` of `pane`'s conversation shows of its receipt.
     pub(super) fn receipt_shown(&self, pane: Pane, i: usize) -> Shown {
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return Shown::default() };
+        let model = self.m.read();
+        let Some(conv) = model.panes[pane.ix()].conv.as_ref() else { return Shown::default() };
         let messages = conv.messages();
         let Some(m) = messages.get(i) else { return Shown::default() };
         let mut receipt = receipt(messages, i, conv.reads.until);

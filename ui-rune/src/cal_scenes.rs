@@ -151,15 +151,15 @@ pub fn customer_detail() -> GraphEvent {
 /// week with its events, calendars and working hours loaded.
 pub fn shown(view: CalView) -> Teams {
     let mut s = crate::scenes::fixtures();
-    s.m.me = crate::testing::fixture_me();
+    s.m.write().me = crate::testing::fixture_me();
     for (id, name) in [("fx-mira", "Mira Okafor"), ("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi")] {
-        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+        s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
-    s.m.prefs.shown_calendars = vec!["fx-cal-eng".to_owned()];
+    s.m.write().prefs.shown_calendars = vec!["fx-cal-eng".to_owned()];
     s.ui.cal.view = view;
     s.show_view(teams_model::AppView::Calendar);
     s.load_calendar();
-    let generation = s.m.calendar.load_gen;
+    let generation = s.m.read().calendar.load_gen;
     s.on_calendars(generation, "", "", Ok(calendars()));
     s.on_own_events(generation, Ok(own_events()));
     s.on_shared_events(generation, Ok(shared_events()));
@@ -212,13 +212,13 @@ pub fn calendar_folded(s: &mut Teams) {
     for i in 0..8 {
         events.push(all_day(&format!("fx-ev-trip-{i}"), &format!("Fixture trip {i}"), today() - Duration::days(1), 2));
     }
-    s.m.calendar.own = events;
+    s.m.write().calendar.own = events;
     s.merge_events();
 }
 
 pub fn calendar_drag(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
-    let e = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-pairing").cloned();
+    let e = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-pairing").cloned();
     if let Some(mut drag) = e.and_then(|e| CalDrag::carry(&e, 10 * 60)) {
         drag.follow(today() - Duration::days(2), 3, 15 * 60);
         s.ui.cal.drag = Some(drag);
@@ -235,7 +235,8 @@ pub fn calendar_blocking(s: &mut Teams) {
 pub fn event_flyout(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
     s.on_event_detail(Ok(customer_detail()));
-    if let Some(e) = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned() {
+    let found = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned();
+    if let Some(e) = found {
         s.ui.cal.press = Some(crate::calendar::Press { key: "evb-fx-ev-customer".to_owned(), x: 20.0, y: 14.0 });
         s.open_event_flyout(e, "evb-fx-ev-customer");
     }
@@ -244,14 +245,16 @@ pub fn event_flyout(s: &mut Teams) {
 pub fn event_modal(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
     s.on_event_detail(Ok(customer_detail()));
-    if let Some(e) = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned() {
+    let found = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned();
+    if let Some(e) = found {
         s.open_event(e);
     }
 }
 
 pub fn event_menu(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
-    if let Some(e) = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-pairing").cloned() {
+    let found = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-pairing").cloned();
+    if let Some(e) = found {
         s.open_event_menu(e, (520.0, 420.0));
     }
 }

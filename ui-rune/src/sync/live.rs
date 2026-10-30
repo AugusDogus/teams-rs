@@ -23,7 +23,7 @@ impl Teams {
     /// change goes out at once; `force` says it as it stands, for the
     /// heartbeat. Only the live copy, once its push channel runs.
     pub fn report_activity(&mut self, force: bool) {
-        let active = self.m.prefs.always_active || self.user_present();
+        let active = self.m.read().prefs.always_active || self.user_present();
         let Backend::Online(online) = &mut self.svc.backend else { return };
         if online.role != Role::Live {
             return;
@@ -48,7 +48,7 @@ impl Teams {
         }
         let Some(epid) = online.push_endpoint.clone() else { return };
         // Busy while a call is up, as the GPUI app's heartbeat says.
-        let (availability, activity) = if self.m.call.call.is_some() { ("Busy", "InACall") } else { ("Available", "Available") };
+        let (availability, activity) = if self.m.read().call.call.is_some() { ("Busy", "InACall") } else { ("Available", "Available") };
         self.svc.spawn(
             move |client| async move { client.register_presence_endpoint(&epid, availability, activity).await },
             |s: &mut Teams, result, _| s.on_presence_endpoint(result),

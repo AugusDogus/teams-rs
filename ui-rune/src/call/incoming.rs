@@ -15,9 +15,10 @@ const NAME: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
 
 /// The card while a call rings.
 pub fn view(s: &Teams, t: &Look) -> Option<El> {
-    let ring = s.m.call.incoming.as_ref()?;
+    let m = s.m.read();
+    let ring = m.call.incoming.as_ref()?;
     let caller = ring.caller_mri.trim_start_matches("8:orgid:").to_owned();
-    let picture = s.m.media.picture(&Pic::Avatar(caller.clone()));
+    let picture = s.m.read().media.picture(&Pic::Avatar(caller.clone()));
     let button = |key: &str, label: &str, bg: Color, glyph: &'static Icon| {
         row()
             .key(key)

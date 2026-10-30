@@ -139,23 +139,25 @@ impl Teams {
     /// switch changed): the microphone's while it is on, the camera's
     /// while it is on.
     pub fn restart_preview(&mut self) {
-        let Some(pre) = self.m.call.prejoin.as_mut() else { return };
+        let mut g = self.m.write();
+        let m = &mut *g;
+        let Some(pre) = m.call.prejoin.as_mut() else { return };
         pre.preview = None;
         pre.video = None;
-        let Some(dialer) = self.m.call.dialer.as_ref() else { return };
+        let Some(dialer) = m.call.dialer.as_ref() else { return };
         let camera = pre.camera_on.then(|| (pre.camera_device.clone(), pre.background.clone()));
         pre.preview = dialer.preview(pre.mic_device.clone(), pre.mic_on, camera);
         if pre.camera_on
             && let Some(preview) = &pre.preview
         {
             let feed: Arc<dyn video::FrameFeed> = preview.clone();
-            pre.video = Some(video::Feed::start(feed, self.m.call.wake.clone()));
+            pre.video = Some(video::Feed::start(feed, m.call.wake.clone()));
         }
     }
 
     /// The microphone's switch.
     pub fn prejoin_toggle_mic(&mut self) {
-        if let Some(p) = self.m.call.prejoin.as_mut() {
+        if let Some(p) = self.m.write().call.prejoin.as_mut() {
             p.mic_on = !p.mic_on;
         }
         self.restart_preview();
@@ -163,17 +165,20 @@ impl Teams {
 
     /// The camera's switch (when there is a camera).
     pub fn prejoin_toggle_camera(&mut self) {
-        let Some(p) = self.m.call.prejoin.as_mut() else { return };
-        if p.devices.cameras.is_empty() {
-            return;
+        {
+            let mut m = self.m.write();
+            let Some(p) = m.call.prejoin.as_mut() else { return };
+            if p.devices.cameras.is_empty() {
+                return;
+            }
+            p.camera_on = !p.camera_on;
         }
-        p.camera_on = !p.camera_on;
         self.restart_preview();
     }
 
     /// A row's list opened, or closed when it was open.
     pub fn prejoin_toggle_picker(&mut self, which: DevicePicker) {
-        if let Some(p) = self.m.call.prejoin.as_mut() {
+        if let Some(p) = self.m.write().call.prejoin.as_mut() {
             p.picker = if p.picker == Some(which) { None } else { Some(which) };
         }
     }
@@ -181,18 +186,22 @@ impl Teams {
     /// An entry picked in a row's list (`None`: the default, or no
     /// background).
     pub fn prejoin_pick(&mut self, which: DevicePicker, id: Option<String>) {
-        let Some(p) = self.m.call.prejoin.as_mut() else { return };
-        p.picker = None;
-        match which {
-            DevicePicker::Mic => p.mic_device = id,
-            DevicePicker::Speaker => {
-                p.speaker_device = id;
-                return;
-            }
-            DevicePicker::Camera => p.camera_device = id,
-            DevicePicker::Background => {
-                self.choose_background_entry(id);
-                return;
+        {
+            let mut m = self.m.write();
+            let Some(p) = m.call.prejoin.as_mut() else { return };
+            p.picker = None;
+            match which {
+                DevicePicker::Mic => p.mic_device = id,
+                DevicePicker::Speaker => {
+                    p.speaker_device = id;
+                    return;
+                }
+                DevicePicker::Camera => p.camera_device = id,
+                DevicePicker::Background => {
+                    drop(m);
+                    self.choose_background_entry(id);
+                    return;
+                }
             }
         }
         self.restart_preview();
@@ -200,19 +209,28 @@ impl Teams {
 
     /// Escape on the screen: an open list closes, else the screen.
     pub fn prejoin_escape(&mut self) {
-        match self.m.call.prejoin.as_mut() {
-            Some(p) if p.picker.is_some() => p.picker = None,
-            Some(_) => self.cancel_prejoin(),
-            None => {}
+        let picker_open = {
+            let mut m = self.m.write();
+            match m.call.prejoin.as_mut() {
+                Some(p) if p.picker.is_some() => {
+                    p.picker = None;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !picker_open && self.m.read().call.prejoin.is_some() {
+            self.cancel_prejoin();
         }
     }
 }
 
 /// The screen over the window.
 pub fn view(s: &Teams, pre: &PreJoin, t: &Look) -> El {
-    let me = &s.m.me;
+    let m = s.m.read();
+    let me = &m.me;
     let face = {
-        let picture = s.m.media.picture(&Pic::Avatar(me.id.clone()));
+        let picture = s.m.read().media.picture(&Pic::Avatar(me.id.clone()));
         let ring = el().pin(Some(-5.0), Some(-5.0), Some(-5.0), Some(-5.0)).radius(41.0).border(2.0, t.accent).live_opacity(&pre.ring);
         el().size(72.0, 72.0).child(crate::avatar::person(&me.name, &me.id, picture.as_ref(), 72.0)).child(ring)
     };
@@ -304,7 +322,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look) -> El {
         // A press on the card closes an open list (that's for presses
         // elsewhere in it), and goes no further.
         .on_press(|s: &mut Teams| {
-            if let Some(p) = s.m.call.prejoin.as_mut() {
+            if let Some(p) = s.m.write().call.prejoin.as_mut() {
                 p.picker = None;
             }
         });
@@ -340,7 +358,7 @@ pub fn background_pill(s: &Teams, background: &Background, top: bool, t: &Look) 
     if *background == Background::Off {
         return None;
     }
-    let (words, color) = match s.m.call.background_status {
+    let (words, color) = match s.m.read().call.background_status {
         BackgroundStatus::Loading => ("Setting up the background…", t.text),
         BackgroundStatus::Failed => ("Background unavailable", t.danger),
         BackgroundStatus::Off | BackgroundStatus::Ready => return None,

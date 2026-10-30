@@ -72,7 +72,7 @@ fn the_cards_list_the_recordings_newest_first_with_their_transcripts() {
     assert!(card[1].ends_with("· 0:06 · 3 people"), "{card:?}");
     assert_eq!(status(&rt, DESIGN), "Transcript ready");
     assert_eq!(status(&rt, STANDUP), "No transcript yet");
-    assert!(rt.state.m.media.picture(&teams_rune::Pic::Local(rt.state.ui.recordings.root.join(DESIGN).join("share.png").to_string_lossy().into_owned())).is_some(), "the share's picture drawn");
+    assert!(rt.state.m.read().media.picture(&teams_rune::Pic::Local(rt.state.ui.recordings.root.join(DESIGN).join("share.png").to_string_lossy().into_owned())).is_some(), "the share's picture drawn");
 }
 
 #[test]
@@ -82,12 +82,12 @@ fn a_shares_picture_written_after_the_listing_shows_at_a_later_one() {
     let mut rt = shown(recordings());
     let root = rt.state.ui.recordings.root.clone();
     let pic = teams_rune::Pic::Local(root.join(STANDUP).join("share.png").to_string_lossy().into_owned());
-    assert!(rt.state.m.media.picture(&pic).is_none(), "no share yet");
+    assert!(rt.state.m.read().media.picture(&pic).is_none(), "no share yet");
     std::fs::copy(root.join(DESIGN).join("share.png"), root.join(STANDUP).join("share.png")).unwrap_or_else(|e| panic!("{e}"));
     ticks(&mut rt, 60);
-    rt.update(|s, _| s.m.media.wait_decoding());
+    rt.update(|s, _| s.m.read().media.wait_decoding());
     ticks(&mut rt, 1);
-    assert!(rt.state.m.media.picture(&pic).is_some(), "drawn once it is there");
+    assert!(rt.state.m.read().media.picture(&pic).is_some(), "drawn once it is there");
 }
 
 #[test]

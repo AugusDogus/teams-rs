@@ -14,7 +14,7 @@ const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
 
 fn shown() -> Runtime<Teams> {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     let mut rt = testing::runtime(s);
     settle(&mut rt);
@@ -100,7 +100,7 @@ fn typing_narrows_it_and_the_keys_move_the_highlight_and_open_it() {
     let chosen = keys[1].trim_start_matches("sr-c-").to_owned();
     key(&mut rt, Key::Enter);
     assert!(!rt.state.search_open() && rt.find("palette").is_none(), "Return runs it and closes the palette");
-    assert_eq!(rt.state.open_id(Pane::Main), Some(chosen.as_str()));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(chosen.as_str()));
     assert_eq!(rt.state.ui.palette.field.text, "", "closed, it starts empty next time");
 }
 
@@ -153,7 +153,7 @@ fn ctrl_n_finds_people_and_a_new_group_is_picked_into() {
     assert_eq!(people[0], "sr-p-fx-mira", "newest first, from the recent 1:1s");
     // Returning a person opens their 1:1 here.
     key(&mut rt, Key::Enter);
-    assert_eq!(rt.state.open_id(Pane::Main), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
 
     rt.update(|s, _| s.open_palette(SearchMode::NewGroup));
     settle(&mut rt);
@@ -212,7 +212,7 @@ fn people_and_messages_found_join_the_list_and_a_late_answer_is_dropped() {
     // The found message opens its chat.
     testing::tap(&mut rt, "sr-m-19:fx-release-train@thread.v2-1793184000001");
     settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main), Some("19:fx-release-train@thread.v2"));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-release-train@thread.v2"));
 }
 
 #[test]

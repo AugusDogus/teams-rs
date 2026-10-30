@@ -139,7 +139,7 @@ fn drag_rail(rt: &mut Runtime<Teams>, key: &str, fraction: f32) {
 #[test]
 fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     let mut s = testing::fixtures();
-    s.m.prefs.mic_device = Some(teams_rune::PreferredDevice { id: "fx-mic".into(), name: "Fixture Desk Microphone".into() });
+    s.m.write().prefs.mic_device = Some(teams_rune::PreferredDevice { id: "fx-mic".into(), name: "Fixture Desk Microphone".into() });
     if let Cache::Fixtures(files) = &mut s.svc.cache {
         let store = r#"{"agents":[{"client_id":"fx-a","client_name":"Fixture Agent","token_hash":"fx","linked_at":"2026-10-02T09:15:00Z"}]}"#;
         files.insert("mcp-auth.json".into(), store.into());
@@ -174,7 +174,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     press(&mut rt, Key::Down, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     let installed = rt.state.ui.settings.fonts.clone().unwrap_or_default();
-    assert_eq!(rt.state.m.prefs.ui_font.as_ref(), installed.first(), "the first font installed, picked");
+    assert_eq!(rt.state.m.read().prefs.ui_font.as_ref(), installed.first(), "the first font installed, picked");
     assert!(!rt.state.ui.settings.ui_font.open, "the list closed");
 
     tap(&mut rt, "settings-tab-calls");
@@ -217,7 +217,7 @@ fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
         tx.instant();
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.m.prefs.theme, ThemePreference::Light);
+    assert_eq!(rt.state.m.read().prefs.theme, ThemePreference::Light);
     assert!(teams_rune::look::Look::current().rev != dark_rev, "a new look");
     assert!(same(element(&rt, "sidebar-slot").fill, light.sidebar), "the sidebar");
     assert!(same(element(&rt, "main").fill, light.canvas), "the pane");
@@ -228,7 +228,7 @@ fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
     tap(&mut rt, "open-settings");
     tap(&mut rt, "settings-tab-appearance");
     tap(&mut rt, "scheme-dark");
-    assert_eq!(rt.state.m.prefs.theme, ThemePreference::Dark);
+    assert_eq!(rt.state.m.read().prefs.theme, ThemePreference::Dark);
     assert!(same(element(&rt, "settings-sidebar").fill, dark.sidebar), "the page itself, at once");
     tap(&mut rt, "settings-back");
     assert!(same(element(&rt, "sidebar-slot").fill, dark.sidebar) && same(lena_name(&rt), dark.text), "both dark on the first frame back");
@@ -237,7 +237,7 @@ fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
     tap(&mut rt, "open-settings");
     tap(&mut rt, "settings-tab-appearance");
     tap_shown(&mut rt, "orb-ember-dark");
-    assert_eq!(rt.state.m.prefs.dark_theme.as_deref(), Some("builtin:ember:dark"));
+    assert_eq!(rt.state.m.read().prefs.dark_theme.as_deref(), Some("builtin:ember:dark"));
     tap(&mut rt, "settings-back");
     let ember = model::theme_among(Some("builtin:ember:dark"), true, &[]);
     assert!(same(element(&rt, "sidebar-slot").fill, ember.sidebar) && same(lena_name(&rt), ember.text), "Ember's sidebar and text");
@@ -258,15 +258,15 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
         rt.frame(1.0 / 60.0);
         tap_shown(&mut rt, toggle.key());
     }
-    let p = &rt.state.m.prefs;
+    let p = rt.state.m.read().prefs.clone();
     assert!(!p.notifications && !p.composer_rich_text && !p.meeting_window && !p.anonymise_file_names && p.record_calls, "the switches flipped, in the window");
     assert!(p.streamer_mode, "streamer mode too, drawn here at once");
     assert!(p.mcp_server, "but not the server, which is teams-client's");
     tap(&mut rt, "settings-tab-appearance");
     drag_rail(&mut rt, "contrast", 0.5);
-    assert_eq!(rt.state.m.prefs.contrast, 125);
+    assert_eq!(rt.state.m.read().prefs.contrast, 125);
     drag_rail(&mut rt, "panel-animations", 0.0);
-    assert_eq!(rt.state.m.prefs.panel_animation_ms, 0);
+    assert_eq!(rt.state.m.read().prefs.panel_animation_ms, 0);
     tap_shown(&mut rt, "scheme-light");
     tap_shown(&mut rt, "orb-ocean-light");
     rt.update(|s, _| {
@@ -275,10 +275,10 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
         s.on_theme_file_picked(Ok(Some(theme_file.clone())));
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.m.prefs.imported_themes.len(), 1, "the theme imported, in the window");
-    let id = rt.state.m.prefs.imported_themes[0].id.clone();
+    assert_eq!(rt.state.m.read().prefs.imported_themes.len(), 1, "the theme imported, in the window");
+    let id = rt.state.m.read().prefs.imported_themes[0].id.clone();
     tap_shown(&mut rt, &format!("rm-{id}"));
-    assert!(rt.state.m.prefs.imported_themes.is_empty(), "and removed");
+    assert!(rt.state.m.read().prefs.imported_themes.is_empty(), "and removed");
     tap(&mut rt, "settings-back");
     rt.update(|s, _| s.toggle_theme());
     settle(&mut rt);
@@ -308,7 +308,7 @@ fn the_live_copy_saves_each_change_keeping_the_fields_it_doesnt_know() {
     rt.frame(1.0 / 60.0);
     rt.pointer_move(x + w, y + h / 2.0);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.m.prefs.contrast, 200, "applied as it drags");
+    assert_eq!(rt.state.m.read().prefs.contrast, 200, "applied as it drags");
     assert_eq!(dir.prefs()["contrast"], 100, "kept only when it lets go");
     rt.pointer_up(x + w, y + h / 2.0);
     rt.frame(1.0 / 60.0);
@@ -335,27 +335,27 @@ fn a_prefs_json_that_doesnt_read_is_never_written_over_even_live() {
     let dir = Dir::new("unreadable", Some(broken));
     let mut s = dir.window();
     s.svc.offline_mode = Mode::Live;
-    assert!(matches!(s.m.prefs_file, PrefsFile::Unreadable(_)));
+    assert!(matches!(s.m.read().prefs_file, PrefsFile::Unreadable(_)));
     let mut rt = review(s);
     assert_eq!(rt.state.prefs_keep(), Keep::ThisWindow(Unsaved::Unreadable));
     tap(&mut rt, "open-settings");
     assert!(rt.find("settings-session-note").is_some());
     tap(&mut rt, Toggle::Notifications.key());
-    assert!(!rt.state.m.prefs.notifications, "it applies here");
+    assert!(!rt.state.m.read().prefs.notifications, "it applies here");
     assert_eq!(std::fs::read(dir.0.join("prefs.json")).ok().as_deref(), Some(&broken[..]), "the file is as it was");
 
     // With none at all, the live copy's first change makes it.
     let dir = Dir::new("missing", None);
     let mut s = dir.window();
     s.svc.offline_mode = Mode::Live;
-    assert_eq!(s.m.prefs_file, PrefsFile::Missing);
+    assert_eq!(s.m.read().prefs_file, PrefsFile::Missing);
     let mut rt = review(s);
     tap(&mut rt, "open-settings");
     tap(&mut rt, "settings-tab-calls");
     assert!(!dir.0.join("prefs.json").exists(), "nothing written until something changes");
     tap(&mut rt, Toggle::RecordCalls.key());
     assert_eq!(dir.prefs()["record_calls"], true);
-    assert_eq!(rt.state.m.prefs_file, PrefsFile::Read);
+    assert_eq!(rt.state.m.read().prefs_file, PrefsFile::Read);
 }
 
 #[test]
@@ -363,11 +363,11 @@ fn streamer_mode_applies_here_and_the_mcp_server_stays_as_it_was_with_a_notice()
     let mut rt = review(fixtures());
     tap(&mut rt, "open-settings");
     tap_shown(&mut rt, Toggle::StreamerMode.key());
-    assert!(rt.state.m.prefs.streamer_mode, "streamer mode is drawn in this copy, so the switch turns it on");
+    assert!(rt.state.m.read().prefs.streamer_mode, "streamer mode is drawn in this copy, so the switch turns it on");
     assert!(teams_rune::look::Look::current().streamer, "the window's look draws it from the next frame");
     tap(&mut rt, "settings-tab-agents");
     tap(&mut rt, Toggle::McpServer.key());
-    assert!(rt.state.m.prefs.mcp_server, "the server is teams-client's");
+    assert!(rt.state.m.read().prefs.mcp_server, "the server is teams-client's");
     assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("The MCP server is teams-client's")));
 }
 
@@ -378,9 +378,9 @@ fn the_composer_and_read_receipt_switches_take_effect_here() {
     tap_shown(&mut rt, Toggle::RichText.key());
     assert!(!rt.state.composer_rich(), "the composer is plain");
     tap_shown(&mut rt, Toggle::ReadReceipts.key());
-    assert!(!rt.state.m.prefs.read_receipts);
+    assert!(!rt.state.m.read().prefs.read_receipts);
     tap_shown(&mut rt, Toggle::ReadReceipts.key());
-    let sent = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.net.read_sent);
+    let sent = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.net.read_sent);
     assert_eq!(sent, Some(1_793_185_380_031), "back on, the open chat is marked read to its newest");
 }
 
@@ -421,9 +421,9 @@ fn the_add_theme_dialog_imports_a_file_lists_open_vsx_and_closes_on_escape() {
         tx.instant();
     });
     rt.frame(1.0 / 60.0);
-    let imported = rt.state.m.prefs.imported_themes.first().cloned().unwrap_or_else(|| panic!("imported"));
+    let imported = rt.state.m.read().prefs.imported_themes.first().cloned().unwrap_or_else(|| panic!("imported"));
     assert_eq!(imported.name, "Fixture Ember");
-    assert_eq!(rt.state.m.prefs.dark_theme.as_ref(), Some(&imported.id));
+    assert_eq!(rt.state.m.read().prefs.dark_theme.as_ref(), Some(&imported.id));
     assert!(rt.state.ui.layers.add_theme_dialog.is_none(), "the dialog closed");
     let drawn = model::Theme::from_palette(&imported.colors, true);
     assert!(same(element(&rt, "settings-sidebar").fill, drawn.sidebar), "drawn in the imported theme");

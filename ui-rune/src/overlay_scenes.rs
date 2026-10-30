@@ -20,14 +20,14 @@ const LENA_LAST: &str = "1793185380031";
 /// a few of them present.
 fn base() -> Teams {
     let mut s = crate::scenes::fixtures();
-    s.m.me = crate::testing::fixture_me();
+    s.m.write().me = crate::testing::fixture_me();
     for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
-        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+        s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     for (id, availability) in [("fx-lena", "Available"), ("fx-sam", "Busy"), ("fx-mira", "Away")] {
-        s.m.people.presence.insert(id.to_owned(), availability.to_owned());
+        s.m.write().people.presence.insert(id.to_owned(), availability.to_owned());
     }
-    s.m.people.mine = Some("Available".to_owned());
+    s.m.write().people.mine = Some("Available".to_owned());
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s
 }
@@ -74,8 +74,8 @@ pub fn members(s: &mut Teams) {
 /// My presence's menu, its status submenu out.
 pub fn presence_menu(s: &mut Teams) {
     *s = base();
-    s.m.people.my_note = Some("Heads down on the spacing tokens".to_owned());
-    s.m.people.my_location = Some("Remote".to_owned());
+    s.m.write().people.my_note = Some("Heads down on the spacing tokens".to_owned());
+    s.m.write().people.my_location = Some("Remote".to_owned());
     s.ui.layers.presence_menu = Some(PresenceMenu { sub: Some(PresenceSub::Status), editing: false });
 }
 
@@ -102,7 +102,7 @@ pub fn profile_loading(s: &mut Teams) {
 pub fn org(s: &mut Teams) {
     *s = base();
     s.on_people_card("fx-lena", Ok(lena_card()));
-    s.m.cards.orgs.insert("fx-lena".to_owned(), lena_org());
+    s.m.write().cards.orgs.insert("fx-lena".to_owned(), lena_org());
     s.open_org_modal("fx-lena", "Lena Hoffmann", OrgTab::Organization);
 }
 

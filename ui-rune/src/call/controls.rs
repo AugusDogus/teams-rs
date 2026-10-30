@@ -80,12 +80,13 @@ impl CallPopover {
 
 impl Teams {
     fn link(&self) -> Option<Arc<dyn CallLink>> {
-        self.m.call.call.as_ref().map(|c| c.link.clone())
+        self.m.read().call.call.as_ref().map(|c| c.link.clone())
     }
 
     /// Mute or unmute.
     pub fn toggle_mute(&mut self) {
-        let Some(call) = self.m.call.call.as_mut() else { return };
+        let mut m = self.m.write();
+        let Some(call) = m.call.call.as_mut() else { return };
         call.muted = !call.muted;
         call.link.set_muted(call.muted);
     }
@@ -95,9 +96,12 @@ impl Teams {
     /// opens it, and takes it back when the camera goes off.
     pub fn toggle_camera(&mut self) {
         let background = self.camera_background();
-        let Some(call) = self.m.call.call.as_mut() else { return };
-        call.camera = !call.camera;
-        let on = call.camera;
+        let on = {
+            let mut m = self.m.write();
+            let Some(call) = m.call.call.as_mut() else { return };
+            call.camera = !call.camera;
+            call.camera
+        };
         if matches!(self.ui.call.popover, Some(CallPopover::Video(_))) {
             self.ui.call.popover = Some(CallPopover::Video(None));
         }
@@ -114,17 +118,20 @@ impl Teams {
 
     /// A private look through the camera, under the chosen background.
     fn panel_preview(&self) -> Option<(Arc<dyn Preview>, video::Feed)> {
-        let call = self.m.call.call.as_ref()?;
-        let preview = self.m.call.dialer.as_ref()?.preview(None, false, Some((call.camera_device.clone(), self.camera_background())))?;
+        let background = self.camera_background();
+        let m = self.m.read();
+        let call = m.call.call.as_ref()?;
+        let preview = m.call.dialer.as_ref()?.preview(None, false, Some((call.camera_device.clone(), background)))?;
         let feed: Arc<dyn video::FrameFeed> = preview.clone();
-        Some((preview, video::Feed::start(feed, self.m.call.wake.clone())))
+        Some((preview, video::Feed::start(feed, m.call.wake.clone())))
     }
 
     /// Start sharing the screen (the desktop's picker chooses the source),
     /// or stop.
     pub fn toggle_share(&mut self) {
         let now = self.ui.clock.now();
-        let Some(call) = self.m.call.call.as_mut() else { return };
+        let mut m = self.m.write();
+        let Some(call) = m.call.call.as_mut() else { return };
         call.sharing = !call.sharing;
         call.share_asked = Some(now);
         call.link.set_screen_share(call.sharing);
@@ -133,9 +140,11 @@ impl Teams {
     /// Send a reaction, and float it over the stage for a moment.
     pub fn react_on_call(&mut self, name: &str) {
         let until = self.ui.clock.now() + REACTION_SHOWN;
-        let Some(call) = self.m.call.call.as_mut() else { return };
+        let mut m = self.m.write();
+        let Some(call) = m.call.call.as_mut() else { return };
         call.link.react(name);
         call.reaction = Some((name.to_owned(), until));
+        drop(m);
         self.ui.call.popover = None;
     }
 
@@ -146,11 +155,11 @@ impl Teams {
             return;
         }
         self.ui.call.popover = match which {
-            "devices" => Some(CallPopover::Devices(self.m.call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default())),
+            "devices" => Some(CallPopover::Devices(self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default())),
             "camera" => Some(CallPopover::Camera),
             "reactions" => Some(CallPopover::Reactions),
             "video" => {
-                let sending = self.m.call.call.as_ref().is_some_and(|c| c.camera);
+                let sending = self.m.read().call.call.as_ref().is_some_and(|c| c.camera);
                 Some(CallPopover::Video(if sending { None } else { self.panel_preview() }))
             }
             _ => None,
@@ -165,19 +174,24 @@ impl Teams {
     /// A device picked from the microphone's menu.
     pub fn pick_call_device(&mut self, which: DevicePicker, id: Option<String>) {
         self.ui.call.popover = None;
-        let Some(call) = self.m.call.call.as_mut() else { return };
+        if self.m.read().call.call.is_none() {
+            return;
+        }
+        if which == DevicePicker::Background {
+            self.choose_background_entry(id);
+            return;
+        }
+        let mut m = self.m.write();
+        let m = &mut *m;
+        let Some(call) = m.call.call.as_mut() else { return };
         match which {
             DevicePicker::Mic => call.mic = id.clone(),
             DevicePicker::Speaker => call.speaker = id.clone(),
-            DevicePicker::Camera => return,
-            DevicePicker::Background => {
-                self.choose_background_entry(id);
-                return;
-            }
+            DevicePicker::Camera | DevicePicker::Background => return,
         }
         call.link.set_devices(call.mic.clone(), call.speaker.clone());
         // The next call placed to us is answered on them too.
-        (self.m.call.mic_device, self.m.call.speaker_device) = (call.mic.clone(), call.speaker.clone());
+        (m.call.mic_device, m.call.speaker_device) = (call.mic.clone(), call.speaker.clone());
     }
 
     /// A background entry picked, on the pre-join screen or in a call:
@@ -201,9 +215,9 @@ impl Teams {
             self.hold("Setting up the camera's background", crate::notice::Held::NotYet);
             return;
         }
-        self.m.prefs.camera_background = background.clone();
+        self.m.write().prefs.camera_background = background.clone();
         self.prefs_changed();
-        if let Some(p) = self.m.call.prejoin.as_mut() {
+        if let Some(p) = self.m.write().call.prejoin.as_mut() {
             p.background = background.clone();
             if let Some(preview) = &p.preview {
                 preview.set_background(background.clone());
@@ -243,7 +257,7 @@ impl Teams {
         self.ui.call.side = Some(side);
         match side {
             CallSide::Chat => {
-                if let Some(call) = self.m.call.call.as_mut() {
+                if let Some(call) = self.m.write().call.call.as_mut() {
                     call.chat_unseen = 0;
                 }
                 self.open_call_chat();
@@ -256,7 +270,8 @@ impl Teams {
     /// The conversation a call's chat is: a direct call's 1:1 chat, or the
     /// meeting's thread once the call knows it.
     pub fn call_chat_conv(&self) -> Option<String> {
-        let call = self.m.call.call.as_ref()?;
+        let m = self.m.read();
+        let call = m.call.call.as_ref()?;
         call.chat_direct.clone().or_else(|| call.link.thread_id())
     }
 
@@ -268,7 +283,7 @@ impl Teams {
 
     /// The drag ended: the width is kept as a setting is.
     pub fn call_side_drag_ended(&mut self) {
-        self.m.prefs.call_panel_w = self.ui.call.panel_w;
+        self.m.write().prefs.call_panel_w = self.ui.call.panel_w;
         self.prefs_changed();
     }
 
@@ -276,12 +291,12 @@ impl Teams {
     /// Shift): M mutes, O turns the camera, H hangs up; and on the
     /// pre-join screen Enter joins. Whether `ev` was one.
     pub fn call_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.m.call.prejoin.is_some() && ev.key == Key::Enter && !ev.mods.shift && !ev.mods.cmd && !ev.mods.alt {
+        if self.m.read().call.prejoin.is_some() && ev.key == Key::Enter && !ev.mods.shift && !ev.mods.cmd && !ev.mods.alt {
             self.join_from_prejoin();
             tx.instant();
             return true;
         }
-        if self.m.call.call.is_none() || !ev.mods.shift || ev.mods.alt {
+        if self.m.read().call.call.is_none() || !ev.mods.shift || ev.mods.alt {
             return false;
         }
         let Some(c) = ['m', 'o', 'h'].into_iter().find(|&c| shifted_command(ev, c)) else { return false };

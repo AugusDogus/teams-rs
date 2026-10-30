@@ -67,7 +67,7 @@ pub fn controls(s: &Teams, t: &Look) -> El {
         .child(icon(&icons::PLUS, 13.0).color(t.secondary))
         .child(text("New").font(ts(12.5, 400.0)).color(t.secondary))
         .on_press(|s: &mut Teams| s.open_new_event());
-    let list = (!s.m.calendar.calendars.is_empty()).then(|| {
+    let list = (!s.m.read().calendar.calendars.is_empty()).then(|| {
         let b = col()
             .key("cal-list")
             .size(26.0, 26.0)

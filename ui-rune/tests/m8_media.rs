@@ -31,7 +31,7 @@ fn within(rt: &Runtime<Teams>, key: &str) -> Vec<ElementInfo> {
 /// are decoded.
 fn arrives(rt: &mut Runtime<Teams>, pic: Pic, bytes: Vec<u8>) {
     rt.update_if(move |s, _| s.on_picture(&pic, Ok(Some(bytes))));
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     rt.frame(1.0 / 60.0);
 }
 
@@ -46,7 +46,7 @@ fn frames(rt: &mut Runtime<Teams>, seconds: f64) {
 /// can be scrolled out of view.
 fn notes_then_fillers() -> Teams {
     let mut s = notes();
-    if let Some(conv) = s.m.panes[0].conv.as_mut()
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut()
         && let History::Known(messages) = &mut conv.history
     {
         let template = messages[3].clone();
@@ -57,7 +57,7 @@ fn notes_then_fillers() -> Teams {
             messages.push(m);
         }
     }
-    s.m.panes[0].rev += 1;
+    s.m.write().panes[0].rev += 1;
     s
 }
 
@@ -70,7 +70,7 @@ fn a_gif_plays_on_the_poll_clock_while_in_view_and_stops_once_scrolled_out() {
     rt.update(|s, _| s.ui.focused = true);
     let gif = Pic::Remote(NOTES_GIF.to_owned());
     arrives(&mut rt, gif.clone(), art::animated_gif("fx-t", 240, 160, 4, 100));
-    assert_eq!(rt.state.m.media.anims.frame(&gif), Some(0), "its frames came, the first shown");
+    assert_eq!(rt.state.m.read().media.anims.frame(&gif), Some(0), "its frames came, the first shown");
     let drawn = within(&rt, &format!("m-{GIF_ROW}")).into_iter().find(|e| e.key.as_deref() == Some("pic0")).map(|e| e.role);
     assert_eq!(drawn.as_deref(), Some("image"));
 
@@ -78,7 +78,7 @@ fn a_gif_plays_on_the_poll_clock_while_in_view_and_stops_once_scrolled_out() {
     let mut seen = Vec::new();
     for _ in 0..30 {
         rt.frame(1.0 / 60.0);
-        seen.push(rt.state.m.media.anims.frame(&gif).unwrap_or(usize::MAX));
+        seen.push(rt.state.m.read().media.anims.frame(&gif).unwrap_or(usize::MAX));
     }
     seen.dedup();
     assert!(seen.len() >= 4 && seen.windows(2).all(|w| w[1] == (w[0] + 1) % 4), "it steps a frame at a time: {seen:?}");
@@ -87,22 +87,22 @@ fn a_gif_plays_on_the_poll_clock_while_in_view_and_stops_once_scrolled_out() {
     // Out of focus it holds its frame.
     rt.update(|s, _| s.ui.focused = false);
     rt.frame(1.0 / 60.0);
-    let held = rt.state.m.media.anims.frame(&gif);
+    let held = rt.state.m.read().media.anims.frame(&gif);
     frames(&mut rt, 0.5);
-    assert_eq!(rt.state.m.media.anims.frame(&gif), held, "not playing while the window hasn't the focus");
+    assert_eq!(rt.state.m.read().media.anims.frame(&gif), held, "not playing while the window hasn't the focus");
     rt.update(|s, _| s.ui.focused = true);
     frames(&mut rt, 0.25);
-    assert_ne!(rt.state.m.media.anims.frame(&gif), held, "and goes on once it has");
+    assert_ne!(rt.state.m.read().media.anims.frame(&gif), held, "and goes on once it has");
 
     // Scrolled to the newest, far below: it stops, and nothing wakes the
     // window for it.
     rt.update(|_, tx| tx.scroll_to_bottom_instant("pane-main/transcript"));
     settle(&mut rt);
     assert!(!testing::keys(&rt, "m-").contains(&format!("m-{GIF_ROW}")), "the GIF's row is out of view");
-    let at = rt.state.m.media.anims.frame(&gif);
+    let at = rt.state.m.read().media.anims.frame(&gif);
     frames(&mut rt, 1.0);
-    assert_eq!(rt.state.m.media.anims.frame(&gif), at, "it doesn't step out of view");
-    assert!(!rt.state.m.media.anims.any_in_view());
+    assert_eq!(rt.state.m.read().media.anims.frame(&gif), at, "it doesn't step out of view");
+    assert!(!rt.state.m.read().media.anims.any_in_view());
     assert_eq!(rt.wake_deadline(), None, "nothing is due: the window idles");
 }
 
@@ -116,16 +116,16 @@ fn a_gif_stops_while_another_view_hides_the_transcript_and_plays_on_return() {
     let gif = Pic::Remote(NOTES_GIF.to_owned());
     arrives(&mut rt, gif.clone(), art::animated_gif("fx-t", 240, 160, 4, 100));
     frames(&mut rt, 0.25);
-    assert!(rt.state.m.media.anims.any_in_view(), "playing in the chat");
+    assert!(rt.state.m.read().media.anims.any_in_view(), "playing in the chat");
 
     // The calendar: the transcript isn't drawn, so nothing plays, and
     // nothing wakes the window for it.
     rt.update(|s, _| s.show_view(teams_model::AppView::Calendar));
     settle(&mut rt);
-    let held = rt.state.m.media.anims.frame(&gif);
+    let held = rt.state.m.read().media.anims.frame(&gif);
     frames(&mut rt, 1.0);
-    assert_eq!(rt.state.m.media.anims.frame(&gif), held, "it doesn't step behind the calendar");
-    assert!(!rt.state.m.media.anims.any_in_view());
+    assert_eq!(rt.state.m.read().media.anims.frame(&gif), held, "it doesn't step behind the calendar");
+    assert!(!rt.state.m.read().media.anims.any_in_view());
     // Nothing wakes the window for the GIF; the calendar's now line asks
     // for its next minute, and nothing sooner.
     assert!(rt.wake_deadline().is_none_or(|d| d > 30.0), "the window idles: {:?}", rt.wake_deadline());
@@ -133,8 +133,8 @@ fn a_gif_stops_while_another_view_hides_the_transcript_and_plays_on_return() {
     // Back to the chat, it plays again.
     rt.update(|s, _| s.show_view(teams_model::AppView::Chat));
     frames(&mut rt, 0.25);
-    assert!(rt.state.m.media.anims.any_in_view());
-    assert_ne!(rt.state.m.media.anims.frame(&gif), held, "and steps");
+    assert!(rt.state.m.read().media.anims.any_in_view());
+    assert_ne!(rt.state.m.read().media.anims.frame(&gif), held, "and steps");
 }
 
 #[test]
@@ -149,41 +149,41 @@ fn a_gif_stops_under_the_files_tab_and_once_its_thread_closes() {
     let gif = Pic::Remote(NOTES_GIF.to_owned());
     arrives(&mut rt, gif.clone(), art::animated_gif("fx-t", 240, 160, 4, 100));
     frames(&mut rt, 0.25);
-    assert!(rt.state.m.media.anims.any_in_view(), "playing in the chat");
+    assert!(rt.state.m.read().media.anims.any_in_view(), "playing in the chat");
     rt.update(|s, _| {
         s.ui.files = Some(teams_rune::FilesPanel { channel_id: "48:notes".to_owned(), drive_id: None, path: Vec::new(), entries: Vec::new(), listing: teams_rune::Listing::Listed })
     });
     settle(&mut rt);
-    let held = rt.state.m.media.anims.frame(&gif);
+    let held = rt.state.m.read().media.anims.frame(&gif);
     frames(&mut rt, 1.0);
-    assert_eq!(rt.state.m.media.anims.frame(&gif), held, "it doesn't step under the tab");
-    assert!(!rt.state.m.media.anims.any_in_view());
+    assert_eq!(rt.state.m.read().media.anims.frame(&gif), held, "it doesn't step under the tab");
+    assert!(!rt.state.m.read().media.anims.any_in_view());
     assert_eq!(rt.wake_deadline(), None, "nothing wakes the window for it");
     rt.update(|s, _| s.ui.files = None);
     frames(&mut rt, 0.25);
-    assert!(rt.state.m.media.anims.any_in_view(), "playing again");
-    assert_ne!(rt.state.m.media.anims.frame(&gif), held, "and steps");
+    assert!(rt.state.m.read().media.anims.any_in_view(), "playing again");
+    assert_ne!(rt.state.m.read().media.anims.frame(&gif), held, "and steps");
 
     // A thread holding the GIF, closed: it stops.
-    let gif_message = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == GIF_ROW).cloned()).expect("the GIF's message");
+    let gif_message = rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == GIF_ROW).cloned()).expect("the GIF's message");
     let mut s = testing::thread();
-    if let Some(conv) = s.m.panes[teams_rune::Pane::Thread.ix()].conv.as_mut()
+    if let Some(conv) = s.m.write().panes[teams_rune::Pane::Thread.ix()].conv.as_mut()
         && let History::Known(messages) = &mut conv.history
     {
         messages.push(gif_message);
     }
-    s.m.panes[teams_rune::Pane::Thread.ix()].rev += 1;
+    s.m.write().panes[teams_rune::Pane::Thread.ix()].rev += 1;
     let mut rt = shown(s);
     rt.update(|s, _| s.ui.focused = true);
     arrives(&mut rt, gif.clone(), art::animated_gif("fx-t", 240, 160, 4, 100));
     frames(&mut rt, 0.25);
-    assert!(rt.state.m.media.anims.any_in_view(), "playing in the thread");
+    assert!(rt.state.m.read().media.anims.any_in_view(), "playing in the thread");
     rt.update(|s, _| s.close_thread());
     settle(&mut rt);
-    let held = rt.state.m.media.anims.frame(&gif);
+    let held = rt.state.m.read().media.anims.frame(&gif);
     frames(&mut rt, 1.0);
-    assert_eq!(rt.state.m.media.anims.frame(&gif), held, "it doesn't step once the thread is closed");
-    assert!(!rt.state.m.media.anims.any_in_view());
+    assert_eq!(rt.state.m.read().media.anims.frame(&gif), held, "it doesn't step once the thread is closed");
+    assert!(!rt.state.m.read().media.anims.any_in_view());
 }
 
 #[test]
@@ -191,18 +191,18 @@ fn a_lone_emoji_plays_its_strip_in_its_slot() {
     let mut rt = shown(notes());
     rt.update(|s, _| s.ui.focused = true);
     let pic = Pic::Emoji("laugh".to_owned());
-    assert!(!rt.state.m.media.anims.want_strip(&pic), "its strip was asked for when its row came into view");
+    assert!(!rt.state.m.write().media.anims.want_strip(&pic), "its strip was asked for when its row came into view");
     rt.update_if(move |s, _| {
-        s.m.media.strip_fetched(&Pic::Emoji("laugh".to_owned()), Ok(art::emoji_strip(40, 6)));
+        s.m.write().media.strip_fetched(&Pic::Emoji("laugh".to_owned()), Ok(art::emoji_strip(40, 6)));
         false
     });
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     rt.frame(1.0 / 60.0);
     let slot = within(&rt, &format!("m-{EMOJI_ROW}")).into_iter().find(|e| e.key.as_deref() == Some("emoji-art")).map(|e| (e.role, e.rect));
     assert_eq!(slot.map(|(role, r)| (role, r[2], r[3])), Some(("image", 40.0, 40.0)), "in its 40 pt slot");
-    let first = rt.state.m.media.anims.frame(&pic);
+    let first = rt.state.m.read().media.anims.frame(&pic);
     frames(&mut rt, 0.1);
-    assert_ne!(rt.state.m.media.anims.frame(&pic), first, "40 ms a frame");
+    assert_ne!(rt.state.m.read().media.anims.frame(&pic), first, "40 ms a frame");
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn copy_image_puts_the_picture_on_the_clipboard_from_its_menu() {
     assert!(picture.is_ok_and(|p| p.write_to(&mut jpeg, image::ImageFormat::Jpeg).is_ok()));
     let bytes = jpeg.into_inner();
     rt.update_if(move |s, _| s.on_image_for_copy("fx-img-1", Ok((bytes, true))));
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     settle(&mut rt);
     let copied = clipboard.content().and_then(|c| c.image().map(|i| (i.size(), i.png().starts_with(b"\x89PNG"))));
     assert_eq!(copied, Some(((300, 150), true)));
@@ -284,7 +284,7 @@ fn a_link_preview_is_a_card_and_ours_loses_it_by_its_cross_in_the_notes_chat_onl
     let texts: Vec<String> = card.iter().filter_map(|e| e.text.clone()).collect();
     assert!(texts.iter().any(|t| t == "Fixture offsite agenda") && texts.iter().any(|t| t == "example.com"), "{texts:?}");
     let thumb = Pic::LinkThumb("https://www.example.com/offsite.png".to_owned());
-    assert!(rt.state.m.media.holds(&thumb), "its picture is asked for");
+    assert!(rt.state.m.read().media.holds(&thumb), "its picture is asked for");
     arrives(&mut rt, thumb, art::landscape("fx-offsite", 720, 320));
     settle(&mut rt);
     let link = within(&rt, &format!("m-{LINK_ROW}")).into_iter().find(|e| e.key.as_deref() == Some("link-0")).map(|e| e.rect);
@@ -298,15 +298,15 @@ fn a_link_preview_is_a_card_and_ours_loses_it_by_its_cross_in_the_notes_chat_onl
     settle(&mut rt);
     tap(&mut rt, "link-x-0");
     settle(&mut rt);
-    let m = |rt: &Runtime<Teams>| rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == LINK_ROW).cloned());
+    let m = |rt: &Runtime<Teams>| rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == LINK_ROW).cloned());
     assert_eq!(m(&rt).map(|m| m.links.len()), Some(0), "the card goes");
     let raw: Option<serde_json::Value> = m(&rt).and_then(|m| serde_json::from_str(m.links_raw.as_deref()?).ok());
     assert_eq!(raw.map(|r| r[0]["previewenabled"].clone()), Some(serde_json::Value::Bool(false)), "the property goes back with it turned off");
 
     // Elsewhere nothing changes, and the toast says why.
     let mut s = showcase();
-    s.m.me = testing::fixture_me();
-    if let Some(conv) = s.m.panes[0].conv.as_mut()
+    s.m.write().me = testing::fixture_me();
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut()
         && let History::Known(messages) = &mut conv.history
         && let Some(ours) = messages.iter_mut().find(|m| m.from_me)
     {
@@ -314,12 +314,12 @@ fn a_link_preview_is_a_card_and_ours_loses_it_by_its_cross_in_the_notes_chat_onl
         ours.links_raw = Some(r#"[{"url":"https://www.example.com/x"}]"#.into());
     }
     let mut rt = shown(s);
-    let ours = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.from_me).map(|m| m.id.clone())).unwrap_or_default();
+    let ours = rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.from_me).map(|m| m.id.clone())).unwrap_or_default();
     rt.update(|_, tx| tx.scroll_into_view(format!("m-{ours}")));
     settle(&mut rt);
     tap(&mut rt, "link-x-0");
     settle(&mut rt);
-    let left = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == ours).map(|m| m.links.len()));
+    let left = rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == ours).map(|m| m.links.len()));
     assert_eq!(left, Some(1), "nothing changed");
     assert!(rt.state.notice_text().is_some_and(|t| t.starts_with("Preview not removed")), "{:?}", rt.state.notice_text());
 }

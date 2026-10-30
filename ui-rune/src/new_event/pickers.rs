@@ -95,7 +95,7 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
         }
         EventPicker::Category => {
             let mut list = col().padding(4.0).w(220.0).child(item("ev-cat-none".into(), "None".into(), draft.category.is_none(), &t, |d| d.category = None));
-            match &s.m.calendar.categories {
+            match &s.m.read().calendar.categories {
                 Some(categories) => {
                     for (name, preset) in categories {
                         let color = match ne::category_hue(preset) {
@@ -144,7 +144,7 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
         }
         EventPicker::Calendar => {
             let mut list = col().padding(4.0).w(280.0);
-            let cals = &s.m.calendar.calendars;
+            let cals = &s.m.read().calendar.calendars;
             if cals.is_empty() {
                 list = list.child(col().px(10.0).py(6.0).child(text("Loading calendars…").font(ts(12.5, 400.0)).color(t.tertiary)));
             }
