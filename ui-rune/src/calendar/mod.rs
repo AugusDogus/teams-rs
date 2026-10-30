@@ -10,31 +10,33 @@
 //! are (`Teams::prefs_changed`: saved by the live copy, else for the
 //! window's life).
 //!
-//! The grid's geometry, the lanes and the gestures as minutes are
-//! `teams_model::calendar`'s, which the GPUI app draws from too.
+//! The days shown are drawn at once when they were seen before and
+//! fetched fresh behind, the ranges the arrows lead to fetched ahead one
+//! at a time (`fetch.rs`). The grid's geometry, the lanes, the cards'
+//! rows and tints, the gestures as minutes and each range's events as
+//! last fetched are `teams_model::calendar`'s, which the GPUI app draws
+//! from too.
 
 mod card;
 pub mod event;
+mod fetch;
 mod grid;
 mod hatch;
-mod load;
 mod month;
 pub mod toolbar;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime, Utc};
 use rune::{Cx, El, Tx};
-use teams_core::api::TeamsClient;
 use teams_core::api::models::{GraphCalendar, GraphEvent, WorkingHours};
 use teams_model::EventVm;
 use teams_model::activity::MeetingRef;
-use teams_model::calendar::{self as cal, CalDrag, CalView};
-use teams_model::vm::{build_event, build_event_from_graph};
+use teams_model::calendar::{self as cal, CalCache, CalDrag, CalView};
+use teams_model::vm::build_event_from_graph;
 
 pub use event::{CalendarsMenu, EventFlyout, EventMenu, EventModal};
-pub use load::CalLoad;
+pub use fetch::Fetched;
 
 use crate::state::Teams;
 use crate::timers::Timer;
@@ -69,9 +71,9 @@ pub struct CalModel {
     /// The working week from Outlook's settings, asked for once.
     pub work: Option<WorkingHours>,
     pub work_asked: bool,
-    /// The load under way (both halves taken together), and the newest's
-    /// generation.
-    pub load: Option<CalLoad>,
+    /// Each range's events as last fetched, and the range whose events
+    /// the grid holds; the newest fetch's generation.
+    pub cache: CalCache,
     pub load_gen: u32,
     /// The event whose answer is on its way.
     pub responding: Option<String>,
@@ -192,15 +194,6 @@ impl CalUi {
     pub fn range(&self) -> (NaiveDate, NaiveDate) {
         self.view.range(self.anchor)
     }
-}
-
-/// `day`'s local midnight as RFC 3339 in UTC: the range's days are local,
-/// asked for from local midnight as the official client does (UTC
-/// midnight, the evening before here, would miss the range's last
-/// evening).
-fn local_midnight(d: NaiveDate) -> String {
-    let midnight = d.and_time(NaiveTime::MIN);
-    midnight.and_local_timezone(Local).single().map(|t| t.with_timezone(&Utc)).unwrap_or_else(|| midnight.and_utc()).to_rfc3339()
 }
 
 impl Teams {
@@ -325,117 +318,6 @@ impl Teams {
         c.mini_month = Some(cal::shift_month(current, forward));
     }
 
-    /// Ask for the days shown: the user's own calendar and the shared ones
-    /// together, the grid taking both at once when the last is in; the
-    /// working hours once. Offline nothing goes out.
-    pub fn load_calendar(&mut self) {
-        if !std::mem::replace(&mut self.m.write().calendar.work_asked, true) {
-            self.svc.spawn(|client| async move { client.working_hours().await }, |s: &mut Teams, result, _| s.on_working_hours(result));
-        }
-        let (first, end) = self.ui.cal.range();
-        let (start, end) = (local_midnight(first), local_midnight(end));
-        let generation = {
-            let c = &mut self.m.write().calendar;
-            c.load_gen = c.load_gen.wrapping_add(1);
-            let generation = c.load_gen;
-            c.load = Some(CalLoad { r#gen: generation, own: None, shared: None });
-            generation
-        };
-        let (s2, e2) = (start.clone(), end.clone());
-        self.svc.spawn(
-            move |client| async move { client.list_calendar(&s2, &e2).await.map(|events| events.into_iter().map(build_event).collect::<Vec<_>>()) },
-            move |s: &mut Teams, result, _| s.on_own_events(generation, result),
-        );
-        if self.m.read().calendar.calendars.is_empty() {
-            self.svc.spawn(|client| async move { client.graph_calendars().await }, move |s: &mut Teams, result, _| s.on_calendars(generation, &start, &end, result));
-        } else {
-            self.load_shared_calendars(generation, &start, &end);
-        }
-    }
-
-    /// The working week: the grid hatches the hours outside it.
-    pub fn on_working_hours(&mut self, result: anyhow::Result<WorkingHours>) -> bool {
-        match result {
-            Ok(hours) => {
-                self.m.write().calendar.work = Some(hours);
-                true
-            }
-            Err(e) => {
-                log::warn!("calendar: the working hours: {e:#}");
-                false
-            }
-        }
-    }
-
-    /// The calendars Graph shows: then the shared ones ticked for load `generation`.
-    pub fn on_calendars(&mut self, generation: u32, start: &str, end: &str, result: anyhow::Result<Vec<GraphCalendar>>) -> bool {
-        match result {
-            Ok(calendars) => {
-                self.m.write().calendar.calendars = calendars;
-                self.load_shared_calendars(generation, start, end);
-                true
-            }
-            Err(e) => {
-                log::warn!("calendar: the calendars: {e:#}");
-                self.cal_loaded(generation, None, Some(Vec::new()))
-            }
-        }
-    }
-
-    /// The ticked shared calendars' events for load `generation`, asked for all at
-    /// once; one that fails is left out.
-    fn load_shared_calendars(&mut self, generation: u32, start: &str, end: &str) {
-        let wanted: Vec<GraphCalendar> = self.m.read().calendar.calendars.iter().filter(|c| !c.is_default_calendar && cal::calendar_shown(c, &self.m.read().prefs.shown_calendars)).cloned().collect();
-        if wanted.is_empty() {
-            self.cal_loaded(generation, None, Some(Vec::new()));
-            return;
-        }
-        let (start, end) = (start.to_owned(), end.to_owned());
-        let went = self.svc.spawn(
-            move |client| async move { shared_events(client, wanted, start, end).await },
-            move |s: &mut Teams, events, _| s.on_shared_events(generation, Ok(events)),
-        );
-        if !went {
-            log::debug!("calendar: offline, the shared calendars stay as they are");
-        }
-    }
-
-    /// The user's own calendar's half of load `generation` (a failure keeps the
-    /// events shown).
-    pub fn on_own_events(&mut self, generation: u32, result: anyhow::Result<Vec<EventVm>>) -> bool {
-        let events = match result {
-            Ok(events) => events,
-            Err(e) => {
-                log::warn!("calendar: {e:#}");
-                self.m.read().calendar.own.clone()
-            }
-        };
-        self.cal_loaded(generation, Some(events), None)
-    }
-
-    /// The shared calendars' half of load `generation`.
-    pub fn on_shared_events(&mut self, generation: u32, result: anyhow::Result<Vec<EventVm>>) -> bool {
-        let events = result.unwrap_or_else(|_| self.m.read().calendar.shared.clone());
-        self.cal_loaded(generation, None, Some(events))
-    }
-
-    /// A half of load `generation` is in: the grid takes the load once both are,
-    /// the newest load only. Whether the events changed.
-    fn cal_loaded(&mut self, generation: u32, own: Option<Vec<EventVm>>, shared: Option<Vec<EventVm>>) -> bool {
-        {
-            let c = &mut self.m.write().calendar;
-            let Some(load) = c.load.as_mut().filter(|l| l.r#gen == generation) else { return false };
-            if !load.land(own, shared) {
-                return false;
-            }
-            let Some(load) = c.load.take() else { return false };
-            c.own = load.own.unwrap_or_default();
-            c.shared = load.shared.unwrap_or_default();
-        }
-        self.merge_events();
-        true
-    }
-
     /// The events drawn: the user's and the shared calendars' merged, and
     /// the organizers' pictures asked for.
     pub fn merge_events(&mut self) {
@@ -456,8 +338,8 @@ impl Teams {
     }
 
     /// Show or hide shared calendar `id` (the Calendars menu), kept as a
-    /// setting is (the GPUI app's saves prefs.json), and the days shown
-    /// load again.
+    /// setting is (the GPUI app's saves prefs.json): what is held is
+    /// dropped and the days shown load again.
     pub fn toggle_calendar(&mut self, id: &str) {
         let Some(c) = self.m.read().calendar.calendars.iter().find(|c| c.id == id).cloned() else { return };
         if c.is_default_calendar {
@@ -465,7 +347,7 @@ impl Teams {
         }
         cal::toggle_shown(&mut self.m.write().prefs.shown_calendars, &c);
         self.prefs_changed();
-        self.load_calendar();
+        self.calendar_changed();
     }
 
     /// The events of `day`, by start.
@@ -501,24 +383,6 @@ impl Teams {
             }
         }
     }
-}
-
-/// The shared calendars' events between `start` and `end`, all asked for
-/// at once (one that fails is left out, logged).
-async fn shared_events(client: Arc<TeamsClient>, wanted: Vec<GraphCalendar>, start: String, end: String) -> Vec<EventVm> {
-    let fetches = wanted.into_iter().map(|c| {
-        let (client, start, end) = (client.clone(), start.clone(), end.clone());
-        async move {
-            match client.graph_calendar_view(&c.id, &start, &end).await {
-                Ok(events) => events.into_iter().map(|e| build_event_from_graph(e, Some(&c))).collect::<Vec<_>>(),
-                Err(e) => {
-                    log::warn!("calendar {}: {e:#}", c.id);
-                    Vec::new()
-                }
-            }
-        }
-    });
-    futures::future::join_all(fetches).await.into_iter().flatten().collect()
 }
 
 /// The calendar view under the top bar: the month grid, or the time grid

@@ -351,7 +351,7 @@ impl Teams {
                 if result.is_ok() {
                     s.close_layer(Layer::NewEventForm);
                     s.notify("Event saved");
-                    s.load_calendar();
+                    s.calendar_changed();
                     s.load_reminders();
                 }
                 true

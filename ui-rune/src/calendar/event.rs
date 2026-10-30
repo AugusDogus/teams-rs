@@ -186,7 +186,7 @@ impl Teams {
         }
         let id = id.to_owned();
         self.write("Deleting an event", Change::Other, move |client| async move { client.delete_event(calendar_id.as_deref(), &id).await }, |s: &mut Teams, _, _| {
-            s.load_calendar();
+            s.calendar_changed();
             true
         });
     }

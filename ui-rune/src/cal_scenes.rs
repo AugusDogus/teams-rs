@@ -9,9 +9,10 @@ use chrono::{Duration, NaiveDate, NaiveDateTime};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::{GraphCalendar, GraphEmail, GraphEvent, WorkingHours};
 use teams_model::EventVm;
-use teams_model::calendar::{CalDrag, CalView};
+use teams_model::calendar::{Ahead, CalDrag, CalView};
 use teams_model::new_event::{EventPicker, EventView};
 
+use crate::calendar::Fetched;
 use crate::state::Teams;
 
 /// The fixtures' today.
@@ -159,12 +160,17 @@ pub fn shown(view: CalView) -> Teams {
     s.ui.cal.view = view;
     s.show_view(teams_model::AppView::Calendar);
     s.load_calendar();
-    let generation = s.m.read().calendar.load_gen;
-    s.on_calendars(generation, "", "", Ok(calendars()));
-    s.on_own_events(generation, Ok(own_events()));
-    s.on_shared_events(generation, Ok(shared_events()));
+    land(&mut s, Ok(own_events()), shared_events());
     s.on_working_hours(Ok(working_hours()));
     s
+}
+
+/// The days shown's fetch (the newest asked for) landing whole, with the
+/// fixtures' calendars listed.
+pub fn land(s: &mut Teams, own: anyhow::Result<Vec<EventVm>>, shared: Vec<EventVm>) -> bool {
+    let generation = s.m.read().calendar.load_gen;
+    let range = s.ui.cal.range();
+    s.on_calendar_fetched(range, generation, Ahead::Both, Fetched { own, shared, whole: true, listed: Some(calendars()) })
 }
 
 /// Reminders due now and in a few minutes, for the stack.

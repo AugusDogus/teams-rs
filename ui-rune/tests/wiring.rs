@@ -358,10 +358,7 @@ fn on_calendar(mut s: Teams) -> Teams {
     s.ui.cal.view = CalView::WorkWeek;
     s.show_view(AppView::Calendar);
     s.load_calendar();
-    let generation = s.m.read().calendar.load_gen;
-    s.on_calendars(generation, "", "", Ok(fx::calendars()));
-    s.on_own_events(generation, Ok(fx::own_events()));
-    s.on_shared_events(generation, Ok(fx::shared_events()));
+    fx::land(&mut s, Ok(fx::own_events()), fx::shared_events());
     s
 }
 

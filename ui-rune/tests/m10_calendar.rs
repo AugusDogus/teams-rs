@@ -56,13 +56,15 @@ fn the_calendar_shows_the_work_week_and_switches_views_from_its_control() {
     settle(&mut rt);
     assert_eq!(keys(&rt, "cal-day-").len(), 1);
     assert_eq!(title(&rt), "Wed, Oct 28, 2026");
+    let asked = rt.state.m.read().calendar.load_gen;
     tap(&mut rt, "cal-m");
     settle(&mut rt);
     assert!(keys(&rt, "cal-day-").is_empty());
     assert_eq!(keys(&rt, "cal-cell-").len(), 42);
     assert_eq!(title(&rt), "October 2026");
     // A view change asks for its days again.
-    assert!(rt.state.m.read().calendar.load.is_some());
+    assert!(rt.state.m.read().calendar.load_gen > asked);
+    assert_eq!(rt.state.m.read().calendar.cache.shown(), Some(CalView::Month.range(day(28))));
 }
 
 #[test]

@@ -279,7 +279,8 @@ impl Teams {
 
     /// An event carried or stretched to `start`–`end`: the live copy shows
     /// it there at once and asks Exchange (quietly, as the official
-    /// client's drag does), the grid loading again after; anywhere else
+    /// client's drag does), what is held dropped and the grid loading
+    /// again after; anywhere else
     /// it stays where it was, and the notice says why.
     fn move_event(&mut self, event_id: String, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, what: &'static str) {
         if self.held(Change::Other).is_none() {
@@ -290,7 +291,7 @@ impl Teams {
             }
         }
         self.write(what, Change::Other, move |client| async move { client.move_event_quietly(&event_id, start, end).await }, |s: &mut Teams, _, _| {
-            s.load_calendar();
+            s.calendar_changed();
             true
         });
     }
