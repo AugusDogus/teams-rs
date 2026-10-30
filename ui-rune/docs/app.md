@@ -15,13 +15,15 @@
 
 | Screen | Now | Lane |
 |---|---|---|
-| Window shell | Our sidebar slot and top bar on Kit tokens; sidebar folds on the Panel animations setting | A: `SplitView`, `PaneState`, `Toolbar`; "Teams" and the Loader in `sidebar_header` (critique 5); Settings keeps the chat sidebar mounted, inert, under its own nav (critique 4); `PaneState::new(SIDEBAR_W).with_width(prefs.sidebar_w)`, saved whenever it differs (critique 11) |
-| Sidebar rows, sections, drag | Ours, recoloured | A: Kit hover, selection and type (§4.2) |
-| Top bar | Ours | A: kit IconButtons and Buttons with `.help()` texts kept (critique 14) |
-| Menus (row, channel, team, snooze, presence, members, field) | Ours on the Kit's floating surface | A, D: `chrome::menu*`; each closes through its own close (critique 2) |
-| Dialogs (rename, new section, add member, duration, org) | Ours on the Kit's overlay surface | A: `chrome::Dialog` |
-| Notice | Ours on the floating surface | A: `chrome::notice_pill` |
-| Palette | Ours on the overlay surface | A: Kit tokens, Keybinds |
+| Window shell | rune-kit's `SplitView` (`view.rs`): the sidebar a kit pane (`PaneState::new(SIDEBAR_W).range(220, 480).with_width(prefs.sidebar_w)`, padded 10 either side, on the sidebar's ground) beside the main card (8 pt frame, `toolbar_in_panel`); "Teams" and the kit `Loader` in `sidebar_header`, beside the kit's toggle `in_header`, so the list lists as many chats as before (critique 5, the `default` still); the width kept in prefs.json from the poll whenever it differs and no drag is on (a drag of the grip, a double-click back to 280, the settings page's edge; critique 11); dragging past half the narrowest folds it; no titlebar inset off macOS; the settings page drawn over the window, the chat sidebar mounted, inert and at its scroll offset under it (critique 4, `p1_gaps`); an observer's status bar on the window's ground under the card | A |
+| Sidebar rows, sections, drag | Ours (gap G9) on the Kit's washes (`Kit::interactive`), the open chat on the pressed fill, `ui`/`ui_medium` titles, `text_xsmall` previews, `small` tnum ages in `text_faint`, the 7 pt accent dot, radius `md`, no pointer cursor; the drag ghost lifted as a kit `SidebarRow` is (the pressed wash over the sidebar's ground, `elevation.raised`); Calendar and Recordings kit `SidebarRow`s (`select_only`); the filter a plain kit `TextInput` on deadbolt's quiet ground (Ctrl E as a `Keybind` while empty and unfocused, the kit's clear while filtering, its keys and field menu kept); New chat, the bell (its unread dot), Settings kit `IconButton`s with tooltips and shortcuts (`shortcuts.rs`); my avatar a button labelled "Your status" | A |
+| Top bar | A kit `Toolbar` in the card's band: the title and what is beside it leading (Call, Add people kit `IconButton`s; Files and the member count kit ghost `Button`s, the count labelled "N members"; a running meeting's Join a kit Submit `Button`; the kit `Loader` while a load runs); the calendar's controls either side of its title; Activity's tabs a kit `SegmentedControl` in the centre slot and Mark all as read a kit `Button` trailing | A |
+| Menus (row, channel, team, snooze, presence, members, field) | Ours: `chrome`'s kit-style rows (28 pt, washes, `menu_check`, separators, headings, the kit's `caret_right`; two-line rows 40 pt; Sign out in the danger ink) placed by `menus::popover`, each closed by its own close (`Teams::dismiss_top_layer`, `close_field_menu`); the members' remove a kit `IconButton`; the status message a kit `TextInput` | A |
+| Dialogs (rename, new section, add member, duration, org) | `chrome::Dialog` (key `rename`, `new-section`, `add-member`, `duration`, `org-modal`): kit `TextInput` fields, kit Cancel (ghost) and Submit buttons in a footer row (`menus::dialogs::actions`); the history choices and stepper, the status and duration chips ours on the Kit's tokens; the org view's tabs a kit `SegmentedControl`, its nav and pager kit `IconButton`s, View profile a kit outline `Button` | A |
+| Activity view, alerts, stack | The feed, Unread and Alerts rows on the Kit's washes and type (no pointer cursor); the stack's cards on the first layer, lit under the pointer; Snooze, Join (Submit) and Dismiss kit buttons | A |
+| Person's card | The kit's raised surface (glass while on), arriving from its avatar (`chrome::raised_in`); Chat and Org kit ghost `Button`s; Copy email a kit `IconButton` | A |
+| Notice | `chrome::notice_pill` (deadbolt's status pill) with the kit's close, rising on the row it rides in on | A |
+| Palette | Ours on `chrome::overlay` over the scrim (blurred only with glass): a plain kit `TextInput` after a kit `Badge` crumb, rows lit on `layer_03` as deadbolt's, shortcuts as `Keybind`s (`shortcuts::keys_of`), the foot's keys as `Keybind`s | A |
 | MCP approval card | Ours, hex Deny and Allow | D: Kit tokens; Allow out of initial focus and Tab reach (critique 8) |
 | Transcript, bubbles, receipts | Ours, recoloured | B |
 | Composer | Ours (glass from the theme while glass is on) | B: kit frame, Send IconButton, tools `keeps_focus`, PopupList for mentions into `floating` |
@@ -48,17 +50,17 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+S (composer) | bold, italic, underline, strike | |
 | Up, Down, Enter, Tab, Escape (mention list) | move, pick, close | |
 | Alt+Up, Alt+Down | the chat above or below | |
-| Ctrl+E | focus the filter, reopening a folded sidebar | |
+| Ctrl+E | focus the filter, reopening a folded sidebar on its spring | |
 | Up, Down, Enter, Escape (filter) | walk matches, open one, clear then leave | |
 | Ctrl+K, Ctrl+N | search palette; new chat | |
 | Ctrl+1, Ctrl+2, Ctrl+4, Ctrl+, | Activity, chat, calendar, Settings | |
-| Ctrl+Shift+B | fold or unfold the sidebar | yes (Lane A) |
+| Ctrl+Shift+B | fold or unfold the sidebar (`is_sidebar_toggle`, from the composer too) | yes |
 | Escape | one thing closes, in `escape.rs`'s order | |
 | Space (no field focused) | play or pause the last video; never a call-bar button pressed by the pointer (`keeps_focus`) | guarded (critique 6) |
-| Tab, Shift+Tab | walk the kit controls (top bar, dialog fields and buttons) | yes |
+| Tab, Shift+Tab | walk the kit controls (the sidebar's toggle, filter, bell, New chat and Settings, the top bar's buttons, dialog fields and buttons); the chat and nav rows stay out of it | yes |
 | Up, Down, Home, End, Enter (our menus) | as now | |
-| Left, Right (segmented control focused) | change tab or view | yes |
-| Shift+F10, Menu key | the focused element's context menu | yes |
+| Left, Right (segmented control focused) | change tab or view (Activity's tabs, the org view's) | yes |
+| Shift+F10, Menu key | the focused element's context menu | not wired: the rows are out of the Tab order and the field menu opens from the pointer |
 | Ctrl+Shift+M, Ctrl+Shift+O, Ctrl+Shift+H (in a call) | mute, camera, hang up; shown in the buttons' tooltips | tooltips |
 | Enter (pre-join) | join | |
 
@@ -68,14 +70,16 @@ Rules (deadbolt's): what the hand does at speed is instant; motion only where so
 
 | Change | Who causes it | Motion |
 |---|---|---|
-| Open a chat, switch view or settings page, filter | user | instant |
+| Open a chat, switch view (nav rows, the bell, shortcuts, Activity's tabs) or settings page, filter | user | instant (`motion_shell`) |
 | A chat moves to the top on a new message | agent | slides from where it was drawn (rune 9802277, since the 8ea2c07 bump) |
-| Sidebar fold | user | the Panel animations setting's ease-out now; Lane A: SplitView's disclosure spring, and the setting goes with both its readers |
-| Thread panel opens | user | the Panel animations setting now; Lane A moves it to `k.motion.disclosure` with the sidebar's (critique 10) |
-| Menus | user | ours: arrive from their trigger (`motion::pop_in`), go at once; lanes: the kit's (next frame, fade out 0.25 s) |
+| Sidebar fold (toggle, Ctrl+Shift+B, Ctrl+E) | user | `SplitView`'s pane on the kit's disclosure spring (0.3 s), contents fading on the tail; a drag follows the pointer. The Panel animations setting is gone (its field kept typed for the GPUI app) |
+| Thread panel opens | user | the kit's disclosure spring, the sidebar pane's (critique 10) |
+| Menus (Lane A's) | user | the kit's: whole on the next frame, fading out over 0.25 s when dismissed (Escape, a press off it); a row's choice takes it at once with its change |
 | Raised popovers (pickers, profile, flyout) | user, pointer | `chrome::raised_in`: fade and 0.96 scale from the anchor on `k.motion.overlay` |
 | Dialogs | user | `chrome::Dialog`: scrim and panel fade on `k.motion.overlay`, no rise |
-| Notice | app, agent | `chrome::notice_pill`: rises 12 pt with a fade, leaves the way it came |
+| Palette | user | at once, as deadbolt's ⌘K |
+| Person's card | pointer | `chrome::raised_in`: fade and 0.96 scale from its avatar's corner |
+| Notice | app, agent | `chrome::notice_pill`: rises 12 pt with a fade, leaves the way it came by its close (its timeout still takes it at once: the poll's `tx.instant()` in `lib.rs`) |
 | Exits | any | `Spring::NONE` (`motion::EXIT`), instant under reduced motion too |
 | Jump flash | user | lit at once, fades linearly over 1.6 s (`Transition::none`) |
 | Theme or appearance change | user | instant, the whole window in one frame |
@@ -99,12 +103,17 @@ Each stand-in names what rune-kit lacks and the upstream ask. At every bump this
 | Composer `text_input` in our box | TextArea has no paste hook or strike decoration (G8) | `on_paste`, strike spans |
 | Our sidebar rows | `SidebarRow`'s avatar is 16 pt and its subtitle a String; `Sidebar::virtual_rows` hides `virtual_rows_version` and `on_visible_rows` (G9) | A sized avatar slot, an El subtitle |
 | `sidebar_drag.rs` | `Reorder` handles one equal-height list by index (G10) | Not asked |
-| Width saved by watching `is_resizing()` (Lane A) | No resize-end callback on `PaneState` (G11) | `on_resize_end` |
+| The sidebar's width saved from the poll, once it differs and `is_resizing()` is false (`Teams::sidebar_poll`, which asks for a wake while a drag is on) | No resize-end callback on `PaneState` (G11), and a double-click reset isn't a drag | `on_resize_end`, or a width-changed callback |
 | `motion::breath` | Loader and Spinner stand still under reduced motion (G17) | Reduced-motion breathing |
 | Names in kit labels scrambled, not blurred | Kit labels are Strings (G16) | El labels on MenuItem and Dialog |
 | Device Select by label | `Select` chooses by label (G19) | Option ids |
 | Toolbar band under the system frame | `Chrome` and `titlebar_inset` do nothing off macOS (G20) | rune patch S6 |
 | `TextInput`'s focus ring | Can't be quietened (G21) | |
+| `menus::popover`: our menus' placement over a transparent backdrop that closes on the press's way down, with the kit menu's motion (`menu_fade`) | `rune_kit::Menu`'s placement and motion (`menu_anchor`) are crate-private, and its rows can't be ours (G1 to G5) | Make `menu_anchor` public, or `MenuEntry::Custom(El)` |
+| Activity's tab counts as plain segment labels, the segments reached by place (`activity-tabs/segment2`) | `SegmentedControl` labels are Strings and its segments keyed by place (G1), so a count can't roll (`RollingText`) | Segment keys, and an El label |
+| The status and duration chips, the add-member history choices and stepper, the palette's removable people chips | No toggle chip, removable chip or number stepper; `RadioItem`'s label is a String (G12) | A toggle chip, a stepper, El labels on radio items |
+| The org view's body capped at the window less its head (`max_h`) | Dialog has no height cap with a scrolling body (G14) | `max_h` with a scroll body |
+| No titlebar inset off macOS (`view.rs`) | `Cx::titlebar_inset` reports the headless traffic lights' inset (67 pt) for a window of a multi-window app off macOS (rune `desktop.rs:139`), where there are none | Report 0 off macOS |
 
 Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayland file drop, the quit crash on the video-completion thread) are in `plan.md` §1.2 and the parity reports.
 
