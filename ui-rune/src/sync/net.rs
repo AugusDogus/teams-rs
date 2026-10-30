@@ -86,6 +86,8 @@ impl Teams {
         self.load_emoji();
         self.load_activity();
         self.load_folders();
+        self.load_calendar();
+        self.load_reminders();
         true
     }
 }

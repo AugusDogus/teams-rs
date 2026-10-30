@@ -383,6 +383,23 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("activity", crate::panel_scenes::scene_activity),
     ("activity-unread", crate::panel_scenes::scene_activity_unread),
     ("activity-stack", crate::panel_scenes::scene_activity_stack),
+    ("calendar", crate::cal_scenes::calendar),
+    ("calendar-week", crate::cal_scenes::calendar_week),
+    ("calendar-day", crate::cal_scenes::calendar_day),
+    ("calendar-month", crate::cal_scenes::calendar_month),
+    ("calendar-folded", crate::cal_scenes::calendar_folded),
+    ("calendar-drag", crate::cal_scenes::calendar_drag),
+    ("calendar-blocking", crate::cal_scenes::calendar_blocking),
+    ("event-flyout", crate::cal_scenes::event_flyout),
+    ("event-modal", crate::cal_scenes::event_modal),
+    ("event-menu", crate::cal_scenes::event_menu),
+    ("calendars-menu", crate::cal_scenes::calendars_menu),
+    ("new-event", crate::cal_scenes::new_event),
+    ("new-event-scheduler", crate::cal_scenes::new_event_scheduler),
+    ("new-event-picker", crate::cal_scenes::new_event_picker),
+    ("new-event-suggest", crate::cal_scenes::new_event_suggest),
+    ("reminders", crate::cal_scenes::reminders),
+    ("snooze-menu", crate::cal_scenes::snooze_menu),
 ];
 
 /// [`pictures`] with its first picture open over the window, its full size

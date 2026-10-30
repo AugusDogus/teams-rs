@@ -201,12 +201,18 @@ fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
     let mut rt = testing::runtime(fixtures());
     tap(&mut rt, "act-calendar");
     assert!(rt.state.ui.shell.view == AppView::Calendar, "the view is {}", stringify!(Calendar));
-    assert!(rt.find("view-placeholder").is_some());
-    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Calendar"));
+    // The calendar is drawn (M10), titled by the days it shows.
+    assert!(rt.find("view-placeholder").is_none() && rt.find("calendar").is_some());
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Oct 26 – 30, 2026"));
     tap(&mut rt, "open-activity");
     assert!(rt.state.ui.shell.view == AppView::Activity, "the view is {}", stringify!(Activity));
+    // The Activity view is drawn too (M9).
+    assert!(rt.find("view-placeholder").is_none() && rt.find("activity").is_some());
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Activity"));
     tap(&mut rt, "act-recordings");
     assert!(rt.state.ui.shell.view == AppView::Recordings, "the view is {}", stringify!(Recordings));
+    assert!(rt.find("view-placeholder").is_some());
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Recordings"));
     tap(&mut rt, &format!("c-{MIRA}"));
     assert!(rt.state.ui.shell.view == AppView::Chat, "the view is {}", stringify!(Chat));
     assert!(rt.find("view-placeholder").is_none());
@@ -217,17 +223,23 @@ fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
 fn a_views_button_pressed_again_goes_back_to_the_view_it_was_opened_from() {
     let mut rt = testing::runtime(fixtures());
     let shown = |rt: &rune::Runtime<teams_rune::Teams>| rt.state.ui.shell.view;
-    tap(&mut rt, "act-calendar");
+    // The calendar's month in the sidebar comes and goes with it, moving
+    // Recordings: each press lands once the sidebar has settled.
+    let press = |rt: &mut rune::Runtime<teams_rune::Teams>, key: &str| {
+        tap(rt, key);
+        settle(rt);
+    };
+    press(&mut rt, "act-calendar");
     assert!(shown(&rt) == AppView::Calendar);
-    tap(&mut rt, "act-calendar");
+    press(&mut rt, "act-calendar");
     assert!(shown(&rt) == AppView::Chat, "back to the chat it was opened from");
-    tap(&mut rt, "act-calendar");
-    tap(&mut rt, "open-activity");
+    press(&mut rt, "act-calendar");
+    press(&mut rt, "open-activity");
     assert!(shown(&rt) == AppView::Activity);
-    tap(&mut rt, "open-activity");
+    press(&mut rt, "open-activity");
     assert!(shown(&rt) == AppView::Calendar, "back to the calendar, which Activity was opened from");
-    tap(&mut rt, "act-recordings");
-    tap(&mut rt, "act-recordings");
+    press(&mut rt, "act-recordings");
+    press(&mut rt, "act-recordings");
     assert!(shown(&rt) == AppView::Calendar);
 }
 

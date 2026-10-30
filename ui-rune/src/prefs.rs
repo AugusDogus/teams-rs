@@ -54,6 +54,10 @@ pub struct Prefs {
     /// Attachments staged go out under made-up names (each one's mask can
     /// say otherwise).
     pub anonymise_file_names: bool,
+    /// The shared calendars ticked to show (the default one always shows).
+    pub shown_calendars: Vec<String>,
+    /// Meetings' reminders join the sidebar's stack.
+    pub meeting_reminders: bool,
 }
 
 impl Default for Prefs {
@@ -76,6 +80,8 @@ impl Default for Prefs {
             read_receipts: true,
             composer_rich_text: true,
             anonymise_file_names: true,
+            shown_calendars: Vec::new(),
+            meeting_reminders: true,
         }
     }
 }

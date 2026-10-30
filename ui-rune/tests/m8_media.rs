@@ -126,7 +126,9 @@ fn a_gif_stops_while_another_view_hides_the_transcript_and_plays_on_return() {
     frames(&mut rt, 1.0);
     assert_eq!(rt.state.m.media.anims.frame(&gif), held, "it doesn't step behind the calendar");
     assert!(!rt.state.m.media.anims.any_in_view());
-    assert_eq!(rt.wake_deadline(), None, "the window idles");
+    // Nothing wakes the window for the GIF; the calendar's now line asks
+    // for its next minute, and nothing sooner.
+    assert!(rt.wake_deadline().is_none_or(|d| d > 30.0), "the window idles: {:?}", rt.wake_deadline());
 
     // Back to the chat, it plays again.
     rt.update(|s, _| s.show_view(teams_model::AppView::Chat));

@@ -1,0 +1,188 @@
+//! The new event's form over the calendar's invented fixtures, offline:
+//! where it opens, its checks before anything goes, its pickers, the
+//! people looked up as typed, the Scheduler, Escape, and a save held as an
+//! observer's is (the notice, the form as it was, nothing sent).
+
+use chrono::{NaiveDate, NaiveDateTime};
+use rune::{Key, Mods, Runtime, TextEdit};
+use teams_model::calendar::CalView;
+use teams_model::new_event::{EventPicker, EventView, Standing};
+use teams_rune::testing::{self, calendar as fx, settle, tap};
+use teams_rune::{Held, Layer, Teams};
+
+fn shown() -> Runtime<Teams> {
+    let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
+    settle(&mut rt);
+    rt
+}
+
+fn at(d: u32, h: u32, m: u32) -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(2026, 10, d).and_then(|d| d.and_hms_opt(h, m, 0)).unwrap_or_default()
+}
+
+fn escape(rt: &mut Runtime<Teams>) {
+    testing::press(rt, Key::Escape, Mods::default());
+    settle(rt);
+}
+
+fn opened() -> Runtime<Teams> {
+    let mut rt = shown();
+    tap(&mut rt, "cal-new");
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn new_opens_the_form_on_the_next_half_hour_its_title_taking_keys() {
+    let rt = opened();
+    let draft = rt.state.new_event_draft().expect("the form");
+    assert_eq!((draft.start, draft.end), (at(28, 10, 30), at(28, 11, 0)), "10:20 now: the next half hour, for thirty minutes");
+    assert!(draft.online && draft.reminder == Some(15));
+    assert!(rt.state.ui.new_event.title.focused);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::NewEventForm));
+    assert!(rt.find("ev-send").is_some());
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Save"), "nobody invited: Save");
+    assert!(texts.iter().any(|t| t == "Wed 10/28/2026 10:30 AM - 11:00 AM"), "{texts:?}");
+}
+
+#[test]
+fn save_needs_a_title_then_is_held_and_sends_nothing() {
+    let mut rt = opened();
+    tap(&mut rt, "ev-send");
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), Some("Give the event a title."));
+    rt.update(|s, _| s.ui.new_event.title = TextEdit::new("Fixture kickoff"));
+    rt.update(|s, _| s.ui.menus.notice = None);
+    tap(&mut rt, "ev-send");
+    settle(&mut rt);
+    // Offline here; an observer's says it is read-only. Either way the
+    // gate holds it before any request.
+    assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Saving an event").as_str()));
+    let form = rt.state.ui.layers.new_event_form.as_ref().expect("still open");
+    assert!(!form.sending, "nothing on its way");
+    assert_eq!(rt.state.ui.new_event.title.text, "Fixture kickoff", "the title kept");
+    assert!(Held::Observer.notice("Saving an event").contains("read-only beside teams-client"));
+    // With people invited it is an invitation, held the same way.
+    rt.update(|s, _| s.add_event_attendee(fx::people()[0].clone(), false));
+    rt.update(|s, _| s.ui.menus.notice = None);
+    tap(&mut rt, "ev-send");
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Sending an invitation").as_str()));
+}
+
+#[test]
+fn an_end_before_its_start_is_refused_before_the_gate() {
+    let mut rt = opened();
+    rt.update(|s, _| {
+        s.ui.new_event.title = TextEdit::new("Fixture kickoff");
+        s.edit_draft(|d| d.end = d.start);
+    });
+    tap(&mut rt, "ev-send");
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), Some("The event has to end after it starts."));
+}
+
+#[test]
+fn the_pickers_move_the_time_keeping_its_length() {
+    let mut rt = opened();
+    tap(&mut rt, "ev-when");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventPicker));
+    assert!(rt.find("ev-time-1400").is_some());
+    rt.update(|_, tx| tx.scroll_into_view("ev-time-1400"));
+    settle(&mut rt);
+    tap(&mut rt, "ev-time-1400");
+    settle(&mut rt);
+    let draft = rt.state.new_event_draft().expect("the form");
+    assert_eq!((draft.start, draft.end), (at(28, 14, 0), at(28, 14, 30)));
+    assert!(draft.picker.is_none(), "the picker closed");
+    tap(&mut rt, "ev-preview-day");
+    settle(&mut rt);
+    assert_eq!(rt.state.new_event_draft().and_then(|d| d.picker.as_ref().map(|p| p.0)), Some(EventPicker::StartDate));
+    tap(&mut rt, "ev-day-2026-10-30");
+    settle(&mut rt);
+    let draft = rt.state.new_event_draft().expect("the form");
+    assert_eq!((draft.start, draft.end), (at(30, 14, 0), at(30, 14, 30)));
+    // A menu's choice.
+    tap(&mut rt, "ev-showas");
+    settle(&mut rt);
+    tap(&mut rt, "ev-showas-free");
+    settle(&mut rt);
+    assert_eq!(rt.state.new_event_draft().map(|d| d.show_as.label()), Some("Free"));
+}
+
+#[test]
+fn people_are_looked_up_once_typing_pauses_and_enter_invites_the_first() {
+    let mut rt = opened();
+    rt.update(|s, _| {
+        s.ui.new_event.attendee = TextEdit::new("le");
+        s.attendee_query_changed(false);
+    });
+    let seq = rt.state.ui.new_event.attendee_seq;
+    rt.frame(0.1);
+    // A lookup's answer for an older query is dropped.
+    rt.update(move |s, _| {
+        s.on_attendee_results(seq - 1, false, Ok(fx::people()));
+    });
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.event_picker.is_none());
+    rt.update(move |s, _| {
+        s.on_attendee_results(seq, false, Ok(fx::people()));
+    });
+    settle(&mut rt);
+    assert!(rt.find("ev-sug-fx-lena").is_some(), "suggested under the field");
+    tap(&mut rt, "ev-sug-fx-lena");
+    settle(&mut rt);
+    let draft = rt.state.new_event_draft().expect("the form");
+    assert_eq!(draft.required.iter().map(|p| p.object_id.as_str()).collect::<Vec<_>>(), ["fx-lena"]);
+    assert!(rt.state.ui.new_event.attendee.text.is_empty() && rt.state.ui.new_event.attendee.focused);
+    assert!(rt.find("ev-att-fx-lena").is_some(), "her chip");
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Send"), "someone invited: Send");
+    // Enter takes the first suggestion of the next lookup.
+    rt.update(|s, _| {
+        s.ui.new_event.optional = TextEdit::new("le");
+        let seq = s.ui.new_event.attendee_seq;
+        s.on_attendee_results(seq, true, Ok(fx::people()));
+        s.pick_first_attendee();
+    });
+    let draft = rt.state.new_event_draft().expect("the form");
+    assert_eq!(draft.optional.iter().map(|p| p.object_id.as_str()).collect::<Vec<_>>(), ["fx-leo"], "Lena, invited already, isn't suggested again");
+}
+
+#[test]
+fn escape_closes_the_picker_then_the_form() {
+    let mut rt = opened();
+    tap(&mut rt, "ev-reminder");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventPicker));
+    escape(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::NewEventForm));
+    escape(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert!(!rt.state.ui.new_event.title.focused, "the fields let the keyboard go");
+}
+
+#[test]
+fn the_scheduler_shows_how_each_person_stands() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::new_event_scheduler(&mut s);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let draft = rt.state.new_event_draft().expect("the form");
+    assert_eq!(draft.view, EventView::Scheduler);
+    assert_eq!(draft.standing(Some("lena@example.com")), Standing::Unavailable);
+    assert_eq!(draft.standing(Some("leo@example.com")), Standing::Available);
+    assert!(rt.find("ev-sched-window").is_some());
+    assert!(rt.find("ev-cell-all-0-14").is_some(), "everyone's row");
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Unavailable") && texts.iter().any(|t| t == "Available"));
+    // A half hour pressed moves the start there.
+    tap(&mut rt, "ev-cell-all-0-4");
+    settle(&mut rt);
+    assert_eq!(rt.state.new_event_draft().map(|d| d.start), Some(at(28, 9, 0)));
+    tap(&mut rt, "ev-back");
+    settle(&mut rt);
+    assert_eq!(rt.state.new_event_draft().map(|d| d.view), Some(EventView::Details));
+}

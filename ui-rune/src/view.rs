@@ -26,6 +26,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         AppView::Chat if s.ui.files.is_some() => crate::files::view(s, &t),
         AppView::Chat => crate::threads::chat_area(s, width - shown),
         AppView::Activity => crate::activity::view(s, &t),
+        AppView::Calendar => crate::calendar::view(s, cx),
         view => not_yet(view, &t),
     };
     let main = col()

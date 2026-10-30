@@ -25,18 +25,16 @@ pub fn view(s: &Teams, t: &Look) -> El {
     let title = match shell.view {
         AppView::Chat => chat.map(|c| c.title.clone()).unwrap_or_default(),
         AppView::Activity => "Activity".to_owned(),
-        AppView::Calendar => "Calendar".to_owned(),
+        AppView::Calendar => s.ui.cal.view.title(s.ui.cal.anchor),
         AppView::Recordings => "Recordings".to_owned(),
     };
-    let extra = chat.and_then(|c| s.m.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t));
-    let heading = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .items_center()
-        .window_drag()
-        .child(text(title).key("chat-title").font(look::HEADING).color(t.text).truncate().shrink())
-        .children(extra);
+    let title = text(title).key("chat-title").font(look::HEADING).color(t.text);
+    // The calendar's title keeps its width beside its controls.
+    let (title, extra) = match shell.view {
+        AppView::Calendar => (title, Some(crate::calendar::toolbar::controls(s, t))),
+        _ => (title.truncate().shrink(), chat.and_then(|c| s.m.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t))),
+    };
+    let heading = row().grow(1.0).min_w(0.0).h_full().items_center().window_drag().child(title).children(extra);
     let expand = shell.collapsed.then(|| {
         glyph_button("expand-sidebar", &icons::component::PANEL_LEFT, 16.0, t.tertiary, false, t)
             .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(false, tx))

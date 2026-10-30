@@ -14,6 +14,7 @@ pub use crate::panel_scenes::{
     ENGINEERING_GROUP, INCIDENT_POST, INCIDENTS, QUIET_POST, activity, channel, files, files_folder, fixture_drive, fixture_feed, fixture_followed, fixture_postmortems,
     thread, with_activity,
 };
+pub use crate::cal_scenes as calendar;
 pub use crate::scenes::{
     DESIGN_REVIEW, NOTES, NOTES_GIF, SHOWCASE, composer, emoji_picker, fixture_gifs, fixtures, lightbox, no_cache, notes, notes_shown, pictures, reacted, showcase,
 };

@@ -69,6 +69,14 @@ pub enum Timer {
     /// Typing in the GIF picker's search has paused: the search of this
     /// sequence number goes, if it is still the latest.
     GifSearch(u64),
+    /// The calendar's minute: the now line moves.
+    CalNow,
+    /// The meeting reminders' half minute.
+    Reminders,
+    /// Typing in a new event's attendee field (the optional one when
+    /// true) has paused: the lookup of this sequence number goes, if it
+    /// is still the latest.
+    AttendeeSearch(u64, bool),
 }
 
 /// The armed timers, by when they fire.
@@ -123,6 +131,9 @@ impl Teams {
                     false
                 }
                 Timer::GifSearch(seq) => self.gif_search_due(seq),
+                Timer::CalNow => self.tick_calendar_clock(),
+                Timer::Reminders => self.tick_reminders(),
+                Timer::AttendeeSearch(seq, optional) => self.attendee_search_due(seq, optional),
             };
         }
         changed

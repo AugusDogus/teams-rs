@@ -78,20 +78,21 @@ pub struct Layers {
 
     // M10: the calendar and reminders.
     /// Which calendars show (`calendars_menu`).
-    pub calendars_menu: Option<NotYet>,
+    pub calendars_menu: Option<crate::calendar::CalendarsMenu>,
     /// An event's flyout on the grid (`event_flyout`).
-    pub event_flyout: Option<NotYet>,
+    pub event_flyout: Option<crate::calendar::EventFlyout>,
     /// An event in full (`event_modal`).
-    pub event_modal: Option<NotYet>,
+    pub event_modal: Option<crate::calendar::EventModal>,
     /// An event's menu (`event_menu`).
-    pub event_menu: Option<NotYet>,
-    /// A new event's form (`new_event`).
-    pub new_event_form: Option<NotYet>,
-    /// The form's date, time or attendee picker (`new_event.picker`,
-    /// `attendee_results`).
-    pub event_picker: Option<NotYet>,
+    pub event_menu: Option<crate::calendar::EventMenu>,
+    /// A new event's form (`new_event`), its open picker in its draft.
+    pub new_event_form: Option<crate::new_event::NewEventForm>,
+    /// The people suggested for the form's attendee field
+    /// (`attendee_results`); the form's picker
+    /// (`new_event_form.draft.picker`) is this layer too.
+    pub event_picker: Option<crate::new_event::Suggestions>,
     /// A reminder's snooze menu (`snooze_menu`).
-    pub snooze_menu: Option<NotYet>,
+    pub snooze_menu: Option<crate::reminders::SnoozeMenu>,
 
     // M11: settings.
     /// Adding a theme (`add_theme_open`).
@@ -164,7 +165,7 @@ impl Layers {
             Layer::EventModal => self.event_modal.is_some(),
             Layer::EventMenu => self.event_menu.is_some(),
             Layer::NewEventForm => self.new_event_form.is_some(),
-            Layer::EventPicker => self.event_picker.is_some(),
+            Layer::EventPicker => self.event_picker.is_some() || self.new_event_form.as_ref().is_some_and(|f| f.draft.picker.is_some()),
             Layer::SnoozeMenu => self.snooze_menu.is_some(),
             Layer::AddThemeDialog => self.add_theme_dialog.is_some(),
             Layer::MattingSetup => self.matting_setup.is_some(),
@@ -204,7 +205,12 @@ impl Layers {
             Layer::EventModal => self.event_modal = None,
             Layer::EventMenu => self.event_menu = None,
             Layer::NewEventForm => self.new_event_form = None,
-            Layer::EventPicker => self.event_picker = None,
+            Layer::EventPicker => {
+                self.event_picker = None;
+                if let Some(f) = self.new_event_form.as_mut() {
+                    f.draft.picker = None;
+                }
+            }
             Layer::SnoozeMenu => self.snooze_menu = None,
             Layer::AddThemeDialog => self.add_theme_dialog = None,
             Layer::MattingSetup => self.matting_setup = None,
@@ -238,6 +244,7 @@ impl Teams {
             // The view was over the window: the keyboard goes back.
             Layer::OrgModal => self.return_keyboard(),
             Layer::ProfileCard => self.ui.menus.profile_hover = Default::default(),
+            Layer::NewEventForm => self.new_event_closed(),
             _ => {}
         }
     }
@@ -285,7 +292,20 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         Layer::TextViewer | Layer::SheetViewer => None,
 
         // M10.
-        Layer::CalendarsMenu | Layer::EventFlyout | Layer::EventModal | Layer::EventMenu | Layer::NewEventForm | Layer::EventPicker | Layer::SnoozeMenu => None,
+        Layer::CalendarsMenu => s.ui.layers.calendars_menu.map(|_| crate::calendar::event::calendars_view(s)),
+        Layer::EventFlyout => s.ui.layers.event_flyout.as_ref().map(|f| crate::calendar::event::flyout_view(s, f)),
+        Layer::EventModal => s.ui.layers.event_modal.as_ref().map(|m| crate::calendar::event::modal_view(s, m, size[1])),
+        Layer::EventMenu => s.ui.layers.event_menu.as_ref().map(crate::calendar::event::menu_view),
+        Layer::NewEventForm => s.ui.layers.new_event_form.as_ref().map(|f| crate::new_event::view(s, f, size)),
+        Layer::EventPicker => {
+            let picker = s.ui.layers.new_event_form.as_ref().and_then(|f| f.draft.picker.as_ref().map(|(which, at)| crate::new_event::picker_view(s, &f.draft, *which, at)));
+            let suggestions = s.ui.layers.event_picker.as_ref().map(|sug| crate::new_event::suggestions_view(s, sug));
+            match (picker, suggestions) {
+                (Some(p), Some(sug)) => Some(rune::col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(p).child(sug)),
+                (p, sug) => p.or(sug),
+            }
+        }
+        Layer::SnoozeMenu => s.ui.layers.snooze_menu.as_ref().map(|m| crate::reminders::snooze_view(s, m)),
 
         // M11, M12, M14.
         Layer::AddThemeDialog | Layer::MattingSetup | Layer::VideoPlayer | Layer::Recap => None,

@@ -5,7 +5,8 @@
 //! "N more in Activity" over them. A card opens what it is about; its
 //! dismiss, on hover, marks it read (a change on the service, held with a
 //! notice where this copy may not make it). Meetings about to start head
-//! the stack, as the calendar's reminders give them (`seams.rs`).
+//! the stack, as the calendar's reminders give them (`reminders.rs`), with
+//! Snooze and Join beside their dismiss.
 
 use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
 use teams_model::activity::{ActivityCard, CardKind};
@@ -16,6 +17,7 @@ use crate::avatar;
 use crate::icons;
 use crate::look::Look;
 use crate::media::Pic;
+use crate::reminders::pill;
 use crate::state::Teams;
 
 const CARD_H: f32 = 54.0;
@@ -124,9 +126,13 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
         let picture = s.m.media.picture(&Pic::Avatar(card.actor_id.clone()));
         avatar::person(&card.actor, &card.actor_id, picture.as_ref(), 20.0)
     };
-    let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(text(&card.line).font(LINE).color(t.text).truncate());
+    let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(text(&card.line).key(format!("activity-line-{}", card.id)).font(LINE).color(t.text).truncate());
     if !card.preview.is_empty() {
         words = words.child(text(&card.preview).font(PREVIEW).color(t.tertiary).truncate());
+    }
+    // The text ends before a meeting card's buttons.
+    if hovered && open && meeting {
+        words = words.pr(150.0);
     }
     let age = (!hovered && !meeting).then(|| rel_time(&card.when)).flatten().map(|age| text(age).font(AGE).color(t.ghost));
     let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(age);
@@ -137,6 +143,7 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
         .radius(10.0)
         .border(1.0, t.border)
         .fill(if hovered { t.overlay } else { t.raised })
+        .clip_rounded(10.0)
         .cursor(Cursor::Pointer)
         .on_hover_change(move |s: &mut Teams, inside, _| {
             if inside {
@@ -147,6 +154,16 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
         })
         .on_press_tx(move |s: &mut Teams, tx| s.open_activity_card(&opened, tx))
         .child(body);
+    // A meeting's Snooze and Join, beside its Dismiss.
+    if hovered && open && meeting {
+        let event_id = card.id.trim_start_matches("meeting:").to_owned();
+        let (snooze_id, join_id) = (event_id.clone(), event_id);
+        let snooze_key = format!("meeting-snooze-{}", card.id);
+        let anchor = snooze_key.clone();
+        let snooze = pill(snooze_key, "Snooze", &icons::CLOCK, false, t).on_press(move |s: &mut Teams| s.open_snooze_menu(&snooze_id, anchor.clone()));
+        let join = pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&join_id));
+        c = c.child(row().gap(4.0).child(snooze).child(join).pin(None, Some(13.0), Some(42.0), None));
+    }
     if hovered && open {
         let id = card.id.clone();
         let dismiss = col()

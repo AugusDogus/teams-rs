@@ -64,6 +64,10 @@ pub struct Model {
     /// The sidebar's sections as the folder service holds them, with the
     /// version a change names; `None` until they load.
     pub folders: Option<teams_core::api::models::FoldersResponse>,
+    /// The calendar's events, calendars and working hours.
+    pub calendar: crate::calendar::CalModel,
+    /// The meeting reminders and the stack's meetings.
+    pub reminders: crate::reminders::RemindersModel,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -117,6 +121,10 @@ pub struct WinUi {
     pub files: Option<crate::files::FilesPanel>,
     /// The Activity view's tab, and the sidebar's stack of its cards.
     pub activity: crate::activity::ActivityUi,
+    /// The calendar's view, days, clock and gestures.
+    pub cal: crate::calendar::CalUi,
+    /// The new event form's fields.
+    pub new_event: crate::new_event::NewEventUi,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -226,6 +234,7 @@ impl Teams {
         let read_horizons = cache.load("read-horizons.json").unwrap_or_default();
         let compose = crate::composer::ComposeModel::from_cache(&cache);
         let emoji = crate::reactions::EmojiBook::from_cache(&cache);
+        let calendar = crate::calendar::CalModel::new(&prefs.shown_calendars);
         let mut s = Teams {
             m: Model {
                 me: Me::default(),
@@ -245,6 +254,8 @@ impl Teams {
                 activity: Default::default(),
                 follows: HashMap::new(),
                 folders: None,
+                calendar,
+                reminders: Default::default(),
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
@@ -263,6 +274,8 @@ impl Teams {
                 thread_w: crate::threads::resting_width(prefs_thread_w),
                 files: None,
                 activity: Default::default(),
+                cal: Default::default(),
+                new_event: Default::default(),
             },
             svc: Services { backend: Backend::Offline, offline_mode: teams_core::api::Mode::Observer, cache, writes: Writes::default() },
         };
@@ -292,6 +305,9 @@ impl Teams {
     pub fn windowed(mut self, wake: rune::Waker) -> Teams {
         self.m.media = crate::media::Media::new(wake, self.svc.cache.images_dir(), crate::media::Limits::DEFAULT);
         self.ui.clock = crate::timers::Clock::wall();
+        // The calendar on the system's clock, and the reminders' dev hook.
+        self.ui.cal = crate::calendar::CalUi::system();
+        self.debug_meeting_alert();
         self
     }
 

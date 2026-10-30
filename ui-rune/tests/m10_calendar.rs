@@ -1,0 +1,420 @@
+//! The calendar over invented fixtures, offline: its views and arrows, the
+//! time grid's layout (lanes, the all-day band, the working hours, the now
+//! line on the poll clock), the month, the flyout and dialog with Escape,
+//! the Calendars menu, and the gestures. Every change the calendar asks
+//! for (an answer, a move, a delete) is held here, as an observer's is:
+//! a notice, nothing changed, nothing sent.
+
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
+use rune::{Key, Mods, Runtime};
+use teams_model::AppView;
+use teams_model::calendar::{CalView, HOUR_H, Placement, lay_out_lanes, timed_hours};
+use teams_rune::testing::{self, calendar as fx, keys, settle, tap};
+use teams_rune::{Layer, Teams};
+
+fn shown(view: CalView) -> Runtime<Teams> {
+    let mut rt = testing::runtime(fx::shown(view));
+    settle(&mut rt);
+    rt
+}
+
+fn rect(rt: &Runtime<Teams>, key: &str) -> [f32; 4] {
+    rt.presented(key).unwrap_or_else(|| panic!("no element keyed {key}")).0
+}
+
+fn day(d: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 10, d).unwrap_or_default()
+}
+
+fn at(day: NaiveDate, h: u32, m: u32) -> NaiveDateTime {
+    day.and_hms_opt(h, m, 0).unwrap_or_default()
+}
+
+fn title(rt: &Runtime<Teams>) -> String {
+    testing::element(rt, "chat-title").text.unwrap_or_default()
+}
+
+fn escape(rt: &mut Runtime<Teams>) {
+    testing::press(rt, Key::Escape, Mods::default());
+    settle(rt);
+}
+
+fn start_of(rt: &Runtime<Teams>, id: &str) -> Option<NaiveDateTime> {
+    rt.state.m.calendar.events.iter().find(|e| e.id == id).and_then(|e| e.start).map(|s| s.naive_local())
+}
+
+#[test]
+fn the_calendar_shows_the_work_week_and_switches_views_from_its_control() {
+    let mut rt = shown(CalView::WorkWeek);
+    assert_eq!(keys(&rt, "cal-day-").len(), 5);
+    assert_eq!(title(&rt), "Oct 26 – 30, 2026");
+    tap(&mut rt, "cal-w");
+    settle(&mut rt);
+    assert_eq!(keys(&rt, "cal-day-").len(), 7, "Sunday to Saturday");
+    assert_eq!(title(&rt), "Oct 25 – 31, 2026");
+    tap(&mut rt, "cal-d");
+    settle(&mut rt);
+    assert_eq!(keys(&rt, "cal-day-").len(), 1);
+    assert_eq!(title(&rt), "Wed, Oct 28, 2026");
+    tap(&mut rt, "cal-m");
+    settle(&mut rt);
+    assert!(keys(&rt, "cal-day-").is_empty());
+    assert_eq!(keys(&rt, "cal-cell-").len(), 42);
+    assert_eq!(title(&rt), "October 2026");
+    // A view change asks for its days again.
+    assert!(rt.state.m.calendar.load.is_some());
+}
+
+#[test]
+fn ctrl_4_opens_the_calendar_on_the_morning() {
+    let mut s = testing::fixtures();
+    s.m.me = testing::fixture_me();
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let mods = Mods { ctrl: true, ..Mods::default() };
+    testing::press(&mut rt, Key::Command('4'), mods);
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view == AppView::Calendar);
+    let body = rect(&rt, "cal-body");
+    let gutter = rect(&rt, "cal-gutter");
+    assert!((body[1] - gutter[1] - 7.0 * HOUR_H).abs() < 1.0, "7 AM at the body's top: gutter {gutter:?}, body {body:?}");
+}
+
+#[test]
+fn the_arrows_and_today_walk_the_days_shown() {
+    let mut rt = shown(CalView::WorkWeek);
+    tap(&mut rt, "cal-next");
+    settle(&mut rt);
+    assert_eq!(title(&rt), "Nov 2 – 6, 2026");
+    tap(&mut rt, "cal-prev");
+    tap(&mut rt, "cal-prev");
+    settle(&mut rt);
+    assert_eq!(title(&rt), "Oct 19 – 23, 2026");
+    tap(&mut rt, "cal-today");
+    settle(&mut rt);
+    assert_eq!(title(&rt), "Oct 26 – 30, 2026");
+    tap(&mut rt, "cal-m");
+    tap(&mut rt, "cal-next");
+    settle(&mut rt);
+    assert_eq!(title(&rt), "November 2026");
+    // The sidebar's month walks without moving the grid; a day there opens it.
+    tap(&mut rt, "mini-next");
+    settle(&mut rt);
+    assert_eq!(testing::element(&rt, "mini-title").text.as_deref(), Some("December 2026"));
+    tap(&mut rt, "mini-2026-12-09");
+    settle(&mut rt);
+    assert_eq!(title(&rt), "December 2026");
+    assert_eq!(rt.state.ui.cal.anchor, NaiveDate::from_ymd_opt(2026, 12, 9).unwrap_or_default());
+}
+
+#[test]
+fn overlapping_events_share_their_column_as_lay_out_lanes_places_them() {
+    let rt = shown(CalView::WorkWeek);
+    let cols = rect(&rt, "cal-cols");
+    let colw = cols[2] / 5.0;
+    let wed = day(28);
+    // The model's placement of Wednesday's events, which the cards follow.
+    let on_day = rt.state.events_on(wed);
+    let placed = lay_out_lanes(&timed_hours(&on_day, wed));
+    let customer = ["fx-ev-customer", "fx-ev-office", "fx-ev-interview"];
+    for (lane, lanes, (sf, ef, e)) in &placed {
+        let at = Placement::of(*sf, *ef, *lane, *lanes, 5);
+        let r = rect(&rt, &format!("evb-{}", e.id));
+        let (lane_left, lane_w) = at.lane_frac();
+        assert!((r[0] - (cols[0] + colw * (2.0 + lane_left) + 2.0)).abs() < 1.0, "{} left {r:?}", e.id);
+        assert!((r[2] - (colw * lane_w - 4.0)).abs() < 1.0, "{} width {r:?}", e.id);
+        assert!((r[1] - (cols[1] + at.top + 1.0)).abs() < 1.0, "{} top {r:?}", e.id);
+        if customer.contains(&e.id.as_str()) {
+            assert_eq!(*lanes, 3, "{} is one of three side by side", e.id);
+        } else {
+            assert_eq!(*lanes, 1, "{} has its column to itself", e.id);
+        }
+    }
+    let lanes: Vec<usize> = customer.iter().filter_map(|id| placed.iter().find(|(_, _, (_, _, e))| e.id == *id).map(|(l, _, _)| *l)).collect();
+    assert_eq!(lanes, [0, 1, 2]);
+    // Monday's review and roadmap overlap; lunch after them is full width.
+    let (review, roadmap, lunch) = (rect(&rt, "evb-fx-ev-review"), rect(&rt, "evb-fx-ev-roadmap"), rect(&rt, "evb-fx-ev-lunch"));
+    assert!((review[2] - roadmap[2]).abs() < 0.5 && roadmap[0] > review[0] + review[2]);
+    assert!((lunch[2] - (colw - 4.0)).abs() < 1.0);
+}
+
+#[test]
+fn the_all_day_band_lays_bars_across_their_days_and_folds_past_six_lanes() {
+    let mut rt = shown(CalView::WorkWeek);
+    // The conference began the Friday before: a bar from Monday with no
+    // edge of its own there; the offsite runs on past Friday.
+    let cols = rect(&rt, "cal-cols");
+    let colw = cols[2] / 5.0;
+    let conference = rect(&rt, "eva-fx-ev-conference-0");
+    assert!((conference[2] - (2.0 * colw - 4.0)).abs() < 1.0, "Monday and Tuesday: {conference:?}");
+    let offsite = rect(&rt, "eva-fx-ev-offsite-3");
+    assert!((offsite[0] - (cols[0] + 3.0 * colw + 2.0)).abs() < 1.0);
+    assert!(keys(&rt, "allday-more-").is_empty());
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::calendar_folded(&mut s);
+    rt = testing::runtime(s);
+    settle(&mut rt);
+    let more = keys(&rt, "allday-more-");
+    assert_eq!(more.len(), 5, "a +N cell per day");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with('+'))));
+    tap(&mut rt, "allday-gutter");
+    settle(&mut rt);
+    assert!(rt.state.ui.cal.allday_expanded);
+    assert!(keys(&rt, "allday-more-").is_empty(), "every lane shows");
+}
+
+#[test]
+fn the_hours_outside_the_working_week_are_hatched() {
+    let mut rt = shown(CalView::WorkWeek);
+    assert_eq!(keys(&rt, "cal-off-").len(), 10, "before 8 and after 5 on each weekday");
+    let morning = rect(&rt, "cal-off-0-0");
+    assert!((morning[3] - 8.0 * HOUR_H).abs() < 0.5);
+    tap(&mut rt, "cal-w");
+    settle(&mut rt);
+    let off = keys(&rt, "cal-off-");
+    assert_eq!(off.len(), 12, "and all of Saturday and Sunday");
+    assert!((rect(&rt, "cal-off-0-0")[3] - 24.0 * HOUR_H).abs() < 0.5, "Sunday whole");
+}
+
+#[test]
+fn the_month_lists_three_events_a_day_then_how_many_more() {
+    let rt = shown(CalView::Month);
+    assert!(rt.find("cal-cell-2026-09-27").is_some(), "from the Sunday before the first");
+    assert!(rt.find("cal-cell-2026-11-07").is_some(), "six weeks");
+    assert_eq!(keys(&rt, "evm-").iter().filter(|k| k.ends_with("2026-10-28")).count(), 3);
+    let wed = testing::element(&rt, "cal-cell-2026-10-28").path;
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{wed}/"))).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "+2 more"), "{texts:?}");
+    // The offsite is on each of its days.
+    assert!(rt.find("evm-fx-ev-offsite-2026-10-31").is_some());
+    let faint = rt.presented("cal-cell-2026-09-27").map(|(_, o)| o).unwrap_or(1.0);
+    assert!(faint < 0.5, "a day outside the month is faint: {faint}");
+}
+
+#[test]
+fn the_now_line_moves_on_the_poll_clock() {
+    let mut rt = shown(CalView::WorkWeek);
+    let y0 = rect(&rt, "cal-now")[1];
+    let cols = rect(&rt, "cal-cols");
+    assert!((y0 - (cols[1] + (10.0 + 20.0 / 60.0) * HOUR_H)).abs() < 1.0, "10:20");
+    let pill = |rt: &Runtime<Teams>| testing::element(rt, "cal-now-pill").path;
+    let pill_text = |rt: &Runtime<Teams>| {
+        let p = pill(rt);
+        rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{p}/")) && e.text.is_some()).and_then(|e| e.text)
+    };
+    assert_eq!(pill_text(&rt).as_deref(), Some("10:20 AM"));
+    for _ in 0..60 * 3 {
+        rt.frame(1.0);
+    }
+    settle(&mut rt);
+    let y1 = rect(&rt, "cal-now")[1];
+    assert!((y1 - y0 - 3.0 * HOUR_H / 60.0).abs() < 0.2, "three minutes on: {y0} to {y1}");
+    assert_eq!(pill_text(&rt).as_deref(), Some("10:23 AM"));
+    assert_eq!(rt.state.ui.cal.now.minute(), 23);
+}
+
+#[test]
+fn a_press_opens_the_flyout_beside_it_and_escape_closes_it() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, _| {
+        s.on_event_detail(Ok(fx::customer_detail()));
+    });
+    tap(&mut rt, "evb-fx-ev-customer");
+    settle(&mut rt);
+    let flyout = rt.state.ui.layers.event_flyout.clone().expect("the flyout");
+    assert_eq!(flyout.event.id, "fx-ev-customer");
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventFlyout));
+    let card = rect(&rt, "evb-fx-ev-customer");
+    let panel = rect(&rt, "event-flyout");
+    assert!(panel[0] > card[0] + 10.0, "beside the press: card {card:?}, flyout {panel:?}");
+    assert_eq!(testing::element(&rt, "ev-fly-title").text.as_deref(), Some("Customer call"));
+    assert_eq!(testing::element(&rt, "ev-fly-summary").text.as_deref(), Some("Accepted 2, Tentative 1, Didn't respond 1"));
+    assert!(rt.find("ev-fly-join").is_some() && rt.find("ev-fly-chat").is_some());
+    escape(&mut rt);
+    assert!(rt.state.ui.layers.event_flyout.is_none());
+    assert_eq!(rt.state.ui.layers.top(), None);
+}
+
+#[test]
+fn a_double_press_opens_the_event_and_escape_closes_it() {
+    let mut rt = shown(CalView::WorkWeek);
+    let (x, y) = rt.find("evb-fx-ev-planning").expect("the planning card");
+    rt.pointer_move(x, y);
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.event_flyout.is_none());
+    let modal = rt.state.ui.layers.event_modal.clone().expect("the dialog");
+    assert_eq!(modal.event.id, "fx-ev-planning");
+    assert_eq!(testing::element(&rt, "ev-dlg-title").text.as_deref(), Some("Planning"));
+    assert_eq!(testing::element(&rt, "ev-dlg-mine").text.as_deref(), Some("You responded \"Declined\""));
+    assert!(rt.find("ev-dlg-loading").is_some(), "its attendees are asked for");
+    escape(&mut rt);
+    assert!(rt.state.ui.layers.event_modal.is_none());
+    // A press, then a second on the flyout's backdrop at once, is a double click too.
+    tap(&mut rt, "evb-fx-ev-planning");
+    assert!(rt.state.ui.layers.event_flyout.is_some());
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.event_modal.is_some(), "the backdrop's press within the double click's time");
+}
+
+#[test]
+fn an_answer_to_an_invitation_is_held_and_changes_nothing() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, _| {
+        let e = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-planning").cloned().expect("planning");
+        s.open_event(e);
+    });
+    settle(&mut rt);
+    tap(&mut rt, "ev-dlg-rsvp-Accept");
+    settle(&mut rt);
+    let notice = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(notice.starts_with("Answering an invitation wasn't sent") && notice.contains("nothing changed"), "{notice}");
+    assert_eq!(rt.state.m.calendar.events.iter().find(|e| e.id == "fx-ev-planning").and_then(|e| e.response.clone()).as_deref(), Some("Declined"));
+    assert!(rt.state.m.calendar.responding.is_none(), "nothing is on its way");
+}
+
+#[test]
+fn carrying_one_of_ours_shows_where_it_goes_then_is_held_and_snaps_back() {
+    let mut rt = shown(CalView::WorkWeek);
+    let before = rect(&rt, "evb-fx-ev-pairing");
+    let (x, y) = rt.find("evb-fx-ev-pairing").expect("pairing");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    for step in 1..=8 {
+        rt.pointer_move(x, y + step as f32 * HOUR_H / 4.0);
+        rt.frame(1.0 / 60.0);
+    }
+    let carried = rect(&rt, "evb-fx-ev-pairing");
+    assert!((carried[1] - before[1] - 2.0 * HOUR_H).abs() < 1.0, "two hours on: {before:?} to {carried:?}");
+    let (_, flying_start, _) = rt.state.ui.cal.drag.as_ref().and_then(|d| d.in_flight()).map(|(id, a, b)| (id.to_owned(), a, b)).expect("in flight");
+    assert_eq!(flying_start, at(day(28), 12, 0));
+    rt.pointer_up(x, y + 2.0 * HOUR_H);
+    settle(&mut rt);
+    let notice = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(notice.starts_with("Moving an event wasn't sent"), "{notice}");
+    assert_eq!(start_of(&rt, "fx-ev-pairing"), Some(at(day(28), 10, 0)), "it stayed");
+    assert!((rect(&rt, "evb-fx-ev-pairing")[1] - before[1]).abs() < 1.0, "and is drawn there again");
+    assert!(rt.state.ui.layers.event_flyout.is_none(), "the release opened nothing");
+    // Its bottom edge stretches it, and is held the same way.
+    let (gx, gy) = rt.find("evg-b-fx-ev-pairing").expect("the bottom grip");
+    rt.pointer_move(gx, gy);
+    rt.pointer_down(gx, gy);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(gx, gy + HOUR_H);
+    rt.frame(1.0 / 60.0);
+    let stretched = rect(&rt, "evb-fx-ev-pairing");
+    assert!((stretched[3] - before[3] - HOUR_H).abs() < 1.0, "an hour longer: {stretched:?}");
+    rt.pointer_up(gx, gy + HOUR_H);
+    settle(&mut rt);
+    assert!(rt.state.notice_text().unwrap_or_default().starts_with("Changing an event's time wasn't sent"));
+    assert!((rect(&rt, "evb-fx-ev-pairing")[3] - before[3]).abs() < 1.0);
+}
+
+#[test]
+fn a_meeting_someone_else_organised_doesnt_move() {
+    let mut rt = shown(CalView::WorkWeek);
+    let before = rect(&rt, "evb-fx-ev-customer");
+    let (x, y) = rt.find("evb-fx-ev-customer").expect("customer");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x, y + HOUR_H);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.ui.cal.drag.is_none());
+    assert!((rect(&rt, "evb-fx-ev-customer")[1] - before[1]).abs() < 0.5);
+    assert!(rt.find("evg-b-fx-ev-customer").is_none(), "no grips");
+    rt.pointer_up(x, y + HOUR_H);
+}
+
+#[test]
+fn blocking_out_empty_time_opens_a_new_event_for_it() {
+    let mut rt = shown(CalView::WorkWeek);
+    let cols = rect(&rt, "cal-cols");
+    let colw = cols[2] / 5.0;
+    // Thursday at 11:00, to 12:30.
+    let x = cols[0] + 3.5 * colw;
+    let y = cols[1] + 11.0 * HOUR_H + 2.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x, y + 1.5 * HOUR_H);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("cal-blocking").is_some(), "the window being blocked out");
+    rt.pointer_up(x, y + 1.5 * HOUR_H);
+    settle(&mut rt);
+    let draft = rt.state.new_event_draft().expect("the new event's form");
+    assert_eq!((draft.start, draft.end), (at(day(29), 11, 0), at(day(29), 12, 30)));
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::NewEventForm));
+}
+
+#[test]
+fn the_calendars_menu_ticks_shared_calendars_for_this_window_only() {
+    let mut rt = shown(CalView::WorkWeek);
+    tap(&mut rt, "cal-list");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::CalendarsMenu));
+    let generation = rt.state.m.calendar.load_gen;
+    tap(&mut rt, "cal-pick-fx-cal-hol");
+    settle(&mut rt);
+    assert!(rt.state.m.calendar.shown.contains(&"fx-cal-hol".to_owned()));
+    assert!(rt.state.m.prefs.shown_calendars.is_empty(), "prefs as read, never written");
+    assert_eq!(rt.state.m.calendar.load_gen, generation + 1, "the days load again");
+    // The default calendar can't be unticked.
+    tap(&mut rt, "cal-pick-fx-cal-default");
+    assert_eq!(rt.state.m.calendar.load_gen, generation + 1);
+    escape(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None);
+}
+
+#[test]
+fn one_of_ours_has_a_menu_whose_delete_is_held() {
+    let mut rt = shown(CalView::WorkWeek);
+    let (x, y) = rt.find("evb-fx-ev-pairing").expect("pairing");
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventMenu));
+    tap(&mut rt, "ev-menu-delete");
+    settle(&mut rt);
+    assert!(rt.state.notice_text().unwrap_or_default().starts_with("Deleting an event wasn't sent"));
+    assert!(start_of(&rt, "fx-ev-pairing").is_some(), "still on the calendar");
+    // Someone else's has no menu.
+    let (x, y) = rt.find("evb-fx-ev-customer").expect("customer");
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.event_menu.is_none());
+}
+
+#[test]
+fn a_meeting_s_join_and_chat_are_offered_in_its_dialog() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, _| {
+        s.on_event_detail(Ok(fx::customer_detail()));
+        let e = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("customer");
+        s.open_event(e);
+    });
+    settle(&mut rt);
+    for key in ["ev-dlg-join", "ev-dlg-chat", "ev-dlg-copy", "ev-dlg-join-link"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    for want in ["Accepted: 2", "Tentative: 1", "Didn't respond: 1", "Optional"] {
+        assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
+    }
+    // Chat opens the meeting's chat in the chat view.
+    tap(&mut rt, "ev-dlg-chat");
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view == AppView::Chat);
+    assert_eq!(rt.state.open_id(teams_rune::Pane::Main), Some("19:meeting_fx-customer@thread.v2"));
+    assert!(rt.state.ui.layers.event_modal.is_none());
+}

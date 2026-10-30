@@ -1,0 +1,503 @@
+//! An event's layers, as the GPUI app's: the flyout a press opens beside
+//! the event (its title, Join and Chat, when, where, who invited the user
+//! and how the invited have answered, the calendar it is on, the user's own
+//! answer, and a button to the full dialog), the dialog a double press
+//! opens (the answers to send, Join, Chat, Copy link, the details, the
+//! invitation itself, and who is coming), one of the user's own events'
+//! menu (Open, Delete event), and the Calendars menu (which shared
+//! calendars show). An answer or a delete goes through the write gate; an
+//! observer's changes nothing and says so. Join opens the meeting's link in
+//! the browser until this copy places calls.
+
+use rune::{Align, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use teams_core::api::Change;
+use teams_model::EventVm;
+use teams_model::calendar::{self as cal, ANSWERS};
+use teams_model::vm::{response_group, response_label};
+
+use super::ts;
+use crate::avatar;
+use crate::icons;
+use crate::layers::Layer;
+use crate::look::Look;
+use crate::menu::{self, Place};
+use crate::state::Teams;
+
+/// An event's flyout, while open: the event, the element it hangs beside,
+/// and when it opened on the poll clock (a press on its backdrop within a
+/// double click's time of that is the double click's second press).
+#[derive(Clone, Debug)]
+pub struct EventFlyout {
+    pub event: EventVm,
+    pub anchor: String,
+    pub opened_at: f64,
+}
+
+/// An event's full dialog, while open.
+#[derive(Clone, Debug)]
+pub struct EventModal {
+    pub event: EventVm,
+}
+
+/// One of the user's own events' menu, at the secondary press that
+/// opened it.
+#[derive(Clone, Debug)]
+pub struct EventMenu {
+    pub event: EventVm,
+    pub at: (f32, f32),
+}
+
+/// The Calendars menu, while open (under its button).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalendarsMenu;
+
+/// How long after a press a second one on the same spot is a double
+/// click's (rune's own interval).
+const DOUBLE_CLICK: f64 = 0.5;
+
+impl Teams {
+    /// The flyout for `e`, beside where the press on `key` landed (or the
+    /// element itself), its details asked for.
+    pub fn open_event_flyout(&mut self, e: EventVm, key: &str) {
+        self.ensure_event_detail(&e.id);
+        let anchor = match &self.ui.cal.press {
+            Some(p) if p.key == key => format!("{key}-press"),
+            _ => key.to_owned(),
+        };
+        self.ui.layers.event_flyout = Some(EventFlyout { event: e, anchor, opened_at: self.ui.clock.now() });
+    }
+
+    /// The full dialog for `e` (the flyout goes), its details asked for.
+    pub fn open_event(&mut self, e: EventVm) {
+        self.ui.layers.event_flyout = None;
+        self.ui.layers.event_menu = None;
+        self.ensure_event_detail(&e.id);
+        self.ui.layers.event_modal = Some(EventModal { event: e });
+    }
+
+    /// One of the user's own events' menu at `at`.
+    pub fn open_event_menu(&mut self, e: EventVm, at: (f32, f32)) {
+        self.ui.layers.event_flyout = None;
+        self.ui.layers.event_menu = Some(EventMenu { event: e, at });
+    }
+
+    pub fn open_calendars_menu(&mut self) {
+        self.ui.layers.calendars_menu = Some(CalendarsMenu);
+    }
+
+    /// A press on the flyout's backdrop: a double click's second press
+    /// opens the full dialog, as the GPUI app's scrim takes it; any other
+    /// closes the flyout.
+    fn flyout_backdrop_pressed(&mut self) {
+        let Some(f) = self.ui.layers.event_flyout.take() else { return };
+        if self.ui.clock.now() - f.opened_at <= DOUBLE_CLICK {
+            self.open_event(f.event);
+        }
+    }
+
+    /// Join from an event: the meeting's link opens in the browser (calls
+    /// come later), and the layer it was pressed in closes.
+    fn join_event(&mut self, url: &str, from: Layer, tx: &mut Tx) {
+        self.close_layer(from);
+        if let Err(e) = tx.open_url(url) {
+            log::info!("a meeting's link wasn't opened: {e}");
+            self.notify("The meeting's link didn't open: no browser answered. Copy it from the event instead.");
+        }
+    }
+
+    /// Open the meeting's chat from an event.
+    fn open_event_chat(&mut self, e: &EventVm, tx: &mut Tx) {
+        let Some(cid) = e.chat_id.clone() else { return };
+        self.ui.layers.event_flyout = None;
+        self.ui.layers.event_modal = None;
+        self.show_chat_titled(&cid, Some(e.subject.clone()), tx);
+        self.return_keyboard();
+    }
+
+    /// Answer the invitation to event `id` with `answer` ("Accept",
+    /// "Tentative", "Decline"), as the web client sends it: the event and
+    /// its attendee list read the new answer once it has gone. An
+    /// observer's sends nothing, and the notice says so.
+    pub fn respond_to_event(&mut self, id: &str, answer: &'static str) {
+        if self.m.calendar.responding.is_some() {
+            return;
+        }
+        let went = {
+            let id = id.to_owned();
+            let asked = id.clone();
+            self.write("Answering an invitation", Change::Other, move |client| async move { client.respond_to_event(&asked, answer).await }, move |s: &mut Teams, result, _| {
+                s.m.calendar.responding = None;
+                if result.is_ok() {
+                    s.answered(&id, cal::response_after(answer));
+                }
+                true
+            })
+        };
+        if went {
+            self.m.calendar.responding = Some(id.to_owned());
+        }
+    }
+
+    /// Event `id` now reads `response`, and its attendees are read again.
+    fn answered(&mut self, id: &str, response: &str) {
+        if let Some(m) = self.ui.layers.event_modal.as_mut().filter(|m| m.event.id == id) {
+            m.event.response = Some(response.to_owned());
+        }
+        for e in self.m.calendar.own.iter_mut().filter(|e| e.id == id) {
+            e.response = Some(response.to_owned());
+        }
+        self.merge_events();
+        self.m.calendar.details.remove(id);
+        self.ensure_event_detail(id);
+    }
+
+    /// Take one of the user's events off the calendar (its invited are
+    /// told): the live copy takes it off at once and the grid loads again
+    /// after; an observer's stays, and the notice says so.
+    pub fn delete_event(&mut self, id: &str) {
+        let calendar_id = self.m.calendar.events.iter().find(|e| e.id == id).and_then(|e| e.calendar_id.clone());
+        if self.held(Change::Other).is_none() {
+            let c = &mut self.m.calendar;
+            c.events.retain(|e| e.id != id);
+            c.own.retain(|e| e.id != id);
+            c.shared.retain(|e| e.id != id);
+        }
+        let id = id.to_owned();
+        self.write("Deleting an event", Change::Other, move |client| async move { client.delete_event(calendar_id.as_deref(), &id).await }, |s: &mut Teams, _, _| {
+            s.load_calendar();
+            true
+        });
+    }
+}
+
+/// A button on the accent (Join).
+fn join_button(key: &str) -> El {
+    let t = Look::current();
+    row()
+        .key(key)
+        .gap(6.0)
+        .items_center()
+        .px(14.0)
+        .py(6.0)
+        .radius(7.0)
+        .fill(t.accent)
+        .cursor(Cursor::Pointer)
+        .child(icon(&icons::VIDEO, 14.0).color(rune::Color::WHITE))
+        .child(text("Join").font(ts(13.0, 600.0)).color(rune::Color::WHITE))
+}
+
+/// An outlined button (Chat, Copy link).
+fn outlined(key: &str, label: &str, t: &Look) -> El {
+    row().key(key).px(14.0).py(6.0).radius(7.0).border(1.0, t.border_strong).hover(t.overlay).cursor(Cursor::Pointer).child(text(label).font(ts(13.0, 400.0)).color(t.text))
+}
+
+/// An event's location, in the flyout and the dialog: a link when it is
+/// one (a meeting held elsewhere gives its address as the location), whose
+/// secondary press offers to open or copy it.
+fn location(e: &EventVm, key: &str, t: &Look) -> El {
+    let loc = e.location.trim();
+    if loc.is_empty() {
+        return text("No location added").font(ts(13.0, 400.0)).color(t.tertiary);
+    }
+    if loc.starts_with("https://") || loc.starts_with("http://") {
+        let (open, menu) = (loc.to_owned(), loc.to_owned());
+        return text(loc.to_owned())
+            .key(key)
+            .font(ts(13.0, 400.0))
+            .color(t.accent)
+            .wrap_anywhere()
+            .cursor(Cursor::Pointer)
+            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_link(&open, tx))
+            .on_secondary_press(move |s: &mut Teams, p: rune::PointerPress, _| s.open_link_menu(&menu, (p.x, p.y)));
+    }
+    text(loc.to_owned()).key(key).font(ts(13.0, 400.0)).color(t.text).wrap().selectable(true)
+}
+
+/// The flyout.
+pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
+    let t = Look::current();
+    let e = &f.event;
+    let (resp, resp_ok) = response_label(e.response.as_deref());
+    let line = |glyph: &'static rune::Icon, body: El| row().gap(10.0).items_center().py(6.0).child(icon(glyph, 15.0).color(t.tertiary)).child(col().grow(1.0).min_w(0.0).child(body));
+    let ev = e.clone();
+    let head = row()
+        .items_center()
+        .justify_between()
+        .child(text("Calendar").font(ts(12.0, 400.0)).color(t.tertiary))
+        .child(
+            col()
+                .key("ev-expand")
+                .size(24.0, 24.0)
+                .radius(6.0)
+                .center()
+                .hover(t.overlay)
+                .cursor(Cursor::Pointer)
+                .child(icon(&icons::MAXIMIZE_2, 13.0).color(t.secondary))
+                .on_press(move |s: &mut Teams| s.open_event(ev.clone())),
+        );
+    let mut panel = menu::glass(&t, col().key("event-flyout").w(380.0).padding(16.0).gap(4.0).radius(10.0))
+        .child(head)
+        .child(col().pt(4.0).pb(10.0).child(text(e.subject.clone()).key("ev-fly-title").font(ts(18.0, 600.0)).color(t.text).wrap().w_full()));
+    if e.join_url.is_some() || e.chat_id.is_some() {
+        let mut buttons = row().gap(8.0).pb(10.0);
+        if let Some(url) = e.join_url.clone() {
+            buttons = buttons.child(join_button("ev-fly-join").on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.join_event(&url, Layer::EventFlyout, tx)));
+        }
+        if e.chat_id.is_some() {
+            let ev = e.clone();
+            buttons = buttons.child(outlined("ev-fly-chat", "Chat", &t).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)));
+        }
+        panel = panel.child(buttons);
+    }
+    let mut when = row().gap(8.0).child(text(cal::event_when(e)).key("ev-fly-when").font(ts(13.0, 400.0)).color(t.text));
+    if e.series {
+        when = when.child(text("Series ↻").font(ts(13.0, 400.0)).color(t.tertiary));
+    }
+    panel = panel.child(line(&icons::CLOCK, when)).child(line(&icons::MAP_PIN, location(e, "ev-where-fly", &t)));
+    if !e.organizer.is_empty() {
+        let mut who = col().gap(1.0).child(row().gap(4.0).child(text(e.organizer.clone()).font(ts(13.0, 400.0)).color(t.text)).child(text("invited you.").font(ts(13.0, 400.0)).color(t.text)));
+        if let Some(summary) = s.m.calendar.details.get(&e.id).and_then(cal::response_summary) {
+            who = who.child(text(summary).key("ev-fly-summary").font(ts(12.0, 400.0)).color(t.tertiary));
+        }
+        panel = panel.child(line(&icons::USERS, who));
+    }
+    if let Some(name) = &e.calendar {
+        panel = panel.child(line(&icons::MAP_PIN, text(format!("Calendar: {name}")).font(ts(13.0, 400.0)).color(t.tertiary)));
+    }
+    panel = panel.child(line(&icons::CHECK, text(resp).key("ev-fly-response").font(ts(13.0, 400.0)).color(if resp_ok { t.accent } else { t.secondary })));
+    // The backdrop takes a double click's second press, which lands
+    // beside the panel (it hangs off the first one).
+    col()
+        .key("event-flyout-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .modal(false, Teams::dismiss_top_layer)
+        .on_press(|s: &mut Teams| s.flyout_backdrop_pressed())
+        .on_secondary_press(|s: &mut Teams, _, _| s.dismiss_top_layer())
+        .child(panel.on_press(|_: &mut Teams| {}).anchored_fit(f.anchor.clone(), Side::Bottom, Align::Start, 0.0))
+}
+
+/// The full dialog.
+pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
+    let t = Look::current();
+    let e = &m.event;
+    let (resp, resp_ok) = response_label(e.response.as_deref());
+    let detail = s.m.calendar.details.get(&e.id);
+
+    let mut toolbar = row().w_full().gap(8.0).items_center().px(16.0).py(10.0);
+    if e.response.as_deref() == Some("Organizer") {
+        let mut label = row().key("ev-dlg-organizer").gap(6.0).items_center().px(10.0).py(5.0).radius(6.0).border(1.0, t.border);
+        if resp_ok {
+            label = label.child(icon(&icons::CHECK, 13.0).color(t.accent));
+        }
+        toolbar = toolbar.child(label.child(text(resp).font(ts(13.0, 400.0)).color(if resp_ok { t.accent } else { t.secondary })));
+    } else {
+        // The answers, as the web client's event view offers them: the one
+        // given lit; a press sends it to the organizer.
+        let pending = s.m.calendar.responding.as_deref() == Some(e.id.as_str());
+        for (answer, label, reads) in ANSWERS {
+            let current = e.response.as_deref() == Some(reads);
+            let id = e.id.clone();
+            let mut b = row()
+                .key(format!("ev-dlg-rsvp-{answer}"))
+                .gap(6.0)
+                .items_center()
+                .px(10.0)
+                .py(5.0)
+                .radius(6.0)
+                .border(1.0, if current { t.accent } else { t.border });
+            if pending {
+                b = b.opacity(0.5);
+            } else {
+                b = b.hover(t.overlay).cursor(Cursor::Pointer);
+            }
+            if current {
+                b = b.child(icon(&icons::CHECK, 13.0).color(t.accent));
+            }
+            b = b.child(text(label).font(ts(13.0, 400.0)).color(if current { t.accent } else { t.secondary })).on_press(move |s: &mut Teams| {
+                if !current {
+                    s.respond_to_event(&id, answer);
+                }
+            });
+            toolbar = toolbar.child(b);
+        }
+    }
+    toolbar = toolbar.child(el().grow(1.0));
+    if let Some(url) = e.join_url.clone() {
+        toolbar = toolbar.child(join_button("ev-dlg-join").on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.join_event(&url, Layer::EventModal, tx)));
+    }
+    if e.chat_id.is_some() {
+        let ev = e.clone();
+        toolbar = toolbar.child(outlined("ev-dlg-chat", "Chat", &t).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)));
+    }
+    if let Some(url) = e.join_url.clone() {
+        toolbar = toolbar.child(outlined("ev-dlg-copy", "Copy link", &t).on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.copy(url.clone())));
+    }
+
+    let detail_row = |name: &str, body: El| {
+        row()
+            .gap(12.0)
+            .items_start()
+            .py(5.0)
+            .child(col().w(96.0).child(text(name.to_owned()).font(ts(12.0, 400.0)).color(t.tertiary)))
+            .child(col().grow(1.0).min_w(0.0).child(body))
+    };
+    let mut when = row().gap(8.0).child(text(cal::event_when(e)).font(ts(13.5, 400.0)).color(t.text));
+    if e.series {
+        when = when.child(text("Series ↻").font(ts(13.5, 400.0)).color(t.tertiary));
+    }
+    let mut details = col()
+        .key("ev-dlg-details")
+        .w_full()
+        .padding(16.0)
+        .gap(2.0)
+        .radius(8.0)
+        .fill(t.canvas)
+        .border(1.0, t.border)
+        .child(col().pb(8.0).child(text(e.subject.clone()).key("ev-dlg-title").font(ts(20.0, 600.0)).color(t.text).wrap().w_full()));
+    if !e.organizer.is_empty() {
+        details = details.child(detail_row("Organizer", text(e.organizer.clone()).font(ts(13.5, 400.0)).color(t.text)));
+    }
+    details = details
+        .child(detail_row("When", when))
+        .child(detail_row("Where", location(e, "ev-where-dlg", &t)))
+        .child(detail_row("Teams meeting", text(if e.online { "Yes" } else { "No" }).font(ts(13.5, 400.0)).color(if e.online { t.text } else { t.tertiary })));
+
+    // The invitation's body scrolls in its card; the details stay put.
+    let mut body = col().w_full().padding(16.0).gap(6.0);
+    if e.online {
+        body = body.child(text("Microsoft Teams").font(ts(16.0, 600.0)).color(t.text));
+        if let Some(url) = e.join_url.clone() {
+            body = body.child(
+                text("Join the meeting now")
+                    .key("ev-dlg-join-link")
+                    .font(ts(13.5, 400.0))
+                    .color(t.accent)
+                    .cursor(Cursor::Pointer)
+                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.join_event(&url, Layer::EventModal, tx)),
+            );
+        }
+    }
+    match detail.and_then(|d| d.body.as_ref()).filter(|b| b.content_type.eq_ignore_ascii_case("html") && !b.content.trim().is_empty()) {
+        // The whole invitation, as Graph hands it over.
+        Some(b) => body = body.child(crate::html_view::piece(&b.content, &mut crate::html_view::Ctx::new(&t, t.secondary, "ev-body"))),
+        None => {
+            let lines = cal::body_lines(&e.body_preview);
+            if lines.is_empty() && !e.online {
+                body = body.child(text("No details in the invitation.").font(ts(13.5, 400.0)).color(t.tertiary));
+            }
+            for (line, strong) in lines {
+                let words = text(line).font(ts(13.5, if strong { 600.0 } else { 400.0 })).color(t.secondary).wrap().w_full();
+                body = body.child(if strong { col().pt(6.0).w_full().child(words) } else { words });
+            }
+        }
+    }
+    let body = col().key("ev-dlg-body").w_full().grow(1.0).min_h(0.0).radius(8.0).fill(t.canvas).border(1.0, t.border).clip_rounded(8.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
+
+    // Who is coming, by their answer.
+    let mut tracking = col().w_full().padding(16.0).gap(10.0).child(text("Tracking").font(ts(15.0, 600.0)).color(t.text));
+    if !e.organizer.is_empty() {
+        tracking = tracking
+            .child(text("Organizer").font(ts(12.0, 400.0)).color(t.tertiary))
+            .child(row().gap(8.0).items_center().child(avatar::disc(&e.organizer, &e.organizer, 28.0)).child(text(e.organizer.clone()).font(ts(13.0, 400.0)).color(t.text)));
+    }
+    tracking = tracking
+        .child(col().pt(4.0).child(text("Attendees").font(ts(12.0, 400.0)).color(t.tertiary)))
+        .child(text(cal::my_response_line(e.response.as_deref())).key("ev-dlg-mine").font(ts(13.0, 400.0)).color(t.text));
+    match detail {
+        None => tracking = tracking.child(text("Loading attendees…").key("ev-dlg-loading").font(ts(12.0, 400.0)).color(t.ghost)),
+        Some(d) => {
+            for group in ["Accepted", "Tentative", "Declined", "Didn't respond"] {
+                let members: Vec<_> = d.attendees.iter().filter(|a| response_group(&a.status.response) == group).collect();
+                if members.is_empty() {
+                    continue;
+                }
+                tracking = tracking.child(col().pt(6.0).child(text(format!("{group}: {}", members.len())).font(ts(12.0, 400.0)).color(t.secondary)));
+                for a in members {
+                    let name = a.email_address.name.clone();
+                    let kind = if a.kind == "optional" { "Optional" } else { "Required" };
+                    tracking = tracking.child(
+                        row()
+                            .gap(8.0)
+                            .items_center()
+                            .py(2.0)
+                            .child(avatar::disc(&name, &a.email_address.address, 26.0))
+                            .child(col().min_w(0.0).child(text(name).font(ts(13.0, 400.0)).color(t.text).truncate()).child(text(kind).font(ts(11.0, 400.0)).color(t.tertiary))),
+                    );
+                }
+            }
+        }
+    }
+    let tracking = col().key("ev-dlg-tracking").w(240.0).h_full().radius(8.0).fill(t.canvas).border(1.0, t.border).clip_rounded(8.0).scroll(ScrollSpec { stick_bottom: false }).child(tracking);
+
+    let suffix = if e.series { " - Event instance - Calendar" } else { " - Event - Calendar" };
+    let bar = row()
+        .w_full()
+        .h(40.0)
+        .px(16.0)
+        .items_center()
+        .justify_between()
+        .child(row().min_w(0.0).shrink().gap(4.0).child(text(e.subject.clone()).font(ts(13.0, 400.0)).color(t.secondary).truncate().shrink().min_w(0.0)).child(text(suffix).font(ts(13.0, 400.0)).color(t.secondary)))
+        .child(
+            col()
+                .key("ev-dlg-close")
+                .size(26.0, 26.0)
+                .radius(6.0)
+                .center()
+                .hover(t.overlay)
+                .cursor(Cursor::Pointer)
+                .child(icon(&icons::X, 14.0).color(t.secondary))
+                .on_press(|s: &mut Teams| s.close_layer(Layer::EventModal)),
+        );
+    let rule = || el().w_full().h(1.0).fill(t.border);
+    let content = row().w_full().grow(1.0).min_h(0.0).items_start().gap(12.0).padding(12.0).child(col().grow(1.0).min_w(0.0).h_full().gap(12.0).child(details).child(body)).child(tracking);
+    let panel = menu::dialog_glass(&t, col().role("dialog").w_full().max_w(960.0).h((height - 48.0).min(720.0)).radius(12.0).border(1.0, t.border_strong).clip_rounded(12.0))
+        .child(bar)
+        .child(rule())
+        .child(toolbar)
+        .child(rule())
+        .child(content);
+    menu::modal("event-modal", panel, false)
+}
+
+/// One of the user's own events' menu.
+pub fn menu_view(m: &EventMenu) -> El {
+    let t = Look::current();
+    let (open, delete) = (m.event.clone(), m.event.id.clone());
+    let panel = menu::panel(&t)
+        .w(180.0)
+        .child(menu::icon_row(&t, "ev-menu-open", &icons::CALENDAR, "Open").on_press(move |s: &mut Teams| {
+            s.close_layer(Layer::EventMenu);
+            s.open_event(open.clone());
+        }))
+        .child(menu::danger_row(&t, "ev-menu-delete", Some(&icons::X), "Delete event").on_press(move |s: &mut Teams| {
+            s.close_layer(Layer::EventMenu);
+            s.delete_event(&delete);
+        }));
+    menu::popover("event-menu", Place::At(m.at.0, m.at.1), panel, None)
+}
+
+/// The Calendars menu: a tick per calendar, the default one always shown.
+pub fn calendars_view(s: &Teams) -> El {
+    let t = Look::current();
+    let mut panel = menu::panel(&t).min_w(220.0);
+    for c in &s.m.calendar.calendars {
+        let shown = cal::calendar_shown(c, &s.m.calendar.shown);
+        let owner = c.owner.as_ref().map(|o| o.name.clone()).unwrap_or_default();
+        let mut tick = col().size(14.0, 14.0).radius(3.0).center().border(1.0, if shown { t.accent } else { t.border_strong });
+        if shown {
+            tick = tick.fill(t.accent).child(icon(&icons::CHECK, 10.0).color(rune::Color::WHITE));
+        }
+        let mut names = col().min_w(0.0).shrink().child(text(c.name.clone()).font(ts(13.0, 400.0)).color(if c.is_default_calendar { t.tertiary } else { t.text }).truncate());
+        if !owner.is_empty() && owner != c.name {
+            names = names.child(text(owner).font(ts(11.0, 400.0)).color(t.tertiary).truncate());
+        }
+        let line = row().key(format!("cal-pick-{}", c.id)).gap(8.0).items_center().px(10.0).py(5.0).radius(6.0).child(tick).child(names);
+        panel = panel.child(if c.is_default_calendar {
+            line
+        } else {
+            let id = c.id.clone();
+            line.hover(t.overlay).cursor(Cursor::Pointer).on_press(move |s: &mut Teams| s.toggle_calendar(&id))
+        });
+    }
+    menu::popover("calendars-menu", Place::By { key: "cal-list".to_owned(), side: Side::Bottom, align: Align::Start, gap: 4.0 }, panel, None)
+}

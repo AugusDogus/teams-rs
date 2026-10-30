@@ -15,6 +15,8 @@
 
 pub mod activity;
 mod avatar;
+pub mod cal_scenes;
+pub mod calendar;
 pub mod composer;
 mod escape;
 pub mod files;
@@ -33,6 +35,7 @@ pub mod media;
 mod menu;
 pub mod menus;
 pub mod mode;
+pub mod new_event;
 mod notice;
 mod overlay_scenes;
 pub mod palette;
@@ -41,6 +44,7 @@ pub mod people;
 mod prefs;
 pub mod profile;
 pub mod reactions;
+pub mod reminders;
 mod scenes;
 mod seams;
 mod services;
@@ -63,6 +67,7 @@ use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 
 pub use activity::{ActivityModel, ActivityUi, Asked};
+pub use calendar::{CalModel, CalUi, CalendarsMenu, EventFlyout, EventMenu, EventModal, Press, Wall};
 pub use composer::{ComposeModel, Composer, EmojiTable, Note, Picker, PickerItem, Sending, Staged, Toast};
 pub use escape::Escape;
 pub use files::{FilesPanel, Folder, Listing};
@@ -77,11 +82,13 @@ pub use menus::{
     RenameDialog, SidebarMenu, SubMenu,
 };
 pub use mode::Mode;
+pub use new_event::{NewEventForm, NewEventUi, Suggestions};
 pub use notice::{Held, Notice};
 pub use palette::{Palette, SearchMode};
 pub use profile::{Cards, OrgModal, OrgTab, ProfileCard};
 pub use people::{People, Subscription};
 pub use prefs::Prefs;
+pub use reminders::{RemindersModel, SnoozeMenu};
 pub use shell::Shell;
 pub use services::{Backend, Cache, Online, Role, Services, Write, Writes};
 pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
@@ -166,6 +173,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     changed |= s.take_decoded_pictures();
     s.play_media(tx);
     changed |= s.advance_jumps(tx);
+    changed |= s.calendar_poll(tx);
     s.ui.timers.wake(t, tx);
     changed
 }

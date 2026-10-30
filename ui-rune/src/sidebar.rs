@@ -56,6 +56,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .child(header)
         .child(filter_row(s, t))
         .child(nav_row(s, t))
+        .children(crate::calendar::toolbar::mini_month(s, t))
         .child(recordings_row(s, t))
         .child(body)
         .children(crate::activity::stack(s, t))

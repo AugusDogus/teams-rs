@@ -8,20 +8,17 @@
 //! - `start_group_draft`: the GPUI app's opens a draft chat that the first
 //!   message makes a group of, which needs the composer's send to take the
 //!   new group's place (its `draft_became`).
-//! - M10 (calendar): `open_new_event`; and for the Activity view and the
-//!   sidebar's stack (`activity/`): the meetings about to start as the
-//!   stack's cards (`meeting_cards`, ids `meeting:<event id>`), what a
-//!   press and a dismiss on one do (`open_meeting_alert`,
-//!   `dismiss_meeting_alert`), how many ring (`ringing_alert_count`, the
-//!   Alerts tab's count) and that tab's body (`alerts_tab`), a Calendar
-//!   notice opened (`open_meeting_notice`) and new ones come
-//!   (`calendar_notices_changed`). M11 (settings): `open_settings`.
+//! - M10 (calendar), for the Activity view: how many reminders ring
+//!   (`ringing_alert_count`, the Alerts tab's count) and that tab's body
+//!   (`alerts_tab`), a Calendar notice opened (`open_meeting_notice`) and
+//!   new ones come (`calendar_notices_changed`). M11 (settings):
+//!   `open_settings`.
 
 use rune::{El, Tx, col, text};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 use teams_model::AppView;
-use teams_model::activity::{ActivityCard, MeetingRef};
+use teams_model::activity::MeetingRef;
 
 use crate::look::{self, Look};
 use crate::notice::Held;
@@ -39,32 +36,9 @@ impl Teams {
         self.hold("Starting a group", why);
     }
 
-    /// A new meeting's form (the palette's New meeting, after the calendar
-    /// shows). M10.
-    pub fn open_new_event(&mut self) {
-        log::debug!("a new meeting: the calendar's (M10)");
-    }
-
     /// Settings (Ctrl+, and the palette's Open settings). M11.
     pub fn open_settings(&mut self) {
         log::debug!("settings: M11's");
-    }
-
-    /// The meetings about to start, as the sidebar stack's cards ahead of
-    /// the activities (the GPUI app's `meeting_cards`). M10.
-    pub fn meeting_cards(&self) -> Vec<ActivityCard> {
-        Vec::new()
-    }
-
-    /// A meeting card pressed (the GPUI app's `open_meeting_alert`). M10.
-    pub fn open_meeting_alert(&mut self, event_id: &str) {
-        log::debug!("meeting alert {event_id}: the calendar's (M10)");
-    }
-
-    /// A meeting card's dismiss (the GPUI app's `dismiss_meeting_alert`).
-    /// M10.
-    pub fn dismiss_meeting_alert(&mut self, event_id: &str) {
-        log::debug!("meeting alert {event_id} dismissed: the calendar's (M10)");
     }
 
     /// How many meeting reminders ring, the Alerts tab's count (the GPUI
