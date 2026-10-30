@@ -908,6 +908,15 @@ fn net_loop(n: NetLoop) {
     let mcp_queue: std::cell::RefCell<Vec<Vec<u8>>> = Default::default();
     let mut mcp_depack = crate::call::mcp::Depacketizer::default();
     let mut remote_hang: u8 = 0;
+    // Connectivity diagnostics until the session connects: the datagrams
+    // sent to each address (ICE checks, mostly) and heard from each, logged
+    // every two seconds, so a session stuck checking says whether the far
+    // side's checks reach us at all.
+    let checks_out: std::cell::RefCell<std::collections::BTreeMap<std::net::SocketAddr, u32>> = Default::default();
+    let mut checks_in: std::collections::BTreeMap<std::net::SocketAddr, u32> = Default::default();
+    let checks_since = Instant::now();
+    let mut checks_logged = Instant::now();
+    let mut checks_done = false;
 
     // Drain helper: run poll_output until Timeout, honouring the single-mutation
     // invariant. Returns the next deadline.
@@ -921,6 +930,9 @@ fn net_loop(n: NetLoop) {
                 Ok(Output::Transmit(t)) => {
                     if let Err(e) = socket.send_to(&t.contents, t.destination) {
                         log::debug!("send_to {}: {e}", t.destination);
+                    }
+                    if !rtc.is_connected() {
+                        *checks_out.borrow_mut().entry(t.destination).or_default() += 1;
                     }
                 }
                 Ok(Output::Event(ev)) => match ev {
@@ -1264,8 +1276,26 @@ fn net_loop(n: NetLoop) {
         let now = Instant::now();
         let wait = deadline.saturating_duration_since(now).min(Duration::from_millis(20));
         let _ = socket.set_read_timeout(Some(wait.max(Duration::from_millis(1))));
+        if !checks_done {
+            let connected_now = rtc.is_connected();
+            if connected_now || checks_logged.elapsed() >= Duration::from_secs(2) {
+                let out = checks_out.borrow();
+                log::info!(
+                    "ice {} {:.1}s: sent {:?}, heard from {:?}",
+                    if connected_now { "connected after" } else { "still checking at" },
+                    checks_since.elapsed().as_secs_f32(),
+                    *out,
+                    checks_in
+                );
+                checks_logged = Instant::now();
+                checks_done = connected_now;
+            }
+        }
         match socket.recv_from(&mut buf) {
             Ok((n, source)) => {
+                if !checks_done {
+                    *checks_in.entry(source).or_default() += 1;
+                }
                 // Teams' SFU sends media on SSRCs it never declared (the answer's
                 // x-ssrc-range is not what it uses, e.g. 1002 for video) and
                 // without the `mid` header extension, so str0m would drop the
