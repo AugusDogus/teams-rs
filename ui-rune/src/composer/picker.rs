@@ -57,8 +57,8 @@ impl Teams {
     /// The channel open in `pane` (a thread's too), when it is one.
     fn open_channel(&self, pane: Pane) -> Option<String> {
         let id = self.open_id(pane)?;
-        let channel = id.split(";messageid=").next().unwrap_or(id);
-        self.m.sidebar.team_of(channel).is_some().then(|| channel.to_owned())
+        let channel = id.split(";messageid=").next().unwrap_or(&id);
+        self.m.read().sidebar.team_of(channel).is_some().then(|| channel.to_owned())
     }
 
     /// A conversation opened in `pane`: a channel's roster is asked for

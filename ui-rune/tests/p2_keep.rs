@@ -11,10 +11,10 @@ use teams_rune::{Pane, Pic};
 #[test]
 fn the_live_copy_keeps_what_it_fetches_and_an_observer_nothing() {
     let mut s = fixtures();
-    s.m.media.keep = Keeper::memory();
+    s.m.write().media.keep = Keeper::memory();
     // Judged as an observer: nothing kept.
     s.on_picture(&Pic::Message("fx-kept".to_owned()), Ok(Some(art::landscape("fx-kept", 8, 4))));
-    assert!(s.m.media.keep.kept("img/msgimg-fx-kept").is_none(), "an observer keeps nothing");
+    assert!(s.m.read().media.keep.kept("img/msgimg-fx-kept").is_none(), "an observer keeps nothing");
     s.svc.offline_mode = teams_core::api::Mode::Live;
     assert!(s.keeps_fetched());
     let png = art::landscape("fx-kept", 8, 4);
@@ -26,24 +26,24 @@ fn the_live_copy_keeps_what_it_fetches_and_an_observer_nothing() {
         (Pic::RecordingThumb("fx-rec".to_owned()), "img/msgimg-fx-rec"),
     ] {
         s.on_picture(&pic, Ok(Some(png.clone())));
-        assert_eq!(s.m.media.keep.kept(name), Some(png.clone()), "{name}");
+        assert_eq!(s.m.read().media.keep.kept(name), Some(png.clone()), "{name}");
     }
     s.on_picture(&Pic::LinkThumb("https://example.com/x.png".to_owned()), Ok(Some(png.clone())));
-    assert!(s.m.media.keep.kept("img/https:__example.com_x.png").is_none());
+    assert!(s.m.read().media.keep.kept("img/https:__example.com_x.png").is_none());
     // The emoji files, as the GPUI app writes them.
     let catalog: teams_core::api::models::EmojiCatalog = serde_json::from_value(serde_json::json!({ "categories": [{ "id": "people", "title": "People", "emoticons": [] }] })).unwrap_or_default();
     s.on_emoji_catalog(Ok(catalog.clone()));
-    assert!(s.m.media.keep.kept("emoji-catalog.json").is_some());
+    assert!(s.m.read().media.keep.kept("emoji-catalog.json").is_some());
     s.on_custom_emoji(Ok(catalog));
-    assert!(s.m.media.keep.kept("custom-emoji.json").is_some());
-    s.m.me = fixture_me();
+    assert!(s.m.read().media.keep.kept("custom-emoji.json").is_some());
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, testing::NOTES, None);
-    let mine = s.m.panes[0].conv.as_ref().and_then(|c| c.messages().first().map(|m| m.id.clone())).unwrap_or_default();
+    let mine = s.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().first().map(|m| m.id.clone())).unwrap_or_default();
     s.toggle_reaction(Pane::Main, &mine, "fire", true);
-    let usage: std::collections::HashMap<String, u32> = s.m.media.keep.kept("reaction-usage.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let usage: std::collections::HashMap<String, u32> = s.m.read().media.keep.kept("reaction-usage.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     assert!(usage.get("fire").is_some_and(|n| *n >= 1), "{usage:?}");
     // The store, offline: nothing.
-    s.m.media.keep = Keeper::Store;
+    s.m.write().media.keep = Keeper::Store;
     assert!(!s.keeps_fetched(), "only an online live copy writes the store");
 }
 
@@ -51,13 +51,13 @@ fn the_live_copy_keeps_what_it_fetches_and_an_observer_nothing() {
 fn a_picture_of_ours_on_its_way_is_drawn_but_not_kept() {
     // Judged as the live copy, a picture staged in the box.
     let mut s = testing::composer();
-    s.m.media.keep = Keeper::memory();
+    s.m.write().media.keep = Keeper::memory();
     assert!(s.keeps_fetched());
     assert!(s.send_now(Pane::Main), "it goes, shown pending");
-    let pending = s.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).and_then(|m| m.images.first().map(|i| i.id.clone()))).unwrap_or_default();
+    let pending = s.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).and_then(|m| m.images.first().map(|i| i.id.clone()))).unwrap_or_default();
     assert!(!pending.is_empty(), "its picture on the pending row");
-    assert!(s.m.media.keep.kept(&format!("img/msgimg-{pending}")).is_none(), "not the service's, so not kept");
-    s.m.media.wait_decoding();
+    assert!(s.m.read().media.keep.kept(&format!("img/msgimg-{pending}")).is_none(), "not the service's, so not kept");
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
-    assert!(s.m.media.picture(&Pic::Message(pending)).is_some(), "but drawn");
+    assert!(s.m.read().media.picture(&Pic::Message(pending)).is_some(), "but drawn");
 }

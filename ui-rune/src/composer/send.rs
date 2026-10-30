@@ -210,7 +210,7 @@ impl Teams {
         // service's, so it isn't kept.
         let at = self.ui.clock.now();
         for (n, (bytes, ..)) in images.iter().enumerate() {
-            self.m.media.fetched(&Pic::Message(pending_image_id(&id, n)), Ok(Some(bytes.clone())), at);
+            self.m.write().media.fetched(&Pic::Message(pending_image_id(&id, n)), Ok(Some(bytes.clone())), at);
         }
         let names: Vec<String> = files.iter().map(|(_, name)| name.clone()).collect();
         let row = pending_message(&id, (&self.m.read().me.id, &self.m.read().me.name), now, html, &dims, &names);

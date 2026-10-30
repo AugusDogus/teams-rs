@@ -366,7 +366,7 @@ fn picker(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> Option<El> {
 /// and the box, 10 pt in, with what dropping does. It takes nothing: the
 /// pane under it takes the drop.
 pub fn drop_zone(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
-    let title = s.m.panes[pane.ix()].conv.as_ref().filter(|_| s.composer(pane).drop_over > 0)?.title.as_str();
+    let title = s.m.read().panes[pane.ix()].conv.as_ref().filter(|_| s.composer(pane).drop_over > 0)?.title.clone();
     let card = col()
         .key("drop-zone-card")
         .items_center()
@@ -378,7 +378,7 @@ pub fn drop_zone(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         .border(1.0, t.border_strong)
         .child(icon(&icons::PAPERCLIP, 28.0).color(t.accent))
         .child(text("Drop to attach").font(DROP_TITLE).color(t.text))
-        .child(row().child(text("Staged on the message to ").font(DROP_NOTE).color(t.tertiary)).child(t.name(title).font(DROP_NOTE).color(t.tertiary)));
+        .child(row().child(text("Staged on the message to ").font(DROP_NOTE).color(t.tertiary)).child(t.name(&title).font(DROP_NOTE).color(t.tertiary)));
     Some(
         col()
             .key("drop-zone")

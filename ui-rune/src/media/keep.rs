@@ -85,7 +85,7 @@ impl Teams {
     /// store persists; for a keeper in memory, a window judged as the live
     /// copy.
     pub fn keeps_fetched(&self) -> bool {
-        match &self.m.media.keep {
+        match &self.m.read().media.keep {
             Keeper::Store => keeps(self.svc.live(), store::persists()),
             Keeper::Memory(_) => self.svc.live() || (!self.svc.online() && self.svc.offline_mode == Mode::Live),
         }
@@ -100,7 +100,7 @@ impl Teams {
             return;
         }
         if let Some(name) = pic.cache_name() {
-            self.m.media.keep.image(&name, bytes);
+            self.m.read().media.keep.image(&name, bytes);
         }
     }
 
@@ -108,7 +108,7 @@ impl Teams {
     /// strip made a GIF on the canvas of the look it was made for.
     pub(super) fn keep_emoji_animation(&self, key: &str, dark: bool, gif: &[u8]) {
         if self.keeps_fetched() {
-            self.m.media.keep.image(&emoji_animation_name(key, dark), gif);
+            self.m.read().media.keep.image(&emoji_animation_name(key, dark), gif);
         }
     }
 
@@ -116,7 +116,7 @@ impl Teams {
     /// `custom-emoji.json`) holding `value`.
     pub(crate) fn keep_json<T: Serialize>(&self, name: &str, value: &T) {
         if self.keeps_fetched() {
-            self.m.media.keep.json(name, value);
+            self.m.read().media.keep.json(name, value);
         }
     }
 }
@@ -167,12 +167,12 @@ mod tests {
     #[test]
     fn the_live_copy_keeps_an_emoji_animation_under_the_gpui_apps_name() {
         let mut s = crate::testing::fixtures();
-        s.m.media.keep = Keeper::memory();
+        s.m.write().media.keep = Keeper::memory();
         s.keep_emoji_animation("laugh", true, b"GIF89a");
-        assert!(s.m.media.keep.kept("img/emojianim-laugh-d").is_none(), "an observer keeps nothing");
+        assert!(s.m.read().media.keep.kept("img/emojianim-laugh-d").is_none(), "an observer keeps nothing");
         s.svc.offline_mode = Mode::Live;
         s.keep_emoji_animation("laugh", false, b"GIF89a");
-        assert_eq!(s.m.media.keep.kept("img/emojianim-laugh-l").as_deref(), Some(&b"GIF89a"[..]));
+        assert_eq!(s.m.read().media.keep.kept("img/emojianim-laugh-l").as_deref(), Some(&b"GIF89a"[..]));
     }
 
     #[test]

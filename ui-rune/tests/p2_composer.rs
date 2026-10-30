@@ -34,7 +34,7 @@ fn scene_on(name: &str, system_dark: bool) -> Runtime<Teams> {
     let make = testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or_else(|| panic!("no scene {name}"));
     let mut s = fixtures();
     make(&mut s);
-    s.m.media.wait_decoding();
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     let mut rt = testing::runtime_with(s, system_dark);
     settle(&mut rt);
@@ -46,7 +46,7 @@ fn scene_on(name: &str, system_dark: bool) -> Runtime<Teams> {
 fn composing() -> Runtime<Teams> {
     let mut s = fixtures();
     s.svc.offline_mode = teams_core::api::Mode::Live;
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
     shown(s)
@@ -140,7 +140,7 @@ fn the_box_takes_no_typing_while_its_send_goes_and_has_the_keyboard_back_when_it
     assert_eq!(field.text_color, Some(look.secondary), "dimmed");
     typed(&mut rt, "x");
     assert_eq!(text(&rt), "", "no typing reaches it");
-    let id = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_default();
+    let id = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_default();
     rt.update_if(move |s, _| s.on_sent(Pane::Main, &id, Ok(DESIGN_REVIEW.to_owned())));
     settle(&mut rt);
     assert!(rt.state.composer(Pane::Main).edit.focused, "the keyboard is back");
@@ -209,7 +209,7 @@ fn files_dragged_onto_a_pane_light_its_drop_zone_and_stage_where_they_land() {
 #[test]
 fn a_file_going_up_shows_how_far_then_that_it_is_being_shared() {
     let mut rt = scene("upload");
-    let id = rt.state.m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_default();
+    let id = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_default();
     let label = format!("upload-{id}-0");
     assert_eq!(element(&rt, &label).text.as_deref(), Some("Uploading… 40%"));
     let card = element(&rt, &format!("file-{id}-0")).rect;
@@ -240,7 +240,7 @@ fn tab_indents_at_the_caret_and_keeps_the_keyboard_unless_the_picker_is_up() {
     assert_eq!(text(&rt), "a  b");
     // With the picker up, Tab puts the chosen person in.
     rt.update(|s, _| {
-        s.m.sidebar.names.insert("fx-sam".to_owned(), "Sam Adeyemi".to_owned());
+        s.m.write().sidebar.names.insert("fx-sam".to_owned(), "Sam Adeyemi".to_owned());
         s.composer_mut(Pane::Main).set_text("");
     });
     typed(&mut rt, "@sa");
@@ -265,12 +265,12 @@ fn a_staged_attachments_mask_says_which_name_it_goes_under() {
 #[test]
 fn a_channels_roster_is_asked_for_as_it_opens() {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, BUILDS, None);
-    assert!(s.m.compose.members_asked.contains(BUILDS), "asked before any @ is typed");
+    assert!(s.m.read().compose.members_asked.contains(BUILDS), "asked before any @ is typed");
     // A chat has its members already: nothing to ask.
     s.open(Pane::Main, DESIGN_REVIEW, None);
-    assert!(!s.m.compose.members_asked.contains(DESIGN_REVIEW));
+    assert!(!s.m.read().compose.members_asked.contains(DESIGN_REVIEW));
 }
 
 #[test]

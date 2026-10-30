@@ -22,7 +22,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 /// as the live copy when `live`.
 fn picker(live: bool) -> Runtime<Teams> {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     if live {
         s.svc.offline_mode = teams_core::api::Mode::Live;
     }
@@ -65,7 +65,7 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     for line in ["New custom emoji", "Name, typed as :name: in a message", "Everyone in the organization gets it, in their picker and reactions.", "Cancel", "Add"] {
         assert!(texts.iter().any(|t| t == line), "{line:?} in {texts:?}");
     }
-    rt.state.m.media.wait_decoding();
+    rt.state.m.read().media.wait_decoding();
     rt.update(|s, _| {
         s.take_decoded_pictures();
     });
@@ -108,7 +108,7 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     settle(&mut rt);
     assert!(rt.find("new-emoji").is_none(), "closed");
     assert_eq!(rt.state.notice_text(), Some("Added :party_parrot:"));
-    assert!(rt.state.m.emoji.custom.iter().any(|e| e.id == "party_parrot;0-fx-doc"), "the picker's now");
+    assert!(rt.state.m.read().emoji.custom.iter().any(|e| e.id == "party_parrot;0-fx-doc"), "the picker's now");
 }
 
 #[test]

@@ -154,7 +154,8 @@ pub fn on_key(s: &mut Teams, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
 /// The meeting window: the call's surface or its pre-join screen while
 /// one is drawn here, with the menus, pickers, a text field's menu and
 /// notices opened over it (a notice above the call's control bar);
-/// nothing else.
+/// nothing else. Files dropped anywhere on it stage on the meeting's chat
+/// (the GPUI app's `CallWindow` drop).
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = Look::install(&s.m.read().prefs, cx.system_dark());
@@ -172,4 +173,6 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::layers::view(s, size))
         .children(crate::menus::field::view(s))
         .children(crate::notice::view(s, foot))
+        .on_drop_files(|s: &mut Teams, files, _| s.drop_files(Pane::Meeting, files))
+        .on_drop_hover(|s: &mut Teams, over, _| s.light_drop_zone(Pane::Meeting, over))
 }

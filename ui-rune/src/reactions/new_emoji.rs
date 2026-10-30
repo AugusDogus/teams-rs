@@ -173,7 +173,7 @@ impl Teams {
 pub fn view(s: &Teams) -> Option<El> {
     let new = s.ui.reacts.new_emoji.as_ref()?;
     let t = Look::current();
-    let picture = match s.m.media.picture(&Pic::Local(new.path.to_string_lossy().into_owned())) {
+    let picture = match s.m.read().media.picture(&Pic::Local(new.path.to_string_lossy().into_owned())) {
         Some(p) => el().key("new-emoji-picture").role("image").size(64.0, 64.0).radius(8.0).clip_rounded(8.0).pixels_fit(p.pixels(), SurfaceFit::Fit),
         None => el().key("new-emoji-picture").size(64.0, 64.0).radius(8.0).fill(t.inset),
     };

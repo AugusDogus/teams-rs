@@ -360,7 +360,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         let path = std::path::PathBuf::from("/fixtures/Party Parrot.png");
         s.on_picture(&crate::media::Pic::Local(path.to_string_lossy().into_owned()), Ok(Some(crate::fixture_art::emoji(64))));
         s.on_emoji_picture_picked(Ok(Some(path)));
-        s.m.media.wait_decoding();
+        s.m.read().media.wait_decoding();
         s.take_decoded_pictures();
     }),
     // The notes chat: a reacted message with a link preview, a GIF from

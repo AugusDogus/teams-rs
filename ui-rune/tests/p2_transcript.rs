@@ -31,7 +31,7 @@ fn scene(name: &str) -> Runtime<Teams> {
     let make = testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or_else(|| panic!("no scene {name}"));
     let mut s = fixtures();
     make(&mut s);
-    s.m.media.wait_decoding();
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
     shown(s)
 }
@@ -97,9 +97,9 @@ fn drag_select(rt: &mut Runtime<Teams>, key: &str) -> Option<String> {
 /// message Seen by Lena and Sam.
 fn seen() -> Runtime<Teams> {
     let mut s = fixtures();
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     for (who, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
-        s.m.sidebar.names.insert(who.to_owned(), name.to_owned());
+        s.m.write().sidebar.names.insert(who.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, DESIGN_REVIEW, None);
     let mut rt = shown(s);
@@ -227,13 +227,13 @@ fn the_names_of_who_reacted_can_be_selected() {
 fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_lights_under_the_pointer() {
     let mut s = showcase();
     let elsewhere = "19:fx-elsewhere@thread.v2";
-    if let Some(conv) = s.m.panes[0].conv.as_mut()
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut()
         && let teams_rune::History::Known(messages) = &mut conv.history
         && let Some(f) = messages.iter_mut().find(|m| m.id == FORWARDED).and_then(|m| m.forwarded.as_mut())
     {
         f.thread_id = Some(elsewhere.to_owned());
     }
-    s.m.panes[0].rev += 1;
+    s.m.write().panes[0].rev += 1;
     let mut rt = shown(s);
     reveal(&mut rt, FORWARDED);
     let header = in_row(&rt, FORWARDED, "forwarded");
@@ -249,7 +249,7 @@ fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_ligh
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(&mut rt);
-    let conv = rt.state.m.panes[0].conv.as_ref().map(|c| (c.id.clone(), c.title.clone()));
+    let conv = rt.state.m.read().panes[0].conv.as_ref().map(|c| (c.id.clone(), c.title.clone()));
     assert_eq!(conv, Some((elsewhere.to_owned(), "Priya Raman".to_owned())), "opened, titled with the forwarder's name");
 }
 
@@ -297,12 +297,12 @@ fn a_video_cards_download_says_what_it_does() {
 fn in_streamer_mode_a_recaps_title_blurs_the_names_in_it() {
     let mut rt = scene("recap");
     rt.update(|s, _| {
-        s.m.sidebar.names.insert("fx-lena".to_owned(), "Lena Hoffmann".to_owned());
-        s.m.sidebar.rev += 1;
+        s.m.write().sidebar.names.insert("fx-lena".to_owned(), "Lena Hoffmann".to_owned());
+        s.m.write().sidebar.rev += 1;
         if let Some(r) = s.ui.layers.recap.as_mut() {
             r.card.title = "Sync with Lena Hoffmann".to_owned();
         }
-        s.m.prefs.streamer_mode = true;
+        s.m.write().prefs.streamer_mode = true;
     });
     settle(&mut rt);
     let panel = element(&rt, "recap").path;
@@ -315,7 +315,7 @@ fn in_streamer_mode_a_recaps_title_blurs_the_names_in_it() {
 fn the_thread_panel_slides_open_over_the_panel_animations_length() {
     // A second long, so the slide is plain against rune's own springs.
     let mut s = channel();
-    s.m.prefs.panel_animation_ms = 1000;
+    s.m.write().prefs.panel_animation_ms = 1000;
     let mut rt = shown(s);
     let full = rt.state.ui.thread_w;
     assert_eq!(element(&rt, "thread-slot").rect[2], 0.0, "there, of no width, while no thread is open");
@@ -336,7 +336,7 @@ fn the_thread_panel_slides_open_over_the_panel_animations_length() {
 
     // Panel animations off: at once.
     let mut s = channel();
-    s.m.prefs.panel_animation_ms = 0;
+    s.m.write().prefs.panel_animation_ms = 0;
     let mut rt = shown(s);
     tap(&mut rt, &format!("th-{INCIDENT_POST}"));
     rt.frame(1.0 / 60.0);
@@ -348,12 +348,12 @@ fn a_message_on_its_way_has_its_hover_bar() {
     // Judged as the live copy, so it goes (offline, it stays on its way).
     let mut s = fixtures();
     s.svc.offline_mode = teams_core::api::Mode::Live;
-    s.m.me = fixture_me();
+    s.m.write().me = fixture_me();
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.composer_mut(Pane::Main).set_text("on its way");
     assert!(s.send_now(Pane::Main));
     let mut rt = shown(s);
-    let id = rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_else(|| panic!("no pending row"));
+    let id = rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone())).unwrap_or_else(|| panic!("no pending row"));
     reveal(&mut rt, &id);
     let body = in_row(&rt, &id, "b0.0").rect;
     rt.pointer_move(body[0] + 4.0, body[1] + body[3] / 2.0);
@@ -371,7 +371,7 @@ fn an_inline_videos_slider_shows_the_volume_it_plays_at() {
     };
     let mut s = fixtures();
     crate_scene(&mut s, "video-inline");
-    s.m.prefs.video_volume = 0.35;
+    s.m.write().prefs.video_volume = 0.35;
     let mut rt = shown(s);
     assert!((level(&rt) - 0.35).abs() < 0.02, "{}", level(&rt));
     assert!(rt.find("video-mute").is_some());
@@ -385,6 +385,6 @@ fn an_inline_videos_slider_shows_the_volume_it_plays_at() {
 fn crate_scene(s: &mut Teams, name: &str) {
     let make = testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or_else(|| panic!("no scene {name}"));
     make(s);
-    s.m.media.wait_decoding();
+    s.m.read().media.wait_decoding();
     s.take_decoded_pictures();
 }
