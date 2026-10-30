@@ -199,12 +199,49 @@ fn person(id: &str, name: &str) -> OrgPerson {
     OrgPerson { id: id.into(), name: name.into(), title: "Designer".into(), ..OrgPerson::default() }
 }
 
+/// Frames for `seconds` of the runtime's clock.
+fn wait(rt: &mut Runtime<Teams>, seconds: f64) {
+    for _ in 0..(seconds * 60.0).round() as usize {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn the_pointer_resting_on_an_avatar_opens_its_card_and_leaving_both_closes_it() {
+    let mut rt = shown();
+    let avatar = format!("pa-{LENA_LAST}");
+    // A press opens nothing; a pass shorter than the rest opens nothing.
+    tap(&mut rt, &avatar);
+    rt.pointer_move(5.0, 5.0);
+    wait(&mut rt, 0.1);
+    assert!(rt.state.ui.layers.profile_card.is_none());
+    let (x, y) = rt.find(&avatar).unwrap_or_else(|| panic!("no avatar"));
+    rt.pointer_move(x, y);
+    wait(&mut rt, 0.3);
+    assert!(rt.state.ui.layers.profile_card.is_none(), "not before 550 ms");
+    wait(&mut rt, 0.4);
+    assert!(rt.state.ui.layers.profile_card.is_some(), "after resting");
+    // Onto the card it stays, past the grace.
+    let (cx, cy) = rt.find("profile-name").unwrap_or_else(|| panic!("no card"));
+    rt.pointer_move(cx, cy);
+    wait(&mut rt, 0.6);
+    assert!(rt.state.ui.layers.profile_card.is_some(), "on the card it stays");
+    // Off both, it goes once the grace is over.
+    rt.pointer_move(5.0, 5.0);
+    wait(&mut rt, 0.1);
+    assert!(rt.state.ui.layers.profile_card.is_some(), "within the grace");
+    wait(&mut rt, 0.3);
+    assert!(rt.state.ui.layers.profile_card.is_none(), "gone");
+}
+
 #[test]
 fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     let mut rt = shown();
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
-    tap(&mut rt, &format!("pa-{LENA_LAST}"));
+    let (x, y) = rt.find(&format!("pa-{LENA_LAST}")).unwrap_or_else(|| panic!("no avatar"));
+    rt.pointer_move(x, y);
+    wait(&mut rt, 0.7);
     settle(&mut rt);
     let card = rt.state.ui.layers.profile_card.clone().expect("Lena's card");
     assert_eq!((card.user_id.as_str(), card.name.as_str()), ("fx-lena", "Lena Hoffmann"));

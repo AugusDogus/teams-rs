@@ -32,10 +32,12 @@ pub struct MenusUi {
     pub section: TextEdit,
     /// The avatar menu's status message, while it is edited.
     pub status_note: TextEdit,
+    /// Where the pointer is for a person's card.
+    pub profile_hover: crate::profile::ProfileHover,
 }
 
 impl Default for MenusUi {
     fn default() -> MenusUi {
-        MenusUi { notice: None, rename: TextEdit::new(""), section: TextEdit::new(""), status_note: TextEdit::new("") }
+        MenusUi { notice: None, rename: TextEdit::new(""), section: TextEdit::new(""), status_note: TextEdit::new(""), profile_hover: Default::default() }
     }
 }

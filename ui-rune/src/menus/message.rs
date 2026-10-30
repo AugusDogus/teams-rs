@@ -1,9 +1,11 @@
 //! A message's menu (the GPUI app's `render_msg_menu`), opened by a
-//! secondary press on the message: quick reactions and the emoji picker
-//! up top, as Discord's, then Copy (when text is selected), Reply, Edit
-//! and Delete (ours), Forward, then Copy message and the message's first
-//! link to open or copy. And a link's menu (`link_menu.rs`): Open link and
-//! Copy link, for a secondary press on a link in a message's text.
+//! secondary press anywhere on the message, its links' text included:
+//! quick reactions and the emoji picker up top, as Discord's, then Copy
+//! (when text is selected), Reply, Edit and Delete (ours), Forward, then
+//! Copy message and Copy link (the link pressed on, else the message's
+//! first). And a link's menu (the GPUI app's `link_menu.rs`): Open link
+//! and Copy link, for a link in text with no menu of its own (the event
+//! dialog's, M10).
 //!
 //! Reply, Edit and Delete are the composer's (`composer/send.rs`), the
 //! quick reactions, their faces and the picker the reactions'
@@ -19,14 +21,16 @@ use crate::menu::{self, Place};
 use crate::state::{Pane, Teams};
 
 /// The menu while open: on whose message, where it sits (where the press
-/// landed, or under the hover bar's "…"), and what was selected then (its
-/// copy, as the transcript copies it).
+/// landed, or under the hover bar's "…"), what was selected then (its
+/// copy, as the transcript copies it), and the link pressed on, if the
+/// press was on one (the GPUI app's `menu_link`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MsgMenu {
     pub pane: Pane,
     pub msg_id: String,
     pub place: Place,
     pub selection: Option<String>,
+    pub link: Option<String>,
 }
 
 /// A link's menu while open.
@@ -41,8 +45,24 @@ impl Teams {
     /// `selection` the selected text's copy then: its menu (the GPUI app's
     /// `open_msg_menu`, which puts the emoji picker away).
     pub fn open_msg_menu(&mut self, pane: Pane, msg_id: &str, at: (f32, f32), selection: Option<String>) {
+        self.open_msg_menu_on(pane, msg_id, at, selection, None);
+    }
+
+    /// [`Teams::open_msg_menu`] from a press on `link` in the message's
+    /// text, which its Copy link copies (a mention isn't a link).
+    pub fn open_msg_menu_on(&mut self, pane: Pane, msg_id: &str, at: (f32, f32), selection: Option<String>, link: Option<&str>) {
         self.ui.layers.reaction_picker = None;
-        self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place: Place::At(at.0, at.1), selection });
+        let link = link.filter(|url| !url.starts_with("mention:")).map(str::to_owned);
+        self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place: Place::At(at.0, at.1), selection, link });
+    }
+
+    /// A secondary press at `p` on message `msg_id` of `pane`, on its link
+    /// `link` if it landed on one: the message's menu, with the copy of
+    /// what is selected then.
+    pub fn press_msg_menu(&mut self, pane: Pane, msg_id: &str, p: rune::PointerPress, link: Option<&str>, tx: &mut Tx) {
+        let selection = tx.text_selection().map(|sel| self.selection_text(pane, sel)).filter(|text| !text.trim().is_empty());
+        self.open_msg_menu_on(pane, msg_id, (p.x, p.y), selection, link);
+        tx.instant();
     }
 
     /// Message `msg_id`'s menu under the element keyed `anchor` (the hover
@@ -51,11 +71,11 @@ impl Teams {
     pub fn open_msg_menu_under(&mut self, pane: Pane, msg_id: &str, anchor: String) {
         self.ui.layers.reaction_picker = None;
         let place = Place::By { key: anchor, side: Side::Bottom, align: Align::Start, gap: 4.0 };
-        self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place, selection: None });
+        self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place, selection: None, link: None });
     }
 
-    /// A secondary press on a link at `at`: its menu (a mention isn't a
-    /// link).
+    /// A secondary press on a link at `at`, in text with no menu of its
+    /// own: the link's menu (a mention isn't a link).
     pub fn open_link_menu(&mut self, url: &str, at: (f32, f32)) {
         if url.starts_with("mention:") {
             return;
@@ -124,7 +144,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
         let id = m.msg_id.clone();
         panel = panel.child(menu::danger_row(&t, "msg-menu-delete", None, "Delete message").on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);
-            s.request_delete(pane, &id);
+            s.delete_own_message(pane, &id);
         }));
     }
     let id = m.msg_id.clone();
@@ -139,19 +159,12 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
             s.close_layer(Layer::MsgMenu);
             tx.copy(copy.clone());
         }));
-        // Its first link, to open (a channel's here, else in the browser,
-        // as a press on it does) or copy.
-        if let Some(url) = teams_core::util::hrefs(&msg.html).into_iter().next() {
-            let open = url.clone();
-            panel = panel
-                .child(menu::row_of(&t, "msg-menu-open-link", "Open link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-                    s.close_layer(Layer::MsgMenu);
-                    s.open_link(&open, tx);
-                }))
-                .child(menu::row_of(&t, "msg-menu-copy-link", "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-                    s.close_layer(Layer::MsgMenu);
-                    tx.copy(url.clone());
-                }));
+        // The link pressed on, else its first, to copy.
+        if let Some(url) = m.link.clone().or_else(|| teams_core::util::hrefs(&msg.html).into_iter().next()) {
+            panel = panel.child(menu::row_of(&t, "msg-menu-copy-link", "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                s.close_layer(Layer::MsgMenu);
+                tx.copy(url.clone());
+            }));
         }
     }
     menu::popover("msg-menu", m.place.clone(), panel, None)

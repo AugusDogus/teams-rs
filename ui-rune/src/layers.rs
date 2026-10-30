@@ -233,6 +233,9 @@ impl Teams {
                 }
             }
             Layer::GifPicker => self.gif_picker_closed(),
+            // The view was over the window: the keyboard goes back.
+            Layer::OrgModal => self.return_keyboard(),
+            Layer::ProfileCard => self.ui.menus.profile_hover = Default::default(),
             _ => {}
         }
     }

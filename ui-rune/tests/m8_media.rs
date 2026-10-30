@@ -107,6 +107,35 @@ fn a_gif_plays_on_the_poll_clock_while_in_view_and_stops_once_scrolled_out() {
 }
 
 #[test]
+fn a_gif_stops_while_another_view_hides_the_transcript_and_plays_on_return() {
+    let mut rt = shown(notes());
+    let row = format!("m-{GIF_ROW}");
+    rt.update(|_, tx| tx.scroll_into_view(row.clone()));
+    settle(&mut rt);
+    rt.update(|s, _| s.ui.focused = true);
+    let gif = Pic::Remote(NOTES_GIF.to_owned());
+    arrives(&mut rt, gif.clone(), art::animated_gif("fx-t", 240, 160, 4, 100));
+    frames(&mut rt, 0.25);
+    assert!(rt.state.m.media.anims.any_in_view(), "playing in the chat");
+
+    // The calendar: the transcript isn't drawn, so nothing plays, and
+    // nothing wakes the window for it.
+    rt.update(|s, _| s.show_view(teams_model::AppView::Calendar));
+    settle(&mut rt);
+    let held = rt.state.m.media.anims.frame(&gif);
+    frames(&mut rt, 1.0);
+    assert_eq!(rt.state.m.media.anims.frame(&gif), held, "it doesn't step behind the calendar");
+    assert!(!rt.state.m.media.anims.any_in_view());
+    assert_eq!(rt.wake_deadline(), None, "the window idles");
+
+    // Back to the chat, it plays again.
+    rt.update(|s, _| s.show_view(teams_model::AppView::Chat));
+    frames(&mut rt, 0.25);
+    assert!(rt.state.m.media.anims.any_in_view());
+    assert_ne!(rt.state.m.media.anims.frame(&gif), held, "and steps");
+}
+
+#[test]
 fn a_lone_emoji_plays_its_strip_in_its_slot() {
     let mut rt = shown(notes());
     rt.update(|s, _| s.ui.focused = true);

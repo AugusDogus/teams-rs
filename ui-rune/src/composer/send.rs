@@ -3,14 +3,16 @@
 //! `retry_failed_send`, `start_edit`, `start_reply`, `delete_own_message`):
 //! a message shows at once as a pending row, which the service's copy
 //! replaces when the next page lands; a send that fails offers Retry in a
-//! toast, its row marked "Not sent". A send, edit or delete the client
-//! refuses (an observer's, anywhere but the notes chat) is caught before
-//! anything changes and said under the box, the text left where it was;
-//! should the client refuse one anyway, the box gets it back.
+//! toast, its row marked "Not sent" and kept (another send waits until it
+//! is retried or given up, so its text is never lost). A send, edit or
+//! delete the client refuses (an observer's, anywhere but the notes chat)
+//! is caught before anything changes and said under the box, the text
+//! left where it was; should the client refuse one anyway, or an edit
+//! fail, the box gets it back.
 //!
-//! Delete asks first: the message's entry point (M7's menu, M8's hover
-//! bar) calls [`Teams::request_delete`], and the bar over the box
-//! confirms it.
+//! A delete goes at once, as the GPUI app's: from the message's menu, or
+//! an edit emptied out and sent. Forward is the service's own forward
+//! call, from the palette's chats.
 
 use rune::Tx;
 use teams_core::api::{Change, Refused};
@@ -21,6 +23,7 @@ use teams_model::send::{Outgoing, OutgoingImage, deliver, deliver_edit, draft_me
 
 use super::{Context, Editing, Note, Staged, TOAST_FOR, Toast, Unsent};
 use crate::media::Pic;
+use crate::notice::Held;
 use crate::state::{History, Pane, Teams};
 use crate::timers::Timer;
 
@@ -30,13 +33,30 @@ pub enum Sending {
     /// A message: what went (kept for Retry), and what the box held, for
     /// a refusal to put back (none on a Retry).
     Message { outgoing: Outgoing, unsent: Option<Unsent> },
-    /// An edit of our message `id`, and what the box held.
-    Edit { id: String, unsent: Unsent },
+    /// An edit of our message `id` in `conv`, and what the box held.
+    Edit { conv: String, id: String, unsent: Unsent },
 }
+
+/// What the line under the box says to a send while one that failed is
+/// still offered for Retry.
+pub const WAIT_FOR_FAILED: &str = "Your last message wasn't sent: retry it or close its toast first. Your text is still here.";
+
+/// The notice while a forward is on its way.
+const FORWARDING: &str = "Forwarding…";
 
 /// What the line under the box says when this copy may not send here.
 pub fn read_only_note() -> String {
     "Read-only copy: an observer beside teams-client sends only to your notes chat. Nothing was sent; your text is still here.".to_owned()
+}
+
+impl super::Composer {
+    /// The failed send is retried or given up: the line saying to do so
+    /// first goes.
+    fn clear_wait_note(&mut self) {
+        if matches!(&self.note, Some(Note::Problem(why)) if why == WAIT_FOR_FAILED) {
+            self.note = None;
+        }
+    }
 }
 
 impl Teams {
@@ -81,22 +101,32 @@ impl Teams {
             return false;
         }
         if !c.has_content() {
+            // An edit emptied out and sent is a delete.
             if let Context::Edit(e) = &c.context {
                 let id = e.id.clone();
-                self.request_delete(pane, &id);
+                self.delete_own_message(pane, &id);
             }
             return false;
         }
         let editing = matches!(c.context, Context::Edit(_));
+        // A send that failed is retried or given up first: a second one
+        // would leave its row to be settled away with its text.
+        if !editing && c.failed.is_some() {
+            self.composer_mut(pane).note = Some(Note::Problem(WAIT_FOR_FAILED.to_owned()));
+            return false;
+        }
         let what = if editing { "editing a message" } else { "sending a message" };
-        let other = !c.staged.files.is_empty() || draft_members(&conv).is_some();
+        // An edit takes the staged pictures only; the files stay staged
+        // for the next message, as the GPUI app's.
+        let other = (!editing && !c.staged.files.is_empty()) || draft_members(&conv).is_some();
         if let Some(refused) = self.refusal(&conv, what, other) {
             self.say_refused(pane, &refused);
             return false;
         }
         let custom = &self.m.compose.emoji.custom;
         let c = &mut self.ui.composer[pane.ix()];
-        let unsent = Unsent { text: c.edit.text.clone(), mentions: c.mentions.clone(), emoji: c.emoji.clone(), staged: c.staged.clone(), context: c.context.clone() };
+        let staged = if editing { Staged { images: c.staged.images.clone(), files: Vec::new() } } else { c.staged.clone() };
+        let unsent = Unsent { text: c.edit.text.clone(), mentions: c.mentions.clone(), emoji: c.emoji.clone(), staged, context: c.context.clone() };
         // Sending ends this typing spell; the next keystroke tells again.
         c.typing_sent = None;
         // A picture's token becomes a slot: an edit's kept pictures first,
@@ -109,14 +139,13 @@ impl Teams {
         c.emoji.clear();
         c.picker = None;
         c.note = None;
-        c.confirm_delete = None;
         c.set_text("");
-        let staged = std::mem::take(&mut c.staged);
-        let images: Vec<OutgoingImage> = staged.images.iter().map(|i| (i.bytes.to_vec(), i.name.upload().to_owned(), i.dims)).collect();
+        let images: Vec<OutgoingImage> = std::mem::take(&mut c.staged.images).iter().map(|i| (i.bytes.to_vec(), i.name.upload().to_owned(), i.dims)).collect();
         let html = match std::mem::take(&mut c.context) {
             Context::Edit(Editing { id, images: kept }) => {
-                c.sending = Some(Sending::Edit { id: id.clone(), unsent });
+                c.sending = Some(Sending::Edit { conv: conv.clone(), id: id.clone(), unsent });
                 self.restyle_composer(pane);
+                self.show_staged(pane);
                 let (conv_id, edit_id) = (conv.clone(), id.clone());
                 self.svc.spawn(
                     move |client| async move { deliver_edit(&client, &conv_id, &edit_id, body, mentions, kept, images).await },
@@ -128,7 +157,7 @@ impl Teams {
             Context::Reply(r) => r.quote(&body),
             Context::New => body,
         };
-        let files: Vec<(Vec<u8>, String)> = staged.files.iter().map(|f| (f.bytes.to_vec(), f.name.upload().to_owned())).collect();
+        let files: Vec<(Vec<u8>, String)> = std::mem::take(&mut c.staged.files).iter().map(|f| (f.bytes.to_vec(), f.name.upload().to_owned())).collect();
         let pending = self.show_pending(pane, &html, &images, &files);
         let outgoing = Outgoing { conv_id: conv.clone(), html, images, files, mentions, pending_id: pending };
         self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: Some(unsent) });
@@ -183,9 +212,10 @@ impl Teams {
             return false;
         };
         match result {
+            // A send that failed before stays offered for Retry: this one
+            // isn't it (a retry takes it), so it is still unsent.
             Ok(sent_to) => {
                 log::info!("composer: message sent to {sent_to} (shown as {pending} until the next page)");
-                c.failed = None;
                 if sent_to != outgoing.conv_id {
                     self.m.compose.drafts.rename(&outgoing.conv_id, &sent_to);
                 }
@@ -220,6 +250,7 @@ impl Teams {
         }
         let Some(outgoing) = c.failed.take() else { return };
         c.toast = None;
+        c.clear_wait_note();
         c.sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: None });
         self.deliver(pane, outgoing);
     }
@@ -230,7 +261,19 @@ impl Teams {
         let c = self.composer_mut(pane);
         c.toast = None;
         if let Some(failed) = c.failed.take() {
+            c.clear_wait_note();
             self.drop_pending(pane, &failed.pending_id);
+        }
+    }
+
+    /// The pending row a page landing mustn't settle: that of the send
+    /// that failed, or of its retry on its way, which the service doesn't
+    /// have (its newest message of ours may be one sent after it).
+    pub(crate) fn unsettled_row(&self, pane: Pane) -> Option<&str> {
+        let c = self.composer(pane);
+        match &c.sending {
+            Some(Sending::Message { outgoing, unsent: None }) => Some(outgoing.pending_id.as_str()),
+            _ => c.failed.as_ref().map(|f| f.pending_id.as_str()),
         }
     }
 
@@ -261,9 +304,10 @@ impl Teams {
         self.m.panes[pane.ix()].rev += 1;
     }
 
-    /// What the box held before a send the client refused, back in it
-    /// (when the box is still on that conversation and holds nothing new),
-    /// and in the drafts.
+    /// What the box held before a send the client refused, or an edit
+    /// that failed, back in it (when the box is still on that conversation
+    /// and holds nothing new), and in the drafts. What was staged since
+    /// stays, after what comes back.
     fn put_back(&mut self, pane: Pane, conv: &str, unsent: Unsent) {
         if !matches!(unsent.context, Context::Edit(_)) {
             self.m.compose.drafts.note(conv, &unsent.text);
@@ -275,30 +319,32 @@ impl Teams {
         c.set_text(&unsent.text);
         c.mentions = unsent.mentions;
         c.emoji = unsent.emoji;
-        c.staged = unsent.staged;
+        let Staged { mut images, mut files } = unsent.staged;
+        images.append(&mut c.staged.images);
+        files.append(&mut c.staged.files);
+        c.staged = Staged { images, files };
         c.context = unsent.context;
         self.restyle_composer(pane);
         self.show_staged(pane);
     }
 
-    /// The client's answer to the edit of our message `id`.
+    /// The client's answer to the edit of our message `id`: refused or
+    /// failed, the box gets the edit back to send again.
     pub fn on_edited(&mut self, pane: Pane, id: &str, result: anyhow::Result<()>) -> bool {
         let c = self.composer_mut(pane);
-        let Some(Sending::Edit { unsent, .. }) = c.sending.take_if(|s| matches!(s, Sending::Edit { id: sent, .. } if sent == id)) else { return false };
+        let Some(Sending::Edit { conv, unsent, .. }) = c.sending.take_if(|s| matches!(s, Sending::Edit { id: sent, .. } if sent == id)) else { return false };
         match result {
             Ok(()) => self.load_messages(pane, true),
-            Err(e) => match e.downcast_ref::<Refused>().cloned() {
-                Some(refused) => {
-                    if let Some(conv) = self.open_id(pane).map(str::to_owned) {
-                        self.put_back(pane, &conv, unsent);
+            Err(e) => {
+                self.put_back(pane, &conv, unsent);
+                match e.downcast_ref::<Refused>().cloned() {
+                    Some(refused) => self.say_refused(pane, &refused),
+                    None => {
+                        log::warn!("edit of {id} failed: {e:#}");
+                        self.show_toast(pane, format!("Edit failed: {}. Your edit is back in the box.", crate::status::short(&e)));
                     }
-                    self.say_refused(pane, &refused);
                 }
-                None => {
-                    log::warn!("edit of {id} failed: {e:#}");
-                    self.show_toast(pane, format!("Edit failed: {}", crate::status::short(&e)));
-                }
-            },
+            }
         }
         true
     }
@@ -329,12 +375,13 @@ impl Teams {
     /// Reply to message `id` (the GPUI app's `start_reply`): quoted over
     /// the box, which takes the keyboard. In a channel, replying is
     /// answering the post's thread, which the thread pane (M9) opens; this
-    /// build doesn't draw it yet, so a channel post isn't quoted.
+    /// build doesn't draw it yet, so the notice says nothing was started.
     pub fn start_reply(&mut self, pane: Pane, id: &str) {
         let me = (self.m.me.id.clone(), self.m.me.name.clone());
         let Some(m) = self.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id)) else { return };
-        if let Some(root) = &m.thread_root {
-            log::info!("reply to {id}: its thread ({root}) is answered in the thread pane, which this build doesn't draw yet");
+        if m.thread_root.is_some() {
+            log::info!("reply to {id}: answered in its thread, in the thread pane, which this build doesn't draw yet");
+            self.hold("Replying in a thread", Held::NotYet);
             return;
         }
         let reply = ReplyTo::to(m, (&me.0, &me.1));
@@ -347,23 +394,50 @@ impl Teams {
         c.edit.focused = true;
     }
 
-    /// Whether `pane`'s composer has an edit, a reply, a staged attachment
-    /// or a delete waiting for its confirm: Escape's step before the open
-    /// thread.
+    /// Forward message `msg_id` of conversation `from` (else the main
+    /// pane's) to `conv` through the service's own forward call (the GPUI
+    /// app's `forward_to`, the palette's pick), "Forwarding…" in the notice
+    /// until it answers; a forward into the chat open shows when its page
+    /// comes again. The client's gate judges it a change of its own kind,
+    /// so an observer's is held, the notice saying so.
+    pub fn forward_to(&mut self, from: Option<String>, conv: &str, msg_id: &str) {
+        let Some(source) = from.or_else(|| self.open_id(Pane::Main).map(str::to_owned)) else { return };
+        let same = self.open_id(Pane::Main) == Some(conv);
+        let (msg, target) = (msg_id.to_owned(), conv.to_owned());
+        let went = self.write(
+            "Forwarding a message",
+            Change::Other,
+            move |client| async move { client.forward_messages(&source, &[msg], &[target]).await },
+            move |s: &mut Teams, result, _| {
+                if result.is_ok() {
+                    if s.notice_text() == Some(FORWARDING) {
+                        s.ui.menus.notice = None;
+                    }
+                    if same {
+                        s.load_messages(Pane::Main, true);
+                    }
+                }
+                true
+            },
+        );
+        if went {
+            self.notify(FORWARDING);
+        }
+    }
+
+    /// Whether `pane`'s composer has an edit, a reply or a staged
+    /// attachment: Escape's step before the open thread.
     pub fn in_compose_context(&self, pane: Pane) -> bool {
         let c = self.composer(pane);
-        !matches!(c.context, Context::New) || !c.staged.is_empty() || c.confirm_delete.is_some()
+        !matches!(c.context, Context::New) || !c.staged.is_empty()
     }
 
     /// The edit, reply or staged attachments let go (the GPUI app's
-    /// `cancel_compose_context`), and a delete asked for: an edit's text
-    /// leaves the box, the chat's draft from before it coming back.
+    /// `cancel_compose_context`): an edit's text leaves the box, the chat's
+    /// draft from before it coming back.
     pub fn cancel_compose_context(&mut self, pane: Pane) {
         let draft = self.open_id(pane).and_then(|conv| self.m.compose.drafts.get(conv)).unwrap_or_default().to_owned();
         let c = self.composer_mut(pane);
-        if c.confirm_delete.take().is_some() {
-            return;
-        }
         if matches!(std::mem::take(&mut c.context), Context::Edit(_)) {
             c.set_text(&draft);
             c.emoji.clear();
@@ -373,20 +447,17 @@ impl Teams {
         self.show_staged(pane);
     }
 
-    /// Ask to delete our message `id`: the bar over the box asks first.
-    pub fn request_delete(&mut self, pane: Pane, id: &str) {
+    /// Delete our message `id` (the menu's Delete, or an edit emptied out
+    /// and sent): it goes at once (soft deleted, as the official client
+    /// deletes), dropped here, the sidebar's row following the
+    /// transcript's newest left (the GPUI app's `delete_own_message`).
+    /// Someone else's, or one still on its way, isn't ours to delete.
+    pub fn delete_own_message(&mut self, pane: Pane, id: &str) {
         let ours = self.m.panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == id && m.from_me && !m.pending));
-        if ours {
-            self.composer_mut(pane).confirm_delete = Some(id.to_owned());
+        if !ours {
+            return;
         }
-    }
-
-    /// The bar's Delete: the message asked about goes (soft deleted, as the
-    /// official client deletes), dropped here at once, the sidebar's row
-    /// following the transcript's newest left (the GPUI app's
-    /// `delete_own_message`).
-    pub fn confirm_delete(&mut self, pane: Pane) {
-        let Some(id) = self.composer_mut(pane).confirm_delete.take() else { return };
+        let id = id.to_owned();
         let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
         if let Some(refused) = self.refusal(&conv, "deleting a message", false) {
             return self.say_refused(pane, &refused);
@@ -406,11 +477,6 @@ impl Teams {
             move |client| async move { client.delete_message(&conv_id, &msg).await },
             move |s: &mut Teams, result, _| s.on_deleted(pane, &conv, &id, result),
         );
-    }
-
-    /// The bar's Cancel.
-    pub fn cancel_delete(&mut self, pane: Pane) {
-        self.composer_mut(pane).confirm_delete = None;
     }
 
     /// The sidebar row of `conv` shows the transcript's newest message

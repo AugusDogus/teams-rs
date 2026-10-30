@@ -14,6 +14,8 @@ const MINE_LINK: &str = "1761577800000";
 const FIRST: &str = "1761577200000";
 /// Lena's message with three lines.
 const LENA_SUBJECT: &str = "1761665400000";
+/// Our message in the showcase with two links.
+const TWO_LINKS: &str = "1761665700000";
 
 fn shown(state: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(state);
@@ -178,10 +180,11 @@ fn a_message_menu_offers_what_the_gpui_apps_does() {
     secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
     let menu = rt.state.ui.layers.msg_menu.clone().expect("our message's menu");
     assert_eq!((menu.pane, menu.msg_id.as_str(), menu.selection.as_deref()), (Pane::Main, MINE_LINK, None));
-    for row in ["msg-menu-react-like", "msg-menu-picker", "msg-menu-reply", "msg-menu-edit", "msg-menu-delete", "msg-menu-forward", "msg-menu-copy-message", "msg-menu-open-link", "msg-menu-copy-link"] {
+    for row in ["msg-menu-react-like", "msg-menu-picker", "msg-menu-reply", "msg-menu-edit", "msg-menu-delete", "msg-menu-forward", "msg-menu-copy-message", "msg-menu-copy-link"] {
         assert!(rt.find(row).is_some(), "{row}");
     }
     assert!(rt.find("msg-menu-copy").is_none(), "nothing selected, no Copy");
+    assert!(rt.find("msg-menu-open-link").is_none(), "the GPUI app's menu copies the link only");
     tap(&mut rt, "msg-menu-copy-message");
     let m = rt.state.message_in(Pane::Main, MINE_LINK).cloned().expect("the message");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(rt.state.message_copy_text(&m).as_str()));
@@ -189,10 +192,7 @@ fn a_message_menu_offers_what_the_gpui_apps_does() {
 
     secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
     tap(&mut rt, "msg-menu-copy-link");
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("https://example.com/build/42"));
-    secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
-    tap(&mut rt, "msg-menu-open-link");
-    assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned()], "opened as a press on it opens it");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("https://example.com/build/42"), "off its link, its first");
 
     // Someone else's: no Edit or Delete, and no link to copy.
     reveal(&mut rt, FIRST);
@@ -234,29 +234,60 @@ fn forward_opens_the_palette_on_the_chats() {
     assert_eq!(groups.iter().map(|g| g.label).collect::<Vec<_>>(), ["Recent chats"]);
 }
 
+/// Secondary presses along the middle of message `id`'s first line, left
+/// to right: the menu each opens (its link, if any), closed after each.
+fn menus_along(rt: &mut Runtime<Teams>, id: &str) -> Vec<Option<String>> {
+    reveal(rt, id);
+    let body = message_text(rt, id, "b0.0").rect;
+    let y = body[1] + body[3] / 2.0;
+    let mut links = Vec::new();
+    let mut x = body[0] + 2.0;
+    while x < body[0] + body[2] {
+        secondary(rt, x, y);
+        let menu = rt.state.ui.layers.msg_menu.clone().unwrap_or_else(|| panic!("the message's menu at {x}"));
+        assert_eq!(menu.msg_id, id);
+        assert!(rt.state.ui.layers.link_menu.is_none(), "never the link's own menu");
+        links.push(menu.link);
+        escape(rt);
+        x += 4.0;
+    }
+    links.dedup();
+    links
+}
+
 #[test]
-fn a_secondary_press_on_a_link_opens_its_menu() {
+fn a_secondary_press_on_a_link_opens_the_messages_menu_which_copies_that_link() {
     let mut rt = shown(showcase());
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
-    // "Nice, merging it after the build passes.": along the line, the
-    // message's menu until the pointer is on "build", then the link's.
-    reveal(&mut rt, MINE_LINK);
-    let body = message_text(&rt, MINE_LINK, "b0.0").rect;
+    // "Nice, merging it after the build passes.": the message's menu all
+    // along the line, the link its Copy link's while the press is on it.
+    let build = Some("https://example.com/build/42".to_owned());
+    assert_eq!(menus_along(&mut rt, MINE_LINK), vec![None, build, None]);
+    // "See you there: Join the meeting, or read General first.": on its
+    // second link, Copy link copies that one, not its first.
+    let links = menus_along(&mut rt, TWO_LINKS);
+    let general = "https://teams.microsoft.com/l/channel/19%3afx-eng-general%40thread.tacv2/General?groupId=fx";
+    assert!(links.contains(&Some(general.to_owned())) && links.iter().flatten().count() == 2, "{links:?}");
+    let body = message_text(&rt, TWO_LINKS, "b0.0").rect;
     let y = body[1] + body[3] / 2.0;
-    let mut x = body[0] + 2.0;
-    while x < body[0] + body[2] && rt.state.ui.layers.link_menu.is_none() {
+    let mut x = body[0] + body[2] - 2.0;
+    loop {
         secondary(&mut rt, x, y);
-        if rt.state.ui.layers.link_menu.is_none() {
-            assert!(rt.state.ui.layers.msg_menu.is_some(), "off the link, the message's menu at {x}");
-            escape(&mut rt);
-            x += 4.0;
+        if rt.state.ui.layers.msg_menu.as_ref().is_some_and(|m| m.link.as_deref() == Some(general)) {
+            break;
         }
+        escape(&mut rt);
+        x -= 4.0;
+        assert!(x > body[0], "General's link not found");
     }
-    assert!(x > body[0] + body[2] * 0.5, "not before the link: {x} in {body:?}");
-    let menu = rt.state.ui.layers.link_menu.clone().expect("the link's menu, on its glyphs");
-    assert_eq!(menu.url, "https://example.com/build/42");
-    assert!(rt.state.ui.layers.msg_menu.is_none());
+    tap(&mut rt, "msg-menu-copy-link");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(general));
+
+    // A link's own menu stays for text with no menu of its own (the
+    // calendar's event dialog).
+    rt.update(|s, _| s.open_link_menu("https://example.com/build/42", (300.0, 300.0)));
+    settle(&mut rt);
     tap(&mut rt, "link-menu-copy");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("https://example.com/build/42"));
     rt.update(|s, _| s.open_link_menu("https://example.com/build/42", (300.0, 300.0)));

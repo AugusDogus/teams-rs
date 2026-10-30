@@ -12,7 +12,7 @@ use teams_model::theme::Rgba;
 
 use super::parse::{Block, Inline, Mark};
 use crate::look::Look;
-use crate::state::Teams;
+use crate::state::{Pane, Teams};
 
 /// A message's text, its lines spaced as gpui's (1.618 times its size).
 pub const TEXT: TextStyle = crate::look::BODY.lh(22.6);
@@ -29,8 +29,9 @@ const BULLETS: [&str; 5] = ["•", "◦", "▪", "‣", "⁃"];
 const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
 
-/// How a piece of a body is drawn: the look, the text's colour, and the
-/// keys its selectable texts take (`<prefix>.<n>`, in order).
+/// How a piece of a body is drawn: the look, the text's colour, the keys
+/// its selectable texts take (`<prefix>.<n>`, in order), and the message
+/// whose menu a secondary press on a link opens.
 pub struct Ctx<'a> {
     pub look: &'a Look,
     pub color: Color,
@@ -38,6 +39,7 @@ pub struct Ctx<'a> {
     next: usize,
     /// Tables drawn so far, for their rows' keys.
     tables: usize,
+    menu: Option<(Pane, String)>,
 }
 
 /// What a table row's key starts with (see [`table`]).
@@ -46,7 +48,15 @@ pub const TABLE_ROW: &str = "tr:";
 impl<'a> Ctx<'a> {
     /// Texts keyed `<prefix>.0`, `<prefix>.1`, ...
     pub fn new(look: &'a Look, color: Color, prefix: impl Into<String>) -> Ctx<'a> {
-        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0 }
+        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None }
+    }
+
+    /// A secondary press on a link opens message `id`'s menu in `pane`,
+    /// that link its Copy link's (the GPUI app's `menu_link`). Without
+    /// one, the press is whatever holds the text's.
+    pub fn menu_of(mut self, pane: Pane, id: &str) -> Ctx<'a> {
+        self.menu = Some((pane, id.to_owned()));
+        self
     }
 
     fn key(&mut self) -> String {
@@ -277,13 +287,12 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
         e = e.link(link);
     }
     if has_links {
-        e = e
-            .on_link(|s: &mut Teams, href: &str, tx| s.open_link(href, tx))
-            // A secondary press on a link: its menu (Open link, Copy link).
-            .on_link_secondary(|s: &mut Teams, href: &str, p, tx| {
-                s.open_link_menu(href, (p.x, p.y));
-                tx.instant();
-            });
+        e = e.on_link(|s: &mut Teams, href: &str, tx| s.open_link(href, tx));
+        // A secondary press on a link: the message's menu, as anywhere on
+        // it, the link its Copy link's.
+        if let Some((pane, id)) = cx.menu.clone() {
+            e = e.on_link_secondary(move |s: &mut Teams, href: &str, p, tx| s.press_msg_menu(pane, &id, p, Some(href), tx));
+        }
     }
     // After the links, so the text shows the I-beam.
     e.selectable(true).selection_color(look.selection)

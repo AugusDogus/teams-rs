@@ -168,6 +168,15 @@ fn ctrl_n_finds_people_and_a_new_group_is_picked_into() {
     key(&mut rt, Key::Backspace);
     assert_eq!(rt.state.ui.palette.group_draft.len(), 1, "Backspace in the empty field takes back the last one picked");
     assert_eq!(rt.state.ui.palette.mode, SearchMode::NewGroup);
+
+    // Picked while the searches for the name typed are still on their way:
+    // they are let go with it, and nothing turns on for good.
+    rt.update(|s, _| s.ui.palette.in_flight = 2);
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.ui.palette.group_draft.len(), 2);
+    assert_eq!(rt.state.ui.palette.in_flight, 0);
+    settle(&mut rt);
+    assert!(!rt.elements().iter().any(|e| e.loop_phase.is_some()), "no spinner turning");
 }
 
 #[test]

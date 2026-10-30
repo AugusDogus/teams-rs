@@ -112,9 +112,12 @@ pub fn pictures() -> Teams {
     s
 }
 
-/// The design review signed in, its people named, its composer empty.
+/// The design review signed in, its people named, its composer empty,
+/// its sends judged as the live copy's (offline, nothing goes out) so a
+/// script's send shows pending.
 pub fn compose() -> Teams {
     let mut s = signed_in();
+    s.svc.offline_mode = teams_core::api::Mode::Live;
     for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
         s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
     }

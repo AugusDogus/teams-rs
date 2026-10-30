@@ -66,6 +66,7 @@ impl Teams {
             shell.prev_view = shell.view;
         }
         shell.view = target;
+        self.view_shown();
     }
 
     /// Show `view` (the GPUI app's `show_activity`, `show_chat`,
@@ -77,6 +78,23 @@ impl Teams {
             shell.prev_view = shell.view;
         }
         shell.view = view;
+        self.view_shown();
+    }
+
+    /// The view just shown: on the chat's, the open chat's box takes the
+    /// keyboard (the GPUI app's `show_chat`, which selects the chat open
+    /// again); on another, the transcript isn't drawn, so its box lets
+    /// the keyboard go and its animations stop, nothing waking the window
+    /// for frames nobody sees (its list's rows bring them back on return).
+    fn view_shown(&mut self) {
+        if self.ui.shell.view == AppView::Chat {
+            self.return_keyboard();
+            return;
+        }
+        for pane in Pane::ALL {
+            self.composer_mut(pane).edit.focused = false;
+            self.m.media.show_animations(crate::media::Region::Transcript(pane), Vec::new());
+        }
     }
 
     /// Fold the sidebar away, or bring it back, sliding.

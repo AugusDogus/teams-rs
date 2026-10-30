@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use rune::{AppHandle, Tx};
 use serde::de::DeserializeOwned;
-use teams_core::api::TeamsClient;
+use teams_core::api::{Mode, TeamsClient};
 use teams_core::store;
 
 use crate::state::Teams;
@@ -17,6 +17,13 @@ use crate::state::Teams;
 /// The window's services, beside its model and UI state.
 pub struct Services {
     pub backend: Backend,
+    /// How an offline window judges a write it would ask for: as an
+    /// observer's client would (only messages in the notes chat), as
+    /// `gate.rs` and the notice judge it, so the composer refuses offline
+    /// what an observer's would, before anything changes. Tests of the
+    /// live copy's composer judge as the live copy, feeding the client's
+    /// answers in by hand.
+    pub offline_mode: Mode,
     pub cache: Cache,
     /// The writes the client refused, so none is asked for twice.
     pub writes: Writes,
@@ -100,12 +107,12 @@ impl Services {
 
     /// Whether the client takes `change`: an observer's refuses every one
     /// but a message in the notes chat (teams-core's gate, judged before
-    /// anything is asked of it). Offline nothing goes out, and nothing is
-    /// refused.
+    /// anything is asked of it). Offline nothing goes out, and a change is
+    /// judged as [`Services::offline_mode`] has it.
     pub fn permits(&self, change: teams_core::api::Change<'_>) -> bool {
         match &self.backend {
             Backend::Online(online) => online.client.mode().permits(change),
-            Backend::Offline => true,
+            Backend::Offline => self.offline_mode.permits(change),
         }
     }
 

@@ -16,6 +16,8 @@ use teams_rune::{Escape, Layer, MenuTarget, Pane, PickerFor, Place, ReactionPick
 const MINE_IN_REVIEW: &str = "1793184720027";
 /// The notes chat's plain message (ours).
 const PLAIN: &str = "1761750900000";
+/// A post of Lena's in the showcase, the root of its thread.
+const LENA_POST: &str = "1761665400000";
 
 fn shown(state: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(state);
@@ -82,16 +84,62 @@ fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
     escape(&mut rt);
     assert_eq!(context(&rt), Context::New, "Escape lets the edit go");
 
+    // Delete goes at once, as the GPUI app's: here (offline, judged as an
+    // observer would be) the client wouldn't take it outside the notes
+    // chat, so nothing goes and the box says why.
     menu_on(&mut rt, MINE_IN_REVIEW);
+    let before = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().len());
     tap(&mut rt, "msg-menu-delete");
     settle(&mut rt);
-    assert_eq!(rt.state.composer(Pane::Main).confirm_delete.as_deref(), Some(MINE_IN_REVIEW), "the composer asks first");
-    assert!(rt.find("confirm-delete").is_some());
-    let before = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().len());
-    tap(&mut rt, "cancel-delete");
-    settle(&mut rt);
-    assert_eq!(rt.state.composer(Pane::Main).confirm_delete, None);
+    assert!(rt.state.ui.layers.msg_menu.is_none());
     assert_eq!(rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().len()), before, "nothing deleted");
+    assert!(element(&rt, "composer-hint").text.unwrap_or_default().starts_with("Read-only copy"));
+
+    // In the notes chat it goes, with no question asked.
+    let mut rt = shown(notes());
+    menu_on(&mut rt, PLAIN);
+    tap(&mut rt, "msg-menu-delete");
+    settle(&mut rt);
+    let left: Vec<String> = rt.state.m.panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
+    assert!(!left.iter().any(|id| id == PLAIN), "deleted: {left:?}");
+    assert!(rt.find("compose-context").is_none(), "no bar asks first");
+}
+
+#[test]
+fn forward_a_new_group_and_a_channel_posts_reply_say_that_nothing_happened() {
+    // Forward from the palette: the service's forward call, which an
+    // offline window (as an observer's) doesn't make, the notice saying so.
+    let mut rt = review();
+    rt.update(|s, _| s.start_forward(Pane::Main, MINE_IN_REVIEW));
+    settle(&mut rt);
+    let row = rt.state.palette_groups().into_iter().flat_map(|g| g.items).position(|i| matches!(i.action, teams_rune::palette::Action::ForwardTo { .. })).expect("a chat to forward to");
+    rt.update(move |s, tx| {
+        s.ui.palette.ix = row;
+        s.run_highlighted_palette_item(tx);
+    });
+    settle(&mut rt);
+    assert!(!rt.state.ui.palette.open);
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Forwarding a message").as_str()));
+
+    // A new group: not started here, and said so.
+    let mut rt = review();
+    let people = ["fx-lena", "fx-sam"].map(|id| teams_core::api::models::Person { object_id: id.into(), display_name: id.into(), email: None });
+    rt.update(move |s, tx| {
+        s.open_palette(SearchMode::NewGroup);
+        s.ui.palette.group_draft = people.to_vec();
+        s.run_palette_action(teams_rune::palette::Action::CreateGroup, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Starting a group").as_str()));
+    assert_eq!(rt.state.open_id(Pane::Main), Some(DESIGN_REVIEW), "nothing opened");
+
+    // Reply on a channel's post is its thread's, which this build doesn't
+    // draw: nothing is quoted, and the notice says so.
+    let mut rt = shown(testing::showcase());
+    rt.update(|s, _| s.start_reply(Pane::Main, LENA_POST));
+    settle(&mut rt);
+    assert_eq!(context(&rt), Context::New);
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::NotYet.notice("Replying in a thread").as_str()));
 }
 
 #[test]
@@ -196,6 +244,8 @@ fn escape_peels_every_lanes_layers_in_the_stacks_order_then_the_palette_then_the
 #[test]
 fn the_notice_sits_over_the_composer_and_over_its_toast() {
     let mut rt = review();
+    // Sends judged as the live copy's, the client's answer fed in by hand.
+    rt.state.svc.offline_mode = teams_core::api::Mode::Live;
     rt.update(|s, _| s.notify("Muting a chat wasn't sent"));
     settle(&mut rt);
     let (notice, composer) = (element(&rt, "notice").rect, element(&rt, "composer").rect);
@@ -225,17 +275,50 @@ fn the_windows_shortcuts_reach_it_while_the_composer_has_the_keyboard() {
     settle(&mut rt);
     assert!(rt.state.ui.palette.open, "Ctrl+K: the palette");
     assert_eq!(rt.state.ui.palette.mode, SearchMode::All);
+    assert!(!composer_has_keys(&rt), "the palette's field has the keyboard");
     escape(&mut rt);
     assert!(!rt.state.ui.palette.open);
+    assert!(composer_has_keys(&rt), "closed, it hands the keyboard back to the box");
+    testing::press(&mut rt, Key::Text("x".into()), Mods::default());
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, "x", "and typing goes there");
 
-    rt.update(|s, _| s.focus_composer(Pane::Main));
     testing::press(&mut rt, Key::Command('n'), ctrl);
     settle(&mut rt);
     assert_eq!((rt.state.ui.palette.open, &rt.state.ui.palette.mode), (true, &SearchMode::People), "Ctrl+N: a new chat");
     escape(&mut rt);
+    assert!(composer_has_keys(&rt));
 
-    rt.update(|s, _| s.focus_composer(Pane::Main));
+    // Escape with nothing to close leaves the box the keyboard.
+    escape(&mut rt);
+    assert!(composer_has_keys(&rt), "the box keeps it, as the GPUI app's");
+
+    // Ctrl+4 shows the calendar, the box gone with the transcript;
+    // Ctrl+2 brings the chat back with its box ready to type into.
+    testing::press(&mut rt, Key::Command('4'), ctrl);
+    settle(&mut rt);
+    assert!(!composer_has_keys(&rt));
+    testing::press(&mut rt, Key::Command('2'), ctrl);
+    settle(&mut rt);
+    assert!(composer_has_keys(&rt), "Ctrl+2: the chat, its box focused");
+
+    // The organization view hands it back as it closes.
+    rt.update(|s, _| {
+        s.m.cards.orgs.insert("fx-lena".to_owned(), Default::default());
+        s.open_org_modal("fx-lena", "Lena Hoffmann", teams_rune::OrgTab::Organization);
+        s.composer_mut(Pane::Main).edit.focused = false;
+    });
+    settle(&mut rt);
+    escape(&mut rt);
+    assert!(rt.state.ui.layers.org_modal.is_none());
+    assert!(composer_has_keys(&rt), "the org view closed, the box has it");
+
     testing::press(&mut rt, Key::Command('e'), ctrl);
     settle(&mut rt);
     assert!(rt.state.ui.shell.filter.focused, "Ctrl+E: the sidebar's filter");
+}
+
+/// Whether the main pane's box has the keyboard: its field is the one
+/// focused, and the model says so.
+fn composer_has_keys(rt: &Runtime<Teams>) -> bool {
+    rt.state.composer(Pane::Main).edit.focused && rt.find("composer-input").is_some() && element(rt, "composer-input").focused
 }

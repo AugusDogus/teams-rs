@@ -1,10 +1,10 @@
-//! A person's card (the GPUI app's `profile.rs`), opened by pressing
-//! their avatar beside a message: who they are, their presence and hours,
-//! how to reach them, and Chat and Org, the way into the organization view
+//! A person's card (the GPUI app's `profile.rs`), opened when the pointer
+//! rests on their avatar beside a message, and closed once it has left
+//! the avatar and the card: who they are, their presence and hours, how
+//! to reach them, and Chat and Org, the way into the organization view
 //! (`org`). Its facts come from the People Cards service (a read), asked
-//! for once a minute per person at most, the old card standing in while a
-//! new one comes. The GPUI app opens it when the pointer rests on the
-//! avatar; this copy opens it on a press.
+//! for as the pointer arrives and once a minute per person at most, the
+//! old card standing in while a new one comes.
 
 pub mod org;
 
@@ -17,7 +17,7 @@ use teams_core::api::{OrgChart, PeopleCard, PersonRef};
 
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menu::{self, Place};
+use crate::menu;
 use crate::state::Teams;
 use crate::timers::Timer;
 
@@ -25,6 +25,12 @@ pub use org::{OrgModal, OrgTab};
 
 /// A card's answer is asked for again once it is this old.
 const FRESH: Duration = Duration::from_secs(60);
+/// The pointer rests this long on an avatar before its card opens (the
+/// GPUI app's `OPEN_DELAY`).
+pub const OPEN_AFTER: Duration = Duration::from_millis(550);
+/// The card stays this long once the pointer has left it and its avatar
+/// (the GPUI app's hover intent's grace).
+pub const GRACE: Duration = Duration::from_millis(250);
 /// How long the copy button shows its tick.
 const COPIED_FOR: f64 = 1.5;
 
@@ -56,6 +62,14 @@ pub struct ProfileCard {
     pub anchor: String,
 }
 
+/// Whether the pointer is on the open card's avatar, or on the card: the
+/// card goes once it is on neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProfileHover {
+    pub avatar: bool,
+    pub card: bool,
+}
+
 impl Teams {
     /// `user_id`'s card under the element keyed `anchor` (their avatar).
     /// My own avatar opens none, as in the GPUI app.
@@ -65,6 +79,35 @@ impl Teams {
         }
         self.ui.layers.profile_card = Some(ProfileCard { user_id: user_id.to_owned(), name: name.to_owned(), anchor: anchor.to_owned() });
         self.ensure_people_card(user_id, name);
+    }
+
+    /// The pointer has rested on (`inside`), or stayed off, the avatar
+    /// keyed `anchor` of `user_id` (the GPUI app's `person_anchor_hover`
+    /// and `tick_profile_hover`, the delays rune's): their card opens, in
+    /// place of another's; it closes once the pointer is off the avatar
+    /// and the card.
+    pub fn note_avatar_hover(&mut self, user_id: &str, name: &str, anchor: &str, inside: bool) {
+        let open_here = self.ui.layers.profile_card.as_ref().is_some_and(|c| c.anchor == anchor);
+        if inside && !open_here {
+            self.open_profile(user_id, name, anchor);
+            self.ui.menus.profile_hover = ProfileHover { avatar: true, card: false };
+        } else if open_here {
+            self.ui.menus.profile_hover.avatar = inside;
+            self.close_card_once_left();
+        }
+    }
+
+    /// The pointer came onto the open card, or has stayed off it.
+    pub fn note_card_hover(&mut self, inside: bool) {
+        self.ui.menus.profile_hover.card = inside;
+        self.close_card_once_left();
+    }
+
+    fn close_card_once_left(&mut self) {
+        let h = self.ui.menus.profile_hover;
+        if !h.avatar && !h.card && self.ui.layers.profile_card.is_some() {
+            self.close_layer(Layer::ProfileCard);
+        }
     }
 
     /// Ask for `id`'s card unless one came within the minute or one is on
@@ -194,9 +237,17 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
         Some(c) => card_body(s, c, &t),
         None => skeleton(&t),
     };
-    let panel = menu::glass(&t, col().w(340.0).pb(12.0).radius(12.0)).child(header).child(actions).child(body);
-    let place = Place::By { key: p.anchor.clone(), side: Side::Bottom, align: Align::Start, gap: 6.0 };
-    menu::popover("profile-card", place, panel, None)
+    // No backdrop: the pointer is free to leave it, which closes it. A
+    // press on its padding is its own.
+    menu::glass(&t, col().w(340.0).pb(12.0).radius(12.0))
+        .key("profile-card")
+        .child(header)
+        .child(actions)
+        .child(body)
+        .on_press(|_: &mut Teams| {})
+        .on_hover_change(|s: &mut Teams, inside, _| s.note_card_hover(inside))
+        .hover_delays(Duration::ZERO, GRACE)
+        .anchored_fit(p.anchor.clone(), Side::Bottom, Align::Start, 6.0)
 }
 
 /// A person's avatar with their presence dot when it is known.

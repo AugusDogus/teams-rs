@@ -57,6 +57,7 @@ impl Teams {
     /// changed since the last). A conversation left meanwhile ignores it.
     pub fn on_page(&mut self, pane: Pane, conv_id: &str, delta: bool, result: anyhow::Result<MessagesPage>) -> bool {
         let my_id = self.m.me.id.clone();
+        let unsettled = self.unsettled_row(pane).map(str::to_owned);
         let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let again = conv.net.fetch.landed();
         match result {
@@ -76,10 +77,18 @@ impl Teams {
                 let newest = |c: &OpenConv| c.messages().last().map(|m| m.id.clone());
                 let before = newest(conv);
                 merge_page(conv, delta, fresh);
-                // Ours shown as pending go once the service has them.
+                // Ours shown as pending go once the service has them; a
+                // send that failed stays, as the service hasn't it.
                 if let History::Known(messages) = &mut conv.history {
                     let pending = messages.iter().filter(|m| m.pending).count();
+                    let kept = unsettled.and_then(|id| messages.iter().position(|m| m.pending && m.id == id)).map(|i| messages.remove(i));
                     teams_model::send::settle_pending(messages);
+                    if let Some(row) = kept {
+                        // Back among the pending rows, in the order they were made.
+                        let made = |m: &MessageVm| teams_model::pending_created_ms(&m.id);
+                        let at = messages.iter().position(|m| m.pending && made(m) > made(&row)).unwrap_or(messages.len());
+                        messages.insert(at, row);
+                    }
                     let settled = pending - messages.iter().filter(|m| m.pending).count();
                     if settled > 0 {
                         log::info!("{conv_id}: {settled} pending message(s) settled by the service's copy");

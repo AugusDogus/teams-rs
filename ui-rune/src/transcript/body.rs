@@ -13,7 +13,7 @@ use teams_model::{MessageVm, MsgImage};
 use crate::html_view::{self, Ctx};
 use crate::look::Look;
 use crate::media::{Media, Pic};
-use crate::state::Teams;
+use crate::state::{Pane, Teams};
 
 /// A picture's label, and a code block's header.
 const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
@@ -47,12 +47,12 @@ pub fn segments(html: &str) -> Vec<Segment> {
 /// pictures' labels `i<k>`. Pictures the text has no place for follow it.
 /// An image-only message has no text: its pictures are drawn bare, by the
 /// row.
-pub fn body(m: &MessageVm, media: &Media, look: &Look, color: Color) -> El {
+pub fn body(pane: Pane, m: &MessageVm, media: &Media, look: &Look, color: Color) -> El {
     let mut c = col().gap(6.0);
     let mut placed = vec![false; m.images.len()];
     for (n, segment) in segments(&m.html).into_iter().enumerate() {
         let piece = match segment {
-            Segment::Html(h) => html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}"))),
+            Segment::Html(h) => html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}")).menu_of(pane, &m.id)),
             Segment::Code { language, code } => html_view::code_block(language.as_deref(), &code, look, format!("b{n}.0")),
             Segment::Picture(k) => match m.images.get(k) {
                 Some(im) => {

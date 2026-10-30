@@ -5,15 +5,15 @@
 //! the GPUI app's `composer_rich_text` on, its markdown is styled as it
 //! will look (the markers stay as typed) and each picked person's `@name`
 //! and each staged picture's `[image N]` is drawn as a chip; off, it is
-//! plain text. An `@` opens the mention picker, a `:` and two letters the
-//! emoji picker; a pasted or attached picture or file is staged beside the
-//! box. Up in an empty box edits our last message.
+//! plain text. An `@` opens the mention picker; emoji come from the emoji
+//! button's grid; a pasted or attached picture or file is staged beside
+//! the box. Up in an empty box edits our last message.
 //!
 //! The box's own state is the window's ([`Composer`], in `WinUi`, where a
 //! text field's lens reaches it); what outlives a chat switch is the
 //! model's ([`ComposeModel`]): the drafts (`drafts.json`, read at start and
 //! written only by the live copy, merged over what the file holds), what
-//! each chat had staged, the channels' rosters and the emoji table.
+//! each chat had staged, the channels' rosters and the custom emoji.
 //!
 //! An observer's client refuses every write but those to the notes chat:
 //! the box says so, and a send it refuses leaves the text where it was.
@@ -35,7 +35,7 @@ use teams_model::html::EmojiPicks;
 use teams_model::send::Outgoing;
 
 pub use emoji::EmojiTable;
-pub use picker::{Picker, PickerItem, PickerKind};
+pub use picker::{Picker, PickerItem};
 pub use send::{Sending, read_only_note};
 pub use stage::{Staged, StagedFile, StagedImage};
 pub use view::{key_path, toast, view};
@@ -56,7 +56,7 @@ pub struct Composer {
     pub staged: Staged,
     /// A reply to a message, or an edit of one of ours.
     pub context: Context,
-    /// The picker over the box while an `@query` or `:query` is typed.
+    /// The mention picker over the box while an `@query` is typed.
     pub picker: Option<Picker>,
     /// A send or an edit on its way.
     pub sending: Option<Sending>,
@@ -64,8 +64,6 @@ pub struct Composer {
     pub failed: Option<Outgoing>,
     /// What the line under the box says instead of its hint.
     pub note: Option<Note>,
-    /// One of our messages asked to be deleted, waiting for its confirm.
-    pub confirm_delete: Option<String>,
     /// The conversation we last said we were typing in, and when (the
     /// poll clock).
     pub typing_sent: Option<(String, f64)>,
@@ -139,7 +137,8 @@ pub struct ComposeModel {
     pub channel_members: HashMap<String, Vec<(String, String)>>,
     /// Channels whose members are being asked for.
     pub members_asked: HashSet<String>,
-    /// The emoji the `:` picker offers.
+    /// The tenant's custom emoji, whose `:name:` the send makes their
+    /// pictures.
     pub emoji: EmojiTable,
 }
 
@@ -153,9 +152,9 @@ pub struct Stash {
 
 impl ComposeModel {
     /// What the GPUI app's cache holds for the composers: the drafts and
-    /// the emoji (read only). A cache on disk also gives the process its
-    /// emoji table, which the send makes the official markup from, as the
-    /// GPUI app's does.
+    /// the custom emoji (read only). A cache on disk also gives the
+    /// process its emoji table, which the send makes the official markup
+    /// from, as the GPUI app's does.
     pub fn from_cache(cache: &crate::services::Cache) -> ComposeModel {
         use teams_core::api::models::EmojiCatalog;
         let catalog: Option<EmojiCatalog> = cache.load("emoji-catalog.json");
@@ -166,7 +165,7 @@ impl ComposeModel {
         }
         ComposeModel {
             drafts: Drafts::new(cache.load(teams_model::drafts::FILE).unwrap_or_default()),
-            emoji: EmojiTable::new(catalog, cache.load("custom-emoji.json")),
+            emoji: EmojiTable::new(cache.load("custom-emoji.json")),
             ..ComposeModel::default()
         }
     }
@@ -233,7 +232,8 @@ impl Teams {
 
     /// The chips in `pane`'s box, from its text: each picked person's
     /// `@name` and each staged picture's token as a pill (`mention:<mri>`,
-    /// `image:<n>`), in a rich box; none in a plain one.
+    /// `image:<n>`), in a rich box; none in a plain one. A custom emoji's
+    /// `:name:` stays text, as in the GPUI app.
     pub fn restyle_composer(&mut self, pane: Pane) {
         let rich = self.composer_rich();
         let c = &mut self.ui.composer[pane.ix()];
@@ -242,7 +242,6 @@ impl Teams {
             let mut marks: Vec<MarkRange> =
                 mention_spans(text, &c.mentions).into_iter().map(|(range, ix)| MarkRange::new(range, Mark::Pill(format!("mention:{}", c.mentions[ix].mri)))).collect();
             marks.extend(image_tokens(text).into_iter().map(|(range, n)| MarkRange::new(range, Mark::Pill(format!("image:{n}")))));
-            marks.extend(self.m.compose.emoji.custom_spans(text).into_iter().map(|(range, key)| MarkRange::new(range, Mark::Pill(format!("emoji:{key}")))));
             marks.sort_by_key(|m| m.start);
             marks
         } else {
@@ -282,7 +281,7 @@ impl Teams {
 
     /// `pane`'s conversation was opened: its draft, staged attachments
     /// and picked people come back to the box, and nothing of the chat
-    /// left stays (its picker, note, delete asked for).
+    /// left stays (its picker, note).
     pub(crate) fn restore_composer(&mut self, pane: Pane) {
         let Some(conv) = self.open_id(pane).map(str::to_owned) else { return };
         let draft = self.m.compose.drafts.get(&conv).unwrap_or_default().to_owned();
@@ -294,7 +293,6 @@ impl Teams {
         c.emoji = stash.emoji;
         c.picker = None;
         c.note = None;
-        c.confirm_delete = None;
         c.typing_sent = None;
         self.restyle_composer(pane);
         self.show_staged(pane);
@@ -329,5 +327,15 @@ impl Teams {
     /// Put the composer's keyboard focus in `pane`'s box.
     pub fn focus_composer(&mut self, pane: Pane) {
         self.composer_mut(pane).edit.focused = true;
+    }
+
+    /// Hand the keyboard back once what held it closes (the palette, the
+    /// organization view), as the GPUI app's `composer_focus_pending`: to
+    /// the main pane's box on the chat view with a chat open, else to the
+    /// window, where nothing was focused.
+    pub fn return_keyboard(&mut self) {
+        if self.ui.shell.view == teams_model::AppView::Chat && self.open_id(Pane::Main).is_some() {
+            self.focus_composer(Pane::Main);
+        }
     }
 }

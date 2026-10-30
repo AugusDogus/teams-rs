@@ -1,11 +1,13 @@
 //! The composer's keys, ahead of its editor, as the GPUI app's root
 //! captures them for the box (`src/ui/app.rs`, `src/ui/composer.rs`):
-//! while the picker is up, Up and Down move its choice, Enter and Tab put
-//! it in and Escape closes it; Escape otherwise closes one thing (the
-//! window's chain, `escape.rs`, whose step for the box is its edit, reply
-//! or attachments); Up in an empty box edits our last message; Backspace
-//! right after a chip edits the chip; Ctrl+B, Ctrl+I, Ctrl+U and
-//! Ctrl+Shift+S wrap the selection in markdown markers; Alt+Up and
+//! while the mention picker is up for the `@name` at the caret, Up and Down
+//! move its choice, Enter and Tab put it in and Escape closes it (once the
+//! caret has left its query it closes, and the key is the box's); Escape
+//! otherwise closes one thing (the window's chain, `escape.rs`, whose step
+//! for the box is its edit, reply or attachments), the box keeping the
+//! keyboard as the GPUI app's does; Up in an empty box edits our last
+//! message; Backspace right after a chip edits the chip; Ctrl+B, Ctrl+I,
+//! Ctrl+U and Ctrl+Shift+S wrap the selection in markdown markers; Alt+Up and
 //! Alt+Down walk the sidebar as anywhere else. Enter sends through the
 //! field's submit, Shift+Enter breaks the line.
 
@@ -27,7 +29,7 @@ impl Teams {
     /// A key in `pane`'s focused box, before its editor: whether it was
     /// taken.
     pub fn composer_key(&mut self, pane: Pane, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.composer(pane).picker.is_some() && self.picker_key(pane, ev) {
+        if self.picker_current(pane) && self.picker_key(pane, ev) {
             tx.instant();
             return true;
         }
@@ -36,8 +38,11 @@ impl Teams {
             return true;
         }
         let taken = match &ev.key {
-            // With nothing to close, Escape is the field's: it leaves it.
-            Key::Escape if plain(ev, false) => return self.escape(tx),
+            // With nothing to close, the box keeps the keyboard.
+            Key::Escape if plain(ev, false) => {
+                self.escape(tx);
+                true
+            }
             Key::Up if plain(ev, false) => self.edit_last(pane),
             Key::Backspace if plain(ev, false) => self.backspace_chip(pane),
             Key::Command('b') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Bold),

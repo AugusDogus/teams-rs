@@ -1,30 +1,25 @@
-//! The picker over the composer while an `@query` or a `:query` is typed:
-//! the people who match (the GPUI app's mention picker: the chat's
-//! members, a channel's roster asked for once, everyone known in a chat
-//! whose members aren't listed) or the emoji (`emoji.rs`). Up and Down
-//! move the choice, Enter or Tab or a click put it in, Escape closes it.
+//! The mention picker over the composer while an `@query` is typed (the
+//! GPUI app's): the people who match (the chat's members, a channel's
+//! roster asked for once, everyone known in a chat whose members aren't
+//! listed). Up and Down move the choice, Enter or Tab or a click put it
+//! in, Escape closes it. Emoji are the composer's emoji button's (the
+//! emoji grid), as in the GPUI app, which has no `:` picker.
 
 use teams_core::util::Mention;
 use teams_model::composer::{mention_matches, mention_query, named_people};
 
-use super::emoji::{EmojiChoice, emoji_query};
 use crate::state::{Pane, Teams};
 
-/// The picker's state: where its query starts, what it offers, which is
-/// chosen.
+/// The picker's state: where its query starts and the caret was, what it
+/// offers, which is chosen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picker {
-    pub kind: PickerKind,
-    /// The byte offset of the `@` or `:` in the box's text.
+    /// The byte offset of the `@` in the box's text.
     pub at: usize,
+    /// Where the caret was when the picker was made for the text.
+    pub caret: usize,
     pub items: Vec<PickerItem>,
     pub selected: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PickerKind {
-    Mention,
-    Emoji,
 }
 
 /// One row of the picker.
@@ -32,7 +27,6 @@ pub enum PickerKind {
 pub enum PickerItem {
     /// A person: object id and name.
     Person { id: String, name: String },
-    Emoji(EmojiChoice),
 }
 
 impl Teams {
@@ -109,29 +103,23 @@ impl Teams {
     }
 
     /// The picker from the box's text and caret: an `@query` offers the
-    /// people it matches, a `:query` the emoji; anything else closes it.
+    /// people it matches; anything else closes it.
     pub fn update_picker(&mut self, pane: Pane) {
         let (text, caret) = {
             let edit = &self.composer(pane).edit;
             (edit.text.clone(), edit.focus)
         };
         let mention = mention_query(&text, caret).map(|(at, q)| (at, q.to_owned()));
-        let picker = match mention {
-            Some((at, query)) => {
-                let candidates = self.mention_candidates(pane);
-                let picked: &[Mention] = &self.composer(pane).mentions;
-                mention_matches(candidates, &query, picked).map(|people| Picker {
-                    kind: PickerKind::Mention,
-                    at,
-                    items: people.into_iter().map(|(id, name)| PickerItem::Person { id, name }).collect(),
-                    selected: 0,
-                })
-            }
-            None => emoji_query(&text, caret).and_then(|(at, query)| {
-                let items: Vec<PickerItem> = self.m.compose.emoji.matches(query).into_iter().map(PickerItem::Emoji).collect();
-                (!items.is_empty()).then_some(Picker { kind: PickerKind::Emoji, at, items, selected: 0 })
-            }),
-        };
+        let picker = mention.and_then(|(at, query)| {
+            let candidates = self.mention_candidates(pane);
+            let picked: &[Mention] = &self.composer(pane).mentions;
+            mention_matches(candidates, &query, picked).map(|people| Picker {
+                at,
+                caret,
+                items: people.into_iter().map(|(id, name)| PickerItem::Person { id, name }).collect(),
+                selected: 0,
+            })
+        });
         // The choice stays on the same row while the list stays the same.
         let c = self.composer_mut(pane);
         let picker = match (c.picker.take(), picker) {
@@ -147,14 +135,12 @@ impl Teams {
         }
     }
 
-    /// The emoji rows' art, from the image loader.
+    /// The people's pictures, from the image loader.
     fn want_picker_art(&mut self, pane: Pane, items: &[PickerItem]) {
         let pics: Vec<crate::media::Pic> = items
             .iter()
-            .filter_map(|item| match item {
-                PickerItem::Emoji(e) if e.custom => Some(crate::media::Pic::CustomEmoji(e.key.clone())),
-                PickerItem::Emoji(e) => Some(crate::media::Pic::Emoji(e.key.clone())),
-                PickerItem::Person { id, .. } => Some(crate::media::Pic::Avatar(id.clone())),
+            .map(|item| match item {
+                PickerItem::Person { id, .. } => crate::media::Pic::Avatar(id.clone()),
             })
             .collect();
         for pic in &pics {
@@ -171,11 +157,27 @@ impl Teams {
         }
     }
 
+    /// Whether the picker is up for the `@query` the caret ends now. One
+    /// the caret has moved from since (a click or a key moving it changes
+    /// no text, so the picker wasn't made again) closes here, its keys the
+    /// box's again, so a pick never replaces the text the caret moved over.
+    pub(crate) fn picker_current(&mut self, pane: Pane) -> bool {
+        let c = self.composer_mut(pane);
+        let Some(caret) = c.picker.as_ref().map(|p| p.caret) else { return false };
+        if c.edit.focus == caret {
+            return true;
+        }
+        c.picker = None;
+        false
+    }
+
     /// Put the picker's `ix`th row in over its query: a person as `@Name `
-    /// (remembered for the send), an emoji as its glyph (the one picked
-    /// kept, as the GPUI app's `insert_emoji_into_composer`) or a custom
-    /// one's `:name:`.
+    /// (remembered for the send). A picker the caret has left puts nothing
+    /// in.
     pub fn pick(&mut self, pane: Pane, ix: usize) {
+        if !self.picker_current(pane) {
+            return;
+        }
         let Some(picker) = self.composer_mut(pane).picker.take() else { return };
         let Some(item) = picker.items.get(ix).cloned() else { return };
         let c = self.composer_mut(pane);
@@ -186,12 +188,6 @@ impl Teams {
                     c.mentions.push(Mention { name: name.clone(), mri: format!("8:orgid:{id}") });
                 }
                 format!("@{name} ")
-            }
-            PickerItem::Emoji(e) => {
-                if !e.custom {
-                    c.emoji.insert(teams_model::html::bare_glyph(&e.insert), e.key.clone());
-                }
-                format!("{} ", e.insert)
             }
         };
         c.edit.set_selection(picker.at, caret);

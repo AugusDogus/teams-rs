@@ -4,7 +4,7 @@
 //! at most 900 pt wide, a frosted box with rounded corners whose text sits
 //! over a row of controls (GIF, emoji, attach, the hint, and the round
 //! send button, dimmed with nothing to send); over it the typing line, the
-//! staged pictures and files, and the reply, edit or delete bar; the
+//! staged pictures and files, and the reply or edit bar; the mention
 //! picker above the box's left edge.
 
 use rune::{Align, Color, Cursor, El, PillStyle, Side, Span, SurfaceFit, TextStyle, Tx, auto_grow, col, el, icon, row, text, text_input};
@@ -89,13 +89,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         let (spans, strikes) = decorations(&c.edit.text, t);
         let (accent, text_color) = (t.accent, t.text);
         field = field.decorations(spans).pill_style(move |id| {
-            let glyph: &'static rune::Icon = if id.starts_with("image:") {
-                &icons::IMAGE
-            } else if id.starts_with("emoji:") {
-                &icons::SMILE_PLUS
-            } else {
-                &icons::USERS
-            };
+            let glyph: &'static rune::Icon = if id.starts_with("image:") { &icons::IMAGE } else { &icons::USERS };
             PillStyle::new().bg(accent.alpha(0.16)).fg(text_color).icon(glyph)
         });
         // After everything else on the field, which would otherwise lay
@@ -199,8 +193,7 @@ fn decorations(text: &str, t: &Look) -> (Vec<Span>, Vec<(usize, usize)>) {
     (spans, strikes)
 }
 
-/// The bar attached over the box: an edit, a reply (who and what), or a
-/// delete asking to be confirmed.
+/// The bar attached over the box: an edit, or a reply (who and what).
 fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
     let bar = |title: &str, detail: Option<El>| {
         let glass = t.theme.glass_surface();
@@ -224,16 +217,6 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
     let cancel = |t: &Look| {
         col().key("compose-ctx-cancel").size(24.0, 24.0).radius(8.0).center().hover(t.overlay).cursor(Cursor::Pointer).child(icon(&icons::X, 14.0).color(t.secondary))
     };
-    if c.confirm_delete.is_some() {
-        let delete = row().key("confirm-delete").px(8.0).py(2.0).radius(6.0).hover(t.overlay).cursor(Cursor::Pointer).child(text("Delete").font(BAR_TITLE).color(t.danger));
-        let keep = row().key("cancel-delete").px(8.0).py(2.0).radius(6.0).hover(t.overlay).cursor(Cursor::Pointer).child(text("Cancel").font(BAR).color(t.secondary));
-        let question = text("This message is deleted for everyone in the chat.").font(BAR).color(t.secondary).truncate();
-        return Some(
-            bar("Delete this message?", Some(question))
-                .child(delete.on_press(move |s: &mut Teams| s.confirm_delete(pane)))
-                .child(keep.on_press(move |s: &mut Teams| s.cancel_delete(pane))),
-        );
-    }
     let detail = match &c.context {
         Context::New => return None,
         Context::Edit(_) => bar("Editing message", None),
@@ -307,8 +290,8 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     strip
 }
 
-/// The picker over the box's left edge: the people or emoji matching what
-/// is typed, the chosen one lit; a press puts one in.
+/// The picker over the box's left edge: the people matching what is
+/// typed, the chosen one lit; a press puts one in.
 fn picker(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> Option<El> {
     let picker = c.picker.as_ref()?;
     let glass = t.theme.glass_surface();
@@ -331,15 +314,6 @@ fn picker(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> Option<El> {
             PickerItem::Person { id, name } => {
                 let picture = s.m.media.picture(&Pic::Avatar(id.clone()));
                 r.child(crate::avatar::person(name, id, picture.as_ref(), 22.0)).child(text(name).font(ROW).color(t.text).truncate().shrink())
-            }
-            PickerItem::Emoji(e) => {
-                let pic = if e.custom { Pic::CustomEmoji(e.key.clone()) } else { Pic::Emoji(e.key.clone()) };
-                let face = match s.m.media.picture(&pic) {
-                    Some(art) => el().size(20.0, 20.0).pixels(art.pixels()),
-                    None if e.custom => col().size(20.0, 20.0),
-                    None => col().size(20.0, 20.0).center().child(text(&e.insert).font(ROW)),
-                };
-                r.child(face).child(text(&e.label).font(ROW).color(t.text).truncate().shrink())
             }
         };
         list = list.child(r.on_press(move |s: &mut Teams| s.pick(pane, ix)));

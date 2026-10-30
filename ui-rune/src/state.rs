@@ -238,7 +238,7 @@ impl Teams {
                 reacts: Default::default(),
                 gifs: Default::default(),
             },
-            svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
+            svc: Services { backend: Backend::Offline, offline_mode: teams_core::api::Mode::Observer, cache, writes: Writes::default() },
         };
         s.refresh_sidebar();
         let open = open.map(|id| (id, None)).or(selected.map(|(id, title)| (id, Some(title))));

@@ -154,9 +154,11 @@ impl Teams {
         self.ui.palette.open
     }
 
-    /// Close the palette, as it was before it opened.
+    /// Close the palette, as it was before it opened, the keyboard handed
+    /// back (its field had it).
     pub fn close_search(&mut self) {
         self.ui.palette = Palette::default();
+        self.return_keyboard();
     }
 
     /// Change what the palette is for, from the root or back to it, with
@@ -335,11 +337,13 @@ impl Teams {
                 if !p.group_draft.iter().any(|q| q.object_id == person.object_id) {
                     p.group_draft.push(person);
                 }
-                // Back to an empty field for the next name, the mode kept.
+                // Back to an empty field for the next name, the mode kept;
+                // a search on its way for the name typed is let go.
                 p.field = TextEdit::new("");
                 p.field.focused = true;
                 p.people.clear();
                 p.hits.clear();
+                p.in_flight = 0;
                 p.ix = 0;
             }
             Action::CreateGroup => {

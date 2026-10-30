@@ -177,10 +177,20 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     }
     let picture = m.sender_id.as_ref().and_then(|id| media.picture(&Pic::Avatar(id.clone())));
     let avatar = crate::avatar::person(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), picture.as_ref(), 32.0);
-    // A press on their avatar opens their card, under it.
+    // The pointer resting on their avatar opens their card, under it; it
+    // is asked for as the pointer arrives, so it is usually in by then.
     let anchor = format!("pa-{}", m.id);
     let (who, name, under) = (m.sender_id.clone().unwrap_or_default(), m.sender.clone(), anchor.clone());
-    let avatar = avatar.key(anchor).cursor(rune::Cursor::Pointer).on_press(move |s: &mut Teams| s.open_profile(&who, &name, &under));
+    let (ask, ask_name) = (who.clone(), name.clone());
+    let avatar = avatar
+        .key(anchor)
+        .on_hover_change(move |s: &mut Teams, inside, _| s.note_avatar_hover(&who, &name, &under, inside))
+        .hover_delays(crate::profile::OPEN_AFTER, crate::profile::GRACE);
+    let avatar = col().child(avatar).on_hover_change(move |s: &mut Teams, inside, _| {
+        if inside && !ask.is_empty() && ask != s.m.me.id {
+            s.ensure_people_card(&ask, &ask_name);
+        }
+    });
     let mut c = col().pt(12.0).items_start().gap(3.0).grow(1.0).shrink().child(header(&m.sender, &m.time, t));
     if let Some(f) = forwarded {
         c = c.child(f);
@@ -199,11 +209,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
 /// what was selected then.
 fn with_menu(row: El, pane: Pane, id: &str) -> El {
     let id = id.to_owned();
-    row.on_secondary_press(move |s: &mut Teams, p, tx| {
-        let selection = tx.text_selection().map(|sel| s.selection_text(pane, sel)).filter(|text| !text.trim().is_empty());
-        s.open_msg_menu(pane, &id, (p.x, p.y), selection);
-        tx.instant();
-    })
+    row.on_secondary_press(move |s: &mut Teams, p, tx| s.press_msg_menu(pane, &id, p, None, tx))
 }
 
 /// Someone else's name and the time, side by side on one baseline (their
@@ -256,7 +262,7 @@ fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, media: &Me
     }
     b = match &m.recording {
         Some(card) => b.child(recording(card, t)),
-        None => b.child(body::body(m, media, t, color)),
+        None => b.child(body::body(pane, m, media, t, color)),
     };
     for file in &m.files {
         b = b.child(parts::file_chip(file, t));
