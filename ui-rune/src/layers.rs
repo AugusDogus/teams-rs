@@ -259,7 +259,9 @@ impl Teams {
 /// The open layers over a window `size` points large, bottom first, to go
 /// after everything else at the window's root.
 pub fn view(s: &Teams, size: [f32; 2]) -> Vec<El> {
-    Layer::STACK.into_iter().rev().filter(|&l| s.ui.layers.is_open(l)).filter_map(|l| draw(s, l, size)).collect()
+    let layers = Layer::STACK.into_iter().rev().filter(|&l| s.ui.layers.is_open(l)).filter_map(|l| draw(s, l, size));
+    // Not a layer in the GPUI app either: over them all while open.
+    layers.chain(crate::reactions::new_emoji::view(s)).collect()
 }
 
 /// `layer`'s view, while open; a layer not drawn yet has none.

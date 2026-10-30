@@ -96,17 +96,13 @@ impl Teams {
 
     /// Emoji `key` picked (`on`: one of ours on the message): the picker
     /// closes, then the message takes the reaction (or loses ours), or the
-    /// composer the emoji. The cell that makes a custom emoji is the GPUI
-    /// app's own, for the tenant: refused here.
-    pub fn pick_emoji(&mut self, key: &str, on: bool) {
+    /// composer the emoji. The cell that makes a custom emoji asks for its
+    /// picture (`new_emoji`).
+    pub fn pick_emoji(&mut self, key: &str, on: bool, tx: &mut Tx) {
         let Some(open) = self.ui.layers.reaction_picker.clone() else { return };
         self.close_layer(Layer::ReactionPicker);
         if key == ADD_CUSTOM_EMOJI {
-            if self.svc.live() {
-                self.notify("Making a custom emoji isn't in this build yet; teams-client has it.");
-            } else {
-                self.refused_here("No custom emoji made");
-            }
+            self.new_custom_emoji(tx);
             return;
         }
         match open.target {
@@ -119,7 +115,7 @@ impl Teams {
     }
 
     /// Enter in the search: the first emoji shown is picked.
-    pub fn pick_first_emoji(&mut self) {
+    pub fn pick_first_emoji(&mut self, tx: &mut Tx) {
         let mine = self.ui.layers.reaction_picker.as_ref().map(|p| match &p.target {
             PickerFor::Message(msg) => self.my_reactions(p.pane, msg),
             PickerFor::Composer => Vec::new(),
@@ -131,7 +127,7 @@ impl Teams {
         });
         if let (Some(key), Some(mine)) = (first, mine) {
             let on = mine.contains(&key);
-            self.pick_emoji(&key, on);
+            self.pick_emoji(&key, on, tx);
         }
     }
 
@@ -194,7 +190,7 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
         .on_input_key(|s: &mut Teams, ev, tx| s.emoji_search_key(ev, tx))
         .on_submit(|s: &mut Teams, tx| {
             tx.instant();
-            s.pick_first_emoji();
+            s.pick_first_emoji(tx);
         });
     let header = row()
         .px(10.0)
@@ -253,7 +249,7 @@ fn grid_row(s: &Teams, i: usize) -> El {
                     .child(inner)
                     .on_press_tx(move |s: &mut Teams, tx| {
                         tx.instant();
-                        s.pick_emoji(&k, on);
+                        s.pick_emoji(&k, on, tx);
                     });
                 if on {
                     cell = cell.fill(t.overlay);

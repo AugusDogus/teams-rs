@@ -353,6 +353,16 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     // A message with a file going up, 40% of the way, its box taking no
     // typing until the send lands.
     ("upload", upload),
+    // The emoji picker's + made a custom emoji of a picture: the dialog
+    // asking its name.
+    ("new-custom-emoji", |s| {
+        *s = compose();
+        let path = std::path::PathBuf::from("/fixtures/Party Parrot.png");
+        s.on_picture(&crate::media::Pic::Local(path.to_string_lossy().into_owned()), Ok(Some(crate::fixture_art::emoji(64))));
+        s.on_emoji_picture_picked(Ok(Some(path)));
+        s.m.media.wait_decoding();
+        s.take_decoded_pictures();
+    }),
     // The notes chat: a reacted message with a link preview, a GIF from
     // elsewhere playing, a lone emoji's strip, a plain message.
     ("notes", |s| *s = notes_shown()),
