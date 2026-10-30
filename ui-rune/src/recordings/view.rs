@@ -92,11 +92,20 @@ fn card(s: &Teams, e: &Entry, t: &Look) -> El {
                 .w_full()
                 .padding(12.0)
                 .gap(4.0)
-                .child(text(&e.title).font(CARD_TITLE).color(t.text).truncate())
+                .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
                 .child(text(format!("{} · {length}{people}", started(e))).font(CARD_LINE).color(t.secondary))
                 .child(text(status).key("rec-status").font(CARD_LINE).color(if failed { t.danger } else { t.tertiary })),
         )
         .on_press(move |s: &mut Teams| s.open_recording(&id))
+}
+
+/// Where a recording is: its directory, which is named for its title, so
+/// in streamer mode with that name scrambled as the title is.
+fn shown_dir(e: &Entry, t: &Look) -> String {
+    match (e.dir.parent(), e.dir.file_name()) {
+        (Some(parent), Some(name)) if t.streamer => parent.join(t.shown(&name.to_string_lossy()).as_ref()).display().to_string(),
+        _ => e.dir.display().to_string(),
+    }
 }
 
 /// A header button: filled with the accent, or on the overlay.
@@ -129,8 +138,8 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         .gap(10.0)
         .items_center()
         .child(button("rec-back", "Back".to_owned(), false, t).on_press(|s: &mut Teams| s.close_recording()))
-        .child(text(&e.title).font(HEAD_TITLE).color(t.text))
-        .child(text(e.dir.display().to_string()).font(PATH).color(t.tertiary).truncate().grow(1.0).shrink().min_w(0.0));
+        .child(t.name(&e.title).font(HEAD_TITLE).color(t.text))
+        .child(text(shown_dir(e, t)).font(PATH).color(t.tertiary).truncate().grow(1.0).shrink().min_w(0.0));
     let id = e.id.clone();
     header = match running(progress) {
         true => header.child(text(action).key("rec-progress").font(TextStyle::new(12.5, 400.0).lh(17.0)).color(t.secondary)),
@@ -196,7 +205,7 @@ fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &L
         .gap(8.0)
         .items_end()
         .cursor(Cursor::Pointer)
-        .child(text(&name).font(SPEAKER).color(t.text))
+        .child(t.name(&name).font(SPEAKER).color(t.text))
         .child(text(&cue.start).key("cue-time").font(CUE_TIME).color(if lit { t.accent } else { t.ghost }));
     if let Some(ms) = ms {
         seek = seek.on_press(move |s: &mut Teams| s.play_video_from(ms));
@@ -274,7 +283,7 @@ fn tile_view(s: &Teams, tile: &Tile, layout: &Layout, t: &Look) -> El {
     let picture = tile.user_id.as_ref().and_then(|id| s.m.media.picture(&Pic::Avatar(id.clone())));
     let avatar = crate::avatar::person(&tile.name, tile.user_id.as_deref().unwrap_or(&tile.name), picture.as_ref(), layout.avatar);
     let font = if layout.small { TILE_NAME_SMALL } else { TILE_NAME };
-    let mut label = row().max_w(layout.w - 12.0).px(6.0).gap(4.0).items_center().child(text(&tile.name).font(font).color(t.text).truncate().shrink().min_w(0.0));
+    let mut label = row().max_w(layout.w - 12.0).px(6.0).gap(4.0).items_center().child(t.name(&tile.name).font(font).color(t.text).truncate().shrink().min_w(0.0));
     if tile.is_me {
         label = label.child(text("(You)").font(font).color(t.secondary));
     }

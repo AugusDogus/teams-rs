@@ -102,7 +102,7 @@ pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look
 pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
     let Tile { name, id, user_id, is_me, muted, ring, video } = tile;
     // Kept inside the tile: a long name is cut short, "(You)" stays.
-    let mut label = row().gap(4.0).items_center().min_w(0.0).child(text(name.clone()).font(if layout.small { look::META } else { look::LABEL }).color(t.text).truncate().shrink());
+    let mut label = row().gap(4.0).items_center().min_w(0.0).child(t.name(&name).font(if layout.small { look::META } else { look::LABEL }).color(t.text).truncate().shrink());
     if is_me {
         label = label.child(text("(You)").font(if layout.small { look::META } else { look::LABEL }).color(t.secondary));
     }
@@ -147,7 +147,7 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
     let sharer = if slot == LOCAL_SHARE {
         "You are sharing your screen".to_owned()
     } else {
-        call.roster.iter().find(|p| !call.is_me(p) && p.share_source.is_some()).map(|p| format!("{} is sharing", p.name)).unwrap_or_else(|| "Shared screen".to_owned())
+        call.roster.iter().find(|p| !call.is_me(p) && p.share_source.is_some()).map(|p| format!("{} is sharing", t.shown(&p.name))).unwrap_or_else(|| "Shared screen".to_owned())
     };
     let cursor = if view.dragging() {
         Cursor::Grabbing

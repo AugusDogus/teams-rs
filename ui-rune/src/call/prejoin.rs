@@ -227,7 +227,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look) -> El {
         .center()
         .gap(10.0)
         .child(picture)
-        .child(text(me.name.clone()).font(look::LABEL).color(t.text))
+        .child(t.name(&me.name).font(look::LABEL).color(t.text))
         .child(meter);
     let switch = |key: &str, on: bool, on_glyph: &'static rune::Icon, off_glyph: &'static rune::Icon, on_label: &str, off_label: &str, enabled: bool| {
         // Off draws in the danger colour, on stays plain (what Meet and
@@ -282,7 +282,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look) -> El {
         .pt(18.0)
         .pb(12.0)
         .gap(2.0)
-        .child(text(pre.title.clone()).key("prejoin-title").font(TITLE).color(t.text).truncate())
+        .child(t.name(&pre.title).key("prejoin-title").font(TITLE).color(t.text).truncate())
         .child(text("Choose your audio and video settings before joining").font(look::SMALL).color(t.tertiary));
     let card = col()
         .key("prejoin-card")

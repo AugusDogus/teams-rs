@@ -37,7 +37,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let green = rune::color::hex("#2e9e5b").unwrap_or(t.success);
     let card = crate::menu::glass(t, row().key("incoming-call").radius(14.0).px(16.0).py(12.0).gap(14.0).items_center())
         .child(crate::avatar::person(&ring.caller_name, &caller, picture.as_ref(), 44.0))
-        .child(col().gap(2.0).child(text("Incoming call").font(look::SMALL).color(t.tertiary)).child(text(ring.caller_name.clone()).key("incoming-caller").font(NAME).color(t.text)))
+        .child(col().gap(2.0).child(text("Incoming call").font(look::SMALL).color(t.tertiary)).child(t.name(&ring.caller_name).key("incoming-caller").font(NAME).color(t.text)))
         .child(
             row()
                 .ml(8.0)

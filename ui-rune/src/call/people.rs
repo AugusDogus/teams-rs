@@ -27,7 +27,7 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     let person = |id: &str, name: &str, is_me: bool, muted: bool| {
         let user = id.strip_prefix("8:orgid:").unwrap_or(id).to_owned();
         let picture = s.m.media.picture(&Pic::Avatar(user.clone()));
-        let mut label = row().grow(1.0).min_w(0.0).gap(4.0).items_center().child(text(name.to_owned()).font(look::LABEL).color(t.text).truncate().shrink());
+        let mut label = row().grow(1.0).min_w(0.0).gap(4.0).items_center().child(t.name(name).font(look::LABEL).color(t.text).truncate().shrink());
         if is_me {
             label = label.child(text("(You)").font(look::LABEL).color(t.secondary));
         }

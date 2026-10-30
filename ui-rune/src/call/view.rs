@@ -49,7 +49,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look) -> El {
         .gap(10.0)
         .items_center()
         .window_drag()
-        .child(text(call.title.clone()).key("call-title").font(TITLE).color(t.text).truncate().shrink())
+        .child(t.name(&call.title).key("call-title").font(TITLE).color(t.text).truncate().shrink())
         // A box for the clock as it reads now, room for it to grow (the
         // view runs again when the state changes the words).
         .child(text(call.clock.get().to_string()).key("call-clock").font(look::SMALL).color(t.tertiary).min_w(72.0).live_text(&call.clock))

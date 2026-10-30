@@ -372,7 +372,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
                 .min_w(0.0)
                 .shrink()
                 .child(icon(&icons::VIDEO, 16.0).color(t.accent))
-                .child(text(&card.title).font(TITLE).color(t.text).truncate().shrink())
+                .child(text(t.scrubbed(&s.known_names(Pane::Main), &card.title).into_owned()).font(TITLE).color(t.text).truncate().shrink())
                 .child(text(&r.when).font(WHEN).color(t.tertiary)),
         )
         .child(close);
@@ -414,7 +414,7 @@ fn cue_row(s: &Teams, n: usize, cue: &VttCue, t: &Look) -> El {
                 .shrink()
                 .min_w(0.0)
                 .gap(2.0)
-                .child(row().gap(8.0).items_end().child(text(name).font(SPEAKER).color(t.text)).child(text(&cue.start).font(CUE_TIME).color(t.ghost)))
+                .child(row().gap(8.0).items_end().child(t.name(&name).font(SPEAKER).color(t.text)).child(text(&cue.start).font(CUE_TIME).color(t.ghost)))
                 .child(text(&cue.text).font(CUE_TEXT).color(t.secondary).wrap().w_full().selectable(true).selection_color(t.selection)),
         )
 }
