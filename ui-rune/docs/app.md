@@ -25,11 +25,13 @@
 | Notice | `chrome::notice_pill` (deadbolt's status pill) with the kit's close, rising on the row it rides in on | A |
 | Palette | Ours on `chrome::overlay` over the scrim (blurred only with glass): a plain kit `TextInput` after a kit `Badge` crumb, rows lit on `layer_03` as deadbolt's, shortcuts as `Keybind`s (`shortcuts::keys_of`), the foot's keys as `Keybind`s | A |
 | MCP approval card | Ours, hex Deny and Allow | D: Kit tokens; Allow out of initial focus and Tab reach (critique 8) |
-| Transcript, bubbles, receipts | Ours, recoloured | B |
-| Composer | Ours (glass from the theme while glass is on) | B: kit frame, Send IconButton, tools `keeps_focus`, PopupList for mentions into `floating` |
-| Drop zone, upload card | Ours | B: Kit tokens, Progress for the upload |
-| Emoji, GIF pickers, who reacted, Seen by | Ours on the floating surface | B: `chrome::raised` / `raised_in` |
-| New custom emoji dialog | Ours | B: `chrome::Dialog` with its own close (keeps its "not while on its way" refusal) |
+| Transcript, bubbles, receipts | Ours on Kit tokens (B): bubbles, cards and dividers as Lane 0 recoloured them, their shapes the GPUI app's (12 pt bubbles); links, mentions, the New messages divider, Seen, the reply card's rule, a forward's lit line and the replies pill in the accent's ink (`accent_text`), a file's icon in `icon_accent`; the replies pill and a file chip lit as the kit's rows; code coloured by `SyntaxTheme::from_kit`, its Copy the kit's small ghost Button; the thread's Follow (pressed in while followed) and Close the kit's ghost buttons; jump to latest the kit's neutral IconButton; a reaction chip the first layer edged in `border_focus` when ours, its count a RollingText | B |
+| Message, link and picture menus | Ours on Kit tokens (B): `chrome::menu`, `menu_item`, `menu_separator`; the message menu's quick reactions a row of 28 pt cells and Delete message in the danger ink (rune-kit's Menu has neither); placed by `reactions::popup::menu_popover` | B |
+| Lightbox | Ours: the dark and the picture fade in on the overlay spring, no rise; its picture's menu `chrome::menu` | B |
+| Composer | rune's `text_input` (gap G8) in a box on the Kit's first layer, `border_base`, `radius.xl`, `elevation.floating` (the glass recipe while glass is on); Send the kit's Submit IconButton (ExtraLarge, dimmed with nothing to send), GIF a muted ghost Button, emoji and attach muted ghost IconButtons (pressed in while their picker is open), the reply bar's cancel, the toast's Retry and close, all `keeps_focus`; mentions a kit PopupList into `floating`, anchored to the pane's own box, closing on Escape or a press off it (`close_mentions`, the box keeping the keyboard); the toast `chrome::notice_pill`; the staged attachments' mask and remove discs ours (no kit button for over a picture), keeping the keyboard, their tooltips the GPUI app's texts | B |
+| Drop zone, upload card | Ours on Kit tokens: a dashed `bg_accent` frame over a first-layer card under the floating elevation; a file going up shows rune-kit's Progress (`transcript::parts::uploading`) | B |
+| Emoji, GIF pickers, who reacted, Seen by | Ours (gap G6) on `reactions::popup::surface` (the kit's raised popover recipe, the glass while glass is on); the pickers' searches the kit's plain TextInput, their cells and the hover bar's offered reactions lit as the kit's rows | B |
+| New custom emoji dialog | `chrome::Dialog` closed by `cancel_new_custom_emoji` (Escape, Close, Cancel, a press off it), which refuses while its emoji is on its way; its name the kit's TextInput, Cancel and Add (Submit, disabled while it goes) kit Buttons | B |
 | Call surface, bar, pre-join, incoming | Ours | C: IconButtons `keeps_focus`; Leave and Decline `chrome::filled(Danger)`, Accept `filled(Success)` |
 | Meeting window | Ours | C: inspector with a per-window `PaneState` synced in poll (critique 7) |
 | Recordings, recap, video | Ours | C |
@@ -48,7 +50,8 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Enter, Shift+Enter (composer) | send; new line | |
 | Up (empty composer) | edit our last message | |
 | Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+S (composer) | bold, italic, underline, strike | |
-| Up, Down, Enter, Tab, Escape (mention list) | move, pick, close | |
+| Up, Down, Enter, Tab, Escape (mention list) | move, pick, close; the list takes no keyboard (rune-kit's PopupList), the pointer over a row chooses it and a press off the list closes it with the box still typing | press off (B) |
+| A press on Send, a composer tool, the reply bar's cancel, the toast's buttons, the hover bar, jump to latest, a code block's Copy, the thread's Follow or Close | does what it does; the composer keeps the keyboard and nothing joins the Tab order (`chrome::keeps_focus`, `tests/app/focus_composer.rs`) | guarded (critique 1, B) |
 | Alt+Up, Alt+Down | the chat above or below | |
 | Ctrl+E | focus the filter, reopening a folded sidebar on its spring | |
 | Up, Down, Enter, Escape (filter) | walk matches, open one, clear then leave | |
@@ -82,6 +85,12 @@ Rules (deadbolt's): what the hand does at speed is instant; motion only where so
 | Notice | app, agent | `chrome::notice_pill`: rises 12 pt with a fade, leaves the way it came by its close (its timeout still takes it at once: the poll's `tx.instant()` in `lib.rs`) |
 | Exits | any | `Spring::NONE` (`motion::EXIT`), instant under reduced motion too |
 | Jump flash | user | lit at once, fades linearly over 1.6 s (`Transition::none`) |
+| Message, link and picture menus | user | there the next frame with no entrance, gone at once (B) |
+| Emoji and GIF pickers, who reacted, Seen by | user, pointer | the kit's overlay entrance from their anchor (`reactions::popup::raised_at`, `chrome::raised_in`, `popup::entrance`): fade and 0.96 scale on `k.motion.overlay`; the hover lists none in their instant window (B) |
+| Composer toast | app | rises 12 pt with a fade, its row carrying the pill's rise (a child mounted with its parent rides it in) (B) |
+| Jump to latest | scroll | fades in where it shows on `k.motion.overlay` (B) |
+| Lightbox | user | fades in on `k.motion.overlay`, no rise; goes at once (B) |
+| A reaction's count | user, agent | its digits roll (RollingText, keyed by pane, message and reaction) (B) |
 | Theme or appearance change | user | instant, the whole window in one frame |
 | Spinner | app | turns; breathes under reduced motion (rune stills loops) |
 
@@ -114,6 +123,12 @@ Each stand-in names what rune-kit lacks and the upstream ask. At every bump this
 | The status and duration chips, the add-member history choices and stepper, the palette's removable people chips | No toggle chip, removable chip or number stepper; `RadioItem`'s label is a String (G12) | A toggle chip, a stepper, El labels on radio items |
 | The org view's body capped at the window less its head (`max_h`) | Dialog has no height cap with a scrolling body (G14) | `max_h` with a scroll body |
 | No titlebar inset off macOS (`view.rs`) | `Cx::titlebar_inset` reports the headless traffic lights' inset (67 pt) for a window of a multi-window app off macOS (rune `desktop.rs:139`), where there are none | Report 0 off macOS |
+| `reactions::popup::surface`, `raised_at`, `entrance` (emoji and GIF pickers, who reacted, Seen by) (B) | Popover clamps to 320 pt and anchors only to a trigger it wraps (G6); `raised` and `anchor_at` are crate-private (G7); a popup placed in its row (Seen by) has no anchored entrance | `anchor(key)`, `max_width`, a public raised surface and entrance |
+| `reactions::popup::picker_backdrop`, `menu_popover` (pickers, message, link and picture menus) (B) | No menu or popover backdrop that closes on the press itself for an overlay of ours (G1 to G5) | Comes with `MenuEntry::Custom(El)` |
+| The message menu's quick reactions and red Delete message (B) | `MenuEntry` has no custom row (G5) and no destructive item (G2) | As above |
+| The hover bar's offered reactions, the reaction chips, the emoji grid's cells (B) | No toolbar group, toggle chip or grid (G12) | A toggle chip |
+| The staged attachments' mask and remove discs (B) | No icon button drawn over a picture (a dark disc with white ink) | An overlay variant of IconButton |
+| `close_mentions` refocusing the box (B) | PopupList's scrim takes the press that closes it, which rune counts as a press off the focused field | A scrim that keeps focus (`preserve_focus_on_press`) |
 
 Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayland file drop, the quit crash on the video-completion thread) are in `plan.md` §1.2 and the parity reports.
 
