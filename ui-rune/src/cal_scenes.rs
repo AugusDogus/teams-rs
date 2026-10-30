@@ -292,6 +292,17 @@ pub fn reminders(s: &mut Teams) {
     s.ui.activity.hovered_card = Some("meeting:fx-ev-pairing".to_owned());
 }
 
+/// The Activity view's Alerts tab over the invented feed: the pairing
+/// ringing, the customer call snoozed.
+pub fn activity_alerts(s: &mut Teams) {
+    *s = crate::panel_scenes::activity();
+    let list = reminder_list(s);
+    s.on_reminders(Ok(list));
+    s.tick_reminders();
+    s.snooze_meeting_alert("fx-ev-customer", teams_model::reminders::Snooze::BeforeStart(5));
+    s.ui.activity.tab = teams_model::activity::ActivityTab::Alerts;
+}
+
 pub fn snooze_menu(s: &mut Teams) {
     *s = ringing();
     s.ui.activity.stack_open = true;
