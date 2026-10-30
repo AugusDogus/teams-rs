@@ -160,3 +160,36 @@ fn a_filled_buttons_words_read_on_its_fill_in_either_appearance() {
         }
     }
 }
+
+/// Scene `name`'s window, settled.
+fn scene(name: &str) -> rune::Runtime<Teams> {
+    let make = testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or_else(|| panic!("no {name} scene"));
+    let mut s = testing::fixtures();
+    make(&mut s);
+    let mut rt = testing::runtime(s);
+    testing::settle(&mut rt);
+    rt
+}
+
+#[test]
+fn every_dialogs_other_action_is_a_ghost_beside_its_submit() {
+    // `menus::dialogs`' Cancel, the camera background's setup and New
+    // custom emoji alike: the one that goes ahead filled, the others
+    // drawn on nothing until the pointer is on them.
+    for (name, other, submit) in [("rename", "Cancel", "Save"), ("new-custom-emoji", "Cancel", "Add"), ("matting-offer", "Not now", "Accept and download")] {
+        let rt = scene(name);
+        let button = |label: &str| rt.elements().into_iter().find(|e| e.role == "button" && e.label.as_deref().is_some_and(|l| l.starts_with(label))).unwrap_or_else(|| panic!("{name}: no {label}"));
+        assert_eq!(button(other).fill.a, 0.0, "{name}: {other} a ghost");
+        assert!(button(submit).fill.a > 0.0, "{name}: {submit} filled");
+    }
+}
+
+#[test]
+fn the_raised_popovers_float_on_one_surface() {
+    // The event flyout on the person's card's surface (the kit's raised
+    // popover recipe), not a menu's.
+    let (flyout, card) = (scene("event-flyout"), scene("profile"));
+    let (flyout, card) = (testing::element(&flyout, "event-flyout"), testing::element(&card, "profile-card"));
+    assert_eq!((flyout.fill, flyout.radius), (card.fill, card.radius), "one surface");
+    assert_eq!(flyout.fill, Look::current().kit.c.surface_raised);
+}

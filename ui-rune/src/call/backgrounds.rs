@@ -217,9 +217,10 @@ fn pack_row(pack: &PackOffer, t: &Look) -> El {
     row().w_full().py(8.0).gap(12.0).items_start().child(words).child(text(megabytes(pack.bytes)).font(look::META).color(t.secondary))
 }
 
-/// A dialog button, kit Large: `submit` for the one that goes ahead.
+/// A dialog button, kit Large: `submit` for the one that goes ahead, the
+/// others ghosts as every dialog's Cancel (`menus::dialogs`).
 fn button(label: String, submit: bool) -> Button {
-    Button::new(label).variant(if submit { ButtonVariant::Submit } else { ButtonVariant::Neutral }).control_size(ControlSize::Large)
+    Button::new(label).variant(if submit { ButtonVariant::Submit } else { ButtonVariant::Ghost }).control_size(ControlSize::Large)
 }
 
 /// The dialog (the GPUI app's `render_matting_setup`), as `chrome::Dialog`

@@ -234,8 +234,9 @@ fn location(e: &EventVm, key: &str, t: &Look) -> El {
     text(loc.to_owned()).key(key).font(ts(13.0, 400.0)).color(t.text).wrap().selectable(true)
 }
 
-/// The flyout: ours on the Kit's floating surface (glass while it is
-/// on), placed and brought in as the kit's popovers are
+/// The flyout: ours on the kit's raised popover surface (glass while it
+/// is on, `reactions::popup::surface`, as the person's card and the
+/// pickers), placed and brought in as the kit's popovers are
 /// (`chrome::raised_in`: rune-kit's Popover clamps to 320 points and
 /// anchors only to a trigger it wraps, G6), its buttons kit buttons.
 pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
@@ -254,7 +255,7 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
         .build(k)
         .key("ev-expand");
     let head = row().items_center().justify_between().child(text("Calendar").font(k.ty.small).color(k.c.text_faint)).child(expand);
-    let mut panel = chrome::floating(&t, col().key("event-flyout").w(380.0).padding(16.0).gap(4.0).radius(k.radius.xl))
+    let mut panel = crate::reactions::popup::surface(&t, col().key("event-flyout").w(380.0).padding(16.0).gap(4.0), k.radius.xl)
         .child(head)
         .child(col().pt(4.0).pb(10.0).child(t.name(&e.subject).key("ev-fly-title").font(rune::TextStyle { size: 18.0, ..k.ty.ui_medium }.lh(24.0)).color(k.c.text_base).wrap().w_full()));
     if e.join_url.is_some() || e.chat_id.is_some() {

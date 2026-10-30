@@ -184,7 +184,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .gap(6.0)
         .child(text("Name, typed as :name: in a message").font(k.ty.text_xsmall).color(t.secondary))
         .child(field.key("new-emoji-name"));
-    let cancel = Button::new("Cancel").control_size(ControlSize::Large).on_press(|s: &mut Teams| s.cancel_new_custom_emoji()).build(k);
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.cancel_new_custom_emoji()).build(k);
     let add = Button::new(if new.busy { "Adding…" } else { "Add" })
         .variant(ButtonVariant::Submit)
         .control_size(ControlSize::Large)

@@ -126,7 +126,7 @@ fn video_panel(s: &Teams, call: &ActiveCall, preview: Option<&crate::call::video
         .control_size(ControlSize::Large)
         .on_press(|s: &mut Teams| s.toggle_camera())
         .build(k);
-    chrome::raised(k, col().key("call-video-panel").w(360.0).padding(6.0).gap(6.0), k.radius.lg).child(picture).child(chrome::keeps_focus(switch.key("call-video-switch").w_full()))
+    crate::reactions::popup::surface(t, col().key("call-video-panel").w(360.0).padding(6.0).gap(6.0), k.radius.lg).child(picture).child(chrome::keeps_focus(switch.key("call-video-switch").w_full()))
 }
 
 /// The reactions: the faces in a row over the button, each lit under the
@@ -138,7 +138,7 @@ fn reactions(s: &Teams, t: &Look) -> El {
             .child(crate::call::faces::face(s, name, crate::call::faces::PICKER_FACE, t))
             .on_press(move |s: &mut Teams| s.react_on_call(name))
     });
-    chrome::raised(k, row().key("call-reactions").padding(6.0).gap(4.0), k.radius.xl).children(faces)
+    crate::reactions::popup::surface(t, row().key("call-reactions").padding(6.0).gap(4.0), k.radius.xl).children(faces)
 }
 
 /// The reaction we sent, large over the stage's corner while it floats.
