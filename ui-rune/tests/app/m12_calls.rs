@@ -315,6 +315,9 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     });
     settle(&mut rt);
     assert_eq!(element(&rt, "call-chat-unseen-count").text.as_deref(), Some("1"), "one from someone else to the call's chat");
+    // Its figure reads on the danger fill (OpenCode's dark one is light).
+    let (fill, ink) = (element(&rt, "call-chat-unseen").fill, element(&rt, "call-chat-unseen-count").text_color.unwrap_or_else(|| panic!("the count's ink")));
+    assert!(testing::contrast(ink, fill) >= 4.5, "the count at {:.2}:1 on its badge", testing::contrast(ink, fill));
 }
 
 #[test]

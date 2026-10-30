@@ -264,9 +264,11 @@ pub enum Tone {
 /// success variant (G13). Unkeyed and out of the Tab order: the caller
 /// keys it and gives it its press.
 pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, tone: Tone) -> El {
+    // Both from the state colours' `fg` (OpenCode's v2 pair, a salmon red
+    // and a soft green in the dark): its success `icon` is the legacy neon.
     let fill = match tone {
-        Tone::Danger => k.c.danger.icon,
-        Tone::Success => k.c.success.icon,
+        Tone::Danger => k.c.danger.fg,
+        Tone::Success => k.c.success.fg,
     };
     let ink = ink_on(k, fill);
     let label = label.into();
@@ -277,8 +279,9 @@ pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, t
 }
 
 /// The Kit's white or black, whichever contrasts more with `fill` (WCAG's
-/// ratio of relative luminances; rune's colours are linear).
-fn ink_on(k: &Kit, fill: Color) -> Color {
+/// ratio of relative luminances; rune's colours are linear): the ink for
+/// words or a glyph on a state or accent fill.
+pub(crate) fn ink_on(k: &Kit, fill: Color) -> Color {
     let l = fill.luminance();
     if (l + 0.05) / 0.05 > 1.05 / (l + 0.05) { k.c.black } else { k.c.white }
 }

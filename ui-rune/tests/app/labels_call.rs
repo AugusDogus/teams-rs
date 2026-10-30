@@ -61,7 +61,7 @@ fn every_bar_control_has_its_label_and_tooltip_and_none_takes_the_keyboard() {
     assert_eq!(mic.fill, k.c.danger.bg, "the muted microphone's red tint");
     let glyph = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", mic.path)) && e.key.as_deref() == Some("icon")).and_then(|e| e.text_color);
     assert_eq!(glyph, Some(k.c.danger.icon), "its red glyph");
-    assert_eq!(element(&rt, "call-leave").fill, k.c.danger.icon, "Leave filled red");
+    assert_eq!(element(&rt, "call-leave").fill, k.c.danger.fg, "Leave filled red");
     // Unmuted, it is a plain ghost button that says Mute.
     tap_label(&mut rt, "button", "Unmute");
     settle(&mut rt);

@@ -187,3 +187,28 @@ fn the_scheduler_shows_how_each_person_stands() {
     settle(&mut rt);
     assert_eq!(rt.state.new_event_draft().map(|d| d.view), Some(EventView::Details));
 }
+
+#[test]
+fn the_days_preview_and_the_answer_badges_read_on_their_state_colours() {
+    // OpenCode's dark state colours are light (a soft green, a salmon
+    // red), its light ones dark: the words and glyphs on them take
+    // whichever of white and black reads.
+    let make = testing::scenes().iter().find(|(n, _)| *n == "new-event").map(|(_, f)| *f).unwrap_or_else(|| panic!("no new-event scene"));
+    for dark in [true, false] {
+        let mut s = testing::fixtures();
+        make(&mut s);
+        let mut rt = testing::runtime_with(s, dark);
+        settle(&mut rt);
+        let mut drawn = 0;
+        for parent in ["ev-preview-event", "ev-standing-0", "ev-standing-1", "ev-standing-2", "ev-standing-3"] {
+            let Some(at) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(parent)) else { continue };
+            let fill = rune::Color { a: 1.0, ..at.fill };
+            for e in rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", at.path))) {
+                let Some(ink) = e.text_color else { continue };
+                drawn += 1;
+                assert!(testing::contrast(ink, fill) >= 4.5, "{parent} in the {} theme: {:.2}:1", if dark { "dark" } else { "light" }, testing::contrast(ink, fill));
+            }
+        }
+        assert!(drawn >= 2, "the preview's words and at least one badge's glyph: {drawn}");
+    }
+}

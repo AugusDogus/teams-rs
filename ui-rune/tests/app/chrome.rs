@@ -10,7 +10,7 @@ use rune_kit::{Button, ButtonVariant};
 use teams_rune::Teams;
 use teams_rune::chrome::{self, Dialog, Tone};
 use teams_rune::look::{self, Look};
-use teams_rune::testing::{self, find_label, no_cache, press, tap, tap_label};
+use teams_rune::testing::{self, contrast, find_label, no_cache, press, tap, tap_label};
 
 fn closed(s: &mut Teams) {
     s.notify("closed");
@@ -116,9 +116,9 @@ fn the_filled_buttons_menu_rows_and_notice_pill_are_on_the_kits_tokens() {
     let mut rt = testing::runtime_of(no_cache(), filled_and_menu);
     let k = &Look::current().kit;
     let leave = find_label(&rt, "button", "Leave").unwrap_or_else(|| panic!("Leave, by its label"));
-    assert_eq!(leave.fill, k.c.danger.icon, "filled red");
+    assert_eq!(leave.fill, k.c.danger.fg, "filled red");
     assert!(!leave.focusable, "out of the Tab order unless its caller says");
-    assert_eq!(find_label(&rt, "button", "Accept").map(|e| e.fill), Some(k.c.success.icon), "filled green");
+    assert_eq!(find_label(&rt, "button", "Accept").map(|e| e.fill), Some(k.c.success.fg), "filled green");
     tap(&mut rt, "fx-leave");
     assert_eq!(rt.state.notice_text(), Some("left"));
     let item = find_label(&rt, "menuitem", "Fixture item").unwrap_or_else(|| panic!("the menu row, by its label"));
@@ -143,12 +143,6 @@ fn filled_light(_: &Teams, _: &mut Cx<Teams>) -> El {
     filled_on(false)
 }
 
-/// WCAG's contrast ratio of two colours (rune's are linear).
-fn contrast(a: rune::Color, b: rune::Color) -> f32 {
-    let (hi, lo) = if a.luminance() > b.luminance() { (a.luminance(), b.luminance()) } else { (b.luminance(), a.luminance()) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
 #[test]
 fn a_filled_buttons_words_read_on_its_fill_in_either_appearance() {
     // OpenCode's dark state colours are light (a bright green, a salmon
@@ -157,7 +151,7 @@ fn a_filled_buttons_words_read_on_its_fill_in_either_appearance() {
     for (dark, view) in [(true, filled_dark as fn(&Teams, &mut Cx<Teams>) -> El), (false, filled_light)] {
         let rt = testing::runtime_of(no_cache(), view);
         let k = rune_theme_opencode::kit(dark);
-        for (key, fill) in [("fx-leave", k.c.danger.icon), ("fx-accept", k.c.success.icon)] {
+        for (key, fill) in [("fx-leave", k.c.danger.fg), ("fx-accept", k.c.success.fg)] {
             let button = testing::element(&rt, key);
             assert_eq!(button.fill, fill, "{key} keeps its tone's fill");
             let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", button.path)) && e.text.is_some()).unwrap_or_else(|| panic!("{key}'s words"));

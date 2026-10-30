@@ -218,7 +218,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
                 .h(30.0)
                 .items_center()
                 .child(el().w(1.0).h_full().fill(t.border))
-                .child(col().px(8.0).child(text(d.format("%A, %B %-d, %Y").to_string()).font(ts(13.0, 400.0)).color(if day_ix == 0 { t.accent } else { t.text }))),
+                .child(col().px(8.0).child(text(d.format("%A, %B %-d, %Y").to_string()).font(ts(13.0, 400.0)).color(if day_ix == 0 { t.accent_text } else { t.text }))),
         );
         for h in SCHEDULE_FIRST_HOUR..SCHEDULE_LAST_HOUR {
             hours = hours.child(row().w(SLOT_W * 2.0).h(26.0).pl(4.0).items_center().child(text(format_hour(h)).font(ts(11.0, 400.0)).color(t.tertiary)));

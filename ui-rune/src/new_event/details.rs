@@ -356,6 +356,9 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
         let top = minutes_into(day, draft.start) as f32 / 30.0 * PREVIEW_SLOT_H;
         let height = ((draft.end - draft.start).num_minutes().max(15) as f32 / 30.0 * PREVIEW_SLOT_H).max(18.0);
         let color = if clash > 0 { t.danger } else { t.success };
+        // Its words in whichever of white and black reads on its colour
+        // (OpenCode's dark state colours are light).
+        let ink = crate::chrome::ink_on(&t.kit, color);
         let mut block = row()
             .key("ev-preview-event")
             .pin(Some(50.0), Some(top), Some(4.0), None)
@@ -367,9 +370,9 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
             .fill(color.alpha(0.85))
             .clip_rounded(4.0)
             .inert()
-            .child(text(format!("{} - {}", draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"))).font(ts(12.0, 600.0)).color(Color::WHITE));
+            .child(text(format!("{} - {}", draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"))).font(ts(12.0, 600.0)).color(ink));
         if clash > 0 {
-            block = block.child(text(format!("{clash} {} available", if clash == 1 { "person isn't" } else { "people aren't" })).font(ts(11.0, 400.0)).color(Color::WHITE));
+            block = block.child(text(format!("{clash} {} available", if clash == 1 { "person isn't" } else { "people aren't" })).font(ts(11.0, 400.0)).color(ink));
         }
         column = column.child(block);
     }
@@ -385,7 +388,7 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
         };
         let mut f = col().ml(if i > 0 { -6.0 } else { 0.0 }).child(face(s, name, id, 32.0));
         if let Some((glyph, color)) = badge {
-            f = f.child(col().pin(None, None, Some(-2.0), Some(-2.0)).size(14.0, 14.0).radius(7.0).fill(color).border(2.0, t.canvas).center().child(icon(glyph, 8.0).color(Color::WHITE)));
+            f = f.child(col().key(format!("ev-standing-{i}")).pin(None, None, Some(-2.0), Some(-2.0)).size(14.0, 14.0).radius(7.0).fill(color).border(2.0, t.canvas).center().child(icon(glyph, 8.0).color(crate::chrome::ink_on(&t.kit, color))));
         }
         faces = faces.child(f);
     }

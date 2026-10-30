@@ -187,6 +187,13 @@ pub fn tap_label(rt: &mut Runtime<Teams>, role: &str, label: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+/// WCAG's contrast ratio of two colours (rune's are linear, so their
+/// luminances are the relative ones), alpha ignored.
+pub fn contrast(a: rune::Color, b: rune::Color) -> f32 {
+    let (hi, lo) = if a.luminance() > b.luminance() { (a.luminance(), b.luminance()) } else { (b.luminance(), a.luminance()) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
 /// The keys of the elements built whose keys start with `prefix`, in
 /// order.
 pub fn keys(rt: &Runtime<Teams>, prefix: &str) -> Vec<String> {

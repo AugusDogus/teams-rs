@@ -509,3 +509,16 @@ fn a_meeting_s_join_and_chat_are_offered_in_its_dialog() {
     assert_eq!(rt.state.open_id(teams_rune::Pane::Main).as_deref(), Some("19:meeting_fx-customer@thread.v2"));
     assert!(rt.state.ui.layers.event_modal.is_none());
 }
+
+#[test]
+fn todays_weekday_is_written_in_the_accents_ink_not_its_fill() {
+    // OpenCode's accent fill is a deep blue that reads at 3:1 on its dark
+    // ground; its ink (`text_accent`) is the lighter blue.
+    let rt = shown(CalView::WorkWeek);
+    let t = teams_rune::look::Look::current();
+    assert_ne!(t.accent, t.accent_text);
+    let days = testing::element(&rt, "cal-days");
+    let inks: Vec<rune::Color> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", days.path)) && e.text.is_some()).filter_map(|e| e.text_color).collect();
+    assert!(inks.contains(&t.accent_text), "today's name in the accent's ink");
+    assert!(!inks.contains(&t.accent), "no day's words in the accent's fill");
+}

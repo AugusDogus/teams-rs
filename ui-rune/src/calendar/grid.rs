@@ -49,7 +49,7 @@ fn header(start: NaiveDate, days: i64, today: NaiveDate, t: &Look) -> El {
     for i in 0..days {
         let day = start + Duration::days(i);
         let is_today = day == today;
-        let name = text(day.format("%a").to_string()).font(ts(11.0, if is_today { 600.0 } else { 400.0 })).color(if is_today { t.accent } else { t.tertiary });
+        let name = text(day.format("%a").to_string()).font(ts(11.0, if is_today { 600.0 } else { 400.0 })).color(if is_today { t.accent_text } else { t.tertiary });
         let ink = if is_today {
             rune::Color::WHITE
         } else if day < today {

@@ -248,7 +248,7 @@ fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     let notes = call.is_meeting.then(|| switch("call-notes", &icons::NOTEBOOK_PEN, "Notes", CallSide::Notes));
     let chat_open = side == Some(CallSide::Chat);
     // A count in the danger colour (rune-kit's Badge has no danger
-    // variant, G13).
+    // variant, G13), in whichever of white and black reads on it.
     let unseen = (!chat_open && call.chat_unseen > 0).then(|| {
         row()
             .key("call-chat-unseen")
@@ -260,7 +260,7 @@ fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
             .fill(k.c.danger.icon)
             .center()
             .inert()
-            .child(text(format!("{}", call.chat_unseen)).key("call-chat-unseen-count").font(k.ty.small_medium.features(TNUM)).color(k.c.white))
+            .child(text(format!("{}", call.chat_unseen)).key("call-chat-unseen-count").font(k.ty.small_medium.features(TNUM)).color(chrome::ink_on(k, k.c.danger.icon)))
     });
     let chat = el().child(switch("call-chat", &icons::MESSAGE_SQUARE, "Chat", CallSide::Chat)).children(unseen);
     pill("call-switches", t).child(chrome::keeps_focus(people)).children(notes).child(chat)
