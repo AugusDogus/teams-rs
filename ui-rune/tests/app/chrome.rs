@@ -126,3 +126,43 @@ fn the_filled_buttons_menu_rows_and_notice_pill_are_on_the_kits_tokens() {
     assert_eq!(testing::element(&rt, "fx-menu").fill, k.c.layer_01);
     assert_eq!(testing::element(&rt, "fx-notice").role, "status");
 }
+
+/// The filled buttons on OpenCode's Kit for one appearance.
+fn filled_on(dark: bool) -> El {
+    let k = rune_theme_opencode::kit(dark);
+    let leave = chrome::filled(k, "Leave", None, Tone::Danger).key("fx-leave");
+    let accept = chrome::filled(k, "Accept", None, Tone::Success).key("fx-accept");
+    col().key("root").w_full().h_full().gap(8.0).child(leave).child(accept)
+}
+
+fn filled_dark(_: &Teams, _: &mut Cx<Teams>) -> El {
+    filled_on(true)
+}
+
+fn filled_light(_: &Teams, _: &mut Cx<Teams>) -> El {
+    filled_on(false)
+}
+
+/// WCAG's contrast ratio of two colours (rune's are linear).
+fn contrast(a: rune::Color, b: rune::Color) -> f32 {
+    let (hi, lo) = if a.luminance() > b.luminance() { (a.luminance(), b.luminance()) } else { (b.luminance(), a.luminance()) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+#[test]
+fn a_filled_buttons_words_read_on_its_fill_in_either_appearance() {
+    // OpenCode's dark state colours are light (a bright green, a salmon
+    // red), its light ones dark: white words on the dark theme's could
+    // hardly be read.
+    for (dark, view) in [(true, filled_dark as fn(&Teams, &mut Cx<Teams>) -> El), (false, filled_light)] {
+        let rt = testing::runtime_of(no_cache(), view);
+        let k = rune_theme_opencode::kit(dark);
+        for (key, fill) in [("fx-leave", k.c.danger.icon), ("fx-accept", k.c.success.icon)] {
+            let button = testing::element(&rt, key);
+            assert_eq!(button.fill, fill, "{key} keeps its tone's fill");
+            let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", button.path)) && e.text.is_some()).unwrap_or_else(|| panic!("{key}'s words"));
+            let ink = words.text_color.unwrap_or_else(|| panic!("{key}'s ink"));
+            assert!(contrast(ink, fill) >= 4.5, "{key} in the {} theme: {:.2}:1", if dark { "dark" } else { "light" }, contrast(ink, fill));
+        }
+    }
+}

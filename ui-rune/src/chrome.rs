@@ -249,26 +249,36 @@ pub fn keeps_focus(e: El) -> El {
 /// A solid button's tone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// Red, white ink: a call's Leave and Decline.
+    /// Red: a call's Leave and Decline, the agent card's Deny.
     Danger,
-    /// Green, white ink: a call's Accept.
+    /// Green: a call's Accept, the agent card's Allow.
     Success,
 }
 
 /// A solid button in `tone` with `label` (and an icon before it), a kit
 /// Large push button's size (28 points, 14 across, the large radius), lit
-/// under the pointer and while pressed as the kit's contrast buttons are.
-/// rune-kit has no filled danger or success variant (G13). Unkeyed and out
-/// of the Tab order: the caller keys it and gives it its press.
+/// under the pointer and while pressed as the kit's contrast buttons are,
+/// its words and icon in whichever of the Kit's white and black reads
+/// better on the fill (OpenCode's dark state colours are light, its light
+/// ones dark, and a palette's either). rune-kit has no filled danger or
+/// success variant (G13). Unkeyed and out of the Tab order: the caller
+/// keys it and gives it its press.
 pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, tone: Tone) -> El {
     let fill = match tone {
         Tone::Danger => k.c.danger.icon,
         Tone::Success => k.c.success.icon,
     };
-    let ink = Color::WHITE;
+    let ink = ink_on(k, fill);
     let label = label.into();
     let face = row().h(28.0).px(14.0).gap(6.0).center().radius(k.radius.lg).role("button").label(label.clone()).fill(fill);
     k.interactive_with(face, k.on(k.c.contrast_hover, fill), k.on(k.c.contrast_pressed, fill))
         .children(glyph.map(|g| icon(g, 16.0).color(ink)))
         .child(text(label).font(k.ty.ui_medium).color(ink))
+}
+
+/// The Kit's white or black, whichever contrasts more with `fill` (WCAG's
+/// ratio of relative luminances; rune's colours are linear).
+fn ink_on(k: &Kit, fill: Color) -> Color {
+    let l = fill.luminance();
+    if (l + 0.05) / 0.05 > 1.05 / (l + 0.05) { k.c.black } else { k.c.white }
 }
