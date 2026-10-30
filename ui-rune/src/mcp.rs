@@ -230,7 +230,10 @@ pub fn approval_card(s: &Teams) -> Option<El> {
         .max_w(420.0)
         .child(text(kicker).key("mcp-approval-kicker").font(CARD_KICKER).color(t.tertiary))
         .child(text(format!("Let {} read your Teams, calendar and mail?", request.client_name)).key("mcp-approval-title").font(CARD_TITLE).color(t.text).wrap())
-        .child(text("It reads, saves mail drafts and files mail through this app while it runs; nothing is sent. You can remove it in Settings.").font(CARD_NOTE).color(t.secondary).wrap());
+        // Not the GPUI card's "Read-only": the server writes drafts, filing
+        // and rules now (the plan's stale copy, left unported), as
+        // Settings' MCP page says.
+        .child(text("It reads, and writes mail drafts, filing and inbox rules, through this app while it runs; nothing is sent. You can remove it in Settings.").font(CARD_NOTE).color(t.secondary).wrap());
     let buttons = row()
         .ml(8.0)
         .gap(8.0)
