@@ -210,7 +210,13 @@ fn download_saves_the_file_where_this_copy_writes_files_and_is_held_elsewhere() 
     // show, as the GPUI app's download_file_card; offline nothing is
     // fetched and the notice says so, naming the file.
     let mut rt = shown();
-    tap(&mut rt, &format!("file-dl-{SHARED_MSG}-0"));
+    // In view first: the transcript under the toolbar band is shorter than
+    // the card's message.
+    let button = format!("file-dl-{SHARED_MSG}-0");
+    let k = button.clone();
+    rt.update(move |_, tx| tx.scroll_into_view(k.clone()));
+    settle(&mut rt);
+    tap(&mut rt, &button);
     let notice = rt.state.notice_text().unwrap_or_default().to_owned();
     assert!(notice.starts_with("rollout-plan.md wasn't saved") && notice.contains("offline"), "{notice}");
     assert!(rt.state.ui.layers.text_viewer.is_none(), "the card's press isn't the button's");

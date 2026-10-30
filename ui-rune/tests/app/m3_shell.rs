@@ -1,9 +1,10 @@
 //! The look and the shell, offline on the synthetic fixtures: the filter
 //! field (Ctrl+E, typing, Up/Down, Enter, Escape), sections folding under
 //! the pointer, Alt+Up/Down, the sidebar's edge dragged between the GPUI
-//! app's limits and never saved, its fold, the views not drawn yet, the
-//! top bar's extras, the theme's colours as drawn with sRGB blending, and
-//! the window's smallest size.
+//! app's limits (folding past half the narrowest, as the kit's panes do)
+//! and never saved, its fold on the kit's toggle and Ctrl+Shift+B, the
+//! views not drawn yet, the top bar's extras, the theme's colours as drawn
+//! with sRGB blending, and the window's smallest size.
 
 use rune::{Color, Key, Mods, Runtime};
 use teams_model::AppView;
@@ -23,8 +24,10 @@ fn typed(rt: &mut Runtime<Teams>, text: &str) {
     press(rt, Key::Text(text.to_owned()), Mods::default());
 }
 
+/// The kit field's own input, inside the box keyed `sidebar-filter`, has
+/// the keyboard.
 fn filter_focused(rt: &Runtime<Teams>) -> bool {
-    rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-filter") && e.focused)
+    rt.elements().iter().any(|e| e.path.ends_with("sidebar-filter/value/input") && e.focused)
 }
 
 /// The chats and channels the list shows, by id, in order.
@@ -65,7 +68,7 @@ fn ctrl_e_focuses_the_filter_and_typing_lists_only_the_matches() {
     assert_eq!(titles, ["Design review", "Release train", "Lunch crew", "Ada Brennan", "Felix Moreau", "Accessibility review"]);
     assert!(rt.state.m.read().sidebar.rows.len() < whole);
     assert!(keys(&rt, "h-").is_empty(), "no section headers while filtering");
-    assert!(rt.find("sidebar-filter-clear").is_some(), "and a way to clear it");
+    assert!(rt.find("sidebar-filter/action").is_some(), "and a way to clear it");
 }
 
 #[test]
@@ -138,9 +141,9 @@ fn alt_up_and_down_walk_the_sidebars_chats() {
     assert_eq!(open_id(&rt).as_deref(), Some(order[1].as_str()));
 }
 
-/// Drag the sidebar's edge `dx` points.
+/// Drag the sidebar's edge (`SplitView`'s grip) `dx` points.
 fn drag_edge(rt: &mut Runtime<Teams>, dx: f32) {
-    let (x, y) = rt.find("sidebar-resize").unwrap_or_else(|| panic!("no resize handle"));
+    let (x, y) = rt.find("sidebar-grip").unwrap_or_else(|| panic!("no resize grip"));
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     for step in 1..=10 {
@@ -152,7 +155,7 @@ fn drag_edge(rt: &mut Runtime<Teams>, dx: f32) {
 }
 
 #[test]
-fn the_sidebars_edge_drags_between_the_gpui_apps_limits_and_is_never_saved() {
+fn the_sidebars_edge_drags_between_the_gpui_apps_limits_folds_past_half_the_narrowest_and_is_never_saved() {
     let dir = std::env::temp_dir().join(format!("teams-rune-m3-resize-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
     let fixtures_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -161,16 +164,21 @@ fn the_sidebars_edge_drags_between_the_gpui_apps_limits_and_is_never_saved() {
     std::fs::write(dir.join("prefs.json"), prefs).unwrap_or_else(|e| panic!("{e}"));
 
     let mut rt = testing::runtime(Teams::from_cache(Cache::Disk(dir.clone()), None));
-    assert_eq!(rt.state.ui.shell.sidebar_w, 300.0, "the GPUI app's width");
-    assert_eq!(element(&rt, "sidebar-pane").rect[2], 300.0);
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 300.0, "the GPUI app's width");
+    assert_eq!(element(&rt, "pane-content").rect[2], 300.0);
     drag_edge(&mut rt, 40.0);
-    assert_eq!(rt.state.ui.shell.sidebar_w, 340.0);
-    assert_eq!(element(&rt, "sidebar-pane").rect[2], 340.0, "the sidebar follows the pointer");
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 340.0);
+    assert_eq!(element(&rt, "pane-content").rect[2], 340.0, "the sidebar follows the pointer");
     drag_edge(&mut rt, 900.0);
-    assert_eq!(rt.state.ui.shell.sidebar_w, 480.0, "no wider than the GPUI app's widest");
-    drag_edge(&mut rt, -900.0);
-    assert_eq!(rt.state.ui.shell.sidebar_w, 220.0, "no narrower than its narrowest");
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 480.0, "no wider than the GPUI app's widest");
+    // Above half the narrowest, it stops at the narrowest.
+    drag_edge(&mut rt, -340.0);
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 220.0, "no narrower than its narrowest");
     assert_eq!(element(&rt, "main").rect[0], 220.0, "the chat pane takes the room");
+    // Past half of it, it folds away, keeping its width for its return.
+    drag_edge(&mut rt, -200.0);
+    assert!(rt.state.ui.shell.collapsed(), "dragged past half its narrowest, it folds away");
+    assert_eq!((rt.state.ui.shell.sidebar_w(), element(&rt, "sidebar-pane").rect[2]), (220.0, 0.0));
 
     assert_eq!(std::fs::read(dir.join("prefs.json")).ok().as_deref(), Some(&prefs[..]), "prefs.json is as it was");
     let mut files: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -180,21 +188,68 @@ fn the_sidebars_edge_drags_between_the_gpui_apps_limits_and_is_never_saved() {
 }
 
 #[test]
-fn the_sidebar_slides_away_and_back() {
+fn a_double_click_on_the_edge_returns_the_gpui_apps_width_which_the_live_copy_keeps() {
+    // The user's own width, which the pane rounds to a whole point: kept
+    // as read until it changes, so nothing is written at the start.
+    let dir = std::env::temp_dir().join(format!("teams-rune-m3-reset-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let fixtures_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::copy(fixtures_dir.join("sidebar.json"), dir.join("sidebar.json")).unwrap_or_else(|e| panic!("{e}"));
+    let prefs = br#"{"theme":"Dark","sidebar_w":338.19922}"#;
+    std::fs::write(dir.join("prefs.json"), prefs).unwrap_or_else(|e| panic!("{e}"));
+    let mut s = Teams::from_cache(Cache::Disk(dir.clone()), None);
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    testing::at_rest(&mut rt, 0.5);
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 338.0);
+    assert_eq!(std::fs::read(dir.join("prefs.json")).ok().as_deref(), Some(&prefs[..]), "nothing written while nothing changed");
+    // A double-click on the grip: the GPUI app's 280, kept.
+    let (x, y) = rt.find("sidebar-grip").unwrap_or_else(|| panic!("no resize grip"));
+    rt.pointer_move(x, y);
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    testing::at_rest(&mut rt, 0.5);
+    assert_eq!(rt.state.ui.shell.sidebar_w(), 280.0, "back to the GPUI app's width");
+    let file: serde_json::Value = std::fs::read(dir.join("prefs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    assert_eq!(file["sidebar_w"], 280.0, "kept in prefs.json, though no drag ended");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_sidebar_slides_away_and_back_on_its_toggle_and_ctrl_shift_b() {
     let mut rt = testing::runtime(fixtures());
-    let w = rt.state.ui.shell.sidebar_w;
-    assert!(rt.find("expand-sidebar").is_none());
-    tap(&mut rt, "collapse-sidebar");
-    let mid = element(&rt, "sidebar-slot").rect[2];
+    let w = rt.state.ui.shell.sidebar_w();
+    assert_eq!(element(&rt, "sidebar-toggle").label.as_deref(), Some("Hide sidebar"));
+    tap(&mut rt, "sidebar-toggle");
+    let mid = element(&rt, "sidebar-pane").rect[2];
     assert!(mid > 0.0 && mid < w, "it slides: {mid} of {w} after a frame");
     settle(&mut rt);
-    assert_eq!(element(&rt, "sidebar-slot").rect[2], 0.0);
-    assert_eq!(element(&rt, "main").rect[0], 0.0, "the chat pane has the window");
-    assert!(rt.find("sidebar-resize").is_none(), "no edge to drag while it's away");
-    tap(&mut rt, "expand-sidebar");
+    assert_eq!(element(&rt, "sidebar-pane").rect[2], 0.0);
+    assert_eq!(element(&rt, "main").rect[0], 8.0, "the chat pane has the window, inside the card's frame");
+    assert!(rt.find("sidebar-grip").is_none(), "no edge to drag while it's away");
+    assert_eq!(element(&rt, "sidebar-toggle").label.as_deref(), Some("Show sidebar"), "the toggle stays, in the band");
+    press(&mut rt, Key::Command('b'), Mods { shift: true, ..CTRL });
+    let mid = element(&rt, "sidebar-pane").rect[2];
+    assert!(mid > 0.0 && mid < w, "Ctrl+Shift+B brings it back, sliding: {mid} of {w}");
     settle(&mut rt);
-    assert_eq!(element(&rt, "sidebar-slot").rect[2], w);
-    assert_eq!(element(&rt, "sidebar-pane").rect[2], w, "its rows kept their width throughout");
+    assert_eq!(element(&rt, "sidebar-pane").rect[2], w);
+    assert_eq!(element(&rt, "pane-content").rect[2], w, "its rows kept their width throughout");
+    // From the composer too, which leaves Ctrl+Shift+B to the window.
+    tap(&mut rt, &format!("c-{MIRA}"));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).edit.focused);
+    press(&mut rt, Key::Command('b'), Mods { shift: true, ..CTRL });
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.collapsed(), "folded from the composer");
+    // Ctrl+E brings a folded sidebar back, its filter taking the keyboard.
+    press(&mut rt, Key::Command('e'), CTRL);
+    settle(&mut rt);
+    assert!(!rt.state.ui.shell.collapsed() && filter_focused(&rt));
 }
 
 #[test]

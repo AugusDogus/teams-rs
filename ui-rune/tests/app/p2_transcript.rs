@@ -312,11 +312,10 @@ fn in_streamer_mode_a_recaps_title_blurs_the_names_in_it() {
 }
 
 #[test]
-fn the_thread_panel_slides_open_over_the_panel_animations_length() {
-    // A second long, so the slide is plain against rune's own springs.
-    let mut s = channel();
-    s.m.write().prefs.panel_animation_ms = 1000;
-    let mut rt = shown(s);
+fn the_thread_panel_slides_open_on_the_kits_disclosure_spring() {
+    // The sidebar pane's spring (0.3 s), as the GPUI app's thread slides
+    // as its sidebar does.
+    let mut rt = shown(channel());
     let full = rt.state.ui.thread_w;
     assert_eq!(element(&rt, "thread-slot").rect[2], 0.0, "there, of no width, while no thread is open");
     let main = element(&rt, "chat-main").rect[2];
@@ -328,19 +327,11 @@ fn the_thread_panel_slides_open_over_the_panel_animations_length() {
     // The header rides the panel's leading edge.
     let (header, edge) = (element(&rt, "thread-header").rect[0], element(&rt, "thread-slot").rect[0]);
     assert!((header - edge - 1.0).abs() < 1.0, "header {header} edge {edge}");
-    wait(&mut rt, 0.45);
+    wait(&mut rt, 0.05);
     let slot = element(&rt, "thread-slot").rect[2];
-    assert!(slot < full - 0.5, "still easing in at half its length: {slot}");
+    assert!(slot < full - 0.5, "still easing in a tenth of a second in: {slot}");
     settle(&mut rt);
     assert!((element(&rt, "thread-slot").rect[2] - full).abs() < 0.5, "open");
-
-    // Panel animations off: at once.
-    let mut s = channel();
-    s.m.write().prefs.panel_animation_ms = 0;
-    let mut rt = shown(s);
-    tap(&mut rt, &format!("th-{INCIDENT_POST}"));
-    rt.frame(1.0 / 60.0);
-    assert!((element(&rt, "thread-slot").rect[2] - rt.state.ui.thread_w).abs() < 0.5, "open at once");
 }
 
 #[test]

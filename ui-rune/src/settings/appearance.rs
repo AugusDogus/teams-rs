@@ -4,7 +4,7 @@
 //! miniatures of the app, the themes (OpenCode's first, this window's
 //! default, then T3 Code's palettes), each with a light and a dark orb to
 //! take for that appearance, the imported themes, then the interface
-//! (glass, its opacity, contrast), motion and typography.
+//! (glass, its opacity, contrast) and typography.
 
 use rune::{Color, Cursor, Cx, El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Combobox, ComboboxOption};
@@ -124,8 +124,8 @@ pub fn view(s: &Teams, t: &Look, cx: &mut Cx<Teams>, content_w: f32, floating: &
         .child(interface(s, t, floating))
 }
 
-/// The rows under the palettes: glass, its opacity and contrast, panel
-/// motion, and the fonts.
+/// The rows under the palettes: glass, its opacity and contrast, and the
+/// fonts.
 fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let ui = &s.ui.settings;
     let fonts = ui.fonts.as_deref().unwrap_or_default();
@@ -169,8 +169,6 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
                 setting_row(t, "row-contrast", "Contrast", "Adjust the contrast of colors and borders across the interface.", slider(s, Dial::Contrast, t)),
             ],
         ))
-        .child(section(t, "Motion"))
-        .child(card(t, vec![setting_row(t, "row-panel-animations", "Panel animations", "Set how fast panels open and close.", slider(s, Dial::PanelAnimation, t))]))
         .child(section(t, "Typography"))
         .child(card(
             t,

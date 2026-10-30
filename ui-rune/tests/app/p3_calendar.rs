@@ -77,8 +77,12 @@ fn the_dialogs_join_link_is_underlined() {
     fx::event_modal(&mut s);
     let mut rt = testing::runtime(s);
     settle(&mut rt);
+    // The link's box spans its column; the line starts with its words and
+    // runs under most of them (the words are some 138 points wide), inside
+    // the box, in its lower half: not a hairline of the grid under the
+    // dialog, which runs past it.
     let [x, y, w, h] = element(&rt, "ev-dlg-join-link").rect;
-    let line = rt.instances.iter().find(|i| i.rect[0] >= x - 0.5 && i.rect[1] >= y && i.rect[1] + i.rect[3] <= y + h + 0.5 && i.rect[3] <= 2.5 && i.rect[2] > w * 0.8);
+    let line = rt.instances.iter().find(|i| (i.rect[0] - x).abs() <= 0.5 && i.rect[0] + i.rect[2] <= x + w + 0.5 && i.rect[1] >= y + h / 2.0 && i.rect[1] + i.rect[3] <= y + h + 0.5 && i.rect[3] <= 2.5 && i.rect[2] > 100.0);
     assert!(line.is_some(), "a line under the words");
 }
 

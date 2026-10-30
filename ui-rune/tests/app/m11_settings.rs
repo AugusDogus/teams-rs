@@ -158,7 +158,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
 
     tap(&mut rt, "settings-tab-appearance");
     assert_eq!(texts(&rt, "settings-title"), ["Appearance"]);
-    for key in ["scheme-system", "scheme-light", "scheme-dark", "palette-opencode", "orb-opencode-light", "orb-opencode-dark", "add-theme", "glass-toggle", "contrast", "glass-opacity", "panel-animations", "ui-font-value-trigger", "mono-font-value-trigger"] {
+    for key in ["scheme-system", "scheme-light", "scheme-dark", "palette-opencode", "orb-opencode-light", "orb-opencode-dark", "add-theme", "glass-toggle", "contrast", "glass-opacity", "ui-font-value-trigger", "mono-font-value-trigger"] {
         assert!(rt.find(key).is_some(), "Appearance has {key}");
     }
     let palettes = keys(&rt, "palette-");
@@ -268,8 +268,6 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     tap(&mut rt, "settings-tab-appearance");
     drag_rail(&mut rt, "contrast", 0.5);
     assert_eq!(rt.state.m.read().prefs.contrast, 125);
-    drag_rail(&mut rt, "panel-animations", 0.0);
-    assert_eq!(rt.state.m.read().prefs.panel_animation_ms, 0);
     tap_shown(&mut rt, "glass-toggle");
     assert_eq!(rt.state.m.read().prefs.glass, Some(true), "glass on over OpenCode, in the window");
     tap_shown(&mut rt, "scheme-light");

@@ -64,6 +64,7 @@ mod scenes;
 mod services;
 pub mod settings;
 mod shell;
+pub mod shortcuts;
 mod sidebar;
 mod sidebar_drag;
 mod sidebar_rows;
@@ -285,6 +286,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
         // The launcher badge follows the unread counts (the live copy's).
         s.update_badge();
         changed |= s.sync_live_meeting();
+        s.sidebar_poll(tx);
     }
     changed |= s.video_poll(tx);
     if main {

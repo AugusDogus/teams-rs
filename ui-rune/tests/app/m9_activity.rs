@@ -32,7 +32,10 @@ fn unread(rt: &Runtime<Teams>, id: &str) -> bool {
 
 /// The text drawn inside the element keyed `key`, in order.
 fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
-    let path = element(rt, key).path;
+    // A kit part by its path under ours (`activity-tabs/segment2`).
+    let suffix = format!("/{key}");
+    let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) || (key.contains('/') && e.path.ends_with(&suffix)));
+    let path = found.unwrap_or_else(|| panic!("no element keyed {key}")).path;
     rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect()
 }
 
@@ -74,9 +77,10 @@ fn the_tabs_and_the_bell_count_what_is_unread() {
     let unread_chats = rt.state.unread_chats().len();
     assert!(unread_chats > 0, "the fixtures have unread chats");
     assert_eq!(rt.state.activity_unread(), 4);
-    assert_eq!(texts_in(&rt, "activity-tab-feed"), ["Activity · 4"]);
-    assert_eq!(texts_in(&rt, "activity-tab-unread"), [format!("Unread · {unread_chats}")]);
-    assert_eq!(texts_in(&rt, "activity-tab-alerts"), ["Alerts"]);
+    // The kit's segments, in the bar's order (keyed by place: gap G1).
+    assert_eq!(texts_in(&rt, "activity-tabs/segment0"), ["Activity · 4"]);
+    assert_eq!(texts_in(&rt, "activity-tabs/segment1"), [format!("Unread · {unread_chats}")]);
+    assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts"]);
     assert_eq!(rt.state.unread_badge_count(), (unread_chats + 4 + 1) as u64, "chats, activities and the followed thread");
     assert!(rt.find("activity-dot").is_some(), "the bell carries the dot");
     assert!(rt.find("activity-mark-read").is_some());
@@ -111,19 +115,19 @@ fn opening_a_reply_in_a_thread_lands_on_its_post_with_the_thread_open() {
 #[test]
 fn a_thread_opened_from_the_feed_or_the_followed_list_slides_open() {
     // As the GPUI app's `set_open_thread`, which slides whenever no thread
-    // was open, over Settings' Panel animations: a second long, so the
-    // slide is plain against the view's own change.
+    // was open, here on the kit's disclosure spring (0.3 s, the sidebar
+    // pane's): a tenth of a second in, it is on its way.
     for row in [format!("activity-{TOMAS_REPLY}"), format!("followed-{INCIDENT_POST}")] {
-        let mut s = activity();
-        s.m.write().prefs.panel_animation_ms = 1000;
-        let mut rt = shown(s);
+        let mut rt = shown(activity());
         tap(&mut rt, &row);
-        for _ in 0..27 {
+        for _ in 0..5 {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST), "{row}: its thread");
         let (slot, full) = (element(&rt, "thread-slot").rect[2], rt.state.ui.thread_w);
-        assert!(slot > 0.0 && slot < full - 0.5, "{row}: still sliding open at half its length: {slot} of {full}");
+        assert!(slot > 0.0 && slot < full - 0.5, "{row}: still sliding open a tenth of a second in: {slot} of {full}");
+        settle(&mut rt);
+        assert!((element(&rt, "thread-slot").rect[2] - full).abs() < 0.5, "{row}: open");
     }
 }
 

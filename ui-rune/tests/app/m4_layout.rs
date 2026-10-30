@@ -67,7 +67,7 @@ fn our_message_that_is_only_a_quote_is_as_wide_as_its_text() {
 fn at_the_smallest_window_every_bubble_stays_inside_the_transcript() {
     let mut s = showcase();
     // The user's sidebar width, in the GPUI app's smallest window.
-    s.ui.shell.sidebar_w = 338.0;
+    s.ui.shell.pane.set_width(338.0);
     let size = testing::min_size().unwrap_or((720.0, 480.0));
     let mut rt = testing::runtime_sized(s, size);
     settle(&mut rt);

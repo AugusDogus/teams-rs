@@ -142,10 +142,11 @@ fn the_panels_edge_drags_within_its_limits_and_leaves_the_channel_room() {
     assert_eq!(rt.state.ui.thread_w, 400.0, "prefs.json's width, the GPUI app's default");
     assert_eq!(panel_w(&rt), 400.0);
     // Far left widens it, but no further than leaves the channel 400 pt:
-    // the window's 1100 less the sidebar's 280 is 820, so 420.
+    // the window's 1100 less the sidebar's 280 and the 8 pt frame along
+    // the main card's right is 812, so 412.
     drag_edge(&mut rt, -600.0);
-    assert_eq!(rt.state.ui.thread_w, 420.0);
-    assert_eq!(panel_w(&rt), 420.0);
+    assert_eq!(rt.state.ui.thread_w, 412.0);
+    assert_eq!(panel_w(&rt), 412.0);
     let channel = element(&rt, "chat-main").rect[2];
     assert!(channel >= 400.0, "the channel keeps 400 pt: {channel}");
     // Far right narrows it to its narrowest.
@@ -168,7 +169,8 @@ fn a_window_too_narrow_for_both_gives_the_thread_the_whole_area() {
     assert!(covered(&rt, "chat-main"), "the channel gives way, laid out under the thread");
     assert!(!rt.state.transcript_drawn(Pane::Main) && rt.state.transcript_drawn(Pane::Thread));
     assert!(rt.find("thread-resize").is_none(), "no edge to drag");
-    let area = 760.0 - rt.state.ui.shell.sidebar_w;
+    // The window less the sidebar and the frame along the main card's right.
+    let area = 760.0 - rt.state.ui.shell.sidebar_w() - 8.0;
     assert_eq!(panel_w(&rt), area);
     // Closing it brings the channel back.
     tap(&mut rt, "thread-close");

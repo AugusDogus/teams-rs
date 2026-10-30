@@ -339,7 +339,10 @@ fn composer_has_keys(rt: &Runtime<Teams>) -> bool {
 
 /// The text drawn inside the element keyed `key`, in order.
 fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
-    let path = element(rt, key).path;
+    // A kit part by its path under ours (`activity-tabs/segment2`).
+    let suffix = format!("/{key}");
+    let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) || (key.contains('/') && e.path.ends_with(&suffix)));
+    let path = found.unwrap_or_else(|| panic!("no element keyed {key}")).path;
     rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect()
 }
 
@@ -378,8 +381,8 @@ fn the_stack_heads_the_activity_with_the_meetings_due_and_the_alerts_tab_snoozes
     assert_eq!(keys(&rt, "activity-card-").len(), 5);
     assert_eq!(texts_in(&rt, "activity-stack-more"), ["1 more in Activity"]);
     // The Alerts tab counts the two ringing and lists them, soonest first.
-    assert_eq!(texts_in(&rt, "activity-tab-alerts"), ["Alerts · 2"]);
-    tap(&mut rt, "activity-tab-alerts");
+    assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts · 2"]);
+    tap(&mut rt, "activity-tabs/segment2");
     settle(&mut rt);
     assert_eq!(rt.state.ui.activity.tab, ActivityTab::Alerts);
     assert_eq!(keys(&rt, "alert-fx-"), ["alert-fx-ev-pairing", "alert-fx-ev-customer"]);
@@ -390,13 +393,13 @@ fn the_stack_heads_the_activity_with_the_meetings_due_and_the_alerts_tab_snoozes
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::SnoozeMenu));
     tap(&mut rt, "snooze-choice-0");
     settle(&mut rt);
-    assert_eq!(texts_in(&rt, "activity-tab-alerts"), ["Alerts · 1"]);
+    assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts · 1"]);
     assert!(rt.find("activity-card-meeting:fx-ev-customer").is_none(), "out of the stack while snoozed");
     assert!(rt.find("alert-unsnooze-fx-ev-customer").is_some() && rt.find("alert-join-fx-ev-customer").is_none());
     tap(&mut rt, "alert-unsnooze-fx-ev-customer");
     settle(&mut rt);
     assert!(rt.find("activity-card-meeting:fx-ev-customer").is_some(), "back in the stack");
-    assert_eq!(texts_in(&rt, "activity-tab-alerts"), ["Alerts · 2"]);
+    assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts · 2"]);
     // Dismiss from the tab: gone from both.
     tap(&mut rt, "alert-dismiss-fx-ev-pairing");
     settle(&mut rt);
@@ -482,7 +485,9 @@ fn on_the_settings_page_escape_closes_only_what_is_over_it() {
     assert!(rt.state.ui.files.is_none() && rt.state.thread_open());
 }
 
-/// A drag of the edge keyed `key` by `dx`, in ten steps.
+/// A drag of the edge keyed `key` by `dx`, in ten steps, and the window
+/// at rest a moment after it, as the event loop runs it (the sidebar's
+/// width is kept once the poll sees the kit's drag over).
 fn drag(rt: &mut Runtime<Teams>, key: &str, dx: f32) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
     rt.pointer_move(x, y);
@@ -493,6 +498,7 @@ fn drag(rt: &mut Runtime<Teams>, key: &str, dx: f32) {
     }
     rt.pointer_up(x + dx, y);
     settle(rt);
+    testing::at_rest(rt, 0.5);
 }
 
 /// prefs.json as the window's cache holds it.
@@ -504,7 +510,7 @@ fn prefs_file(rt: &Runtime<Teams>) -> Option<serde_json::Value> {
 /// the sidebar's edges dragged.
 fn tick_and_drag(rt: &mut Runtime<Teams>) {
     drag(rt, "thread-resize", 40.0);
-    drag(rt, "sidebar-resize", 40.0);
+    drag(rt, "sidebar-grip", 40.0);
     rt.update(|s, _| s.show_view(AppView::Calendar));
     settle(rt);
     tap(rt, "cal-list");
@@ -521,7 +527,7 @@ fn the_calendars_ticked_and_the_panels_widths_are_settings_the_live_copy_saves()
     s.svc.offline_mode = Mode::Live;
     let mut rt = shown(s);
     tick_and_drag(&mut rt);
-    let (thread_w, sidebar_w) = (rt.state.ui.thread_w, rt.state.ui.shell.sidebar_w);
+    let (thread_w, sidebar_w) = (rt.state.ui.thread_w, rt.state.ui.shell.sidebar_w());
     assert_eq!((thread_w, sidebar_w), (360.0, 320.0), "dragged");
     assert_eq!((rt.state.m.read().prefs.thread_panel_w, rt.state.m.read().prefs.sidebar_w), (thread_w, sidebar_w));
     let file = prefs_file(&rt).unwrap_or_else(|| panic!("prefs.json saved"));

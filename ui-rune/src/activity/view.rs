@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 
 use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, memo, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 use teams_model::activity::{ActivityKind, ActivityTab, ActivityVm, FollowedThread};
 use teams_model::ChatVm;
 use teams_model::vm::rel_time;
@@ -27,8 +28,6 @@ const VERB: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 const PREVIEW: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 const AGE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 const SECTION: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
-const TAB: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
-const MARK_ALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 /// A reaction's picture after the verb (the GPUI app's 16 px).
 const FACE: f32 = 16.0;
 
@@ -225,54 +224,40 @@ fn unread_row(s: &Teams, chat: &ChatVm, t: &Look) -> El {
         .on_press_tx(move |s: &mut Teams, tx| s.show_chat_titled(&id, Some(title.clone()), tx))
 }
 
-/// The top bar's tabs on the Activity view, each with its count, and Mark
-/// all as read while the feed shows unread rows, at the bar's right end
-/// (the GPUI app's: the tabs mid-bar after the title, a second spacer
-/// before Mark all as read, whose words light up under the pointer).
-pub fn tabs(s: &Teams, t: &Look) -> Vec<El> {
+/// The top bar's tabs on the Activity view, each with its count, mid-band
+/// (the GPUI app's: the tabs mid-bar after the title): a kit
+/// `SegmentedControl` whose indicator slides between them.
+pub fn tabs(s: &Teams, t: &Look) -> Option<El> {
     if s.ui.shell.view != teams_model::AppView::Activity {
-        return Vec::new();
+        return None;
     }
     let count = |n: usize, label: &str| if n > 0 { format!("{label} · {n}") } else { label.to_owned() };
-    let tab = |key: &str, label: String, which: ActivityTab| {
-        let on = s.ui.activity.tab == which;
-        let tab = row()
-            .key(key)
-            .px(10.0)
-            .h(26.0)
-            .radius(7.0)
-            .items_center()
-            .hover(t.sidebar_item)
-            .cursor(Cursor::Pointer)
-            .child(text(label).font(TAB).color(if on { t.text } else { t.secondary }))
-            .on_press(move |s: &mut Teams| s.ui.activity.tab = which);
-        if on { tab.fill(t.sidebar_item) } else { tab }
-    };
-    let tabs = row()
-        .key("activity-tabs")
-        .ml(16.0)
-        .gap(4.0)
-        .child(tab("activity-tab-feed", count(s.activity_unread(), "Activity"), ActivityTab::Feed))
-        .child(tab("activity-tab-unread", count(s.unread_chats().len(), "Unread"), ActivityTab::Unread))
-        .child(tab("activity-tab-alerts", count(s.ringing_alert_count(), "Alerts"), ActivityTab::Alerts));
-    let mut bar = vec![tabs];
-    if s.ui.activity.tab == ActivityTab::Feed && s.activity_unread() > 0 {
-        let mark_all = row()
+    let labels = [count(s.activity_unread(), "Activity"), count(s.unread_chats().len(), "Unread"), count(s.ringing_alert_count(), "Alerts")];
+    let on = TABS.iter().position(|&tab| tab == s.ui.activity.tab);
+    let tabs = SegmentedControl::new(&labels, on).fit().on_pick(|s: &mut Teams, i: usize, tx: &mut rune::Tx| {
+        if let Some(&tab) = TABS.get(i) {
+            // The hand's change: the list replaces at once.
+            tx.instant();
+            s.ui.activity.tab = tab;
+        }
+    });
+    Some(tabs.build(&t.kit).key("activity-tabs"))
+}
+
+/// The tabs, in the order the bar shows them.
+const TABS: [ActivityTab; 3] = [ActivityTab::Feed, ActivityTab::Unread, ActivityTab::Alerts];
+
+/// Mark all as read, at the band's right while the feed shows unread rows.
+pub fn mark_all(s: &Teams, t: &Look) -> Option<El> {
+    let shown = s.ui.shell.view == teams_model::AppView::Activity && s.ui.activity.tab == ActivityTab::Feed && s.activity_unread() > 0;
+    shown.then(|| {
+        Button::new("Mark all as read")
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Regular)
+            .on_press(|s: &mut Teams| s.mark_all_activity_read())
+            .build(&t.kit)
             .key("activity-mark-read")
-            .px(10.0)
-            .h(26.0)
-            .radius(7.0)
-            .items_center()
-            .hover(t.overlay)
-            .hover_group()
-            .press(t.overlay_strong)
-            .cursor(Cursor::Pointer)
-            .child(text("Mark all as read").font(MARK_ALL).color(t.secondary).group_color(t.text))
-            .on_press(|s: &mut Teams| s.mark_all_activity_read());
-        bar.push(el().key("activity-bar-spacer").grow(1.0));
-        bar.push(mark_all);
-    }
-    bar
+    })
 }
 
 impl Teams {

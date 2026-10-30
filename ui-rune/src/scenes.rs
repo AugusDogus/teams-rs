@@ -307,7 +307,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("collapsed", |s| {
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
-        s.ui.shell.collapsed = true;
+        s.ui.shell.pane.set_open(false);
     }),
     ("showcase", |s| *s = showcase()),
     // Jumped to where the unread messages begin (as a forward's header

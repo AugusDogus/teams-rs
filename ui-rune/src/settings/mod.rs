@@ -191,7 +191,6 @@ impl Toggle {
 pub enum Dial {
     Contrast,
     GlassOpacity,
-    PanelAnimation,
 }
 
 impl Dial {
@@ -199,7 +198,6 @@ impl Dial {
         match self {
             Dial::Contrast => "contrast",
             Dial::GlassOpacity => "glass-opacity",
-            Dial::PanelAnimation => "panel-animations",
         }
     }
 
@@ -208,7 +206,6 @@ impl Dial {
         match self {
             Dial::Contrast => (50, 200, 1, 100),
             Dial::GlassOpacity => (40, 100, 1, 80),
-            Dial::PanelAnimation => (0, 400, 5, teams_model::motion::PANEL_MS),
         }
     }
 
@@ -216,16 +213,12 @@ impl Dial {
         match self {
             Dial::Contrast => p.contrast,
             Dial::GlassOpacity => p.glass_opacity,
-            Dial::PanelAnimation => p.panel_animation_ms,
         }
     }
 
     /// Its value as the slider's label shows it.
     pub fn label(self, value: u16) -> String {
-        match self {
-            Dial::PanelAnimation => format!("{value} ms"),
-            _ => format!("{value}%"),
-        }
+        format!("{value}%")
     }
 
     /// The value at `fraction` (0 to 1) of the slider's track, on a step.
@@ -441,7 +434,6 @@ impl Teams {
         match dial {
             Dial::Contrast => p.contrast = value,
             Dial::GlassOpacity => p.glass_opacity = value,
-            Dial::PanelAnimation => p.panel_animation_ms = value,
         }
     }
 
@@ -515,8 +507,6 @@ mod tests {
         assert_eq!(Dial::Contrast.at(1.0), 200);
         assert_eq!(Dial::Contrast.at(0.5), 125);
         assert_eq!(Dial::GlassOpacity.at(2.0), 100);
-        assert_eq!(Dial::PanelAnimation.at(0.51), 205);
-        assert_eq!(Dial::PanelAnimation.label(205), "205 ms");
         assert_eq!(Dial::Contrast.label(125), "125%");
     }
 }

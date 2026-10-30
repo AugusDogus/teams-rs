@@ -35,7 +35,7 @@ use teams_model::sidebar::SidebarTree;
 use teams_model::{AppView, ChatVm};
 
 pub use stack::stack;
-pub use view::{tabs, view};
+pub use view::{mark_all, tabs, view};
 
 use crate::state::{Pane, Teams};
 use crate::sync::Fetch;

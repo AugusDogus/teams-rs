@@ -1,19 +1,30 @@
-//! The window: the sidebar beside the main pane (its top bar over the open
-//! chat with its thread beside it, a channel's Files tab, the Activity
-//! view, the calendar or the Recordings view, the chat laid out under
-//! them), or the settings page over them, in the user's theme, and an
-//! observer's status bar under them; the notice over the main pane's foot
-//! (over a call's, while one covers the window); the search palette, the
-//! open layers (menus, dialogs, a picture's lightbox) and a text field's
-//! menu over it all, and a dragged sidebar row's name over them.
-//! The sidebar slides as it folds, and its edge drags.
+//! The window: rune-kit's `SplitView` (kit-plan §5), the sidebar's pane
+//! (its "Teams" title and loader in the pane's title-bar row with the
+//! kit's toggle, our own list under it) beside the main card, whose
+//! toolbar band is the top bar (`topbar.rs`) over the open chat with its
+//! thread beside it, a channel's Files tab, the Activity view, the
+//! calendar or the Recordings view, the chat laid out under them; or the
+//! settings page over it all, in the user's theme, and an observer's
+//! status bar under it; the notice over the main card's foot (over a
+//! call's, while one covers the window); the search palette, the open
+//! layers (menus, dialogs, a picture's lightbox) and a text field's menu
+//! over it all, and a dragged sidebar row's name over them.
+//! The pane folds and unfolds on the kit's disclosure spring (its toggle,
+//! Ctrl+Shift+B, Ctrl+E), and its edge drags (`shell.rs` keeps the width).
 
-use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row};
+use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el};
+use rune_kit::shell::{SidebarToggle, SplitView};
 use teams_model::AppView;
 
 use crate::look::Look;
 use crate::state::{Pane, Teams};
 use crate::{sidebar, status, topbar};
+
+/// The window's ground showing around the main card where no pane borders
+/// it: `SplitView`'s frame inset.
+const FRAME: f32 = 8.0;
+/// Between the sidebar pane's edges and what it holds.
+pub(crate) const PANE_PAD: f32 = 10.0;
 
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
@@ -30,7 +41,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // The settings page is drawn over the window, as the GPUI app's page
     // takes its place; the window stays laid out under it, out of reach,
     // so its lists keep their places (rune forgets a scroll position
-    // whose element leaves the tree).
+    // whose element leaves the tree): the sidebar's chats too.
     // What kit overlays the views build (a Select's or a Combobox's list,
     // a PopupList) go into, mounted over everything else (`chrome`).
     let settings = s.ui.settings.page.map(|page| crate::settings::page(s, page, &t, cx, [width, height]));
@@ -38,7 +49,10 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         Some((page, floating)) => (Some(page), floating),
         None => (None, Vec::new()),
     };
-    let shown = if shell.collapsed { 0.0 } else { shell.sidebar_w };
+    // The main card's width: the window's, less the open pane and the
+    // frame on its free sides.
+    let shown = shell.pane.shown_width();
+    let main_w = width - shown - FRAME - if shell.collapsed() { FRAME } else { 0.0 };
     // Under a call's surface (or its pre-join screen) the window takes
     // neither the pointer nor the keyboard, and the notice is drawn over
     // the call (the GPUI app's call has a window of its own, the main
@@ -54,9 +68,9 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         AppView::Chat => None,
         AppView::Activity => Some(crate::activity::view(s, &t)),
         AppView::Calendar => Some(crate::calendar::view(s, cx)),
-        AppView::Recordings => Some(crate::recordings::view(s, width - shown)),
+        AppView::Recordings => Some(crate::recordings::view(s, main_w)),
     };
-    let chat = crate::threads::chat_area(s, width - shown, &mut floating);
+    let chat = crate::threads::chat_area(s, main_w, &mut floating);
     let chat = if over.is_some() { chat.opacity(0.0).inert() } else { chat };
     let body = col()
         .key("views")
@@ -65,35 +79,41 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .min_h(0.0)
         .child(chat)
         .children(over.map(|view| view.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))));
+    // The card's content under its toolbar band; the notice over its foot
+    // (under the lightbox the notice is the lightbox's, over its backdrop;
+    // under a call's surface, the surface's).
     let main = col()
         .key("main")
-        .grow(1.0)
-        .min_w(0.0)
+        .w_full()
         .h_full()
         .fill(t.canvas)
-        .child(topbar::view(s, &t, &mut floating))
         .child(body)
-        // Under the lightbox the notice is the lightbox's, over its
-        // backdrop; under a call's surface, the surface's.
         .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
-    // The sidebar keeps its width inside a column whose width slides, so
-    // its rows don't re-wrap as it folds; the column paints its surface.
-    let slot = col()
-        .key("sidebar-slot")
-        .w(shown)
-        .h_full()
-        .fill(t.sidebar)
-        .clip_rounded(0.0)
-        .child(sidebar::view(s, &t));
+    // The pane sits on the sidebar's ground, the frame around the card
+    // with it (OpenCode's deep ground; a palette's sidebar).
+    let mut k = t.kit.clone();
+    k.c.bg_deep = t.sidebar;
+    let split = SplitView::new(main)
+        .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, sidebar::view(s, &t))
+        .sidebar_header(sidebar::header(s, &t))
+        .toolbar(topbar::view(s, &t, &mut floating))
+        .toolbar_in_panel()
+        .frame_inset(FRAME)
+        .sidebar_padding(PANE_PAD, PANE_PAD)
+        .sidebar_toggle(SidebarToggle::new().in_header())
+        // Off macOS the system frame is above the window, with no traffic
+        // lights in it to clear; rune reports the headless default's for
+        // a window of a multi-window app there (`desktop.rs`), so 0.
+        .titlebar_inset(if cfg!(target_os = "macos") { cx.titlebar_inset() } else { 0.0 })
+        .reduced_motion(cx.is_reduced_motion())
+        .build(&k);
     let under = covered || settings.is_some();
-    let (slot, main) = if under { (slot.inert(), main.inert()) } else { (slot, main) };
-    let window = row()
+    let split = if under { split.inert() } else { split };
+    let window = col()
         .key("root")
         .w_full()
-        .fill(t.canvas)
-        .child(slot)
-        .child(main)
-        .children((!shell.collapsed && !under).then(|| resize_handle(shell.sidebar_w)))
+        .fill(t.sidebar)
+        .child(split)
         .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         // Files dropped off every pane (the sidebar, a pane's margin) stage
         // on the main chat, whose drop zone shows meanwhile (the GPUI
@@ -104,7 +124,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // is no bar.
     let whole = match status::view(&s.m.read().status) {
         None => window.h_full(),
-        Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(window.grow(1.0).min_h(0.0)).child(bar),
+        Some(bar) => col().key("window").w_full().h_full().fill(t.sidebar).child(window.grow(1.0).min_h(0.0)).child(bar),
     };
     // A call's surface covers the window, the notice over it; the
     // palette replaces nothing: it floats over them, under the layers; a
@@ -127,22 +147,27 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(floating)
 }
 
-/// The strip along the sidebar's edge that drags it, between the GPUI
-/// app's limits; the width is kept when the drag ends.
+/// A strip `width` points from the window's left that drags the sidebar's
+/// width from outside its pane (the settings page's list, which is drawn
+/// at it), between the GPUI app's limits; the width is kept once the drag
+/// ends (`Teams::sidebar_poll`). The pane's own edge is `SplitView`'s grip.
 pub(crate) fn resize_handle(width: f32) -> El {
     el().key("sidebar-resize")
         .w(8.0)
         .pin(Some(width - 4.0), Some(0.0), None, Some(0.0))
         .cursor(Cursor::ResizeColumn)
-        .on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| match d.phase {
-            Phase::Down => d.data = s.ui.shell.sidebar_w,
-            Phase::Move => s.drag_sidebar(d.data, d.dx),
-            Phase::Up if d.cancelled() => s.ui.shell.sidebar_w = d.data,
-            Phase::Up => s.sidebar_drag_ended(),
+        .on_drag(|s: &mut Teams, d: &mut Drag, tx: &mut Tx| match d.phase {
+            Phase::Down => d.data = s.ui.shell.sidebar_w(),
+            Phase::Move => {
+                tx.instant();
+                s.drag_sidebar(d.data, d.dx);
+            }
+            Phase::Up if d.cancelled() => s.ui.shell.pane.set_width(d.data),
+            Phase::Up => {}
         })
 }
 
-/// How far up the main pane's foot the notice sits: over the composer
+/// How far up the main card's foot the notice sits: over the composer
 /// when the open chat shows one, and over the composer's own toast (a
 /// send that failed) while that shows, as the composer's toast sits over
 /// the box; over a call, above its control bar.

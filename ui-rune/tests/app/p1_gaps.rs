@@ -174,6 +174,31 @@ fn scrolled_up(rt: &mut Runtime<Teams>) -> f32 {
 }
 
 #[test]
+fn the_sidebar_stays_mounted_and_keeps_its_place_under_the_settings() {
+    // Settings is drawn over the window, the sidebar's pane laid out under
+    // it, inert: rune forgets a scroll position whose element leaves the
+    // tree, so the list is where the reader left it on the way back.
+    let mut rt = shown(testing::sidebar_of(60));
+    let (x, y) = rt.find("sidebar").unwrap_or_else(|| panic!("no sidebar list"));
+    for _ in 0..4 {
+        rt.wheel(x, y, -200.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let before = element(&rt, "sidebar-rows").rect[1];
+    assert!(before < element(&rt, "sidebar").rect[1] - 300.0, "scrolled down the list: {before}");
+    rt.update(|s, _| s.open_settings());
+    settle(&mut rt);
+    let (filter, rows) = (element(&rt, "sidebar-filter"), element(&rt, "sidebar-rows"));
+    assert!(filter.inert && rows.inert, "the list under the page, mounted and out of reach");
+    assert_eq!(rows.rect[1], before, "and where it was");
+    rt.update(|s, _| s.close_settings());
+    settle(&mut rt);
+    assert!(!element(&rt, "sidebar-rows").inert);
+    assert_eq!(element(&rt, "sidebar-rows").rect[1], before, "the list's place kept through the settings");
+}
+
+#[test]
 fn the_transcript_keeps_its_place_through_the_other_views_and_the_settings() {
     let mut rt = shown(signed_in());
     tap(&mut rt, &format!("c-{MIRA}"));

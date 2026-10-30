@@ -83,7 +83,7 @@ fn the_sidebars_buttons_and_rows_darken_while_pressed() {
     // The Engineering team open, so its channels are rows.
     rt.update(|s, _| s.toggle(ENG_TEAM, false));
     settle(&mut rt);
-    for key in ["act-calendar", "act-recordings", "open-activity", "act-new", "open-settings", "collapse-sidebar", "more", &format!("t-{ENG_TEAM}"), &format!("ch-{BUILDS}")] {
+    for key in ["act-calendar", "act-recordings", "open-activity", "act-new", "open-settings", "sidebar-toggle", "more", &format!("t-{ENG_TEAM}"), &format!("ch-{BUILDS}")] {
         assert!(darkens_while_pressed(&mut rt, key), "{key} shows its press");
     }
     // A team row still opens and closes on its press.
@@ -111,15 +111,17 @@ fn activity_rows_and_the_cards_actions_darken_while_pressed() {
 fn the_activity_bars_tabs_sit_mid_bar_and_mark_all_as_read_at_its_end() {
     let rt = shown(testing::activity());
     assert!(rt.state.activity_unread() > 0, "the fixtures' feed has unread rows");
-    let bar = element(&rt, "topbar").rect;
+    // The kit's toolbar band, padded 12 points at its ends; the tabs in
+    // its centre slot.
+    let bar = element(&rt, "toolbar").rect;
     let tabs = element(&rt, "activity-tabs").rect;
     let mark = element(&rt, "activity-mark-read").rect;
-    let right = bar[0] + bar[2] - 16.0;
+    let right = bar[0] + bar[2] - 12.0;
     assert!((mark[0] + mark[2] - right).abs() < 1.0, "at the bar's end: {mark:?} in {bar:?}");
     let middle = bar[0] + bar[2] / 2.0;
-    assert!(tabs[0] < middle && tabs[0] + tabs[2] > middle - 120.0, "the tabs about the middle: {tabs:?} in {bar:?}");
+    assert!((tabs[0] + tabs[2] / 2.0 - middle).abs() < 1.0, "the tabs mid-bar: {tabs:?} in {bar:?}");
     assert!(mark[0] - (tabs[0] + tabs[2]) > 40.0, "a spacer between them");
-    // It lights under the pointer, its words with it (a hover group).
+    // It lights under the pointer, as the kit's buttons do.
     let (x, y) = rt.find("activity-mark-read").unwrap_or_default();
     let mut rt = rt;
     rt.pointer_move(x, y);
@@ -209,7 +211,9 @@ fn under_reduced_motion_the_spinner_breathes_instead_of_turning() {
     let mut rt = shown(chat(DESIGN_REVIEW));
     rt.update(|s, _| s.begin_loading_updates());
     wait(&mut rt, 0.3);
-    assert!(element(&rt, "sidebar-loading").loop_phase.is_some(), "it turns");
+    // The kit's loader: its arc turns inside it.
+    let loader = element(&rt, "sidebar-loading").path;
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{loader}/")) && e.loop_phase.is_some()), "it turns");
 }
 
 #[test]
@@ -226,10 +230,8 @@ fn the_start_hooks_open_a_view_and_reduce_motion() {
 
 #[test]
 fn a_found_channel_reply_opens_its_post_and_its_thread() {
-    let mut s = testing::channel();
-    // A second long, so the thread's slide shows plain.
-    s.m.write().prefs.panel_animation_ms = 1000;
-    let mut rt = shown(s);
+    // On the kit's disclosure spring, 0.3 s: on its way 0.05 s in.
+    let mut rt = shown(testing::channel());
     let action = teams_rune::palette::Action::OpenMessage { conv: INCIDENTS.to_owned(), msg_id: "1761741000000".to_owned(), root: Some(INCIDENT_POST.to_owned()), title: "Incidents".to_owned() };
     rt.update(move |s, tx| {
         s.open_search();

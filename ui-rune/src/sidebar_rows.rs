@@ -27,11 +27,11 @@ const ROW_H: f32 = 52.0;
 
 /// The list: the scroll viewport `sidebar` over the rows.
 pub fn list(s: &Teams) -> El {
-    // Rows inset from the sidebar's edges, as the GPUI app's are.
+    // Rows inset from the sidebar's edges by the pane's padding, as the
+    // GPUI app's are.
     let rows = col()
         .key("sidebar-rows")
         .w_full()
-        .px(10.0)
         .growth(GrowthSpec::default())
         .virtual_rows(s.m.read().sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
         .virtual_rows_version(s.m.read().sidebar.rev)

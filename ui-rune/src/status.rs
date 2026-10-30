@@ -5,7 +5,7 @@
 //! has no such bar: a refresh that fails says so in the notice instead
 //! (`Teams::on_updates`).
 
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 
 use crate::look::{self, Look};
 
@@ -109,8 +109,10 @@ pub fn view(status: &Status) -> Option<El> {
     let line = status.line()?;
     let t = Look::current();
     let label = text(line).key("status-text").font(look::META).color(t.secondary).truncate().shrink();
+    // On the window's ground under the main card's frame, which parts it
+    // from the window.
     let bar = row().w_full().h(24.0).px(18.0).gap(8.0).items_center().fill(t.sidebar).child(col().w(6.0).h(6.0).radius(3.0).fill(t.accent)).child(label);
-    Some(col().key("status").w_full().child(el().w_full().h(1.0).fill(t.border)).child(bar))
+    Some(col().key("status").w_full().child(bar))
 }
 
 fn now() -> String {

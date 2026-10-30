@@ -45,8 +45,9 @@ fn today_and_the_arrows_lead_and_a_title_of_another_width_never_moves_them() {
     // The views, New and Calendars at the right, past the space that moves
     // the window.
     assert!(views[0] > title[0] + title[2] + 40.0 && views[0] < new[0] && new[0] < list[0], "{first:?}, title {title:?}");
-    let bar = rect(&rt, "topbar");
-    assert!((bar[0] + bar[2] - (list[0] + list[2]) - 16.0).abs() < 1.0, "Calendars at the bar's right edge: {list:?} in {bar:?}");
+    // The kit's toolbar band, padded 12 points at its ends.
+    let bar = rect(&rt, "toolbar");
+    assert!((bar[0] + bar[2] - (list[0] + list[2]) - 12.0).abs() < 1.0, "Calendars at the bar's right edge: {list:?} in {bar:?}");
 
     // Another week, then the month: the titles' widths differ, the controls
     // stay where they are.

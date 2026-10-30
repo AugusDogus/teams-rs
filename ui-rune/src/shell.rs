@@ -1,13 +1,18 @@
 //! The window's shell, as the GPUI app's (`src/ui/app/shell.rs`,
-//! `src/ui/app/resize.rs` and the sidebar's slide in `src/ui/app.rs`):
-//! which view the main pane shows, the sidebar's width and whether it is
-//! folded away, the sidebar's filter field, and the window's keys.
+//! `src/ui/app/resize.rs` and the sidebar's slide in `src/ui/app.rs`), in
+//! rune-kit's `SplitView` (`view.rs`): which view the main pane shows, the
+//! sidebar's pane (its width and whether it is folded away, a kit
+//! `PaneState`), the sidebar's filter field, and the window's keys.
 //!
-//! The width is dragged between the GPUI app's limits and kept when the
-//! drag ends, as a setting is (`Teams::prefs_changed`: the live copy saves
-//! it, an observer doesn't).
+//! The pane's width is dragged between the GPUI app's limits (below half
+//! the narrowest it folds away, as the kit's panes do) and double-clicking
+//! its edge returns it to the GPUI app's 280; whatever changed it, it is
+//! kept as a setting is once it differs from the width kept and no drag is
+//! on (`Teams::prefs_changed`: the live copy saves it, an observer
+//! doesn't). The kit tells no drag's end (gap G11), so the poll watches.
 
-use rune::{Curve, Easing, Key, KeyEvent, TextEdit, Tx};
+use rune::{Key, KeyEvent, TextEdit, Tx};
+use rune_kit::shell::PaneState;
 use teams_model::resize::SidePanel;
 use teams_model::{AppView, SideRow};
 
@@ -25,10 +30,13 @@ pub struct Shell {
     /// The view the one shown was opened from, which its button goes
     /// back to.
     pub prev_view: AppView,
-    /// The sidebar's width when open: the GPUI app's, then as dragged here.
-    pub sidebar_w: f32,
-    /// The sidebar is folded away (the top bar's button brings it back).
-    pub collapsed: bool,
+    /// The sidebar's pane: its width when open (the GPUI app's, then as
+    /// dragged here) and whether it is folded away. `SplitView`'s grip and
+    /// toggle change it.
+    pub pane: PaneState,
+    /// The width last kept in prefs.json (or read from it): the pane's,
+    /// once it differs and no drag is on, is kept in its place.
+    pub saved_w: f32,
     /// The sidebar's filter field ("Search"): typing lists only the chats
     /// and channels whose titles have the text.
     pub filter: TextEdit,
@@ -43,11 +51,14 @@ pub struct Shell {
 impl Shell {
     pub fn new(prefs: &Prefs) -> Shell {
         let (lo, hi) = SidePanel::Sidebar.bounds();
+        // The GPUI app's width is what a double-click on the edge returns
+        // to; the saved one is where it starts.
+        let pane = PaneState::new(crate::prefs::SIDEBAR_W).range(lo, hi).with_width(prefs.sidebar_w);
         Shell {
             view: AppView::Chat,
             prev_view: AppView::Chat,
-            sidebar_w: prefs.sidebar_w.clamp(lo, hi),
-            collapsed: false,
+            saved_w: pane.width(),
+            pane,
             filter: TextEdit::new(""),
             filter_ix: 0,
             reduced_motion: false,
@@ -59,16 +70,17 @@ impl Shell {
     pub fn filter_text(&self) -> &str {
         self.filter.text.trim()
     }
-}
 
-/// The panel slide: the GPUI app's `motion::panel()`, `ms` long (Settings >
-/// Appearance > Panel animations; 0 is at once), on its ease-out.
-pub(crate) fn slide(tx: &mut Tx, ms: u16) {
-    if ms == 0 {
-        return tx.instant();
+    /// The sidebar's width when open, which what is laid out against it
+    /// reads (the settings page's list, the calendar's month).
+    pub fn sidebar_w(&self) -> f32 {
+        self.pane.width()
     }
-    let [x1, y1, x2, y2] = teams_model::motion::EASE_OUT.map(|v| v as f32);
-    tx.motion_curve(Curve::tween(f32::from(ms) / 1000.0, Easing::cubic(x1, y1, x2, y2)));
+
+    /// The sidebar is folded away.
+    pub fn collapsed(&self) -> bool {
+        !self.pane.is_open()
+    }
 }
 
 impl Teams {
@@ -130,22 +142,36 @@ impl Teams {
         }
     }
 
-    /// Fold the sidebar away, or bring it back, sliding.
+    /// Fold the sidebar away, or bring it back, on the pane's spring (the
+    /// kit's disclosure, as its toggle does).
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool, tx: &mut Tx) {
-        self.ui.shell.collapsed = collapsed;
-        slide(tx, self.m.read().prefs.panel_animation_ms);
+        self.ui.shell.pane.set_open(!collapsed);
+        tx.animated();
     }
 
-    /// A drag of the sidebar's edge `dx` points from where it began, when
-    /// the sidebar was `w0` wide.
+    /// A drag of the sidebar's width from outside its pane (the settings
+    /// page's edge) `dx` points from where it began, when the sidebar was
+    /// `w0` wide: between the GPUI app's limits, never folding away.
     pub fn drag_sidebar(&mut self, w0: f32, dx: f32) {
-        self.ui.shell.sidebar_w = SidePanel::Sidebar.dragged(w0, dx, None);
+        self.ui.shell.pane.set_width(SidePanel::Sidebar.dragged(w0, dx, None));
     }
 
-    /// The sidebar's drag ended: its width is kept as a setting is, the
-    /// moment it ends (the GPUI app's `panel_resize_ended`).
-    pub fn sidebar_drag_ended(&mut self) {
-        self.m.write().prefs.sidebar_w = self.ui.shell.sidebar_w;
+    /// From the poll: the sidebar's width, once it differs from the one
+    /// kept and no drag is on, is kept as a setting is (the GPUI app's
+    /// `panel_resize_ended`), whatever changed it (a drag of its edge, a
+    /// double-click on it, the settings page's edge). While a drag is on,
+    /// the poll is asked for again soon, so its end is seen.
+    pub fn sidebar_poll(&mut self, tx: &mut Tx) {
+        let pane = self.ui.shell.pane;
+        if pane.is_resizing() {
+            tx.wake_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        if pane.width() == self.ui.shell.saved_w {
+            return;
+        }
+        self.ui.shell.saved_w = pane.width();
+        self.m.write().prefs.sidebar_w = pane.width();
         self.prefs_changed();
     }
 
@@ -260,7 +286,8 @@ fn adjacent_key(ev: &KeyEvent) -> Option<bool> {
 /// them, the official client's shortcuts (Ctrl on Linux, Cmd on macOS):
 /// Ctrl+E focuses the sidebar's filter, Ctrl+K opens the search palette,
 /// Ctrl+N a new chat, Ctrl+1 Activity, Ctrl+2 the chat, Ctrl+4 the
-/// calendar, Ctrl+, settings; Alt+Up/Down walk the sidebar's
+/// calendar, Ctrl+, settings; Ctrl+Shift+B folds or unfolds the sidebar
+/// (the kit's `is_sidebar_toggle`); Alt+Up/Down walk the sidebar's
 /// conversations, Escape closes one thing (`escape.rs`).
 pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // A call's own, ahead of the rest (`call/controls.rs`).
@@ -271,16 +298,23 @@ pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.settings_open() {
         return s.settings_key(ev);
     }
+    if rune_kit::shell::is_sidebar_toggle(ev) {
+        let folded = s.ui.shell.collapsed();
+        s.set_sidebar_collapsed(!folded, tx);
+        return true;
+    }
     if !ev.mods.shift && !ev.mods.alt {
         let shortcut = ['e', 'k', 'n', '1', '2', '4', ','].into_iter().find(|&c| ev.is_command(c));
         if let Some(c) = shortcut {
+            if c == 'e' && s.ui.shell.collapsed() {
+                // A folded sidebar comes back on its spring, the filter
+                // taking the keyboard.
+                s.set_sidebar_collapsed(false, tx);
+                s.ui.shell.filter.focused = true;
+                return true;
+            }
             match c {
-                'e' => {
-                    if s.ui.shell.collapsed {
-                        s.set_sidebar_collapsed(false, tx);
-                    }
-                    s.ui.shell.filter.focused = true;
-                }
+                'e' => s.ui.shell.filter.focused = true,
                 'k' => s.open_search(),
                 'n' => s.open_new_chat(),
                 '1' => s.show_view(AppView::Activity),

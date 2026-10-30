@@ -29,7 +29,7 @@ const CONTENT_PAD: f32 = 32.0;
 /// and layers stay over and under it as ever.
 pub fn page(s: &Teams, page: SettingsPage, t: &Look, cx: &mut Cx<Teams>, size: [f32; 2]) -> (El, Vec<El>) {
     let [width, _] = size;
-    let sidebar_w = s.ui.shell.sidebar_w;
+    let sidebar_w = s.ui.shell.sidebar_w();
     let content_w = (width - sidebar_w - 1.0 - 2.0 * CONTENT_PAD).clamp(0.0, CONTENT_MAX_W);
     let mut floating = Vec::new();
     let body = match page {
@@ -92,7 +92,7 @@ fn sidebar(s: &Teams, page: SettingsPage, t: &Look) -> El {
         });
     col()
         .key("settings-sidebar")
-        .w(s.ui.shell.sidebar_w)
+        .w(s.ui.shell.sidebar_w())
         .h_full()
         .fill(t.sidebar)
         .clip_rounded(0.0)

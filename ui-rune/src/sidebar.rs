@@ -1,47 +1,60 @@
-//! The sidebar as the GPUI app draws it (`src/ui/sidebar.rs`): the header
-//! (the fold button and "Teams"), the filter field with New chat beside
-//! it, the Calendar row with the Activity bell (its dot when anything is
-//! unread or a meeting's reminder rings), the calendar's month under it
-//! while the calendar shows, Recordings, the list of chats and teams
-//! ([`crate::sidebar_rows`]), the stack of meetings due and unread
-//! activity (`crate::activity::stack`), and the footer (Settings and my
-//! avatar, which opens my presence's menu). New chat opens the palette on
-//! people; Settings opens the settings page (`crate::settings`). Its
-//! buttons and rows darken while pressed, as the GPUI app's dim.
+//! The sidebar as the GPUI app draws it (`src/ui/sidebar.rs`), inside
+//! rune-kit's `SplitView` pane: the pane's title-bar row holds "Teams" and
+//! the loader while the chat list loads ([`header`], beside the kit's
+//! toggle); under it ([`view`]) the filter field (a kit `TextInput`) with
+//! New chat beside it, the Calendar row with the Activity bell (its dot
+//! when anything is unread or a meeting's reminder rings), the calendar's
+//! month under it while the calendar shows, Recordings (kit `SidebarRow`s),
+//! the list of chats and teams ([`crate::sidebar_rows`], ours), the stack
+//! of meetings due and unread activity (`crate::activity::stack`), and the
+//! footer (Settings and my avatar, which opens my presence's menu). New
+//! chat opens the palette on people; Settings opens the settings page
+//! (`crate::settings`). The buttons are the kit's, each with its tooltip
+//! and shortcut (`shortcuts.rs`).
 
-use rune::{Cursor, El, Tx, col, el, icon, row, text, text_input};
+use rune::{El, Tx, col, el, row, text};
+use rune_kit::shell::SidebarRow;
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Keybind, Loader, TextInput};
 use teams_model::AppView;
 
 use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
+use crate::shortcuts::{self, Act};
 use crate::sidebar_rows;
 use crate::state::Teams;
 
-pub fn view(s: &Teams, t: &Look) -> El {
-    let header = row()
+/// What sits in the pane's title-bar row, beside the kit's toggle: "Teams",
+/// and the GPUI app's 13 pt spinner (the kit's loader) while the chat
+/// list loads.
+pub fn header(s: &Teams, t: &Look) -> El {
+    row()
         .key("sidebar-header")
         .w_full()
-        .h(44.0)
-        .px(12.0)
+        .pl(8.0)
         .gap(8.0)
         .items_center()
-        .child(glyph_button("collapse-sidebar", &icons::component::PANEL_LEFT, 16.0, t.tertiary, false, t).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(true, tx)))
-        .child(
-            row()
-                .grow(1.0)
-                .h_full()
-                .items_center()
-                .window_drag()
-                .child(text("Teams").font(look::TITLE).color(t.text))
-                // The GPUI app's 13 pt spinner while the chat list loads.
-                .children(s.updates_loading().then(|| crate::motion::spinner(s, "sidebar-loading", 13.0, t.tertiary).ml(8.0))),
-        );
+        .child(text("Teams").font(look::TITLE).color(t.text))
+        .children(s.updates_loading().then(|| loader(s, "sidebar-loading", 13.0, t)))
+}
+
+/// The kit's loader keyed `key`, `size` points; under reduced motion,
+/// which stills it (gap G17), our spinner breathing in its place.
+pub fn loader(s: &Teams, key: &str, size: f32, t: &Look) -> El {
+    if s.m.read().media.reduced_motion() {
+        return crate::motion::spinner(s, key, size, t.kit.c.icon_muted);
+    }
+    Loader::new().size(size).build(&t.kit).key(key)
+}
+
+/// The pane's body, under its title-bar row: keyed `sidebar-slot`, on the
+/// sidebar's ground.
+pub fn view(s: &Teams, t: &Look) -> El {
     // Offline with nothing cached there is nothing to wait for, so the
     // note says why the list is empty; online the list stays empty under
-    // the header's spinner until `/updates` fills it, as the GPUI app's.
+    // the header's loader until `/updates` fills it, as the GPUI app's.
     let body = if s.m.read().sidebar.is_empty() && !s.svc.online() {
-        col().key("sidebar-note").w_full().grow(1.0).px(18.0).py(12.0).child(
+        col().key("sidebar-note").w_full().grow(1.0).px(8.0).py(12.0).child(
             text(
                 "No cached chats to show: ~/.cache/teams-client/sidebar.json is missing or doesn't parse. \
                  This build only reads what teams-client has cached, so open teams-client once, then this again.",
@@ -54,146 +67,122 @@ pub fn view(s: &Teams, t: &Look) -> El {
     } else {
         sidebar_rows::list(s)
     };
-    let content = col()
-        .grow(1.0)
-        .min_w(0.0)
+    // The calendar's month is laid out for the pane's whole width (its
+    // own 12 points either side), so it reaches into the pane's padding.
+    let month = crate::calendar::toolbar::mini_month(s, t).map(|m| m.mx(-crate::view::PANE_PAD));
+    col()
+        .key("sidebar-slot")
+        .w_full()
         .h_full()
-        .child(header)
+        .fill(t.sidebar)
         .child(filter_row(s, t))
         .child(nav_row(s, t))
-        .children(crate::calendar::toolbar::mini_month(s, t))
+        .children(month)
         .child(recordings_row(s, t))
         .child(body)
         .children(crate::activity::stack(s, t))
-        .child(footer(s, t));
-    // The hairline along its right edge is inside its width, as the GPUI
-    // app's border is.
-    // Its surface is the slot's around it (`view::root`).
-    row().key("sidebar-pane").w(s.ui.shell.sidebar_w).h_full().child(content).child(el().w(1.0).h_full().fill(t.sidebar_border))
+        .child(footer(s, t))
 }
 
-/// The filter field, its clear button while it filters, and New chat.
+/// A kit icon button: ghost and muted, 24 points, labelled, its tooltip
+/// its label (and its shortcut when it has one), lit while `on`.
+pub fn icon_button(glyph: &'static rune::Icon, label: &str, act: Option<Act>, on: bool) -> IconButton {
+    let button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).label(label).help(label).expanded(on);
+    match act {
+        Some(act) => button.shortcut(shortcuts::label(act)),
+        None => button,
+    }
+}
+
+/// The filter field (deadbolt's search: a plain kit field on a quiet
+/// ground, Ctrl+E at its end while it is empty and unfocused, the clear
+/// button while it filters), and New chat. The field keeps its keys: Up
+/// and Down walk the matches, Enter opens one, Escape clears then leaves,
+/// Alt+Up and Alt+Down walk the chats (`Teams::filter_key`); a secondary
+/// press is the text field's menu.
 fn filter_row(s: &Teams, t: &Look) -> El {
     let shell = &s.ui.shell;
-    let field = text_input(&shell.filter, look::LABEL)
-        .key("sidebar-filter")
-        .single_line()
-        // Where the GPUI app's input starts its text, inside its padding.
-        .pl(10.0)
-        .grow(1.0)
-        .min_w(0.0)
-        .color(t.text)
-        .placeholder("Search", t.secondary)
-        .caret(t.text, t.selection)
+    let k = &t.kit;
+    let mut field = TextInput::new(&shell.filter)
+        .placeholder("Search")
+        .width(None)
+        .height(30.0)
+        .plain()
+        .leading_icon(k.glyph.search)
+        .leading_icon_size(14.0)
         .on_edit(|s: &mut Teams| &mut s.ui.shell.filter)
-        .on_input_change(|s: &mut Teams, _| s.filter_changed())
-        .on_input_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
-        .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx))
+        .on_change(|s: &mut Teams, _| s.filter_changed())
+        .on_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
+        .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx));
+    if s.filter_highlight().is_some() || !shell.filter.text.is_empty() {
+        field = field.clear_button().on_action(|s: &mut Teams, _| s.clear_filter());
+    } else if !shell.filter.focused {
+        field = field.trailing(Keybind::new(shortcuts::keys(Act::Filter)).build(k));
+    }
+    let field = field
+        .build(k)
+        .key("sidebar-filter")
+        .label("Search chats")
         .on_secondary_press(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y)));
-    let clearing = s.filter_highlight().is_some() || !shell.filter.text.is_empty();
-    let clear = clearing.then(|| {
-        col()
-            .key("sidebar-filter-clear")
-            .size(18.0, 18.0)
-            .radius(5.0)
-            .center()
-            .hover(t.overlay)
-            .cursor(Cursor::Pointer)
-            .child(icon(&icons::X, 11.0).color(t.tertiary))
-            .on_press(|s: &mut Teams| s.clear_filter())
-    });
-    let search = row()
-        .key("act-search")
-        .grow(1.0)
-        .min_w(0.0)
-        .h(30.0)
-        .px(8.0)
-        .gap(8.0)
-        .items_center()
-        .radius(7.0)
-        .hover(t.sidebar_item)
-        .child(icon(&icons::component::SEARCH, 15.0).color(t.tertiary))
-        .child(field)
-        .children(clear);
-    let new_chat = glyph_button("act-new", &icons::SQUARE_PEN, 15.0, t.secondary, false, t).on_press(|s: &mut Teams| s.open_new_chat());
-    row().w_full().px(10.0).pb(6.0).gap(4.0).items_center().child(search).child(new_chat)
+    let search = el().key("act-search").grow(1.0).min_w(0.0).radius(8.0).fill(if k.dark { k.c.layer_01 } else { k.c.layer_02 }).child(field);
+    let new_chat = icon_button(&icons::SQUARE_PEN, "New chat", Some(Act::NewChat), false).on_press(|s: &mut Teams| s.open_new_chat()).build(k).key("act-new");
+    row().w_full().pb(6.0).gap(4.0).items_center().child(search).child(new_chat)
+}
+
+/// A nav row (the kit's `SidebarRow`): an icon and a label, selected while
+/// its view shows; out of the Tab order, a press leaving a focused field
+/// focused, as the list's rows are.
+fn nav_item(key: &str, glyph: &'static rune::Icon, label: &str, on: bool, view: AppView, t: &Look) -> El {
+    SidebarRow::new(label).icon(glyph).selected(on).select_only().on_select(move |s: &mut Teams, _: &mut Tx| s.view_button(view)).build(&t.kit).key(key)
 }
 
 /// Calendar, with the Activity bell at the row's end.
 fn nav_row(s: &Teams, t: &Look) -> El {
     let view = s.ui.shell.view;
-    let calendar = nav_item("act-calendar", &icons::component::CALENDAR, "Calendar", view == AppView::Calendar, t)
-        .on_press(|s: &mut Teams| s.view_button(AppView::Calendar));
-    let mut bell = glyph_button("open-activity", &icons::component::BELL, 16.0, t.secondary, view == AppView::Activity, t)
-        .on_press(|s: &mut Teams| s.view_button(AppView::Activity));
+    let calendar = nav_item("act-calendar", &icons::component::CALENDAR, "Calendar", view == AppView::Calendar, AppView::Calendar, t);
+    let mut bell = icon_button(&icons::component::BELL, "Activity", Some(Act::Activity), view == AppView::Activity)
+        .on_press(|s: &mut Teams| s.view_button(AppView::Activity))
+        .build(&t.kit)
+        .key("open-activity");
     // The dot the launcher's icon carries, on the bell: something a tab
     // lists, or a meeting card in the stack (a snoozed one is out of
     // sight, so out of the dot).
     if s.unread_badge_count() > 0 || s.ringing_alert_count() > 0 {
-        bell = bell.child(col().key("activity-dot").size(8.0, 8.0).radius(4.0).fill(t.accent).border(1.0, t.sidebar).pin(None, Some(3.0), Some(3.0), None));
+        bell = bell.child(el().key("activity-dot").size(7.0, 7.0).radius(3.5).fill(t.accent).pin(None, Some(3.0), Some(3.0), None));
     }
-    row().w_full().px(10.0).pb(4.0).gap(4.0).items_center().child(calendar).child(bell)
+    row().w_full().pb(2.0).gap(4.0).items_center().child(col().grow(1.0).min_w(0.0).child(calendar)).child(bell)
 }
 
 /// Recordings, under the calendar: the calls kept on this computer.
 fn recordings_row(s: &Teams, t: &Look) -> El {
-    let recordings = nav_item("act-recordings", &icons::VIDEO, "Recordings", s.ui.shell.view == AppView::Recordings, t)
-        .on_press(|s: &mut Teams| s.view_button(AppView::Recordings));
-    row().w_full().px(10.0).pb(4.0).child(recordings)
-}
-
-/// A nav row: an icon and a label, tinted while its view shows.
-fn nav_item(key: &str, glyph: &'static rune::Icon, label: &str, on: bool, t: &Look) -> El {
-    let item = row()
-        .key(key)
-        .grow(1.0)
-        .min_w(0.0)
-        .h(30.0)
-        .px(8.0)
-        .gap(8.0)
-        .items_center()
-        .radius(7.0)
-        .hover(t.sidebar_item)
-        .press(t.overlay_strong)
-        .cursor(Cursor::Pointer)
-        .child(icon(glyph, 15.0).color(t.secondary))
-        .child(text(label).font(look::LABEL).color(t.secondary));
-    if on { item.fill(t.sidebar_item) } else { item }
-}
-
-/// A 26 pt square icon button: one rhythm from the header to the footer.
-pub fn glyph_button(key: &str, glyph: &'static rune::Icon, size: f32, tint: rune::Color, on: bool, t: &Look) -> El {
-    let button = col()
-        .key(key)
-        .size(26.0, 26.0)
-        .radius(6.0)
-        .center()
-        .hover(t.overlay)
-        .press(t.overlay_strong)
-        .cursor(Cursor::Pointer)
-        .child(icon(glyph, size).color(tint));
-    if on { button.fill(t.sidebar_item) } else { button }
+    let on = s.ui.shell.view == AppView::Recordings;
+    row().w_full().pb(6.0).child(nav_item("act-recordings", &icons::VIDEO, "Recordings", on, AppView::Recordings, t))
 }
 
 /// Settings, and my avatar with its presence dot (the ghost colour until
-/// presence is read).
+/// presence is read), which opens my presence's menu.
 fn footer(s: &Teams, t: &Look) -> El {
     let me = &s.m.read().me;
     let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(me.id.clone()));
     let dot = crate::people::color(s.m.read().people.mine.as_deref(), t);
     let face = el()
         .key("me-avatar")
+        .role("button")
+        .label("Your status")
+        .help("Your status")
         .size(24.0, 24.0)
-        .cursor(Cursor::Pointer)
         .on_press(|s: &mut Teams| s.open_presence_menu())
         .child(avatar::person(&me.name, &me.id, picture.as_ref(), 24.0))
-        .child(col().key("me-presence").size(10.0, 10.0).radius(5.0).fill(dot).border(2.0, t.canvas).pin(None, None, Some(-2.0), Some(-2.0)));
-    let settings = glyph_button("open-settings", &icons::component::SETTINGS, 16.0, t.tertiary, false, t).on_press_tx(|s: &mut Teams, tx: &mut Tx| {
-        // The page takes the window at once, as the GPUI app's does.
-        tx.instant();
-        s.open_settings();
-    });
-    // 44 points with the hairline above, as the GPUI app's bordered row.
-    let bar = row().w_full().h(43.0).px(12.0).gap(4.0).items_center().child(settings).child(el().grow(1.0)).child(face);
-    col().key("sidebar-footer").w_full().child(el().w_full().h(1.0).fill(t.sidebar_border)).child(bar)
+        .child(el().key("me-presence").size(10.0, 10.0).radius(5.0).fill(dot).border(2.0, t.sidebar).pin(None, None, Some(-2.0), Some(-2.0)));
+    let settings = icon_button(&icons::component::SETTINGS, "Settings", Some(Act::Settings), false)
+        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+            // The page takes the window at once, as the GPUI app's does.
+            tx.instant();
+            s.open_settings();
+        })
+        .build(&t.kit)
+        .key("open-settings");
+    // 40 points with the hairline above.
+    let bar = row().w_full().h(39.0).pl(2.0).pr(4.0).gap(4.0).items_center().child(settings).child(el().grow(1.0)).child(face);
+    col().key("sidebar-footer").w_full().child(el().w_full().h(1.0).fill(t.kit.c.border_muted)).child(bar)
 }

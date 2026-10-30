@@ -114,7 +114,7 @@ pub fn mini_month(s: &Teams, t: &Look) -> Option<El> {
     let month = c.mini_month.unwrap_or_else(|| c.anchor.with_day(1).unwrap_or(c.anchor));
     let (range_start, range_end) = c.range();
     let today = c.today();
-    let cell_w = (s.ui.shell.sidebar_w - 24.0) / 7.0;
+    let cell_w = (s.ui.shell.sidebar_w() - 24.0) / 7.0;
     let nav = |key: &str, glyph: &'static rune::Icon| col().key(key).size(26.0, 26.0).radius(6.0).center().hover(t.overlay).cursor(Cursor::Pointer).child(icon(glyph, 14.0).color(t.secondary));
     let header = row()
         .h(26.0)
