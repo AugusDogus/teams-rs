@@ -11,15 +11,18 @@
 //! brings back and dismisses them; a Calendar notice in the feed opens its
 //! day and its dialog; Escape peels the calendar's and the settings'
 //! layers, then the channel's Files tab, then its thread, and on the
-//! settings page closes only what is over it.
+//! settings page closes only what is over it; the calendars ticked, the
+//! panels' widths and the reminders' switch are settings, kept as the
+//! settings are.
 
 use rune::{Key, Mods, Runtime};
+use teams_core::api::Mode;
 use teams_model::AppView;
 use teams_model::activity::ActivityTab;
 use teams_model::calendar::CalView;
 use teams_rune::composer::Context;
 use teams_rune::testing::{self, DESIGN_REVIEW, calendar as fx, element, fixture_me, fixtures, keys, notes, settle, tap};
-use teams_rune::{Escape, Layer, MenuTarget, Pane, PickerFor, Place, ReactionPicker, SearchMode, Teams};
+use teams_rune::{Escape, Layer, MenuTarget, Pane, PickerFor, Place, ReactionPicker, SearchMode, Teams, Toggle};
 
 /// Our newest message in the design review.
 const MINE_IN_REVIEW: &str = "1793184720027";
@@ -479,4 +482,83 @@ fn on_the_settings_page_escape_closes_only_what_is_over_it() {
     assert!(!rt.state.settings_open());
     escape(&mut rt);
     assert!(rt.state.ui.files.is_none() && rt.state.thread_open());
+}
+
+/// A drag of the edge keyed `key` by `dx`, in ten steps.
+fn drag(rt: &mut Runtime<Teams>, key: &str, dx: f32) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x + dx * step as f32 / 10.0, y);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x + dx, y);
+    settle(rt);
+}
+
+/// prefs.json as the window's cache holds it.
+fn prefs_file(rt: &Runtime<Teams>) -> Option<serde_json::Value> {
+    rt.state.svc.cache.load("prefs.json")
+}
+
+/// A shared calendar ticked in the Calendars menu, the thread panel's and
+/// the sidebar's edges dragged.
+fn tick_and_drag(rt: &mut Runtime<Teams>) {
+    drag(rt, "thread-resize", 40.0);
+    drag(rt, "sidebar-resize", 40.0);
+    rt.update(|s, _| s.show_view(AppView::Calendar));
+    settle(rt);
+    tap(rt, "cal-list");
+    settle(rt);
+    tap(rt, "cal-pick-fx-cal-hol");
+    settle(rt);
+}
+
+#[test]
+fn the_calendars_ticked_and_the_panels_widths_are_settings_the_live_copy_saves() {
+    // The live copy: each is in prefs.json the moment it is made.
+    let mut s = on_calendar(testing::thread());
+    s.show_view(AppView::Chat);
+    s.svc.offline_mode = Mode::Live;
+    let mut rt = shown(s);
+    tick_and_drag(&mut rt);
+    let (thread_w, sidebar_w) = (rt.state.ui.thread_w, rt.state.ui.shell.sidebar_w);
+    assert_eq!((thread_w, sidebar_w), (360.0, 320.0), "dragged");
+    assert_eq!((rt.state.m.prefs.thread_panel_w, rt.state.m.prefs.sidebar_w), (thread_w, sidebar_w));
+    let file = prefs_file(&rt).unwrap_or_else(|| panic!("prefs.json saved"));
+    assert_eq!(file["thread_panel_w"], 360.0);
+    assert_eq!(file["sidebar_w"], 320.0);
+    assert_eq!(file["shown_calendars"], serde_json::json!(["fx-cal-hol"]));
+    // An offline window (judged as an observer): the same changes apply
+    // in the window, and prefs.json is as it was read.
+    let mut s = on_calendar(testing::thread());
+    s.show_view(AppView::Chat);
+    let mut rt = shown(s);
+    let before = prefs_file(&rt);
+    tick_and_drag(&mut rt);
+    assert_eq!(rt.state.m.prefs.thread_panel_w, 360.0);
+    assert!(rt.state.m.prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()));
+    assert_eq!(prefs_file(&rt), before, "never written");
+}
+
+#[test]
+fn reminders_switched_back_on_in_the_settings_ring_again() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    s.m.prefs.meeting_reminders = false;
+    let list = fx::reminder_list(&s);
+    s.on_reminders(Ok(list));
+    let mut rt = shown(s);
+    let wait = |rt: &mut Runtime<Teams>, seconds: u32| {
+        for _ in 0..seconds {
+            rt.frame(1.0);
+        }
+        settle(rt);
+    };
+    wait(&mut rt, 31);
+    assert!(keys(&rt, "activity-card-meeting:").is_empty(), "off: none raised");
+    rt.update(|s, tx| s.flip(Toggle::MeetingReminders, tx));
+    assert!(rt.state.m.prefs.meeting_reminders);
+    wait(&mut rt, 31);
+    assert_eq!(keys(&rt, "activity-card-meeting:").len(), 2, "on: the two due ring");
 }

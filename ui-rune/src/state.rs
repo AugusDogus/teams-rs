@@ -239,7 +239,6 @@ impl Teams {
         let read_horizons = cache.load("read-horizons.json").unwrap_or_default();
         let compose = crate::composer::ComposeModel::from_cache(&cache);
         let emoji = crate::reactions::EmojiBook::from_cache(&cache);
-        let calendar = crate::calendar::CalModel::new(&prefs.shown_calendars);
         let mut s = Teams {
             m: Model {
                 me: Me::default(),
@@ -260,7 +259,7 @@ impl Teams {
                 activity: Default::default(),
                 follows: HashMap::new(),
                 folders: None,
-                calendar,
+                calendar: Default::default(),
                 reminders: Default::default(),
             },
             ui: WinUi {

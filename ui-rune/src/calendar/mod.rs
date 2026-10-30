@@ -6,7 +6,9 @@
 //! and menu, and the gestures on the grid. What it changes on the service
 //! (an answer to an invitation, an event moved, stretched or deleted, a new
 //! one) goes through the write gate, so an observer changes nothing; which
-//! calendars show is kept in memory, never in prefs.json.
+//! calendars show is prefs.json's `shown_calendars`, kept as the settings
+//! are (`Teams::prefs_changed`: saved by the live copy, else for the
+//! window's life).
 //!
 //! The grid's geometry, the lanes and the gestures as minutes are
 //! `teams_model::calendar`'s, which the GPUI app draws from too.
@@ -61,9 +63,6 @@ pub struct CalModel {
     pub shared: Vec<EventVm>,
     /// Every calendar Graph shows the user (theirs and shared ones).
     pub calendars: Vec<GraphCalendar>,
-    /// The shared calendars ticked to show: prefs.json's at first, then as
-    /// ticked here, for as long as the window lasts.
-    pub shown: Vec<String>,
     /// Events' attendees and full bodies by id, once asked for.
     pub details: HashMap<String, GraphEvent>,
     pub details_asked: HashSet<String>,
@@ -84,13 +83,6 @@ pub struct CalModel {
     pub categories: Option<Vec<(String, String)>>,
 }
 
-impl CalModel {
-    /// The calendar before anything has loaded: the shared calendars
-    /// prefs.json has ticked.
-    pub fn new(shown: &[String]) -> CalModel {
-        CalModel { shown: shown.to_vec(), ..CalModel::default() }
-    }
-}
 
 /// The wall clock the calendar reads: the system's in a window, a fixed
 /// moment that moves with the poll clock headless (tests, scenes), so a
@@ -390,7 +382,7 @@ impl Teams {
     /// The ticked shared calendars' events for load `generation`, asked for all at
     /// once; one that fails is left out.
     fn load_shared_calendars(&mut self, generation: u32, start: &str, end: &str) {
-        let wanted: Vec<GraphCalendar> = self.m.calendar.calendars.iter().filter(|c| !c.is_default_calendar && cal::calendar_shown(c, &self.m.calendar.shown)).cloned().collect();
+        let wanted: Vec<GraphCalendar> = self.m.calendar.calendars.iter().filter(|c| !c.is_default_calendar && cal::calendar_shown(c, &self.m.prefs.shown_calendars)).cloned().collect();
         if wanted.is_empty() {
             self.cal_loaded(generation, None, Some(Vec::new()));
             return;
@@ -454,14 +446,16 @@ impl Teams {
         self.m.media.show(crate::media::Region::Calendar, pics);
     }
 
-    /// Show or hide shared calendar `id` (the Calendars menu): kept in
-    /// memory only, and the days shown load again.
+    /// Show or hide shared calendar `id` (the Calendars menu), kept as a
+    /// setting is (the GPUI app's saves prefs.json), and the days shown
+    /// load again.
     pub fn toggle_calendar(&mut self, id: &str) {
         let Some(c) = self.m.calendar.calendars.iter().find(|c| c.id == id).cloned() else { return };
         if c.is_default_calendar {
             return;
         }
-        cal::toggle_shown(&mut self.m.calendar.shown, &c);
+        cal::toggle_shown(&mut self.m.prefs.shown_calendars, &c);
+        self.prefs_changed();
         self.load_calendar();
     }
 

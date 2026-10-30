@@ -155,7 +155,7 @@ pub fn shown(view: CalView) -> Teams {
     for (id, name) in [("fx-mira", "Mira Okafor"), ("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi")] {
         s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
     }
-    s.m.calendar.shown = vec!["fx-cal-eng".to_owned()];
+    s.m.prefs.shown_calendars = vec!["fx-cal-eng".to_owned()];
     s.ui.cal.view = view;
     s.show_view(teams_model::AppView::Calendar);
     s.load_calendar();

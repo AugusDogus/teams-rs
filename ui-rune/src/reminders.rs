@@ -94,6 +94,14 @@ impl Teams {
         self.ui.timers.arm(at, Timer::Reminders);
     }
 
+    /// Reminders turned back on in the settings: the day's are asked for
+    /// again, as the GPUI app's switch does, and the half minute's tick,
+    /// which stopped while they were off, runs again.
+    pub(crate) fn reminders_turned_on(&mut self) {
+        self.load_reminders();
+        self.arm_reminder_tick(rm::TICK.as_secs_f64());
+    }
+
     /// The half minute's tick: what has come due is raised, a snooze run
     /// out rings again, a meeting well under way leaves; the list is asked
     /// for again every ten minutes. Whether the stack changed.

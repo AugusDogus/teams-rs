@@ -212,6 +212,13 @@ impl Teams {
     pub fn drag_thread(&mut self, w0: f32, dx: f32, cap: Option<f32>) {
         self.ui.thread_w = SidePanel::Thread.dragged(w0, dx, cap);
     }
+
+    /// The panel's drag ended: its width is kept as a setting is, the
+    /// moment it ends (the GPUI app's `panel_resize_ended`).
+    pub fn thread_drag_ended(&mut self) {
+        self.m.prefs.thread_panel_w = self.ui.thread_w;
+        self.prefs_changed();
+    }
 }
 
 /// The chat view's area `area_w` wide: the main pane's transcript, with the
@@ -300,6 +307,6 @@ fn resize_handle(cap: Option<f32>) -> El {
             Phase::Down => d.data = s.ui.thread_w,
             Phase::Move => s.drag_thread(d.data, d.dx, cap),
             Phase::Up if d.cancelled() => s.ui.thread_w = d.data,
-            Phase::Up => {}
+            Phase::Up => s.thread_drag_ended(),
         })
 }

@@ -481,7 +481,7 @@ pub fn calendars_view(s: &Teams) -> El {
     let t = Look::current();
     let mut panel = menu::panel(&t).min_w(220.0);
     for c in &s.m.calendar.calendars {
-        let shown = cal::calendar_shown(c, &s.m.calendar.shown);
+        let shown = cal::calendar_shown(c, &s.m.prefs.shown_calendars);
         let owner = c.owner.as_ref().map(|o| o.name.clone()).unwrap_or_default();
         let mut tick = col().size(14.0, 14.0).radius(3.0).center().border(1.0, if shown { t.accent } else { t.border_strong });
         if shown {

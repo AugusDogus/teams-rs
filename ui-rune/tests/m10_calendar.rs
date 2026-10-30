@@ -357,14 +357,15 @@ fn blocking_out_empty_time_opens_a_new_event_for_it() {
 #[test]
 fn the_calendars_menu_ticks_shared_calendars_for_this_window_only() {
     let mut rt = shown(CalView::WorkWeek);
+    let file = rt.state.svc.cache.read("prefs.json").ok().flatten();
     tap(&mut rt, "cal-list");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::CalendarsMenu));
     let generation = rt.state.m.calendar.load_gen;
     tap(&mut rt, "cal-pick-fx-cal-hol");
     settle(&mut rt);
-    assert!(rt.state.m.calendar.shown.contains(&"fx-cal-hol".to_owned()));
-    assert!(rt.state.m.prefs.shown_calendars.is_empty(), "prefs as read, never written");
+    assert!(rt.state.m.prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()));
+    assert_eq!(rt.state.svc.cache.read("prefs.json").ok().flatten(), file, "an offline window's prefs.json as read, never written");
     assert_eq!(rt.state.m.calendar.load_gen, generation + 1, "the days load again");
     // The default calendar can't be unticked.
     tap(&mut rt, "cal-pick-fx-cal-default");

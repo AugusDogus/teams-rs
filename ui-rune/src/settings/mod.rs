@@ -387,7 +387,8 @@ impl Teams {
 
     /// Flip `toggle`, with the GPUI app's effect where this copy has it:
     /// read receipts back on mark the open chat read, always-active is
-    /// told to the service at once (the live copy), the composer restyles.
+    /// told to the service at once (the live copy), the composer restyles,
+    /// meeting reminders back on are asked for again.
     /// Streamer mode isn't drawn by this copy, and the MCP server is
     /// teams-client's, so an observer's switch for it stays.
     pub fn flip(&mut self, toggle: Toggle, tx: &mut Tx) {
@@ -419,6 +420,7 @@ impl Teams {
             }
             Toggle::AlwaysActive => self.report_activity(true),
             Toggle::RichText => self.set_composer_rich_text(on),
+            Toggle::MeetingReminders if on => self.reminders_turned_on(),
             _ => {}
         }
         self.prefs_changed();

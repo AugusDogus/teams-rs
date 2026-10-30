@@ -121,6 +121,13 @@ impl Teams {
         self.ui.shell.sidebar_w = SidePanel::Sidebar.dragged(w0, dx, None);
     }
 
+    /// The sidebar's drag ended: its width is kept as a setting is, the
+    /// moment it ends (the GPUI app's `panel_resize_ended`).
+    pub fn sidebar_drag_ended(&mut self) {
+        self.m.prefs.sidebar_w = self.ui.shell.sidebar_w;
+        self.prefs_changed();
+    }
+
     /// Open conversation `id` from the sidebar (a click, the filter's
     /// Enter, Alt+Up/Down): the chat view shows it.
     pub fn open_from_sidebar(&mut self, id: &str, tx: &mut Tx) {

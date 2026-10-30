@@ -74,7 +74,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
 }
 
 /// The strip along the sidebar's edge that drags it, between the GPUI
-/// app's limits; the width lasts as long as the window.
+/// app's limits; the width is kept when the drag ends.
 pub(crate) fn resize_handle(width: f32) -> El {
     el().key("sidebar-resize")
         .w(8.0)
@@ -84,7 +84,7 @@ pub(crate) fn resize_handle(width: f32) -> El {
             Phase::Down => d.data = s.ui.shell.sidebar_w,
             Phase::Move => s.drag_sidebar(d.data, d.dx),
             Phase::Up if d.cancelled() => s.ui.shell.sidebar_w = d.data,
-            Phase::Up => {}
+            Phase::Up => s.sidebar_drag_ended(),
         })
 }
 
