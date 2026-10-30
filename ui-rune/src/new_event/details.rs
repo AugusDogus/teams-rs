@@ -3,7 +3,7 @@
 //! the toolbar, the form beside the day's preview, and the description.
 
 use chrono::Duration;
-use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, auto_grow, col, el, icon, row, text, text_input};
 use teams_core::api::models::Person;
 use teams_model::calendar::{format_hour, minutes_into};
 use teams_model::new_event::{EventPicker, EventView, NewEventDraft, PREVIEW_SLOT_H, Repeat, Standing};
@@ -13,7 +13,7 @@ use crate::avatar;
 use crate::calendar::ts;
 use crate::icons;
 use crate::layers::Layer;
-use crate::look::Look;
+use crate::look::{self, Look};
 use crate::media::Pic;
 use crate::menu;
 use crate::state::Teams;
@@ -90,6 +90,7 @@ pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
         .items_center()
         .radius(6.0)
         .fill(t.accent)
+        .hover(look::faded(t.raised, 0.9))
         .opacity(if form.sending { 0.6 } else { 1.0 })
         .cursor(Cursor::Pointer)
         .child(icon(if invites { &icons::SEND } else { &icons::SAVE }, 15.0).color(Color::WHITE))
@@ -314,12 +315,14 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     let description = text_input(&s.ui.new_event.body, ts(14.0, 400.0))
         .key("ev-body")
         .w_full()
-        .min_h(184.0)
         .color(t.text)
         .placeholder("Type details for this new meeting", t.tertiary)
         .caret(t.text, t.selection)
         .on_edit(|s: &mut Teams| &mut s.ui.new_event.body)
         .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx));
+    // Five lines, growing to twenty, then scrolling inside (the GPUI app's
+    // `auto_grow(5, 20)`).
+    let description = auto_grow(description, 5, 20);
     let details = row()
         .w_full()
         .radius(8.0)

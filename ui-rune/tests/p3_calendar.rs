@@ -210,3 +210,29 @@ fn the_reminders_setting_says_it_is_a_card_in_the_stack() {
     assert!(line.contains("sidebar") && line.contains("Snooze") && line.contains("No desktop notification"), "{line}");
     assert!(!texts.iter().any(|t| t.starts_with("A desktop notification when a meeting")), "the GPUI app's stale words");
 }
+
+#[test]
+fn the_new_events_description_grows_from_five_lines_to_twenty_then_scrolls() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::new_event(&mut s);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    // The field's viewport, which auto_grow sizes.
+    let height = |rt: &Runtime<Teams>| {
+        let field = element(rt, "ev-body").path;
+        let viewport = field.rsplit_once('/').map(|(p, _)| p.to_owned()).unwrap_or_default();
+        rt.elements().into_iter().find(|e| e.path == viewport).map_or(0.0, |e| e.rect[3])
+    };
+    let lines = |n: usize| (1..=n).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let empty = height(&rt);
+    assert!(empty > 0.0);
+    rt.update(|s, _| s.ui.new_event.body.replace_text(&lines(3)));
+    settle(&mut rt);
+    assert!((height(&rt) - empty).abs() < 0.5, "three lines: still five tall");
+    rt.update(|s, _| s.ui.new_event.body.replace_text(&lines(10)));
+    settle(&mut rt);
+    assert!((height(&rt) - empty * 2.0).abs() < 1.0, "ten lines: ten tall, {} for {empty}", height(&rt));
+    rt.update(|s, _| s.ui.new_event.body.replace_text(&lines(40)));
+    settle(&mut rt);
+    assert!((height(&rt) - empty * 4.0).abs() < 1.0, "forty lines: twenty tall, {} for {empty}", height(&rt));
+}

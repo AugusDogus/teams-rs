@@ -89,6 +89,14 @@ pub fn color(c: Rgba) -> Color {
     Color { r: d(c.r), g: d(c.g), b: d(c.b), a: c.a }
 }
 
+/// The hover or press overlay that shows an element at `opacity` over
+/// `ground`, what it sits on (rune's hover and press draw over the fill,
+/// where the GPUI app fades the element: `.hover(|d| d.opacity(0.9))` is
+/// `.hover(look::faded(ground, 0.9))`).
+pub fn faded(ground: Color, opacity: f32) -> Color {
+    ground.alpha(ground.a * (1.0 - opacity).clamp(0.0, 1.0))
+}
+
 /// The disc behind a person's or chat's initials, and the initials' colour
 /// (the GPUI app's `avatar_colors`): a hue of its own per key.
 pub fn avatar(seed: &str) -> (Color, Color) {

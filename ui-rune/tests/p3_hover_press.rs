@@ -177,3 +177,41 @@ fn a_recorded_lines_time_turns_accent_under_the_pointer() {
     assert!(element(&rt, "rec-seek-0").hover > 0.99, "the line's name and time answer the pointer");
     assert_ne!(paint(&rt, "rec-seek-0"), rest, "its time lit");
 }
+
+/// The fills drawn inside `rect`.
+fn paint_in(rt: &Runtime<Teams>, [x, y, w, h]: [f32; 4]) -> Vec<[f32; 4]> {
+    let inside = |r: [f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] + r[2] <= x + w + 0.5 && r[1] + r[3] <= y + h + 0.5;
+    rt.instances.iter().filter(|i| inside(i.rect)).map(|i| i.fill).collect()
+}
+
+#[test]
+fn new_brightens_its_words_under_the_pointer() {
+    let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
+    settle(&mut rt);
+    let button = element(&rt, "cal-new");
+    let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", button.path)) && e.text.as_deref() == Some("New")).map(|e| e.rect).unwrap_or_default();
+    let rest = paint_in(&rt, words);
+    assert!(!rest.is_empty(), "its words drawn");
+    hover(&mut rt, "cal-new");
+    assert_ne!(paint_in(&rt, words), rest, "brighter under the pointer");
+}
+
+#[test]
+fn send_and_join_fade_under_the_pointer() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::new_event(&mut s);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let rest = paint(&rt, "ev-send");
+    hover(&mut rt, "ev-send");
+    assert_ne!(paint(&rt, "ev-send"), rest, "Send fades under the pointer");
+
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::activity_alerts(&mut s);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let join = "alert-join-fx-ev-pairing";
+    let rest = paint(&rt, join);
+    hover(&mut rt, join);
+    assert_ne!(paint(&rt, join), rest, "Join fades under the pointer");
+}

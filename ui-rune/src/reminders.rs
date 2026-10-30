@@ -269,7 +269,8 @@ impl Teams {
 pub(crate) fn pill(key: String, label: &str, glyph: &'static rune::Icon, accent: bool, t: &Look) -> El {
     let (bg, fg) = if accent { (t.accent, Color::WHITE) } else { (t.raised, t.secondary) };
     let p = row().key(key).h(26.0).px(8.0).gap(5.0).items_center().radius(6.0).fill(bg).cursor(Cursor::Pointer).child(icon(glyph, 12.0).color(fg)).child(text(label.to_owned()).font(ts(11.5, 600.0)).color(fg));
-    if accent { p } else { p.hover(t.sidebar_item) }
+    // Join fades to 0.9 under the pointer, over the card or row it is on.
+    if accent { p.hover(look::faded(t.raised, 0.9)) } else { p.hover(t.sidebar_item) }
 }
 
 /// A reminder's Snooze button, keyed `key`: a press notes the window

@@ -64,9 +64,11 @@ pub fn controls(s: &Teams, t: &Look) -> El {
         .gap(4.0)
         .items_center()
         .hover(t.sidebar_item)
+        .hover_group()
         .cursor(Cursor::Pointer)
         .child(icon(&icons::PLUS, 13.0).color(t.secondary))
-        .child(text("New").font(ts(12.5, 400.0)).color(t.secondary))
+        // Its words brighten under the pointer, the glyph as it was.
+        .child(text("New").font(ts(12.5, 400.0)).color(t.secondary).group_color(t.text))
         .on_press(|s: &mut Teams| s.open_new_event());
     let list = (!s.m.read().calendar.calendars.is_empty()).then(|| {
         let b = col()
