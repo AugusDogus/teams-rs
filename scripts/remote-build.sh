@@ -9,7 +9,7 @@
 #   scripts/remote-build.sh --bin api-probe  # debug build of one binary
 #   scripts/remote-build.sh --rune           # the rune app (ui-rune/), release
 #   scripts/remote-build.sh --rune test      # its tests
-#   scripts/remote-build.sh --rune test --features calls   # with calls
+#   scripts/remote-build.sh --rune test --no-default-features   # without calls
 #   scripts/remote-build.sh --rune update -p ort --precise 2.0.0-rc.13
 #                                            # cargo update there; the
 #                                            # lockfile comes back

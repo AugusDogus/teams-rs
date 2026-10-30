@@ -38,12 +38,15 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs"] }
 uuid = { version = "1", features = ["v4"] }
 # Calls and their media (teams-call: signalling, WebRTC media, the camera,
 # the screen and audio, the video player, the calls recorded on this
-# computer and their transcripts), behind `calls`: without it the window
-# shows calls (a meeting's Join, a person's Call) and joins none, and links
-# none of ONNX Runtime, whisper or the media stack.
+# computer and their transcripts), behind `calls`, on by default. A build
+# with --no-default-features shows calls (a meeting's Join, a person's
+# Call) and joins none, plays no video, and links none of ONNX Runtime,
+# whisper or the media stack: about 66 MB against 162 MB, with no Dawn
+# (libwebgpu_dawn.so, 12 MB) beside it to ship.
 teams-call = { path = "../crates/call", optional = true }
 
 [features]
+default = ["calls"]
 # Calls, their recordings and video playback (teams-call).
 calls = ["dep:teams-call"]
 
