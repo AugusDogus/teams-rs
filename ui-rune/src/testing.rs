@@ -20,8 +20,17 @@ pub fn runtime(state: Teams) -> Runtime<Teams> {
 
 /// [`runtime`] on a system whose appearance is dark or not.
 pub fn runtime_with(state: Teams, system_dark: bool) -> Runtime<Teams> {
+    runtime_at(state, crate::spec().size, system_dark)
+}
+
+/// [`runtime`] in a window `size` points big.
+pub fn runtime_sized(state: Teams, size: (f32, f32)) -> Runtime<Teams> {
+    runtime_at(state, size, true)
+}
+
+fn runtime_at(state: Teams, size: (f32, f32), system_dark: bool) -> Runtime<Teams> {
     let spec = crate::spec();
-    let mut rt = Runtime::with_text(state, spec.view, spec.size, Env::new(system_dark, 1.0), TextSystem::new(spec.fonts, spec.families));
+    let mut rt = Runtime::with_text(state, spec.view, size, Env::new(system_dark, 1.0), TextSystem::new(spec.fonts, spec.families));
     rt.poll = spec.poll;
     rt.on_key = spec.on_key;
     rt.set_srgb_blend(true);

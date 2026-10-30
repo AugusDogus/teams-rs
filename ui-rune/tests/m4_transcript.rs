@@ -105,18 +105,35 @@ fn the_new_messages_line_is_over_the_first_unread_message_from_someone_else() {
 }
 
 #[test]
-fn a_chat_opened_unread_lands_on_its_first_unread_message_with_context_above() {
+fn a_jump_lands_on_its_message_with_context_above_and_flashes_it() {
     let mut s = showcase();
-    s.jump_to_first_unread(Pane::Main);
-    let rt = shown(s);
+    s.jump_to_message(Pane::Main, TOMAS);
+    let mut rt = testing::runtime(s);
+    // Revealed, placed, then lit for a frame.
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
     let viewport = element(&rt, "transcript").rect;
     let row = element(&rt, &format!("m-{TOMAS}")).rect;
     assert!((row[1] - viewport[1] - teams_rune::JUMP_CONTEXT).abs() < 1.0, "48 pt under the top: {row:?} in {viewport:?}");
     assert!(!rt.state.jumping(Pane::Main));
+    let flash = |rt: &Runtime<Teams>| row_elements(rt, TOMAS).into_iter().find(|e| e.key.as_deref() == Some("flash"));
+    let lit = flash(&rt).unwrap_or_else(|| panic!("no flash over the bubble"));
+    assert!(same(lit.fill, model::Theme::dark().accent.with_alpha(0.35)), "the accent at 35%");
+    // Fading over 1.6 s, then gone.
+    rt.frame(0.8);
+    let fading = flash(&rt).map(|e| e.opacity).unwrap_or(0.0);
+    assert!(fading > 0.2 && fading < 0.8, "half faded: {fading}");
+    rt.frame(1.0);
+    settle(&mut rt);
+    assert!(flash(&rt).is_none(), "faded away");
+    assert!(rt.state.ui.transcript.flash[0].is_none(), "and its timer took it away");
+    // Only its bubble flashed.
+    assert!(row_elements(&rt, LENA_SUBJECT).iter().all(|e| e.key.as_deref() != Some("flash")));
 }
 
 #[test]
-fn tapping_an_unread_chat_in_the_sidebar_lands_on_where_it_was_read_to() {
+fn tapping_an_unread_chat_in_the_sidebar_lands_on_its_newest_under_the_new_messages_line() {
     let chat = "19:fx-me_fx-mira@unq.gbl.spaces";
     let mut s = testing::fixtures();
     // Read up to its third message.
@@ -132,14 +149,39 @@ fn tapping_an_unread_chat_in_the_sidebar_lands_on_where_it_was_read_to() {
     let conv = rt.state.m.panes[0].conv.as_ref().map(|c| (c.unread_after, c.messages().iter().find(|m| !m.from_me && m.id.parse::<i64>().ok() > read_to).map(|m| m.id.clone())));
     let Some((after, Some(first))) = conv else { panic!("no unread message from someone else") };
     assert_eq!(after, read_to);
-    assert!(row_elements(&rt, &first).iter().any(|e| e.key.as_deref() == Some("new-messages")));
+    // At its newest, as the GPUI app opens every chat, with no jump.
+    assert!(!rt.state.jumping(Pane::Main));
     let viewport = element(&rt, "transcript").rect;
-    let row = element(&rt, &format!("m-{first}")).rect;
     let content = element(&rt, "messages").rect;
-    let at_end = (content[1] + content[3] - viewport[1] - viewport[3]).abs() < 1.0;
-    // On it with context above, unless the end of the chat stops it short.
-    assert!((row[1] - viewport[1] - teams_rune::JUMP_CONTEXT).abs() < 1.0 || at_end, "{row:?} in {viewport:?}");
-    assert!(row[1] >= viewport[1] && row[1] < viewport[1] + viewport[3], "in view: {row:?} in {viewport:?}");
+    assert!((content[1] + content[3] - viewport[1] - viewport[3]).abs() < 1.0, "at the bottom: {content:?} in {viewport:?}");
+    // The line over the first unread one is there to scroll up to.
+    reveal(&mut rt, &first);
+    assert!(row_elements(&rt, &first).iter().any(|e| e.key.as_deref() == Some("new-messages")));
+}
+
+#[test]
+fn the_open_chats_row_tapped_again_leaves_the_reader_where_they_are() {
+    let mut rt = shown(testing::fixtures());
+    let chat = "19:fx-me_fx-mira@unq.gbl.spaces";
+    tap(&mut rt, &format!("c-{chat}"));
+    settle(&mut rt);
+    let (x, y) = rt.find("transcript").unwrap_or_default();
+    for _ in 0..6 {
+        rt.wheel(x, y, 200.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let before = element(&rt, "messages").rect[1];
+    let viewport = element(&rt, "transcript").rect;
+    assert!(before + element(&rt, "messages").rect[3] > viewport[1] + viewport[3] + 100.0, "scrolled up into the history");
+    tap(&mut rt, &format!("c-{chat}"));
+    settle(&mut rt);
+    assert_eq!(element(&rt, "messages").rect[1], before, "the reading position kept");
+    // The filter's Enter and Alt+Up/Down open through the same call, on
+    // the open chat when it is the one they land on.
+    rt.update(|s, tx| s.open_from_sidebar(chat, tx));
+    settle(&mut rt);
+    assert_eq!(element(&rt, "messages").rect[1], before);
 }
 
 #[test]
@@ -189,7 +231,7 @@ fn the_typing_line_names_who_types_until_they_send() {
 }
 
 #[test]
-fn links_open_their_chat_here_and_anything_else_outside() {
+fn a_channel_link_opens_here_and_anything_else_outside() {
     let mut rt = shown(showcase());
     let channel = "19:fx-eng-general@thread.tacv2";
     rt.update(|s, tx| s.open_link(&format!("https://teams.microsoft.com/l/channel/{}/General?groupId=fx", channel.replace(':', "%3a").replace('@', "%40")), tx));
@@ -197,11 +239,18 @@ fn links_open_their_chat_here_and_anything_else_outside() {
     assert_eq!(rt.state.open_id(Pane::Main), Some(channel), "a channel in the sidebar opens here");
     assert!(rt.take_url_requests().is_empty());
     let meeting = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx%40thread.v2/0";
+    // A chat in the sidebar, and a message in it: the browser, as in the
+    // GPUI app.
+    let chat = "https://teams.microsoft.com/l/chat/19:fx-me_fx-mira@unq.gbl.spaces/conversations";
+    let message = "https://teams.microsoft.com/l/message/19%3Afx-me_fx-mira%40unq.gbl.spaces/1793242020025";
     rt.update(|s, tx| s.open_link(meeting, tx));
     rt.update(|s, tx| s.open_link("mention:0", tx));
     rt.update(|s, tx| s.open_link("https://example.com/build/42", tx));
+    rt.update(|s, tx| s.open_link(chat, tx));
+    rt.update(|s, tx| s.open_link(message, tx));
     settle(&mut rt);
-    assert_eq!(rt.take_url_requests(), vec![meeting.to_owned(), "https://example.com/build/42".to_owned()]);
+    assert_eq!(rt.take_url_requests(), vec![meeting.to_owned(), "https://example.com/build/42".to_owned(), chat.to_owned(), message.to_owned()]);
+    assert_eq!(rt.state.open_id(Pane::Main), Some(channel), "still the channel");
 }
 
 #[test]
@@ -216,6 +265,10 @@ fn reactions_replies_and_files_are_drawn_read_only() {
     reveal(&mut rt, "1761664500000");
     let texts: Vec<String> = row_elements(&rt, "1761664500000").into_iter().filter_map(|e| e.text).collect();
     assert!(texts.iter().any(|t| t == "avatar-sizes.fig") && texts.iter().any(|t| t == "FIG") && texts.iter().any(|t| t == "[Image]"), "{texts:?}");
+    // The picture not come: a blank box, its label there unseen for a
+    // selection, as the GPUI app's box stays blank.
+    let label = text_in(&rt, "1761664500000", "i0");
+    assert_eq!(label.text_color.map(|c| c.a), Some(0.0), "{label:?}");
 }
 
 /// Cmd+C (Ctrl+C here), as a person copies.
@@ -341,6 +394,30 @@ fn a_selection_inside_one_message_copies_just_what_is_selected() {
 }
 
 #[test]
+fn a_selection_inside_a_table_copies_each_row_on_its_line() {
+    let mut rt = shown(showcase());
+    reveal(&mut rt, MIRA_TABLE);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    // From inside "Step" in the header row…
+    rt.update(|_, tx| tx.select_text(format!("m-{MIRA_TABLE}/tr:b0.0.0/b0.1"), 1..4));
+    rt.frame(1.0 / 60.0);
+    // …to the end of "Mira" in the next, shift-clicked.
+    let end = text_in(&rt, MIRA_TABLE, "b0.5").rect;
+    let (x, y) = (end[0] + end[2] - 0.5, end[1] + end[3] * 0.5);
+    rt.physical_input(PhysicalInput::Modifiers(Mods { shift: true, ..Mods::default() }));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    rt.frame(1.0 / 60.0);
+    copy(&mut rt);
+    // A row's cells on one line between spaces, as the GPUI app's plain
+    // copy of a table.
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("tep Owner Status\nFreeze branch Mira"));
+}
+
+#[test]
 fn select_all_copies_every_message_headed_once_in_order() {
     let mut rt = shown(showcase());
     let clipboard = rune::clipboard::memory();
@@ -411,11 +488,21 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         assert!(same(text_color(&rt, MINE_REPLY, "b0.0"), theme.message_text), "{case}: our text");
         assert!(matches!(fills(&rt, MINE_REPLY, 8.0).as_slice(), [f] if same(*f, theme.inset)), "{case}: the reply card");
         assert!(same(text_color(&rt, MINE_REPLY, "q"), theme.text_secondary), "{case}: the quoted text");
-        // A table's header row, a quote's ground, a reaction chip.
+        // A table on gpui-component's table colours for the appearance
+        // (the GPUI app sets none of them), a quote's ground, a rule, a
+        // reaction chip.
         reveal(&mut rt, MIRA_TABLE);
-        assert!(row_elements(&rt, MIRA_TABLE).iter().any(|e| same(e.fill, theme.overlay)), "{case}: the table's header");
+        let alpha = |hex: u32, a: u32| Rgba::hex(hex).with_alpha(a as f32 / 255.0);
+        let (ground, head, head_text) =
+            if theme.is_dark { (Rgba::hex(0x0a0a0a), alpha(0x171717, 0x66), Rgba::hex(0x525252)) } else { (Rgba::hex(0xffffff), Rgba::hex(0xfafafa), Rgba::hex(0x737373)) };
+        assert!(matches!(fills(&rt, MIRA_TABLE, 6.0).as_slice(), [f] if same(*f, ground)), "{case}: the table's ground");
+        assert!(row_elements(&rt, MIRA_TABLE).iter().any(|e| same(e.fill, head)), "{case}: the table's header");
+        let step = row_elements(&rt, MIRA_TABLE).into_iter().find(|e| e.text.as_deref() == Some("Step")).and_then(|e| e.text_color).unwrap_or_default();
+        assert!(same(step, head_text), "{case}: the header's text");
         reveal(&mut rt, TOMAS);
         assert!(matches!(fills(&rt, TOMAS, 4.0).as_slice(), [f] if same(*f, theme.overlay)), "{case}: the quote");
+        let rule = row_elements(&rt, TOMAS).into_iter().find(|e| e.rect[3] == 2.0).map(|e| e.fill).unwrap_or_default();
+        assert!(same(rule, theme.border), "{case}: the rule");
         reveal(&mut rt, FIRST);
         let chips = fills(&rt, FIRST, 10.0);
         assert!(!chips.is_empty() && chips.iter().all(|f| same(*f, theme.sidebar_item_background)), "{case}: the reactions");

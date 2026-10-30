@@ -14,6 +14,7 @@ use teams_model::vm::day_label;
 
 use super::body::{self, image_only};
 use super::parts::{self, NAME, TIME};
+use super::receipts;
 use crate::look::Look;
 use crate::media::{Media, Pic, message_pictures};
 use crate::state::{Pane, Teams};
@@ -77,6 +78,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     // had.
     let media = &s.m.media;
     let pictures: Vec<_> = message_pictures(m).iter().map(|p| (media.picture(p), media.missing(p))).collect();
+    let flash = s.flash_of(pane, &m.id);
+    let receipt = if m.from_me { s.receipt_shown(pane, i) } else { Default::default() };
     // Everything the row draws comes from these, so they are its version
     // (the look's too: a theme changed redraws it).
     let version = (
@@ -89,6 +92,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         &s.m.me.id,
         t.rev,
         pictures,
+        flash,
+        &receipt,
     );
     memo(key, version, || {
         let mut c = col().w_full().items_center().arrives_whole();
@@ -98,12 +103,13 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         if above.unread {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent, "new-messages")));
         }
-        c.child(col().w_full().max_w(MAX_W).child(message(s, m, replies, &t)))
+        c.child(col().w_full().max_w(MAX_W).child(message(s, pane, m, replies, flash, &receipt, &t)))
     })
 }
 
-/// The message itself.
-fn message(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
+/// The message itself, its bubble under a jump's `flash` (lit or fading)
+/// when it has one, ours with its `receipt` beside its time.
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, t: &Look) -> El {
     let names = &s.m.sidebar.names;
     if let Some(call) = &m.call_event {
         return parts::call_line(m, call, t);
@@ -115,19 +121,33 @@ fn message(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
     let mut content = col().gap(6.0);
     content = if own { content.items_end() } else { content.items_start() };
     let media = &s.m.media;
+    // A bubble the width of the column (a list, a table, code): the
+    // column and what holds the bubble are given widths, so it takes 560
+    // pt, or the column's width when that is narrower.
+    let mut wide = false;
     if image_only(m) {
         content = content.child(body::bare_pictures(m, media, t));
     } else if let Some(key) = &m.standalone_emoji {
         content = content.child(lone_emoji(m, key, media, t));
     } else {
-        content = content.child(bubble(m, media, t));
+        wide = crate::html_view::wide(&m.html);
+        content = content.child(bubble(m, wide, flash, media, t));
+    }
+    if wide {
+        content = content.w_full();
     }
     let root = m.thread_root.as_deref() == Some(m.id.as_str());
     let reactions = (!m.reactions.is_empty()).then(|| parts::reactions(m, media, t));
     let pill = root.then(|| parts::thread_pill(replies, t));
     let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
     if own {
-        let mut c = col().pt(12.0).max_w(BUBBLE_W).items_end().gap(2.0);
+        // Narrower than the bubble's cap in a narrow transcript, as the
+        // GPUI app's column shrinks (`min_w_0`, `max_w_full`), rather than
+        // running off the left edge.
+        let mut c = col().pt(12.0).max_w(BUBBLE_W).shrink().items_end().gap(2.0);
+        if wide {
+            c = c.w(BUBBLE_W);
+        }
         if let Some(f) = forwarded {
             c = c.child(f);
         }
@@ -138,7 +158,8 @@ fn message(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
         if let Some(p) = pill {
             c = c.child(p);
         }
-        c = c.child(text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.selection));
+        let time = text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.selection);
+        c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
         return row().w_full().justify_end().child(c);
     }
     let picture = m.sender_id.as_ref().and_then(|id| media.picture(&Pic::Avatar(id.clone())));
@@ -182,11 +203,15 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
     }
 }
 
-/// The bubble: the quoted reply, the subject, the body, files.
-fn bubble(m: &MessageVm, media: &Media, t: &Look) -> El {
+/// The bubble: the quoted reply, the subject, the body, files. A `wide`
+/// one fills what holds it (at most 560 pt, as the GPUI app's
+/// `w(560).max_w_full()`); the rest are as wide as their content, to 560.
+fn bubble(m: &MessageVm, wide: bool, flash: Option<bool>, media: &Media, t: &Look) -> El {
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
-    let mut b = col().radius(12.0);
-    b = if crate::html_view::wide(&m.html) { b.w(BUBBLE_W) } else { b.max_w(BUBBLE_W) };
+    let mut b = col().radius(12.0).max_w(BUBBLE_W);
+    if wide {
+        b = b.w_full();
+    }
     if m.recording.is_none() {
         b = b.fill(fill).px(12.0).py(8.0);
     }
@@ -202,6 +227,10 @@ fn bubble(m: &MessageVm, media: &Media, t: &Look) -> El {
     };
     for file in &m.files {
         b = b.child(parts::file_chip(file, t));
+    }
+    // Last, so it washes over what the bubble holds.
+    if let Some(lit) = flash {
+        b = b.child(super::jump::flash_overlay(lit, t));
     }
     b
 }

@@ -90,11 +90,34 @@ fn message_of(path: &str) -> Option<&str> {
     path.split('/').find_map(|seg| seg.strip_prefix("m-"))
 }
 
-/// The texts of one participant, run together.
+/// The table row a text's path runs through, when it is a table's cell
+/// (`html_view`'s rows are keyed `tr:…`).
+fn table_row_of(path: &str) -> Option<&str> {
+    path.split('/').find(|seg| seg.starts_with(crate::html_view::TABLE_ROW))
+}
+
+/// The texts of one participant, run together: each selected text, and
+/// the table row it is a cell of.
 struct Run<'a> {
     at: Option<(&'a str, Part)>,
-    selected: Vec<&'a str>,
+    selected: Vec<(&'a str, Option<&'a str>)>,
     whole: bool,
+}
+
+impl Run<'_> {
+    /// The selected texts one per line, the cells of a table's row on one
+    /// line between spaces, as the renderer's plain copy joins them.
+    fn text(&self) -> String {
+        let mut out = String::new();
+        for (i, (text, row)) in self.selected.iter().enumerate() {
+            if i > 0 {
+                let same_row = row.is_some() && *row == self.selected[i - 1].1;
+                out.push(if same_row { ' ' } else { '\n' });
+            }
+            out.push_str(text);
+        }
+        out
+    }
 }
 
 /// The clipboard's text for `sel`, or `None` to copy it as drawn (a
@@ -110,7 +133,7 @@ pub fn copy(book: &CopyBook, sel: &TextSelection) -> Option<String> {
         let Some(run) = runs.last_mut() else { continue };
         run.whole &= t.is_whole();
         if t.is_selected() {
-            run.selected.push(t.text());
+            run.selected.push((t.text(), table_row_of(t.path())));
         }
     }
     runs.retain(|r| !r.selected.is_empty());
@@ -122,7 +145,7 @@ pub fn copy(book: &CopyBook, sel: &TextSelection) -> Option<String> {
 }
 
 fn piece(book: &CopyBook, run: &Run) -> CopyPiece {
-    let text = run.selected.join("\n");
+    let text = run.text();
     let Some((m, part)) = run.at.and_then(|(id, part)| Some((book.message(id)?, part))) else {
         return CopyPiece { text, spanning: None, whole: run.whole, heading: None, heading_row: false };
     };
@@ -162,5 +185,7 @@ mod tests {
         assert_eq!(part_of("day"), None);
         assert_eq!(message_of("messages/m-17/#0/#2/b0.1"), Some("17"));
         assert_eq!(message_of("#3/b0.1"), None);
+        assert_eq!(table_row_of("messages/m-17/#0/#2/tr:b0.0.1/#0/b0.4"), Some("tr:b0.0.1"));
+        assert_eq!(table_row_of("messages/m-17/#0/#2/b0.1"), None);
     }
 }

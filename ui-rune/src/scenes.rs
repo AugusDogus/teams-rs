@@ -75,10 +75,11 @@ pub fn showcase() -> Teams {
     s
 }
 
-/// [`showcase`] signed in, as a window shows it once pictures and presence
-/// have come: synthetic portraits for most of its people (Ada, Kenji and
-/// the rest keep their initials, as people without a picture do), its two
-/// pictures, the lone emoji's art, and presence on a few.
+/// [`showcase`] signed in, as a window shows it once pictures, presence
+/// and receipts have come: synthetic portraits for most of its people
+/// (Ada, Kenji and the rest keep their initials, as people without a
+/// picture do), its two pictures, the lone emoji's art, presence on a few,
+/// and our messages read up to the first of them.
 pub fn pictures() -> Teams {
     use crate::fixture_art::{emoji, landscape, portrait};
     use crate::media::Pic;
@@ -95,6 +96,9 @@ pub fn pictures() -> Teams {
         s.m.people.presence.insert(id.to_owned(), availability.to_owned());
     }
     s.m.people.mine = Some("Available".to_owned());
+    if let Some(conv) = s.m.panes[Pane::Main.ix()].conv.as_mut() {
+        conv.reads.until = Some(1_761_577_800_000);
+    }
     s.m.media.wait_decoding();
     s.take_decoded_pictures();
     s
@@ -133,10 +137,11 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.ui.shell.collapsed = true;
     }),
     ("showcase", |s| *s = showcase()),
-    // Landed where the unread messages begin, and on the first message.
+    // Jumped to where the unread messages begin (as a forward's header
+    // jumps to its original), and to the first message.
     ("showcase-unread", |s| {
         *s = showcase();
-        s.jump_to_first_unread(Pane::Main);
+        s.jump_to_message(Pane::Main, "1761663900000");
     }),
     ("showcase-top", |s| {
         *s = showcase();

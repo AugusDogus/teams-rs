@@ -51,7 +51,7 @@ pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Side
 pub use status::{Link, Status};
 pub use sync::{ConvNet, Fetch, Older, SyncState};
 pub use timers::{Clock, Timer, Timers};
-pub use transcript::{CopyBook, JUMP_CONTEXT, Jump, TranscriptUi, Typing};
+pub use transcript::{CopyBook, FLASH, Flash, JUMP_CONTEXT, Jump, Reads, Receipt, TranscriptUi, Typing, receipt};
 
 /// The window's title.
 pub const TITLE: &str = "Microsoft Teams (rune)";
@@ -61,10 +61,10 @@ pub const TITLE: &str = "Microsoft Teams (rune)";
 pub const LOG_TARGETS: &[&str] = &["teams_rune", "teams_core", "teams_call", "teams_model", "teams_desktop", "teams_mcp"];
 
 /// The UI font when fontconfig names no system font ([`fonts::ui_font`])
-/// and the monospace one (the system's, `ui-monospace`), each with Noto
-/// Color Emoji named next: rune's own fallback list puts DejaVu Sans ahead
-/// of the colour font, which would draw bare emoji such as 😂 or ☕ in
-/// monochrome.
+/// and the monospace one when the code font has no files to read (the
+/// system's, `ui-monospace`), each with Noto Color Emoji named next:
+/// rune's own fallback list puts DejaVu Sans ahead of the colour font,
+/// which would draw bare emoji such as 😂 or ☕ in monochrome.
 const FAMILIES: (&str, &str) = ("Inter, Noto Color Emoji", "ui-monospace, Noto Color Emoji");
 
 /// The window's first state offline: the GPUI app's cache, read only, with
@@ -88,8 +88,25 @@ fn open_at_start() -> Option<String> {
     std::env::var("TEAMS_OPEN").ok().filter(|id| !id.is_empty())
 }
 
+/// The window's spec with the fonts the GPUI app's defaults choose
+/// (tests, which read no prefs).
 fn spec() -> rune::AppSpec<Teams> {
-    let font = fonts::ui_font();
+    spec_with(&fonts::Chosen::default())
+}
+
+/// The window's spec with the fonts chosen in the GPUI app's prefs.json,
+/// read for them alone (a scene reads nothing: the defaults).
+fn app_spec() -> rune::AppSpec<Teams> {
+    let chosen = if rune::tooling::Args::parse().scene.is_some() {
+        fonts::Chosen::default()
+    } else {
+        Cache::Disk(teams_core::store::cache_root()).load::<Prefs>("prefs.json").map(|p| fonts::Chosen::of(&p)).unwrap_or_default()
+    };
+    spec_with(&chosen)
+}
+
+fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
+    let font = fonts::ui_font(chosen);
     rune::AppSpec {
         scenes: scenes::SCENES,
         fonts: font.files,
@@ -114,7 +131,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
 }
 
 fn app() -> rune::App<Teams> {
-    rune::App::new(spec()).on_focus(|s, focused, _| s.on_focus(focused))
+    rune::App::new(app_spec()).on_focus(|s, focused, _| s.on_focus(focused))
 }
 
 /// Opens the window and returns when it closes, or renders headless for

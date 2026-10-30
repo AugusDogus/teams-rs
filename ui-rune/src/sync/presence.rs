@@ -1,12 +1,13 @@
-//! Presence for the people in view (the GPUI app's `refresh_presence` and
-//! its push handling in `sync.rs`): read with `get_presence` as they come
-//! into view and every 60 s, mine with theirs, and subscribed to over the
-//! push channel once it registers, so changes are pushed. An observer
-//! registers no presence endpoint, so whether the service accepts the
-//! subscription without one is logged as it answers; when it doesn't, the
-//! 60 s read alone keeps presence.
-
-use std::collections::HashSet;
+//! Presence (the GPUI app's `refresh_presence` and its push handling in
+//! `sync.rs`): read with `get_presence` for me and the people in view as
+//! they come into view and every 60 s, and subscribed to over the push
+//! channel once it registers, so changes are pushed: me, the sidebar's
+//! people (its folders' and the first 80 of Recent's), the open chat's
+//! members and those in view, in one request when the channel registers
+//! and then each 60 s for whoever is new, one request at a time, never
+//! one per scroll. An observer registers no presence endpoint; the service
+//! takes the subscription without one (logged as it answers); when it
+//! doesn't, the 60 s read alone keeps presence.
 
 use teams_core::api::models::PresenceEntry;
 use teams_core::realtime::PushPresence;
@@ -15,10 +16,15 @@ use crate::people::Subscription;
 use crate::services::Backend;
 use crate::state::Teams;
 
+/// How many of Recent's chats, and of the open chat's members, have their
+/// people subscribed to: the GPUI app's.
+const RECENT_PEOPLE: usize = 80;
+const OPEN_MEMBERS: usize = 40;
+
 impl Teams {
     /// The people the window shows presence for are now `ids` (the sidebar
-    /// rows in view) and the open chat's person: those not asked for yet
-    /// are, and subscribed to.
+    /// rows in view) and the open chat's person: those not read yet are.
+    /// (Their subscription goes with the next 60 s one.)
     pub fn note_visible_people(&mut self, mut ids: Vec<String>) {
         let open = self.open_id(crate::state::Pane::Main).and_then(|id| self.m.sidebar.find(id)).and_then(|c| c.user_id.clone());
         ids.extend(open);
@@ -29,7 +35,6 @@ impl Teams {
         self.m.people.visible = ids;
         if fresh {
             self.refresh_presence();
-            self.subscribe_presence(false);
         }
     }
 
@@ -95,36 +100,52 @@ impl Teams {
         if self.m.people.subscription == Subscription::Refused {
             return;
         }
-        self.m.people.subscription = Subscription::Live { surl, subscribed: HashSet::new() };
+        self.m.people.subscription = Subscription::live(surl);
         self.subscribe_presence(true);
     }
 
-    /// Subscribe whoever in view (and me) isn't yet, `purge` dropping what
-    /// was subscribed before.
-    fn subscribe_presence(&mut self, purge: bool) {
+    /// Whom presence is subscribed for: me, the people of the sidebar's
+    /// folders and of the first 80 of Recent's chats, the open chat's
+    /// members (40 at most) and those in view, as MRIs.
+    pub fn presence_wanted(&self) -> Vec<String> {
+        let sidebar = &self.m.sidebar;
+        let chats = sidebar.folders.iter().flat_map(|f| &f.chats).chain(sidebar.recent.iter().take(RECENT_PEOPLE));
+        let mut ids: Vec<&str> = chats.filter_map(|c| c.user_id.as_deref()).collect();
+        if let Some(open) = self.open_id(crate::state::Pane::Main).and_then(|id| sidebar.find(id)) {
+            ids.extend(open.member_ids.iter().take(OPEN_MEMBERS).map(String::as_str));
+        }
+        ids.extend(self.m.people.visible.iter().map(String::as_str));
+        let me = self.m.me.id.as_str();
+        std::iter::once(self.m.me.mri()).chain(ids.into_iter().filter(|id| !id.is_empty() && *id != me).map(|id| format!("8:orgid:{id}"))).collect()
+    }
+
+    /// Subscribe whoever [`Teams::presence_wanted`] names and isn't yet, in
+    /// one request, `purge` dropping what was subscribed before; while one
+    /// is on its way, those wait for the next 60 s one.
+    pub(super) fn subscribe_presence(&mut self, purge: bool) {
         let Backend::Online(online) = &self.svc.backend else { return };
         let Some(endpoint) = online.push_endpoint.clone() else { return };
-        let me = self.m.me.mri();
-        let people = &mut self.m.people;
-        let Subscription::Live { surl, subscribed } = &mut people.subscription else { return };
-        let fresh: Vec<String> =
-            std::iter::once(me).chain(people.visible.iter().map(|id| format!("8:orgid:{id}"))).filter(|m| !subscribed.contains(m)).collect();
-        if fresh.is_empty() {
-            return;
-        }
-        subscribed.extend(fresh.iter().cloned());
-        let surl = surl.clone();
-        let count = fresh.len();
+        let wanted = self.presence_wanted();
+        let Some((surl, fresh)) = self.m.people.subscription.batch(wanted) else { return };
+        let (through, count) = (surl.clone(), fresh.len());
         self.svc.spawn(
             move |client| async move { client.subscribe_presence(&endpoint, &surl, &fresh, purge).await },
-            move |s: &mut Teams, result, _| s.on_presence_subscribed(count, result),
+            move |s: &mut Teams, result, _| s.on_presence_subscribed(&through, count, result),
         );
     }
 
-    /// The subscription's answer, for `count` people.
-    pub fn on_presence_subscribed(&mut self, count: usize, result: anyhow::Result<()>) -> bool {
+    /// The answer to a subscription for `count` people through the
+    /// registration at `surl`. A refusal stops them for the session; an
+    /// answer for a registration since replaced changes nothing.
+    pub fn on_presence_subscribed(&mut self, surl: &str, count: usize, result: anyhow::Result<()>) -> bool {
+        if !self.m.people.subscription.is_through(surl) {
+            return false;
+        }
         match result {
-            Ok(()) => log::info!("presence: subscribed {count} people over the push channel, with no presence endpoint registered"),
+            Ok(()) => {
+                log::info!("presence: subscribed {count} people over the push channel, with no presence endpoint registered");
+                self.m.people.subscription.answered(surl);
+            }
             Err(e) => {
                 log::warn!("presence: the service refused the subscription without a presence endpoint ({e:#}); reading presence every 60 s instead");
                 self.m.people.subscription = Subscription::Refused;

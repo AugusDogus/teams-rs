@@ -1,7 +1,11 @@
 //! What this window reads of the GPUI app's `prefs.json`: the theme (the
 //! appearance, the palette chosen for each, the imported themes, contrast
-//! and glass) and the sidebar's width. Read once, as the cache is, and
-//! never written: a width dragged here lasts as long as the window.
+//! and glass), the sidebar's width, the mutes set on this computer and the
+//! fonts chosen.
+//! Read once, as the cache is, and never written: a width dragged here
+//! lasts as long as the window.
+
+use std::collections::HashMap;
 
 use teams_model::theme::{ImportedTheme, Look, ThemePreference};
 
@@ -22,6 +26,14 @@ pub struct Prefs {
     pub contrast: u16,
     pub glass_opacity: u16,
     pub sidebar_w: f32,
+    /// Channels and teams muted here (a channel's id, or `team:<id>`),
+    /// each until a unix time or, `None`, for good: the GPUI app's own,
+    /// which the service doesn't know.
+    pub mutes: HashMap<String, Option<i64>>,
+    /// The UI font and the code font chosen in the GPUI app's settings
+    /// (`None`: the system's sans-serif, and DejaVu Sans Mono).
+    pub ui_font: Option<String>,
+    pub mono_font: Option<String>,
 }
 
 impl Default for Prefs {
@@ -35,11 +47,26 @@ impl Default for Prefs {
             contrast: look.contrast,
             glass_opacity: look.glass_opacity,
             sidebar_w: SIDEBAR_W,
+            mutes: HashMap::new(),
+            ui_font: None,
+            mono_font: None,
         }
     }
 }
 
 impl Prefs {
+    /// Whether the mute set here on `key` is on at `now` (unix seconds):
+    /// the GPUI app's `mute_on`.
+    pub fn muted_at(&self, key: &str, now: i64) -> bool {
+        self.mutes.get(key).is_some_and(|until| until.is_none_or(|until| until > now))
+    }
+
+    /// A team's key among the mutes (its General channel has the team's
+    /// own id, so the team's is kept apart): the GPUI app's `team_key`.
+    pub fn team_key(team_id: &str) -> String {
+        format!("team:{team_id}")
+    }
+
     /// The contrast and glass the palette is drawn with.
     pub fn look(&self) -> Look {
         Look { contrast: self.contrast, glass_opacity: self.glass_opacity }

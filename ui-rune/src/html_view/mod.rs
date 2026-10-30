@@ -6,7 +6,7 @@ pub mod parse;
 mod render;
 
 pub use parse::{Block, Inline, Mark, parse};
-pub use render::{Ctx, TEXT, blocks, code_block};
+pub use render::{Ctx, TABLE_ROW, TEXT, blocks, code_block};
 
 /// A piece of message HTML drawn: its blocks, each text keyed
 /// `<prefix>.<n>`.

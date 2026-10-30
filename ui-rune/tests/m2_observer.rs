@@ -392,3 +392,77 @@ fn offline_the_poll_and_the_network_start_ask_for_nothing() {
     assert!(!rt.update_if(|s, _| s.on_tick() | s.start_network()));
     assert_eq!(rt.state.m.sync.updates.fetch, Fetch::Idle, "nothing on its way");
 }
+
+#[test]
+fn a_jump_into_a_chat_whose_newest_page_is_on_its_way_waits_for_it() {
+    let mut rt = window();
+    let target = NEW_ID.to_string();
+    // A chat nothing is cached for, opened with its newest page asked for
+    // (as a forward's header opens it online), and a jump into it.
+    rt.update(|s, _| {
+        s.open(Pane::Main, TOMAS, None);
+        if let Some(conv) = s.m.panes[0].conv.as_mut() {
+            conv.net.fetch = Fetch::Busy;
+        }
+        s.jump_to_message(Pane::Main, &target);
+    });
+    settle(&mut rt);
+    assert!(rt.state.jumping(Pane::Main), "kept while the page is on its way");
+    let messages = vec![message_json(NEW_ID - 60_000, "fx-tomas", "before it"), message_json(NEW_ID, "fx-tomas", "the one"), message_json(NEW_ID + 60_000, "fx-tomas", "after it")];
+    rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(page(messages))));
+    settle(&mut rt);
+    assert!(!rt.state.jumping(Pane::Main), "landed once the page came");
+    assert!(rt.find(&format!("m-{NEW_ID}")).is_some());
+
+    // With nothing on its way and no history before what is loaded, a jump
+    // to a message not there is given up at once.
+    rt.update(|s, _| {
+        if let Some(conv) = s.m.panes[0].conv.as_mut() {
+            conv.net.older = Older::None;
+        }
+        s.jump_to_message(Pane::Main, "1700000000000");
+    });
+    settle(&mut rt);
+    assert!(!rt.state.jumping(Pane::Main));
+}
+
+#[test]
+fn the_people_messages_were_forwarded_from_are_asked_for_by_name() {
+    let mut s = testing::showcase();
+    s.m.sidebar.names.remove("fx-priya");
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let forward = "1761664200000";
+    rt.update(|_, tx| tx.scroll_into_view(format!("m-{forward}")));
+    settle(&mut rt);
+    let line = |rt: &Runtime<Teams>| rt.elements().into_iter().filter_map(|e| e.text).find(|t| t.starts_with("↪ Forwarded from"));
+    assert!(line(&rt).is_some_and(|l| l.starts_with("↪ Forwarded from someone")), "{:?}", line(&rt));
+    // A page lands (a delta with nothing new will do): the forwarder is
+    // asked for, once.
+    rt.update_if(|s, _| s.on_page(Pane::Main, testing::SHOWCASE, true, Ok(page(Vec::new()))));
+    assert!(rt.state.m.sync.names_asked.contains("fx-priya"));
+    let profile = teams_core::api::models::Profile { name: "Priya Raman".into(), title: String::new(), department: String::new(), email: None, organisation: None };
+    rt.update_if(|s, _| s.on_profiles(Ok([("8:orgid:fx-priya".to_owned(), profile)].into())));
+    settle(&mut rt);
+    assert!(line(&rt).is_some_and(|l| l.starts_with("↪ Forwarded from Priya Raman")), "{:?}", line(&rt));
+}
+
+#[test]
+fn the_sidebar_shows_a_spinner_while_a_load_it_waits_on_takes_long() {
+    let mut rt = window();
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| s.begin_loading_updates());
+    rt.frame(0.1);
+    assert!(rt.find("sidebar-loading").is_none(), "a quick load shows nothing");
+    // Past the GPUI app's 250 ms, its timer shows it, with nothing else
+    // happening.
+    rt.frame(0.2);
+    rt.frame(1.0 / 60.0);
+    let spinner = element(&rt, "sidebar-loading");
+    assert_eq!([spinner.rect[2], spinner.rect[3]], [13.0, 13.0]);
+    let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Teams")).map(|e| e.rect).unwrap_or_default();
+    assert!(spinner.rect[0] >= title[0] + title[2] + 7.5, "beside the title: {:?} {title:?}", spinner.rect);
+    rt.update_if(|s, _| s.on_updates(false, Ok(updates(json!({"chats": [], "teams": [], "metadata": {"syncToken": "t1"}})))));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("sidebar-loading").is_none(), "gone once it lands");
+}

@@ -240,6 +240,8 @@ fn a_lone_emoji_takes_its_art_and_a_custom_emoji_reaction_its_picture() {
     assert_eq!(glyph.text_color.map(|c| c.a), Some(0.0), "its character stays for a selection, unseen");
 
     assert!(!pictures_in(&within(&rt, &row)).iter().any(|e| e.label.as_deref() == Some("party")));
+    // Until its art comes, its chip keeps an empty place, never its key.
+    assert!(!texts(&within(&rt, &row)).iter().any(|t| t.contains("party") || t.contains(';')), "{:?}", texts(&within(&rt, &row)));
     arrives(&mut rt, Pic::CustomEmoji(party.to_owned()), art::emoji(30));
     let pictures = within(&rt, &row);
     let art = pictures_in(&pictures).into_iter().find(|e| e.label.as_deref() == Some("party")).unwrap_or_else(|| panic!("no party art"));

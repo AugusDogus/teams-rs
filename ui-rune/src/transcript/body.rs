@@ -95,8 +95,8 @@ const PICTURE_MAX: (f32, f32) = (380.0, 320.0);
 /// A picture: its declared size (else, once it has come, its own) fitted
 /// into 380 by 320, or 380 by 240 when neither is known, as the GPUI app
 /// reserves its place before the bytes arrive, so its coming moves nothing
-/// that declared a size. Until then the box shows what the picture copies
-/// as; that label stays over the picture, unseen, for a selection. A
+/// that declared a size. Until then the box is blank; what the picture
+/// copies as is in it unseen, for a selection, before and after. A
 /// message's own picture opens in the lightbox when pressed; one hosted
 /// elsewhere that couldn't be had says so.
 fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look) -> El {
@@ -124,7 +124,9 @@ fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look) ->
             .child(icon(&crate::icons::IMAGE, 20.0).color(look.tertiary))
             .child(text("Couldn't load this GIF").font(SMALL).color(look.tertiary))
             .child(label.color(Color::TRANSPARENT).pin(Some(0.0), Some(0.0), None, None)),
-        (None, _) => frame.child(label.color(look.tertiary)),
+        // A blank box until it comes, as the GPUI app's; the label is
+        // there, unseen, for a selection.
+        (None, _) => frame.child(label.color(Color::TRANSPARENT)),
     }
 }
 

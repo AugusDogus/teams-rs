@@ -12,6 +12,7 @@ mod icons;
 mod jump;
 mod links;
 mod parts;
+mod receipts;
 mod row;
 mod typing;
 
@@ -23,7 +24,8 @@ use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, icon, 
 use teams_model::theme::Rgba;
 
 pub use copy::CopyBook;
-pub use jump::{CONTEXT as JUMP_CONTEXT, Jump};
+pub use jump::{CONTEXT as JUMP_CONTEXT, FLASH, Flash, Jump};
+pub use receipts::{Reads, Receipt, receipt};
 pub use typing::Typing;
 
 use crate::look::{self, Look};
@@ -43,6 +45,10 @@ pub struct TranscriptUi {
     pub far: [bool; Pane::COUNT],
     /// By [`Pane`]: a jump to a message under way.
     pub jumps: [Option<Jump>; Pane::COUNT],
+    /// By [`Pane`]: the jumped-to message's flash.
+    pub flash: [Option<Flash>; Pane::COUNT],
+    /// By [`Pane`]: the message whose "Seen by" list the pointer is on.
+    pub seen_by: [Option<String>; Pane::COUNT],
     /// By [`Pane`]: what a copy reads, as of the messages' revision.
     books: RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>,
 }

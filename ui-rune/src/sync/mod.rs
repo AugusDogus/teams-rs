@@ -48,6 +48,10 @@ pub struct UpdatesSync {
     /// which a response landing meanwhile puts back.
     pub cold_wanted: bool,
     pub fetch: Fetch,
+    /// When a load the user waits on (not a silent refresh) went, on the
+    /// poll clock: the sidebar's header shows a spinner once it has taken
+    /// longer than the GPUI app's `LOADING_DELAY`.
+    pub loading_since: Option<f64>,
 }
 
 impl UpdatesSync {
@@ -123,11 +127,28 @@ pub enum Older {
 /// (60 s).
 pub const TICK: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How long a load may take before anything shows for it, in seconds.
+const LOADING_DELAY: f64 = teams_model::motion::LOADING_DELAY.as_secs_f64();
+
 impl Teams {
+    /// A sidebar load the user waits on went: its spinner shows if it is
+    /// still on its way after [`LOADING_DELAY`] (a timer redraws then).
+    pub fn begin_loading_updates(&mut self) {
+        let now = self.ui.clock.now();
+        self.m.sync.updates.loading_since = Some(now);
+        self.ui.timers.arm(now + LOADING_DELAY + 0.01, crate::timers::Timer::LoadingShown);
+    }
+
+    /// Whether the sidebar shows its spinner: a load it waits on has taken
+    /// longer than the delay.
+    pub fn updates_loading(&self) -> bool {
+        self.m.sync.updates.loading_since.is_some_and(|at| self.ui.clock.now() - at >= LOADING_DELAY)
+    }
+
     /// The poll that backs the push channel up, every [`TICK`] as the GPUI
     /// app's: the open conversations every 15 s, the sidebar every 30 s,
-    /// the presence of the people in view every 60 s. Typists time out on
-    /// the window's own timers.
+    /// the presence of the people in view every 60 s, with a subscription
+    /// for whoever is new. Typists time out on the window's own timers.
     pub fn on_tick(&mut self) -> bool {
         let n = self.m.sync.ticks;
         self.m.sync.ticks += 1;
@@ -141,6 +162,7 @@ impl Teams {
         }
         if n.is_multiple_of(20) {
             self.refresh_presence();
+            self.subscribe_presence(false);
         }
         false
     }

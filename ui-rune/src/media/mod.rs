@@ -22,7 +22,7 @@ mod load;
 
 pub use load::message_pictures;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -407,17 +407,25 @@ impl Media {
     }
 
     /// Past either bound, let the pictures used longest ago go (not those
-    /// in view, nor those on their way).
+    /// in view, nor those on their way): the candidates found and ordered
+    /// once, then let go oldest first until both bounds hold.
     fn trim(&mut self) {
-        while self.entries.len() > self.limits.entries || self.bytes > self.limits.bytes {
-            let shown = |pic: &Pic| self.in_view.values().any(|pics| pics.contains(pic));
-            let victim = self
-                .entries
-                .iter()
-                .filter(|(pic, e)| matches!(e.slot, Slot::Ready(_) | Slot::Missing { .. }) && !shown(pic))
-                .min_by_key(|(_, e)| e.used)
-                .map(|(pic, _)| pic.clone());
-            let Some(victim) = victim else { break };
+        let over = |m: &Media| m.entries.len() > m.limits.entries || m.bytes > m.limits.bytes;
+        if !over(self) {
+            return;
+        }
+        let shown: HashSet<&Pic> = self.in_view.values().flatten().collect();
+        let mut candidates: Vec<(u64, Pic)> = self
+            .entries
+            .iter()
+            .filter(|(pic, e)| matches!(e.slot, Slot::Ready(_) | Slot::Missing { .. }) && !shown.contains(pic))
+            .map(|(pic, e)| (e.used, pic.clone()))
+            .collect();
+        candidates.sort_unstable_by_key(|(used, _)| *used);
+        for (_, victim) in candidates {
+            if !over(self) {
+                break;
+            }
             if let Some(Entry { slot: Slot::Ready(shown), .. }) = self.entries.remove(&victim) {
                 self.bytes = self.bytes.saturating_sub(shown.bytes);
             }

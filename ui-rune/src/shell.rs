@@ -21,6 +21,9 @@ pub struct Shell {
     /// What the main pane shows. Only the chat view is drawn yet; the
     /// others say so.
     pub view: AppView,
+    /// The view the one shown was opened from, which its button goes
+    /// back to.
+    pub prev_view: AppView,
     /// The sidebar's width when open: the GPUI app's, then as dragged here.
     pub sidebar_w: f32,
     /// The sidebar is folded away (the top bar's button brings it back).
@@ -35,7 +38,7 @@ pub struct Shell {
 impl Shell {
     pub fn new(prefs: &Prefs) -> Shell {
         let (lo, hi) = SidePanel::Sidebar.bounds();
-        Shell { view: AppView::Chat, sidebar_w: prefs.sidebar_w.clamp(lo, hi), collapsed: false, filter: TextEdit::new(""), filter_ix: 0 }
+        Shell { view: AppView::Chat, prev_view: AppView::Chat, sidebar_w: prefs.sidebar_w.clamp(lo, hi), collapsed: false, filter: TextEdit::new(""), filter_ix: 0 }
     }
 
     /// The filter's text, as the rows are filtered by it.
@@ -52,9 +55,17 @@ fn slide(tx: &mut Tx) {
 }
 
 impl Teams {
-    /// Show `view` in the main pane.
-    pub fn show_view(&mut self, view: AppView) {
-        self.ui.shell.view = view;
+    /// A view's sidebar button (the GPUI app's `view_button`): shows
+    /// `view`, or when it is shown already goes back to the view it was
+    /// opened from. Opening a view other than the chat's notes where it
+    /// was opened from.
+    pub fn view_button(&mut self, view: AppView) {
+        let shell = &mut self.ui.shell;
+        let target = if shell.view == view { shell.prev_view } else { view };
+        if target != AppView::Chat && shell.view != target {
+            shell.prev_view = shell.view;
+        }
+        shell.view = target;
     }
 
     /// Fold the sidebar away, or bring it back, sliding.

@@ -43,12 +43,16 @@ impl Teams {
             if cold {
                 u.cold_wanted = false;
             }
+            if !silent {
+                self.begin_loading_updates();
+            }
         }
     }
 
     /// An `/updates` response (`cold`: asked for without a sync token).
     pub fn on_updates(&mut self, cold: bool, result: anyhow::Result<UpdatesResponse>) -> bool {
         let again = self.m.sync.updates.fetch.landed();
+        self.m.sync.updates.loading_since = None;
         let changed = match result {
             Ok(updates) => {
                 let kept = self.apply_updates(cold, updates);
@@ -281,14 +285,17 @@ impl Teams {
     /// doesn't, once a session each (a lookup: it changes nothing).
     pub fn resolve_profiles(&mut self) {
         let sidebar = &self.m.sidebar;
-        let mut ids: Vec<String> = Vec::new();
-        for c in sidebar.folders.iter().flat_map(|f| &f.chats).chain(&sidebar.recent) {
-            for uid in c.user_id.iter().chain(&c.member_ids) {
-                if !sidebar.names.contains_key(uid) && *uid != self.m.me.id && self.m.sync.names_asked.insert(uid.clone()) {
-                    ids.push(uid.clone());
-                }
-            }
-        }
+        let ids: Vec<String> =
+            sidebar.folders.iter().flat_map(|f| &f.chats).chain(&sidebar.recent).flat_map(|c| c.user_id.iter().chain(&c.member_ids)).cloned().collect();
+        self.ask_names(ids);
+    }
+
+    /// Ask for the names of `ids` that aren't known, nor mine, nor asked
+    /// for already this session, in one lookup.
+    pub(crate) fn ask_names(&mut self, ids: Vec<String>) {
+        let (names, me) = (&self.m.sidebar.names, &self.m.me.id);
+        let asked = &mut self.m.sync.names_asked;
+        let ids: Vec<String> = ids.into_iter().filter(|id| !id.is_empty() && !names.contains_key(id) && id != me && asked.insert(id.clone())).collect();
         if ids.is_empty() {
             return;
         }

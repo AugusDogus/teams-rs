@@ -22,7 +22,16 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .gap(8.0)
         .items_center()
         .child(glyph_button("collapse-sidebar", &icons::component::PANEL_LEFT, 16.0, t.tertiary, false, t).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(true, tx)))
-        .child(row().grow(1.0).h_full().items_center().window_drag().child(text("Teams").font(look::TITLE).color(t.text)));
+        .child(
+            row()
+                .grow(1.0)
+                .h_full()
+                .items_center()
+                .window_drag()
+                .child(text("Teams").font(look::TITLE).color(t.text))
+                // The GPUI app's 13 pt spinner while the chat list loads.
+                .children(s.updates_loading().then(|| spinner(t))),
+        );
     let body = if s.m.sidebar.is_empty() {
         col().key("sidebar-note").w_full().grow(1.0).px(18.0).py(12.0).child(
             text(
@@ -51,6 +60,12 @@ pub fn view(s: &Teams, t: &Look) -> El {
     // app's border is.
     // Its surface and grain are the slot's around it (`view::root`).
     row().key("sidebar-pane").w(s.ui.shell.sidebar_w).h_full().child(content).child(el().w(1.0).h_full().fill(t.sidebar_border))
+}
+
+/// A small, quiet activity glyph: a three-quarter ring turning once a
+/// second (the GPUI app's `motion::spinner`).
+fn spinner(t: &Look) -> El {
+    icon(&icons::LOADER_CIRCLE, 13.0).key("sidebar-loading").ml(8.0).color(t.tertiary).looping(rune::LoopSpec::rotation(1.0))
 }
 
 /// The filter field, its clear button while it filters, and New chat.
@@ -103,16 +118,16 @@ fn filter_row(s: &Teams, t: &Look) -> El {
 fn nav_row(s: &Teams, t: &Look) -> El {
     let view = s.ui.shell.view;
     let calendar = nav_item("act-calendar", &icons::component::CALENDAR, "Calendar", view == AppView::Calendar, t)
-        .on_press(|s: &mut Teams| s.show_view(AppView::Calendar));
+        .on_press(|s: &mut Teams| s.view_button(AppView::Calendar));
     let bell = glyph_button("open-activity", &icons::component::BELL, 16.0, t.secondary, view == AppView::Activity, t)
-        .on_press(|s: &mut Teams| s.show_view(AppView::Activity));
+        .on_press(|s: &mut Teams| s.view_button(AppView::Activity));
     row().w_full().px(10.0).pb(4.0).gap(4.0).items_center().child(calendar).child(bell)
 }
 
 /// Recordings, under the calendar: the calls kept on this computer.
 fn recordings_row(s: &Teams, t: &Look) -> El {
     let recordings = nav_item("act-recordings", &icons::VIDEO, "Recordings", s.ui.shell.view == AppView::Recordings, t)
-        .on_press(|s: &mut Teams| s.show_view(AppView::Recordings));
+        .on_press(|s: &mut Teams| s.view_button(AppView::Recordings));
     row().w_full().px(10.0).pb(4.0).child(recordings)
 }
 

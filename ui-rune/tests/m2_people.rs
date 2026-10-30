@@ -83,10 +83,24 @@ fn a_refused_presence_subscription_is_not_asked_again() {
     let mut rt = window(None);
     rt.update(|s, _| s.on_push_channel("https://trouter.example/v4/f/fx/".into()));
     assert!(matches!(rt.state.m.people.subscription, Subscription::Live { .. }));
-    rt.update_if(|s, _| s.on_presence_subscribed(3, Err(anyhow::anyhow!("presence subscription returned 403"))));
+    rt.update_if(|s, _| s.on_presence_subscribed("https://trouter.example/v4/f/fx/", 3, Err(anyhow::anyhow!("presence subscription returned 403"))));
     assert_eq!(rt.state.m.people.subscription, Subscription::Refused);
     rt.update(|s, _| s.on_push_channel("https://trouter.example/v4/f/fx2/".into()));
     assert_eq!(rt.state.m.people.subscription, Subscription::Refused, "a new registration doesn't ask again");
+}
+
+#[test]
+fn presence_is_subscribed_for_the_sidebars_people_not_only_those_scrolled_past() {
+    let rt = window(Some(MIRA));
+    let wanted = rt.state.presence_wanted();
+    assert_eq!(wanted.first().map(String::as_str), Some("8:orgid:fx-me"), "me first");
+    assert_eq!(wanted.iter().filter(|m| *m == "8:orgid:fx-me").count(), 1, "and once");
+    // Recent's 1:1 chats beyond what is in view, as the GPUI app lists them.
+    let recent: Vec<String> = rt.state.m.sidebar.recent.iter().filter_map(|c| c.user_id.clone()).map(|id| format!("8:orgid:{id}")).collect();
+    assert!(recent.len() > 10, "{recent:?}");
+    for mri in &recent {
+        assert!(wanted.contains(mri), "{mri} in {wanted:?}");
+    }
 }
 
 fn typing(mri: &str, name: &str) -> TrouterEvent {

@@ -36,12 +36,17 @@ pub struct Ctx<'a> {
     pub color: Color,
     prefix: String,
     next: usize,
+    /// Tables drawn so far, for their rows' keys.
+    tables: usize,
 }
+
+/// What a table row's key starts with (see [`table`]).
+pub const TABLE_ROW: &str = "tr:";
 
 impl<'a> Ctx<'a> {
     /// Texts keyed `<prefix>.0`, `<prefix>.1`, ...
     pub fn new(look: &'a Look, color: Color, prefix: impl Into<String>) -> Ctx<'a> {
-        Ctx { look, color, prefix: prefix.into(), next: 0 }
+        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0 }
     }
 
     fn key(&mut self) -> String {
@@ -96,7 +101,8 @@ fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
         }
         Block::Quote(inner) => quote(inner, depth, cx),
         Block::Table(rows) => table(rows, cx),
-        Block::Rule => el().h(2.0).fill(cx.look.border_strong),
+        // The renderer's `border`, which the GPUI app sets to the theme's.
+        Block::Rule => el().h(2.0).fill(cx.look.border),
         Block::Code { language, code } => {
             let key = cx.key();
             code_block(language.as_deref(), code, cx.look, key)
@@ -120,24 +126,39 @@ fn marker(ordered: bool, depth: usize, ix: usize) -> String {
 
 /// A quote as the official client draws one (our blockquote patch): a
 /// 1 px border, 4 px down the left, 4 px corners, 7 by 15 px of padding,
-/// 7 px above and below, at least 36 px tall, on its own surface.
+/// 7 px above and below, at least 36 px tall, on its own surface, its
+/// text in the body's colour whatever the bubble's (`body_text_style`).
+///
+/// A column, its thick edge pinned down its left: a row's grown column
+/// (flex basis 0) gives a bubble sized by its content nothing but its
+/// padding, so a quote alone in our bubble drew it a few points wide.
 fn quote(inner: &[Block], depth: usize, cx: &mut Ctx) -> El {
     let (edge, ground) = (cx.look.border_strong, cx.look.overlay);
-    col().my(7.0).child(
-        row()
-            .min_h(36.0)
-            .radius(4.0)
-            .clip_rounded(4.0)
-            .border(1.0, edge)
-            .fill(ground)
-            .child(el().w(3.0).self_stretch().fill(edge))
-            .child(blocks_at(inner, depth, cx).grow(1.0).shrink().px(15.0).py(7.0)),
-    )
+    let bubble_color = std::mem::replace(&mut cx.color, cx.look.text);
+    let content = blocks_at(inner, depth, cx);
+    cx.color = bubble_color;
+    col()
+        .my(7.0)
+        .min_h(36.0)
+        .radius(4.0)
+        .clip_rounded(4.0)
+        .border(1.0, edge)
+        .fill(ground)
+        .pl(EDGE + 15.0)
+        .pr(15.0)
+        .py(7.0)
+        .child(el().w(EDGE).pin(Some(0.0), Some(0.0), None, Some(0.0)).fill(edge))
+        .child(content)
 }
+
+/// The quote's edge inside its 1 px border, 4 px in all.
+const EDGE: f32 = 3.0;
 
 /// A table: columns shared out by their longest text (5 to 150
 /// characters), at least 64 px each, the first row the header, bordered
-/// and ruled between rows and columns.
+/// and ruled between rows and columns, in gpui-component's table colours.
+/// Each row is keyed `tr:<prefix>.<table>.<row>`, so a copy puts a row's
+/// cells on one line, as the renderer's plain copy does.
 fn table(rows: &[Vec<Inline>], cx: &mut Ctx) -> El {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut weights = vec![5usize; columns];
@@ -146,24 +167,26 @@ fn table(rows: &[Vec<Inline>], cx: &mut Ctx) -> El {
             weights[i] = weights[i].max(cell.text.chars().count()).min(150);
         }
     }
-    let border = cx.look.border;
-    let head = cx.look.overlay;
-    let mut t = col().w_full().radius(6.0).clip_rounded(6.0).border(1.0, border);
+    let (border, rule, head) = (cx.look.border, cx.look.table_rule, cx.look.table_head);
+    let ordinal = cx.tables;
+    cx.tables += 1;
+    let mut t = col().w_full().radius(6.0).clip_rounded(6.0).border(1.0, border).fill(cx.look.table);
     for (ri, r) in rows.iter().enumerate() {
-        let mut line = row().w_full();
+        let mut line = row().key(format!("{TABLE_ROW}{}.{ordinal}.{ri}", cx.prefix)).w_full();
+        let color = if ri == 0 { cx.look.table_head_text } else { cx.color };
         if ri == 0 {
             line = line.fill(head);
         }
         for (ci, cell) in r.iter().enumerate() {
-            let content = inline_el(cell, TEXT, cx.color, cx);
+            let content = inline_el(cell, TEXT, color, cx);
             line = line.child(col().grow(weights[ci] as f32).min_w(64.0).px(8.0).py(4.0).child(content));
             if ci + 1 < r.len() {
-                line = line.child(el().w(1.0).self_stretch().fill(border));
+                line = line.child(el().w(1.0).self_stretch().fill(rule));
             }
         }
         t = t.child(line);
         if ri + 1 < rows.len() {
-            t = t.child(el().w_full().h(1.0).fill(border));
+            t = t.child(el().w_full().h(1.0).fill(rule));
         }
     }
     col().pb(16.0).child(t)

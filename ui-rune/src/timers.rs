@@ -54,6 +54,10 @@ impl Clock {
 pub enum Timer {
     /// A typist may have timed out: the typing lines drop whoever has.
     TypingExpiry,
+    /// A jumped-to message's flash in the pane has faded.
+    FlashOver(crate::state::Pane),
+    /// A sidebar load may have taken long enough for its spinner.
+    LoadingShown,
 }
 
 /// The armed timers, by when they fire.
@@ -97,6 +101,8 @@ impl Teams {
         for timer in self.ui.timers.take_due(now) {
             changed |= match timer {
                 Timer::TypingExpiry => self.expire_typists(now),
+                Timer::FlashOver(pane) => self.end_flash(pane, now),
+                Timer::LoadingShown => self.m.sync.updates.loading_since.is_some(),
             };
         }
         changed

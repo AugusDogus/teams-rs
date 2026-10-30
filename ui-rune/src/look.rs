@@ -67,6 +67,13 @@ pub struct Look {
     pub favorite: Color,
     pub danger: Color,
     pub danger_soft: Color,
+    /// A message's table: its ground, its header row's, the header's text
+    /// and the rules between rows and cells (gpui-component's own
+    /// defaults for the appearance, which the GPUI app leaves as they are).
+    pub table: Color,
+    pub table_head: Color,
+    pub table_head_text: Color,
+    pub table_rule: Color,
     /// rune-kit's tokens, from these (plan §2.7).
     pub kit: Kit,
     /// What these were made from.
@@ -136,6 +143,7 @@ impl Look {
     /// `theme` as rune colours and a Kit.
     pub fn of(theme: model::Theme, rev: u64) -> Look {
         let t = &theme;
+        let table = TableTokens::of(t.is_dark);
         let mut look = Look {
             dark: t.is_dark,
             rev,
@@ -173,6 +181,10 @@ impl Look {
             favorite: color(t.favorite),
             danger: color(t.danger),
             danger_soft: color(t.danger_soft),
+            table: color(table.ground),
+            table_head: color(table.head),
+            table_head_text: color(table.head_text),
+            table_rule: color(table.rule),
             kit: Kit::neutral(t.is_dark),
             theme,
         };
@@ -204,6 +216,28 @@ impl Look {
         c.success = state(self.success, self.success.alpha(0.10));
         c.warning = state(self.warning, self.warning.alpha(0.10));
         kit
+    }
+}
+
+/// gpui-component's table tokens in its Default Dark and Default Light
+/// themes (`default-theme.json`: `table.background`, `list.head.background`,
+/// which `table.head.background` falls back to, `table.head.foreground`,
+/// `table.row.border`): the GPUI app's theme sync sets none of them.
+struct TableTokens {
+    ground: Rgba,
+    head: Rgba,
+    head_text: Rgba,
+    rule: Rgba,
+}
+
+impl TableTokens {
+    fn of(dark: bool) -> TableTokens {
+        let alpha = |hex: u32, a: u32| Rgba::hex(hex).with_alpha(a as f32 / 255.0);
+        if dark {
+            TableTokens { ground: Rgba::hex(0x0a0a0a), head: alpha(0x171717, 0x66), head_text: Rgba::hex(0x525252), rule: alpha(0x262626, 0xb3) }
+        } else {
+            TableTokens { ground: Rgba::hex(0xffffff), head: Rgba::hex(0xfafafa), head_text: Rgba::hex(0x737373), rule: alpha(0xe5e5e5, 0xb3) }
+        }
     }
 }
 

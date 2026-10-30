@@ -73,12 +73,16 @@ impl Teams {
                 conv.net.failed = None;
                 let fresh = build_message_list(&my_id, page.messages);
                 let count = fresh.len();
+                let newest = |c: &OpenConv| c.messages().last().map(|m| m.id.clone());
+                let before = newest(conv);
                 merge_page(conv, delta, fresh);
+                let newer = newest(conv) != before;
                 if !delta {
                     log::info!("{conv_id}: newest page loaded ({count} messages from the service, {} shown)", conv.messages().len());
                 }
                 self.m.panes[pane.ix()].rev += 1;
                 self.after_messages(pane);
+                self.receipts_after_page(pane, delta, newer);
             }
             Err(e) => {
                 log::warn!("messages of {conv_id} not loaded: {e:#}");
@@ -233,15 +237,19 @@ impl Teams {
         }
     }
 
-    /// See [`Teams::learn_names`]: the senders of `pane`'s messages.
+    /// See [`Teams::learn_names`]: the senders of `pane`'s messages. The
+    /// people its messages were forwarded from, whom a message doesn't
+    /// name, are asked for once each, as the GPUI app does after a page.
     fn learn_names_from_messages(&mut self, pane: Pane) {
         let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
         let pairs: Vec<(String, String)> = conv.messages().iter().filter_map(|m| Some((m.sender_id.clone()?, m.sender.clone()))).collect();
+        let forwarders: Vec<String> = conv.messages().iter().filter_map(|m| m.forwarded.as_ref().map(|f| f.sender_id.clone())).collect();
         let before = self.m.sidebar.names.len();
         self.learn_names(pairs);
         if self.m.sidebar.names.len() != before {
             self.refresh_sidebar();
         }
+        self.ask_names(forwarders);
     }
 
     /// Mark `pane`'s conversation read up to its newest message (the

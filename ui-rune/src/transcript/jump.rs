@@ -1,22 +1,42 @@
-//! Landing on a message: a chat opened unread lands on its first unread
-//! message, a forward's header on the original, a message link on its
-//! message. The row is revealed (rune builds it if it is outside the
-//! virtual window), then on the next frame put 48 pt below the
-//! viewport's top, as the GPUI app's jump leaves context above it
-//! (`JUMP_CONTEXT`). A message not loaded yet is looked for in older
+//! Landing on a message: a forward's header on the original (a chat,
+//! unread or not, opens at its newest, as the GPUI app's). The row is
+//! revealed (rune builds it if it is outside the virtual window), then on
+//! the next frame put 48 pt below the viewport's top, as the GPUI app's
+//! jump leaves context above it (`JUMP_CONTEXT`), and its bubble flashes:
+//! an accent wash at 35% that fades out over 1.6 s (`flash_overlay`). A
+//! message not loaded yet waits for the conversation's newest page while
+//! one is on its way (a chat just opened), then is looked for in older
 //! pages, up to eight, as the GPUI app does.
 
 use std::time::Duration;
 
-use rune::Tx;
+use rune::{Curve, Easing, El, Transition, Tx, el};
 
+use crate::look::Look;
 use crate::state::{Pane, Teams};
-use crate::sync::Older;
+use crate::sync::{Fetch, Older};
+use crate::timers::Timer;
 
 /// How far below the viewport's top a jumped-to message lands.
 pub const CONTEXT: f32 = 48.0;
 /// How many older pages a jump looks through for its message.
 const PAGES: u8 = 8;
+/// How long a jumped-to bubble's flash takes to fade (the GPUI app's
+/// `FLASH`), in seconds.
+pub const FLASH: f64 = 1.6;
+/// The flash's wash at its brightest.
+const FLASH_ALPHA: f32 = 0.35;
+
+/// A jumped-to message's flash in a pane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flash {
+    /// The message's id.
+    pub id: String,
+    /// Lit, on the first frame it shows; fading after it, until `until`
+    /// on the poll clock.
+    pub lit: bool,
+    pub until: f64,
+}
 
 /// A jump under way in a pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,32 +61,48 @@ impl Teams {
         self.ui.transcript.jumps[pane.ix()] = Some(Jump { id: id.to_owned(), phase: Phase::Seek, pages_left: PAGES });
     }
 
-    /// A chat opened unread lands on its first message from someone else
-    /// after where it was read to (and stays at its end when that is in
-    /// view anyway: the placing stops at the content's end).
-    pub fn jump_to_first_unread(&mut self, pane: Pane) {
-        self.ui.transcript.jumps[pane.ix()] = None;
-        let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
-        let Some(after) = conv.unread_after else { return };
-        let first = conv.messages().iter().find(|m| !m.from_me && m.id.parse::<i64>().is_ok_and(|id| id > after)).map(|m| m.id.clone());
-        if let Some(id) = first {
-            self.jump_to_message(pane, &id);
-        }
-    }
-
     /// Whether `pane` has a jump under way.
     pub fn jumping(&self, pane: Pane) -> bool {
         self.ui.transcript.jumps[pane.ix()].is_some()
     }
 
-    /// Take each pane's jump a step: reveal the row, then place it. Called
-    /// at the start of every frame (the app's poll) and when a chat opens.
+    /// Take each pane's jump a step: reveal the row, then place it and
+    /// light its flash, which starts fading the frame after. Called at the
+    /// start of every frame (the app's poll) and when a chat opens.
     pub fn advance_jumps(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         for pane in Pane::ALL {
+            // A flash lit by the last poll has been drawn lit: it fades
+            // now, not in the poll that lights it.
+            changed |= self.fade_flash(pane);
             changed |= self.advance_jump(pane, tx);
         }
         changed
+    }
+
+    /// The message `pane`'s flash is on, and whether it is still lit.
+    pub fn flash_of(&self, pane: Pane, id: &str) -> Option<bool> {
+        self.ui.transcript.flash[pane.ix()].as_ref().filter(|f| f.id == id).map(|f| f.lit)
+    }
+
+    /// A lit flash, shown for a frame, starts fading: its wash goes to
+    /// nothing on a 1.6 s tween, and a timer takes it away then.
+    fn fade_flash(&mut self, pane: Pane) -> bool {
+        let Some(flash) = self.ui.transcript.flash[pane.ix()].as_mut().filter(|f| f.lit) else { return false };
+        let until = self.ui.clock.now() + FLASH;
+        flash.lit = false;
+        flash.until = until;
+        self.ui.timers.arm(until, Timer::FlashOver(pane));
+        true
+    }
+
+    /// `pane`'s flash timer fired at `now`: a flash done fading goes.
+    pub fn end_flash(&mut self, pane: Pane, now: f64) -> bool {
+        let over = self.ui.transcript.flash[pane.ix()].as_ref().is_some_and(|f| !f.lit && f.until <= now);
+        if over {
+            self.ui.transcript.flash[pane.ix()] = None;
+        }
+        over
     }
 
     fn advance_jump(&mut self, pane: Pane, tx: &mut Tx) -> bool {
@@ -81,12 +117,15 @@ impl Teams {
                 Some(Jump { phase: Phase::Place, ..jump })
             }
             Phase::Seek => {
-                // Older than what is loaded: page back for it while the
-                // history goes on, a page at a time.
-                let older = self.m.panes[pane.ix()].conv.as_ref().map(|c| c.net.older.clone());
-                match older {
-                    Some(Older::Loading) => Some(jump),
-                    Some(Older::Next(_)) if jump.pages_left > 0 => {
+                // Not loaded: wait for the page on its way (the newest, of
+                // a chat just opened, names the history before it), then
+                // page back for it while the history goes on, a page at a
+                // time. Only then is it given up.
+                let net = self.m.panes[pane.ix()].conv.as_ref().map(|c| (c.net.fetch, c.net.older.clone()));
+                match net {
+                    Some((fetch, _)) if fetch != Fetch::Idle => Some(jump),
+                    Some((_, Older::Loading)) => Some(jump),
+                    Some((_, Older::Next(_))) if jump.pages_left > 0 => {
                         self.load_older(pane);
                         Some(Jump { pages_left: jump.pages_left - 1, ..jump })
                     }
@@ -98,6 +137,9 @@ impl Teams {
             }
             Phase::Place => {
                 tx.scroll_key_to(key, CONTEXT);
+                // Lit on the next frame's drawing, fading from the one after.
+                self.ui.transcript.flash[pane.ix()] = Some(Flash { id: jump.id.clone(), lit: true, until: f64::INFINITY });
+                tx.wake_after(Duration::ZERO);
                 None
             }
         };
@@ -105,4 +147,18 @@ impl Teams {
         self.ui.transcript.jumps[pane.ix()] = next;
         changed
     }
+}
+
+/// A jumped-to bubble's flash over it (the GPUI app's `flash_overlay`):
+/// the accent wash at 35% while `lit`, fading to nothing over [`FLASH`]
+/// once not. It takes no input.
+pub fn flash_overlay(lit: bool, t: &Look) -> El {
+    el().key("flash")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(12.0)
+        .fill(t.accent.alpha(FLASH_ALPHA))
+        .opacity(if lit { 1.0 } else { 0.0 })
+        .opacity_motion(Curve::tween(FLASH as f32, Easing::LINEAR))
+        // Lit at once, and gone once faded, without fades of its own.
+        .transition(Transition::identity())
 }

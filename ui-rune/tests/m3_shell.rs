@@ -207,6 +207,24 @@ fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
 }
 
 #[test]
+fn a_views_button_pressed_again_goes_back_to_the_view_it_was_opened_from() {
+    let mut rt = testing::runtime(fixtures());
+    let shown = |rt: &rune::Runtime<teams_rune::Teams>| rt.state.ui.shell.view;
+    tap(&mut rt, "act-calendar");
+    assert!(shown(&rt) == AppView::Calendar);
+    tap(&mut rt, "act-calendar");
+    assert!(shown(&rt) == AppView::Chat, "back to the chat it was opened from");
+    tap(&mut rt, "act-calendar");
+    tap(&mut rt, "open-activity");
+    assert!(shown(&rt) == AppView::Activity);
+    tap(&mut rt, "open-activity");
+    assert!(shown(&rt) == AppView::Calendar, "back to the calendar, which Activity was opened from");
+    tap(&mut rt, "act-recordings");
+    tap(&mut rt, "act-recordings");
+    assert!(shown(&rt) == AppView::Calendar);
+}
+
+#[test]
 fn the_top_bar_names_a_groups_size_a_persons_presence_and_a_channels_files() {
     let mut s = fixtures();
     for c in s.m.sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()) {
@@ -272,4 +290,41 @@ fn the_theme_is_drawn_in_its_own_colours_with_srgb_blending() {
 #[test]
 fn the_window_keeps_the_gpui_apps_smallest_size() {
     assert_eq!(testing::min_size(), Some((720.0, 480.0)));
+}
+
+#[test]
+fn mutes_set_on_this_computer_quiet_their_channels_and_teams() {
+    let (engineering, operations) = ("19:fx-eng-general@thread.tacv2", "19:fx-ops-general@thread.tacv2");
+    // A team's General channel has the team's own id.
+    let eng_general = engineering;
+    let mut s = fixtures();
+    // Builds for good, Operations as a team, and a mute on Engineering's
+    // General that ran out long ago.
+    s.m.prefs = serde_json::from_str(&format!(r#"{{"mutes": {{"{BUILDS}": null, "team:{operations}": null, "{eng_general}": 1}}}}"#))
+        .unwrap_or_else(|e| panic!("{e}"));
+    s.toggle(engineering, false);
+    s.toggle(operations, false);
+    let channel = |s: &Teams, id: &str| {
+        s.m.sidebar.rows.iter().find_map(|r| match r {
+            teams_model::SideRow::Channel(c) if c.id == id => Some((c.muted, c.unread)),
+            _ => None,
+        })
+    };
+    let team = |s: &Teams, id: &str| {
+        s.m.sidebar.rows.iter().find_map(|r| match r {
+            teams_model::SideRow::Team { id: t, muted, unread, .. } if t == id => Some((*muted, *unread)),
+            _ => None,
+        })
+    };
+    assert_eq!(channel(&s, BUILDS), Some((true, true)), "muted here, still unread");
+    assert_eq!(team(&s, engineering), Some((false, false)), "its only unread channel is muted, so its team isn't lit");
+    assert_eq!(channel(&s, eng_general), Some((false, false)), "a mute that ran out is off");
+    assert_eq!(team(&s, operations).map(|(muted, _)| muted), Some(true));
+    assert_eq!(channel(&s, "19:fx-ops-rota@thread.tacv2").map(|(muted, _)| muted), Some(true), "a channel of a team muted here");
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let row = element(&rt, &format!("ch-{BUILDS}")).path;
+    let under: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{row}/"))).collect();
+    assert_eq!(under.iter().filter(|e| e.role == "icon").count(), 1, "the bell-off mark");
+    assert!(!under.iter().any(|e| e.rect[2] == 7.0 && e.rect[3] == 7.0), "no unread dot");
 }

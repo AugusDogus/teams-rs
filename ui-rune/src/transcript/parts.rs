@@ -97,6 +97,9 @@ pub fn reactions(m: &MessageVm, media: &Media, look: &Look) -> El {
             Some(art) => col().h(CHIP_FACE.line_height).center().child(
                 el().role("image").label(key.split(';').next().unwrap_or(key)).size(15.0, 15.0).pixels_fit(art.pixels(), rune::SurfaceFit::Fit),
             ),
+            // A custom emoji's art not come (or not to be had): its place,
+            // empty, as the GPUI app keeps it, never its key.
+            None if key.contains(';') => el().size(15.0, CHIP_FACE.line_height),
             None => text(reaction_face(key)).font(CHIP_FACE),
         };
         let mut chip = row()
@@ -118,7 +121,8 @@ pub fn reactions(m: &MessageVm, media: &Media, look: &Look) -> El {
 
 /// The face a reaction key is drawn as: the classic six and the picker's
 /// own by name, a key that spells its code points (`1f52a_hocho`) as
-/// those, else its name between colons.
+/// those, else its name between colons. A chip never asks it for a custom
+/// emoji's key (`<name>;<document id>`), which waits for its art.
 pub fn reaction_face(key: &str) -> String {
     let (base, tone) = teams_model::html::split_tone(key);
     let glyph = REACTION_SET.iter().find(|(k, _)| *k == base || *k == reaction_key(base)).map(|(_, g)| (*g).to_owned()).or_else(|| {

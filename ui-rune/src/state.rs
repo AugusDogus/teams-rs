@@ -41,6 +41,10 @@ pub struct Model {
     pub media: crate::media::Media,
     /// People's presence.
     pub people: crate::people::People,
+    /// How far the others had read each conversation, as the GPUI app
+    /// last saved it (`read-horizons.json`, read only) and the service has
+    /// told since.
+    pub read_horizons: HashMap<String, i64>,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -146,6 +150,8 @@ pub struct OpenConv {
     /// id): the "New messages" line goes before the first message from
     /// someone else after it.
     pub unread_after: Option<i64>,
+    /// How far the others have read it, for the receipts.
+    pub reads: crate::transcript::Reads,
 }
 
 impl OpenConv {
@@ -176,6 +182,7 @@ impl Teams {
         let prefs: crate::prefs::Prefs = cache.load("prefs.json").unwrap_or_default();
         let shell = crate::shell::Shell::new(&prefs);
         let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
+        let read_horizons = cache.load("read-horizons.json").unwrap_or_default();
         let mut s = Teams {
             m: Model {
                 me: Me::default(),
@@ -187,6 +194,7 @@ impl Teams {
                 typing: Default::default(),
                 media,
                 people: Default::default(),
+                read_horizons,
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
@@ -228,24 +236,22 @@ impl Teams {
     /// Open conversation `id` in `pane` from a tap: as [`Teams::open`], read
     /// here (its badge clears, as the GPUI app's does on open), its newest
     /// page asked for, and the transcript landing at its newest message at
-    /// once, with no growth animation. A reused viewport keeps its offset
-    /// otherwise (only a new one opens at its end).
+    /// once, with no growth animation, unread or not, as the GPUI app's
+    /// (its "New messages" line is drawn wherever it falls). A reused
+    /// viewport keeps its offset otherwise (only a new one opens at its
+    /// end). The conversation already open is left where the reader is,
+    /// as the GPUI app's `select_conversation` leaves it.
     pub fn select(&mut self, pane: Pane, id: &str, tx: &mut Tx) {
-        if self.open_id(pane) != Some(id) {
-            self.open(pane, id, None);
-            if self.m.sidebar.set_unread(id, false) {
-                self.refresh_sidebar();
-            }
-            self.load_messages(pane, false);
+        if self.open_id(pane) == Some(id) {
+            return;
         }
+        self.open(pane, id, None);
+        if self.m.sidebar.set_unread(id, false) {
+            self.refresh_sidebar();
+        }
+        self.load_messages(pane, false);
         tx.settle();
-        // Opened unread, it lands on its first unread message; otherwise
-        // on its newest.
-        if self.jumping(pane) {
-            self.advance_jumps(tx);
-        } else {
-            tx.scroll_to_bottom_instant(pane.transcript_key());
-        }
+        tx.scroll_to_bottom_instant(pane.transcript_key());
     }
 
     /// Open conversation `id` in `pane` with the messages (and a channel's
@@ -261,11 +267,16 @@ impl Teams {
         let threads = self.svc.cache.load(&Cache::threads_file(id)).unwrap_or_default();
         // Opened unread: where it was read to, for the "New messages" line.
         let unread_after = self.m.sidebar.find(id).filter(|c| c.unread).and_then(|c| c.read_until);
+        let reads = crate::transcript::Reads { until: self.m.read_horizons.get(id).copied(), ..Default::default() };
         let p = &mut self.m.panes[pane.ix()];
-        p.conv = Some(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default(), unread_after });
+        p.conv = Some(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default(), unread_after, reads });
         p.rev += 1;
         self.ui.at_bottom[pane.ix()] = true;
-        self.jump_to_first_unread(pane);
+        // A jump into the conversation left goes with it, and its flash,
+        // and its "Seen by" list.
+        self.ui.transcript.jumps[pane.ix()] = None;
+        self.ui.transcript.flash[pane.ix()] = None;
+        self.ui.transcript.seen_by[pane.ix()] = None;
     }
 
     /// The conversation open in `pane`, if any.
@@ -292,7 +303,7 @@ impl Teams {
     }
 
     pub fn refresh_sidebar(&mut self) {
-        self.m.sidebar.refresh(self.ui.recent_shown, self.ui.shell.filter_text());
+        self.m.sidebar.refresh(self.ui.recent_shown, self.ui.shell.filter_text(), &self.m.prefs);
     }
 
     /// The window gained or lost the keyboard focus.
@@ -324,10 +335,14 @@ impl Sidebar {
     }
 
     /// Rebuild the rows from the tree: only the chats and channels whose
-    /// titles have `filter` while it isn't empty. Mutes set on this
-    /// computer live in the GPUI app's prefs, which aren't read yet: only
-    /// the service's mutes show.
-    pub fn refresh(&mut self, recent_shown: usize, filter: &str) {
+    /// titles have `filter` while it isn't empty. A channel muted on this
+    /// computer (itself or its team, in the GPUI app's prefs) is drawn
+    /// muted as one the service mutes, and a team muted here as muted, as
+    /// the GPUI app's `locally_muted` and `team_muted` have them now.
+    pub fn refresh(&mut self, recent_shown: usize, filter: &str, prefs: &crate::prefs::Prefs) {
+        let now = chrono::Utc::now().timestamp();
+        let team_muted = |team: &str| !prefs.mutes.is_empty() && prefs.muted_at(&crate::prefs::Prefs::team_key(team), now);
+        let muted = |id: &str| !prefs.mutes.is_empty() && (prefs.muted_at(id, now) || self.team_of(id).is_some_and(team_muted));
         let tree = SidebarTree {
             folders: &self.folders,
             recent: &self.recent,
@@ -336,7 +351,8 @@ impl Sidebar {
             recent_shown,
             filter,
         };
-        self.rows = tree.rows(&|_| false, &|_| false);
+        let rows = tree.rows(&muted, &team_muted);
+        self.rows = rows;
         self.rev += 1;
     }
 

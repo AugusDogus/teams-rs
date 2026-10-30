@@ -40,11 +40,52 @@ pub enum Subscription {
     Waiting,
     /// Subscribed through the push channel's callback root `surl` for the
     /// people `subscribed` (with no presence endpoint registered: an
-    /// observer never registers one). The 60 s read stays as the backstop.
-    Live { surl: String, subscribed: HashSet<String> },
+    /// observer never registers one), `asking` while a request is on its
+    /// way. The 60 s read stays as the backstop.
+    Live { surl: String, subscribed: HashSet<String>, asking: bool },
     /// The service turned the subscription away: the 60 s read alone keeps
     /// presence.
     Refused,
+}
+
+impl Subscription {
+    /// Subscribed through the registration at `surl`, to no one yet.
+    pub fn live(surl: String) -> Subscription {
+        Subscription::Live { surl, subscribed: HashSet::new(), asking: false }
+    }
+
+    /// The MRIs of `wanted` not subscribed yet, to go in one request
+    /// through the registration's callback root (returned with them), now
+    /// counted as subscribed, the request as on its way. None while one is
+    /// on its way (they go with the next), or when no one is new: one
+    /// request at a time, as the GPUI app's 60 s refresh sends one.
+    pub fn batch(&mut self, wanted: impl IntoIterator<Item = String>) -> Option<(String, Vec<String>)> {
+        let Subscription::Live { surl, subscribed, asking } = self else { return None };
+        if *asking {
+            return None;
+        }
+        let fresh: Vec<String> = wanted.into_iter().filter(|mri| subscribed.insert(mri.clone())).collect();
+        if fresh.is_empty() {
+            return None;
+        }
+        *asking = true;
+        Some((surl.clone(), fresh))
+    }
+
+    /// The request through `surl` was answered: the next may go. One made
+    /// through a registration since replaced changes nothing.
+    pub fn answered(&mut self, through: &str) {
+        if let Subscription::Live { surl, asking, .. } = self
+            && surl == through
+        {
+            *asking = false;
+        }
+    }
+
+    /// Whether this is a subscription through `through`.
+    pub fn is_through(&self, through: &str) -> bool {
+        matches!(self, Subscription::Live { surl, .. } if surl == through)
+    }
 }
 
 impl People {
@@ -77,5 +118,36 @@ pub fn label(availability: Option<&str>) -> &'static str {
         Some("Offline") => "Offline",
         Some("OutOfOffice") => "Out of office",
         _ => "Unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mris(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| format!("8:orgid:{id}")).collect()
+    }
+
+    #[test]
+    fn subscriptions_go_one_request_at_a_time_and_only_for_whoever_is_new() {
+        let mut sub = Subscription::Waiting;
+        assert_eq!(sub.batch(mris(&["ana"])), None, "nothing before the push channel registers");
+        sub = Subscription::live("https://trouter.example/a/".into());
+        assert_eq!(sub.batch(mris(&["me", "ana", "ben", "ana"])), Some(("https://trouter.example/a/".into(), mris(&["me", "ana", "ben"]))));
+        // People coming into view while it is on its way wait for the next.
+        assert_eq!(sub.batch(mris(&["cy"])), None);
+        assert_eq!(sub.batch(mris(&["dee"])), None);
+        sub.answered("https://trouter.example/a/");
+        assert_eq!(sub.batch(mris(&["me", "ana", "cy", "dee"])), Some(("https://trouter.example/a/".into(), mris(&["cy", "dee"]))));
+        sub.answered("https://trouter.example/a/");
+        assert_eq!(sub.batch(mris(&["me", "ana", "cy"])), None, "no one new, no request");
+        // A new registration (the channel reconnected, which drops every
+        // subscription) subscribes everyone again, whoever was asked before.
+        sub = Subscription::live("https://trouter.example/b/".into());
+        sub.answered("https://trouter.example/a/");
+        assert_eq!(sub.batch(mris(&["me", "ana"])), Some(("https://trouter.example/b/".into(), mris(&["me", "ana"]))));
+        sub.answered("https://trouter.example/a/");
+        assert_eq!(sub.batch(mris(&["eve"])), None, "an old registration's answer doesn't free the new one's");
     }
 }
